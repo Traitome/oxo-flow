@@ -412,7 +412,7 @@ and they are excluded from the provenance denominator.
   fixed corpus rather than population precision.
 - **No subtle-difference positive control in the frozen corpus.** The frozen
   negative control (`uname -m`) demonstrates only a gross architecture
-  difference. A separate, post-hoc subtle-difference control (libm last-bit
+  difference. A separate, post-hoc subtle-difference control (libm 1–2 ulp
   probes, outside the frozen corpus) is reported in §16; it does not enter
   the primary endpoint.
 - **One host pair, one image digest.** The arm64 leg is Docker Desktop's
@@ -497,7 +497,9 @@ all bioinformatics tools or hardware.
   `docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
   (sanitized per-arm identity/container/checkpoint/verify/artifact hashes,
   produced artifact files, post-run host supplements,
-  `subtle-control-results.json`, and `subtle-control.diff.txt`). Control files:
+  `subtle-control-results.json`, `subtle-control.diff.txt`, and the
+  per-repeat sanitized arms `arm-a-aarch64-repeat/` / `arm-b-x86_64-repeat/`
+  with their own artifact hashes). Control files:
   `scripts/cross-arch-provenance-subtle-control.oxoflow`,
   `scripts/cross-arch-provenance-subtle-control-corpus.json`,
   `scripts/cross-arch-provenance-subtle-control-analyze.py` (§16).
@@ -618,7 +620,7 @@ or the derivation fails `make eval-tests` rather than silently drifting.
 **Why.** The frozen negative control (`uname -m`) shows that the two arms
 differ **grossly** (`aarch64` vs `x86_64`); it does not show that the harness
 can detect a **small** architecture/tooling difference. A harness that could
-not detect a last-bit difference would produce the same all-identical
+not detect a 1–2 ulp difference would produce the same all-identical
 primary result. This control supplies a known subtle difference.
 
 **Design.** The control is a separate workflow,
@@ -631,7 +633,7 @@ negative control of the campaign. It runs one rule in the SAME pinned
 multi-arch manifest-list digest as the governed campaign and prints the
 shortest round-trip `repr` of libm-backed Python `math` results over a fixed
 input grid. glibc selects architecture-specific implementations for some
-functions, so a last-bit difference is genuine, not a harness artifact. A
+functions, so a 1–2 ulp difference is genuine, not a harness artifact. A
 pure-Python arbitrary-precision integer table is the expected-identical
 companion: it shows that any difference is specific to libm rather than to
 the filesystem or the harness. The manifest declares which artifacts are
@@ -668,8 +670,9 @@ that commit. Docker versions were captured post-run in the host supplements
 | `erfc_values.txt` | expected-differ | `10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b` | `96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2` | **differs** |
 | `integer_stable.txt` | expected-identical | `793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6` | `793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6` | **identical** |
 
-The seven divergent lines are all last-bit differences in libm results; no
-other line in the 538-line `libm_table.txt` differs:
+The seven divergent lines are all 1–2 ulp differences (least-significant
+bits) in libm results — `cbrt(0.1)` and `cbrt(7.0)` are 2 ulp, the other
+five are 1 ulp. No other line in the 538-line `libm_table.txt` differs:
 
 | Probe | arm A (native aarch64) | arm B (native x86_64) |
 | :--- | :--- | :--- |
@@ -682,10 +685,15 @@ other line in the 538-line `libm_table.txt` differs:
 | `erfc(10.0)` | `2.0884875837625446e-45` | `2.088487583762545e-45` |
 
 The integer companion is SHA-256 identical (`793a4013…`), and both repeated
-runs per arm reproduce the run-1 hashes exactly
-(`repeat_consistency.arm_a = true`, `repeat_consistency.arm_b = true`).
+runs per arm reproduce the run-1 hashes exactly. This is independently
+checkable, not a runtime-only claim: the per-repeat SHA-256 maps are in
+`subtle-control-results.json` under
+`repeat_consistency.arm_a_repeat_sha256` / `arm_b_repeat_sha256`, and the
+per-repeat sanitized evidence is committed under
+`arm-a-aarch64-repeat/` and `arm-b-x86_64-repeat/` (its artifact hashes also
+verify in place with `shasum -a 256 -c`).
 
-**What it demonstrates.** The harness can detect a subtle last-bit
+**What it demonstrates.** The harness can detect a subtle 1–2 ulp
 cross-architecture difference in a deterministic computation, not only the
 gross `uname -m` difference. It is a **detection** control: it does not say
 which architecture's libm result is more accurate, and it does not change
@@ -693,7 +701,7 @@ the governed POSITIVE (pre-sign-off) result or its effective-unit
 sensitivity (§15). Sanitized evidence is committed under
 `docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
 (`subtle-control-results.json`, SHA-256
-`e294dea614789886f6a80f749cd1dddb6fbc1f3126847e7f566b08bafc596228`;
+`d086c2d417fff447f43449fafb16c38d2d4f7804cc475e4952b48a8c1d419894`;
 `subtle-control.diff.txt`, SHA-256
 `6f31512cd63c91334257ba1b4e4b65d71536a61e83612e832bb1ff5204671361`;
 per-arm sanitized identity/container/checkpoint/verify/artifact hashes,

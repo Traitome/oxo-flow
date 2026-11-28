@@ -14,14 +14,20 @@ native arms that share one multi-arch manifest-list digest. This script:
   * writes sanitized evidence (absolute paths and hostnames replaced) and a
     deterministic results JSON plus a unified diff of the divergent outputs.
 
-A no-difference outcome is a legitimate, reportable result: the script writes
-it and exits 0. Malformed or inconsistent evidence exits 2. Nothing here
-enters the frozen governed corpus or its primary endpoint.
+A no-difference outcome and a control-inconsistent outcome (an
+expected-identical companion differs) are both legitimate, reportable
+results: the script records them, prints the label, and exits 0. Malformed or
+inconsistent evidence (unreadable or mismatched checkpoints, a non-native
+arm, an impossible identity, or a repeat run that disagrees within an arm)
+exits 2. Nothing here enters the frozen governed corpus or its primary
+endpoint.
 
 Usage:
   python3 -I scripts/cross-arch-provenance-subtle-control-analyze.py \
       --arm-a <raw arm dir> --arm-b <raw arm dir> \
       [--repeat-a <raw dir>] [--repeat-b <raw dir>] \
+      [--arm-a-recorded-dir <dir>] [--arm-b-recorded-dir <dir>] \
+      [--repeat-a-recorded-dir <dir>] [--repeat-b-recorded-dir <dir>] \
       --evidence-out docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29
 """
 
@@ -98,7 +104,11 @@ def normalize_arch(value):
 
 
 class InvalidEvidence(SystemExit):
-    pass
+    """Malformed or inconsistent evidence: print the reason and exit 2."""
+
+    def __init__(self, message):
+        print("invalid control evidence: %s" % message, file=sys.stderr)
+        super().__init__(2)
 
 
 def load_arm(arm_dir, stem, manifest, label, recorded_dir=None):
@@ -111,33 +121,43 @@ def load_arm(arm_dir, stem, manifest, label, recorded_dir=None):
     """
     input_dir = Path(recorded_dir if recorded_dir else arm_dir).absolute()
     arm_dir = Path(arm_dir).resolve()
-    identity = read_kv(
-        first_existing(
-            arm_dir / "identity.txt", arm_dir / "identity.sanitized.txt"
+    try:
+        identity = read_kv(
+            first_existing(
+                arm_dir / "identity.txt", arm_dir / "identity.sanitized.txt"
+            )
         )
-    )
-    container = read_kv(
-        first_existing(
-            arm_dir / "container.txt", arm_dir / "container.sanitized.txt"
+        container = read_kv(
+            first_existing(
+                arm_dir / "container.txt", arm_dir / "container.sanitized.txt"
+            )
         )
-    )
-    with open(
-        first_existing(
-            arm_dir / ("%s.checkpoint.json" % stem),
-            arm_dir / ("%s.checkpoint.sanitized.json" % stem),
-        ),
-        encoding="utf-8",
-    ) as handle:
-        checkpoint = json.load(handle)
-    with open(
-        first_existing(
-            arm_dir / ("%s.verify.json" % stem),
-            arm_dir / ("%s.verify.sanitized.json" % stem),
-        ),
-        encoding="utf-8",
-    ) as handle:
-        verify = json.load(handle)["verify"]
-    independent = read_sha256sum(arm_dir / ("%s.artifacts.sha256" % stem))
+        with open(
+            first_existing(
+                arm_dir / ("%s.checkpoint.json" % stem),
+                arm_dir / ("%s.checkpoint.sanitized.json" % stem),
+            ),
+            encoding="utf-8",
+        ) as handle:
+            checkpoint = json.load(handle)
+        with open(
+            first_existing(
+                arm_dir / ("%s.verify.json" % stem),
+                arm_dir / ("%s.verify.sanitized.json" % stem),
+            ),
+            encoding="utf-8",
+        ) as handle:
+            verify = json.load(handle)["verify"]
+        independent = read_sha256sum(arm_dir / ("%s.artifacts.sha256" % stem))
+    except (OSError, KeyError, ValueError) as exc:
+        raise InvalidEvidence("%s evidence is unreadable: %s" % (label, exc))
+
+    if not isinstance(checkpoint, dict) or not isinstance(
+        checkpoint.get("checksums", {}), dict
+    ):
+        raise InvalidEvidence("%s checkpoint is malformed" % label)
+    if not isinstance(verify, dict):
+        raise InvalidEvidence("%s verify output is malformed" % label)
 
     recorded = {}
     for path, digest in checkpoint.get("checksums", {}).items():
@@ -240,6 +260,7 @@ def read_output(arm, artifact):
 
 
 def compare_runs(primary, repeat, manifest, label):
+    """Return the repeat run's per-artifact hashes, or None without a repeat."""
     if repeat is None:
         return None
     differing = [
@@ -251,7 +272,9 @@ def compare_runs(primary, repeat, manifest, label):
             "%s repeat run artifacts differ within the same arm: %r"
             % (label, sorted(differing))
         )
-    return True
+    return {
+        name: repeat["artifacts"][name] for name in sorted(manifest["artifacts"])
+    }
 
 
 def sanitize_text(text, replacements, hostname, context):
@@ -408,10 +431,18 @@ def build_results(manifest, manifest_path, arm_a, arm_b, repeat_a, repeat_b,
     for row in expected_differ:
         if row["identical"]:
             continue
+        try:
+            a_lines = read_output(arm_a, row["artifact"]).splitlines()
+            b_lines = read_output(arm_b, row["artifact"]).splitlines()
+        except OSError as exc:
+            raise InvalidEvidence(
+                "cannot read a produced artifact for %s: %s"
+                % (row["artifact"], exc)
+            )
         diff_lines.extend(
             difflib.unified_diff(
-                read_output(arm_a, row["artifact"]).splitlines(),
-                read_output(arm_b, row["artifact"]).splitlines(),
+                a_lines,
+                b_lines,
                 fromfile="arm-a/%s" % Path(row["artifact"]).name,
                 tofile="arm-b/%s" % Path(row["artifact"]).name,
                 lineterm="",
@@ -419,6 +450,9 @@ def build_results(manifest, manifest_path, arm_a, arm_b, repeat_a, repeat_b,
             )
         )
     diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
+
+    repeat_a_hashes = compare_runs(arm_a, repeat_a, manifest, "arm_a")
+    repeat_b_hashes = compare_runs(arm_b, repeat_b, manifest, "arm_b")
 
     def arm_summary(arm):
         identity = arm["identity"]
@@ -466,8 +500,10 @@ def build_results(manifest, manifest_path, arm_a, arm_b, repeat_a, repeat_b,
             "arm_b": arm_summary(arm_b),
         },
         "repeat_consistency": {
-            "arm_a": compare_runs(arm_a, repeat_a, manifest, "arm_a"),
-            "arm_b": compare_runs(arm_b, repeat_b, manifest, "arm_b"),
+            "arm_a_identical_to_run1": repeat_a is not None,
+            "arm_b_identical_to_run1": repeat_b is not None,
+            "arm_a_repeat_sha256": repeat_a_hashes,
+            "arm_b_repeat_sha256": repeat_b_hashes,
         },
         "artifacts": rows,
         "outcome": {
@@ -502,6 +538,16 @@ def main(argv=None):
     )
     parser.add_argument("--repeat-a", default=None)
     parser.add_argument("--repeat-b", default=None)
+    parser.add_argument(
+        "--repeat-a-recorded-dir",
+        default=None,
+        help="arm A repeat's recorded path (default: --repeat-a)",
+    )
+    parser.add_argument(
+        "--repeat-b-recorded-dir",
+        default=None,
+        help="arm B repeat's recorded path (default: --repeat-b)",
+    )
     parser.add_argument("--control-manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument("--repo-root", default=str(REPO_ROOT))
     parser.add_argument("--remote-repo", default=None)
@@ -517,11 +563,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     manifest_path = Path(args.control_manifest)
-    with open(manifest_path, encoding="utf-8") as handle:
-        manifest = json.load(handle)
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise InvalidEvidence("control manifest is unreadable: %s" % exc)
     if manifest.get("format") != "oxo-flow.crossarch-subtle-control/v1":
         raise InvalidEvidence("unsupported control manifest format")
-    stem = manifest["workflow"]["stem"]
+    try:
+        stem = manifest["workflow"]["stem"]
+        manifest["workflow"]["file"]
+        manifest["image"]["ref"]
+        manifest["image"]["manifest_list_digest"]
+        manifest["image"]["staged_tag"]
+        artifacts = manifest["artifacts"]
+    except (KeyError, TypeError) as exc:
+        raise InvalidEvidence("control manifest is missing required keys: %s" % exc)
+    if not isinstance(artifacts, dict) or not artifacts:
+        raise InvalidEvidence("control manifest declares no artifact expectations")
     repo_root = Path(args.repo_root).resolve()
     remote_repo = args.remote_repo
 
@@ -532,12 +591,24 @@ def main(argv=None):
         args.arm_b, stem, manifest, "arm_b", recorded_dir=args.arm_b_recorded_dir
     )
     repeat_a = (
-        load_arm(args.repeat_a, stem, manifest, "arm_a_repeat")
+        load_arm(
+            args.repeat_a,
+            stem,
+            manifest,
+            "arm_a_repeat",
+            recorded_dir=args.repeat_a_recorded_dir,
+        )
         if args.repeat_a
         else None
     )
     repeat_b = (
-        load_arm(args.repeat_b, stem, manifest, "arm_b_repeat")
+        load_arm(
+            args.repeat_b,
+            stem,
+            manifest,
+            "arm_b_repeat",
+            recorded_dir=args.repeat_b_recorded_dir,
+        )
         if args.repeat_b
         else None
     )
@@ -572,6 +643,16 @@ def main(argv=None):
         repo_root,
         remote_repo,
     )
+    for repeat, prefix in ((repeat_a, "arm-a"), (repeat_b, "arm-b")):
+        if repeat is not None:
+            write_sanitized_evidence(
+                repeat,
+                evidence_out,
+                "%s-%s-repeat" % (prefix, repeat["host_arch"]),
+                stem,
+                repo_root,
+                remote_repo,
+            )
     (evidence_out / "subtle-control.diff.txt").write_text(diff_text, encoding="utf-8")
     results_path = evidence_out / "subtle-control-results.json"
     results_path.write_text(

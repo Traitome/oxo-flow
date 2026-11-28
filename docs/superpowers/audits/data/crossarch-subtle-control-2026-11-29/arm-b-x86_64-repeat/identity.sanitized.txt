@@ -1,0 +1,14 @@
+hostname:        <redacted>
+host-uname:      Linux <redacted> 6.8.0-137-generic #137-Ubuntu SMP PREEMPT_DYNAMIC Fri Jul 17 20:28:23 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+host-arch:       x86_64
+nproc:           4
+cpu-model:       unknown
+os-release:      Linux
+kernel:          6.8.0-137-generic
+oxo-flow:        oxo-flow 0.32.0
+binary-sha256:   e79eab0da199d8761c975898127cb8b64edc7b061284bdf52dc7ab439cc26c4c
+engine-commit:   ba7e11154c918481962a4f0143cd4482cfc04e6c
+engine-dirty:    0
+platform:        linux/amd64
+passthru:        DOCKER_DEFAULT_PLATFORM
+date-utc:        2026-11-28T17:40:05Z

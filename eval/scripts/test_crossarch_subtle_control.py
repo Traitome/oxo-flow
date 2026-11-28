@@ -11,8 +11,10 @@ and sanitization of absolute paths and hostnames. The real committed
 evidence is also re-analyzed when present.
 """
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -190,7 +192,51 @@ class SubtleControlTest(unittest.TestCase):
         )
         self.assertEqual(results["outcome"]["unexpected_artifacts"], [])
         self.assertIn("cbrt_values.txt", diff)
-        self.assertEqual(results["repeat_consistency"], {"arm_a": None, "arm_b": None})
+        self.assertEqual(
+            results["repeat_consistency"],
+            {
+                "arm_a_identical_to_run1": False,
+                "arm_b_identical_to_run1": False,
+                "arm_a_repeat_sha256": None,
+                "arm_b_repeat_sha256": None,
+            },
+        )
+
+    def test_repeat_hashes_are_recorded(self):
+        arm_a, arm_b = self.load_pair(expected_hashes(False), expected_hashes(True))
+        repeat_a_dir = make_arm(
+            self.root, "repeat-a", "aarch64", "linux/arm64", expected_hashes(False)
+        )
+        repeat_b_dir = make_arm(
+            self.root, "repeat-b", "x86_64", "linux/amd64", expected_hashes(True)
+        )
+        repeat_a = analyze.load_arm(repeat_a_dir, STEM, self.manifest, "arm_a_repeat")
+        repeat_b = analyze.load_arm(repeat_b_dir, STEM, self.manifest, "arm_b_repeat")
+        results, _ = self.build(arm_a, arm_b, repeat_a=repeat_a, repeat_b=repeat_b)
+        self.assertTrue(results["repeat_consistency"]["arm_a_identical_to_run1"])
+        self.assertTrue(results["repeat_consistency"]["arm_b_identical_to_run1"])
+        for side, repeat in (("a", repeat_a), ("b", repeat_b)):
+            self.assertEqual(
+                results["repeat_consistency"]["arm_%s_repeat_sha256" % side],
+                {
+                    artifact: repeat["artifacts"][artifact]
+                    for artifact in sorted(self.manifest["artifacts"])
+                },
+            )
+
+    def test_invalid_evidence_exits_with_code_2(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(analyze.InvalidEvidence) as context:
+                raise analyze.InvalidEvidence("synthetic")
+        self.assertEqual(context.exception.code, 2)
+
+    def test_missing_evidence_directory_exits_2(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(analyze.InvalidEvidence) as context:
+                analyze.load_arm(
+                    self.root / "missing", STEM, self.manifest, "arm_a"
+                )
+        self.assertEqual(context.exception.code, 2)
 
     def test_no_difference_is_an_honest_result_with_limitations(self):
         hashes = expected_hashes(False)
@@ -307,7 +353,25 @@ class SubtleControlTest(unittest.TestCase):
             self.manifest,
             "arm_b",
         )
-        results, _ = self.build(arm_a, arm_b)
+        repeat_a_dir = EVIDENCE / (
+            "arm-a-%s-repeat" % committed["arms"]["arm_a"]["host_arch"]
+        )
+        repeat_b_dir = EVIDENCE / (
+            "arm-b-%s-repeat" % committed["arms"]["arm_b"]["host_arch"]
+        )
+        repeat_a = (
+            analyze.load_arm(repeat_a_dir, STEM, self.manifest, "arm_a_repeat")
+            if repeat_a_dir.exists()
+            else None
+        )
+        repeat_b = (
+            analyze.load_arm(repeat_b_dir, STEM, self.manifest, "arm_b_repeat")
+            if repeat_b_dir.exists()
+            else None
+        )
+        results, _ = self.build(
+            arm_a, arm_b, repeat_a=repeat_a, repeat_b=repeat_b
+        )
         self.assertEqual(
             results["outcome"]["result_label"], committed["outcome"]["result_label"]
         )
@@ -319,6 +383,21 @@ class SubtleControlTest(unittest.TestCase):
             [row["arm_b_sha256"] for row in results["artifacts"]],
             [row["arm_b_sha256"] for row in committed["artifacts"]],
         )
+        self.assertEqual(
+            results["repeat_consistency"], committed["repeat_consistency"]
+        )
+        # The repeat hashes are committed and independently recomputed here,
+        # so "repeats reproduce run 1" does not rest on a runtime boolean.
+        for side in ("a", "b"):
+            repeat_hashes = committed["repeat_consistency"][
+                "arm_%s_repeat_sha256" % side
+            ]
+            self.assertIsNotNone(repeat_hashes)
+            for row in committed["artifacts"]:
+                self.assertEqual(
+                    repeat_hashes[row["artifact"]],
+                    row["arm_%s_sha256" % side],
+                )
 
 
 if __name__ == "__main__":

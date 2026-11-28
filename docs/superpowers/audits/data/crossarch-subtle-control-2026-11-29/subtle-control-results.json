@@ -103,7 +103,19 @@
   "outside_frozen_corpus": true,
   "primary_endpoint_affected": false,
   "repeat_consistency": {
-    "arm_a": true,
-    "arm_b": true
+    "arm_a_identical_to_run1": true,
+    "arm_a_repeat_sha256": {
+      "crossarch-subtle-control/cbrt_values.txt": "1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d",
+      "crossarch-subtle-control/erfc_values.txt": "10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b",
+      "crossarch-subtle-control/integer_stable.txt": "793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+      "crossarch-subtle-control/libm_table.txt": "97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a"
+    },
+    "arm_b_identical_to_run1": true,
+    "arm_b_repeat_sha256": {
+      "crossarch-subtle-control/cbrt_values.txt": "7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74",
+      "crossarch-subtle-control/erfc_values.txt": "96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2",
+      "crossarch-subtle-control/integer_stable.txt": "793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+      "crossarch-subtle-control/libm_table.txt": "81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8"
+    }
   }
 }
