@@ -220,6 +220,7 @@ def load_arm(arm_dir, stem, manifest, label, recorded_dir=None):
     return {
         "dir": arm_dir,
         "input_dir": input_dir,
+        "stem": stem,
         "identity": identity,
         "container": container,
         "checkpoint": checkpoint,
@@ -234,7 +235,7 @@ def read_output(arm, artifact):
     """Read one produced artifact from a raw arm or a sanitized evidence dir."""
     path = arm["dir"] / "work" / artifact
     if not path.exists():
-        path = arm["dir"] / "artifacts" / Path(artifact).name
+        path = arm["dir"] / arm["stem"] / Path(artifact).name
     return path.read_text(encoding="utf-8", errors="replace")
 
 
@@ -313,7 +314,10 @@ def write_sanitized_evidence(arm, evidence_out, name, stem, repo_root, remote_re
         out_dir.joinpath(filename).write_text(
             sanitize_text(text, replacements, hostname, filename), encoding="utf-8"
         )
-    artifacts_dir = out_dir / "artifacts"
+    # Mirror the work-dir layout (`<stem>/<artifact>`) so the committed
+    # `<stem>.artifacts.sha256` verifies from the arm directory with
+    # `shasum -a 256 -c`.
+    artifacts_dir = out_dir / stem
     artifacts_dir.mkdir(exist_ok=True)
     for artifact in sorted(arm["artifacts"]):
         source = arm["dir"] / "work" / artifact

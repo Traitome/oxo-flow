@@ -697,7 +697,10 @@ sensitivity (§15). Sanitized evidence is committed under
 `subtle-control.diff.txt`, SHA-256
 `6f31512cd63c91334257ba1b4e4b65d71536a61e83612e832bb1ff5204671361`;
 per-arm sanitized identity/container/checkpoint/verify/artifact hashes,
-produced artifact files, and post-run host supplements).
+produced artifact files, and post-run host supplements). The produced files
+mirror the work-dir layout, so each arm's hashes verify from the committed
+directory: `cd arm-a-aarch64 && shasum -a 256 -c
+crossarch-subtle-control.artifacts.sha256` (and likewise for `arm-b-x86_64`).
 
 **Reproduction.** The raw runs were produced by the executed-time arm
 harness on each host with `CROSSARCH_STAGE=0` and the same pinned image:
