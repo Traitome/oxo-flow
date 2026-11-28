@@ -208,7 +208,18 @@ without a declared artifact). No skip is counted as a match. See
 scripts/import-execution-equivalence.sh --bin ./target/debug/oxo-flow
 # falsifiable: exit non-zero only if an executed fixture drifted
 scripts/import-execution-equivalence.sh --strict --bin ./target/debug/oxo-flow
+# non-vacuity gate: exit 3 when NO fixture executed (all SKIPPED), so an
+# all-skipped report cannot be mistaken for a pass
+scripts/import-execution-equivalence.sh --require-executed --bin ./target/debug/oxo-flow
+# both gates: runs must have happened AND no executed fixture may drift
+scripts/import-execution-equivalence.sh --strict --require-executed --bin ./target/debug/oxo-flow
 ```
+
+`--strict` and `--require-executed` are independent: `--strict` fails on
+**drift** (exit 1) only for fixtures that actually executed, while
+`--require-executed` fails on **vacuity** (exit 3) when every fixture was
+SKIPPED because no runtime or backend was present. Passing both demands that
+runs happened *and* that nothing drifted. The default remains report-only.
 
 ## Examples
 

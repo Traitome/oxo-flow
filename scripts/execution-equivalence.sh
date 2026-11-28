@@ -10,12 +10,19 @@
 # declared-artifact check in scripts/import-equivalence.sh (#1165).
 #
 # Usage:
-#   scripts/execution-equivalence.sh [--strict] [--bin <oxo-flow>]
+#   scripts/execution-equivalence.sh [--strict] [--require-executed] [--bin <oxo-flow>]
 #
 # Report-only by default: prints the per-arm table, always exits 0.
-# --strict: exits non-zero if any fixture DRIFTED. An engine that did not run
-#           is SKIPPED, never MATCHED (honesty rule) -- and SKIPPED alone does
-#           not fail --strict.
+# --strict: exits non-zero (1) if any fixture DRIFTED. An engine that did not
+#           run is SKIPPED, never MATCHED (honesty rule) -- and SKIPPED alone
+#           does not fail --strict.
+# --require-executed: exits 3 when NO fixture executed (every fixture
+#           SKIPPED, e.g. no Nextflow/Snakemake on the host). This is a
+#           NON-VACUITY gate, independent of --strict: --strict fails on
+#           DRIFT (exit 1), --require-executed fails on VACUITY (exit 3).
+#           Pass both to demand "runs happened AND nothing drifted". The
+#           default stays report-only; --require-executed is explicit and
+#           takes effect in both report-only and --strict invocations.
 #
 # Env knobs (absent engine => that arm is SKIPPED with the reason recorded):
 #   EQ_NEXTFLOW_BIN, EQ_NEXTFLOW_PROFILE (-with-docker | -profile apptainer)
@@ -30,12 +37,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STRICT=0
+REQUIRE_EXECUTED=0
 BIN="${OXO_FLOW_BIN:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --strict) STRICT=1 ;;
+    --require-executed) REQUIRE_EXECUTED=1 ;;
     --bin) shift; BIN="$1" ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help)
+      awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+      exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -54,11 +65,22 @@ echo
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+runner_args=("$ROOT" "$BIN" "$tmp")
+if [ "$REQUIRE_EXECUTED" = 1 ]; then
+  runner_args+=("--require-executed")
+fi
 # Capture the runner's status without tripping `set -e`: a bare `python3 ...`
 # that exits non-zero would abort the script before the STRICT check below,
 # making the report-only (default) contract exit non-zero on drift.
 rc=0
-python3 "$ROOT/scripts/execution_equivalence_run.py" "$ROOT" "$BIN" "$tmp" || rc=$?
+python3 "$ROOT/scripts/execution_equivalence_run.py" "${runner_args[@]}" || rc=$?
+# --require-executed is its own explicit gate: a vacuous (all-SKIPPED) run
+# must fail with its own exit code, distinct from drift, regardless of
+# --strict. The runner uses 3 only for this condition.
+if [ "$REQUIRE_EXECUTED" = 1 ] && [ "$rc" -eq 3 ]; then
+  echo; echo "REQUIRE-EXECUTED: no fixture executed (all SKIPPED); refusing the vacuous green tally (exit 3)" >&2
+  exit 3
+fi
 if [ "$STRICT" = 1 ] && [ "$rc" != 0 ]; then
   echo; echo "STRICT: drift detected (exit $rc)" >&2; exit "$rc"
 fi

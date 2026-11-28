@@ -13,15 +13,25 @@
 # Report-only by default; --strict fails on drift for fixtures that actually
 # executed.
 #
-# Usage: scripts/import-execution-equivalence.sh [--strict] [--bin <path>]
+# --require-executed is a separate NON-VACUITY gate: it exits 3 when NO fixture
+# executed (every fixture SKIPPED, e.g. no runtime/backend on the host), so an
+# all-SKIPPED report with a green-looking tally cannot be mistaken for a pass.
+# --strict fails on DRIFT (exit 1); --require-executed fails on VACUITY
+# (exit 3). Pass both to demand "runs happened AND nothing drifted". The mode
+# is explicit and takes effect in both report-only and --strict invocations.
+#
+# Usage: scripts/import-execution-equivalence.sh [--strict]
+#          [--require-executed] [--bin <path>]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STRICT=0
+REQUIRE_EXECUTED=0
 BIN=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --strict) STRICT=1; shift ;;
+    --require-executed) REQUIRE_EXECUTED=1; shift ;;
     --bin) BIN="${2:-}"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -51,14 +61,26 @@ echo "# import-execution-equivalence corpus run"
 echo "# binary:       $BIN"
 echo "# fixture root: $ROOT/tests/fixtures/import"
 echo "# date:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "# (report-only; pass --strict to fail on drift for executed fixtures)"
+echo "# (report-only; pass --strict to fail on drift for executed fixtures,"
+echo "#  or --require-executed to fail on an all-SKIPPED run)"
 echo
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+runner_args=("$ROOT" "$BIN" "$tmp")
+if [ "$REQUIRE_EXECUTED" -eq 1 ]; then
+  runner_args+=("--require-executed")
+fi
 rc=0
-python3 "$ROOT/scripts/import_execution_equivalence_run.py" "$ROOT" "$BIN" "$tmp" || rc=$?
+python3 "$ROOT/scripts/import_execution_equivalence_run.py" "${runner_args[@]}" || rc=$?
+
+# Non-vacuity gate first: a 3 from the runner means "nothing executed" and
+# must fail in every mode, with its own exit code (distinct from drift = 1).
+if [ "$REQUIRE_EXECUTED" -eq 1 ] && [ "$rc" -eq 3 ]; then
+  echo "REQUIRE-EXECUTED: no fixture executed (all SKIPPED); refusing the vacuous green tally (exit 3)" >&2
+  exit 3
+fi
 
 if [ "$rc" -ne 0 ]; then
   if [ "$STRICT" -eq 1 ]; then
