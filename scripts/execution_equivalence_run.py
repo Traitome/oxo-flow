@@ -17,9 +17,18 @@ HARD RULE: NEVER FABRICATE A MEASUREMENT.
     the process still exits 0 -- a machine without the toolchain must not read
     as a failure, but it must also never read as a pass.
 
-Exit status: 1 iff at least one fixture is DRIFTED, else 0.
+Exit status:
+  0  the run completed and no fixture DRIFTED (an all-SKIPPED run stays 0,
+     unless --require-executed is given)
+  1  at least one fixture DRIFTED
+  2  usage error
+  3  --require-executed was given and NO fixture executed (every fixture
+     SKIPPED, e.g. a host without the reference engines) -- an explicit
+     NON-VACUITY failure, distinct from drift, so a green exit code cannot
+     be mistaken for evidence that runs happened
 
 Usage: execution_equivalence_run.py <repo_root> <oxo-flow-bin> <scratch-dir>
+                                     [--require-executed]
 """
 
 import hashlib
@@ -216,11 +225,21 @@ def classify(fixtures, records):
     return "MATCHED", "all declared outputs byte-identical across three arms"
 
 
-def main():
-    if len(sys.argv) < 4:
+def main(argv=None):
+    # argv is the FULL argument vector (sys.argv shape), so tests can pass it
+    # explicitly while the script entry point keeps calling main().
+    args = list(sys.argv[1:] if argv is None else list(argv)[1:])
+    require_executed = "--require-executed" in args
+    positional = [a for a in args if a != "--require-executed"]
+    unknown = [a for a in positional if a.startswith("-")]
+    if unknown:
+        sys.stderr.write("unknown argument: %s\n" % unknown[0])
         sys.stderr.write(__doc__)
         return 2
-    root, oxo_bin, scratch = sys.argv[1], sys.argv[2], sys.argv[3]
+    if len(positional) < 3:
+        sys.stderr.write(__doc__)
+        return 2
+    root, oxo_bin, scratch = positional[0], positional[1], positional[2]
     if not os.path.isfile(oxo_bin):
         found = which("oxo-flow") or which("oxo_flow")
         if found:
@@ -272,11 +291,13 @@ def main():
     print("TALLY  MATCHED=%d  DRIFTED=%d  SKIPPED=%d" %
           (tally["MATCHED"], tally["DRIFTED"], tally["SKIPPED"]))
 
+    executed = tally["MATCHED"] + tally["DRIFTED"]
     report = {
         "container": EXP.CONTAINER,
         "import_corpus_supported": EXP.supported_import_fixtures(),
         "verdicts": {k: list(v) for k, v in verdicts.items()},
         "tally": tally,
+        "executed": executed,
         "fixtures": records,
     }
     out_path = os.path.join(scratch, "execution-equivalence-records.json")
@@ -295,6 +316,13 @@ def main():
         shutil.copyfile(out_path, keep_path)
         print("raw records persisted: %s" % keep_path)
 
+    if require_executed and executed == 0:
+        sys.stderr.write(
+            "REQUIRE-EXECUTED: no fixture executed (%d/%d SKIPPED) -- "
+            "refusing the vacuous green tally. Install the reference engines "
+            "or drop --require-executed for a report-only run.\n"
+            % (tally["SKIPPED"], len(fixtures)))
+        return 3
     return 1 if tally["DRIFTED"] else 0
 
 

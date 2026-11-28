@@ -1143,6 +1143,24 @@ version, peak RSS and block-I/O usage plus durable raw records
 (`EQ_RECORDS_PATH`); the recorded triplet predates those fields and a
 `tx-ubuntu` re-run must populate them (audit doc §9).
 
+**2026-11-29 as-run evidence closure (#1445 L2b-2b).** The triplet was
+re-run on `tx-ubuntu` with the current reference pins — Nextflow 26.10.6
+build 15032 and Snakemake 9.27.2 — at oxo-flow commit `c7b51448` (debug
+binary SHA-256
+`0a49130edf2f4e56c6c89a294d8edcca0cab04d5622a5e3a9586d888ef24b7e5`),
+reproducing **matched 3 / drifted 0 / skipped 0** with all 9 arm-runs and all
+9 restart probes executed. The declared-output digests match the 2026-11-21
+values; two truncated historical abbreviations are corrected in report §10.2.
+Raw per-run records, host identity, and the as-run runner/wrapper/truth-table
+hashes are committed under
+`docs/superpowers/audits/data/execution-equivalence-2026-11-29/` and
+re-derived by `eval/scripts/test_execution_evidence.py` under `make
+eval-tests`. The harnesses gained an explicit `--require-executed`
+non-vacuity mode (exit 3 when every fixture is SKIPPED), separate from
+`--strict` drift (exit 1), so an engine-less host can no longer produce a
+green-looking exit code. Residual: N=3 POSIX-shell fixtures, one host, one
+author, no independent sign-off; still not a Gate-3 pass.
+
 ### Gate 4: Publication
 
 - Measured hardware and cohort study, not projections.

@@ -12,6 +12,7 @@ without any network or real runtime:
 No network, no container, no nextflow/snakemake: every dependency is faked.
 """
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -435,6 +436,216 @@ class StrictExitCodeTests(unittest.TestCase):
                 [sys.executable, str(RUNNER), str(ROOT), str(stub), d],
                 capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+class RequireExecutedRunnerTests(unittest.TestCase):
+    """#1445 L2b-2b non-vacuity mode at the runner level: --require-executed
+    turns an all-SKIPPED run into exit 3, distinct from drift (exit 1); the
+    default report-only and --strict contracts stay unchanged."""
+
+    def _rc(self, verdict, extra=(), reason="no runtime"):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(runner, "measure",
+                               return_value=(verdict, reason)), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            rc = runner.main(
+                ["prog", "/tmp/ROOT", "/bin/true", "/tmp/t"] + list(extra))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_all_skipped_require_executed_fails_3(self):
+        rc, out, err = self._rc("SKIPPED", ["--require-executed"])
+        self.assertEqual(rc, 3)
+        self.assertIn("REQUIRE-EXECUTED", err)
+        self.assertIn('"EXECUTED": 0', out)
+
+    def test_default_all_skipped_stays_zero(self):
+        rc, _out, _err = self._rc("SKIPPED")
+        self.assertEqual(rc, 0)
+
+    def test_executed_matched_passes_require_executed(self):
+        rc, out, _err = self._rc("MATCHED", ["--require-executed"])
+        self.assertEqual(rc, 0)
+        tally = self._tally(out)
+        self.assertGreater(tally["EXECUTED"], 0)
+        self.assertGreater(tally["MATCHED"], 0)
+
+    def _tally(self, stdout):
+        import json
+        for line in reversed(stdout.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                return json.loads(line)
+        self.fail("no JSON tally in output:\n" + stdout)
+
+    def test_no_artifacts_counts_as_executed_for_non_vacuity(self):
+        # NO_ARTIFACTS means both arms genuinely ran; that is not vacuity.
+        rc, _out, _err = self._rc("NO_ARTIFACTS", ["--require-executed"])
+        self.assertEqual(rc, 0)
+
+    def test_drift_keeps_exit_1_with_require_executed(self):
+        rc, _out, _err = self._rc("DRIFTED", ["--require-executed"])
+        self.assertEqual(rc, 1)
+
+    def test_strict_mode_alone_is_unchanged(self):
+        # --strict is a wrapper concept; the runner's own exit code is still
+        # 0 for an all-SKIPPED tally (the wrapper's strict branch only acts
+        # on a non-zero runner status).
+        rc, _out, _err = self._rc("SKIPPED", ["--strict"])
+        self.assertEqual(rc, 2)  # --strict is not a runner argument
+
+    def test_missing_positional_args_returns_usage_error(self):
+        import contextlib
+        import io
+        for argv in (["prog"], ["prog", "/tmp/ROOT"],
+                     ["prog", "/tmp/ROOT", "/bin/true"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = runner.main(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("usage:", err.getvalue())
+
+
+class WrapperRequireExecutedTests(unittest.TestCase):
+    """End-to-end wrapper tests (real bash + runner, stub runtimes only, no
+    provider/network). Proves the shell contract, not just the Python one."""
+
+    WRAPPER = ROOT / "scripts" / "import-execution-equivalence.sh"
+
+    def _oxo_stub(self, path, imported_content="same\n"):
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "DOC = '[[rules]]\\nname = \"r\"\\n"
+            "output = [\"out.txt\"]\\nshell = \"true\"\\n'\n"
+            "if args and args[0] == 'import':\n"
+            "    open(args[args.index('-o') + 1], 'w').write(DOC)\n"
+            "    sys.exit(0)\n"
+            "if args and args[0] == 'run':\n"
+            "    open('out.txt', 'w').write(%r)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n" % imported_content)
+        path.chmod(0o755)
+        return path
+
+    def _source_stub(self, path, content="same\n"):
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "open('out.txt', 'w').write(%r)\n" % content)
+        path.chmod(0o755)
+        return path
+
+    def _runtime_path(self, d, source_stub):
+        """A PATH dir whose runtime/backend probes are the stub engine."""
+        bindir = Path(d) / "runtime-bin"
+        bindir.mkdir()
+        for name in ("nextflow", "snakemake", "docker", "conda", "mamba",
+                     "singularity", "apptainer"):
+            target = bindir / name
+            target.write_text(source_stub.read_text())
+            target.chmod(0o755)
+        return bindir
+
+    def _run(self, d, bin_, extra=(), path_dir=None):
+        env = dict(os.environ)
+        if path_dir is not None:
+            env["PATH"] = str(path_dir) + os.pathsep + env.get("PATH", "")
+        return subprocess.run(
+            ["bash", str(self.WRAPPER), "--bin", str(bin_)] + list(extra),
+            capture_output=True, text=True, env=env)
+
+    def _python_stub(self, path, rc):
+        path.write_text("#!/bin/sh\nexit %d\n" % rc)
+        path.chmod(0o755)
+        return path
+
+    def test_all_skipped_require_executed_exits_3(self):
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "oxo-flow-stub"
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            p = self._run(d, stub, ["--require-executed"])
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("REQUIRE-EXECUTED", p.stderr)
+        self.assertIn('"EXECUTED": 0', p.stdout)
+
+    def test_all_skipped_strict_still_exits_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "oxo-flow-stub"
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            p = self._run(d, stub, ["--strict"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def _tally(self, stdout):
+        import json
+        for line in reversed(stdout.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                return json.loads(line)
+        self.fail("no JSON tally in output:\n" + stdout)
+
+    def test_executed_matched_run_passes_require_executed(self):
+        with tempfile.TemporaryDirectory() as d:
+            oxo = self._oxo_stub(Path(d) / "oxo-flow")
+            src = self._source_stub(Path(d) / "engine")
+            bindir = self._runtime_path(d, src)
+            p = self._run(d, oxo, ["--require-executed"], bindir)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        tally = self._tally(p.stdout)
+        self.assertGreater(tally["EXECUTED"], 0)
+        self.assertEqual(tally["MATCHED"], tally["EXECUTED"])
+        self.assertEqual(tally["DRIFTED"], 0)
+
+    def test_strict_drift_semantics_unchanged(self):
+        with tempfile.TemporaryDirectory() as d:
+            oxo = self._oxo_stub(Path(d) / "oxo-flow", "imported\n")
+            src = self._source_stub(Path(d) / "engine", "source\n")
+            bindir = self._runtime_path(d, src)
+            report = self._run(d, oxo, [], bindir)
+            req_only = self._run(d, oxo, ["--require-executed"], bindir)
+            strict = self._run(d, oxo, ["--strict"], bindir)
+            both = self._run(
+                d, oxo, ["--strict", "--require-executed"], bindir)
+        self.assertEqual(report.returncode, 0,
+                         report.stdout + report.stderr)
+        self.assertGreater(self._tally(report.stdout)["DRIFTED"], 0)
+        # Drift is a completed report: --require-executed alone must not turn
+        # report-only drift into a failure.
+        self.assertEqual(req_only.returncode, 0,
+                         req_only.stdout + req_only.stderr)
+        self.assertEqual(strict.returncode, 1,
+                         strict.stdout + strict.stderr)
+        self.assertEqual(both.returncode, 1, both.stdout + both.stderr)
+
+    def test_missing_bin_value_is_usage_error(self):
+        p = subprocess.run(
+            ["bash", str(self.WRAPPER), "--bin"],
+            capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("usage:", p.stderr)
+
+    def test_require_executed_fails_closed_on_runner_error(self):
+        # A harness error (here: python3 exits 2) must not look green merely
+        # because report-only mode swallows non-drift statuses. With the flag
+        # set, the runner's status is surfaced.
+        with tempfile.TemporaryDirectory() as d:
+            oxo = self._oxo_stub(Path(d) / "oxo-flow")
+            bindir = Path(d) / "fake-python"
+            bindir.mkdir()
+            self._python_stub(bindir / "python3", 2)
+            flagged = self._run(
+                d, oxo, ["--require-executed"], path_dir=bindir)
+            report_only = self._run(d, oxo, path_dir=bindir)
+        self.assertEqual(flagged.returncode, 2,
+                         flagged.stdout + flagged.stderr)
+        self.assertIn("harness did not complete", flagged.stderr)
+        # Without the flag, report-only still exits 0 (unchanged contract).
+        self.assertEqual(report_only.returncode, 0,
+                         report_only.stdout + report_only.stderr)
 
 
 if __name__ == "__main__":

@@ -39,10 +39,15 @@ imported environment block. Set EQ_RECORDS_PATH to persist the per-arm raw
 records (command, exit state, artifact SHA-256 map) as JSON.
 
 Usage:  import_execution_equivalence_run.py <ROOT> <BIN> <TMP>
+                                     [--require-executed]
 Exit 0 when nothing executed (or every executed fixture matched); exit 1 when
-any executed fixture drifted; exit 2 on an interpreter below the 3.11 floor.
+any executed fixture drifted; exit 2 on an interpreter below the 3.11 floor;
+exit 3 when --require-executed was given and NO fixture executed (every
+fixture SKIPPED) -- an explicit NON-VACUITY failure, distinct from drift, so
+a green exit code cannot be mistaken for evidence that runs happened.
 The bash wrapper turns 1 into a --strict failure and is report-only otherwise
-(with a stderr warning when the runner failed).
+(with a stderr warning when the runner failed); the wrapper maps the
+--require-executed VACUITY failure (3) to its own exit 3 in every mode.
 """
 import hashlib
 import importlib.util
@@ -426,11 +431,20 @@ def main(argv):
             file=sys.stderr,
         )
         return 2
-    if len(argv) < 4:
-        print("usage: import_execution_equivalence_run.py <ROOT> <BIN> <TMP>",
-              file=sys.stderr)
-        return 0
-    root, bin_, tmp = argv[1], argv[2], argv[3]
+    args = list(argv[1:])
+    require_executed = "--require-executed" in args
+    positional = [a for a in args if a != "--require-executed"]
+    unknown = [a for a in positional if a.startswith("-")]
+    if unknown:
+        print("unknown argument: %s" % unknown[0], file=sys.stderr)
+        print("usage: import_execution_equivalence_run.py <ROOT> <BIN> <TMP> "
+              "[--require-executed]", file=sys.stderr)
+        return 2
+    if len(positional) < 3:
+        print("usage: import_execution_equivalence_run.py <ROOT> <BIN> <TMP> "
+              "[--require-executed]", file=sys.stderr)
+        return 2
+    root, bin_, tmp = positional[0], positional[1], positional[2]
     timeout = int(os.environ.get("OXO_EXEC_EQUIV_TIMEOUT", "300"))
     expect = load_expectations()
     expect.ROOT = root
@@ -472,7 +486,15 @@ def main(argv):
         print("RECORDS\t%s" % records_path)
     # Exit non-zero iff an executed fixture drifted, so the wrapper --strict
     # branch is falsifiable; an all-SKIPPED (or all-MATCHED, or all
-    # NO_ARTIFACTS) run stays 0.
+    # NO_ARTIFACTS) run stays 0. --require-executed makes an all-SKIPPED run
+    # an explicit non-vacuity failure with its own exit code (3), distinct
+    # from drift (1).
+    if require_executed and tally["EXECUTED"] == 0:
+        print("REQUIRE-EXECUTED: no fixture executed (%d/%d SKIPPED) -- "
+              "refusing the vacuous green tally. Install the runtimes/backends "
+              "or drop --require-executed for a report-only run."
+              % (tally["SKIPPED"], len(rows)), file=sys.stderr)
+        return 3
     return 1 if tally["DRIFTED"] else 0
 
 

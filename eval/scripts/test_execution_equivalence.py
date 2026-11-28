@@ -265,5 +265,206 @@ class PerRunRecordingTests(unittest.TestCase):
                     self.assertIn("usage", rec)
 
 
+class RequireExecutedRunnerTests(unittest.TestCase):
+    """The #1445 L2b-2b non-vacuity mode: --require-executed turns an
+    all-SKIPPED run into an explicit failure (exit 3), distinct from drift
+    (exit 1), while the default report-only and --strict semantics stay
+    unchanged."""
+
+    def _root_with_fixtures(self, d):
+        base = Path(d) / "tests" / "fixtures" / "execution-equivalence"
+        for fx in expect.fixture_names():
+            (base / fx).mkdir(parents=True)
+        return d
+
+    def _main_rc(self, root, d, make_rec, extra=()):
+        argv = ["prog", root, "/bin/true", d] + list(extra)
+        side = lambda fd, fx, arm, *a, **k: dict(make_rec(fx, arm))
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(runner, "run_arm", side_effect=side), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            rc = runner.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_require_executed_fails_when_all_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root_with_fixtures(d)
+            make = lambda fx, arm: _arm(False, why="unreachable")
+            rc, _out, err = self._main_rc(root, d, make, ["--require-executed"])
+        self.assertEqual(rc, 3)
+        self.assertIn("REQUIRE-EXECUTED", err)
+        self.assertIn("SKIPPED", err)
+
+    def test_require_executed_passes_when_matched(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root_with_fixtures(d)
+            make = lambda fx, arm: _arm(True, _full(fx))
+            rc, out, err = self._main_rc(root, d, make, ["--require-executed"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("MATCHED=3", out)
+
+    def test_require_executed_keeps_drift_exit_1(self):
+        # A drifted fixture DID execute, so non-vacuity is satisfied; drift
+        # keeps its own exit code and must not be remapped to 3.
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root_with_fixtures(d)
+            make = lambda fx, arm: _arm(
+                True, _full(fx, "b" if arm == "nextflow" else "a"))
+            rc, _out, _err = self._main_rc(
+                root, d, make, ["--require-executed"])
+        self.assertEqual(rc, 1)
+
+    def test_default_all_skipped_stays_zero_without_the_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root_with_fixtures(d)
+            make = lambda fx, arm: _arm(False, why="unreachable")
+            rc, _out, _err = self._main_rc(root, d, make)
+        self.assertEqual(rc, 0)
+
+    def test_require_executed_takes_effect_even_with_strict(self):
+        # --strict alone never fails on SKIPPED; combining it with the new
+        # flag must surface the vacuity failure as 3.
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root_with_fixtures(d)
+            make = lambda fx, arm: _arm(False, why="unreachable")
+            rc, _out, _err = self._main_rc(root, d, make, ["--require-executed"])
+        self.assertEqual(rc, 3)
+
+
+class WrapperRequireExecutedTests(unittest.TestCase):
+    """End-to-end wrapper tests (real bash + runner, stubbed engines only, no
+    provider/network). Proves the shell contract, not just the Python one."""
+
+    WRAPPER = ROOT / "scripts" / "execution-equivalence.sh"
+
+    def _all_declared_outputs(self):
+        paths = []
+        for fx in expect.FIXTURES:
+            for rel in fx["declared_outputs"]:
+                if rel not in paths:
+                    paths.append(rel)
+        return paths
+
+    def _engine_stub(self, path, content="eq-stub\n"):
+        rels = repr(self._all_declared_outputs())
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "if any('version' in a for a in sys.argv[1:]):\n"
+            "    print('stub-engine 9.9.9')\n"
+            "    sys.exit(0)\n"
+            "for rel in %s:\n"
+            "    os.makedirs(os.path.dirname(rel) or '.', exist_ok=True)\n"
+            "    with open(rel, 'w') as fh:\n"
+            "        fh.write(%r)\n"
+            "sys.exit(0)\n" % (rels, content))
+        path.chmod(0o755)
+        return path
+
+    def _run(self, bin_, env_extra, args=(), path_dir=None):
+        env = dict(os.environ)
+        env.update(env_extra)
+        if path_dir is not None:
+            env["PATH"] = str(path_dir) + os.pathsep + env.get("PATH", "")
+        return subprocess.run(
+            ["bash", str(self.WRAPPER)] + list(args) + ["--bin", str(bin_)],
+            capture_output=True, text=True, env=env)
+
+    def _python_stub(self, path, rc):
+        path.write_text("#!/bin/sh\nexit %d\n" % rc)
+        path.chmod(0o755)
+        return path
+
+    def test_all_skipped_require_executed_exits_3(self):
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "oxo-flow-stub"
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            env = {"EQ_NEXTFLOW_BIN": "absent-1445",
+                   "EQ_SNAKEMAKE_BIN": "absent-1445"}
+            p = self._run(stub, env, ["--require-executed"])
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("REQUIRE-EXECUTED", p.stderr)
+        self.assertIn("SKIPPED=3", p.stdout)
+
+    def test_all_skipped_strict_still_exits_0(self):
+        # The pre-existing --strict contract is unchanged: SKIPPED alone is
+        # not drift, so --strict stays green on an engine-less host.
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "oxo-flow-stub"
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            env = {"EQ_NEXTFLOW_BIN": "absent-1445",
+                   "EQ_SNAKEMAKE_BIN": "absent-1445"}
+            p = self._run(stub, env, ["--strict"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_executed_matched_run_passes_require_executed(self):
+        with tempfile.TemporaryDirectory() as d:
+            stub = self._engine_stub(Path(d) / "engine-stub")
+            env = {"EQ_NEXTFLOW_BIN": str(stub),
+                   "EQ_SNAKEMAKE_BIN": str(stub)}
+            p = self._run(stub, env, ["--require-executed"])
+            p_strict = self._run(
+                stub, env, ["--strict", "--require-executed"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("MATCHED=3", p.stdout)
+        self.assertIn("SKIPPED=0", p.stdout)
+        self.assertEqual(p_strict.returncode, 0,
+                         p_strict.stdout + p_strict.stderr)
+
+    def test_strict_drift_semantics_unchanged(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self._engine_stub(Path(d) / "engine-a", "a\n")
+            b = self._engine_stub(Path(d) / "engine-b", "b\n")
+            env = {"EQ_NEXTFLOW_BIN": str(b),
+                   "EQ_SNAKEMAKE_BIN": str(a)}
+            report = self._run(a, env)
+            req_only = self._run(a, env, ["--require-executed"])
+            strict = self._run(a, env, ["--strict"])
+            strict_req = self._run(
+                a, env, ["--strict", "--require-executed"])
+        self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+        self.assertIn("DRIFTED=3", report.stdout)
+        # Drift is a completed report: --require-executed alone must not turn
+        # report-only drift into a failure.
+        self.assertEqual(req_only.returncode, 0,
+                         req_only.stdout + req_only.stderr)
+        self.assertEqual(strict.returncode, 1,
+                         strict.stdout + strict.stderr)
+        self.assertEqual(strict_req.returncode, 1,
+                         strict_req.stdout + strict_req.stderr)
+
+    def test_missing_bin_value_is_usage_error(self):
+        env = dict(os.environ)
+        p = subprocess.run(
+            ["bash", str(self.WRAPPER), "--bin"],
+            capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("usage:", p.stderr)
+
+    def test_require_executed_fails_closed_on_runner_error(self):
+        # A harness error (here: python3 exits 2) must not look green merely
+        # because report-only mode swallows non-drift statuses. With the flag
+        # set, the runner's status is surfaced.
+        with tempfile.TemporaryDirectory() as d:
+            stub = self._engine_stub(Path(d) / "engine-stub")
+            bindir = Path(d) / "fake-python"
+            bindir.mkdir()
+            self._python_stub(bindir / "python3", 2)
+            env = {"EQ_NEXTFLOW_BIN": "absent-1445",
+                   "EQ_SNAKEMAKE_BIN": "absent-1445"}
+            flagged = self._run(
+                stub, env, ["--require-executed"], path_dir=bindir)
+            report_only = self._run(stub, env, path_dir=bindir)
+        self.assertEqual(flagged.returncode, 2,
+                         flagged.stdout + flagged.stderr)
+        self.assertIn("harness did not complete", flagged.stderr)
+        # Without the flag, report-only still exits 0 (unchanged contract).
+        self.assertEqual(report_only.returncode, 0,
+                         report_only.stdout + report_only.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

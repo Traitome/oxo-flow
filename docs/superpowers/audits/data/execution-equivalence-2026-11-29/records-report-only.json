@@ -1,0 +1,290 @@
+{
+  "container": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+  "executed": 3,
+  "fixtures": {
+    "expand_filter": {
+      "nextflow": {
+        "arm": "nextflow",
+        "command": "/tmp/eq-1445-20261129/bin/nextflow run main.nf -work-dir /tmp/tmp.JYLBQzxVfs/expand_filter/nextflow/../expand_filter-nxf-work -ansi-log false -with-docker",
+        "engine_version": "N E X T F L O W",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "container directive needs a bash-bearing image (python:3.12-slim)"
+        ],
+        "outputs": {
+          "quant/s1.sf": "a4ccc89301565404995836d2b6249e1210fe98810cab1c0ccfdd8e59b5b3692d",
+          "quant/s2.sf": "f4b5f0c492e4e1ccea0c3b08349f4a65fd17854876fef0e7a8c5e52c3222504b",
+          "quant/s3.sf": "1dd2ae975d7fe279d386c3e9aadf16b5ecac1eaeca1910d72336d528d2113554",
+          "results/kept.tsv": "35f8aaedc4c11823406a86e16bab08ea7ce5595e871b6f712f58c206c17b53d2"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 10.73,
+        "usage": {
+          "block_io_in_delta": 72,
+          "block_io_out_delta": 96376,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      },
+      "oxo-flow": {
+        "arm": "oxo-flow",
+        "command": "/tmp/eq-1445-20261129/repo/target/debug/oxo-flow run workflow.oxoflow -j 2",
+        "engine_version": "oxo-flow 0.32.0",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "native engine; per-rule [rules.environment] docker directive"
+        ],
+        "outputs": {
+          "quant/s1.sf": "a4ccc89301565404995836d2b6249e1210fe98810cab1c0ccfdd8e59b5b3692d",
+          "quant/s2.sf": "f4b5f0c492e4e1ccea0c3b08349f4a65fd17854876fef0e7a8c5e52c3222504b",
+          "quant/s3.sf": "1dd2ae975d7fe279d386c3e9aadf16b5ecac1eaeca1910d72336d528d2113554",
+          "results/kept.tsv": "35f8aaedc4c11823406a86e16bab08ea7ce5595e871b6f712f58c206c17b53d2"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 1.39,
+        "usage": {
+          "block_io_in_delta": 336,
+          "block_io_out_delta": 240,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      },
+      "snakemake": {
+        "arm": "snakemake",
+        "command": "/tmp/eq-1445-20261129/bin/snakemake --use-singularity --config container=/tmp/py312.sif -j 2 --singularity-args -B /tmp",
+        "engine_version": "9.27.2",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "container supplied via --config container=<SIF|docker://...>"
+        ],
+        "outputs": {
+          "quant/s1.sf": "a4ccc89301565404995836d2b6249e1210fe98810cab1c0ccfdd8e59b5b3692d",
+          "quant/s2.sf": "f4b5f0c492e4e1ccea0c3b08349f4a65fd17854876fef0e7a8c5e52c3222504b",
+          "quant/s3.sf": "1dd2ae975d7fe279d386c3e9aadf16b5ecac1eaeca1910d72336d528d2113554",
+          "results/kept.tsv": "35f8aaedc4c11823406a86e16bab08ea7ce5595e871b6f712f58c206c17b53d2"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 3.47,
+        "usage": {
+          "block_io_in_delta": 288,
+          "block_io_out_delta": 200,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      }
+    },
+    "qc_stats": {
+      "nextflow": {
+        "arm": "nextflow",
+        "command": "/tmp/eq-1445-20261129/bin/nextflow run main.nf -work-dir /tmp/tmp.JYLBQzxVfs/qc_stats/nextflow/../qc_stats-nxf-work -ansi-log false -with-docker",
+        "engine_version": "N E X T F L O W",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "container directive needs a bash-bearing image (python:3.12-slim)"
+        ],
+        "outputs": {
+          "qc/s1.stats.txt": "7600bc161e78186e69a93941dbe84b322527a2aeb8fa0a37db03b8845e68edbf",
+          "qc/s2.stats.txt": "bc3bba462a6fea147db0f73fefc5cf1066b4e9536c881c9634f92a0f0da0d605",
+          "qc/s3.stats.txt": "7b8fa6d21e610fa6ba5371806375dcab848ec879ead3d429c3443f883bb7109f"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 10.23,
+        "usage": {
+          "block_io_in_delta": 480,
+          "block_io_out_delta": 96264,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      },
+      "oxo-flow": {
+        "arm": "oxo-flow",
+        "command": "/tmp/eq-1445-20261129/repo/target/debug/oxo-flow run workflow.oxoflow -j 2",
+        "engine_version": "oxo-flow 0.32.0",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "native engine; per-rule [rules.environment] docker directive"
+        ],
+        "outputs": {
+          "qc/s1.stats.txt": "7600bc161e78186e69a93941dbe84b322527a2aeb8fa0a37db03b8845e68edbf",
+          "qc/s2.stats.txt": "bc3bba462a6fea147db0f73fefc5cf1066b4e9536c881c9634f92a0f0da0d605",
+          "qc/s3.stats.txt": "7b8fa6d21e610fa6ba5371806375dcab848ec879ead3d429c3443f883bb7109f"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 1.07,
+        "usage": {
+          "block_io_in_delta": 0,
+          "block_io_out_delta": 184,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      },
+      "snakemake": {
+        "arm": "snakemake",
+        "command": "/tmp/eq-1445-20261129/bin/snakemake --use-singularity --config container=/tmp/py312.sif -j 2 --singularity-args -B /tmp",
+        "engine_version": "9.27.2",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "container supplied via --config container=<SIF|docker://...>"
+        ],
+        "outputs": {
+          "qc/s1.stats.txt": "7600bc161e78186e69a93941dbe84b322527a2aeb8fa0a37db03b8845e68edbf",
+          "qc/s2.stats.txt": "bc3bba462a6fea147db0f73fefc5cf1066b4e9536c881c9634f92a0f0da0d605",
+          "qc/s3.stats.txt": "7b8fa6d21e610fa6ba5371806375dcab848ec879ead3d429c3443f883bb7109f"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 3.06,
+        "usage": {
+          "block_io_in_delta": 16,
+          "block_io_out_delta": 160,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      }
+    },
+    "rnaseq_chain": {
+      "nextflow": {
+        "arm": "nextflow",
+        "command": "/tmp/eq-1445-20261129/bin/nextflow run main.nf -work-dir /tmp/tmp.JYLBQzxVfs/rnaseq_chain/nextflow/../rnaseq_chain-nxf-work -ansi-log false -with-docker",
+        "engine_version": "N E X T F L O W",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "container directive needs a bash-bearing image (python:3.12-slim)"
+        ],
+        "outputs": {
+          "counts/s1.tsv": "f0e6554702e0a1aeb6a18c4669e6bc68f7b0bb4f3193de580c3b2473ae2a77f9",
+          "counts/s2.tsv": "7c68e499d144920a57f8b90dc00924494f25e5029c320a2f17ac7a96dbd76609",
+          "counts/s3.tsv": "8f7b7f3fe3324c6fb50584fd48d8471998f76cd174528f6321c0041ee1f9bd9a",
+          "report/summary.tsv": "f1fb3344bf0470e5e7a06a9b72e57dcc54bd84edf23638bf4c3db3593d29796d",
+          "trimmed/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+          "trimmed/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+          "trimmed/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 12.28,
+        "usage": {
+          "block_io_in_delta": 35000,
+          "block_io_out_delta": 96712,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 289700
+        },
+        "why": null
+      },
+      "oxo-flow": {
+        "arm": "oxo-flow",
+        "command": "/tmp/eq-1445-20261129/repo/target/debug/oxo-flow run workflow.oxoflow -j 2",
+        "engine_version": "oxo-flow 0.32.0",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "native engine; per-rule [rules.environment] docker directive"
+        ],
+        "outputs": {
+          "counts/s1.tsv": "f0e6554702e0a1aeb6a18c4669e6bc68f7b0bb4f3193de580c3b2473ae2a77f9",
+          "counts/s2.tsv": "7c68e499d144920a57f8b90dc00924494f25e5029c320a2f17ac7a96dbd76609",
+          "counts/s3.tsv": "8f7b7f3fe3324c6fb50584fd48d8471998f76cd174528f6321c0041ee1f9bd9a",
+          "report/summary.tsv": "f1fb3344bf0470e5e7a06a9b72e57dcc54bd84edf23638bf4c3db3593d29796d",
+          "trimmed/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+          "trimmed/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+          "trimmed/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 4.23,
+        "usage": {
+          "block_io_in_delta": 126912,
+          "block_io_out_delta": 448,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 57412
+        },
+        "why": null
+      },
+      "snakemake": {
+        "arm": "snakemake",
+        "command": "/tmp/eq-1445-20261129/bin/snakemake --use-singularity --config container=/tmp/py312.sif -j 2 --singularity-args -B /tmp",
+        "engine_version": "9.27.2",
+        "exit": 0,
+        "missing": [],
+        "notes": [
+          "container supplied via --config container=<SIF|docker://...>"
+        ],
+        "outputs": {
+          "counts/s1.tsv": "f0e6554702e0a1aeb6a18c4669e6bc68f7b0bb4f3193de580c3b2473ae2a77f9",
+          "counts/s2.tsv": "7c68e499d144920a57f8b90dc00924494f25e5029c320a2f17ac7a96dbd76609",
+          "counts/s3.tsv": "8f7b7f3fe3324c6fb50584fd48d8471998f76cd174528f6321c0041ee1f9bd9a",
+          "report/summary.tsv": "f1fb3344bf0470e5e7a06a9b72e57dcc54bd84edf23638bf4c3db3593d29796d",
+          "trimmed/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+          "trimmed/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+          "trimmed/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b"
+        },
+        "ran": true,
+        "restart_exit": 0,
+        "restart_same": true,
+        "seconds": 4.35,
+        "usage": {
+          "block_io_in_delta": 77208,
+          "block_io_out_delta": 328,
+          "block_io_units": "ru_inblock/ru_oublock deltas (blocks); peak_rss_rusage_maxrss is an OS-dependent-unit high-water across reaped children, not a per-run exact peak when a predecessor was heavier",
+          "peak_rss_rusage_maxrss": 294920
+        },
+        "why": null
+      }
+    }
+  },
+  "import_corpus_supported": [
+    "nextflow/nfcore_faidx.ok.nf",
+    "nextflow/nfcore_module.ok.nf",
+    "nextflow/rnaseq.ok.nf",
+    "nextflow/samtools_sort.ok.nf",
+    "snakemake/expand.ok.smk",
+    "snakemake/rnaseq.ok.smk",
+    "snakemake/rseqc_stat.ok.smk",
+    "snakemake/training_faidx.ok.smk"
+  ],
+  "tally": {
+    "DRIFTED": 0,
+    "MATCHED": 3,
+    "SKIPPED": 0
+  },
+  "verdicts": {
+    "expand_filter": [
+      "MATCHED",
+      "all declared outputs byte-identical across three arms"
+    ],
+    "qc_stats": [
+      "MATCHED",
+      "all declared outputs byte-identical across three arms"
+    ],
+    "rnaseq_chain": [
+      "MATCHED",
+      "all declared outputs byte-identical across three arms"
+    ]
+  }
+}

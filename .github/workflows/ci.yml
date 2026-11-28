@@ -374,6 +374,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.sync-version.outputs.updated_sha || github.sha }}
+          # Full history: eval/scripts/test_execution_evidence.py verifies the
+          # recorded as-run instrument hashes against the evidence's source
+          # commit; a depth-1 checkout would always skip that check.
+          fetch-depth: 0
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
