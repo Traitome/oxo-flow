@@ -3,10 +3,10 @@ evidence (#1445 L2b-2b).
 
 The as-run raw records, host identity, instrument hashes and fixture hashes
 are committed under docs/superpowers/audits/data/execution-equivalence-2026-11-29/.
-This test re-derives every recomputable field with the evidence's own
-build_evidence.py and fails on any drift: a changed record file, a changed
-fixture, a changed input, or a hand-edited evidence.json cannot silently
-leave a stale green claim.
+This test re-derives every recomputable field with
+scripts/execution_equivalence_evidence.py and fails on any drift: a changed
+record file, a changed fixture, a changed input, or a hand-edited
+evidence.json cannot silently leave a stale green claim.
 
 No provider/network calls, no engines: it reads committed files only.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE_DIR = (ROOT / "docs" / "superpowers" / "audits" / "data"
                 / "execution-equivalence-2026-11-29")
-TOOL = EVIDENCE_DIR / "build_evidence.py"
+TOOL = ROOT / "scripts" / "execution_equivalence_evidence.py"
 # The 2026-11-21 report's case_manifest_sha256. The fixtures are frozen: a
 # silent fixture edit would invalidate the historical and current campaigns.
 HISTORICAL_FIXTURE_MANIFEST = (

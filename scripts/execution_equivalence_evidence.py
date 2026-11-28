@@ -2,7 +2,8 @@
 """Build and check the machine-readable summary of the 2026-11-29 as-run
 execution-equivalence evidence (#1445 L2b-2b).
 
-The evidence directory commits what used to be ephemeral:
+The evidence directory (docs/superpowers/audits/data/execution-equivalence-2026-11-29/)
+commits what used to be ephemeral:
 
   identity.json                         captured on the measurement host
   records-report-only.json              runner records, report-only run
@@ -18,8 +19,8 @@ declared-output SHA-256 set in all three engines; anything else is an error,
 not a silent pass.
 
 Usage:
-  build_evidence.py --write <repo_root> <evidence_dir>
-  build_evidence.py --check <repo_root> <evidence_dir>
+  execution_equivalence_evidence.py --write <repo_root> <evidence_dir>
+  execution_equivalence_evidence.py --check <repo_root> <evidence_dir>
 """
 import hashlib
 import json
@@ -48,8 +49,8 @@ RUNS = {
         "flags": ["--strict", "--require-executed"],
     },
 }
-# Built without spelling the absolute prefixes literally: committed evidence
-# tooling under data/ is itself scanned by eval/scripts/test_evidence_path_hygiene.py.
+# Built without spelling the absolute prefixes literally, so this source file
+# would also stay clean if it ever moved back under the scanned evidence tree.
 FORBIDDEN_PATH_MARKERS = tuple("/" + part + "/" for part in ("home", "Users"))
 
 

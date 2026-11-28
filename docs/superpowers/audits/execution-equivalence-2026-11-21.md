@@ -369,9 +369,11 @@ committed evidence is under
 `records-*.json` raw per-run records (command, exit, wall seconds, rusage,
 per-arm engine version, output SHA-256 map, restart probe), the two console
 transcripts with `.rc` files, and `evidence.json` (instrument/fixture/input
-hashes plus record/transcript hashes). `build_evidence.py --check` re-derives
-`evidence.json` and fails on drift; `eval/scripts/test_execution_evidence.py`
-runs it under `make eval-tests`.
+hashes plus record/transcript hashes). The tooling is outside the data tree:
+`scripts/execution_equivalence_identity.py` captured the host identity and
+`scripts/execution_equivalence_evidence.py --check` re-derives `evidence.json`
+and fails on drift; `eval/scripts/test_execution_evidence.py` runs it under
+`make eval-tests`.
 
 ### 10.2 Results
 

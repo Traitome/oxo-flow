@@ -209,7 +209,7 @@ verdict to SOUND; the residual limits are listed.
   §10.2). Raw per-run records, host identity, exact commands, and the as-run
   runner/wrapper/truth-table hashes are committed at
   [`data/execution-equivalence-2026-11-29/`](data/execution-equivalence-2026-11-29/);
-  `build_evidence.py --check` and
+  `scripts/execution_equivalence_evidence.py --check` and
   `eval/scripts/test_execution_evidence.py` re-derive the summary and fail on
   record/fixture/input drift.
 - **Non-vacuity.** `--strict` fails only on drift, so an all-SKIPPED run

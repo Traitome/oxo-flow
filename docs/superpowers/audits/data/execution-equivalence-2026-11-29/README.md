@@ -54,8 +54,11 @@ for the full report.
 | `run-report-only.log` / `.rc` | Console transcript and true exit code (0) |
 | `run-strict-require-executed.log` / `.rc` | Console transcript and true exit code (0) |
 | `evidence.json` | Machine-derived summary: instrument hashes, fixture/input hashes, per-run record/transcript hashes, tallies, verdicts |
-| `collect_identity.py` | Host-identity collector used for this run |
-| `build_evidence.py` | `--write` derives `evidence.json`; `--check` re-derives and fails on drift |
+
+The tooling lives outside this data directory, in `scripts/` (a data tree
+that the evidence-path-hygiene gate scans stays pure data):
+`scripts/execution_equivalence_identity.py` captured the host identity, and
+`scripts/execution_equivalence_evidence.py` derives `evidence.json`.
 
 ## Reproduce
 
@@ -75,14 +78,14 @@ EQ_RECORDS_PATH=<evidence>/records-strict-require-executed.json \
   --bin target/debug/oxo-flow
 
 EQ_CAMPAIGN_DATE=2026-11-29 \
-  python3 <evidence>/collect_identity.py <repo_root> <evidence> \
+  python3 scripts/execution_equivalence_identity.py <repo_root> <evidence> \
   "$EQ_NEXTFLOW_BIN" "$EQ_SNAKEMAKE_BIN" "$EQ_SNAKEMAKE_CONTAINER"
-python3 <evidence>/build_evidence.py --write <repo_root> <evidence>
+python3 scripts/execution_equivalence_evidence.py --write <repo_root> <evidence>
 ```
 
-`make eval-tests` runs `build_evidence.py --check` through
-`eval/scripts/test_execution_evidence.py`, so a changed record file, fixture,
-input, or hand-edited `evidence.json` fails the gate.
+`make eval-tests` runs `scripts/execution_equivalence_evidence.py --check`
+through `eval/scripts/test_execution_evidence.py`, so a changed record file,
+fixture, input, or hand-edited `evidence.json` fails the gate.
 
 ## Non-vacuity mode
 

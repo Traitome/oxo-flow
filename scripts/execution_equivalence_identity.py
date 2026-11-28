@@ -7,8 +7,8 @@ campaign alias, and no IP address, hostname, or account path is recorded.
 The source commit and binary SHA-256 bind the measurement to the tree.
 
 Usage:
-  collect_identity.py <repo_root> <evidence_dir> <nextflow_bin> \\
-      <snakemake_bin> <snakemake_container>
+  execution_equivalence_identity.py <repo_root> <evidence_dir> \\
+      <nextflow_bin> <snakemake_bin> <snakemake_container>
 """
 import datetime
 import hashlib
