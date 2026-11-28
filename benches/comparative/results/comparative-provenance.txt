@@ -1,0 +1,34 @@
+# Comparative benchmark provenance addendum
+generated_utc=2026-11-28T15:15:23Z
+base_commit=4d5399d58e49be150dc281af6242bca3dbecf509
+head_commit=a905f5aedb70e98439d52cd69ca86862972314a9
+expected_binary_sha256=b7464e089d434ae06afbf9f422077d8e1bbe0dee9dd257267e8607653644574b
+binary_sha256=b7464e089d434ae06afbf9f422077d8e1bbe0dee9dd257267e8607653644574b
+compiled_inputs_changed=no
+paths_changed_since_base:
+  Makefile
+  benches/comparative/README.md
+  benches/comparative/check-provenance.sh
+  benches/comparative/drivers/nextflow_run.sh
+  benches/comparative/drivers/oxo_dry_run.sh
+  benches/comparative/drivers/oxo_run.sh
+  benches/comparative/drivers/prepare.sh
+  benches/comparative/drivers/snakemake_run.sh
+  benches/comparative/nextflow/echo_step.nf
+  benches/comparative/nextflow/generate_nextflow.py
+  benches/comparative/nextflow/hello.nf
+  benches/comparative/results/comparative-N10-identity.txt
+  benches/comparative/results/comparative-N10-proof.txt
+  benches/comparative/results/comparative-N10.json
+  benches/comparative/results/comparative-N100-identity.txt
+  benches/comparative/results/comparative-N100-proof.txt
+  benches/comparative/results/comparative-N100.json
+  benches/comparative/results/comparative-N1000-identity.txt
+  benches/comparative/results/comparative-N1000-proof.txt
+  benches/comparative/results/comparative-N1000.json
+  benches/comparative/run_comparison.sh
+  benches/comparative/snakemake/Snakefile
+  docs/superpowers/audits/fixture-contract-inventory.md
+  docs/superpowers/preregistration/AMENDMENTS.md
+assertion: no crates/, Cargo.toml, Cargo.lock, rust-toolchain* or */build.rs path changed
+between 4d5399d58e49be150dc281af6242bca3dbecf509 and a905f5aedb70e98439d52cd69ca86862972314a9; the measured binary is attributable to 4d5399d58e49be150dc281af6242bca3dbecf509.
