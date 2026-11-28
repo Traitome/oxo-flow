@@ -588,9 +588,13 @@ over time if you need a growth curve, not just one point):
 start_ns=$(date +%s%N)
 oxo-flow serve --mode personal --port 3000 &
 server_pid=$!
-until curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null; do
-  sleep 0.1
-done
+if ! timeout 30 bash -c \
+  'until curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null; do sleep 0.1; done'
+then
+  echo "server did not become healthy within 30 s" >&2
+  kill "$server_pid" 2>/dev/null || true
+  exit 1
+fi
 echo "startup: $(( ($(date +%s%N) - start_ns) / 1000000 )) ms"
 ps -o rss= -p "$server_pid"   # RSS in KiB at the first healthy answer
 kill "$server_pid"

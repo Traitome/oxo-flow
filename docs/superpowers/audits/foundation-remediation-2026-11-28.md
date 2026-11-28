@@ -231,7 +231,8 @@ This section records post-audit work on the user-facing unsourced numbers and
 non-vacuity wording identified in §3 item 6 / §4 L2. It does not upgrade any
 performance verdict; the residual limits are listed.
 
-- **Re-entry headline.** The `283.3×` cold/resume ratio is no longer a
+- **Re-entry headline.** The cold/resume ratio (≈283× from the displayed
+  seconds; 283.3× used the original unrounded timings) is no longer a
   headline. `ROADMAP.md` and
   [`reentry-2026-11.md`](reentry-2026-11.md) now report two metrics instead:
   a resume overhead of ≈0.37 ms per completed instance (0.59 s / 1609) and
@@ -245,7 +246,9 @@ performance verdict; the residual limits are listed.
   cluster" (75.1 vs 100.1 s) is removed from
   `docs/guide/src/commands/cluster.md`; the text now explains the mechanism,
   states that the gain is workload-dependent, and labels the single field
-  trial as unverified with no committed benchmark artifact. No data was
+  trial as unverified with no committed benchmark artifact. The private
+  dispatch comment in `crates/oxo-flow-cli/src/commands/cluster.rs` now
+  describes the same expectation without a speedup figure. No data was
   invented.
 - **Deployment startup/memory.** The `<0.1 s` / `~30 MB` / `~150 MB` table in
   `docs/guide/src/how-to/deploy-modes.md` is removed. The section now states
@@ -272,12 +275,15 @@ performance verdict; the residual limits are listed.
   `select` capability (pick exactly one hyperfine result by its own command
   string) and a `value` subfield plus `s2`/`s3`/`ms0`/`ms1` unit formats, so
   an arm reorder or a re-run that changes a median fails `make claims-check`
-  instead of silently aging the docs. Unit tests cover selection,
-  zero/duplicate matches, non-array input, a missing value field, and each
-  new format (`eval/scripts/test_claims_json_fields.py`). A companion
-  `performance.no_unsourced_absolutes` claim rejects the removed wording and
-  numbers if they return to README, the guide index, deploy-modes, cluster.md,
-  or ROADMAP.
+  instead of silently aging the docs. The claim descriptions scope this to
+  the table rows and the growth sentence; other derived prose (ratios,
+  per-rule times, rounded restatements) is not asserted. Unit tests cover
+  selection, zero/duplicate matches, non-array input, a missing value field,
+  and each new format (`eval/scripts/test_claims_json_fields.py`). A
+  companion `performance.no_unsourced_absolutes` claim rejects the removed
+  wording, the bare `283.3×`/`1.33×` claims, and spaced/unspaced unit
+  variants if they return to README, the guide index, deploy-modes,
+  cluster.md, or ROADMAP.
 - **Non-vacuity wording.** The execution-equivalence report now states at its
   harness description that `--strict` exits 0 on an all-SKIPPED run and
   points at the opt-in `--require-executed` gate (exit 3) added in §10.3; the
@@ -286,9 +292,10 @@ performance verdict; the residual limits are listed.
   fails hard on a missing binary; the real-world execution audit states that
   its non-vacuity comes from its recorded 2 executed / 2 matched, not from
   exit 0.
-- **Residual.** No performance number was added anywhere. The re-entry,
-  cluster, deployment, and GLM observations remain single-host/field
-  observations with no raw artifacts beyond the references cited; the
+- **Residual.** No new measurement was added; the per-instance and
+  avoided-work figures are arithmetic on previously reported wall times. The
+  re-entry, cluster, deployment, and GLM observations remain single-host/
+  field observations with no raw artifacts beyond the references cited; the
   comparative medians remain one host/session with the documented caveats in
   `benches/comparative/README.md`; PR-05 is still pending and no claim here is
   confirmatory.

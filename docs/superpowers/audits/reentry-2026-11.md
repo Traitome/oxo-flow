@@ -106,11 +106,12 @@ avoided — not a cold/resume ratio.
 > stability) with cold 251 s / resume 1.11 s — 0.69 ms of resume overhead per
 > completed instance and 249.89 s of cold work avoided. The cold/resume ratio
 > is **not** a constant speedup: it depends on the completed-instance count
-> and workload (283.3× at N=200 vs 78.8× at N=50 for the same harness), and
-> the rules are synthetic (`echo`/`sleep`) on a debug build. Treat every
-> wall-clock and derived number here as indicative, not as a benchmark of
-> real pipelines; the load-bearing claims are the identity-set equality, no
-> drops/duplicates, and resume stability.
+> and workload (≈283× at N=200 vs 78.8× at N=50 for the same harness; the
+> displayed walls give 282.97× at N=200, while 283.3× used the unrounded
+> timings), and the rules are synthetic (`echo`/`sleep`) on a debug build.
+> Treat every wall-clock and derived number here as indicative, not as a
+> benchmark of real pipelines; the load-bearing claims are the identity-set
+> equality, no drops/duplicates, and resume stability.
 
 Interpretation: the resume reconstructs the **identical** grown instance set
 (cold `completed_rules` == resume `completed_rules` == `dry-run --json`
