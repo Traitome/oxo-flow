@@ -3051,6 +3051,7 @@ dependencies = [
  "chrono",
  "clap",
  "crc32fast",
+ "criterion",
  "dashmap",
  "futures",
  "hex",

@@ -10,6 +10,10 @@ name: Bench
 #   * Default trigger measures the candidate (main) and the latest v* release
 #     tag IN THE SAME JOB on the same runner instance, so a comparison is not
 #     contaminated by runner-to-runner hardware variation.
+#   * Every crate that owns a benches/*.rs tree is measured (currently
+#     oxo-flow-core engine internals and oxo-flow-web production response
+#     types); targets are enumerated from each side's own Cargo.toml, so a
+#     baseline tag that predates a bench target simply measures fewer.
 #   * scripts/bench_regression.py applies scripts/bench-noise-policy.json: a
 #     named percentage threshold on criterion's mean point estimate, with
 #     explained per-benchmark overrides and an explicit ignore list.
@@ -171,24 +175,46 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/baseline-src"
-          # Enumerate the BASELINE's own [[bench]] targets: a release tag that
-          # predates `[lib] bench = false` would otherwise forward criterion
-          # flags to libtest and fail. Cargo accepts repeated --bench flags.
-          mapfile -t targets < <(
-            python3 -I "$GITHUB_WORKSPACE/scripts/bench_inventory.py" \
-              --list-targets \
-              --cargo-toml "$RUNNER_TEMP/baseline-src/crates/oxo-flow-core/Cargo.toml" |
-              sort
-          )
-          if [ "${#targets[@]}" -eq 0 ]; then
-            echo "::error::baseline has no [[bench]] targets"
+          # Enumerate each crate's OWN [[bench]] targets: a release tag that
+          # predates `[lib] bench = false`, a new bench crate, or a newly added
+          # target must never make cargo run a libtest binary (criterion flags
+          # would be rejected) or fail the whole measurement.
+          measured=0
+          for package in oxo-flow-core oxo-flow-web; do
+            if [ ! -d "crates/$package/benches" ]; then
+              echo "baseline: $package has no benches/ directory; skipping"
+              continue
+            fi
+            targets_text=$(python3 -I "$GITHUB_WORKSPACE/scripts/bench_inventory.py" \
+              --repo-root "$RUNNER_TEMP/baseline-src" \
+              --crate "$package" \
+              --list-targets) || {
+              echo "::error::baseline: failed to enumerate $package bench targets"
+              exit 1
+            }
+            targets=()
+            while IFS= read -r target; do
+              if [ -n "$target" ]; then
+                targets+=("$target")
+              fi
+            done <<< "$targets_text"
+            if [ "${#targets[@]}" -eq 0 ]; then
+              echo "baseline: $package has no [[bench]] targets; skipping"
+              continue
+            fi
+            bench_args=()
+            for target in "${targets[@]}"; do
+              bench_args+=(--bench "$target")
+            done
+            cargo bench --locked -p "$package" "${bench_args[@]}" \
+              -- --save-baseline baseline --noplot
+            measured=$((measured + ${#targets[@]}))
+          done
+          if [ "$measured" -eq 0 ]; then
+            echo "::error::baseline measured no criterion targets"
             exit 1
           fi
-          bench_args=()
-          for target in "${targets[@]}"; do
-            bench_args+=(--bench "$target")
-          done
-          cargo bench --locked -p oxo-flow-core "${bench_args[@]}" -- --save-baseline baseline --noplot
+          echo "baseline measured $measured criterion targets"
 
       - name: Record candidate environment
         run: |
@@ -202,18 +228,41 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
         run: |
           set -euo pipefail
-          mapfile -t targets < <(
-            python3 -I scripts/bench_inventory.py --list-targets | sort
-          )
-          if [ "${#targets[@]}" -eq 0 ]; then
-            echo "::error::candidate has no [[bench]] targets"
+          measured=0
+          for package in oxo-flow-core oxo-flow-web; do
+            if [ ! -d "crates/$package/benches" ]; then
+              echo "candidate: $package has no benches/ directory; skipping"
+              continue
+            fi
+            targets_text=$(python3 -I scripts/bench_inventory.py \
+              --crate "$package" \
+              --list-targets) || {
+              echo "::error::candidate: failed to enumerate $package bench targets"
+              exit 1
+            }
+            targets=()
+            while IFS= read -r target; do
+              if [ -n "$target" ]; then
+                targets+=("$target")
+              fi
+            done <<< "$targets_text"
+            if [ "${#targets[@]}" -eq 0 ]; then
+              echo "candidate: $package has no [[bench]] targets; skipping"
+              continue
+            fi
+            bench_args=()
+            for target in "${targets[@]}"; do
+              bench_args+=(--bench "$target")
+            done
+            cargo bench --locked -p "$package" "${bench_args[@]}" \
+              -- --save-baseline candidate --noplot
+            measured=$((measured + ${#targets[@]}))
+          done
+          if [ "$measured" -eq 0 ]; then
+            echo "::error::candidate measured no criterion targets"
             exit 1
           fi
-          bench_args=()
-          for target in "${targets[@]}"; do
-            bench_args+=(--bench "$target")
-          done
-          cargo bench --locked -p oxo-flow-core "${bench_args[@]}" -- --save-baseline candidate --noplot
+          echo "candidate measured $measured criterion targets"
 
       - name: Apply the regression policy
         env:

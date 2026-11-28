@@ -9,9 +9,17 @@ homepage.workspace = true
 description = "Web interface for the oxo-flow bioinformatics pipeline engine"
 rust-version.workspace = true
 
+# `cargo bench -p oxo-flow-web` must only run the criterion target below.
+# With the default `bench = true`, cargo also runs the lib and bin test
+# binaries in bench mode and forwards criterion flags to libtest, which
+# rejects them (`error: Unrecognized option: 'save-baseline'`).
+[lib]
+bench = false
+
 [[bin]]
 name = "oxo-flow-web"
 path = "src/main.rs"
+bench = false
 
 [dependencies]
 oxo-flow-core = { workspace = true }
@@ -59,6 +67,8 @@ hex = { workspace = true }
 postgres = ["sqlx/postgres"]
 
 [dev-dependencies]
+# Criterion only: the production binary keeps zero benchmark dependencies.
+criterion = { workspace = true }
 # The scripted provider is a test-only stub; its constructors are compiled
 # out of production builds. Enabling the feature here (dev-dependencies are
 # not built by `cargo build`) keeps `cargo test` able to install it while a
@@ -67,3 +77,10 @@ oxo-flow-ai = { workspace = true, features = ["test-scripted"] }
 # Independent verifier for the documented `X-OxoFlow-Signature` header in
 # the webhook mock-receiver tests (the production signer lives in core).
 hmac = { workspace = true }
+
+# Criterion bench over the REAL response types: a bench file without an entry
+# here compiles against the libtest harness and reports "0 tests" instead of
+# measuring. See crates/oxo-flow-core/benches/BENCHMARKS.md.
+[[bench]]
+name = "api_response"
+harness = false

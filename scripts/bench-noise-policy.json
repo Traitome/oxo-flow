@@ -3,9 +3,14 @@
   "default_threshold_pct": 10.0,
   "overrides": [
     {
-      "prefix": "api_response/run_status_json/10_nodes",
+      "prefix": "api_response/run_status/10_nodes",
       "threshold_pct": 20.0,
-      "reason": "sub-microsecond JSON serialisation of a 10-node payload; a 10% change is under 100 ns and can be dominated by timer/scheduler noise"
+      "reason": "serialising the real 10-node RunStatusResponse is a few microseconds; a 10% change is under a microsecond and can be dominated by timer/scheduler noise"
+    },
+    {
+      "prefix": "api_response/dag_status/10_nodes",
+      "threshold_pct": 20.0,
+      "reason": "serialising the real 10-node DagStatusResponse is a few microseconds; a 10% change is under a microsecond and can be dominated by timer/scheduler noise"
     },
     {
       "prefix": "header_inspection",
@@ -50,7 +55,7 @@
     {
       "prefix": "diagnostics",
       "threshold_pct": 15.0,
-      "reason": "synthetic substring matcher over 3 and 1000 log lines; short enough that noisy-neighbour scheduling shifts a few percent"
+      "reason": "the real 31-pattern engine over the committed failure-tail corpus, mention-only corpus, and 1000-line clean log runs in tens to hundreds of microseconds; noisy-neighbour scheduling shifts a few percent"
     },
     {
       "prefix": "dag_scale/parallel_groups/10_rules",

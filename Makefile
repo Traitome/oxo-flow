@@ -224,11 +224,12 @@ version-check:
 coverage:
 	cargo tarpaulin --workspace --out Xml --out Html --output-dir target/coverage
 
-## Run criterion micro-benchmarks. Criterion keeps its default `base` baseline
-## under target/criterion and may print a change summary, but the enforced
-## regression gate is bench-baseline -> bench-compare.
+## Run criterion micro-benchmarks in BOTH bench crates (oxo-flow-core engine
+## internals and oxo-flow-web production response types). Criterion keeps its
+## default `base` baseline under target/criterion and may print a change
+## summary, but the enforced regression gate is bench-baseline -> bench-compare.
 bench:
-	cargo bench --locked -p oxo-flow-core
+	cargo bench --locked -p oxo-flow-core -p oxo-flow-web
 
 ## Record the local criterion baseline (label `baseline`) used by
 ## bench-compare. Results live under target/criterion (gitignored): criterion
@@ -236,7 +237,7 @@ bench:
 ## baseline instead of committing one.
 bench-baseline:
 	python3 -I scripts/bench_env.py --output target/criterion/bench-env-baseline.json
-	cargo bench --locked -p oxo-flow-core -- --save-baseline baseline
+	cargo bench --locked -p oxo-flow-core -p oxo-flow-web -- --save-baseline baseline
 
 ## Re-measure (label `candidate`) and apply the same threshold/noise policy as
 ## .github/workflows/bench.yml (scripts/bench-noise-policy.json). Fails on a
@@ -244,7 +245,7 @@ bench-baseline:
 ## recorded baseline came from a different host/toolchain.
 bench-compare:
 	python3 -I scripts/bench_env.py --output target/criterion/bench-env-candidate.json
-	cargo bench --locked -p oxo-flow-core -- --save-baseline candidate
+	cargo bench --locked -p oxo-flow-core -p oxo-flow-web -- --save-baseline candidate
 	python3 -I scripts/bench_regression.py \
 		--baseline-root target/criterion --baseline-label baseline \
 		--candidate-root target/criterion --candidate-label candidate \
@@ -253,9 +254,10 @@ bench-compare:
 		--policy scripts/bench-noise-policy.json --require-env
 
 ## Fail when crates/oxo-flow-core/benches/BENCHMARKS.md's generated inventory
-## drifts from the bench targets/sources. The generator's unit tests run first
-## (drift, unregistered bench file, threshold and environment-mismatch
-## negative controls) so a broken checker cannot pass.
+## drifts from the bench crates' targets/sources (oxo-flow-core and
+## oxo-flow-web). The generator's unit tests run first (drift, unregistered
+## bench file, threshold and environment-mismatch negative controls) so a
+## broken checker cannot pass.
 bench-docs-check: bench-tools-test
 	python3 -I scripts/bench_inventory.py --check
 
