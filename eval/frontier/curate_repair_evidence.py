@@ -75,6 +75,12 @@ def sha256_bytes(data: bytes) -> str:
 def sanitize(text: str, replacements: list[tuple[str, str]]) -> str:
     for needle, replacement in replacements:
         text = text.replace(needle, replacement)
+    # Generic home prefixes: the runtime `Path.home()` replacement above only
+    # covers the current operator; another macOS/Linux user's home must not
+    # leak either. The bracketed patterns match a user segment, not the
+    # literal strings `/Users/` or `/home/` alone.
+    text = re.sub(r"/Users/[^/\s\"\\']+", "<home>", text)
+    text = re.sub(r"/home/[^/\s\"\\']+", "<home>", text)
     text = re.sub(r"/private/var/folders/[^\s\"\\']+", "<workdir>", text)
     text = re.sub(r"/var/folders/[^\s\"\\']+", "<workdir>", text)
     text = re.sub(r"/tmp/oxo-campaign/[^\s\"\\']+", "<session-dir>", text)
@@ -88,7 +94,7 @@ def campaign_replacements(logs_dir: Path) -> list[tuple[str, str]]:
         (str(logs_dir.parent), "<results>"),
         (str(logs_dir), "<results>"),
         (str(ROOT), "<repo>"),
-        ("/Users/wsx", "<home>"),
+        (str(Path.home()), "<home>"),
     ]
 
 
@@ -355,6 +361,14 @@ def main() -> None:
     parser.add_argument("--out-json", default=str(ROOT / DEFAULT_OUT_JSON))
     parser.add_argument("--out-dir", default=str(ROOT / DEFAULT_OUT_DIR))
     parser.add_argument("--raw-out", default=str(ROOT / DEFAULT_RAW_OUT))
+    parser.add_argument(
+        "--raw-summary-label",
+        default=None,
+        help=(
+            "Repo-relative path recorded in run.raw_summary (default: the "
+            "--raw-out path relative to the repository root)"
+        ),
+    )
     parser.add_argument("--date", default=DEFAULTS["date"])
     parser.add_argument("--timezone", default=DEFAULTS["timezone"])
     parser.add_argument(
@@ -392,11 +406,14 @@ def main() -> None:
     args = parser.parse_args()
 
     raw = json.loads(Path(args.summary).read_text())
-    raw_out = Path(args.raw_out).resolve()
-    try:
-        raw_summary = str(raw_out.relative_to(ROOT))
-    except ValueError:
-        raw_summary = str(raw_out)
+    if args.raw_summary_label:
+        raw_summary = args.raw_summary_label
+    else:
+        raw_out = Path(args.raw_out).resolve()
+        try:
+            raw_summary = str(raw_out.relative_to(ROOT))
+        except ValueError:
+            raw_summary = str(raw_out)
     identity = {
         "raw_summary": raw_summary,
         "date": args.date,

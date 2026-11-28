@@ -81,6 +81,27 @@ class InterpretationEvidenceTests(unittest.TestCase):
                     f"{stamp}/{seed}: forbid verdict",
                 )
 
+    def test_inventory_matches_the_documented_shape(self):
+        # The README documents ai.txt + as-run workflow for every seed, and
+        # run.stderr.log + report.md only for report-surface seeds; the four
+        # dry-run seeds must not claim run/report artifacts.
+        for provider in self.summary["providers"]:
+            stamp = provider["stamp"]
+            for recorded in provider["per_seed"]:
+                seed_dir = EVIDENCE_DIR / stamp / recorded["id"]
+                self.assertTrue((seed_dir / "ai.txt").is_file(), recorded["id"])
+                self.assertTrue((seed_dir / "workflow.oxoflow").is_file(), recorded["id"])
+                if recorded["surface"] == "dry-run":
+                    self.assertFalse(
+                        (seed_dir / "run.stderr.log").exists(), recorded["id"]
+                    )
+                    self.assertFalse((seed_dir / "report.md").exists(), recorded["id"])
+                else:
+                    self.assertTrue(
+                        (seed_dir / "run.stderr.log").is_file(), recorded["id"]
+                    )
+                    self.assertTrue((seed_dir / "report.md").is_file(), recorded["id"])
+
     def test_per_seed_evidence_exists_and_is_sanitized(self):
         for provider in self.summary["providers"]:
             stamp = provider["stamp"]

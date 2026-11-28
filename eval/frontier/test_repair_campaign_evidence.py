@@ -19,9 +19,13 @@ No provider call is made; the harness is not executed.
 
 import hashlib
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
+import curate_repair_evidence as curate
 from fault_injection import (
     FAULT_CASES,
     assess_case,
@@ -340,6 +344,62 @@ class RepairCampaignEvidenceTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("OXO_FLOW_AI_API_KEY", run["provider"]["credential_env_vars_present"])
+
+    def test_transformer_reproduces_the_committed_bytes(self):
+        with tempfile.TemporaryDirectory(prefix="oxo_curate_") as tmp:
+            tmp_path = Path(tmp)
+            out_json = tmp_path / "summary.json"
+            out_dir = tmp_path / "evidence"
+            raw_out = tmp_path / "live_summary.json"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(TRANSFORMER),
+                    "--summary",
+                    str(RAW_SUMMARY),
+                    "--logs-dir",
+                    str(EVIDENCE),
+                    "--out-json",
+                    str(out_json),
+                    "--out-dir",
+                    str(out_dir),
+                    "--raw-out",
+                    str(raw_out),
+                    "--raw-summary-label",
+                    str(RAW_SUMMARY.relative_to(ROOT)),
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(out_json.read_bytes(), SUMMARY.read_bytes())
+            self.assertEqual(raw_out.read_bytes(), RAW_SUMMARY.read_bytes())
+            for path in sorted(EVIDENCE.rglob("*")):
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(EVIDENCE)
+                copied = out_dir / rel
+                self.assertTrue(copied.is_file(), f"missing regenerated {rel}")
+                self.assertEqual(
+                    copied.read_bytes(), path.read_bytes(), f"drifted {rel}"
+                )
+
+    def test_transformer_derives_home_prefix_at_runtime(self):
+        source = TRANSFORMER.read_text()
+        home = str(Path.home())
+        self.assertNotIn(home, source)
+        self.assertIn("Path.home()", source)
+
+        replacements = curate.campaign_replacements(EVIDENCE)
+        self.assertIn((home, "<home>"), replacements)
+        sample = f"{home}/secret /Users/alice/x /home/bob/y"
+        cleaned = curate.sanitize(sample, replacements)
+        self.assertNotIn(home, cleaned)
+        self.assertNotIn("/Users/", cleaned)
+        self.assertNotIn("/home/", cleaned)
+        self.assertIn("<home>", cleaned)
 
     def test_run_identity_is_recorded(self):
         run = self.summary["run"]
