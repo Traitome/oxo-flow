@@ -1,0 +1,22 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:55:23.554802Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+**Summary**  
+The fastq-summary workflow ran one rule to count reads per sample and reported success. However, it immediately failed to find the input file, so the “success” is misleading.
+
+**Key metrics**  
+- **0.0 seconds runtime** — far too fast to actually process reads.  
+- **1 rule succeeded (exit 0)** — but the underlying decompression command failed.  
+- **Likely 0 reads counted** for sample_R1, because the file was missing.
+
+**Caveats**  
+- The exit status is false: stderr says `zcat: can't stat: data/reads/sample_R1.fastq.gz ... No such file or directory`. The pipeline exited 0 only because the last command (e.g., `wc -l`) still succeeded.  
+- The error mentions `.Z` (an old compression format), yet the filename ends in `.gz` — a likely path or extension mismatch.
+
+**Next steps**  
+- Check that `data/reads/sample_R1.fastq.gz` exists and is readable: run `ls -l data/reads/`.  
+- If the file is named differently (e.g., `.fastq.Z` or in another folder), update the workflow’s input path or rename the file.
+Report written to report.md

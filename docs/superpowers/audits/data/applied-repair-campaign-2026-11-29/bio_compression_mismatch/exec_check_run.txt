@@ -1,0 +1,7 @@
+index","status":"success","timestamp":"2026-11-28T19:21:16.790100+00:00"}
+  ✓ tabix_index (0.2s)
+2026-11-28T19:21:16.799562Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":3,"timestamp":"2026-11-28T19:21:16.799535+00:00","total_duration_ms":408}
+
+Done: 3 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 3 output files verified (115B total)

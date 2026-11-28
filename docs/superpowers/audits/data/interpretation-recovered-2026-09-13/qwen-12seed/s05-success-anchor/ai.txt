@@ -1,0 +1,24 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:46.427662Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary**  
+The demo workflow `hello-pipeline` ran two steps and both completed successfully.
+
+**Key metrics**  
+- **2/2 rules succeeded** — both steps finished without failure.  
+- **0 failed rules** — no errors were reported.  
+- **Total run time ~0.0 seconds** — the workflow finished almost instantly, as expected for a small demo.
+
+**Caveats**  
+- This was a minimal demo workflow, so success does not validate real biological data or analysis quality.  
+- Very fast run times mean there is little performance or workload behavior to assess.
+
+**Next steps**  
+- Inspect the actual outputs from `greet` and `wrap` to confirm they contain the expected content.  
+- Replace the demo steps with real analysis commands, then rerun and check both success status and output files.
+Report written to report.md

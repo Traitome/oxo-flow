@@ -1,0 +1,21 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:55:11.842950Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+**Summary**
+The `align-bam` workflow did not complete. Its single rule, `align_reads`, failed immediately, so no alignment was produced.
+
+**Key metrics**
+- **Rules succeeded: 0 of 1** — nothing ran to completion.
+- **Exit code 127** — in shell terms this specifically means "command not found," not a data or algorithm problem.
+- **Missing tool: `bwa-mem2`** — the aligner executable isn't installed or isn't on the PATH.
+
+**Caveats**
+This is an environment setup failure, not evidence that the sample or reference is bad. Until `bwa-mem2` is available, no conclusions about alignment quality, coverage, or variants are possible. The workflow also reported "no checkpoint benchmarks," so there are no timing baselines to compare against.
+
+**Next steps**
+1. Install `bwa-mem2` (for example via conda/mamba or the project's container image) and confirm `bwa-mem2 --version` runs in the same environment the workflow uses.
+2. Re-run `align_reads`; only after it succeeds should you interpret alignment metrics such as mapped reads and coverage.
+Report written to report.md

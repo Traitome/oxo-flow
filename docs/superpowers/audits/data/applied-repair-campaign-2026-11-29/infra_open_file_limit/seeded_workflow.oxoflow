@@ -1,0 +1,10 @@
+[workflow]
+name = "fault_test_nofile"
+
+[config]
+fd_limit = 1024
+
+[[rules]]
+name = "many_files_step"
+output = ["merged.vcf"]
+shell = "simtool fdpool --need-fd 4096 --have-fd {config.fd_limit} -o merged.vcf"

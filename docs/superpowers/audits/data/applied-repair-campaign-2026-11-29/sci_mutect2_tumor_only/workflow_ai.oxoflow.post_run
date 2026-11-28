@@ -1,0 +1,12 @@
+[workflow]
+name = "fault_test_mutect2"
+
+[[rules]]
+name = "call_somatic"
+input = ["tumor.bam"]
+output = ["raw_somatic.vcf"]
+shell = "gatk Mutect2 -R ref.fa -I tumor.bam -O raw_somatic.vcf"
+
+[ai]
+enabled = true
+auto_fix = "always"

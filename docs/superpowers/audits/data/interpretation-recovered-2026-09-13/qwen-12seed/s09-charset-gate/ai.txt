@@ -1,0 +1,23 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:02:12.832326Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary:** The per-sample QC workflow did not run successfully; one rule failed before producing any QC results.
+
+**Key metrics:**
+- **Rules run: 1** — only the sample QC step was attempted.
+- **Succeeded: 0** — no QC summary was generated.
+- **Failed: 1** — the failure was a naming/validation problem, not a data-quality result.
+
+**Caveats:** The failure comes from an unsafe sample identifier. Snakemake rejected the sample name because it contains a semicolon:
+
+> `validation error: Wildcard 'sample' has value 'sample;2' outside the safe default character set (^[A-Za-z0-9._/-]+$)`
+
+Do not trust downstream QC results from this run.
+
+**Next steps:** Rename the sample to a safe value, for example `sample_2` or `sample-2`, and update your sample sheet or configuration file. If `sample;2` came from parsing a combined field, fix the parsing so sample and replicate are separate fields.
+Report written to report.md

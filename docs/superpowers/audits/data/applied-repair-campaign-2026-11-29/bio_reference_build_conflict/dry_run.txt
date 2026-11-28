@@ -1,0 +1,10 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [SCI-VEP-OFFLINE-CACHE] annotate_variants: Variant Effect Predictor (VEP) runs without local --cache or --offline flags. Querying online Ensembl REST endpoints causes extreme latency and breaks offline reproducibility.
+    → download local VEP cache files and pass '--offline --cache --dir_cache <path>'
+  ⚠ [TYPE-004] annotate_variants: biological type mismatch from upstream rule 'call_germline' (default -> default): reference build conflict: producer aligned against 'GRCh37' (GRCh37), but consumer requires 'GRCh38' (GRCh38)
+    → realign reads against matching reference genome build or perform coordinate liftover
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-004] call_germline -> annotate_variants (default -> default): reference build conflict: producer aligned against 'GRCh37' (GRCh37), but consumer requires 'GRCh38' (GRCh38); hint: realign reads against matching reference genome build or perform coordinate liftover

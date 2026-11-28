@@ -1,0 +1,26 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:50:16.672597Z  INFO AI provider from env: claude (model: GLM)
+AI Result Interpretation
+  Model: GLM
+
+## Summary
+The workflow ran but failed at its only step. It could not find the input read file, so no count summaries were produced.
+
+## Key metrics
+- **0 of 1 rules succeeded** — nothing downstream can run until this is fixed.
+- **Exit code 1** — the very first command (`zcat`, which decompresses the read file) failed because the file isn't there.
+
+The decisive error line:
+> `zcat: can't stat: data/reads/sample_R1.fastq.gz ... No such file or directory`
+
+This means the file `data/reads/sample_R1.fastq.gz` does not exist at that location. It's a missing-input problem, not a computation error.
+
+## Caveats
+- Only one sample's path was tested before the run stopped — other samples may be missing too.
+- No timing benchmarks are available (expected for a failed run), so we can't say where time is spent.
+
+## Next steps
+1. Check what's actually in the reads folder: `ls data/reads/`. The file may have a different name (e.g., `sample1` vs `sample`, or `.fq.gz` instead of `.fastq.gz`).
+2. Update the input path in the workflow config to match the real filename (or re-upload/copy the FASTQ files into place), then rerun.
+Report written to report.md

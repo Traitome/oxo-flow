@@ -1,0 +1,21 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:50:38.303219Z  INFO AI provider from env: claude (model: GLM)
+AI Result Interpretation
+  Model: GLM
+
+## Summary
+The workflow's only rule, `pick_contig`, crashed (exit 1) before producing any statistics. The decisive error line is `KeyError: 'chrM'` — the script couldn't find a sequence named "chrM" in the reference FASTA file.
+
+## Key metrics
+- **Rules: 1 run, 0 succeeded, 1 failed** — a 0% success rate, so there is no usable output at all.
+- **Timings: none recorded** — the run stopped almost immediately, at the first step.
+
+## Caveats
+- The log doesn't show *why* "chrM" is missing. The most common cause is a naming mismatch: UCSC-style references call the mitochondrial contig "chrM", while Ensembl-style references call it "MT". An empty or truncated FASTA is also possible.
+- Because the script died while reading input, nothing downstream was generated — there are no partial results to trust.
+
+## Next steps
+1. List the contig names actually in your reference (e.g., `grep ">" reference.fa` or check the `.fai` index). If you see "MT" instead of "chrM", update line 12 of `pick_contig.py` to match (or handle both spellings).
+2. Re-run `contig-stats` after the fix, and consider adding a check that prints the available contig names if the expected one is absent.
+Report written to report.md

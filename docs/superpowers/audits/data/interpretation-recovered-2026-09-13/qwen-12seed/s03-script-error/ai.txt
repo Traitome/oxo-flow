@@ -1,0 +1,31 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:41.458374Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary**  
+The `contig-stats` workflow ran one rule, `pick_contig`, and it failed, so no per-contig statistics were produced.
+
+**Key metrics**  
+- **1 rule attempted**, **0 succeeded**, **1 failed**  
+- Failure cause: the script tried to load a FASTA entry named `chrM`, but that name was not found  
+- Decisive error: `KeyError: 'chrM'`
+
+**Caveats**  
+- The assembly may label the mitochondrial contig differently, for example `M`, `mtDNA`, `NC_001807`, or a random contig ID.  
+- Because the rule failed, downstream results should not be trusted or interpreted yet.
+
+**Next steps**  
+1. Check the FASTA headers in the input file, for example with:
+   ```bash
+   samtools faidx input.fasta
+   ```
+   or:
+   ```bash
+   grep '^>' input.fasta
+   ```
+2. Update `pick_contig.py` to use the actual mitochondrial contig name, or add logic to map common names like `chrM`, `M`, and `mtDNA` to the correct contig.
+Report written to report.md

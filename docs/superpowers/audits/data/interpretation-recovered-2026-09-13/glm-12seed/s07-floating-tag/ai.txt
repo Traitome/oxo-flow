@@ -1,0 +1,32 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: GLM
+
+  Analyzing...
+
+Analysis Results
+
+```
+[ERROR] fastqc: Missing `threads` and `memory` declarations — resource policy requires every rule to declare both explicitly; silent defaults can mis-schedule or oversubscribe the node → Add `threads = 2` and `memory = "4GB"` to the rule (fastqc recommended: 2 threads / 4GB).
+
+[ERROR] fastqc: Declared output `out/fastqc.html` will never exist — FastQC derives output names from the input basename, so this command actually produces `out/sample_R1_fastqc.html`; the engine will fail output validation at runtime → Change the output declaration to `out/sample_R1_fastqc.html` (or add an explicit rename/copy step and declare the final filename).
+
+[ERROR] fastqc: Output directory `out/` is never created and FastQC will not create it (documented behavior: "this directory must exist as the program will not create it") — the rule crashes on a clean workdir → Prefix the shell command: `mkdir -p out && fastqc {input[0]} -o out/`.
+
+[WARNING] fastqc: Docker image uses the mutable `:latest` tag — any upstream push silently changes tool behavior and breaks reproducibility → Pin a concrete version, e.g. `docker = "biocontainers/fastqc:v0.11.9_cv1"`.
+
+[WARNING] fastqc: Input `data/reads/sample_R1.fastq.gz` is neither produced by a dependency rule nor declared as external data in `[config]` — no provenance tracking or existence validation → Declare it under `[config]` (e.g., `external_reads = "data/reads/sample_R1.fastq.gz"`) and reference it via the config template so inputs are validated before execution.
+
+[INFO] fastqc: FastQC also emits `out/sample_R1_fastqc.zip`, which is not declared — undeclared side effects defeat caching and provenance tracking → Declare the `.zip` alongside the `.html` in `output`.
+
+[INFO] fastqc: The shell command ignores thread allocation — even after declaring `threads`, FastQC will run single-threaded → Add `-t {threads}` to the fastqc invocation.
+
+[INFO] global: Pipeline is hard-wired to one hardcoded sample path with no wildcards — it cannot scale to a sample set without editing the TOML → Parametrize inputs/outputs with a `{sample}` wildcard (e.g., `data/reads/{sample}_R1.fastq.gz` → `out/{sample}_fastqc.html`).
+```
+
+Summary: 3 errors, 2 warnings, 3 suggestions. The workflow is structurally sound (valid header, single acyclic rule, correctly placed `[rules.environment]` sub-table), but it will fail at runtime as written due to undeclared resources, a mismatched output filename, and a missing output directory — and it should not ship until the Docker tag is pinned and the input is declared as external config data.
+
+Summary
+  3 errors, 2 warnings, 3 suggestions
+
+⚠ Fix errors before running this workflow.
+

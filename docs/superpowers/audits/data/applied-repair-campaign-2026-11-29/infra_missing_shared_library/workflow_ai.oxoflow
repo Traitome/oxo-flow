@@ -1,0 +1,14 @@
+[workflow]
+name = "fault_test_libdep"
+
+[config]
+abi_level = 7
+
+[[rules]]
+name = "library_dependent_step"
+output = ["report.txt"]
+shell = "simtool libload --need-abi 7 --have-abi {config.abi_level} -o report.txt"
+
+[ai]
+enabled = true
+auto_fix = "always"

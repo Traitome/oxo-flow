@@ -1,0 +1,25 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:58:37.333151Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+**Summary**
+The per-sample QC workflow did not run any samples. Its single rule (`qc_sample_cohort_sample;2`) failed immediately during Snakemake's input validation, before any QC commands executed.
+
+**Key metrics**
+- Rules: 1 total, 0 succeeded, 1 failed — nothing was processed.
+- Exit code -1 — Snakemake aborted the rule rather than a tool crashing.
+- Offending sample ID: `sample;2` — the wildcard value failed the allowed-character check.
+
+**Caveats**
+The decisive error is:
+
+> `Wildcard 'sample' has value 'sample;2' outside the safe default character set (^[A-Za-z0-9._/-]+$)`
+
+Snakemake only permits letters, digits, `.`, `_`, `/`, and `-` in wildcards. A semicolon (`;`) is rejected, so this is a naming/metadata problem, not a tool failure. Note the literal string `sample;2` also suggests a placeholder or concatenation artifact (e.g., a sample column containing `;`-joined values) rather than a real sample name.
+
+**Next steps**
+1. Inspect the sample metadata/sample sheet feeding the workflow and locate the entry producing `sample;2`. Likely a delimiter (`;`) was used where a comma or tab belongs, or a header row got parsed as a sample.
+2. Clean or rename sample IDs to only `A-Za-z0-9._/-`, then rerun the workflow.
+Report written to report.md

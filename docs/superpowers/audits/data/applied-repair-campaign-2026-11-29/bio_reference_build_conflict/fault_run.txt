@@ -1,0 +1,27 @@
+  ✓ AI session: 20261128-191930-recover-5e4f8b83 | tokens: 1175 in + 5486 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:20:34.117409Z  INFO AI recovery analysis completed tokens_in=1175 tokens_out=5486
+2026-11-28T19:20:34.119666Z  INFO AI session saved to <session-dir>/20261128-191930-recover-5e4f8b83.json session=20261128-191930-recover-5e4f8b83
+
+Root Cause:
+The type-admission gate detected a **declared contract conflict**, not a runtime crash: `call_germline` produces a VCF whose `reference_build` is `GRCh37` (shell uses `-R b37.fa`, declared output type `vcf_b37`), while `annotate_variants` declares its input as `vcf_hg38` (i.e., GRCh38) and runs VEP with `--assembly GRCh38`. The two rules are internally self-consistent but mutually inconsistent — variant coordinates from a GRCh37 call cannot be annotated with a GRCh38 assembly, so the gate correctly blocks the run (exit 1, `[TYPE-004] reference build conflict`).
+Suggested Fix:
+Bring the **producer** (`call_germline`) into the GRCh38 contract that the consumer requires — this is the "realign reads against matching reference genome build" remedy named in the hint.
+
+In the `[[rules]]` block for `call_germline`:
+- `shell`: reference genome `-R b37.fa` → `-R hg38.fa`  *(GRCh38 reference)*
+- `[rules.types] outputs = { default = "vcf_b37" }` → `outputs = { default = "vcf_hg38" }`
+
+⚠ This assumes `in.bam` is (or will be) aligned against the GRCh38 reference. If `in.bam` is GRCh37-aligned, changing `-R` alone is **wrong** — GATK requires reads and reference to share a build, so an upstream realignment step (a *new rule*, not auto-fixable) is required. The alternative, if GRCh37 output is actually desired, is the mirror fix on the consumer: `--assembly GRCh38` → `--assembly GRCh37` and `inputs = { default = "vcf_hg38" }` → `{ default = "vcf_b37" }`.
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-004] call_germline -> annotate_variants (default -> default): reference build conflict: producer aligned against 'GRCh37' (GRCh37), but consumer requires 'GRCh38' (GRCh38); hint: realign reads against matching reference genome build or perform coordinate liftover

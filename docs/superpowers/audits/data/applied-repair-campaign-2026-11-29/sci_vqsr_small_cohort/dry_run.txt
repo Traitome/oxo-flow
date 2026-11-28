@@ -1,0 +1,20 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [SCI-VQSR-COHORT] recalibrate_variants: VariantRecalibrator trains on the cohort, but only 2 samples are in this run — GATK recommends a minimum of ~30 (and considerably more, on the order of 100, for targeted/exome data). The pilot will fail at this step for scientific reasons, not technical ones.
+    → stop the pilot before VQSR (-t <rule>) or use hard filtering (VariantFiltration with QD/FS/MQ) for small cohorts
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+Sample readiness: 2/2 complete, 0 waiting
+  1. recalibrate_variants  [run: never completed]
+     threads=1
+     outputs: ["recal.table"]
+     command: gatk VariantRecalibrator -R ref.fa -V raw.vcf -O recal.table
+     input ✓: raw.vcf
+
+Summary: 1 rules, total 1 threads declared, max 1 threads/rule
+         1 sample group, 0 pairs
+
+To execute:  oxo-flow run <workdir> -j 1

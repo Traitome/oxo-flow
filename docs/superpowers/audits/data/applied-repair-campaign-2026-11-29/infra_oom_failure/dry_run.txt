@@ -1,0 +1,15 @@
+
+Info: Using workflow file: <workdir>
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+  1. high_memory_step  [run: never completed]
+     threads=1
+     memory=2G
+     outputs: ["out.txt"]
+     command: simtool memhog --need-mb 8192 --have-mb 2048 -o out.txt
+
+Summary: 1 rules, total 1 threads declared, max 1 threads/rule
+         1 rule with memory requirements
+
+To execute:  oxo-flow run <workdir> -j 1

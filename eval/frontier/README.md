@@ -281,3 +281,12 @@ record references them, so every measured number traces to its evidence.
 The exit gate fails on: a static-detection regression for the static fault
 classes, a runtime-attribution regression for the infrastructure class, or
 any case whose reference repair does not execute to success.
+
+Because that results tree is gitignored, a campaign whose numbers are cited
+must copy its raw logs (sanitized) into `docs/superpowers/audits/data/`.
+The 2026-11-29 13-case regeneration is committed at
+`docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json`
+(machine-readable per-case summary) and
+`docs/superpowers/audits/data/applied-repair-campaign-2026-11-29/<fault_id>/`
+(sanitized per-case logs); `eval/frontier/test_repair_campaign_evidence.py`
+binds every summary count to those logs without calling a provider.

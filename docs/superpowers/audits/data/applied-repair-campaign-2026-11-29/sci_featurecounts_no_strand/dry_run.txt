@@ -1,0 +1,18 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [SCI-FEATURECOUNTS-STRAND] quantify_genes: featureCounts runs without an explicit strandness flag — the default is unstranded (-s 0), which miscounts stranded libraries.
+    → determine your library's strandedness from evidence before choosing — run RSeQC infer_experiment.py on an alignment (or check the samplesheet's strandedness column); then set -s 1 (forward) or -s 2 (reverse/dUTP) per that evidence. Leave it unset only if the library is verified unstranded
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+  1. quantify_genes  [run: never completed]
+     threads=1
+     outputs: ["counts.txt"]
+     command: featureCounts -a annotation.gtf -o counts.txt aligned.bam
+     input ✓: aligned.bam
+
+Summary: 1 rules, total 1 threads declared, max 1 threads/rule
+
+To execute:  oxo-flow run <workdir> -j 1

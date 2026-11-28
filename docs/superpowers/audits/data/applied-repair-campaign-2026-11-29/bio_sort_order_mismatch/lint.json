@@ -1,0 +1,107 @@
+{
+  "command": "lint",
+  "diagnostics": [
+    {
+      "code": "TYPE-002",
+      "coercion_rule": "samtools sort -o {output} {input}",
+      "message": "upstream rule 'align_reads' (default -> default): sort order mismatch: producer output is queryname, but consumer requires coordinate",
+      "rule": "call_variants",
+      "severity": "error",
+      "suggestion": "sort alignments by coordinate using samtools sort"
+    },
+    {
+      "code": "W001",
+      "message": "workflow has no description",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add description = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W002",
+      "message": "workflow has no author",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add author = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "align_reads",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what align_reads does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "align_reads",
+      "severity": "info",
+      "suggestion": "add log = \"logs/align_reads.log\""
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "align_reads",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "call_variants",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what call_variants does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "call_variants",
+      "severity": "info",
+      "suggestion": "add log = \"logs/call_variants.log\""
+    },
+    {
+      "code": "W007",
+      "message": "leaf rule (no dependents) could be marked as target = true",
+      "rule": "call_variants",
+      "severity": "info",
+      "suggestion": "add target = true to this rule"
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "call_variants",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    }
+  ],
+  "error_count": 1,
+  "info_count": 5,
+  "passed": false,
+  "strict": false,
+  "warning_count": 4,
+  "workflow": "<workdir>"
+}
+
+  error [TYPE-002]: upstream rule 'align_reads' (default -> default): sort order mismatch: producer output is queryname, but consumer requires coordinate (rule: call_variants)
+    hint: sort alignments by coordinate using samtools sort
+    coercion: samtools sort -o {output} {input}
+  warning [W001]: workflow has no description
+    hint: add description = "..." to the [workflow] section
+  warning [W002]: workflow has no author
+    hint: add author = "..." to the [workflow] section
+  warning [W003]: rule has no description (rule: align_reads)
+    hint: add description = "Brief one-line description of what align_reads does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: align_reads)
+    hint: add log = "logs/align_reads.log"
+  info [W008]: rule has no environment specification; will use system environment (rule: align_reads)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+  warning [W003]: rule has no description (rule: call_variants)
+    hint: add description = "Brief one-line description of what call_variants does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: call_variants)
+    hint: add log = "logs/call_variants.log"
+  info [W007]: leaf rule (no dependents) could be marked as target = true (rule: call_variants)
+    hint: add target = true to this rule
+  info [W008]: rule has no environment specification; will use system environment (rule: call_variants)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+
+Summary: 1 error, 4 warnings, 5 info
+Error: lint failed: 1 error, 4 warnings

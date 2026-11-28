@@ -1,0 +1,60 @@
+  ✓ AI session: 20261128-192238-recover-3282fcaf | tokens: 2072 in + 958 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:22:38.348716Z  INFO workflow run started (log: <workdir> workflow=fault_test_nofile version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:38.348844Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:38.348828+00:00","total_rules":1,"workflow":"fault_test_nofile"}
+DAG: 1 rules in dependency order
+  1. many_files_step
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: many_files_step
+2026-11-28T19:22:38.422391Z  INFO {"command":"","event":"rule_started","rule":"many_files_step","timestamp":"2026-11-28T19:22:38.422367+00:00"}
+  ✗ rule 'many_files_step' failed
+stderr: tool error: too many open files (EMFILE): workload requires 4096 descriptors, allocated 1024
+  exit code: 1
+2026-11-28T19:22:38.496136Z  INFO {"duration_ms":50,"event":"rule_failed","exit_code":1,"retries":0,"rule":"many_files_step","signal":null,"timestamp":"2026-11-28T19:22:38.496098+00:00"}
+  🔍 Root Cause: Too many open files. Increase ulimit. (Resource)
+     💡 Suggestion: Run 'ulimit -n 65536' before starting.
+
+AI Error Recovery
+  Failed rule: many_files_step
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:22:46.004667Z  INFO AI recovery analysis completed tokens_in=1004 tokens_out=561
+  ⚠ proposal carried no ```toml fence — one corrective round: requesting the complete corrected workflow
+2026-11-28T19:22:52.023983Z  INFO AI session saved to <session-dir>/20261128-192238-recover-3282fcaf.json session=20261128-192238-recover-3282fcaf
+
+Root Cause:
+The tool `simtool fdpool` requires 4096 file descriptors (`--need-fd 4096`), but the workflow config only allocates `fd_limit = 1024`, which is interpolated into `--have-fd {config.fd_limit}`. The tool detects the shortfall (4096 needed vs. 1024 available) and aborts with `EMFILE` / exit code 1. This is a **configuration** failure (resource limit misconfigured), not a data or software fault — the error text explicitly states the required vs. allocated counts.
+Suggested Fix:
+Raise the descriptor limit in the `[config]` section to match the workload's requirement. This is a single-value parameter tuning change.
+
+- `[config] fd_limit`: **1024 → 4096**
+
+The `[[rules]]` block needs no change — it already interpolates `{config.fd_limit}` into `--have-fd`, so the corrected value flows through automatically (`--have-fd 4096`).
+Safe to auto-apply: yes
+2026-11-28T19:22:52.025717Z  INFO Workflow archived before modification: <workdir>
+  ✓ Original archived to <workdir>
+  ✓ Fix applied to workflow_ai.oxoflow
+REPAIR_APPLIED session_id=20261128-192238-recover-3282fcaf
+Info: Using workflow file: <workdir>
+2026-11-28T19:22:52.088293Z  INFO workflow run started (log: <workdir> workflow=fault_test_nofile version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:52.088513Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:52.088484+00:00","total_rules":1,"workflow":"fault_test_nofile"}
+DAG: 1 rules in dependency order
+  1. many_files_step
+Config change:
+  fd_limit: 1024 → 4096
+  → invalidated 1 (1 directly affected), re-running 1/1 this run, skipping 0
+Resume: Resuming 0 completed, re-running 1 failed rules
+  Running: many_files_step
+2026-11-28T19:22:52.174343Z  INFO {"command":"","event":"rule_started","rule":"many_files_step","timestamp":"2026-11-28T19:22:52.174313+00:00"}
+2026-11-28T19:22:52.204823Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"many_files_step","status":"success","timestamp":"2026-11-28T19:22:52.204797+00:00"}
+  ✓ many_files_step (0.0s)
+2026-11-28T19:22:52.213373Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:22:52.213356+00:00","total_duration_ms":47}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (22B total)
+REPAIR_RERUN_SUCCEEDED verification rerun completed the workflow
+✓ repair verified — rerun succeeded

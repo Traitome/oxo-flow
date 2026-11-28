@@ -1,0 +1,17 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:41.347851Z  INFO workflow run started (log: ./.oxo-flow/logs/oxo-flow.log) workflow=contig-stats version=0.1.0 git_sha="35682915de38b405fdb839d98c5a604e9a545cef" workdir=.
+2026-09-13T12:00:41.347902Z  INFO {"event":"workflow_started","timestamp":"2026-09-13T12:00:41.347889+00:00","total_rules":1,"workflow":"contig-stats"}
+DAG: 1 rules in execution order
+  1. pick_contig
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: pick_contig
+2026-09-13T12:00:41.397767Z  INFO {"command":"","event":"rule_started","rule":"pick_contig","timestamp":"2026-09-13T12:00:41.397755+00:00"}
+  ✗ rule 'pick_contig' failed
+stderr: Traceback (most recent call last):
+  File "oxo-flow/eval/interpretation/results/qwen-12seed/s03-script-error/scripts/pick_contig.py", line 12, in <module>
+    contig = fa["chrM"]
+             ~~^^^^^^^^
+KeyError: 'chrM'
+exit code: 1
+Error: workflow execution failed

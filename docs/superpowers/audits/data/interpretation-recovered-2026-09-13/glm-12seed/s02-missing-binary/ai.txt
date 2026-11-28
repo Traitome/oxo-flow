@@ -1,0 +1,22 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:50:28.338652Z  INFO AI provider from env: claude (model: GLM)
+AI Result Interpretation
+  Model: GLM
+
+**Summary**
+The alignment workflow did not run: its only step (align_reads) failed immediately because the aligner software `bwa-mem2` is not installed or cannot be found on the system.
+
+**Key metrics**
+- **1 of 1 rules failed** — nothing in the workflow completed.
+- **Exit code 127** — this is a standard "command not found" signal, meaning the program the workflow tried to run doesn't exist in the expected location.
+- **0 benchmark timings** — expected here, since the step crashed before doing any work.
+
+**Caveats**
+- The failure is environmental (missing software), not a problem with your data — but since alignment never started, we can't yet confirm the input files or reference are usable.
+- No checkpoint benchmarks were recorded, so there's no performance data to compare against future runs.
+
+**Next steps**
+1. Install the aligner or fix its path — for example, via conda: `conda install -c bioconda bwa-mem2` — then confirm with `which bwa-mem2`.
+2. Re-run the workflow. If it still fails, check that the rule's `bwa-mem2` command matches how the tool is actually named on your system (e.g., some installs place it under a versioned name or a container).
+Report written to report.md

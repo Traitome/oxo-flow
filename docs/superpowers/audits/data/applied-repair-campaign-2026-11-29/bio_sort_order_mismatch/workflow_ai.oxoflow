@@ -1,0 +1,29 @@
+[workflow]
+name = "fault_test_sort"
+
+[types.bam_queryname]
+format = "bam"
+sort_order = "queryname"
+
+[types.bam_coordinate]
+format = "bam"
+sort_order = "coordinate"
+
+[[rules]]
+name = "align_reads"
+output = ["align.bam"]
+shell = "bwa mem ref.fa r1.fq r2.fq > align.bam"
+[rules.types]
+outputs = { default = "bam_queryname" }
+
+[[rules]]
+name = "call_variants"
+input = ["align.bam"]
+output = ["raw.vcf"]
+shell = "gatk HaplotypeCaller -I align.bam -O raw.vcf"
+[rules.types]
+inputs = { default = "bam_coordinate" }
+
+[ai]
+enabled = true
+auto_fix = "always"

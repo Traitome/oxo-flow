@@ -1,0 +1,59 @@
+  ✓ AI session: 20261128-192148-recover-24dab8ad | tokens: 1011 in + 1654 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:21:48.077286Z  INFO workflow run started (log: <workdir> workflow=fault_test_timeout version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:21:48.077399Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:21:48.077383+00:00","total_rules":1,"workflow":"fault_test_timeout"}
+DAG: 1 rules in dependency order
+  1. compute_heavy_step
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: compute_heavy_step
+2026-11-28T19:21:48.150330Z  INFO {"command":"","event":"rule_started","rule":"compute_heavy_step","timestamp":"2026-11-28T19:21:48.150299+00:00"}
+  ✗ rule 'compute_heavy_step' failed
+stderr: Time limit exceeded (timeout): workload requires 30 min, allocation 10 min (SIGXCPU)
+  exit code: 152
+2026-11-28T19:21:48.329020Z  INFO {"duration_ms":154,"event":"rule_failed","exit_code":152,"retries":0,"rule":"compute_heavy_step","signal":null,"timestamp":"2026-11-28T19:21:48.328975+00:00"}
+  🔍 Root Cause: Process exceeded walltime or CPU time limit. (Resource)
+     💡 Suggestion: Increase time_limit in [resources] section.
+
+AI Error Recovery
+  Failed rule: compute_heavy_step
+  Exit code: 152
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:22:08.788885Z  INFO AI recovery analysis completed tokens_in=1011 tokens_out=1654
+2026-11-28T19:22:08.792201Z  INFO AI session saved to <session-dir>/20261128-192148-recover-24dab8ad.json session=20261128-192148-recover-24dab8ad
+
+Root Cause:
+Exit code 152 corresponds to `SIGXCPU` and reports an exceeded CPU/wall-time limit. The rule is allocated only 10 minutes via `[config] wall_min = 10` and `[rules.resources] time_limit = "10m"`, but `simtool longrun` requires at least 30 minutes.
+Suggested Fix:
+Increase the wall-time allocation in both places that control the limit:
+- `[config] wall_min`: `10` → `35`
+- `[rules.resources] time_limit`: `"10m"` → `"35m"`
+
+The shell command already reads `{config.wall_min}`, so changing `wall_min` also updates the `--have-min` value passed to `simtool`. Using 35 minutes gives the required 30-minute workload a small safety margin without restructuring the workflow.
+Safe to auto-apply: yes
+2026-11-28T19:22:08.794038Z  INFO Workflow archived before modification: <workdir>
+  ✓ Original archived to <workdir>
+  ✓ Fix applied to workflow_ai.oxoflow
+REPAIR_APPLIED session_id=20261128-192148-recover-24dab8ad
+Info: Using workflow file: <workdir>
+2026-11-28T19:22:08.862289Z  INFO workflow run started (log: <workdir> workflow=fault_test_timeout version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:08.862586Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:08.862544+00:00","total_rules":1,"workflow":"fault_test_timeout"}
+DAG: 1 rules in dependency order
+  1. compute_heavy_step
+Config change:
+  wall_min: 10 → 35
+  → invalidated 1 (1 directly affected), re-running 1/1 this run, skipping 0
+Resume: Resuming 0 completed, re-running 1 failed rules
+  Running: compute_heavy_step
+2026-11-28T19:22:08.948403Z  INFO {"command":"","event":"rule_started","rule":"compute_heavy_step","timestamp":"2026-11-28T19:22:08.948376+00:00"}
+2026-11-28T19:22:08.978202Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"compute_heavy_step","status":"success","timestamp":"2026-11-28T19:22:08.978178+00:00"}
+  ✓ compute_heavy_step (0.0s)
+2026-11-28T19:22:08.986751Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:22:08.986739+00:00","total_duration_ms":46}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (23B total)
+REPAIR_RERUN_SUCCEEDED verification rerun completed the workflow
+✓ repair verified — rerun succeeded

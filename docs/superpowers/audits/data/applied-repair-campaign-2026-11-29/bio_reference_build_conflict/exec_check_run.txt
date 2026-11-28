@@ -1,0 +1,7 @@
+","status":"success","timestamp":"2026-11-28T19:20:35.093305+00:00"}
+  ✓ annotate_variants (0.2s)
+2026-11-28T19:20:35.102814Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":3,"timestamp":"2026-11-28T19:20:35.102785+00:00","total_duration_ms":864}
+
+Done: 3 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 3 output files verified (83B total)

@@ -1,0 +1,13 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:50:28.273431Z  INFO workflow run started (log: ./.oxo-flow/logs/oxo-flow.log) workflow=align-bam version=0.1.0 git_sha="35682915de38b405fdb839d98c5a604e9a545cef" workdir=.
+2026-09-13T11:50:28.273465Z  INFO {"event":"workflow_started","timestamp":"2026-09-13T11:50:28.273457+00:00","total_rules":1,"workflow":"align-bam"}
+DAG: 1 rules in execution order
+  1. align_reads
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: align_reads
+2026-09-13T11:50:28.316229Z  INFO {"command":"","event":"rule_started","rule":"align_reads","timestamp":"2026-09-13T11:50:28.316221+00:00"}
+  ✗ rule 'align_reads' failed
+stderr: bash: line 1: bwa-mem2: command not found
+exit code: 127
+Error: workflow execution failed

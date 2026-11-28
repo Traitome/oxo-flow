@@ -147,30 +147,6 @@ def source_json_number(spec: dict) -> dict[str, int]:
     return {"value": value}
 
 
-def source_pilot_repair_ratio(spec: dict) -> dict[str, int]:
-    text = read_text(spec["path"])
-    applied = re.search(r"repair applied (\d+)/(\d+)", text)
-    verified = re.search(r"verified rerun (\d+)/(\d+)", text)
-    if not applied or not verified:
-        raise ClaimError(
-            f"{spec['path']} must state `repair applied N/M` and "
-            "`verified rerun N/M`"
-        )
-    applied_n, applied_m = (int(group) for group in applied.groups())
-    verified_n, verified_m = (int(group) for group in verified.groups())
-    if (applied_n, applied_m) != (verified_n, verified_m):
-        raise ClaimError(
-            f"{spec['path']} disagrees with itself: applied "
-            f"{applied_n}/{applied_m} vs verified rerun {verified_n}/{verified_m}"
-        )
-    if applied_n > applied_m:
-        raise ClaimError(
-            f"{spec['path']} reports more applied repairs than cases "
-            f"({applied_n}/{applied_m})"
-        )
-    return {"applied": applied_n, "total": applied_m}
-
-
 def source_openapi_counts(spec: dict) -> dict[str, int]:
     output = run_binary(spec["binary"], [])
     try:
@@ -290,7 +266,6 @@ SOURCES = {
     "rust_const_strings": source_rust_const_strings,
     "regex_unique": source_regex_unique,
     "json_number": source_json_number,
-    "pilot_repair_ratio": source_pilot_repair_ratio,
     "openapi_counts": source_openapi_counts,
     "directory_count": source_directory_count,
     "json_fields": source_json_fields,

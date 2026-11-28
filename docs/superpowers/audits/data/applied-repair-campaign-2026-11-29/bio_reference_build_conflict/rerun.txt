@@ -1,0 +1,27 @@
+  ✓ AI session: 20261128-192035-recover-bb327b18 | tokens: 1175 in + 1531 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:20:52.214980Z  INFO AI recovery analysis completed tokens_in=1175 tokens_out=1531
+2026-11-28T19:20:52.216040Z  INFO AI session saved to <session-dir>/20261128-192035-recover-bb327b18.json session=20261128-192035-recover-bb327b18
+
+Root Cause:
+This is a **biological type-contract violation**, not a crash. The type-admission gate statically validated rule `call_germline` → `annotate_variants` and found that the producer emits a `vcf_b37` (`reference_build = "GRCh37"`) but the consumer declared its input as `vcf_hg38` (`reference_build = "GRCh38"`). The protocol versions of the declared payloads disagree, so the gate fails with exit code 1 before any tool runs. The underlying cause is that the HaplotypeCaller step calls variants against `b37.fa` (GRCh37 coordinates) while `vep` is being told `--assembly GRCh38` — GRCh38 annotations require GRCh38 coordinates.
+Suggested Fix:
+Make the consumer's declared input and its assembly flag match the build the producer actually used. The producer's biology is fixed by its reference (`b37.fa` → GRCh37), so the correct anchor is **GRCh37** — annotating GRCh37 coordinates with a GRCh38 assembly would silently produce wrong annotations.
+
+Changes in the `annotate_variants` rule:
+- `shell` assembly: `--assembly GRCh38` → `--assembly GRCh37`
+- `[rules.types] inputs.default`: `"vcf_hg38"` → `"vcf_b37"`
+
+(Alternative, if the project is *supposed* to be GRCh38: change `call_germline`'s reference to `b38.fa` and its output type to `vcf_hg38` — but that requires re-aligning the source BAM, which is a data-level decision only a human should make. Do not mix the two sides.)
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-004] call_germline -> annotate_variants (default -> default): reference build conflict: producer aligned against 'GRCh37' (GRCh37), but consumer requires 'GRCh38' (GRCh38); hint: realign reads against matching reference genome build or perform coordinate liftover

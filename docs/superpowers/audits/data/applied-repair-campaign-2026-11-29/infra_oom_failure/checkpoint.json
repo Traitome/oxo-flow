@@ -1,0 +1,74 @@
+{
+  "benchmarks": {
+    "high_memory_step": {
+      "cpu_seconds": 0.0,
+      "max_memory_mb": 1,
+      "memory_limit_mb": 8192,
+      "retries": 0,
+      "rule": "high_memory_step",
+      "wall_time_secs": 0.01
+    }
+  },
+  "checkpoint_format_version": 1,
+  "completed_rules": [
+    "high_memory_step"
+  ],
+  "config_snapshot": {
+    "mem_mb": "8192"
+  },
+  "env_lock_identity": {
+    "high_memory_step": "system|unavailable"
+  },
+  "failed_rules": [],
+  "output_manifests": {
+    "high_memory_step": [
+      {
+        "path": "out.txt",
+        "sha256": "sha256:1b19ccf2aadcf61f81debb3cb8dd4384522127a4ff9785e5ceb3364f63e39e4f",
+        "size": 22
+      }
+    ]
+  },
+  "repair_record": {
+    "applied": true,
+    "detail": "verification rerun completed the workflow",
+    "rerun_attempted": true,
+    "rerun_succeeded": true,
+    "session_id": "20261128-192135-recover-08c7ab8a",
+    "timestamp": "2026-11-28T19:21:47.841072+00:00"
+  },
+  "resource_usage": {
+    "high_memory_step": {
+      "cpu_seconds": 0.0,
+      "max_rss_bytes": 655360,
+      "source": {
+        "backend": "local",
+        "raw_fields": {
+          "sample_interval_ms": "200"
+        },
+        "tool": "sysinfo"
+      }
+    }
+  },
+  "rule_fingerprints": {
+    "high_memory_step": "sha256:8781b09c8e335e6ed8349e4af4a80d7dc09b8d4102b82a1ecf259d768262f6d4"
+  },
+  "rule_fingerprints_no_input": {
+    "high_memory_step": "sha256:ed0b286b2b23459926218cc0c1d2da01573751391d8218afc1bb2e74c18a6107"
+  },
+  "rule_runs": {
+    "high_memory_step": {
+      "command": "simtool memhog --need-mb 8192 --have-mb 8192 -o out.txt",
+      "exit_code": 0,
+      "finished_at": "2026-11-28T19:21:47.828234Z",
+      "started_at": "2026-11-28T19:21:47.817964Z",
+      "status": "success",
+      "stderr_tail": "",
+      "stdout_tail": "simtool: allocation 8192 covers workload requirement 8192 \u2014 ok\n"
+    }
+  },
+  "workdir": "<workdir>",
+  "workflow_content_hash": "sha256:11007e1cbe7140af75f6d6b63a212df61dacd786f66944a0a14c1d850bfff331",
+  "workflow_path": "<workdir>",
+  "workflow_resolved_hash": "sha256:22cfa8dff1873ecdd20d8d626a2ac75107c1256e829cec60aa19de2950ba1f07"
+}

@@ -118,9 +118,26 @@ hallucinated failure):
 | `post-fix` | prompt-fix build | GLM | 1.0 (5/5) | `report --ai` now receives per-rule exit statuses + stderr tails and quotes them |
 | `glm-8seed-v2` | post-#364 | GLM | 1.0 (8/8) | both surfaces; runner stdout capture fixed (the first 8-seed pass scored preview stderr and produced a false 0.75 with an s06 false positive) |
 | `deepseek-8seed` | post-#364 | DeepSeek | 1.0 (8/8) | second provider through the same Anthropic-compatible gateway — headline numbers hold across models |
-| `glm-12seed` | post-#364 | GLM | 1.0 (12/12) | full corpus incl. charset gate, undeclared resource group, missing index, and both negative controls |
-| `deepseek-12seed` | post-#364 | DeepSeek | 1.0 (12/12) | — |
-| `qwen-12seed` | post-#364 | Qwen | 1.0 (12/12) | third provider |
+| `glm-12seed` | post-#364 | GLM | 1.0 (12/12) | full corpus incl. charset gate, undeclared resource group, missing index, and both negative controls; raw evidence committed |
+| `deepseek-12seed` | post-#364 | DeepSeek | 1.0 (12/12) | raw evidence committed |
+| `qwen-12seed` | post-#364 | Qwen | 1.0 (12/12) | third provider; raw evidence committed |
+
+### Recovered raw evidence (2026-11-29)
+
+The three 12-seed rows above were recovered from the operator checkout's
+gitignored `eval/interpretation/results/` tree and committed, sanitized, under
+[`docs/superpowers/audits/data/interpretation-recovered-2026-09-13/`](../../docs/superpowers/audits/data/interpretation-recovered-2026-09-13/):
+per-seed `ai.txt`, run stderr, report, and as-run workflow, plus
+`summary.json` (machine-readable hit/forbid rows and provider/model identity).
+The recovered run is dated 2026-09-13 and used oxo-flow 0.18.1 (reported git
+SHA `35682915de38b405fdb839d98c5a604e9a545cef`; the binary was not retained,
+so no SHA-256 exists). It was not re-run on the current engine. Re-scoring the
+committed prose on 2026-11-29 with the current seed manifests reproduces every
+hit/forbid verdict (`eval/scripts/test_interpretation_evidence.py`); s04's
+matched-regex subset changed when that seed was re-baselined by #1168. The
+three labels are model aliases served through one Anthropic-compatible
+gateway; the backing-model identity is not independently attested, and each
+cell is a single run — the coverage and single-run limits below still apply.
 
 The pre-fix prompt gap is itself the benchmark's first finding: a failed run
 was interpreted from rule counts and timings alone. The fix

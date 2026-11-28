@@ -1,0 +1,22 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:55:17.559331Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+**Summary**
+The contig-stats workflow did not complete. Its only rule, `pick_contig`, failed with exit code 1 while trying to pull a specific contig out of a FASTA file.
+
+**Key metrics**
+- Rules run: 1, succeeded 0, failed 1 — nothing downstream could execute.
+- Failure point: `fa["chrM"]` raised `KeyError: 'chrM'`, meaning the FASTA index has no sequence named exactly `chrM`.
+- No timing data was recorded, so runtime couldn't be benchmarked.
+
+**Caveats**
+- The error is a naming mismatch, not a corrupt file. Your mitochondrial contig may be labeled differently (e.g. `MT`, `chrMT`, `mitochondrion`) or absent entirely.
+- The script hardcodes `chrM`; it doesn't fall back or warn, so any assembly using a different convention will fail here.
+
+**Next steps**
+1. Inspect the FASTA index (`.fai`) or run `grep ">" your.fa` to list actual contig names.
+2. Edit `pick_contig.py` line 12 to use the correct name, or make it configurable via a parameter instead of a literal.
+Report written to report.md

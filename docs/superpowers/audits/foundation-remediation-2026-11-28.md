@@ -146,3 +146,42 @@ host/provider identity where applicable); an independent reviewer records
 APPROVE; `make ci` passes with its true exit status; and the residual list is
 updated. "Confirmatory" and "publication-ready" remain forbidden until PR-05
 sign-off, regardless of a POSITIVE decision category.
+
+## 6. L2b-2a raw-evidence closure (2026-11-29)
+
+This section records post-audit work on two of the raw-evidence gaps
+identified in §3 item 6 and §4 L2. It does not upgrade either verdict to
+SOUND; the residual limits are listed.
+
+- **Applied repair (#1164/#1278).** The original 13-case campaign's raw
+  logs were **not recoverable** on the operator machine (only the
+  2026-11-18 10-case tree survived; no `live_summary_1278.json` or 13-case
+  per-case directory existed). The same 13-case corpus was therefore
+  **re-run** on 2026-11-29 against main `3a9f62ed` with the committed
+  harness, debug binary SHA-256
+  `d9599d3232f5ad260aa80f3cd2e9b9522fd267416ca04436a23ec6045ef95955`
+  (a package-scoped rebuild reproduced the hash), and the operator
+  `openai`/`DeepSeek` endpoint. It reproduced the
+  historical headline: 7/13 static detection, 10/13 attribution, 10/13
+  proposal, 13/13 executability, 6/13 applied/verified/rerun, **6/6
+  infrastructure class**, **0/4 admission-abort class**, and 3 advisory
+  findings with no runtime fault. Sanitized per-case logs and a
+  machine-readable summary are committed at
+  [`data/applied-repair-campaign-2026-11-29.json`](data/applied-repair-campaign-2026-11-29.json)
+  (raw logs in the sibling directory); `docs/claims.json` now reads that
+  JSON (`json_fields`) instead of parsing `PILOT_FINDINGS.md` prose, and
+  `eval/frontier/test_repair_campaign_evidence.py` binds every count and
+  applied/verified/rerun flag to the logs. Residual: one run per case; one
+  provider/model alias; synthetic faults with stub tools; no provider calls
+  in CI. **Not** confirmatory.
+- **Interpretation (`report --ai`).** The 2026-09-13 12-seed × 3-alias
+  artifacts were recovered from the operator's gitignored results tree and
+  committed, sanitized, with a machine-readable summary at
+  [`data/interpretation-recovered-2026-09-13/`](data/interpretation-recovered-2026-09-13/).
+  Re-scoring the committed prose reproduces all 36 hit/forbid verdicts
+  (12/12 per alias); `eval/scripts/test_interpretation_evidence.py` gates
+  it. Residual: single-run cells; aliases through one Anthropic-compatible
+  gateway with no independent backing-model attestation; the endpoint and
+  binary SHA-256 were not recorded at run time (reported version 0.18.1);
+  the dry-run prompt already carries engine preflight findings; not
+  re-measured on the current engine. **Not** confirmatory.

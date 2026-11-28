@@ -1,0 +1,18 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [SCI-MUTECT2-TUMOR-ONLY] call_somatic: Mutect2 runs without a matched normal. Tumor-only mode is supported, but GATK's documentation stresses that a matched normal helps not only with germline filtering — it also exposes technical artifacts (e.g. mapping errors at rare SNPs) that even a large panel of normals can miss. Without a matched normal, germline filtering leans entirely on population allele-frequency priors.
+    → pair each tumor with a matched normal; in tumor-only mode also supply --germline-resource and --panel-of-normals
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+  1. call_somatic  [run: never completed]
+     threads=1
+     outputs: ["raw_somatic.vcf"]
+     command: gatk Mutect2 -R ref.fa -I tumor.bam -O raw_somatic.vcf
+     input ✓: tumor.bam
+
+Summary: 1 rules, total 1 threads declared, max 1 threads/rule
+
+To execute:  oxo-flow run <workdir> -j 1

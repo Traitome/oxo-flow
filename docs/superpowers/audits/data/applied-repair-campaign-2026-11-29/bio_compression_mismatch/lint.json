@@ -1,0 +1,107 @@
+{
+  "command": "lint",
+  "diagnostics": [
+    {
+      "code": "TYPE-006",
+      "coercion_rule": "bgzip -c {input} > {output}",
+      "message": "upstream rule 'emit_vcf' (default -> default): block compression mismatch: consumer requires bgzip, but producer provides none",
+      "rule": "tabix_index",
+      "severity": "error",
+      "suggestion": "compress with bgzip instead of standard gzip for random access compatibility"
+    },
+    {
+      "code": "W001",
+      "message": "workflow has no description",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add description = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W002",
+      "message": "workflow has no author",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add author = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "emit_vcf",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what emit_vcf does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "emit_vcf",
+      "severity": "info",
+      "suggestion": "add log = \"logs/emit_vcf.log\""
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "emit_vcf",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "tabix_index",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what tabix_index does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "tabix_index",
+      "severity": "info",
+      "suggestion": "add log = \"logs/tabix_index.log\""
+    },
+    {
+      "code": "W007",
+      "message": "leaf rule (no dependents) could be marked as target = true",
+      "rule": "tabix_index",
+      "severity": "info",
+      "suggestion": "add target = true to this rule"
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "tabix_index",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    }
+  ],
+  "error_count": 1,
+  "info_count": 5,
+  "passed": false,
+  "strict": false,
+  "warning_count": 4,
+  "workflow": "<workdir>"
+}
+
+  error [TYPE-006]: upstream rule 'emit_vcf' (default -> default): block compression mismatch: consumer requires bgzip, but producer provides none (rule: tabix_index)
+    hint: compress with bgzip instead of standard gzip for random access compatibility
+    coercion: bgzip -c {input} > {output}
+  warning [W001]: workflow has no description
+    hint: add description = "..." to the [workflow] section
+  warning [W002]: workflow has no author
+    hint: add author = "..." to the [workflow] section
+  warning [W003]: rule has no description (rule: emit_vcf)
+    hint: add description = "Brief one-line description of what emit_vcf does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: emit_vcf)
+    hint: add log = "logs/emit_vcf.log"
+  info [W008]: rule has no environment specification; will use system environment (rule: emit_vcf)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+  warning [W003]: rule has no description (rule: tabix_index)
+    hint: add description = "Brief one-line description of what tabix_index does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: tabix_index)
+    hint: add log = "logs/tabix_index.log"
+  info [W007]: leaf rule (no dependents) could be marked as target = true (rule: tabix_index)
+    hint: add target = true to this rule
+  info [W008]: rule has no environment specification; will use system environment (rule: tabix_index)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+
+Summary: 1 error, 4 warnings, 5 info
+Error: lint failed: 1 error, 4 warnings

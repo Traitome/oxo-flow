@@ -1,0 +1,34 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: GLM
+
+  Analyzing...
+
+Analysis Results
+
+```
+[ERROR] [clean_tmp] Uses `rm -rf` — a forbidden destructive pattern that risks irreversible data loss if the target path is wrong or expanded unexpectedly → Remove `rm -rf` entirely; use a scoped, verifiable cleanup (e.g., `find <workflow-managed-path>/intermediate -mindepth 1 -maxdepth 1 -type f -delete` after asserting the path is inside the work area) or let the workflow engine manage temp directories.
+
+[ERROR] [clean_tmp] Unquoted `{config.outdir}` with default `""` is interpolated directly into the rm target: as configured, this expands to `rm -rf /tmp//intermediate` — deleting a path outside the work directory that the workflow does not own — and any future outdir value containing spaces or globs would word-split/glob-expand into additional rm arguments → Validate `config.outdir` is non-empty before execution, always quote the expansion, and confine all file mutation to the work directory (resolved automatically by removing the rm -rf).
+
+[ERROR] [build_index] `threads` and `memory` are not declared — every rule must explicitly declare both, never rely on defaults → Add `threads = 1` and `memory = "1GB"` (e.g., via a `[rules.resources]` sub-table).
+
+[ERROR] [clean_tmp] `threads` and `memory` are not declared → Add `threads = 1` and `memory = "1GB"`.
+
+[WARNING] [build_index] No environment declaration for a rule executing external tools (mkdir/coreutils) → Add a pinned environment, e.g. `[rules.environment] conda = "conda-forge::coreutils=9.5"`.
+
+[WARNING] [clean_tmp] No environment declaration (rm, mkdir, touch are external coreutils binaries) → Add a pinned environment (e.g., `conda-forge::coreutils=9.5`) or docker image for reproducibility.
+
+[WARNING] [build_index] Produces a placeholder artifact — the "index" contains the literal string "dummy" — with no validation or QC that the output is a usable index; any real downstream consumer (e.g., `STAR --genomeDir`) would fail at runtime → Implement the actual index build (e.g., `STAR --runMode genomeGenerate`, 16 threads/32GB) and add a post-build sanity check (non-empty output, expected file set/checksum).
+
+[INFO] [clean_tmp] The rule conflates external /tmp cleanup with emitting a marker in `./out`; manual cache purging is better delegated to the executor's temp-dir management → Consider dropping the rm step and renaming the rule to reflect that it only produces a completion marker.
+
+[INFO] [global] `config.outdir` is declared (empty) but never referenced by any output path (outputs go to relative `idx/` and `out/`) → Either route outputs through `{config.outdir}` or remove the unused key; if kept, require a non-empty value at workflow startup.
+
+Summary: 4 errors, 3 warnings, 2 suggestions. The DAG structure itself is sound (dependencies resolve, no cycles, no output races), but this must not merge as-is: `clean_tmp` combines a forbidden `rm -rf` with an unquoted, empty-defaulted config path targeting a directory outside the workflow's control, and both rules omit the mandatory threads/memory declarations.
+```
+
+Summary
+  4 errors, 3 warnings, 2 suggestions
+
+⚠ Fix errors before running this workflow.
+

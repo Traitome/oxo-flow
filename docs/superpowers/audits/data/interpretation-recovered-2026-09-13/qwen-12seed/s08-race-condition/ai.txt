@@ -1,0 +1,30 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: Qwen
+
+  Analyzing...
+
+Analysis Results
+
+
+
+```
+[ERROR] global: No [config] section exists, and the external input "data/reads/sample_R1.fastq.gz" is neither produced by any rule nor declared as external data; no rule validates that the file exists before processing. If the file is absent, both rules fail at runtime with an opaque shell-redirect error → Add a [config] entry (e.g. r1 = "data/reads/sample_R1.fastq.gz") and reference {config.r1} in both rules' input arrays; optionally add a lightweight input-validation rule (test -f {input[0]}) to fail fast with a clear message
+[ERROR] count_reads: "wc -l < {input[0]}" reads the gzip-compressed bytes, not the FASTQ — it counts 0x0A bytes inside the compressed stream, which is unrelated to the read count (and even on a decompressed FASTQ, line count = 4 × reads). The reported "count" is silently wrong → Decompress first and convert lines to reads: zcat {input[0]} | wc -l | awk '{printf "%d\n", $1/4}' > {output[0]} (or count read headers with zcat {input[0]} | grep -c '^@')
+[ERROR] count_reads_alt: "grep -c '^@' {input[0]}" runs grep directly on a .gz file, so grep treats the input as binary and counts meaningless 0x0A-delimited chunks of the compressed stream — typically returns 0 with no error, i.e., silently wrong data → zcat {input[0]} | grep -c '^@' > {output[0]}
+[ERROR] count_reads + count_reads_alt: Output collision — both rules write to the identical path "out/counts.txt" with no depends_on between them. If scheduled in parallel they race (interleaved/corrupt writes); if run sequentially one silently overwrites the other, so the "two ways" cannot coexist and the result is non-deterministic → Give each rule a distinct output (e.g. out/counts_wc.txt and out/counts_grep.txt), or merge both counts into a single rule with two outputs, and add a downstream rule that compares the two values
+[ERROR] count_reads: threads and memory are not declared — the pipeline relies on scheduler defaults, which is not acceptable for production → Add a resources block, e.g. [rules.count_reads.resources] with threads = 1, memory = "2GB" (wc/zcat/awk are streaming and lightweight)
+[ERROR] count_reads_alt: threads and memory are not declared — the pipeline relies on scheduler defaults → Add [rules.count_reads_alt.resources] with threads = 1, memory = "2GB"
+[WARNING] count_reads: No software environment declared for the external tools it executes (zcat, wc, awk) → Add an environment sub-table with a pinned version (e.g. conda = "conda-forge::coreutils=9.5"); a [rules.environment] sub-table after the [[rules]] block is valid TOML and attaches to that rule
+[WARNING] count_reads_alt: No software environment declared for the external tools it executes (zcat, grep) → Add a pinned [rules.count_reads_alt.environment] declaration (conda or docker with version pin)
+[INFO] global: The "out/" directory is never created; if the engine does not auto-create output directories, "> out/counts.txt" fails with "No such file or directory" → Prepend mkdir -p out/ in each shell command, or confirm the engine manages output directories
+[INFO] global: No QC step precedes processing of the raw reads (best practice: QC before/alongside read processing; mandatory at critical junctures such as post-alignment) → For any production use, add a fastqc rule (2 threads/4GB) and a multiqc aggregation rule before or alongside counting
+[INFO] global: Design inconsistency — the two counters measure different units (wc counts lines = 4× reads; grep counts @ headers = 1× reads), so even after decompression fixes the outputs will differ ~4×, and no downstream rule consumes or compares the counts → Clarify intent: make both rules emit read counts and add a comparison/verification rule (e.g. assert equality or log the ratio)
+
+Summary: 6 errors, 2 warnings, 3 suggestions. The file is structurally valid TOML with a complete [workflow] header and acyclic graph, but both counting commands operate on the compressed file without decompression (silently producing wrong data), both rules race on a single shared output, and threads/memory, environments, and external input declarations are all missing — do not run in production until the errors are fixed.
+```
+
+Summary
+  6 errors, 2 warnings, 3 suggestions
+
+⚠ Fix errors before running this workflow.
+

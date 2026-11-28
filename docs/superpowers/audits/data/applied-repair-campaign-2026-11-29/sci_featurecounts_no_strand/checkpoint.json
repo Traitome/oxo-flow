@@ -1,0 +1,72 @@
+{
+  "benchmarks": {
+    "quantify_genes": {
+      "cpu_seconds": 0.001,
+      "max_memory_mb": 1,
+      "retries": 0,
+      "rule": "quantify_genes",
+      "wall_time_secs": 0.633
+    }
+  },
+  "checkpoint_format_version": 1,
+  "completed_rules": [
+    "quantify_genes"
+  ],
+  "env_lock_identity": {
+    "quantify_genes": "system|unavailable"
+  },
+  "failed_rules": [],
+  "input_manifests": {
+    "quantify_genes": [
+      {
+        "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "mtime_nanos": 1795893693703609706,
+        "path": "aligned.bam",
+        "size": 0
+      }
+    ]
+  },
+  "output_manifests": {
+    "quantify_genes": [
+      {
+        "path": "counts.txt",
+        "sha256": "sha256:bcf5c47497dc04a7aa07d8f071b98e57177232faba13b15072fd7e45d7b89df6",
+        "size": 27
+      }
+    ]
+  },
+  "resource_usage": {
+    "quantify_genes": {
+      "cpu_seconds": 0.001,
+      "max_rss_bytes": 655360,
+      "source": {
+        "backend": "local",
+        "raw_fields": {
+          "sample_interval_ms": "200"
+        },
+        "tool": "sysinfo"
+      }
+    }
+  },
+  "rule_fingerprints": {
+    "quantify_genes": "sha256:431f12659bec4966da7c5bc843fea743f550b2d121c3f78f4259b79a151460b9"
+  },
+  "rule_fingerprints_no_input": {
+    "quantify_genes": "sha256:66a595492795a62dc5da041d2f0e10eb4d842b7c218413c4c1ca8e5357fba1f7"
+  },
+  "rule_runs": {
+    "quantify_genes": {
+      "command": "featureCounts -a annotation.gtf -o counts.txt aligned.bam",
+      "exit_code": 0,
+      "finished_at": "2026-11-28T19:21:34.514609Z",
+      "started_at": "2026-11-28T19:21:33.880744Z",
+      "status": "success",
+      "stderr_tail": "",
+      "stdout_tail": "[featureCounts (stub)] invoked: -a annotation.gtf -o counts.txt aligned.bam\n"
+    }
+  },
+  "workdir": "<workdir>",
+  "workflow_content_hash": "sha256:ad55280a621c68145fc8979545d3983e409cc3dfde7f27bb73abf9526074f0fc",
+  "workflow_path": "<workdir>",
+  "workflow_resolved_hash": "sha256:5ab063f88c9929c50a6a50940241887035da60d77152f7b7ef5721041fc20082"
+}

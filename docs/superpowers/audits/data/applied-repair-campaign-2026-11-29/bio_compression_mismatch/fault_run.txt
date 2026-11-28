@@ -1,0 +1,32 @@
+  ✓ AI session: 20261128-192052-recover-cc72827a | tokens: 1136 in + 2255 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:21:16.269621Z  INFO AI recovery analysis completed tokens_in=1136 tokens_out=2255
+2026-11-28T19:21:16.272511Z  INFO AI session saved to <session-dir>/20261128-192052-recover-cc72827a.json session=20261128-192052-recover-cc72827a
+
+Root Cause:
+The type-admission gate statically compares the declared compression contract of the producer against the consumer. `emit_vcf` declares its output as `vcf_plain` (`compression = "none"`) and writes a plain, uncompressed VCF, but `tabix_index` declares its input as `vcf_bgzf` (`compression = "bgzip"`). `tabix` requires a bgzip block-compressed file to build a random-access index, so the producer/consumer contracts are irreconcilable (error `[TYPE-006]`). The producer must emit bgzip, not plain gzip and not uncompressed data.
+Suggested Fix:
+Make `emit_vcf` actually produce a bgzip-compressed VCF and declare it as `vcf_bgzf`, then repoint `tabix_index` at the `.gz` artifact.
+
+`emit_vcf`:
+- `output`: `uncompressed.vcf` → `uncompressed.vcf.gz`
+- `shell`: `bcftools call in.bcf > uncompressed.vcf` → `bcftools call in.bcf | bgzip -c > uncompressed.vcf.gz`
+- `[rules.types].outputs.default`: `"vcf_plain"` → `"vcf_bgzf"`
+
+`tabix_index`:
+- `input`: `uncompressed.vcf` → `uncompressed.vcf.gz`
+- `output`: `uncompressed.vcf.tbi` → `uncompressed.vcf.gz.tbi`
+- `shell`: `tabix -p vcf uncompressed.vcf` → `tabix -p vcf uncompressed.vcf.gz`
+- (`inputs.default = "vcf_bgzf"` stays — this is the requirement being satisfied.)
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-006] emit_vcf -> tabix_index (default -> default): block compression mismatch: consumer requires bgzip, but producer provides none; hint: compress with bgzip instead of standard gzip for random access compatibility
