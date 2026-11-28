@@ -127,11 +127,14 @@ hallucinated failure):
 The three 12-seed rows above were recovered from the operator checkout's
 gitignored `eval/interpretation/results/` tree and committed, sanitized, under
 [`docs/superpowers/audits/data/interpretation-recovered-2026-09-13/`](../../docs/superpowers/audits/data/interpretation-recovered-2026-09-13/):
-per-seed `ai.txt`, run stderr, report, and as-run workflow, plus
-`summary.json` (machine-readable hit/forbid rows and provider/model identity).
-The recovered run is dated 2026-09-13 and used oxo-flow 0.18.1 (reported git
-SHA `35682915de38b405fdb839d98c5a604e9a545cef`; the binary was not retained,
-so no SHA-256 exists). It was not re-run on the current engine. Re-scoring the
+per-seed `ai.txt` and as-run `workflow.oxoflow` for all 12 seeds, plus
+`run.stderr.log` and `report.md` only for the report-surface seeds — the four
+dry-run seeds have no run stderr/report — and `summary.json`
+(machine-readable hit/forbid rows and provider/model identity). The recovered
+run is dated 2026-09-13 and used oxo-flow 0.18.1 (reported git SHA
+`35682915de38b405fdb839d98c5a604e9a545cef`, which does not resolve to a commit
+in this repository; the binary was not retained, so no SHA-256 exists). It was
+not re-run on the current engine. Re-scoring the
 committed prose on 2026-11-29 with the current seed manifests reproduces every
 hit/forbid verdict (`eval/scripts/test_interpretation_evidence.py`); s04's
 matched-regex subset changed when that seed was re-baselined by #1168. The

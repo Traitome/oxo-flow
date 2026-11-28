@@ -286,7 +286,18 @@ Because that results tree is gitignored, a campaign whose numbers are cited
 must copy its raw logs (sanitized) into `docs/superpowers/audits/data/`.
 The 2026-11-29 13-case regeneration is committed at
 `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json`
-(machine-readable per-case summary) and
+(curated per-case summary + totals),
+`docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.live_summary.json`
+(sanitized raw harness `--out-json`), and
 `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29/<fault_id>/`
-(sanitized per-case logs); `eval/frontier/test_repair_campaign_evidence.py`
-binds every summary count to those logs without calling a provider.
+(sanitized per-case logs). The curated summary is produced from the raw
+out-json by `eval/frontier/curate_repair_evidence.py`; run it with
+`--summary <results>/live_summary.json --logs-dir <results>` to regenerate
+the committed layout. `lint.json` is the harness's `lint --json` stdout (a
+leading JSON object) followed by the human-readable stderr summary;
+`workflow_ai.oxoflow` and its `.post_run` sibling are post-repair captures,
+while `seeded_workflow.oxoflow` is the pre-repair seed. The provider-free
+`eval/frontier/test_repair_campaign_evidence.py` recomputes every detection
+and repair count from these logs with the harness's own `assess_case` /
+`assess_repair_stages`, checks the executability exit and check output, and
+rejects operator paths — without calling a provider.

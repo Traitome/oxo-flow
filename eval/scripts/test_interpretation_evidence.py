@@ -111,6 +111,7 @@ class InterpretationEvidenceTests(unittest.TestCase):
         )
         self.assertIsNone(binary["sha256"])
         self.assertIn("not retained", binary["note"])
+        self.assertIn("does not resolve to a commit", binary["note"])
         self.assertEqual(self.summary["origin"], "recovered")
         self.assertIn("2026-09-13", self.summary["run_date"])
 

@@ -168,12 +168,16 @@ SOUND; the residual limits are listed.
   findings with no runtime fault. Sanitized per-case logs and a
   machine-readable summary are committed at
   [`data/applied-repair-campaign-2026-11-29.json`](data/applied-repair-campaign-2026-11-29.json)
-  (raw logs in the sibling directory); `docs/claims.json` now reads that
-  JSON (`json_fields`) instead of parsing `PILOT_FINDINGS.md` prose, and
-  `eval/frontier/test_repair_campaign_evidence.py` binds every count and
-  applied/verified/rerun flag to the logs. Residual: one run per case; one
-  provider/model alias; synthetic faults with stub tools; no provider calls
-  in CI. **Not** confirmatory.
+  (raw logs in the sibling directory, the sanitized raw harness out-json at
+  `...live_summary.json`, and the transformer at
+  `eval/frontier/curate_repair_evidence.py`); `docs/claims.json` now reads
+  that JSON (`json_fields`) instead of parsing `PILOT_FINDINGS.md` prose, and
+  `eval/frontier/test_repair_campaign_evidence.py` recomputes every detection
+  and repair count from the committed logs with the harness's own
+  `assess_case` / `assess_repair_stages`, grounds executability in the stored
+  exit and check output, and rejects operator paths. Residual: one run per
+  case; one provider/model alias; synthetic faults with stub tools; no
+  provider calls in CI. **Not** confirmatory.
 - **Interpretation (`report --ai`).** The 2026-09-13 12-seed × 3-alias
   artifacts were recovered from the operator's gitignored results tree and
   committed, sanitized, with a machine-readable summary at
@@ -182,6 +186,7 @@ SOUND; the residual limits are listed.
   (12/12 per alias); `eval/scripts/test_interpretation_evidence.py` gates
   it. Residual: single-run cells; aliases through one Anthropic-compatible
   gateway with no independent backing-model attestation; the endpoint and
-  binary SHA-256 were not recorded at run time (reported version 0.18.1);
-  the dry-run prompt already carries engine preflight findings; not
-  re-measured on the current engine. **Not** confirmatory.
+  binary SHA-256 were not recorded at run time (reported version 0.18.1; the
+  reported git SHA does not resolve to a commit in this repository); the
+  dry-run prompt already carries engine preflight findings; not re-measured
+  on the current engine. **Not** confirmatory.

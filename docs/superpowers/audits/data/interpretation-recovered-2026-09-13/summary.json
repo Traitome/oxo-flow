@@ -1,6 +1,6 @@
 {
   "binary": {
-    "note": "the binary was not retained and no SHA-256 was recorded at run time; the reported version/git SHA come from the captured engine banners",
+    "note": "the binary was not retained and no SHA-256 was recorded at run time; the reported version/git SHA come from the captured engine banners, and the reported git SHA does not resolve to a commit in this repository",
     "reported_git_sha": "35682915de38b405fdb839d98c5a604e9a545cef",
     "reported_version": "0.18.1",
     "sha256": null

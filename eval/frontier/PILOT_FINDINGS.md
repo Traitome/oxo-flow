@@ -471,10 +471,23 @@ Committed evidence (sanitized):
   applied / verified / rerun, outcome, why, evidence files) and run totals;
   this JSON, not prose, is the `docs/claims.json` source for the 6/13 claim.
 - `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29/<fault_id>/`
-  — per-case `seeded_workflow.oxoflow`, `workflow_ai.oxoflow` (before and
-  post-run), `lint.json`, `dry_run.txt`, `fault_run.txt` (repair narration
-  and exit status), `rerun.txt`, `checkpoint.json` (`repair_record`), and
-  `exec_check_run.txt`.
+  — per-case `seeded_workflow.oxoflow` (the pre-repair seed), `lint.json`,
+  `dry_run.txt`, `fault_run.txt` (repair narration and exit status), and
+  `exec_check_run.txt`. `workflow_ai.oxoflow` and
+  `workflow_ai.oxoflow.post_run` are **post-repair** captures (the harness
+  writes them after the repair-arm run); the pre-run `[ai]`-enabled copy is
+  `seeded_workflow.oxoflow` plus the harness `AI_BLOCK`.
+  `checkpoint.json` (`repair_record`) exists for the 9 cases that produced a
+  checkpoint (6 applied infrastructure + 3 advisory), and `rerun.txt` exists
+  for the 4 admission-abort cases where the harness post-repair rerun ran —
+  the two sets are disjoint.
+- `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.live_summary.json`
+  — sanitized raw harness `--out-json`; the curated summary above is produced
+  from it by `eval/frontier/curate_repair_evidence.py` (the recorded command
+  is a sanitized reconstruction, and `lint.json` carries a JSON stdout prefix
+  plus a stderr summary tail).
 - `eval/frontier/test_repair_campaign_evidence.py` — provider-free regression
-  gate binding every summary count and applied/verified/rerun flag to those
-  logs and rejecting operator paths.
+  gate recomputing detection/attribution/proposal from the committed logs with
+  `assess_case`, recomputing applied/verified/rerun/fault-manifested from the
+  narration/checkpoint with `assess_repair_stages`, grounding executability in
+  the stored exit + check output, and rejecting operator paths.
