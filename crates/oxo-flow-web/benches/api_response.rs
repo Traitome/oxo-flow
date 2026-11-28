@@ -2,11 +2,11 @@
 //!
 //! Serialises the web crate's REAL `RunStatusResponse` and `DagStatusResponse`
 //! (`oxo_flow_web::domains::execution::types`) with `serde_json::to_vec`, the
-//! path Axum's `Json` extractor uses for `GET /api/runs/{id}/status` and
-//! `GET /api/runs/{id}/dag-status`. Every field is populated: the resource
-//! snapshot, per-node `progress_pct`, `started_at`, exit codes, bounded
-//! stdout/stderr tails on failed nodes, DAG environment labels, and the full
-//! skipped/cancelled-aware `DagMetrics` partition.
+//! path Axum's `Json` responder (`IntoResponse`) uses for
+//! `GET /api/runs/{id}/status` and `GET /api/runs/{id}/dag-status`. Every field
+//! is populated: the resource snapshot, per-node `progress_pct`, `started_at`,
+//! exit codes, bounded stdout/stderr tails on failed nodes, DAG environment
+//! labels, and the full skipped/cancelled-aware `DagMetrics` partition.
 //!
 //! Measured sizes: 10, 200, and 1000 nodes, each with 100 timeline metric
 //! events and ~2 KiB stdout/stderr tails on failed nodes. Criterion reports a
@@ -105,7 +105,8 @@ fn build_run_status(node_count: usize) -> RunStatusResponse {
         resources: ResourceSnapshot {
             cpu_pct: 63.5,
             memory_mb: 8192,
-            disk_mb: 204_800,
+            // The production handler has no disk sampler and always reports 0.
+            disk_mb: 0,
         },
     }
 }
@@ -139,14 +140,16 @@ fn build_dag_status(node_count: usize) -> DagStatusResponse {
             let rule = format!("rule_{index:04}");
             DagNode {
                 id: rule.clone(),
-                label: format!("Rule {index:04}"),
+                // Production sets the label to the rule name, not a prettified id.
+                label: rule.clone(),
                 status: status.to_string(),
+                // Named colors, exactly as `get_dag_status` maps NodeStatus.
                 color: match status {
-                    "success" => "#22c55e",
-                    "failed" => "#ef4444",
-                    "running" => "#3b82f6",
-                    "skipped" | "cancelled" => "#a3a3a3",
-                    _ => "#eab308",
+                    "success" => "green",
+                    "running" => "blue",
+                    "failed" => "red",
+                    "skipped" | "cancelled" => "gray",
+                    _ => "lightgray",
                 }
                 .to_string(),
                 started_at: (status != "pending").then(|| "2026-11-29T10:00:00Z".to_string()),

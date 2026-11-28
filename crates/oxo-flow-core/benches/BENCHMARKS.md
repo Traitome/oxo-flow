@@ -72,8 +72,8 @@ target names across crates) live in `scripts/tests/test_bench_tools.py`.
 | `scheduling_bench.rs` | none | `ready_rules` on 10/100/1 000-rule chains; full 100-rule simulation | descriptive |
 | `wildcard_bench.rs` | 10–1 000 samples, 2 read ends, up to 23 chromosomes | 10×2, 100×2×23 (4 600 outputs), 1 000×2 (2 000 outputs); three regex conversions | descriptive |
 | `wildcard_large_bench.rs` | <500 ms for 10 000 combinations | 10, 200, and 10 000 emitted combinations | target is a hypothesis |
-| `api_response.rs` (`oxo-flow-web`) | none; the retired p50/p99 goal was never measured | the REAL `RunStatusResponse` / `DagStatusResponse` (resource snapshot, `progress_pct`, `started_at`, exit codes, ~2 KiB stdout/stderr tails on failed nodes, DAG environment labels, skipped/cancelled-aware `DagMetrics`) serialised with `serde_json::to_vec` at 10/200/1 000 nodes; 100 timeline events; payloads 19 982 / 203 446 / 976 492 bytes (run status) and 6 718 / 118 666 / 584 735 bytes (DAG status) | production types; distributions, not p50/p99 |
-| `diagnostics_bench.rs` (`oxo-flow-core`) | none; the retired "<100 ms for 1 000 logs" goal was never a gate | the REAL 31-pattern `DiagnosticsEngine::analyze` over the committed 31-block realistic failure-tail corpus (4 742 bytes), the 5-block mention-only negative corpus (301 bytes), and a 1 000-line clean log built from the benign fixture (36 912 bytes) | production engine; distributions, not p50/p99 |
+| `api_response.rs` (`oxo-flow-web`) | none; the retired p50/p99 goal was never measured | the REAL `RunStatusResponse` / `DagStatusResponse` (resource snapshot with `disk_mb = 0` as the handler reports, `progress_pct`, `started_at`, exit codes, ~2 KiB stdout/stderr tails on failed nodes, rule-name DAG labels, named status colors, skipped/cancelled-aware `DagMetrics`) serialised with `serde_json::to_vec` at 10/200/1 000 nodes; 100 timeline events; payloads 19 977 / 203 441 / 976 487 bytes (run status) and 6 698 / 118 247 / 582 652 bytes (DAG status) | production types; distributions, not p50/p99 |
+| `diagnostics_bench.rs` (`oxo-flow-core`) | none; the retired "<100 ms for 1 000 logs" goal was never a gate | the REAL 31-pattern `DiagnosticsEngine::analyze` over the committed 31-block realistic failure-tail corpus (4 742 bytes), the 5-block mention-only negative corpus (301 bytes), and a 1 000-line clean log built from the benign fixture (36 873 bytes) | production engine; distributions, not p50/p99 |
 | `header_inspect_bench.rs` | <1 ms per file | SAM/VCF/FASTQ header bytes, gzip-compressed BAM bytes, BAM file, BAM + sidecar `.bai` | target is a hypothesis |
 
 Criterion reports a bootstrap mean and median with confidence intervals, an
@@ -107,15 +107,15 @@ measured the production-context benches:
 
 | Case | Measured mean | Payload |
 |---|---:|---:|
-| `api_response/run_status/10_nodes` | 9.24 µs | 19 982 B |
-| `api_response/run_status/200_nodes` | 76.42 µs | 203 446 B |
-| `api_response/run_status/1000_nodes` | 359.50 µs | 976 492 B |
-| `api_response/dag_status/10_nodes` | 3.19 µs | 6 718 B |
-| `api_response/dag_status/200_nodes` | 51.38 µs | 118 666 B |
-| `api_response/dag_status/1000_nodes` | 247.68 µs | 584 735 B |
-| `diagnostics/analyze/positive_corpus` | 111.61 µs | 4 742 B (31 tails) |
-| `diagnostics/analyze/mention_only_corpus` | 14.01 µs | 301 B (5 blocks) |
-| `diagnostics/analyze/clean_1000_lines` | 406.75 µs | 36 912 B |
+| `api_response/run_status/10_nodes` | 9.11 µs | 19 977 B |
+| `api_response/run_status/200_nodes` | 72.70 µs | 203 441 B |
+| `api_response/run_status/1000_nodes` | 338.01 µs | 976 487 B |
+| `api_response/dag_status/10_nodes` | 3.12 µs | 6 698 B |
+| `api_response/dag_status/200_nodes` | 49.86 µs | 118 247 B |
+| `api_response/dag_status/1000_nodes` | 236.39 µs | 582 652 B |
+| `diagnostics/analyze/positive_corpus` | 112.15 µs | 4 742 B (31 tails) |
+| `diagnostics/analyze/mention_only_corpus` | 14.24 µs | 301 B (5 blocks) |
+| `diagnostics/analyze/clean_1000_lines` | 404.87 µs | 36 873 B (exactly 1 000 lines) |
 
 Reproduce with, for example:
 
@@ -223,12 +223,13 @@ Default (scheduled or empty dispatch inputs):
    variation between runner instances cannot contaminate the comparison.
    Both sides run under the candidate's pinned `rust-toolchain.toml` channel
    (`RUSTUP_TOOLCHAIN`), so a baseline tag that predates a toolchain bump does
-   not produce a false environment mismatch. Each side's `[[bench]]` targets
-   are enumerated per bench crate from its own `Cargo.toml`
-   (`scripts/bench_inventory.py --crate <package> --list-targets`) and passed
-   as repeated `--bench` flags, so a release tag that predates a bench target
-   or a whole bench crate still measures what that ref actually contains
-   instead of forwarding criterion flags to libtest and failing.
+   not produce a false environment mismatch. The bench-crate list and each
+   crate's `[[bench]]` targets are enumerated from that side's own tree
+   (`scripts/bench_inventory.py --list-crates`, then `--crate <package>
+   --list-targets`) and passed as repeated `--bench` flags, so a release tag
+   that predates a bench target or a whole bench crate still measures what
+   that ref actually contains instead of forwarding criterion flags to
+   libtest and failing.
 4. Run `scripts/bench_regression.py`; the job fails on a threshold
    regression. The Markdown report is appended to the job summary.
 5. Upload both result trees plus `comparison.json` as artifacts

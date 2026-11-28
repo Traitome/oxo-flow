@@ -28,6 +28,7 @@ Usage:
     python3 scripts/bench_inventory.py --check   (make bench-docs-check)
     python3 scripts/bench_inventory.py --write   (make bench-docs-write)
     python3 scripts/bench_inventory.py --print
+    python3 scripts/bench_inventory.py --list-crates
     python3 scripts/bench_inventory.py --list-targets [--crate PKG]
 
 Exit: 0 = in sync; 1 = drift or an unusable bench tree.
@@ -594,6 +595,11 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--write", action="store_true", help="regenerate the block")
     action.add_argument("--print", action="store_true", help="print the block")
     action.add_argument(
+        "--list-crates",
+        action="store_true",
+        help="print the Cargo package names that own a benches/*.rs tree",
+    )
+    action.add_argument(
         "--list-targets",
         action="store_true",
         help="print the [[bench]] target names, one per line",
@@ -615,6 +621,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.print:
             print(render_block(collect_inventory(args.repo_root)), end="")
+        elif args.list_crates:
+            for crate in discover_bench_crates(args.repo_root):
+                print(crate.package)
         elif args.list_targets:
             crates = discover_bench_crates(args.repo_root)
             if args.crate:

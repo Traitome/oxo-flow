@@ -130,24 +130,39 @@ fn validated_failure_tails(engine: &DiagnosticsEngine) -> Vec<FailureTail> {
     tails
 }
 
-/// Build a ~`target_lines`-line clean log by cycling the benign fixture
-/// blocks. The blocks are vetted by `tests/diagnostic_corpus.rs` to stay
-/// silent at non-zero exits; setup re-asserts silence on the combined log.
+/// Build an exactly `target_lines`-line clean log by cycling the benign
+/// fixture's blocks (truncating the final block when needed). The blocks are
+/// vetted by `tests/diagnostic_corpus.rs` to stay silent at non-zero exits;
+/// setup re-asserts silence on the combined log.
 fn clean_log(target_lines: usize) -> String {
     let blocks = parse_blocks(BENIGN_LOG);
     assert!(!blocks.is_empty(), "benign fixture must contain blocks");
     let mut log = String::new();
     let mut lines = 0;
-    let mut index = 0;
-    while lines < target_lines {
-        let block = &blocks[index % blocks.len()];
-        if !log.is_empty() {
-            log.push('\n');
+    for block in blocks.iter().cycle() {
+        for line in block.lines() {
+            if lines == target_lines {
+                break;
+            }
+            if !log.is_empty() {
+                log.push('\n');
+            }
+            log.push_str(line);
+            lines += 1;
         }
-        log.push_str(block);
-        lines += block.lines().count();
-        index += 1;
+        if lines == target_lines {
+            break;
+        }
     }
+    assert_eq!(
+        lines, target_lines,
+        "benign fixture must be long enough to fill the clean log"
+    );
+    assert_eq!(
+        log.lines().count(),
+        target_lines,
+        "clean log must contain exactly the requested line count"
+    );
     log
 }
 

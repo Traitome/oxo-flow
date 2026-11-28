@@ -175,16 +175,28 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/baseline-src"
-          # Enumerate each crate's OWN [[bench]] targets: a release tag that
-          # predates `[lib] bench = false`, a new bench crate, or a newly added
-          # target must never make cargo run a libtest binary (criterion flags
-          # would be rejected) or fail the whole measurement.
-          measured=0
-          for package in oxo-flow-core oxo-flow-web; do
-            if [ ! -d "crates/$package/benches" ]; then
-              echo "baseline: $package has no benches/ directory; skipping"
-              continue
+          # The inventory decides which crates own a benches/ tree at THIS
+          # ref: a release tag that predates a bench crate simply has fewer,
+          # and a crate/target added later must never make cargo run a
+          # libtest binary (criterion flags would be rejected).
+          packages_text=$(python3 -I "$GITHUB_WORKSPACE/scripts/bench_inventory.py" \
+            --repo-root "$RUNNER_TEMP/baseline-src" \
+            --list-crates) || {
+            echo "::error::baseline: failed to enumerate bench crates"
+            exit 1
+          }
+          packages=()
+          while IFS= read -r package; do
+            if [ -n "$package" ]; then
+              packages+=("$package")
             fi
+          done <<< "$packages_text"
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "::error::baseline has no bench crates"
+            exit 1
+          fi
+          measured=0
+          for package in "${packages[@]}"; do
             targets_text=$(python3 -I "$GITHUB_WORKSPACE/scripts/bench_inventory.py" \
               --repo-root "$RUNNER_TEMP/baseline-src" \
               --crate "$package" \
@@ -228,12 +240,22 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
         run: |
           set -euo pipefail
-          measured=0
-          for package in oxo-flow-core oxo-flow-web; do
-            if [ ! -d "crates/$package/benches" ]; then
-              echo "candidate: $package has no benches/ directory; skipping"
-              continue
+          packages_text=$(python3 -I scripts/bench_inventory.py --list-crates) || {
+            echo "::error::candidate: failed to enumerate bench crates"
+            exit 1
+          }
+          packages=()
+          while IFS= read -r package; do
+            if [ -n "$package" ]; then
+              packages+=("$package")
             fi
+          done <<< "$packages_text"
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "::error::candidate has no bench crates"
+            exit 1
+          fi
+          measured=0
+          for package in "${packages[@]}"; do
             targets_text=$(python3 -I scripts/bench_inventory.py \
               --crate "$package" \
               --list-targets) || {

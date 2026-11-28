@@ -224,12 +224,21 @@ version-check:
 coverage:
 	cargo tarpaulin --workspace --out Xml --out Html --output-dir target/coverage
 
-## Run criterion micro-benchmarks in BOTH bench crates (oxo-flow-core engine
-## internals and oxo-flow-web production response types). Criterion keeps its
-## default `base` baseline under target/criterion and may print a change
-## summary, but the enforced regression gate is bench-baseline -> bench-compare.
+## Run criterion micro-benchmarks in every crate that owns a benches/ tree.
+## The crate list comes from scripts/bench_inventory.py, so a new bench crate
+## is measured without editing this file. Criterion keeps its default `base`
+## baseline under target/criterion and may print a change summary, but the
+## enforced regression gate is bench-baseline -> bench-compare.
 bench:
-	cargo bench --locked -p oxo-flow-core -p oxo-flow-web
+	@set -e; \
+	packages=$$(python3 -I scripts/bench_inventory.py --list-crates) || { \
+		echo "bench: cannot enumerate bench crates" >&2; exit 1; \
+	}; \
+	if [ -z "$$packages" ]; then echo "bench: no bench crates found" >&2; exit 1; fi; \
+	for package in $$packages; do \
+		echo "cargo bench --locked -p $$package"; \
+		cargo bench --locked -p "$$package"; \
+	done
 
 ## Record the local criterion baseline (label `baseline`) used by
 ## bench-compare. Results live under target/criterion (gitignored): criterion
@@ -237,7 +246,15 @@ bench:
 ## baseline instead of committing one.
 bench-baseline:
 	python3 -I scripts/bench_env.py --output target/criterion/bench-env-baseline.json
-	cargo bench --locked -p oxo-flow-core -p oxo-flow-web -- --save-baseline baseline
+	@set -e; \
+	packages=$$(python3 -I scripts/bench_inventory.py --list-crates) || { \
+		echo "bench-baseline: cannot enumerate bench crates" >&2; exit 1; \
+	}; \
+	if [ -z "$$packages" ]; then echo "bench-baseline: no bench crates found" >&2; exit 1; fi; \
+	for package in $$packages; do \
+		echo "cargo bench --locked -p $$package -- --save-baseline baseline"; \
+		cargo bench --locked -p "$$package" -- --save-baseline baseline; \
+	done
 
 ## Re-measure (label `candidate`) and apply the same threshold/noise policy as
 ## .github/workflows/bench.yml (scripts/bench-noise-policy.json). Fails on a
@@ -245,7 +262,15 @@ bench-baseline:
 ## recorded baseline came from a different host/toolchain.
 bench-compare:
 	python3 -I scripts/bench_env.py --output target/criterion/bench-env-candidate.json
-	cargo bench --locked -p oxo-flow-core -p oxo-flow-web -- --save-baseline candidate
+	@set -e; \
+	packages=$$(python3 -I scripts/bench_inventory.py --list-crates) || { \
+		echo "bench-compare: cannot enumerate bench crates" >&2; exit 1; \
+	}; \
+	if [ -z "$$packages" ]; then echo "bench-compare: no bench crates found" >&2; exit 1; fi; \
+	for package in $$packages; do \
+		echo "cargo bench --locked -p $$package -- --save-baseline candidate"; \
+		cargo bench --locked -p "$$package" -- --save-baseline candidate; \
+	done
 	python3 -I scripts/bench_regression.py \
 		--baseline-root target/criterion --baseline-label baseline \
 		--candidate-root target/criterion --candidate-label candidate \
@@ -254,8 +279,8 @@ bench-compare:
 		--policy scripts/bench-noise-policy.json --require-env
 
 ## Fail when crates/oxo-flow-core/benches/BENCHMARKS.md's generated inventory
-## drifts from the bench crates' targets/sources (oxo-flow-core and
-## oxo-flow-web). The generator's unit tests run first (drift, unregistered
+## drifts from the bench crates' targets/sources (every crate that owns a
+## benches/ tree). The generator's unit tests run first (drift, unregistered
 ## bench file, threshold and environment-mismatch negative controls) so a
 ## broken checker cannot pass.
 bench-docs-check: bench-tools-test

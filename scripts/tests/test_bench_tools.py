@@ -164,6 +164,28 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(buffer.getvalue().split(), ["alpha_bench", "beta_bench"])
 
+    def test_list_crates_cli_prints_bench_packages(self) -> None:
+        root = Path(self.tempdir.name)
+        self._crate(
+            root,
+            "oxo-flow-core",
+            ["alpha_bench"],
+            {"alpha_bench.rs": "criterion_group!(benches, a);\nfn a() {}"},
+        )
+        self._crate(
+            root,
+            "oxo-flow-web",
+            ["beta_bench"],
+            {"beta_bench.rs": "criterion_group!(benches, b);\nfn b() {}"},
+        )
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = bench_inventory.main(["--list-crates", "--repo-root", str(root)])
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            buffer.getvalue().split(), ["oxo-flow-core", "oxo-flow-web"]
+        )
+
     def test_second_crate_targets_are_inventoried(self) -> None:
         root = Path(self.tempdir.name)
         self._crate(
