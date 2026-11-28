@@ -180,12 +180,37 @@ def lookup_json_key(payload: object, dotted_key: str, path: str):
     return node
 
 
+def select_json_row(rows: object, select: dict, path: str, key: str):
+    """Pick exactly one dict from a resolved array by a named field.
+
+    The hyperfine JSON stores every timed arm in one `results` array, so a
+    positional index would silently retarget the claim when the harness
+    reorders arms. Selection by the arm's own command string is
+    order-independent and fails closed on zero or duplicate matches.
+    """
+    if not isinstance(rows, list):
+        raise ClaimError(f"{path}#{key}: `select` needs an array")
+    field = select.get("field")
+    expected = select.get("equals")
+    if not field or expected is None:
+        raise ClaimError("`select` needs `field` and `equals`")
+    matches = [
+        row for row in rows if isinstance(row, dict) and row.get(field) == expected
+    ]
+    if len(matches) != 1:
+        raise ClaimError(
+            f"{path}#{key}: expected exactly one row with {field}={expected!r}, "
+            f"found {len(matches)}"
+        )
+    return matches[0]
+
+
 def format_json_value(value: object, fmt: str | None, path: str, key: str) -> str:
     """Render one evidence value as the exact text the docs must carry.
 
     Formatting is derivation, not transcription: the percentage / scientific
-    notation spellings are computed from the committed JSON value, so a
-    changed source value changes the required doc string.
+    notation / seconds-millisecond spellings are computed from the committed
+    JSON value, so a changed source value changes the required doc string.
     """
     if fmt is None or fmt == "str":
         if isinstance(value, bool):
@@ -213,6 +238,14 @@ def format_json_value(value: object, fmt: str | None, path: str, key: str) -> st
         return f"{number:.4f}"
     if fmt == "fixed6":
         return f"{number:.6f}"
+    if fmt == "s2":
+        return f"{number:.2f} s"
+    if fmt == "s3":
+        return f"{number:.3f} s"
+    if fmt == "ms0":
+        return f"{number * 1000:.0f} ms"
+    if fmt == "ms1":
+        return f"{number * 1000:.1f} ms"
     if fmt == "e1":
         return f"{number:.1e}"
     if fmt == "e2":
@@ -233,7 +266,10 @@ def source_json_fields(spec: dict) -> dict[str, str]:
 
     Each field names its own source file and dotted key so one claim can
     combine, for example, a governed decision JSON with its sensitivity
-    companion without copying either number into the registry.
+    companion without copying either number into the registry. An optional
+    ``select`` {field, equals} picks exactly one row from a resolved array
+    (the shape hyperfine writes under ``results``), and an optional ``value``
+    names the subfield to format from the resolved dict or selected row.
     """
     fields = spec.get("fields")
     if not isinstance(fields, list) or not fields:
@@ -256,6 +292,18 @@ def source_json_fields(spec: dict) -> dict[str, str]:
             except json.JSONDecodeError as exc:
                 raise ClaimError(f"{path} is not valid JSON: {exc}") from exc
         raw = lookup_json_key(payloads[path], key, path)
+        select = field.get("select")
+        if select is not None:
+            if not isinstance(select, dict):
+                raise ClaimError(f"{path}#{key}: `select` must be an object")
+            raw = select_json_row(raw, select, path, key)
+        value_key = field.get("value")
+        if value_key is not None:
+            if not isinstance(value_key, str):
+                raise ClaimError(f"{path}#{key}: `value` must be a string")
+            if not isinstance(raw, dict) or value_key not in raw:
+                raise ClaimError(f"{path}#{key}: no `{value_key}` field to read")
+            raw = raw[value_key]
         values[name] = format_json_value(raw, field.get("format"), path, key)
     return values
 

@@ -573,14 +573,44 @@ schemes, so previously minted links keep working.
 
 ## Performance
 
-| Mode | Startup | Memory (idle) | Memory (100 pipelines) |
-|------|---------|---------------|------------------------|
-| Personal | <0.1s | ~30MB | ~150MB |
-| Team | <0.3s | ~40MB | ~200MB |
-| HPC | <0.3s | ~40MB | ~200MB |
+The server is a native binary: there is no interpreter or JVM to boot.
+Startup is dominated by process initialization, binding the listening socket,
+and opening/initializing the database, and idle memory grows with the loaded
+workspace (users, pipelines, run history) and the database backend. This
+guide makes **no startup-time or memory claim** for any mode — published
+figures from other machines do not transfer to yours.
 
-> These are indicative figures, not benchmark results — measure on your own
-> hardware before capacity planning.
+Measure the deployment shape on the hardware you will use. On Linux, this
+reports the wall time to a healthy server and the process RSS (sample RSS
+over time if you need a growth curve, not just one point):
+
+```bash
+start_ns=$(date +%s%N)
+oxo-flow serve --mode personal --port 3000 &
+server_pid=$!
+until curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null; do
+  sleep 0.1
+done
+echo "startup: $(( ($(date +%s%N) - start_ns) / 1000000 )) ms"
+ps -o rss= -p "$server_pid"   # RSS in KiB at the first healthy answer
+kill "$server_pid"
+```
+
+For peak RSS over the whole server lifetime, run it in the foreground under
+GNU time and stop it with `Ctrl-C`:
+
+```bash
+/usr/bin/time -v oxo-flow serve --mode personal --port 3000
+```
+
+The same recipes work for `--mode team`/`--mode hpc` with the credentials and
+bind options you actually deploy. A single number is a point observation, not
+a capacity plan: repeat it for the workspace size and concurrency you expect.
+
+`scripts/deploy-smoke.sh` is the functional counterpart — it exercises each
+deployment shape above in an isolated temp dir and exits non-zero on any
+failed assertion; use it to verify behavior, and the measurement above for
+capacity planning.
 
 ## Deployment Smoke Tests
 

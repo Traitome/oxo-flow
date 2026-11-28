@@ -606,10 +606,12 @@ was consumed by reasoning blocks before any TOML; 16384 clears thinking with
 room for the draft; on OpenAI-compatible requests the field is sent only
 when the variable is explicitly set, so unconfigured deployments keep the
 endpoint's default) and
-`OXO_FLOW_AI_TIMEOUT_SECS` (default 300 — non-thinking generations run
-12–20 s, but a single thinking round routinely passes two minutes; a
-measured GLM round took 145 s, which the old 120 s default killed
-mid-round). A third knob covers third-party Anthropic-compatible proxies
+`OXO_FLOW_AI_TIMEOUT_SECS` (default 300 — one operator observation recorded
+non-thinking generations at 12–20 s but a single thinking round past two
+minutes; a GLM round behind one Anthropic-compatible endpoint took 145 s,
+which the old 120 s default killed mid-round. That is a single provider/host
+observation used to justify the default, not a benchmark). A third knob
+covers third-party Anthropic-compatible proxies
 fronting a *smaller* model: `OXO_FLOW_AI_CONTEXT_TOKENS` declares the
 endpoint's full context window (e.g. 131072 for a GLM/DeepSeek relay that
 rejects overflow with HTTP 400), and the backend then clamps `max_tokens`

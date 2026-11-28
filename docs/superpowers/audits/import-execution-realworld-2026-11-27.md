@@ -289,6 +289,11 @@ were honestly SKIPPED with reasons.
 - **"MATCHED" is not "equivalent in general".** It means these two workflows'
   produced artifact sets (which include the declared outputs) were
   byte-identical on this host with this image under the documented wrappers.
+- **Exit 0 alone is not a pass.** The harness is report-only by default, so an
+  all-SKIPPED run also exits 0. This campaign's non-vacuity comes from the
+  recorded executed 2 / matched 2 tally, not from the exit code; the harness
+  now offers an opt-in `--require-executed` gate (exit 3 when no fixture
+  executed; `execution-equivalence-2026-11-21.md` §10.3).
 - **Single host, single author.** `tx-ubuntu` (x86_64 Linux); sources and truth
   were authored as part of this PR.
 

@@ -730,6 +730,209 @@
           "row_not_contains": ["governed 83-case expected-reject truth set **POSITIVE**"]
         }
       ]
+    },
+    {
+      "id": "bench.comparative.n10",
+      "description": "Comparative benchmark N=10 medians must match the committed hyperfine JSON (arms selected by their own command string, not by array position) and the benches README table, so a re-run cannot leave stale documentation (epic #1445 L2c).",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {
+            "name": "oxoflow_run",
+            "path": "benches/comparative/results/comparative-N10.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow run (real execution)" },
+            "value": "median",
+            "format": "ms0"
+          },
+          {
+            "name": "oxoflow_dry",
+            "path": "benches/comparative/results/comparative-N10.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow dry-run (scheduling only)" },
+            "value": "median",
+            "format": "ms1"
+          },
+          {
+            "name": "nextflow_run",
+            "path": "benches/comparative/results/comparative-N10.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "nextflow run (real execution)" },
+            "value": "median",
+            "format": "s2"
+          },
+          {
+            "name": "snakemake_run",
+            "path": "benches/comparative/results/comparative-N10.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "snakemake run (real execution)" },
+            "value": "median",
+            "format": "s2"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "path": "benches/comparative/README.md",
+          "contains": [
+            "| oxo-flow run (real execution) | {oxoflow_run} |",
+            "| oxo-flow dry-run (scheduling only) | {oxoflow_dry} |",
+            "| Nextflow run (real execution) | {nextflow_run} |",
+            "| Snakemake run (real execution) | {snakemake_run} |"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bench.comparative.n100",
+      "description": "Comparative benchmark N=100 medians must match the committed hyperfine JSON and the benches README table (epic #1445 L2c).",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {
+            "name": "oxoflow_run",
+            "path": "benches/comparative/results/comparative-N100.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow run (real execution)" },
+            "value": "median",
+            "format": "s3"
+          },
+          {
+            "name": "oxoflow_dry",
+            "path": "benches/comparative/results/comparative-N100.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow dry-run (scheduling only)" },
+            "value": "median",
+            "format": "ms1"
+          },
+          {
+            "name": "nextflow_run",
+            "path": "benches/comparative/results/comparative-N100.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "nextflow run (real execution)" },
+            "value": "median",
+            "format": "s2"
+          },
+          {
+            "name": "snakemake_run",
+            "path": "benches/comparative/results/comparative-N100.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "snakemake run (real execution)" },
+            "value": "median",
+            "format": "s2"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "path": "benches/comparative/README.md",
+          "contains": [
+            "| oxo-flow run (real execution) | {oxoflow_run} |",
+            "| oxo-flow dry-run (scheduling only) | {oxoflow_dry} |",
+            "| Nextflow run (real execution) | {nextflow_run} |",
+            "| Snakemake run (real execution) | {snakemake_run} |"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bench.comparative.n1000",
+      "description": "Comparative benchmark N=1000 (oxo-flow-only scaling point) medians must match the committed hyperfine JSON and the benches README table (epic #1445 L2c).",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {
+            "name": "oxoflow_run",
+            "path": "benches/comparative/results/comparative-N1000.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow run (real execution)" },
+            "value": "median",
+            "format": "s2"
+          },
+          {
+            "name": "oxoflow_dry",
+            "path": "benches/comparative/results/comparative-N1000.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow dry-run (scheduling only)" },
+            "value": "median",
+            "format": "ms0"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "path": "benches/comparative/README.md",
+          "contains": [
+            "| oxo-flow run (real execution) | {oxoflow_run} |",
+            "| oxo-flow dry-run (scheduling only) | {oxoflow_dry} |"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bench.comparative.growth",
+      "description": "The benches README's oxo-flow growth sentence must repeat the same committed medians as the N=10/100/1000 tables (epic #1445 L2c).",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {
+            "name": "n10",
+            "path": "benches/comparative/results/comparative-N10.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow run (real execution)" },
+            "value": "median",
+            "format": "ms0"
+          },
+          {
+            "name": "n100",
+            "path": "benches/comparative/results/comparative-N100.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow run (real execution)" },
+            "value": "median",
+            "format": "s3"
+          },
+          {
+            "name": "n1000",
+            "path": "benches/comparative/results/comparative-N1000.json",
+            "key": "results",
+            "select": { "field": "command", "equals": "oxo-flow run (real execution)" },
+            "value": "median",
+            "format": "s2"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "path": "benches/comparative/README.md",
+          "contains": "**oxo-flow real growth:** {n10} at N=10 → {n100} at N=100 → {n1000} at"
+        }
+      ]
+    },
+    {
+      "id": "performance.no_unsourced_absolutes",
+      "description": "Epic #1445 L2c regression guard: user-facing docs must not revive the removed absolute startup/memory wording or the unsourced re-entry/cluster numbers without a committed measurement. The assertions name the exact removed strings; a legitimate future measurement must update this registry deliberately. Sourced comparative medians are verified separately by bench.comparative.n10|n100|n1000.",
+      "checks": [
+        {
+          "path": "README.md",
+          "not_contains": ["fast startup", "instant startup", "minimal memory footprint"]
+        },
+        {
+          "path": "docs/guide/src/index.md",
+          "not_contains": ["fast startup", "instant startup", "minimal memory footprint"]
+        },
+        {
+          "path": "docs/guide/src/how-to/deploy-modes.md",
+          "not_contains": ["<0.1s", "<0.3s", "~30MB", "~40MB", "~150MB", "~200MB", "Memory (100 pipelines)"]
+        },
+        {
+          "path": "docs/guide/src/commands/cluster.md",
+          "not_contains": ["1.33× makespan"]
+        },
+        {
+          "path": "ROADMAP.md",
+          "not_contains": ["(283.3×)", "**283.3×**"]
+        }
+      ]
     }
   ]
 }

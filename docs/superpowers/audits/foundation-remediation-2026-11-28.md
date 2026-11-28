@@ -224,3 +224,71 @@ verdict to SOUND; the residual limits are listed.
   records the banner rather than the build (campaign-level identity does
   record it); rusage peak RSS is a high-water mark. **Not** confirmatory and
   **not** a Gate-3 pass.
+
+## 8. L2c performance-claim corrections (2026-11-29)
+
+This section records post-audit work on the user-facing unsourced numbers and
+non-vacuity wording identified in §3 item 6 / §4 L2. It does not upgrade any
+performance verdict; the residual limits are listed.
+
+- **Re-entry headline.** The `283.3×` cold/resume ratio is no longer a
+  headline. `ROADMAP.md` and
+  [`reentry-2026-11.md`](reentry-2026-11.md) now report two metrics instead:
+  a resume overhead of ≈0.37 ms per completed instance (0.59 s / 1609) and
+  ≈166.36 s of cold execution work avoided, with the ratio explicitly
+  labelled workload- and N-dependent (78.8× at N=50 for the same harness),
+  N=1 per cell, debug binary, synthetic rules. The blockquote that split the
+  N=50 table is fixed. Identity-set equality, no drops/duplicates, resume
+  stability, and the crash matrix remain the load-bearing evidence. No new
+  run was made.
+- **Cluster `1.33×`.** The unsourced "1.33× makespan improvement on a real
+  cluster" (75.1 vs 100.1 s) is removed from
+  `docs/guide/src/commands/cluster.md`; the text now explains the mechanism,
+  states that the gain is workload-dependent, and labels the single field
+  trial as unverified with no committed benchmark artifact. No data was
+  invented.
+- **Deployment startup/memory.** The `<0.1 s` / `~30 MB` / `~150 MB` table in
+  `docs/guide/src/how-to/deploy-modes.md` is removed. The section now states
+  qualitative expectations (native binary; startup dominated by
+  initialization/bind/database; memory grows with workspace and database) and
+  gives a reproducible measurement recipe (`date +%s%N` + `/api/health` +
+  `ps` RSS; GNU `time -v` for peak RSS) with a point-observation caveat.
+- **README absolute wording.** `README.md` no longer claims "fast/instant
+  startup" or "minimal memory footprint"; it points at
+  `crates/oxo-flow-core/benches/BENCHMARKS.md` and `benches/comparative/`
+  (with their documented limits) and at the deployment measurement recipe.
+  `docs/guide/src/index.md` was aligned.
+- **GLM 145 s anecdote.** The 145 s GLM thinking-round figure in
+  `commands/ai.md`, `reference/ai-cli.md`, `reference/architecture.md`, and
+  `AGENTS.md` is labelled a single provider/host observation used to justify
+  the 300 s default, not a benchmark; the accompanying 12–20 s non-thinking
+  observation is labelled the same way.
+- **Comparative benchmark claims.** `docs/claims.json` now derives the
+  N=10/N=100/N=1000 comparative medians directly from the committed
+  `benches/comparative/results/comparative-N*.json` and asserts that
+  `benches/comparative/README.md` still states them in the tables and the
+  oxo-flow growth sentence (`bench.comparative.n10|n100|n1000|growth`). The
+  `json_fields` source gained a
+  `select` capability (pick exactly one hyperfine result by its own command
+  string) and a `value` subfield plus `s2`/`s3`/`ms0`/`ms1` unit formats, so
+  an arm reorder or a re-run that changes a median fails `make claims-check`
+  instead of silently aging the docs. Unit tests cover selection,
+  zero/duplicate matches, non-array input, a missing value field, and each
+  new format (`eval/scripts/test_claims_json_fields.py`). A companion
+  `performance.no_unsourced_absolutes` claim rejects the removed wording and
+  numbers if they return to README, the guide index, deploy-modes, cluster.md,
+  or ROADMAP.
+- **Non-vacuity wording.** The execution-equivalence report now states at its
+  harness description that `--strict` exits 0 on an all-SKIPPED run and
+  points at the opt-in `--require-executed` gate (exit 3) added in §10.3; the
+  import guide already documented both gates; the declared import-equivalence
+  audit now cross-references the execution gate and notes its own harness
+  fails hard on a missing binary; the real-world execution audit states that
+  its non-vacuity comes from its recorded 2 executed / 2 matched, not from
+  exit 0.
+- **Residual.** No performance number was added anywhere. The re-entry,
+  cluster, deployment, and GLM observations remain single-host/field
+  observations with no raw artifacts beyond the references cited; the
+  comparative medians remain one host/session with the documented caveats in
+  `benches/comparative/README.md`; PR-05 is still pending and no claim here is
+  confirmatory.
