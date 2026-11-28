@@ -1,0 +1,26 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: DeepSeek
+
+  Analyzing...
+
+Analysis Results
+
+```
+[ERROR] clean_tmp: Destructive `rm -rf /tmp/{config.outdir}/intermediate` deletes files outside the work directory and can wipe an arbitrary path if `{config.outdir}` is empty or misconfigured → Never use `rm -rf` on templated/absolute paths. Delete only within the rule's own work dir with an explicit, unexpanded path (e.g., `rm -rf ./intermediate`) or rely on the framework's cleanup.
+[ERROR] clean_tmp: `config.outdir` is defined as an empty string, so `{config.outdir}` expands to nothing and the command becomes `rm -rf /tmp//intermediate` — an unbounded, unvalidated delete target → Require a non-empty, validated `outdir` in [config] and never interpolate config values directly into a `rm -rf` target.
+[ERROR] build_index: No `threads` or `memory` declared; relies on implicit defaults → Add `[rules.resources]` (or resource_hint) explicitly, e.g. `threads = 1`, `memory = "1GB"`.
+[ERROR] clean_tmp: No `threads` or `memory` declared; relies on implicit defaults → Add explicit `[rules.resources]` with `threads` and `memory`.
+[WARNING] build_index: No software environment declared though the rule runs shell commands → Add `[rules.environment]` with a pinned conda/docker image (e.g. `conda = "coreutils=9.0"`).
+[WARNING] clean_tmp: No software environment declared though the rule runs shell commands → Add `[rules.environment]` with a pinned conda/docker image.
+[WARNING] clean_tmp: No input validation — the rule assumes the dependency's output exists before cleaning → Validate the upstream artifact (e.g. `test -f idx/ref.index`) at the start of the shell command.
+[INFO] global: No QC step anywhere; while the workflow is trivial, the described purpose ("build indices") provides no integrity check on produced indices → Add a lightweight validation (file non-empty / checksum) after `build_index` before downstream use.
+[INFO] global: `build_index` writes a dummy placeholder index rather than a real one; naming implies production use → Replace the placeholder with an actual index-build command or rename to reflect that it is a stub.
+
+Summary: 4 errors, 3 warnings, 2 suggestions. The pipeline is structurally valid (headers present, dependencies resolve, no cycles) but contains a dangerous templated `rm -rf` against an empty config value and omits required resource and environment declarations on both rules.
+```
+
+Summary
+  4 errors, 3 warnings, 2 suggestions
+
+⚠ Fix errors before running this workflow.
+

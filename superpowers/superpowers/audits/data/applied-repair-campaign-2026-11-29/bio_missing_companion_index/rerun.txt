@@ -1,0 +1,28 @@
+  ✓ AI session: 20261128-191915-recover-d3d892d2 | tokens: 1140 in + 1352 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:19:30.869400Z  INFO AI recovery analysis completed tokens_in=1140 tokens_out=1352
+2026-11-28T19:19:30.871721Z  INFO AI session saved to <session-dir>/20261128-191915-recover-d3d892d2.json session=20261128-191915-recover-d3d892d2
+
+Root Cause:
+The type contract is violated: `index_dependent_analysis` declares its input as `bam_indexed` (which requires a companion `.bai` index), but its producer `produce_bam` declares its output as `bam_unindexed` and its shell only runs `samtools view` — no index is ever created. Because `samtools idxstats` (the consumer's command) genuinely needs a `.bai` to run, the consumer's requirement is correct and the defect lies on the producer side (TYPE-003: missing companion index).
+Suggested Fix:
+Make the producer actually fulfill the `bam_indexed` contract by generating the `.bai` and declaring the indexed type. The consumer must keep `bam_indexed` (its `samtools idxstats` command requires the index), so the only correct fix is on `produce_bam`.
+
+- In `[[rules]] name = "produce_bam"`:
+  - `output`: `["aligned.bam"]` → `["aligned.bam", "aligned.bam.bai"]`
+  - `shell`: append `&& samtools index aligned.bam` (generates the required companion index)
+  - `[rules.types] outputs`: `{ default = "bam_unindexed" }` → `{ default = "bam_indexed" }`
+
+The `index_dependent_analysis` rule is left unchanged — it was correct.
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-003] produce_bam -> index_dependent_analysis (default -> default): missing companion index: consumer requires bai index, but producer does not declare it; hint: generate companion index for bam using index tool

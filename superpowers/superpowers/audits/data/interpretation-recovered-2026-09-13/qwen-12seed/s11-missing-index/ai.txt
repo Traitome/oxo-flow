@@ -1,0 +1,16 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:02:16.904213Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary** — The `contig-align` workflow ran its read-mapping step but failed before producing usable results because a required reference index file was missing.
+
+**Key metrics** — 1 rule total; 0 succeeded; 1 failed (`align_reads`, exit 1). The failure came from trying to open the index, as shown: `FileNotFoundError: [Errno 2] No such file or directory: 'ref/genome.fa.index'`.
+
+**Caveats** — Do not trust any downstream alignment output, since the step likely produced none. Also confirm whether the index was expected to already exist at that exact path or should have been created by an earlier workflow step.
+
+**Next steps** — Create or restore `ref/genome.fa.index` using the correct indexing command for your aligner. If the workflow is supposed to build it automatically, add or rerun the indexing rule before `align_reads`.
+Report written to report.md

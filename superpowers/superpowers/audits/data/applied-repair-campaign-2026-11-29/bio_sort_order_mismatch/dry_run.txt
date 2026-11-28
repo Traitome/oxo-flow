@@ -1,0 +1,11 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [SCI-BWA-MEM-NO-RG] align_reads: bwa mem is invoked without read group declaration (-R). Downstream GATK and Picard tools will fail when @RG headers and SM tags are absent.
+    → add read group specification, e.g. -R '@RG\tID:{sample}\tSM:{sample}\tPL:ILLUMINA'
+  ⚠ [TYPE-002] call_variants: biological type mismatch from upstream rule 'align_reads' (default -> default): sort order mismatch: producer output is queryname, but consumer requires coordinate
+    → sort alignments by coordinate using samtools sort
+    · coercion: samtools sort -o {output} {input}
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-002] align_reads -> call_variants (default -> default): sort order mismatch: producer output is queryname, but consumer requires coordinate; hint: sort alignments by coordinate using samtools sort

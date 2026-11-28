@@ -1,0 +1,9 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [TYPE-003] index_dependent_analysis: biological type mismatch from upstream rule 'produce_bam' (default -> default): missing companion index: consumer requires bai index, but producer does not declare it
+    → generate companion index for bam using index tool
+    · coercion: samtools index {input}
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-003] produce_bam -> index_dependent_analysis (default -> default): missing companion index: consumer requires bai index, but producer does not declare it; hint: generate companion index for bam using index tool

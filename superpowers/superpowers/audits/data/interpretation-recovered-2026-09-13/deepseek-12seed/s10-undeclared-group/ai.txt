@@ -1,0 +1,21 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:58:47.114431Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+## Summary
+The `api-enrichment` workflow attempted one rule, `enrich_variants`, but it failed before doing any enrichment. No variants were actually processed.
+
+## Key metrics
+- **1 rule failed, 0 succeeded** — the workflow produced no biological results.
+- **Required resource capacity: 1** — the rule needed one slot in the `enrich_api` resource group.
+- **Declared capacity: 0** — no slots were configured, so the scheduler could not run it.
+
+## Caveats
+The decisive error is: `resource exhausted: rule 'enrich_variants' requires 1 of resource group 'enrich_api' (declared capacity: 0)`. This is a configuration issue, not a data or variant-quality problem. Because the rule never ran, no checkpoint timings or enrichment metrics exist.
+
+## Next steps
+1. Set the `enrich_api` resource group capacity to at least 1 in the workflow configuration.
+2. Rerun the workflow, and confirm any API credentials/rate limits are valid if the rule still fails.
+Report written to report.md

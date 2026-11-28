@@ -1,0 +1,105 @@
+{
+  "command": "lint",
+  "diagnostics": [
+    {
+      "code": "TYPE-004",
+      "message": "upstream rule 'call_germline' (default -> default): reference build conflict: producer aligned against 'GRCh37' (GRCh37), but consumer requires 'GRCh38' (GRCh38)",
+      "rule": "annotate_variants",
+      "severity": "error",
+      "suggestion": "realign reads against matching reference genome build or perform coordinate liftover"
+    },
+    {
+      "code": "W001",
+      "message": "workflow has no description",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add description = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W002",
+      "message": "workflow has no author",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add author = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "call_germline",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what call_germline does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "call_germline",
+      "severity": "info",
+      "suggestion": "add log = \"logs/call_germline.log\""
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "call_germline",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "annotate_variants",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what annotate_variants does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "annotate_variants",
+      "severity": "info",
+      "suggestion": "add log = \"logs/annotate_variants.log\""
+    },
+    {
+      "code": "W007",
+      "message": "leaf rule (no dependents) could be marked as target = true",
+      "rule": "annotate_variants",
+      "severity": "info",
+      "suggestion": "add target = true to this rule"
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "annotate_variants",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    }
+  ],
+  "error_count": 1,
+  "info_count": 5,
+  "passed": false,
+  "strict": false,
+  "warning_count": 4,
+  "workflow": "<workdir>"
+}
+
+  error [TYPE-004]: upstream rule 'call_germline' (default -> default): reference build conflict: producer aligned against 'GRCh37' (GRCh37), but consumer requires 'GRCh38' (GRCh38) (rule: annotate_variants)
+    hint: realign reads against matching reference genome build or perform coordinate liftover
+  warning [W001]: workflow has no description
+    hint: add description = "..." to the [workflow] section
+  warning [W002]: workflow has no author
+    hint: add author = "..." to the [workflow] section
+  warning [W003]: rule has no description (rule: call_germline)
+    hint: add description = "Brief one-line description of what call_germline does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: call_germline)
+    hint: add log = "logs/call_germline.log"
+  info [W008]: rule has no environment specification; will use system environment (rule: call_germline)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+  warning [W003]: rule has no description (rule: annotate_variants)
+    hint: add description = "Brief one-line description of what annotate_variants does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: annotate_variants)
+    hint: add log = "logs/annotate_variants.log"
+  info [W007]: leaf rule (no dependents) could be marked as target = true (rule: annotate_variants)
+    hint: add target = true to this rule
+  info [W008]: rule has no environment specification; will use system environment (rule: annotate_variants)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+
+Summary: 1 error, 4 warnings, 5 info
+Error: lint failed: 1 error, 4 warnings

@@ -1,0 +1,48 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: GLM
+
+  Analyzing...
+
+Analysis Results
+
+## Audit Report: dual-counter v0.1.0
+
+**Phase 1 (Structural):** `[workflow]` header is complete (name, version, description). Two `[[rules]]` present. No `depends_on` references to resolve; topological sort trivially passes (two independent nodes, no cycles).
+
+**Phase 4 (DAG):** Critical output collision found — see below. Input file is not dependency-produced and not declared in `[config]`.
+
+**Phase 2/3 (Resources/Safety):** Neither rule declares `threads`, `memory`, or an environment. No destructive shell patterns (`rm -rf`, `>|`, `unlink`) found — that part is clean.
+
+```
+[ERROR] [count_reads_alt] Output collision: both count_reads and count_reads_alt declare the identical output "out/counts.txt". If run in parallel this is a race condition (last writer wins); if run incrementally, the engine may see the output already exists and silently skip the second rule, so one count is never produced → Give each rule a unique output, e.g. count_reads → "out/counts_wc.txt" and count_reads_alt → "out/counts_grep.txt", or funnel both into a downstream comparison rule.
+
+[ERROR] [count_reads] Commands operate directly on the gzipped file: `wc -l < {input[0]}` counts lines of the compressed binary stream, not FASTQ lines, producing a meaningless number → Decompress in the pipeline: `zcat {input[0]} | wc -l > {output[0]}`.
+
+[ERROR] [count_reads_alt] Same gzip bug: `grep -c '^@'` scans raw gzip bytes, not FASTQ text; the header count is garbage (and behavior on binary input is undefined across grep versions) → `zcat {input[0]} | grep -c '^@' > {output[0]}`.
+
+[ERROR] [count_reads] Missing resource declarations: no `threads` or `memory` specified. Defaults must never be relied on in production → Add e.g. `threads = 1` and `memory = "1GB"` (sufficient for wc).
+
+[ERROR] [count_reads_alt] Missing resource declarations: no `threads` or `memory` specified → Add e.g. `threads = 1` and `memory = "1GB"` (sufficient for grep).
+
+[WARNING] [global] Input "data/reads/sample_R1.fastq.gz" is neither produced by a dependency rule nor declared as external data in a [config] section — there is no existence check, so a missing/mispathed file fails mid-run → Declare it in [config] as external input, or add an upstream validation rule.
+
+[WARNING] [count_reads] No environment declaration for a rule executing external tools → Add a sub-table or inline env, e.g. `environment = { conda = "conda-forge::coreutils" }` (version-pinned).
+
+[WARNING] [count_reads_alt] No environment declaration for a rule executing external tools → Add a version-pinned environment, e.g. `environment = { conda = "bioconda::grep=3.11" }` or an appropriate pinned image.
+
+[INFO] [count_reads] Even once decompressed, `wc -l` counts all 4 lines per FASTQ record, while `grep -c '^@'` counts records — the two "counts" measure different things → Divide wc's result by 4, or document that the outputs are intentionally incomparable.
+
+[INFO] [global] Workflow named "dual-counter" but no aggregation/comparison step exists; the two counts are never reconciled → Add a `compare_counts` rule with `depends_on = ["count_reads", "count_reads_alt"]` that diffs the two outputs.
+
+[INFO] [global] Shell commands lack strict mode; this becomes important once the `zcat |` pipes are introduced (a failed decompress would silently produce truncated counts) → Prefix shell commands with `set -euo pipefail &&`.
+
+[INFO] [count_reads] Output redirect assumes "out/" exists → Add `mkdir -p out &&` before the redirect if the engine does not auto-create parent directories (applies to count_reads_alt as well).
+```
+
+**Summary:** 5 errors, 3 warnings, 4 suggestions. The pipeline is structurally valid but functionally broken as written: both rules race on the same output file and neither actually decompresses the gzipped FASTQ, so the results would be corrupted or meaningless even if the race were resolved — fix the output collision and gzip handling before any production use.
+
+Summary
+  5 errors, 3 warnings, 4 suggestions
+
+⚠ Fix errors before running this workflow.
+

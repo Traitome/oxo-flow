@@ -1,0 +1,20 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:51:03.665897Z  INFO AI provider from env: claude (model: GLM)
+AI Result Interpretation
+  Model: GLM
+
+**Summary** — The workflow reports success, but it almost certainly did no real work: the read-counting rule couldn't find its input file, and the failure was masked by the exit code.
+
+**Key metrics**
+- Succeeded/failed: 1/0 — misleading here (see caveats).
+- Runtime: 0.0s — real read counting takes longer; this confirms no data was processed.
+
+**Caveats**
+- The error log (stderr) shows the decisive problem: *"zcat: can't stat: data/reads/sample_R1.fastq.gz … No such file or directory"*. `zcat` is the tool that unpacks compressed FASTQ files; the input file was missing, so any read counts produced are empty or zero.
+- Exit code 0 despite this failure means the pipeline's final stage succeeded even though the first stage crashed (shell pipefail not enabled). The "success" status cannot be trusted for this run.
+
+**Next steps**
+1. Verify the file exists at that exact path (e.g., `ls -lh data/reads/`) — the sample name, directory, or file transfer is likely wrong. Fix the path and re-run.
+2. Add `set -euo pipefail` to the rule's shell command so a missing input fails loudly instead of silently producing empty counts.
+Report written to report.md

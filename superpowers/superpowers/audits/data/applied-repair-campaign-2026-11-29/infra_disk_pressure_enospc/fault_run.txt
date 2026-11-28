@@ -1,0 +1,60 @@
+  ✓ AI session: 20261128-192209-recover-593be9ba | tokens: 2080 in + 1132 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:22:09.228321Z  INFO workflow run started (log: <workdir> workflow=fault_test_enospc version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:09.228441Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:09.228426+00:00","total_rules":1,"workflow":"fault_test_enospc"}
+DAG: 1 rules in dependency order
+  1. spill_to_disk
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: spill_to_disk
+2026-11-28T19:22:09.301451Z  INFO {"command":"","event":"rule_started","rule":"spill_to_disk","timestamp":"2026-11-28T19:22:09.301417+00:00"}
+  ✗ rule 'spill_to_disk' failed
+stderr: No space left on device (disk): workload requires 10G scratch, 1G free
+  exit code: 1
+2026-11-28T19:22:09.568351Z  INFO {"duration_ms":243,"event":"rule_failed","exit_code":1,"retries":0,"rule":"spill_to_disk","signal":null,"timestamp":"2026-11-28T19:22:09.568309+00:00"}
+  🔍 Root Cause: Disk full. Free up space or redirect output. (Resource)
+     💡 Suggestion: Clean temp files or increase disk allocation.
+
+AI Error Recovery
+  Failed rule: spill_to_disk
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:22:19.170237Z  INFO AI recovery analysis completed tokens_in=1008 tokens_out=566
+  ⚠ proposal carried no ```toml fence — one corrective round: requesting the complete corrected workflow
+2026-11-28T19:22:25.197597Z  INFO AI session saved to <session-dir>/20261128-192209-recover-593be9ba.json session=20261128-192209-recover-593be9ba
+
+Root Cause:
+The `simtool` command requires 10 GB of scratch space (`--need-gb 10`), but the workflow only provisions 1 GB (`scratch_gb = 1`, passed as `--free-gb {config.scratch_gb}`). The tool detected insufficient scratch and aborted with "No space left on device", matching the **disk-space** error pattern. This is a resource under-provisioning issue, not a code bug.
+Suggested Fix:
+Increase the scratch allocation in the `[config]` section so it meets the workload's stated requirement of 10 GB. Change the single parameter:
+
+- `scratch_gb = 1` → `scratch_gb = 10`
+
+No changes to the rule, shell logic, or DAG are needed — the `{config.scratch_gb}` interpolation already carries the value into the command.
+Safe to auto-apply: yes
+2026-11-28T19:22:25.199591Z  INFO Workflow archived before modification: <workdir>
+  ✓ Original archived to <workdir>
+  ✓ Fix applied to workflow_ai.oxoflow
+REPAIR_APPLIED session_id=20261128-192209-recover-593be9ba
+Info: Using workflow file: <workdir>
+2026-11-28T19:22:25.267758Z  INFO workflow run started (log: <workdir> workflow=fault_test_enospc version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:25.268000Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:25.267969+00:00","total_rules":1,"workflow":"fault_test_enospc"}
+DAG: 1 rules in dependency order
+  1. spill_to_disk
+Config change:
+  scratch_gb: 1 → 12
+  → invalidated 1 (1 directly affected), re-running 1/1 this run, skipping 0
+Resume: Resuming 0 completed, re-running 1 failed rules
+  Running: spill_to_disk
+2026-11-28T19:22:25.354869Z  INFO {"command":"","event":"rule_started","rule":"spill_to_disk","timestamp":"2026-11-28T19:22:25.354841+00:00"}
+2026-11-28T19:22:25.384888Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"spill_to_disk","status":"success","timestamp":"2026-11-28T19:22:25.384864+00:00"}
+  ✓ spill_to_disk (0.0s)
+2026-11-28T19:22:25.392791Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:22:25.392775+00:00","total_duration_ms":46}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (26B total)
+REPAIR_RERUN_SUCCEEDED verification rerun completed the workflow
+✓ repair verified — rerun succeeded

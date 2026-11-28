@@ -1,0 +1,25 @@
+[workflow]
+name = "fault_test_ref_build"
+
+[types.vcf_b37]
+format = "vcf"
+reference_build = "GRCh37"
+
+[types.vcf_hg38]
+format = "vcf"
+reference_build = "GRCh38"
+
+[[rules]]
+name = "call_germline"
+output = ["raw.vcf"]
+shell = "gatk HaplotypeCaller -R b37.fa -I in.bam -O raw.vcf"
+[rules.types]
+outputs = { default = "vcf_b37" }
+
+[[rules]]
+name = "annotate_variants"
+input = ["raw.vcf"]
+output = ["annotated.vcf"]
+shell = "vep --assembly GRCh38 -i raw.vcf -o annotated.vcf"
+[rules.types]
+inputs = { default = "vcf_hg38" }

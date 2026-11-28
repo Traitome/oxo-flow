@@ -1,0 +1,7 @@
+s":"success","timestamp":"2026-11-28T19:19:15.284271+00:00"}
+  ✓ index_dependent_analysis (0.0s)
+2026-11-28T19:19:15.292396Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":3,"timestamp":"2026-11-28T19:19:15.292377+00:00","total_duration_ms":385}
+
+Done: 3 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 4 output files verified (162B total)

@@ -1,0 +1,26 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: Qwen
+
+  Analyzing...
+
+Analysis Results
+
+
+
+[ERROR] [fastqc] No threads or memory are declared for the rule; fastqc should not rely on defaults. → Add a resources block, e.g. `[rules.resources]` with `threads = 2` and `memory = "4GB"`.
+
+[ERROR] [fastqc] The declared output `out/fastqc.html` does not match fastqc’s actual output name for `sample_R1.fastq.gz`, which will be `out/sample_R1_fastqc.html`. → Change the rule output to `output = ["out/sample_R1_fastqc.html"]` or otherwise align the declared output with the file fastqc produces.
+
+[ERROR] [global] The external input file `data/reads/sample_R1.fastq.gz` is not declared in `[config]`, is not produced by a dependency, and is not explicitly validated before use. → Declare the external input in `[config]`, e.g. `reads = "data/reads/sample_R1.fastq.gz"`, reference it from the rule, and validate it before running fastqc, e.g. `test -s {input[0]} && fastqc {input[0]} -o out/`.
+
+[WARNING] [fastqc] The Docker environment uses an unpinned `latest` tag, which reduces reproducibility. → Pin a specific fastqc container version, e.g. `docker = "biocontainers/fastqc:0.12.1"`.
+
+[INFO] [fastqc] Only `sample_R1` is provided for QC; if this is a paired-end sample, `sample_R2` should also be QC’d. → Add the corresponding R2 FASTQ as an input and QC it alongside R1.
+
+Summary: 3 errors, 1 warning, 2 suggestions. The workflow is structurally minimal but not production-ready because it lacks required resource declarations, declares an incorrect output path, and does not properly declare/validate its external input.
+
+Summary
+  3 errors, 1 warnings, 1 suggestions
+
+⚠ Fix errors before running this workflow.
+

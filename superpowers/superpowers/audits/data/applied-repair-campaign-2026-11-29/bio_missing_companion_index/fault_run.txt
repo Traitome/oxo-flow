@@ -1,0 +1,33 @@
+  ✓ AI session: 20261128-191850-recover-b12ae06b | tokens: 1140 in + 2229 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:19:14.782707Z  INFO AI recovery analysis completed tokens_in=1140 tokens_out=2229
+2026-11-28T19:19:14.784576Z  INFO AI session saved to <session-dir>/20261128-191850-recover-b12ae06b.json session=20261128-191850-recover-b12ae06b
+
+Root Cause:
+The `type-admission-gate` is a pre-flight contract check, and it caught a mismatch between the producer's declared output type and the consumer's required input type. `produce_bam` declares its output as `bam_unindexed` (which has no `index` field), but `index_dependent_analysis` declares its input as `bam_indexed`, whose type definition requires a `bai` companion index (`index = "bai"`). The producer never generates a `.bai`, so the gate blocks the run — the consumer would have no index file to satisfy `samtools idxstats`.
+Suggested Fix:
+Make the producer honor the indexed contract by withholding the "unindexed" declaration and actually generating the index:
+
+1. Rule `produce_bam`, `output` field:
+   - old: `output = ["aligned.bam"]`
+   - new: `output = ["aligned.bam", "aligned.bam.bai"]`
+2. Rule `produce_bam`, `shell` field — append index generation:
+   - old: `shell = "samtools view -b in.sam > aligned.bam"`
+   - new: `shell = "samtools view -b in.sam > aligned.bam && samtools index aligned.bam"`
+3. Rule `produce_bam`, `[rules.types].outputs`:
+   - old: `outputs = { default = "bam_unindexed" }`
+   - new: `outputs = { default = "bam_indexed" }`
+
+Do **not** downgrade the consumer to `bam_unindexed` — `samtools idxstats` structurally requires a `.bai`, so that would only move the failure from the gate to runtime.
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-003] produce_bam -> index_dependent_analysis (default -> default): missing companion index: consumer requires bai index, but producer does not declare it; hint: generate companion index for bam using index tool

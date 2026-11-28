@@ -1,0 +1,20 @@
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:21:33.793461Z  INFO workflow run started (log: <workdir> workflow=fault_test_strand version=0.1.0 git_sha="(none)" workdir=<workdir>
+
+Scientific preflight:
+    ⚠ [SCI-FEATURECOUNTS-STRAND] quantify_genes (×1): featureCounts runs without an explicit strandness flag — the default is unstranded (-s 0), which miscounts stranded libraries.
+  1 distinct scientific preflight finding (1 instance across sample rules) — see 'oxo-flow dry-run' for full suggestions
+2026-11-28T19:21:33.793677Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:21:33.793662+00:00","total_rules":1,"workflow":"fault_test_strand"}
+DAG: 1 rules in dependency order
+  1. quantify_genes
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: quantify_genes
+2026-11-28T19:21:33.865631Z  INFO {"command":"","event":"rule_started","rule":"quantify_genes","timestamp":"2026-11-28T19:21:33.865601+00:00"}
+2026-11-28T19:21:34.522366Z  INFO {"duration_ms":633,"event":"rule_completed","rule":"quantify_genes","status":"success","timestamp":"2026-11-28T19:21:34.522312+00:00"}
+  ✓ quantify_genes (0.6s)
+2026-11-28T19:21:34.531837Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:34.531805+00:00","total_duration_ms":674}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (27B total)

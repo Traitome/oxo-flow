@@ -1,0 +1,72 @@
+{
+  "benchmarks": {
+    "recalibrate_variants": {
+      "cpu_seconds": 0.0,
+      "max_memory_mb": 1,
+      "retries": 0,
+      "rule": "recalibrate_variants",
+      "wall_time_secs": 0.038
+    }
+  },
+  "checkpoint_format_version": 1,
+  "completed_rules": [
+    "recalibrate_variants"
+  ],
+  "env_lock_identity": {
+    "recalibrate_variants": "system|unavailable"
+  },
+  "failed_rules": [],
+  "input_manifests": {
+    "recalibrate_variants": [
+      {
+        "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "mtime_nanos": 1795893693300979447,
+        "path": "raw.vcf",
+        "size": 0
+      }
+    ]
+  },
+  "output_manifests": {
+    "recalibrate_variants": [
+      {
+        "path": "recal.table",
+        "sha256": "sha256:2da1f0a8c8ceee81a5526c38db1409152f0c5365395cf08a56f86bc39512e97e",
+        "size": 28
+      }
+    ]
+  },
+  "resource_usage": {
+    "recalibrate_variants": {
+      "cpu_seconds": 0.0,
+      "max_rss_bytes": 671744,
+      "source": {
+        "backend": "local",
+        "raw_fields": {
+          "sample_interval_ms": "200"
+        },
+        "tool": "sysinfo"
+      }
+    }
+  },
+  "rule_fingerprints": {
+    "recalibrate_variants": "sha256:8b86dc708386890abbaec292de1f5958e02b62f477b119f4231cd6b665bd00fa"
+  },
+  "rule_fingerprints_no_input": {
+    "recalibrate_variants": "sha256:372534e3205e5aca8e751b412a5ec630f7488031e1c60d3cdd818abf659c983d"
+  },
+  "rule_runs": {
+    "recalibrate_variants": {
+      "command": "gatk VariantRecalibrator -R ref.fa -V raw.vcf -O recal.table",
+      "exit_code": 0,
+      "finished_at": "2026-11-28T19:21:33.554770Z",
+      "started_at": "2026-11-28T19:21:33.516241Z",
+      "status": "success",
+      "stderr_tail": "",
+      "stdout_tail": "[gatk (stub)] invoked: VariantRecalibrator -R ref.fa -V raw.vcf -O recal.table\n"
+    }
+  },
+  "workdir": "<workdir>",
+  "workflow_content_hash": "sha256:1058ef0147e7e47d88de0283ec15a4de200df2af0695b1f5c0df71909c23e22e",
+  "workflow_path": "<workdir>",
+  "workflow_resolved_hash": "sha256:eb4aba31434ebcee7236eb441aed592a97ed51f86e07a5db9f3e27314655df2d"
+}

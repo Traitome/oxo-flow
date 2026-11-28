@@ -1,0 +1,38 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: DeepSeek
+
+  Analyzing...
+
+Analysis Results
+
+## Audit Report: `clean-qc` workflow
+
+### Phase 1 — Structural Integrity
+`[workflow]` header is complete (name, version, description). One `[[rules]]` block is present — pipeline is non-empty. No `depends_on` references exist, so no dangling/cyclic dependency issues (single-node DAG). **Structure is valid.**
+
+### Phase 2 — Resource Audit
+`fastqc_screen` declares `threads = 2` and `memory = "4G"`. Reference for fastqc is 2 threads / 4 GB — exact match, no over/under-allocation. Only one tool in the shell, so no thread oversubscription. **Resources are correct.**
+
+### Phase 3 — Safety & Best Practices
+`mkdir -p out && fastqc ...` contains no destructive patterns (`rm -rf`, `>|`, `unlink`, overwrite-move). Environment is declared as a Docker image with a pinned tag (`v0.11.9_cv1`). The rule is itself a QC step. **No safety violations.**
+
+### Phase 4 — DAG Correctness
+Sole input `{config.reads}` originates from `[config]` external data — resolved correctly. No competing writers to the same output. No wildcards used.
+
+---
+
+```
+[WARNING] fastqc_screen: fastqc emits BOTH <sample>_fastqc.html and <sample>_fastqc.zip, but only the .html is declared in `output`. The undeclared .zip artifact is not tracked, so downstream consumers/cleanup and cache-invalidation may miss it → Either add `out/sample_R1_fastqc.zip` to the output list or pass `--nozip` to fastqc.
+[INFO] fastqc_screen: `memory = "4G"` is declared but never propagated to the JVM. fastqc is a Java tool and sizes its heap independently unless `-Xmx` / `_JAVA_OPTIONS` is set, so the declared memory limit is informational only → Set `-Xmx4g` (or `_JAVA_OPTIONS="-Xmx4g"` in `[rules.envvars]`) to actually enforce the declared memory.
+[INFO] global: The workflow hardcodes a single sample (`config.reads` = one R1 file) and performs no aggregation. It will not scale to multi-sample runs and produces no consolidated report → Consider a `wildcards`/glob-based input and a downstream `multiqc` rule aggregating the fastqc reports.
+[INFO] global: No read-trimming/quality-filter step exists between raw input and output. For a pure screening workflow this is acceptable, but if `clean-qc` is meant to feed downstream analysis, add a `fastp`/`cutadapt` trimming rule and a post-trim QC pass.
+[INFO] global: There is no explicit pre-run validation that `{config.reads}` exists on disk. With a single external config input this is low-risk, but a guard step or engine-level file check adds robustness.
+```
+
+**Summary: 0 errors, 1 warning, 4 suggestions.** The workflow is structurally and resource-wise sound — the `[rules.resources]`/`[rules.environment]` sub-tables attach correctly to the preceding `[[rules]]` block and are not errors. The only substantive fix is declaring the fastqc `.zip` artifact (or suppressing it), plus minor reproducibility/scalability improvements.
+
+Summary
+  0 errors, 1 warnings, 4 suggestions
+
+ℹ Review warnings before running.
+

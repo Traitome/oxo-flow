@@ -1,0 +1,26 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: Qwen
+
+  Analyzing...
+
+Analysis Results
+
+
+
+[WARNING] fastqc_screen: FastQC writes both `sample_R1_fastqc.zip` and `sample_R1_fastqc.html` to `out/`, but only the HTML report is declared in `output`, leaving the zip archive untracked and potentially lost or excluded from provenance. → Change the rule to declare both products, e.g. `output = ["out/sample_R1_fastqc.zip", "out/sample_R1_fastqc.html"]`.
+
+[INFO] fastqc_screen: The shell command hardcodes `out/` instead of referencing `{output[0]}`, which can cause the command and declared output to drift if either is edited later. → Use the declared output path in the shell, e.g. `mkdir -p "$(dirname {output[0]})" && fastqc {input[0]} -o "$(dirname {output[0]})" -t {threads}`.
+
+[INFO] fastqc_screen: Input file existence and non-empty status are not explicitly validated before running FastQC, so a missing or truncated reads file will only be detected by the tool itself. → Add an explicit check before execution, e.g. `test -s {input[0]} && ...`, or add a dedicated input-validation rule.
+
+[INFO] global: The workflow produces only a single FastQC report and has no QC aggregation step, which will require manual consolidation if additional samples are added. → Add a `multiqc` rule that consumes FastQC reports and produces a single aggregated QC HTML report.
+
+[INFO] fastqc_screen: The Docker image tag is pinned, but the exact Biocontainers tag should be verified because Biocontainers tags often omit the leading `v`. → Confirm the tag exists with `docker pull biocontainers/fastqc:v0.11.9_cv1` or use the exact published tag, such as `biocontainers/fastqc:0.11.9_cv1`.
+
+Summary: 0 errors, 1 warning, 4 suggestions. The workflow is structurally valid, resource-declared, and environment-pinned; the main practical issue is that only the FastQC HTML report is tracked while the FastQC zip archive is not.
+
+Summary
+  0 errors, 1 warnings, 4 suggestions
+
+ℹ Review warnings before running.
+

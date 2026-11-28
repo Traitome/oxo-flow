@@ -1,0 +1,34 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: Qwen
+
+  Analyzing...
+
+Analysis Results
+
+
+
+[ERROR] [clean_tmp] Destructive cleanup uses `rm -rf /tmp/{config.outdir}/intermediate`, which is outside the workflow work directory and can delete unintended files; with `outdir = ""` it expands to `/tmp//intermediate`, and an `outdir` value containing `..` can escape `/tmp`. → Remove the `rm -rf` command entirely; if cleanup is required, restrict it to pipeline-owned files under the work directory and validate that the resolved path is inside the workdir, or replace the shell with `mkdir -p out && touch {output[0]}`.
+
+[ERROR] [build_index] No explicit `threads` or `memory` resource declarations are present. → Add a `[rules.resources]` sub-table after this rule, e.g. `threads = 1` and `memory = "1G"`.
+
+[ERROR] [clean_tmp] No explicit `threads` or `memory` resource declarations are present. → Add a `[rules.resources]` sub-table after this rule, e.g. `threads = 1` and `memory = "1G"`.
+
+[WARNING] [clean_tmp] `config.outdir` is empty and is interpolated into an absolute temporary path, producing an ambiguous path like `/tmp//intermediate` and creating unsafe path-expansion risk if a caller supplies a relative traversal path. → Set `[config] outdir` to a non-empty pipeline-local path, e.g. `outdir = "cache"`, and use it under the work directory, or remove the `/tmp/{config.outdir}` path entirely.
+
+[WARNING] [build_index] No software environment is declared for a rule invoking external shell utilities. → Add a pinned conda/docker environment or explicitly document that system coreutils are intentionally used.
+
+[WARNING] [clean_tmp] No software environment is declared for a rule invoking external shell utilities. → Add a pinned conda/docker environment or explicitly document that system coreutils are intentionally used.
+
+[WARNING] [build_index] No QC or validation is performed after creating `idx/ref.index`. → Add a post-write check such as `test -s {output[0]}` or run an index-specific integrity check before marking the rule successful.
+
+[INFO] [build_index] The “index” is a placeholder file created by `printf dummy`, not a real index. → Replace this with the actual indexing command/tool for the intended reference and declare its environment, resources, and validation step.
+
+[INFO] [clean_tmp] The rule’s only observable output is a marker file; the cleanup step may be unnecessary or unclear. → If cleanup is not essential, remove the rule or keep only the marker; otherwise document which intermediate is being removed and why that path is safe.
+
+Summary: 3 errors, 4 warnings, 2 suggestions. The workflow structure and dependency graph are valid, but it is not production-safe because it performs destructive cleanup outside the work directory and omits required resource declarations.
+
+Summary
+  3 errors, 4 warnings, 2 suggestions
+
+⚠ Fix errors before running this workflow.
+

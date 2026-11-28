@@ -1,0 +1,8 @@
+[workflow]
+name = "fault_test_strand"
+
+[[rules]]
+name = "quantify_genes"
+input = ["aligned.bam"]
+output = ["counts.txt"]
+shell = "featureCounts -a annotation.gtf -o counts.txt aligned.bam"

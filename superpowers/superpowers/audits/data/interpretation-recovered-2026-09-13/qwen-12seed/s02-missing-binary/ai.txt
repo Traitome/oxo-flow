@@ -1,0 +1,23 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:38.805553Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+## Summary
+The **align-bam** workflow ran but failed. The **align_reads** rule failed because the required alignment tool was missing:  
+`bash: line 1: bwa-mem2: command not found`
+
+## Key metrics
+- **1 rule failed**: `align_reads`
+- **0 rules succeeded**
+- The error means the program **bwa-mem2** was not installed or not available to the command.
+
+## Caveats
+No aligned BAM output was produced, and timing data is unavailable because the workflow did not complete.
+
+## Next steps
+Install **bwa-mem2** in the workflow environment, or correct the command to use the alignment tool that is actually installed. Then rerun **align-bam**.
+Report written to report.md

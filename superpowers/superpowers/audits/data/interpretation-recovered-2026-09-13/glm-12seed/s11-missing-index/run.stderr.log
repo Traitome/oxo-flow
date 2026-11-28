@@ -1,0 +1,17 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:54:07.979710Z  INFO workflow run started (log: ./.oxo-flow/logs/oxo-flow.log) workflow=contig-align version=0.1.0 git_sha="35682915de38b405fdb839d98c5a604e9a545cef" workdir=.
+2026-09-13T11:54:07.979742Z  INFO {"event":"workflow_started","timestamp":"2026-09-13T11:54:07.979734+00:00","total_rules":1,"workflow":"contig-align"}
+DAG: 1 rules in execution order
+  1. align_reads
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: align_reads
+2026-09-13T11:54:08.014382Z  INFO {"command":"","event":"rule_started","rule":"align_reads","timestamp":"2026-09-13T11:54:08.014374+00:00"}
+  ✗ rule 'align_reads' failed
+stderr: Traceback (most recent call last):
+  File "oxo-flow/eval/interpretation/results/glm-12seed/s11-missing-index/scripts/align_minimal.py", line 5, in <module>
+    for i, line in enumerate(open(idx)):
+                             ~~~~^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'ref/genome.fa.index'
+exit code: 1
+Error: workflow execution failed

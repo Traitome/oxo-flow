@@ -1,0 +1,13 @@
+
+Info: Using workflow file: <workdir>
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+  1. thread_heavy_step  [run: never completed]
+     threads=2
+     outputs: ["align_summary.txt"]
+     command: simtool cpushare --need-cpu 8 --have-cpu 2 -o align_summary.txt
+
+Summary: 1 rules, total 2 threads declared, max 2 threads/rule
+
+To execute:  oxo-flow run <workdir> -j 1

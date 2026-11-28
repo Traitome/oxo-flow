@@ -1,0 +1,68 @@
+{
+  "command": "lint",
+  "diagnostics": [
+    {
+      "code": "W001",
+      "message": "workflow has no description",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add description = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W002",
+      "message": "workflow has no author",
+      "rule": null,
+      "severity": "warning",
+      "suggestion": "add author = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W003",
+      "message": "rule has no description",
+      "rule": "recalibrate_variants",
+      "severity": "warning",
+      "suggestion": "add description = \"Brief one-line description of what recalibrate_variants does\" to this rule"
+    },
+    {
+      "code": "W004",
+      "message": "rule has a shell command but no log file specified",
+      "rule": "recalibrate_variants",
+      "severity": "info",
+      "suggestion": "add log = \"logs/recalibrate_variants.log\""
+    },
+    {
+      "code": "W007",
+      "message": "leaf rule (no dependents) could be marked as target = true",
+      "rule": "recalibrate_variants",
+      "severity": "info",
+      "suggestion": "add target = true to this rule"
+    },
+    {
+      "code": "W008",
+      "message": "rule has no environment specification; will use system environment",
+      "rule": "recalibrate_variants",
+      "severity": "info",
+      "suggestion": "declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]"
+    }
+  ],
+  "error_count": 0,
+  "info_count": 3,
+  "passed": true,
+  "strict": false,
+  "warning_count": 3,
+  "workflow": "<workdir>"
+}
+
+  warning [W001]: workflow has no description
+    hint: add description = "..." to the [workflow] section
+  warning [W002]: workflow has no author
+    hint: add author = "..." to the [workflow] section
+  warning [W003]: rule has no description (rule: recalibrate_variants)
+    hint: add description = "Brief one-line description of what recalibrate_variants does" to this rule
+  info [W004]: rule has a shell command but no log file specified (rule: recalibrate_variants)
+    hint: add log = "logs/recalibrate_variants.log"
+  info [W007]: leaf rule (no dependents) could be marked as target = true (rule: recalibrate_variants)
+    hint: add target = true to this rule
+  info [W008]: rule has no environment specification; will use system environment (rule: recalibrate_variants)
+    hint: declare an environment for this rule via [rules.<name>.environment] (conda, docker, pixi, …), or a shared [defaults.environment]
+
+Summary: 0 errors, 3 warnings, 3 info

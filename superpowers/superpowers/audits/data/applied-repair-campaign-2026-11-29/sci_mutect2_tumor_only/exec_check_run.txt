@@ -1,0 +1,7 @@
+omatic","status":"success","timestamp":"2026-11-28T19:21:35.040385+00:00"}
+  ✓ call_somatic (0.0s)
+2026-11-28T19:21:35.048981Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:35.048964+00:00","total_duration_ms":45}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (32B total)

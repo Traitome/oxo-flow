@@ -1,0 +1,24 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:58:58.132703Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+## Summary
+The workflow ran one rule, `align_reads`, which **failed immediately** — no reads were mapped. The cause is a missing index file, not a problem with the data itself.
+
+## Key metrics
+- **Rules attempted:** 1 (0 succeeded, 1 failed)
+- **Exit code:** 1 (error)
+- **Missing input:** `ref/genome.fa.index` — the pre-built reference index the aligner needs.
+
+## Caveats
+The decisive error is:
+> `FileNotFoundError: [Errno 2] No such file or directory: 'ref/genome.fa.index'`
+
+The alignment script tried to open the reference index at that exact path and it wasn't there. This is a **setup/ordering issue**, not a biological result — nothing meaningful about your samples can be concluded yet.
+
+## Next steps
+1. Run the reference indexing step (e.g. `bwa index ref/genome.fa`) *before* `contig-align`, and confirm it creates `ref/genome.fa.index`.
+2. Check the path spelling and working directory: the tool looked for the index relative to the current folder, so `ref/genome.fa` must exist there too.
+Report written to report.md

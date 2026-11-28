@@ -1,0 +1,61 @@
+  ✓ AI session: 20261128-192225-recover-0cd9d93b | tokens: 2094 in + 1179 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:22:25.633453Z  INFO workflow run started (log: <workdir> workflow=fault_test_cpu version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:25.633566Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:25.633551+00:00","total_rules":1,"workflow":"fault_test_cpu"}
+DAG: 1 rules in dependency order
+  1. thread_heavy_step
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: thread_heavy_step
+2026-11-28T19:22:25.706035Z  INFO {"command":"","event":"rule_started","rule":"thread_heavy_step","timestamp":"2026-11-28T19:22:25.706011+00:00"}
+  ✗ rule 'thread_heavy_step' failed
+stderr: CPU time limit exceeded: workload needs 8 threads, allocation 2 (EAGAIN)
+  exit code: 1
+2026-11-28T19:22:25.766402Z  INFO {"duration_ms":36,"event":"rule_failed","exit_code":1,"retries":0,"rule":"thread_heavy_step","signal":null,"timestamp":"2026-11-28T19:22:25.766360+00:00"}
+  🔍 Root Cause: CPU time limit exceeded or resource temporarily unavailable. (Resource)
+     💡 Suggestion: Increase thread count or CPU allocation.
+
+AI Error Recovery
+  Failed rule: thread_heavy_step
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:22:32.048704Z  INFO AI recovery analysis completed tokens_in=1015 tokens_out=586
+  ⚠ proposal carried no ```toml fence — one corrective round: requesting the complete corrected workflow
+2026-11-28T19:22:37.910856Z  INFO AI session saved to <session-dir>/20261128-192225-recover-0cd9d93b.json session=20261128-192225-recover-0cd9d93b
+
+Root Cause:
+The `thread_heavy_step` rule hardcodes a demand for 8 CPUs (`--need-cpu 8`), but the workflow only allocates 2 threads — both via `[config] cpu_threads = 2` and `[[rules.resources]] threads = 2`. The `simtool` process spawned fewer workers than the workload required, so the CPU-share workload exceeded its time allotment and aborted with `EAGAIN` (exit code 1). This is a resource-underallocation/config mismatch, not a data or software bug.
+Suggested Fix:
+Align the thread allocation with the workload's stated requirement of 8 threads. Change the two resource parameters from `2` → `8`:
+- `[config] cpu_threads = 2` → `cpu_threads = 8`
+- `[rules.resources] threads = 2` → `threads = 8`
+
+Do **not** change the `shell` line — `--need-cpu 8` correctly declares the true requirement, and `{config.cpu_threads}` will now correctly expand to `8`, satisfying the demand.
+Safe to auto-apply: yes
+2026-11-28T19:22:37.912938Z  INFO Workflow archived before modification: <workdir>
+  ✓ Original archived to <workdir>
+  ✓ Fix applied to workflow_ai.oxoflow
+REPAIR_APPLIED session_id=20261128-192225-recover-0cd9d93b
+Info: Using workflow file: <workdir>
+2026-11-28T19:22:37.979875Z  INFO workflow run started (log: <workdir> workflow=fault_test_cpu version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:37.980137Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:37.980103+00:00","total_rules":1,"workflow":"fault_test_cpu"}
+DAG: 1 rules in dependency order
+  1. thread_heavy_step
+Config change:
+  cpu_threads: 2 → 8
+  → invalidated 1 (1 directly affected), re-running 1/1 this run, skipping 0
+2026-11-28T19:22:38.017673Z  WARN planned thread demand 8 = up to 1 concurrent jobs × 8 threads/rule, vs 10 detected CPUs (80%) — the run will occupy most cores; pass --max-threads N or lower -j to leave headroom for the OS and co-tenants concurrent_jobs=1 max_rule_threads=8 planned_thread_demand=8 detected_cpus=10 percent=80
+Resume: Resuming 0 completed, re-running 1 failed rules
+  Running: thread_heavy_step
+2026-11-28T19:22:38.068339Z  INFO {"command":"","event":"rule_started","rule":"thread_heavy_step","timestamp":"2026-11-28T19:22:38.068311+00:00"}
+2026-11-28T19:22:38.099102Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"thread_heavy_step","status":"success","timestamp":"2026-11-28T19:22:38.099076+00:00"}
+  ✓ thread_heavy_step (0.0s)
+2026-11-28T19:22:38.108340Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:22:38.108325+00:00","total_duration_ms":48}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (24B total)
+REPAIR_RERUN_SUCCEEDED verification rerun completed the workflow
+✓ repair verified — rerun succeeded

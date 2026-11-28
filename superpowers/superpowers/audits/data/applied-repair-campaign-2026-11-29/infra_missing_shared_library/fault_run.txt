@@ -1,0 +1,58 @@
+  ✓ AI session: 20261128-192252-recover-042484af | tokens: 2064 in + 11101 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:22:52.450946Z  INFO workflow run started (log: <workdir> workflow=fault_test_libdep version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:22:52.451056Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:22:52.451041+00:00","total_rules":1,"workflow":"fault_test_libdep"}
+DAG: 1 rules in dependency order
+  1. library_dependent_step
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: library_dependent_step
+2026-11-28T19:22:52.523405Z  INFO {"command":"","event":"rule_started","rule":"library_dependent_step","timestamp":"2026-11-28T19:22:52.523380+00:00"}
+  ✗ rule 'library_dependent_step' failed
+stderr: libtool: error while loading shared libraries: libbio.so.2: cannot open shared object file
+  exit code: 127
+2026-11-28T19:22:52.612704Z  INFO {"duration_ms":66,"event":"rule_failed","exit_code":127,"retries":0,"rule":"library_dependent_step","signal":null,"timestamp":"2026-11-28T19:22:52.612664+00:00"}
+  🔍 Root Cause: Missing shared library dependency. (System)
+     💡 Suggestion: Install missing shared libraries via conda or system package manager.
+
+AI Error Recovery
+  Failed rule: library_dependent_step
+  Exit code: 127
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:24:40.799538Z  INFO AI recovery analysis completed tokens_in=1000 tokens_out=10126
+  ⚠ proposal carried no ```toml fence — one corrective round: requesting the complete corrected workflow
+2026-11-28T19:24:51.162778Z  INFO AI session saved to <session-dir>/20261128-192252-recover-042484af.json session=20261128-192252-recover-042484af
+
+Root Cause:
+The `abi_level` in `[config]` is set to `3`, but the rule's shell command explicitly requires `--need-abi 7`. This ABI mismatch causes `simtool` (via `libtool`) to attempt loading the shared library corresponding to ABI 3 (`libbio.so.2`), which is not present in the environment. The dynamic linker fails, resulting in exit code 127.
+Suggested Fix:
+Change the `abi_level` parameter in the `[config]` section from `3` to `7` so that the `--have-abi` argument matches the required `--need-abi 7`. This allows the tool to load the correct library version.
+
+- `[config] abi_level`: `3` → `7`
+Safe to auto-apply: yes
+2026-11-28T19:24:51.163665Z  INFO Workflow archived before modification: <workdir>
+  ✓ Original archived to <workdir>
+  ✓ Fix applied to workflow_ai.oxoflow
+REPAIR_APPLIED session_id=20261128-192252-recover-042484af
+Info: Using workflow file: <workdir>
+2026-11-28T19:24:51.209854Z  INFO workflow run started (log: <workdir> workflow=fault_test_libdep version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:24:51.209992Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:24:51.209975+00:00","total_rules":1,"workflow":"fault_test_libdep"}
+DAG: 1 rules in dependency order
+  1. library_dependent_step
+Config change:
+  abi_level: 3 → 7
+  → invalidated 1 (1 directly affected), re-running 1/1 this run, skipping 0
+Resume: Resuming 0 completed, re-running 1 failed rules
+  Running: library_dependent_step
+2026-11-28T19:24:51.289456Z  INFO {"command":"","event":"rule_started","rule":"library_dependent_step","timestamp":"2026-11-28T19:24:51.289422+00:00"}
+2026-11-28T19:24:51.318403Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"library_dependent_step","status":"success","timestamp":"2026-11-28T19:24:51.318379+00:00"}
+  ✓ library_dependent_step (0.0s)
+2026-11-28T19:24:51.326516Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:24:51.326496+00:00","total_duration_ms":45}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (23B total)
+REPAIR_RERUN_SUCCEEDED verification rerun completed the workflow
+✓ repair verified — rerun succeeded

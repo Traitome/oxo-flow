@@ -1,0 +1,29 @@
+[workflow]
+name = "fault_test_bgzf"
+
+[types.vcf_plain]
+format = "vcf"
+compression = "none"
+
+[types.vcf_bgzf]
+format = "vcf"
+compression = "bgzip"
+
+[[rules]]
+name = "emit_vcf"
+output = ["uncompressed.vcf"]
+shell = "bcftools call in.bcf > uncompressed.vcf"
+[rules.types]
+outputs = { default = "vcf_plain" }
+
+[[rules]]
+name = "tabix_index"
+input = ["uncompressed.vcf"]
+output = ["uncompressed.vcf.tbi"]
+shell = "tabix -p vcf uncompressed.vcf"
+[rules.types]
+inputs = { default = "vcf_bgzf" }
+
+[ai]
+enabled = true
+auto_fix = "always"

@@ -1,0 +1,26 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: GLM
+
+  Analyzing...
+
+Analysis Results
+
+```toml
+[WARNING] [fastqc_screen] Undeclared side-effect output: FastQC always writes a companion `out/sample_R1_fastqc.zip` next to the declared `.html`, but only the html is in `output` → the zip becomes an untracked artifact that breaks output accounting, caching/incremental re-runs, and any future multiqc parsing. Add "out/sample_R1_fastqc.zip" to the output array.
+
+[WARNING] [fastqc_screen] Hardcoded sample-name coupling: the output path hardcodes `sample_R1`, but FastQC derives its output filename from the input basename → if `config.reads` is ever pointed at a different sample, FastQC produces `out/<newbasename>_fastqc.html` while the workflow expects `out/sample_R1_fastqc.html`, causing a missing-output runtime failure. Sync both via a config key: add `sample = "sample_R1"` to `[config]`, then use input = "data/reads/{config.sample}_R1.fastq.gz" and output = "out/{config.sample}_fastqc.html".
+
+[INFO] [fastqc_screen] No input existence/validity check → prepend a fast-fail guard so a missing or empty FASTQ fails with a clear message instead of an obscure fastqc error: shell = "test -s {input[0]} && mkdir -p out && fastqc {input[0]} -o out/ -t {threads}"
+
+[INFO] [fastqc_screen] Docker image pinned by mutable tag only (v0.11.9_cv1) → pin by digest (e.g., biocontainers/fastqc@sha256:...) for bit-for-bit reproducibility of the environment.
+
+[INFO] [global] Single-sample QC with no aggregation → when scaling beyond one sample, add a downstream multiqc rule (1 thread/2GB) to consolidate fastqc reports.
+
+Summary: 0 errors, 2 warnings, 3 suggestions. Structurally valid single-node DAG (all required fields present, no cycles/orphans, no destructive shell patterns, threads/memory exactly match the fastqc reference of 2/4GB, and the environment is version-pinned); the only real risks are FastQC's untracked .zip side-product and the hardcoded sample-name coupling between input and output that will silently break if `config.reads` changes.
+```
+
+Summary
+  0 errors, 2 warnings, 3 suggestions
+
+ℹ Review warnings before running.
+
