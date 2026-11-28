@@ -1,0 +1,121 @@
+{
+  "arms": {
+    "arm_a": {
+      "binary_sha256": "06507b1907d5d0ac240d4dd8fa2764ba8ba0bf3c2f3091cc7a6ac4f8bbb76b80",
+      "container_arch": "aarch64",
+      "cpu_model": "Apple M5",
+      "date_utc": "2026-11-28T17:30:08Z",
+      "docker_server": null,
+      "docker_version": null,
+      "engine_commit": "ba7e11154c918481962a4f0143cd4482cfc04e6c",
+      "engine_dirty": "0",
+      "host_arch": "aarch64",
+      "image_arch": "arm64",
+      "image_src": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+      "kernel": "27.2.0",
+      "manifest_list_digest": "sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+      "nproc": "10",
+      "os_release": "Darwin",
+      "oxo_flow": "oxo-flow 0.32.0",
+      "platform": "linux/arm64"
+    },
+    "arm_b": {
+      "binary_sha256": "e79eab0da199d8761c975898127cb8b64edc7b061284bdf52dc7ab439cc26c4c",
+      "container_arch": "x86_64",
+      "cpu_model": "unknown",
+      "date_utc": "2026-11-28T17:40:02Z",
+      "docker_server": null,
+      "docker_version": null,
+      "engine_commit": "ba7e11154c918481962a4f0143cd4482cfc04e6c",
+      "engine_dirty": "0",
+      "host_arch": "x86_64",
+      "image_arch": "amd64",
+      "image_src": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+      "kernel": "6.8.0-137-generic",
+      "manifest_list_digest": "sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+      "nproc": "4",
+      "os_release": "Linux",
+      "oxo_flow": "oxo-flow 0.32.0",
+      "platform": "linux/amd64"
+    }
+  },
+  "artifacts": [
+    {
+      "arm_a_sha256": "1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d",
+      "arm_b_sha256": "7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74",
+      "artifact": "crossarch-subtle-control/cbrt_values.txt",
+      "expectation": "expected-differ",
+      "identical": false,
+      "outcome": "differs (as designed)"
+    },
+    {
+      "arm_a_sha256": "10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b",
+      "arm_b_sha256": "96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2",
+      "artifact": "crossarch-subtle-control/erfc_values.txt",
+      "expectation": "expected-differ",
+      "identical": false,
+      "outcome": "differs (as designed)"
+    },
+    {
+      "arm_a_sha256": "793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+      "arm_b_sha256": "793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+      "artifact": "crossarch-subtle-control/integer_stable.txt",
+      "expectation": "expected-identical",
+      "identical": true,
+      "outcome": "identical (as designed)"
+    },
+    {
+      "arm_a_sha256": "97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a",
+      "arm_b_sha256": "81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8",
+      "artifact": "crossarch-subtle-control/libm_table.txt",
+      "expectation": "expected-differ",
+      "identical": false,
+      "outcome": "differs (as designed)"
+    }
+  ],
+  "control": "subtle-difference",
+  "control_manifest": "scripts/cross-arch-provenance-subtle-control-corpus.json",
+  "control_manifest_sha256": "b5e913fbce2aa19039e7f5ab84b7d973d60193bb22a676b0fa94dfc8d692c251",
+  "control_workflow": "scripts/cross-arch-provenance-subtle-control.oxoflow",
+  "control_workflow_sha256": "1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3",
+  "diff_file": "subtle-control.diff.txt",
+  "format": "oxo-flow.crossarch-subtle-control-results/v1",
+  "harness_script": "crossarch-arm-56b109c1.sh",
+  "harness_script_sha256": "ceee31e545c02a1f44b47ebe0957154641609bd28a78bc646236d480905b955a",
+  "issue": "epic #1445 L2a",
+  "limitations": [
+    "One host pair and one pinned image digest; the control demonstrates detection only for the probed libm/tooling paths.",
+    "The control is outside the frozen governed corpus and is not a population-precision measurement.",
+    "A detected difference shows the harness can detect this particular subtle difference; it does not establish which architecture is correct."
+  ],
+  "outcome": {
+    "all_expected_differing_artifacts_differ": true,
+    "divergent_artifacts": [
+      "crossarch-subtle-control/cbrt_values.txt",
+      "crossarch-subtle-control/erfc_values.txt",
+      "crossarch-subtle-control/libm_table.txt"
+    ],
+    "expected_identical_companion_identical": true,
+    "result_label": "subtle-difference-detected",
+    "subtle_difference_detected": true,
+    "unexpected_artifacts": []
+  },
+  "outside_frozen_corpus": true,
+  "primary_endpoint_affected": false,
+  "repeat_consistency": {
+    "arm_a_identical_to_run1": true,
+    "arm_a_repeat_sha256": {
+      "crossarch-subtle-control/cbrt_values.txt": "1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d",
+      "crossarch-subtle-control/erfc_values.txt": "10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b",
+      "crossarch-subtle-control/integer_stable.txt": "793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+      "crossarch-subtle-control/libm_table.txt": "97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a"
+    },
+    "arm_b_identical_to_run1": true,
+    "arm_b_repeat_sha256": {
+      "crossarch-subtle-control/cbrt_values.txt": "7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74",
+      "crossarch-subtle-control/erfc_values.txt": "96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2",
+      "crossarch-subtle-control/integer_stable.txt": "793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+      "crossarch-subtle-control/libm_table.txt": "81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8"
+    }
+  }
+}

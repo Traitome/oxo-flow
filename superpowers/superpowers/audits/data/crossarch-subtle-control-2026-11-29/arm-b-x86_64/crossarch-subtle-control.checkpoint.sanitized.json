@@ -1,0 +1,88 @@
+{
+  "checkpoint_format_version": 1,
+  "completed_rules": [
+    "probe"
+  ],
+  "failed_rules": [],
+  "benchmarks": {
+    "probe": {
+      "rule": "probe",
+      "wall_time_secs": 0.535,
+      "max_memory_mb": 30,
+      "cpu_seconds": 0.01,
+      "retries": 0
+    }
+  },
+  "workflow_path": "<REPO_ROOT>/scripts/cross-arch-provenance-subtle-control.oxoflow",
+  "workflow_git_sha": "ba7e11154c918481962a4f0143cd4482cfc04e6c",
+  "workflow_content_hash": "sha256:1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3",
+  "workflow_resolved_hash": "sha256:de563c499b93f81dfb08b710f9acd6f674cf1e754f1e2e1ec36eec31bc06f042",
+  "workflow_git_dirty": false,
+  "workdir": "<WORK_DIR>/crossarch-subtle-control",
+  "checksums": {
+    "cbrt_values.txt": "sha256:7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74",
+    "erfc_values.txt": "sha256:96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2",
+    "integer_stable.txt": "sha256:793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+    "libm_table.txt": "sha256:81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8"
+  },
+  "output_manifests": {
+    "probe": [
+      {
+        "path": "libm_table.txt",
+        "size": 15203,
+        "sha256": "sha256:81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8"
+      },
+      {
+        "path": "cbrt_values.txt",
+        "size": 458,
+        "sha256": "sha256:7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74"
+      },
+      {
+        "path": "erfc_values.txt",
+        "size": 179,
+        "sha256": "sha256:96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2"
+      },
+      {
+        "path": "integer_stable.txt",
+        "size": 361,
+        "sha256": "sha256:793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6"
+      }
+    ]
+  },
+  "rule_fingerprints": {
+    "probe": "sha256:2b2a47fb86d738bb20de331215dbfc4f9c083f88e7d20d692045d673c8ae2d38"
+  },
+  "rule_fingerprints_no_input": {
+    "probe": "sha256:beb7930f84620e6a7c955ac15035f6dcd21572245430642f5580ad9bd77c2b16"
+  },
+  "rule_runs": {
+    "probe": {
+      "exit_code": 0,
+      "started_at": "2026-11-28T17:40:04.807168268Z",
+      "finished_at": "2026-11-28T17:40:05.342690428Z",
+      "command": "docker run --rm --user $(id -u):$(id -g) -v '<WORK_DIR>/crossarch-subtle-control':'<WORK_DIR>/crossarch-subtle-control' -w '<WORK_DIR>/crossarch-subtle-control' 'crossarch1397:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'set -eu\nexport LC_ALL=C\npython3 - <<'\\''PY'\\'' > libm_table.txt\nimport math\ninputs = [\n    0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 1.1, 1.5, 2.0, 2.5, 3.0,\n    3.141592653589793, 4.0, 5.0, 7.0, 10.0, 42.0, 100.0, 1000.0,\n    1e-3, 1e-8, 12345.6789, 1e10, 6.283185307179586,\n]\nfuncs = [\n    ('\\''sin'\\'', math.sin), ('\\''cos'\\'', math.cos), ('\\''tan'\\'', math.tan),\n    ('\\''asin'\\'', math.asin), ('\\''acos'\\'', math.acos), ('\\''atan'\\'', math.atan),\n    ('\\''exp'\\'', math.exp), ('\\''expm1'\\'', math.expm1),\n    ('\\''log'\\'', math.log), ('\\''log1p'\\'', math.log1p), ('\\''log2'\\'', math.log2),\n    ('\\''log10'\\'', math.log10), ('\\''sqrt'\\'', math.sqrt),\n    ('\\''sinh'\\'', math.sinh), ('\\''cosh'\\'', math.cosh), ('\\''tanh'\\'', math.tanh),\n    ('\\''erf'\\'', math.erf), ('\\''erfc'\\'', math.erfc),\n    ('\\''gamma'\\'', math.gamma), ('\\''lgamma'\\'', math.lgamma),\n    ('\\''cbrt'\\'', math.cbrt),\n]\nfor name, fn in funcs:\n    for x in inputs:\n        try:\n            y = fn(x)\n        except (ValueError, OverflowError):\n            continue\n        print('\\''%s %r %r'\\'' % (name, x, y))\nfor x in [0.5, 1.0, 1.5, 2.0, 3.0, 7.0, 10.0, 0.125, 2.5]:\n    for y in [0.5, 1.5, 2.0, 3.0, 0.25, 7.5]:\n        print('\\''pow %r %r %r'\\'' % (x, y, math.pow(x, y)))\nfor a, b in [(1.0, 3.0), (0.1, 0.7), (1e-8, 1.0), (123.456, 789.012)]:\n    print('\\''atan2 %r %r %r'\\'' % (a, b, math.atan2(a, b)))\nseries = [1.0 / i for i in range(1, 100001)]\nprint('\\''naive_sum %r'\\'' % sum(series))\nprint('\\''fsum %r'\\'' % math.fsum(series))\nPY\npython3 - <<'\\''PY'\\'' > cbrt_values.txt\nimport math\nfor x in [0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 1.1, 1.5, 2.0, 2.5, 3.0, 7.0, 10.0, 100.0, 1e-3, 12345.6789]:\n    print('\\''cbrt %r %r'\\'' % (x, math.cbrt(x)))\nPY\npython3 - <<'\\''PY'\\'' > erfc_values.txt\nimport math\nfor x in [0.1, 0.5, 1.0, 2.0, 5.0, 10.0]:\n    print('\\''erfc %r %r'\\'' % (x, math.erfc(x)))\nPY\npython3 - <<'\\''PY'\\'' > integer_stable.txt\nimport math\nprint('\\''factorial100 %d'\\'' % math.factorial(100))\nprint('\\''two256 %d'\\'' % (2 ** 256))\nprint('\\''mixed %d'\\'' % (3 ** 100 + 7 ** 50))\nprint('\\''mod %d'\\'' % ((2 ** 127 - 1) % 1000000007))\nprint('\\''sumsq %d'\\'' % sum(i * i for i in range(1, 10001)))\nx = 123456789\nfor _ in range(64):\n    x = (1103515245 * x + 12345) % (2 ** 31)\nprint('\\''lcg %d'\\'' % x)\nPY\n'",
+      "stderr_tail": "",
+      "stdout_tail": "",
+      "status": "success"
+    }
+  },
+  "env_lock_identity": {
+    "probe": "docker|python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
+  },
+  "resource_usage": {
+    "probe": {
+      "max_rss_bytes": 31141888,
+      "cpu_seconds": 0.01,
+      "io_read_bytes": 0,
+      "io_write_bytes": 0,
+      "source": {
+        "backend": "local",
+        "tool": "sysinfo",
+        "raw_fields": {
+          "io_source": "proc",
+          "sample_interval_ms": "200"
+        }
+      }
+    }
+  }
+}
