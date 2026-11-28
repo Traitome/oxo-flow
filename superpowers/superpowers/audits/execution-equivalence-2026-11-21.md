@@ -88,7 +88,9 @@ snakemake --use-singularity --config container=/tmp/py312.sif \
 ```
 
 Harness (report-only by default, always exits 0; `--strict` exits non-zero only
-when a fixture **DRIFTED** — a SKIPPED arm alone never fails `--strict`):
+when a fixture **DRIFTED** — a SKIPPED arm alone never fails `--strict`, so an
+all-SKIPPED run still exits 0. The opt-in `--require-executed` gate added in
+§10.3 turns that vacuous case into exit 3):
 
 ```bash
 # locally (engines absent -> every arm SKIPPED, exit 0)

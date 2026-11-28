@@ -88,12 +88,30 @@ cargo test --test reentry_crash_matrix          # adversarial crash matrix
 
 ### 5.1 Cohort replay (cold vs resume)
 
-| cohort | cold instances | cold wall | resume wall | identity set equal | plan==resume | resume stable | speedup |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **N=200 × M=3** | 1609 | **166.95 s** | **0.59 s** | yes | yes | yes | **283.3×** |
+The resume arm executes **no rules**: it loads the checkpoint, reconstructs
+the grown plan, and confirms every instance as "already completed". Its wall
+time is therefore checkpoint/planning/bookkeeping overhead, and the headline
+metrics are the per-instance resume overhead and the cold execution work
+avoided — not a cold/resume ratio.
 
-> Wall-clock numbers are N=1 per cell on one host and vary with machine load: an independent re-run of the same harness reproduced every contract claim (instances 1609, identity/plan set equality, resume stability) with cold 251 s / resume 1.11 s (≈226×). The load-bearing claims are the set-equality and the ~2-orders-of-magnitude resume speedup; treat the absolute seconds as indicative only.
-| N=50 × M=3 | 409 | 12.60 s | 0.16 s | yes | yes | yes | 78.8× |
+| cohort | cold instances | cold wall | resume wall | resume overhead / completed instance | cold work avoided (cold − resume) | identity set equal | plan==resume | resume stable |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **N=200 × M=3** | 1609 | **166.95 s** | **0.59 s** | **0.37 ms** (0.59 s / 1609) | **166.36 s** | yes | yes | yes |
+| N=50 × M=3 | 409 | 12.60 s | 0.16 s | 0.39 ms (0.16 s / 409) | 12.44 s | yes | yes | yes |
+
+> Wall-clock numbers are N=1 per cell on one host with a debug binary and vary
+> with machine load; the derived per-instance and avoided-work values inherit
+> that variance. An independent re-run of the same harness reproduced every
+> contract claim (instances 1609, identity/plan set equality, resume
+> stability) with cold 251 s / resume 1.11 s — 0.69 ms of resume overhead per
+> completed instance and 249.89 s of cold work avoided. The cold/resume ratio
+> is **not** a constant speedup: it depends on the completed-instance count
+> and workload (≈283× at N=200 vs 78.8× at N=50 for the same harness; the
+> displayed walls give 282.97× at N=200, while 283.3× used the unrounded
+> timings), and the rules are synthetic (`echo`/`sleep`) on a debug build.
+> Treat every wall-clock and derived number here as indicative, not as a
+> benchmark of real pipelines; the load-bearing claims are the identity-set
+> equality, no drops/duplicates, and resume stability.
 
 Interpretation: the resume reconstructs the **identical** grown instance set
 (cold `completed_rules` == resume `completed_rules` == `dry-run --json`
