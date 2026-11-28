@@ -48,7 +48,7 @@ for the full report.
 
 | File | Content |
 | :--- | :--- |
-| `identity.json` | Host/kernel/CPU/OS, engine versions, container IDs, oxo-flow commit and binary SHA-256, exact commands |
+| `identity.json` | Host/kernel/CPU/OS, engine versions, container IDs, oxo-flow commit and binary SHA-256, as-run instrument SHA-256s, exact commands |
 | `records-report-only.json` | Runner raw records from the default report-only invocation |
 | `records-strict-require-executed.json` | Runner raw records from `--strict --require-executed` |
 | `run-report-only.log` / `.rc` | Console transcript and true exit code (0) |

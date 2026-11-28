@@ -365,7 +365,8 @@ Both invocations were captured with their true exit status (redirected to a
 file, no pipe): report-only `0`, `--strict --require-executed` `0`. The
 committed evidence is under
 `docs/superpowers/audits/data/execution-equivalence-2026-11-29/`:
-`identity.json` (host, engines, container, commit/binary hashes), the two
+`identity.json` (host, engines, container, commit/binary hashes, as-run
+instrument hashes), the two
 `records-*.json` raw per-run records (command, exit, wall seconds, rusage,
 per-arm engine version, output SHA-256 map, restart probe), the two console
 transcripts with `.rc` files, and `evidence.json` (instrument/fixture/input

@@ -71,12 +71,33 @@ def os_pretty_name():
     return platform.platform()
 
 
+# The exact instrument that produced the measurement. Its hashes are captured
+# here at run time and later read back by execution_equivalence_evidence.py:
+# the harness may legitimately evolve, so a future tree must never be compared
+# against these values as if it were the as-run instrument.
+INSTRUMENT = {
+    "wrapper": "scripts/execution-equivalence.sh",
+    "runner": "scripts/execution_equivalence_run.py",
+    "truth_table": "scripts/execution_equivalence_expectations.py",
+}
+
+
 def pinned_container(repo):
     path = os.path.join(repo, "scripts", "execution_equivalence_expectations.py")
     spec = importlib.util.spec_from_file_location("eq_expect", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.CONTAINER
+
+
+def instrument_hashes(repo):
+    out = {}
+    for name, rel in INSTRUMENT.items():
+        path = os.path.join(repo, rel)
+        if not os.path.isfile(path):
+            raise SystemExit("missing instrument file: %s" % rel)
+        out[name] = {"path": rel, "sha256": sha256_file(path)}
+    return out
 
 
 def main(argv):
@@ -113,6 +134,7 @@ def main(argv):
         "source_tree_dirty": bool(status),
         "oxo_flow_version": first_line(run([binary, "--version"])),
         "oxo_flow_binary_sha256": sha256_file(binary),
+        "instrument": instrument_hashes(repo),
         "host": {
             "alias": "tx-ubuntu",
             "kernel": platform.system() + " " + platform.release(),

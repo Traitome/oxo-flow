@@ -5,15 +5,18 @@ execution-equivalence evidence (#1445 L2b-2b).
 The evidence directory (docs/superpowers/audits/data/execution-equivalence-2026-11-29/)
 commits what used to be ephemeral:
 
-  identity.json                         captured on the measurement host
+  identity.json                         captured on the measurement host (host,
+                                        engines, container, commit/binary, and
+                                        the as-run instrument hashes)
   records-report-only.json              runner records, report-only run
   records-strict-require-executed.json  runner records, gate run
   run-report-only.log / .rc             console transcript and true exit code
   run-strict-require-executed.log / .rc  console transcript and true exit code
 
-This script derives `evidence.json` from those files plus deterministic hashes
-of the instrument and fixtures in the tree, and `--check` re-derives and
-compares it. HARD RULE: never fabricate a measurement -- every input is
+This script derives `evidence.json` from those files plus the recorded as-run
+instrument hashes and deterministic hashes of the fixtures in the tree, and
+`--check` re-derives and compares it. HARD RULE: never fabricate a
+measurement -- every input is
 required and every executed arm must have run to exit 0 with the same
 declared-output SHA-256 set in all three engines; anything else is an error,
 not a silent pass.
@@ -170,6 +173,36 @@ def verify_records(records, label):
             raise SystemExit("%s: %s verdict %r" % (label, fixture, verdict))
 
 
+def recorded_instrument(identity):
+    """The as-run instrument hashes captured in identity.json.
+
+    They are recorded data, NOT recomputed from the current tree: the harness
+    may legitimately evolve after a campaign (as it did between 2026-11-21 and
+    2026-11-22), so comparing today's files against the as-run hashes would
+    either fail for no reason or invite re-labelling a new instrument as the
+    old one. The source commit binds them; the optional history check in
+    eval/scripts/test_execution_evidence.py verifies them against that commit
+    when the checkout has it.
+    """
+    recorded = identity.get("instrument") or {}
+    instrument = {}
+    for name, rel in INSTRUMENT.items():
+        entry = recorded.get(name) or {}
+        if entry.get("path") != rel:
+            raise SystemExit("identity instrument %s path %r != %r"
+                             % (name, entry.get("path"), rel))
+        sha = entry.get("sha256", "")
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            raise SystemExit("identity instrument %s has bad sha256 %r"
+                             % (name, sha))
+        instrument[name] = {"path": rel, "sha256": sha}
+    unknown = sorted(set(recorded) - set(INSTRUMENT))
+    if unknown:
+        raise SystemExit("identity carries unknown instrument entries: %s"
+                         % ", ".join(unknown))
+    return instrument
+
+
 def build(root, evdir):
     identity_path = os.path.join(evdir, "identity.json")
     if not os.path.isfile(identity_path):
@@ -190,12 +223,7 @@ def build(root, evdir):
     manifest_sha, fixture_files = fixture_manifest(root)
     inputs = fixture_inputs(root)
 
-    instrument = {}
-    for name, rel in INSTRUMENT.items():
-        path = os.path.join(root, rel)
-        if not os.path.isfile(path):
-            raise SystemExit("missing instrument file: %s" % rel)
-        instrument[name] = {"path": rel, "sha256": sha256_file(path)}
+    instrument = recorded_instrument(identity)
 
     runs = {}
     tallies = {}

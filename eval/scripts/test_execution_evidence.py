@@ -10,8 +10,10 @@ evidence.json cannot silently leave a stale green claim.
 
 No provider/network calls, no engines: it reads committed files only.
 """
+import hashlib
 import importlib.util
 import json
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -86,6 +88,31 @@ class ExecutionEvidenceConsistencyTests(unittest.TestCase):
     def test_fixture_manifest_matches_the_historical_campaign(self):
         self.assertEqual(self.evidence["fixture_manifest_sha256"],
                          HISTORICAL_FIXTURE_MANIFEST)
+
+    def test_recorded_instrument_matches_the_as_run_commit_when_available(self):
+        # The evidence records the AS-RUN instrument hashes rather than
+        # hashing today's files: the harness may legitimately evolve. When the
+        # checkout carries the as-run commit, verify the recording against it.
+        # A shallow CI checkout without that history skips explicitly.
+        commit = self.evidence["source_commit"]
+        try:
+            present = subprocess.run(
+                ["git", "-C", str(ROOT), "cat-file", "-e",
+                 commit + "^{commit}"], capture_output=True)
+        except OSError:
+            self.skipTest("git is not available")
+        if present.returncode != 0:
+            self.skipTest("as-run commit %s not present in this checkout"
+                          % commit)
+        for name, entry in self.evidence["instrument"].items():
+            shown = subprocess.run(
+                ["git", "-C", str(ROOT), "show",
+                 "%s:%s" % (commit, entry["path"])],
+                capture_output=True)
+            self.assertEqual(shown.returncode, 0, name)
+            self.assertEqual(hashlib.sha256(shown.stdout).hexdigest(),
+                             entry["sha256"],
+                             "%s differs from the as-run commit" % name)
 
     def test_report_references_the_committed_evidence(self):
         report = (ROOT / "docs" / "superpowers" / "audits"

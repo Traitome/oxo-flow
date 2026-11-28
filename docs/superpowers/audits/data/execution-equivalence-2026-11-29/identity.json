@@ -26,6 +26,20 @@
     "mem_total_kib": 3812568,
     "os": "Ubuntu 24.04.4 LTS"
   },
+  "instrument": {
+    "runner": {
+      "path": "scripts/execution_equivalence_run.py",
+      "sha256": "7b87e715d81d9e3f00921546667df00b904c4d2767f098c4b5b4652377b237c1"
+    },
+    "truth_table": {
+      "path": "scripts/execution_equivalence_expectations.py",
+      "sha256": "1362c93b66b601a140f16c87e9c7b93898815a6e2606fd8d9c3b83227c58e4f1"
+    },
+    "wrapper": {
+      "path": "scripts/execution-equivalence.sh",
+      "sha256": "62ce80b6d4b669d985b6966634b7ae8499a0d6c13fe557bea062f3dcfbcf88a1"
+    }
+  },
   "measured_at_utc": "2026-11-28T20:36:16Z",
   "measured_on": "2026-11-29",
   "oxo_flow_binary_sha256": "0a49130edf2f4e56c6c89a294d8edcca0cab04d5622a5e3a9586d888ef24b7e5",
