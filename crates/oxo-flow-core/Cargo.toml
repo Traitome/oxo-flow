@@ -8,6 +8,13 @@ repository.workspace = true
 homepage.workspace = true
 description = "Core library for the oxo-flow bioinformatics pipeline engine"
 
+# `cargo bench` must only run the criterion targets below. With the default
+# `bench = true`, cargo also runs the lib test binary in bench mode and
+# forwards criterion flags to libtest, which rejects them (`error:
+# Unrecognized option: 'save-baseline'`). The lib has no #[bench] functions.
+[lib]
+bench = false
+
 [features]
 # Cloud storage backends (opt-in)
 s3-storage = ["aws-sdk-s3", "dep:aws-config"]

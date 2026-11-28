@@ -145,9 +145,9 @@ ENGINES=oxo-flow,oxo-flow-dry-run HOST_LABEL=tx-ubuntu \
   ./benches/comparative/run_comparison.sh 1000 target/release/oxo-flow
 ```
 
-`make bench-compare` runs the N=10 and N=100 commands above with the engines
-on `PATH`; it fails if a present engine's version differs from the recorded
-pins (`BENCH_NXF_VER=26.10.6`, `BENCH_SMK_VER=9.27.2`) and sets
+`make bench-comparative` runs the N=10 and N=100 commands above with the
+engines on `PATH`; it fails if a present engine's version differs from the
+recorded pins (`BENCH_NXF_VER=26.10.6`, `BENCH_SMK_VER=9.27.2`) and sets
 `NXF_VER`/`NXF_OFFLINE` for Nextflow. Engines absent from `PATH` are skipped
 by the harness and the skip is recorded in the identity. Useful knobs:
 `MIN_RUNS` (default 5), `WARMUP` (default 1),

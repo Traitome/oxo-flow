@@ -1,10 +1,10 @@
-.PHONY: ci fmt clippy build test coverage bench bench-macro bench-compare audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
+.PHONY: ci fmt clippy build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
 ## Run all local CI quality-gate checks. Same gates as the "Test" job in
 ## ci.yml, but the invocations are not identical: `test` runs single-threaded
 ## (--test-threads=1, deterministic locally; CI runs the default parallelism)
 ## and `frontend-lint` uses `npm install` where CI uses `npm ci`.
-ci: fmt clippy build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint eval-tests eval-lint provenance-check reports-regen extension-test
+ci: fmt clippy build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
 
 fmt:
 	cargo fmt -- --check
@@ -224,32 +224,71 @@ version-check:
 coverage:
 	cargo tarpaulin --workspace --out Xml --out Html --output-dir target/coverage
 
-## Run micro-benchmarks for performance regression tracking. --save-baseline
-## is a criterion flag, so it must come after `--` (cargo bench rejects it).
+## Run criterion micro-benchmarks. Criterion keeps its default `base` baseline
+## under target/criterion and may print a change summary, but the enforced
+## regression gate is bench-baseline -> bench-compare.
 bench:
-	cargo bench -p oxo-flow-core -- --save-baseline baseline
+	cargo bench --locked -p oxo-flow-core
+
+## Record the local criterion baseline (label `baseline`) used by
+## bench-compare. Results live under target/criterion (gitignored): criterion
+## results are host-specific, so the scheduled CI gate records a same-host
+## baseline instead of committing one.
+bench-baseline:
+	python3 -I scripts/bench_env.py --output target/criterion/bench-env-baseline.json
+	cargo bench --locked -p oxo-flow-core -- --save-baseline baseline
+
+## Re-measure (label `candidate`) and apply the same threshold/noise policy as
+## .github/workflows/bench.yml (scripts/bench-noise-policy.json). Fails on a
+## mean regression above the policy threshold; refuses to gate when the
+## recorded baseline came from a different host/toolchain.
+bench-compare:
+	python3 -I scripts/bench_env.py --output target/criterion/bench-env-candidate.json
+	cargo bench --locked -p oxo-flow-core -- --save-baseline candidate
+	python3 -I scripts/bench_regression.py \
+		--baseline-root target/criterion --baseline-label baseline \
+		--candidate-root target/criterion --candidate-label candidate \
+		--baseline-env target/criterion/bench-env-baseline.json \
+		--candidate-env target/criterion/bench-env-candidate.json \
+		--policy scripts/bench-noise-policy.json --require-env
+
+## Fail when crates/oxo-flow-core/benches/BENCHMARKS.md's generated inventory
+## drifts from the bench targets/sources. The generator's unit tests run first
+## (drift, unregistered bench file, threshold and environment-mismatch
+## negative controls) so a broken checker cannot pass.
+bench-docs-check: bench-tools-test
+	python3 -I scripts/bench_inventory.py --check
+
+bench-tools-test:
+	python3 -I -m unittest discover -s scripts/tests -p 'test_bench_*.py'
+
+## Regenerate the BENCHMARKS.md inventory block after adding/removing benches.
+bench-docs-write:
+	python3 -I scripts/bench_inventory.py --write
 
 ## Run macro-benchmarks (CLI-driven lifecycle, scaling, reliability).
 bench-macro:
 	python3 benches/macro/suite.py --oxo-flow target/debug/oxo-flow --output benches/macro/results
 
-## Run comparative benchmarks against Nextflow/Snakemake (requires tools).
+## Cross-engine comparative benchmark against Nextflow/Snakemake (requires
+## tools). Renamed from `bench-compare` so that name can carry the criterion
+## regression comparison above.
 ## Build the release CLI first: cargo build --release -p oxo-flow-cli
 ## Pinned to the versions recorded in benches/comparative/results (2026-11-28);
 ## a present engine with a different version fails the target. Engines absent
 ## from PATH are skipped by the harness (the identity records the skip).
 BENCH_NXF_VER ?= 26.10.6
 BENCH_SMK_VER ?= 9.27.2
-bench-compare:
+bench-comparative:
 	@if command -v nextflow >/dev/null 2>&1; then \
 	  nextflow -version 2>&1 | grep -q 'version $(BENCH_NXF_VER)' || { \
-	    echo "bench-compare: Nextflow $(BENCH_NXF_VER) required; found $$(nextflow -version 2>&1 | awk '/version/ {print $$2; exit}')"; \
+	    echo "bench-comparative: Nextflow $(BENCH_NXF_VER) required; found $$(nextflow -version 2>&1 | awk '/version/ {print $$2; exit}')"; \
 	    exit 1; \
 	  }; \
 	fi
 	@if command -v snakemake >/dev/null 2>&1; then \
 	  test "$$(snakemake --version)" = "$(BENCH_SMK_VER)" || { \
-	    echo "bench-compare: Snakemake $(BENCH_SMK_VER) required; found $$(snakemake --version)"; \
+	    echo "bench-comparative: Snakemake $(BENCH_SMK_VER) required; found $$(snakemake --version)"; \
 	    exit 1; \
 	  }; \
 	fi

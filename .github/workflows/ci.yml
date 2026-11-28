@@ -429,6 +429,14 @@ jobs:
       - name: Lint docs lists (MD032)
         run: make docs-lint
 
+      # Mirrors `make bench-docs-check`: the generated BENCHMARKS.md inventory
+      # must match the Cargo `[[bench]] harness = false` targets and each
+      # criterion_group!/registration site, and a bench file without a target
+      # must fail. Cheap Python only (with its negative-control unit tests);
+      # the benchmarks themselves run in the separate scheduled bench.yml.
+      - name: Benchmark inventory drift check
+        run: make bench-docs-check
+
       - name: Test
         run: |
           export PATH="$PWD/target/debug:$PATH"

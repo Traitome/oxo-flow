@@ -15,8 +15,8 @@
 //! | Tree     | O(N)     | Branching + merging          |
 //! | Star     | O(N)     | Fan-out / fan-in bottlenecks |
 //!
-//! Results are reported as average wall-clock time per iteration and,
-//! where applicable, throughput in rules/second.
+//! Results are reported as criterion's mean/median wall-clock estimates per
+//! iteration; no throughput metric is registered.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxo_flow_core::dag::WorkflowDag;

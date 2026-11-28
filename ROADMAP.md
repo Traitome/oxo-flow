@@ -394,7 +394,7 @@ framework extensibility, code quality, and documentation.
 - [x] Webhook support for external notifications (Slack, custom endpoints, HMAC signatures)
 - [x] PDF export via wkhtmltopdf — dropped from the issue #83 report redesign, then re-introduced in 0.16 as `-f pdf`/`-f pdf-command` (shells out to wkhtmltopdf)
 - [x] Code coverage reporting in Makefile (cargo-tarpaulin target)
-- [x] Benchmark regression tracking in Makefile (cargo bench target)
+- [x] Criterion benchmark regression gate: named-threshold same-host comparison (`make bench-baseline` / `make bench-compare`, policy in `scripts/bench-noise-policy.json`) plus a weekly/dispatch `.github/workflows/bench.yml` job with uploaded result artifacts; baselines are host-specific and not committed, and the gate is deliberately outside per-PR `make ci` (limits and noise policy in `crates/oxo-flow-core/benches/BENCHMARKS.md`)
 - [ ] Kubernetes operator / CRD for cloud-native deployment (Expert 14.2)
 - [ ] CWL/WDL import/export converters (Expert 30.3)
 - [ ] GA4GH TES/WES API compatibility (Expert 30.4)
