@@ -9,7 +9,9 @@
 # Usage:
 #   scripts/import-equivalence.sh [--strict] [--bin <oxo-flow>] [--json <summary.json>]
 #
-# Report-only by default: prints the confusion matrix, always exits 0.
+# Report-only by default: prints the confusion matrix and exits 0. A
+# requested --json summary is a provenance request and fails closed on a
+# runner failure or a missing summary.
 # --strict: exits non-zero if any SUPPORTED fixture drifts from its expected
 #           declared artifacts, or any REJECTED fixture unexpectedly imports.
 # --json:   writes the machine-readable summary the claims gate reads
@@ -28,7 +30,7 @@ while [ $# -gt 0 ]; do
     --strict) STRICT=1 ;;
     --bin) shift; BIN="$1" ;;
     --json) shift; JSON_OUT="$1" ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift

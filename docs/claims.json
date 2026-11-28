@@ -192,6 +192,7 @@
           {"name": "false_accepts", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.false_accepts"},
           {"name": "true_accepts", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "confusion_matrix.true_accept"},
           {"name": "point_pct", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.point_estimate", "format": "percent4"},
+          {"name": "lower_pct", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_lower", "format": "percent4"},
           {"name": "upper", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_upper", "format": "percent4"},
           {"name": "upper2", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_upper", "format": "percent2"},
           {"name": "tau", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.tau_fa"}
@@ -236,7 +237,7 @@
           "path": "docs/superpowers/audits/biotype-truth-set-governed-2026-11-27.md",
           "contains": [
             "**{false_accepts}/{denominator} = {point_pct}**",
-            "[{point_pct}, {upper}]",
+            "[{lower_pct}, {upper}]",
             "GOVERNED PRE-SIGN-OFF MEASUREMENT",
             "not a confirmatory result"
           ]

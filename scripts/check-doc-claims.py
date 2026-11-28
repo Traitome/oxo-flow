@@ -244,9 +244,10 @@ def format_json_value(value: object, fmt: str | None, path: str, key: str) -> st
     if fmt == "e4":
         return f"{number:.4e}"
     if fmt == "holm":
-        # The statistical instrument stores Holm values at 6-decimal
-        # precision, so a sub-1e-6 adjusted p is recorded as 0.0. Render that
-        # sentinel as the honest bound, never as an exact zero.
+        # The instrument rounds Holm values to six decimal places, so a p that
+        # rounds to zero (about <5e-7; [5e-7,1e-6) rounds to 0.000001) is
+        # recorded as 0.0. Render that sentinel as the conservative <1e-6
+        # bound, never as an exact zero.
         return "< 1e-6" if number == 0.0 else f"{number:.4e}"
     raise ClaimError(f"{path}#{key}: unknown format {fmt!r}")
 
