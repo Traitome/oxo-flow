@@ -496,8 +496,8 @@ all bioinformatics tools or hardware.
 - Subtle-difference positive control (outside the frozen corpus):
   `docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
   (sanitized per-arm identity/container/checkpoint/verify/artifact hashes,
-  produced outputs, post-run host supplements, `subtle-control-results.json`,
-  and `subtle-control.diff.txt`). Control files:
+  produced artifact files, post-run host supplements,
+  `subtle-control-results.json`, and `subtle-control.diff.txt`). Control files:
   `scripts/cross-arch-provenance-subtle-control.oxoflow`,
   `scripts/cross-arch-provenance-subtle-control-corpus.json`,
   `scripts/cross-arch-provenance-subtle-control-analyze.py` (§16).
@@ -697,7 +697,7 @@ sensitivity (§15). Sanitized evidence is committed under
 `subtle-control.diff.txt`, SHA-256
 `6f31512cd63c91334257ba1b4e4b65d71536a61e83612e832bb1ff5204671361`;
 per-arm sanitized identity/container/checkpoint/verify/artifact hashes,
-produced outputs, and post-run host supplements).
+produced artifact files, and post-run host supplements).
 
 **Reproduction.** The raw runs were produced by the executed-time arm
 harness on each host with `CROSSARCH_STAGE=0` and the same pinned image:

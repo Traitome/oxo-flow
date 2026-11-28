@@ -234,7 +234,7 @@ def read_output(arm, artifact):
     """Read one produced artifact from a raw arm or a sanitized evidence dir."""
     path = arm["dir"] / "work" / artifact
     if not path.exists():
-        path = arm["dir"] / "outputs" / Path(artifact).name
+        path = arm["dir"] / "artifacts" / Path(artifact).name
     return path.read_text(encoding="utf-8", errors="replace")
 
 
@@ -313,12 +313,12 @@ def write_sanitized_evidence(arm, evidence_out, name, stem, repo_root, remote_re
         out_dir.joinpath(filename).write_text(
             sanitize_text(text, replacements, hostname, filename), encoding="utf-8"
         )
-    outputs_dir = out_dir / "outputs"
-    outputs_dir.mkdir(exist_ok=True)
+    artifacts_dir = out_dir / "artifacts"
+    artifacts_dir.mkdir(exist_ok=True)
     for artifact in sorted(arm["artifacts"]):
         source = arm["dir"] / "work" / artifact
         text = source.read_text(encoding="utf-8", errors="replace")
-        outputs_dir.joinpath(Path(artifact).name).write_text(
+        artifacts_dir.joinpath(Path(artifact).name).write_text(
             sanitize_text(text, replacements, hostname, artifact), encoding="utf-8"
         )
 
