@@ -297,4 +297,191 @@ Extended instrument hashes (this amendment's tree): runner
 `647f272e45b831b16bce24c74a8d37835a75c9409bc1458b24743ff067cfe522`
 (truth table unchanged: `1362c93b66b601a140f16c87e9c7b93898815a6e2606fd8d9c3b83227c58e4f1`).
 Hermetic coverage of the new contracts: `eval/scripts/test_execution_equivalence.py`
-(`PerRunRecordingTests`).
+(`PerRunRecordingTests`). The 2026-11-29 re-run in §10 supersedes the
+operational gap: it used the extended instrument, populated the per-run
+fields, and persisted the raw records.
+
+## 10. As-run evidence closure and the non-vacuity gate (2026-11-29, #1445 L2b-2b)
+
+The 2026-11-28 foundation-remediation audit recorded two gaps in this
+campaign: the raw per-run records were ephemeral and the as-run
+runner/wrapper/truth-table hashes were not in the tree, and `--strict` exited
+0 on an all-SKIPPED run, so the exit code alone could be mistaken for a pass.
+This section records the 2026-11-29 re-run that closes both gaps
+operationally. Sections 1–8 are unchanged and remain the historical record;
+§9 remains the instrument-amendment record.
+
+### 10.1 What was re-run
+
+The same three fixtures (`rnaseq_chain`, `qc_stats`, `expand_filter`), the
+same three native expressions, the same input bytes, and the one pinned
+container digest (`python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b`,
+Docker image ID `sha256:78976a69c067520ef8be34cde307ef9f6fea6dcefa50edb57039773d241ca0db`,
+materialized SIF SHA-256 `c5269643bb9293d1e72853065a8c1ec6a857f4915eb5f214ad1a14cd247f141b`)
+were executed on `tx-ubuntu` with the repository reference engine pins set by
+`docs/superpowers/preregistration/AMENDMENTS.md` amendment 12: Nextflow
+**26.10.6 build 15032** (OpenJDK 21.0.11) and Snakemake **9.27.2**
+(Python 3.12.3); Docker 29.7.2, Apptainer 1.3.6; Linux
+6.8.0-137-generic x86_64, Ubuntu 24.04.4 LTS, 4 CPUs (Intel Xeon Platinum
+8255C). Source commit `c7b51448a877f3487ea7460ea2eda885d5430b47` (branch
+`fix/1445-l2-execution-evidence`, clean tree at run time); debug binary
+`oxo-flow 0.32.0` SHA-256
+`0a49130edf2f4e56c6c89a294d8edcca0cab04d5622a5e3a9586d888ef24b7e5`.
+
+As-run instrument hashes (the exact harness that produced §10.2):
+
+| file | SHA-256 |
+| :--- | :--- |
+| `scripts/execution-equivalence.sh` | `62ce80b6d4b669d985b6966634b7ae8499a0d6c13fe557bea062f3dcfbcf88a1` |
+| `scripts/execution_equivalence_run.py` | `7b87e715d81d9e3f00921546667df00b904c4d2767f098c4b5b4652377b237c1` |
+| `scripts/execution_equivalence_expectations.py` | `1362c93b66b601a140f16c87e9c7b93898815a6e2606fd8d9c3b83227c58e4f1` |
+| fixture manifest (18 files, §2 algorithm) | `83a1b7e6cea37cef064ae1803c01ecf02cdb689b927efed23e688304a8e02a15` |
+
+The fixture manifest and the truth table are unchanged from §2/§5 — the
+three intent files and their inputs were not edited for this re-run.
+
+Exact commands (the environment bindings are campaign-local `/tmp` paths on
+the measurement host; no account paths are recorded):
+
+```bash
+EQ_NEXTFLOW_BIN=<engine-bin>/nextflow \
+EQ_SNAKEMAKE_BIN=<engine-bin>/snakemake \
+EQ_SNAKEMAKE_CONTAINER=/tmp/py312.sif \
+EQ_SNAKEMAKE_EXTRA="--singularity-args '-B /tmp'" \
+EQ_RECORDS_PATH=<evidence>/records-report-only.json \
+  scripts/execution-equivalence.sh --bin target/debug/oxo-flow
+
+EQ_NEXTFLOW_BIN=<engine-bin>/nextflow \
+EQ_SNAKEMAKE_BIN=<engine-bin>/snakemake \
+EQ_SNAKEMAKE_CONTAINER=/tmp/py312.sif \
+EQ_SNAKEMAKE_EXTRA="--singularity-args '-B /tmp'" \
+EQ_RECORDS_PATH=<evidence>/records-strict-require-executed.json \
+  scripts/execution-equivalence.sh --strict --require-executed \
+  --bin target/debug/oxo-flow
+```
+
+Both invocations were captured with their true exit status (redirected to a
+file, no pipe): report-only `0`, `--strict --require-executed` `0`. The
+committed evidence is under
+`docs/superpowers/audits/data/execution-equivalence-2026-11-29/`:
+`identity.json` (host, engines, container, commit/binary hashes), the two
+`records-*.json` raw per-run records (command, exit, wall seconds, rusage,
+per-arm engine version, output SHA-256 map, restart probe), the two console
+transcripts with `.rc` files, and `evidence.json` (instrument/fixture/input
+hashes plus record/transcript hashes). `build_evidence.py --check` re-derives
+`evidence.json` and fails on drift; `eval/scripts/test_execution_evidence.py`
+runs it under `make eval-tests`.
+
+### 10.2 Results
+
+Both invocations produced the same tally: **MATCHED 3 / DRIFTED 0 /
+SKIPPED 0**, executed 3 of 3 fixtures. Per-arm results from the
+`--strict --require-executed` invocation:
+
+| fixture | arm | exit | wall s | outs | restart_exit | restart_same | verdict |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `rnaseq_chain` | oxo-flow | 0 | 1.95 | 7/7 | 0 | True | MATCHED |
+| `rnaseq_chain` | nextflow | 0 | 12.29 | 7/7 | 0 | True | MATCHED |
+| `rnaseq_chain` | snakemake | 0 | 3.94 | 7/7 | 0 | True | MATCHED |
+| `qc_stats` | oxo-flow | 0 | 1.10 | 3/3 | 0 | True | MATCHED |
+| `qc_stats` | nextflow | 0 | 10.35 | 3/3 | 0 | True | MATCHED |
+| `qc_stats` | snakemake | 0 | 3.02 | 3/3 | 0 | True | MATCHED |
+| `expand_filter` | oxo-flow | 0 | 1.42 | 4/4 | 0 | True | MATCHED |
+| `expand_filter` | nextflow | 0 | 10.95 | 4/4 | 0 | True | MATCHED |
+| `expand_filter` | snakemake | 0 | 3.46 | 4/4 | 0 | True | MATCHED |
+
+All 9 arm-runs executed; all 9 restart-into-cache probes executed and
+reproduced identical output bytes. Per-cell WHY on every mismatch: none — no
+cell DRIFTED.
+
+Measured declared-output SHA-256 sets (identical in all three arms of each
+fixture; the oxo-flow arm is shown):
+
+`rnaseq_chain` (7):
+
+| path | SHA-256 |
+| :--- | :--- |
+| `trimmed/s1.fastq` | `c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f` |
+| `trimmed/s2.fastq` | `7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b` |
+| `trimmed/s3.fastq` | `22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b` |
+| `counts/s1.tsv` | `f0e6554702e0a1aeb6a18c4669e6bc68f7b0bb4f3193de580c3b2473ae2a77f9` |
+| `counts/s2.tsv` | `7c68e499d144920a57f8b90dc00924494f25e5029c320a2f17ac7a96dbd76609` |
+| `counts/s3.tsv` | `8f7b7f3fe3324c6fb50584fd48d8471998f76cd174528f6321c0041ee1f9bd9a` |
+| `report/summary.tsv` | `f1fb3344bf0470e5e7a06a9b72e57dcc54bd84edf23638bf4c3db3593d29796d` |
+
+`qc_stats` (3): `qc/s1.stats.txt`
+`7600bc161e78186e69a93941dbe84b322527a2aeb8fa0a37db03b8845e68edbf`,
+`qc/s2.stats.txt`
+`bc3bba462a6fea147db0f73fefc5cf1066b4e9536c881c9634f92a0f0da0d605`,
+`qc/s3.stats.txt`
+`7b8fa6d21e610fa6ba5371806375dcab848ec879ead3d429c3443f883bb7109f`.
+
+`expand_filter` (4): `quant/s1.sf`
+`a4ccc89301565404995836d2b6249e1210fe98810cab1c0ccfdd8e59b5b3692d`,
+`quant/s2.sf`
+`f4b5f0c492e4e1ccea0c3b08349f4a65fd17854876fef0e7a8c5e52c3222504b`,
+`quant/s3.sf`
+`1dd2ae975d7fe279d386c3e9aadf16b5ecac1eaeca1910d72336d528d2113554`,
+`results/kept.tsv`
+`35f8aaedc4c11823406a86e16bab08ea7ce5595e871b6f712f58c206c17b53d2`.
+
+Every measured digest equals §5 except two of §5's **truncated
+abbreviations**, which do not match the measured full digests and appear to
+be transcription errors: §5 printed `qc/s1.stats.txt` as `7600bc…a0edbf`
+(measured suffix `…5e68edbf`) and `quant/s1.sf` as `a4ccc8…5b5b3692d`
+(measured tail `…8e59b5b3692d`; the printed suffix is one character shifted).
+The full digest is authoritative in this section and in `evidence.json`; §5
+is retained as the historical record.
+
+### 10.3 Non-vacuity mode
+
+The 2026-11-21 campaign's `--strict` contract failed only on DRIFT, so a host
+without Nextflow/Snakemake produced an all-SKIPPED report and exit 0. That is
+honest report-only behavior, but an exit code alone could then read as a
+pass. The harness now has an explicit, separate gate:
+
+- `--strict` — fails (exit 1) when an executed fixture DRIFTED; SKIPPED
+  alone still does not fail.
+- `--require-executed` — fails (exit 3) when NO fixture executed (every
+  fixture SKIPPED). It is independent of `--strict`, applies in both
+  report-only and strict invocations, and is opt-in; the default stays
+  report-only.
+- Passing both demands "runs happened AND nothing drifted".
+
+The same exit-code split (`0` report complete, `1` drift, `2` usage, `3`
+vacuity) is implemented in `scripts/import-execution-equivalence.sh` /
+`import_execution_equivalence_run.py` for the source-vs-imported corpus.
+Provider-free coverage lives in
+`eval/scripts/test_execution_equivalence.py` and
+`eval/scripts/test_import_execution_equivalence.py`: all-SKIPPED +
+`--require-executed` fails with 3, an executed/matched run passes with 0,
+drift keeps exit 1, and `--strict` behavior is unchanged.
+
+### 10.4 Pin-deviation resolution and residuals
+
+**O1 resolution.** Amendment 12 (2026-11-28) updated the repository
+reference pins for the #1165 comparison to Nextflow 26.10.6 / Snakemake
+9.27.2, and this re-run measured exactly those builds (26.10.6 build 15032,
+9.27.2). The earlier deviation from PR-03 §C3's frozen 25.10.4/9.19.0
+sentence is therefore resolved **against the current repository reference
+pins**; the frozen sentence remains the historical freeze record, not a
+current target. A future confirmatory campaign must record its own per-case
+builds and container digests.
+
+**Residuals (unchanged in kind).**
+
+- N=3 POSIX-shell fixtures, no aligner/QC tool/reference genome (O5).
+- One x86_64 host, one author, no independent sign-off; PR-05 remains
+  pending. Not a Gate-3 pass and not publication-ready.
+- The host run is campaign evidence, not a CI gate: `make ci` runs the
+  provider-free harness tests, not the engines. Reproducing §10.2 requires a
+  host with the reference engines and the pinned container.
+- The runner's per-arm `engine_version` captures the first line of the
+  engine's version output; Nextflow's first line is its banner, so the
+  authoritative versions are the campaign-level values in `identity.json`.
+- `peak_rss_rusage_maxrss` is a `RUSAGE_CHILDREN` high-water mark across
+  reaped children (not a per-run exact peak); block-I/O deltas are exact for
+  the sequential child tree.
+- Structural equivalence is still declared-output content only; the three
+  sources' engine-specific notation differences (O6) and wall-clock spread
+  (O3) remain off-criterion observations.

@@ -190,3 +190,37 @@ SOUND; the residual limits are listed.
   reported git SHA does not resolve to a commit in this repository); the
   dry-run prompt already carries engine preflight findings; not re-measured
   on the current engine. **Not** confirmatory.
+
+## 7. L2b-2b as-run evidence closure (2026-11-29)
+
+This section records post-audit work on the execution-equivalence
+raw-evidence gap identified in §3 item 6 and §4 L2. It does not upgrade the
+verdict to SOUND; the residual limits are listed.
+
+- **As-run evidence.** The #1304 three-fixture triplet was re-run on
+  `tx-ubuntu` with the repository reference pins (Nextflow 26.10.6 build
+  15032, Snakemake 9.27.2; amendment 12), the pinned
+  `python@sha256:5e2bdb1b…` container, oxo-flow commit `c7b51448` and a
+  debug binary with SHA-256 `0a49130e…`. Both the report-only and the
+  `--strict --require-executed` invocations exited 0 with matched 3 /
+  drifted 0 / skipped 0; all 9 arm-runs and all 9 restart-into-cache probes
+  executed, and the declared-output digests match the historical campaign
+  (two truncated 2026-11-21 abbreviations are corrected in the report's
+  §10.2). Raw per-run records, host identity, exact commands, and the as-run
+  runner/wrapper/truth-table hashes are committed at
+  [`data/execution-equivalence-2026-11-29/`](data/execution-equivalence-2026-11-29/);
+  `build_evidence.py --check` and
+  `eval/scripts/test_execution_evidence.py` re-derive the summary and fail on
+  record/fixture/input drift.
+- **Non-vacuity.** `--strict` fails only on drift, so an all-SKIPPED run
+  used to exit 0. Both equivalence harnesses now have an explicit
+  `--require-executed` mode that fails with exit 3 when no fixture executed
+  (distinct from drift = 1), while the default report-only and `--strict`
+  semantics are unchanged. Provider-free runner and wrapper tests cover
+  all-SKIPPED + flag, executed/matched, and drift cases.
+- **Residual.** N=3 POSIX-shell fixtures (no aligner/reference genome), one
+  x86_64 host, one author, no independent sign-off (PR-05 pending); the host
+  run is campaign evidence, not a CI gate; per-arm Nextflow `engine_version`
+  records the banner rather than the build (campaign-level identity does
+  record it); rusage peak RSS is a high-water mark. **Not** confirmatory and
+  **not** a Gate-3 pass.

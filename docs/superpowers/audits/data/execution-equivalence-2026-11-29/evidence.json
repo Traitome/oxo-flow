@@ -1,0 +1,149 @@
+{
+  "binary_sha256": "0a49130edf2f4e56c6c89a294d8edcca0cab04d5622a5e3a9586d888ef24b7e5",
+  "campaign": "#1445 L2b-2b as-run re-measurement of the #1304 execution-equivalence triplet",
+  "container": {
+    "docker_image_id": "sha256:78976a69c067520ef8be34cde307ef9f6fea6dcefa50edb57039773d241ca0db",
+    "pinned_spec": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+    "snakemake_sif_path": "/tmp/py312.sif",
+    "snakemake_sif_sha256": "c5269643bb9293d1e72853065a8c1ec6a857f4915eb5f214ad1a14cd247f141b"
+  },
+  "engines": {
+    "apptainer": "apptainer version 1.3.6",
+    "docker": "Docker version 29.7.2, build a7dcaa6",
+    "java": "openjdk version \"21.0.11\" 2026-04-21",
+    "nextflow": "version 26.10.6 build 15032",
+    "python": "3.12.3",
+    "snakemake": "9.27.2"
+  },
+  "executed_fixtures": [
+    "expand_filter",
+    "qc_stats",
+    "rnaseq_chain"
+  ],
+  "fixture_files": {
+    "tests/fixtures/execution-equivalence/expand_filter/Snakefile": "bdcf12ea22f0f200682a3953f519b2a5e5517a311f98e4551428603c15828b4d",
+    "tests/fixtures/execution-equivalence/expand_filter/data/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+    "tests/fixtures/execution-equivalence/expand_filter/data/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+    "tests/fixtures/execution-equivalence/expand_filter/data/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b",
+    "tests/fixtures/execution-equivalence/expand_filter/main.nf": "54c32c71c9a39f102784202950641506df4f15ed6f1e4f4b2ea146b3ebe05d97",
+    "tests/fixtures/execution-equivalence/expand_filter/workflow.oxoflow": "2967ffc5ed65218f22757d825b93ef73f33694cb0412b5e8edff28b15ddcb687",
+    "tests/fixtures/execution-equivalence/qc_stats/Snakefile": "9b3f7d13381888e99b6fc2c63fd8c4afb059407a83a896ccf9cdb5ced4732e3c",
+    "tests/fixtures/execution-equivalence/qc_stats/data/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+    "tests/fixtures/execution-equivalence/qc_stats/data/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+    "tests/fixtures/execution-equivalence/qc_stats/data/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b",
+    "tests/fixtures/execution-equivalence/qc_stats/main.nf": "d3a283527f5ef40c5312c10f2befa45385568f3fc2fae08422ac4aa46e331bde",
+    "tests/fixtures/execution-equivalence/qc_stats/workflow.oxoflow": "bd1d07341d92be55289e5ee10a3ece278441a3c741107ae2c4fbc28039376db8",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/Snakefile": "8485098e2f353570cc1f2f1cc2a94f086b724d179e4b6f151b5403a9484e28d0",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/data/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/data/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/data/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/main.nf": "f693210231ebc499ad078aca9353007b9ea3263850e6ff64e7238bf8110860a7",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/workflow.oxoflow": "307ef24ee1897c0626e6524c12c9313a4055e345b068a7cbee42be5b7a30a19c"
+  },
+  "fixture_manifest_sha256": "83a1b7e6cea37cef064ae1803c01ecf02cdb689b927efed23e688304a8e02a15",
+  "host": {
+    "alias": "tx-ubuntu",
+    "arch": "x86_64",
+    "cpu_count": 4,
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8255C CPU @ 2.50GHz",
+    "kernel": "Linux 6.8.0-137-generic",
+    "mem_total_kib": 3812568,
+    "os": "Ubuntu 24.04.4 LTS"
+  },
+  "input_sha256": {
+    "tests/fixtures/execution-equivalence/expand_filter/data/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+    "tests/fixtures/execution-equivalence/expand_filter/data/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+    "tests/fixtures/execution-equivalence/expand_filter/data/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b",
+    "tests/fixtures/execution-equivalence/qc_stats/data/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+    "tests/fixtures/execution-equivalence/qc_stats/data/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+    "tests/fixtures/execution-equivalence/qc_stats/data/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/data/s1.fastq": "c986fd4bf0568796217ecb37f5ef0b649ef516edfa9678f3bbb3409a2f3bba5f",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/data/s2.fastq": "7a40af7202607744cad8d52e848b5bf77cc16092ac9ae8140722cd0c2fb9af7b",
+    "tests/fixtures/execution-equivalence/rnaseq_chain/data/s3.fastq": "22766b9eb42e34d7865bfbc6b061c6a882711534f5031371c94442b1d0e7033b"
+  },
+  "instrument": {
+    "runner": {
+      "path": "scripts/execution_equivalence_run.py",
+      "sha256": "7b87e715d81d9e3f00921546667df00b904c4d2767f098c4b5b4652377b237c1"
+    },
+    "truth_table": {
+      "path": "scripts/execution_equivalence_expectations.py",
+      "sha256": "1362c93b66b601a140f16c87e9c7b93898815a6e2606fd8d9c3b83227c58e4f1"
+    },
+    "wrapper": {
+      "path": "scripts/execution-equivalence.sh",
+      "sha256": "62ce80b6d4b669d985b6966634b7ae8499a0d6c13fe557bea062f3dcfbcf88a1"
+    }
+  },
+  "measured_at_utc": "2026-11-28T20:36:16Z",
+  "measured_on": "2026-11-29",
+  "oxo_flow_version": "oxo-flow 0.32.0",
+  "runs": {
+    "report_only": {
+      "command": "EQ_NEXTFLOW_BIN=/tmp/eq-1445-20261129/bin/nextflow EQ_SNAKEMAKE_BIN=/tmp/eq-1445-20261129/bin/snakemake EQ_SNAKEMAKE_CONTAINER=/tmp/py312.sif EQ_SNAKEMAKE_EXTRA=\"--singularity-args '-B /tmp'\" EQ_RECORDS_PATH=/tmp/eq-1445-20261129/evidence/records-report-only.json scripts/execution-equivalence.sh --bin /tmp/eq-1445-20261129/repo/target/debug/oxo-flow",
+      "exit": 0,
+      "flags": [],
+      "records": "records-report-only.json",
+      "records_sha256": "e0019a60116ce7dca22c000647d0359b66bb7843df07b54f6843d1794d0e8951",
+      "transcript": "run-report-only.log",
+      "transcript_sha256": "502b3bf2d3a6f8b0ccd3a5b1802e5afce7fb6f132dfdb1757681874cbe721aa1"
+    },
+    "strict_require_executed": {
+      "command": "EQ_NEXTFLOW_BIN=/tmp/eq-1445-20261129/bin/nextflow EQ_SNAKEMAKE_BIN=/tmp/eq-1445-20261129/bin/snakemake EQ_SNAKEMAKE_CONTAINER=/tmp/py312.sif EQ_SNAKEMAKE_EXTRA=\"--singularity-args '-B /tmp'\" EQ_RECORDS_PATH=/tmp/eq-1445-20261129/evidence/records-strict-require-executed.json scripts/execution-equivalence.sh --strict --require-executed --bin /tmp/eq-1445-20261129/repo/target/debug/oxo-flow",
+      "exit": 0,
+      "flags": [
+        "--strict",
+        "--require-executed"
+      ],
+      "records": "records-strict-require-executed.json",
+      "records_sha256": "559effbbb4d8b7f5b43a6e3268085cb1844a6efcadad9a6e6ec7415d313c335b",
+      "transcript": "run-strict-require-executed.log",
+      "transcript_sha256": "7d0019e70d48d13346dbf353eadb959944d3e3b5420ea5b32cd27c7b4f2b47b0"
+    }
+  },
+  "schema": "oxo-flow.execution-equivalence-evidence/v1",
+  "source_commit": "c7b51448a877f3487ea7460ea2eda885d5430b47",
+  "source_tree_dirty": false,
+  "tally": {
+    "report_only": {
+      "DRIFTED": 0,
+      "MATCHED": 3,
+      "SKIPPED": 0
+    },
+    "strict_require_executed": {
+      "DRIFTED": 0,
+      "MATCHED": 3,
+      "SKIPPED": 0
+    }
+  },
+  "verdicts": {
+    "report_only": {
+      "expand_filter": [
+        "MATCHED",
+        "all declared outputs byte-identical across three arms"
+      ],
+      "qc_stats": [
+        "MATCHED",
+        "all declared outputs byte-identical across three arms"
+      ],
+      "rnaseq_chain": [
+        "MATCHED",
+        "all declared outputs byte-identical across three arms"
+      ]
+    },
+    "strict_require_executed": {
+      "expand_filter": [
+        "MATCHED",
+        "all declared outputs byte-identical across three arms"
+      ],
+      "qc_stats": [
+        "MATCHED",
+        "all declared outputs byte-identical across three arms"
+      ],
+      "rnaseq_chain": [
+        "MATCHED",
+        "all declared outputs byte-identical across three arms"
+      ]
+    }
+  }
+}
