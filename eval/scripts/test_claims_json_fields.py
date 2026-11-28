@@ -126,5 +126,144 @@ class FailClosedTest(unittest.TestCase):
                 )
 
 
+class UnitFormatTest(unittest.TestCase):
+    def test_seconds_and_milliseconds_are_derived(self):
+        self.assertEqual(claims.format_json_value(4.26395599722, "s2", "x", "k"), "4.26 s")
+        self.assertEqual(claims.format_json_value(1.7581709962, "s3", "x", "k"), "1.758 s")
+        self.assertEqual(claims.format_json_value(0.21712540872, "ms0", "x", "k"), "217 ms")
+        self.assertEqual(claims.format_json_value(0.1751516471, "ms0", "x", "k"), "175 ms")
+        self.assertEqual(claims.format_json_value(0.01585369122, "ms1", "x", "k"), "15.9 ms")
+
+
+class SelectTest(unittest.TestCase):
+    HYPERFINE = {
+        "results": [
+            {"command": "oxo-flow run (real execution)", "median": 0.21712540872},
+            {"command": "nextflow run (real execution)", "median": 4.26395599722},
+        ]
+    }
+
+    def test_select_picks_the_named_arm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evidence(tmp, self.HYPERFINE)
+            values = claims.source_json_fields(
+                {
+                    "fields": [
+                        {
+                            "name": "oxoflow",
+                            "path": path,
+                            "key": "results",
+                            "select": {
+                                "field": "command",
+                                "equals": "oxo-flow run (real execution)",
+                            },
+                            "value": "median",
+                            "format": "ms0",
+                        }
+                    ]
+                }
+            )
+        self.assertEqual(values, {"oxoflow": "217 ms"})
+
+    def test_select_fails_closed_on_no_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evidence(tmp, self.HYPERFINE)
+            with self.assertRaises(claims.ClaimError):
+                claims.source_json_fields(
+                    {
+                        "fields": [
+                            {
+                                "name": "x",
+                                "path": path,
+                                "key": "results",
+                                "select": {"field": "command", "equals": "absent"},
+                                "value": "median",
+                            }
+                        ]
+                    }
+                )
+
+    def test_select_fails_closed_on_duplicate_match(self):
+        payload = {
+            "results": [
+                {"command": "same", "median": 1.0},
+                {"command": "same", "median": 2.0},
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evidence(tmp, payload)
+            with self.assertRaises(claims.ClaimError):
+                claims.source_json_fields(
+                    {
+                        "fields": [
+                            {
+                                "name": "x",
+                                "path": path,
+                                "key": "results",
+                                "select": {"field": "command", "equals": "same"},
+                                "value": "median",
+                            }
+                        ]
+                    }
+                )
+
+    def test_select_fails_closed_on_a_non_array(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evidence(tmp, {"results": {"command": "x"}})
+            with self.assertRaises(claims.ClaimError):
+                claims.source_json_fields(
+                    {
+                        "fields": [
+                            {
+                                "name": "x",
+                                "path": path,
+                                "key": "results",
+                                "select": {"field": "command", "equals": "x"},
+                                "value": "median",
+                            }
+                        ]
+                    }
+                )
+
+    def test_select_fails_closed_when_not_an_object(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evidence(tmp, self.HYPERFINE)
+            with self.assertRaises(claims.ClaimError):
+                claims.source_json_fields(
+                    {
+                        "fields": [
+                            {
+                                "name": "x",
+                                "path": path,
+                                "key": "results",
+                                "select": "command",
+                                "value": "median",
+                            }
+                        ]
+                    }
+                )
+
+    def test_missing_value_field_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_evidence(tmp, self.HYPERFINE)
+            with self.assertRaises(claims.ClaimError):
+                claims.source_json_fields(
+                    {
+                        "fields": [
+                            {
+                                "name": "x",
+                                "path": path,
+                                "key": "results",
+                                "select": {
+                                    "field": "command",
+                                    "equals": "oxo-flow run (real execution)",
+                                },
+                                "value": "absent",
+                            }
+                        ]
+                    }
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

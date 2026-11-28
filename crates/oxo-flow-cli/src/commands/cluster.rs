@@ -266,11 +266,14 @@ fn generate_submit_wrapper(
                     // Element-wise chaining (issue #371): when the single
                     // upstream and this rule are both straight arrays with
                     // the same index range, `aftercorr` pairs elements 1:1
-                    // and pipelines the chain (measured 1.33× makespan win
-                    // in issue #355). The decision reads the WRITTEN
-                    // scripts — the only source of truth for `--array`
-                    // directives arriving via `--extra-arg`. Any other
-                    // shape keeps the known-safe ready-batch `afterok:`.
+                    // and pipelines the chain (a field trial recorded in
+                    // issue #355 suggested a makespan reduction, but no
+                    // benchmark artifact is committed, so this is a
+                    // workload-dependent expectation, not a claimed
+                    // speedup). The decision reads the WRITTEN scripts —
+                    // the only source of truth for `--array` directives
+                    // arriving via `--extra-arg`. Any other shape keeps the
+                    // known-safe ready-batch `afterok:`.
                     let dep_flag = match deps.as_slice() {
                         [dep]
                             if elementwise_aftercorr(

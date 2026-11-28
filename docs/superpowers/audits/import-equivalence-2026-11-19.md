@@ -253,7 +253,13 @@ masquerade as a one-sided artifact and a genuinely-equivalent run reports
 `--strict` fails on drift for fixtures that actually executed and stays 0 on an
 all-`SKIPPED` run. A green tally therefore means runs happened and every
 executed comparison agreed on non-empty artifact sets; an all-`SKIPPED` tally
-means no run happened. The rule is exercised end-to-end by
+means no run happened. The declared harness cannot reach that tally from a
+missing runtime — it resolves a real `oxo-flow` binary and fails hard when none
+is found. The execution-equivalence harnesses, whose arms can skip for missing
+Nextflow/Snakemake/tooling, additionally provide an opt-in
+`--require-executed` gate that exits 3 when nothing executed
+(`docs/superpowers/audits/execution-equivalence-2026-11-21.md` §10.3). The
+rule is exercised end-to-end by
 `eval/scripts/test_import_execution_equivalence.py`: `MeasureEndToEndStubTests`
 drives `measure()`/`collect_artifacts` with two stub arms (identical output →
 `MATCHED`; differing output → `DRIFTED`; two arms that exit 0 writing nothing →

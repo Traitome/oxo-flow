@@ -216,10 +216,11 @@ scripts/import-execution-equivalence.sh --strict --require-executed --bin ./targ
 ```
 
 `--strict` and `--require-executed` are independent: `--strict` fails on
-**drift** (exit 1) only for fixtures that actually executed, while
-`--require-executed` fails on **vacuity** (exit 3) when every fixture was
-SKIPPED because no runtime or backend was present. Passing both demands that
-runs happened *and* that nothing drifted. The default remains report-only.
+**drift** (exit 1) only for fixtures that actually executed — an all-SKIPPED
+run under `--strict` still exits 0 — while `--require-executed` fails on
+**vacuity** (exit 3) when every fixture was SKIPPED because no runtime or
+backend was present. Passing both demands that runs happened *and* that
+nothing drifted. The default remains report-only.
 With `--require-executed`, a harness that did not produce a completed report
 (any runner status other than 0, 1, or 3) is surfaced instead of being
 swallowed by report-only mode; usage errors (including a missing `--bin`
