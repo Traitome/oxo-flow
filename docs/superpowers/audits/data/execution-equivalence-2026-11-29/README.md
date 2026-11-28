@@ -100,9 +100,15 @@ fixture, input, or hand-edited `evidence.json` fails the gate.
 - Passing both demands "runs happened AND nothing drifted".
 
 The campaign above was run with `--strict --require-executed` and exited 0,
-which now means three fixtures executed, all three engines ran to exit 0 with
-identical declared-output bytes, both restart probes were clean, and no
-fixture drifted.
+which means three fixtures executed, all three engines ran to exit 0 with
+identical declared-output bytes, and no fixture drifted. The exit contract
+scores the pre-registered declared-output criterion only: the restart probe
+is recorded per arm (`restart_exit`/`restart_same`) but is **not** part of
+the MATCHED verdict. The committed raw records and `evidence.json` do show
+all nine restart probes exited 0 and reproduced the same bytes — the
+evidence builder (`scripts/execution_equivalence_evidence.py`) refuses to
+build `evidence.json` unless every arm restarted cleanly, so restart
+cleanliness is proven by the evidence, not by the exit code alone.
 
 ## Honesty boundary
 

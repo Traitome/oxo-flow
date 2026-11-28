@@ -19,6 +19,11 @@
 # --strict fails on DRIFT (exit 1); --require-executed fails on VACUITY
 # (exit 3). Pass both to demand "runs happened AND nothing drifted". The mode
 # is explicit and takes effect in both report-only and --strict invocations.
+# With the flag set, a runner that did not produce a completed report
+# (anything other than 0 completed / 1 drift / 3 vacuity) is surfaced with
+# its own exit status instead of being swallowed by report-only mode.
+# Exit codes: 0 completed, 1 drift under --strict, 2 usage (including a
+# missing --bin value), 3 --require-executed with no executed fixture.
 #
 # Usage: scripts/import-execution-equivalence.sh [--strict]
 #          [--require-executed] [--bin <path>]
@@ -32,7 +37,12 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --strict) STRICT=1; shift ;;
     --require-executed) REQUIRE_EXECUTED=1; shift ;;
-    --bin) BIN="${2:-}"; shift 2 ;;
+    --bin)
+      if [ $# -lt 2 ]; then
+        echo "usage: scripts/import-execution-equivalence.sh [--strict] [--require-executed] --bin <path>" >&2
+        exit 2
+      fi
+      BIN="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -80,6 +90,15 @@ python3 "$ROOT/scripts/import_execution_equivalence_run.py" "${runner_args[@]}" 
 if [ "$REQUIRE_EXECUTED" -eq 1 ] && [ "$rc" -eq 3 ]; then
   echo "REQUIRE-EXECUTED: no fixture executed (all SKIPPED); refusing the vacuous green tally (exit 3)" >&2
   exit 3
+fi
+
+# Fail closed on a runner that did not produce a completed report (anything
+# other than 0 = completed, 1 = drift, 3 = vacuity). Without this, a harness
+# error under --require-executed in report-only mode would look green. Drift
+# (1) keeps its report-only behavior; --strict handles it below.
+if [ "$REQUIRE_EXECUTED" -eq 1 ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ] && [ "$rc" -ne 3 ]; then
+  echo "REQUIRE-EXECUTED: harness did not complete (runner exit $rc); refusing to report success" >&2
+  exit "$rc"
 fi
 
 if [ "$rc" -ne 0 ]; then

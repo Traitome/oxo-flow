@@ -362,12 +362,19 @@ class WrapperRequireExecutedTests(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def _run(self, bin_, env_extra, args=()):
+    def _run(self, bin_, env_extra, args=(), path_dir=None):
         env = dict(os.environ)
         env.update(env_extra)
+        if path_dir is not None:
+            env["PATH"] = str(path_dir) + os.pathsep + env.get("PATH", "")
         return subprocess.run(
             ["bash", str(self.WRAPPER)] + list(args) + ["--bin", str(bin_)],
             capture_output=True, text=True, env=env)
+
+    def _python_stub(self, path, rc):
+        path.write_text("#!/bin/sh\nexit %d\n" % rc)
+        path.chmod(0o755)
+        return path
 
     def test_all_skipped_require_executed_exits_3(self):
         with tempfile.TemporaryDirectory() as d:
@@ -414,15 +421,49 @@ class WrapperRequireExecutedTests(unittest.TestCase):
             env = {"EQ_NEXTFLOW_BIN": str(b),
                    "EQ_SNAKEMAKE_BIN": str(a)}
             report = self._run(a, env)
+            req_only = self._run(a, env, ["--require-executed"])
             strict = self._run(a, env, ["--strict"])
             strict_req = self._run(
                 a, env, ["--strict", "--require-executed"])
         self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
         self.assertIn("DRIFTED=3", report.stdout)
+        # Drift is a completed report: --require-executed alone must not turn
+        # report-only drift into a failure.
+        self.assertEqual(req_only.returncode, 0,
+                         req_only.stdout + req_only.stderr)
         self.assertEqual(strict.returncode, 1,
                          strict.stdout + strict.stderr)
         self.assertEqual(strict_req.returncode, 1,
                          strict_req.stdout + strict_req.stderr)
+
+    def test_missing_bin_value_is_usage_error(self):
+        env = dict(os.environ)
+        p = subprocess.run(
+            ["bash", str(self.WRAPPER), "--bin"],
+            capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("usage:", p.stderr)
+
+    def test_require_executed_fails_closed_on_runner_error(self):
+        # A harness error (here: python3 exits 2) must not look green merely
+        # because report-only mode swallows non-drift statuses. With the flag
+        # set, the runner's status is surfaced.
+        with tempfile.TemporaryDirectory() as d:
+            stub = self._engine_stub(Path(d) / "engine-stub")
+            bindir = Path(d) / "fake-python"
+            bindir.mkdir()
+            self._python_stub(bindir / "python3", 2)
+            env = {"EQ_NEXTFLOW_BIN": "absent-1445",
+                   "EQ_SNAKEMAKE_BIN": "absent-1445"}
+            flagged = self._run(
+                stub, env, ["--require-executed"], path_dir=bindir)
+            report_only = self._run(stub, env, path_dir=bindir)
+        self.assertEqual(flagged.returncode, 2,
+                         flagged.stdout + flagged.stderr)
+        self.assertIn("harness did not complete", flagged.stderr)
+        # Without the flag, report-only still exits 0 (unchanged contract).
+        self.assertEqual(report_only.returncode, 0,
+                         report_only.stdout + report_only.stderr)
 
 
 if __name__ == "__main__":

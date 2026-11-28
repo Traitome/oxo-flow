@@ -220,6 +220,10 @@ scripts/import-execution-equivalence.sh --strict --require-executed --bin ./targ
 `--require-executed` fails on **vacuity** (exit 3) when every fixture was
 SKIPPED because no runtime or backend was present. Passing both demands that
 runs happened *and* that nothing drifted. The default remains report-only.
+With `--require-executed`, a harness that did not produce a completed report
+(any runner status other than 0, 1, or 3) is surfaced instead of being
+swallowed by report-only mode; usage errors (including a missing `--bin`
+value) exit 2.
 
 ## Examples
 

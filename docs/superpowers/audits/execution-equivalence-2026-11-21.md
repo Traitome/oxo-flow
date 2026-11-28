@@ -329,6 +329,16 @@ were executed on `tx-ubuntu` with the repository reference engine pins set by
 `oxo-flow 0.32.0` SHA-256
 `0a49130edf2f4e56c6c89a294d8edcca0cab04d5622a5e3a9586d888ef24b7e5`.
 
+The Docker image ID is architecture-dependent: `sha256:78976a69…` is the
+linux/amd64 per-platform ID this x86_64 host resolved from the shared
+manifest-list digest `python@sha256:5e2bdb1b…`. The frozen §2/§8 recorded
+`3617028275c0`, which the cross-architecture evidence identifies as the same
+manifest list's linux/arm64 per-platform ID
+([`cross-arch-provenance-container-2026-11-20.md` §3](cross-arch-provenance-container-2026-11-20.md)).
+The load-bearing identity is the shared manifest-list digest plus the
+materialized SIF SHA-256 (both recorded here); per-platform image IDs vary
+with the pulling host's architecture.
+
 As-run instrument hashes (the exact harness that produced §10.2):
 
 | file | SHA-256 |
@@ -395,8 +405,10 @@ SKIPPED 0**, executed 3 of 3 fixtures. Per-arm results from the
 | `expand_filter` | snakemake | 0 | 3.46 | 4/4 | 0 | True | MATCHED |
 
 All 9 arm-runs executed; all 9 restart-into-cache probes executed and
-reproduced identical output bytes. Per-cell WHY on every mismatch: none — no
-cell DRIFTED.
+reproduced identical output bytes. The exit contract and MATCHED verdict
+score the pre-registered declared-output criterion only; restart cleanliness
+is recorded per arm and is required by the evidence builder, not folded into
+the verdict. Per-cell WHY on every mismatch: none — no cell DRIFTED.
 
 Measured declared-output SHA-256 sets (identical in all three arms of each
 fixture; the oxo-flow arm is shown):
@@ -455,11 +467,19 @@ pass. The harness now has an explicit, separate gate:
 The same exit-code split (`0` report complete, `1` drift, `2` usage, `3`
 vacuity) is implemented in `scripts/import-execution-equivalence.sh` /
 `import_execution_equivalence_run.py` for the source-vs-imported corpus.
-Provider-free coverage lives in
+Both wrappers return 2 for usage errors (unknown arguments and a missing
+`--bin` value); the import runner also returns 2 when its three positional
+arguments are missing. With `--require-executed` set, a runner that did not
+produce a completed report (any status other than 0/1/3, e.g. an interpreter
+or harness error) is surfaced with its own status instead of being swallowed
+by report-only mode; drift (1) keeps its report-only behavior unless
+`--strict` is also given. Provider-free coverage lives in
 `eval/scripts/test_execution_equivalence.py` and
 `eval/scripts/test_import_execution_equivalence.py`: all-SKIPPED +
 `--require-executed` fails with 3, an executed/matched run passes with 0,
-drift keeps exit 1, and `--strict` behavior is unchanged.
+drift keeps exit 1, `--strict` behavior is unchanged, usage errors exit 2,
+and a harness error under the flag is surfaced rather than swallowed by
+report-only mode.
 
 ### 10.4 Pin-deviation resolution and residuals
 

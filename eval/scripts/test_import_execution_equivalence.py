@@ -496,6 +496,17 @@ class RequireExecutedRunnerTests(unittest.TestCase):
         rc, _out, _err = self._rc("SKIPPED", ["--strict"])
         self.assertEqual(rc, 2)  # --strict is not a runner argument
 
+    def test_missing_positional_args_returns_usage_error(self):
+        import contextlib
+        import io
+        for argv in (["prog"], ["prog", "/tmp/ROOT"],
+                     ["prog", "/tmp/ROOT", "/bin/true"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = runner.main(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("usage:", err.getvalue())
+
 
 class WrapperRequireExecutedTests(unittest.TestCase):
     """End-to-end wrapper tests (real bash + runner, stub runtimes only, no
@@ -546,6 +557,11 @@ class WrapperRequireExecutedTests(unittest.TestCase):
             ["bash", str(self.WRAPPER), "--bin", str(bin_)] + list(extra),
             capture_output=True, text=True, env=env)
 
+    def _python_stub(self, path, rc):
+        path.write_text("#!/bin/sh\nexit %d\n" % rc)
+        path.chmod(0o755)
+        return path
+
     def test_all_skipped_require_executed_exits_3(self):
         with tempfile.TemporaryDirectory() as d:
             stub = Path(d) / "oxo-flow-stub"
@@ -590,15 +606,46 @@ class WrapperRequireExecutedTests(unittest.TestCase):
             src = self._source_stub(Path(d) / "engine", "source\n")
             bindir = self._runtime_path(d, src)
             report = self._run(d, oxo, [], bindir)
+            req_only = self._run(d, oxo, ["--require-executed"], bindir)
             strict = self._run(d, oxo, ["--strict"], bindir)
             both = self._run(
                 d, oxo, ["--strict", "--require-executed"], bindir)
         self.assertEqual(report.returncode, 0,
                          report.stdout + report.stderr)
         self.assertGreater(self._tally(report.stdout)["DRIFTED"], 0)
+        # Drift is a completed report: --require-executed alone must not turn
+        # report-only drift into a failure.
+        self.assertEqual(req_only.returncode, 0,
+                         req_only.stdout + req_only.stderr)
         self.assertEqual(strict.returncode, 1,
                          strict.stdout + strict.stderr)
         self.assertEqual(both.returncode, 1, both.stdout + both.stderr)
+
+    def test_missing_bin_value_is_usage_error(self):
+        p = subprocess.run(
+            ["bash", str(self.WRAPPER), "--bin"],
+            capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("usage:", p.stderr)
+
+    def test_require_executed_fails_closed_on_runner_error(self):
+        # A harness error (here: python3 exits 2) must not look green merely
+        # because report-only mode swallows non-drift statuses. With the flag
+        # set, the runner's status is surfaced.
+        with tempfile.TemporaryDirectory() as d:
+            oxo = self._oxo_stub(Path(d) / "oxo-flow")
+            bindir = Path(d) / "fake-python"
+            bindir.mkdir()
+            self._python_stub(bindir / "python3", 2)
+            flagged = self._run(
+                d, oxo, ["--require-executed"], path_dir=bindir)
+            report_only = self._run(d, oxo, path_dir=bindir)
+        self.assertEqual(flagged.returncode, 2,
+                         flagged.stdout + flagged.stderr)
+        self.assertIn("harness did not complete", flagged.stderr)
+        # Without the flag, report-only still exits 0 (unchanged contract).
+        self.assertEqual(report_only.returncode, 0,
+                         report_only.stdout + report_only.stderr)
 
 
 if __name__ == "__main__":

@@ -443,7 +443,7 @@ def main(argv):
     if len(positional) < 3:
         print("usage: import_execution_equivalence_run.py <ROOT> <BIN> <TMP> "
               "[--require-executed]", file=sys.stderr)
-        return 0
+        return 2
     root, bin_, tmp = positional[0], positional[1], positional[2]
     timeout = int(os.environ.get("OXO_EXEC_EQUIV_TIMEOUT", "300"))
     expect = load_expectations()
