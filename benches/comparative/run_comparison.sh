@@ -30,9 +30,17 @@
 #   RESULT_DIR=... output directory (default: benches/comparative/results)
 #   ENGINES=oxo-flow,oxo-flow-dry-run,nextflow,snakemake
 #   KEEP_WORK=1    keep the temporary sandbox for inspection
+#   PROOF_ONLY=1   regenerate the identity and proof files against the existing
+#                  JSON without re-timing (used after a harness hardening); the
+#                  raw JSON is left untouched and must already exist
 #   HOST_LABEL=... host identity written to the identity file
 #   GIT_COMMIT=... / GIT_DIRTY_FILES=... commit identity when the benchmark
 #                  tree is a plain copy without a .git directory
+#   GIT_DIRTY_PATHS=...  semicolon-separated sanitized relative paths that were
+#                  dirty in the measurement tree (default: derived from git).
+#                  The run fails if any path is a compiled input (crates/**,
+#                  Cargo.toml, Cargo.lock, rust-toolchain*, */build.rs), so the
+#                  binary cannot be attributed to a dirty source tree.
 #   NXF_VER=...    Nextflow framework version (default: the installed version)
 #   NXF_OPTS=...   Nextflow JVM options (default: -Xmx1g for small hosts)
 #
@@ -55,6 +63,12 @@ RESULT_DIR="${RESULT_DIR:-${REPO_ROOT}/benches/comparative/results}"
 ENGINES="${ENGINES:-oxo-flow,oxo-flow-dry-run,nextflow,snakemake}"
 HOST_LABEL="${HOST_LABEL:-$(hostname 2>/dev/null || echo local)}"
 KEEP_WORK="${KEEP_WORK:-0}"
+PROOF_ONLY="${PROOF_ONLY:-0}"
+if [ "${PROOF_ONLY}" = "1" ]; then
+    EVIDENCE_MODE="proof_only"
+else
+    EVIDENCE_MODE="full"
+fi
 
 case "${N_RULES}" in
     ''|*[!0-9]*) echo "error: N_RULES must be a positive integer (got '${N_RULES}')" >&2; exit 2 ;;
@@ -152,9 +166,37 @@ if [ "${HAVE_NF}" = "1" ]; then
     export NXF_OFFLINE="${NXF_OFFLINE:-true}"
 fi
 
+# --- source provenance -----------------------------------------------------
+# The binary is part of the measurement identity. Record which paths differ
+# from the recorded commit, and refuse to proceed if any compiled input is
+# dirty: the benchmark must not attribute numbers to an unknown source tree.
+if [ -z "${GIT_DIRTY_PATHS:-}" ]; then
+    GIT_DIRTY_PATHS="$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null \
+        | awk '{print $2}' | paste -sd';' - 2>/dev/null || true)"
+fi
+GIT_DIRTY_PATHS="${GIT_DIRTY_PATHS:-none}"
+COMPILED_INPUT_DIRTY="no"
+if [ "${GIT_DIRTY_PATHS}" != "none" ]; then
+    IFS=';' read -r -a dirty_paths <<< "${GIT_DIRTY_PATHS}"
+    for dirty_path in "${dirty_paths[@]}"; do
+        case "${dirty_path}" in
+            crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|rust-toolchain|*/build.rs)
+                COMPILED_INPUT_DIRTY="yes"
+                echo "error: compiled input differs from the recorded commit: ${dirty_path}" >&2
+                ;;
+        esac
+    done
+fi
+if [ "${COMPILED_INPUT_DIRTY}" = "yes" ]; then
+    echo "error: the benchmark binary cannot be attributed to GIT_COMMIT;" >&2
+    echo "       commit or stash the compiled inputs before measuring." >&2
+    exit 6
+fi
+
 # --- sandbox ---------------------------------------------------------------
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/oxo-comparative.XXXXXX")"
 cleanup() {
+    rm -f "${RESULT_JSON_TMP:-}" "${IDENTITY_TMP:-}" "${PROOF_TMP:-}"
     if [ "${KEEP_WORK}" = "1" ]; then
         echo "kept sandbox: ${WORK}" >&2
     else
@@ -185,6 +227,24 @@ cp "${SCRIPT_DIR}/snakemake/Snakefile" "${WORK}/defs/"
 IDENTITY="${RESULT_DIR}/comparative-N${N_RULES}-identity.txt"
 PROOF="${RESULT_DIR}/comparative-N${N_RULES}-proof.txt"
 RESULT_JSON="${RESULT_DIR}/comparative-N${N_RULES}.json"
+IDENTITY_TMP="${IDENTITY}.tmp.$$"
+PROOF_TMP="${PROOF}.tmp.$$"
+RESULT_JSON_TMP="${RESULT_JSON}.tmp.$$"
+
+# Publish only a complete evidence set. Stale files are removed first, and the
+# new identity/proof/JSON are written to temporaries and moved into place only
+# after the full run succeeds, so a failed phase cannot leave an old JSON next
+# to a new identity/proof (or vice versa).
+if [ "${PROOF_ONLY}" = "1" ]; then
+    if [ ! -f "${RESULT_JSON}" ]; then
+        echo "error: PROOF_ONLY=1 requires an existing ${RESULT_JSON}" >&2
+        exit 7
+    fi
+    rm -f "${IDENTITY}" "${PROOF}" "${IDENTITY_TMP}" "${PROOF_TMP}"
+else
+    rm -f "${RESULT_JSON}" "${IDENTITY}" "${PROOF}" \
+          "${RESULT_JSON_TMP}" "${IDENTITY_TMP}" "${PROOF_TMP}"
+fi
 
 {
     echo "# Comparative benchmark identity"
@@ -197,6 +257,9 @@ RESULT_JSON="${RESULT_DIR}/comparative-N${N_RULES}.json"
     echo "memory_total=$(memory_total)"
     echo "git_commit=${GIT_COMMIT:-$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)}"
     echo "git_dirty_files=${GIT_DIRTY_FILES:-$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null | wc -l | tr -d ' ')}"
+    echo "git_dirty_paths=${GIT_DIRTY_PATHS}"
+    echo "compiled_inputs_dirty=${COMPILED_INPUT_DIRTY}"
+    echo "runner_sha256=$(sha256_of "${SCRIPT_DIR}/run_comparison.sh")"
     echo "oxo_version=$("${WORK}/bin/oxo-flow" --version 2>/dev/null | head -1)"
     echo "oxo_sha256=$(sha256_of "${OXO_BIN}")"
     echo "hyperfine_version=$(hyperfine --version 2>&1)"
@@ -216,6 +279,7 @@ RESULT_JSON="${RESULT_DIR}/comparative-N${N_RULES}.json"
     echo "N_rules=${N_RULES}"
     echo "warmup=${WARMUP}"
     echo "min_runs=${MIN_RUNS}"
+    echo "evidence_mode=${EVIDENCE_MODE}"
     echo "engines_requested=${ENGINES}"
     echo "workflow_sha256=$(sha256_of "${WORK}/defs/hello_${N_RULES}.oxoflow")"
     echo "nextflow_definition_sha256=$(sha256_of "${WORK}/defs/hello.nf")"
@@ -234,7 +298,7 @@ RESULT_JSON="${RESULT_DIR}/comparative-N${N_RULES}.json"
     if [ "${HAVE_SM}" = "1" ]; then
         echo "  snakemake:      ./drivers/snakemake_run.sh ${N_RULES}"
     fi
-} > "${IDENTITY}"
+} > "${IDENTITY_TMP}"
 
 # --- non-vacuity and cached-no-op control ----------------------------------
 # Fresh run through the SAME driver the timed arm uses = positive control: the
@@ -251,10 +315,11 @@ reset_state() {
     echo "# Non-vacuity and cached-no-op control"
     echo "# generated_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "# fresh_markers/fresh_outputs prove the workload executed in a clean dir;"
-    echo "# second_same_dir_markers shows whether the engine reuses prior work;"
-    echo "# the negative-control column shows the timed guard rejected that rerun."
-    echo "# engine | fresh_markers | fresh_outputs | second_same_dir_markers | guard_on_cached_rerun"
-} > "${PROOF}"
+    echo "# rerun_* records the immediate second run in the unchanged directory."
+    echo "# The negative control requires the timed guard's own exit code (3), its"
+    echo "# non-vacuity diagnostic on stderr, and zero executed markers/artifacts."
+    echo "# engine | fresh_markers | fresh_outputs | rerun_markers | rerun_exit | verdict"
+} > "${PROOF_TMP}"
 
 if engine_enabled "oxo-flow"; then
     reset_state
@@ -264,16 +329,24 @@ if engine_enabled "oxo-flow"; then
     fi
     oxo_m1=$(grep -c '"event":"rule_started"' "${WORK}/run/oxo.log" || true)
     oxo_o1=$(ls "${WORK}"/run/oxo/step_*_output.txt 2>/dev/null | wc -l | tr -d ' ')
-    if ( cd "${WORK}" && ./drivers/oxo_run.sh "${N_RULES}" ) >/dev/null 2>&1; then
-        echo "error: oxo-flow guard did not reject a cached rerun" >&2
+    oxo_rerun_rc=0
+    ( cd "${WORK}" && ./drivers/oxo_run.sh "${N_RULES}" ) \
+        >"${WORK}/oxo-rerun.out" 2>"${WORK}/oxo-rerun.err" || oxo_rerun_rc=$?
+    oxo_m2=$(grep -c '"event":"rule_started"' "${WORK}/run/oxo.log" || true)
+    oxo_skip2=$(grep -c "\"event\":\"workflow_completed\".*\"skipped\":${N_RULES}[,}]" "${WORK}/run/oxo.log" || true)
+    if [ "${oxo_rerun_rc}" -ne 3 ] \
+        || ! grep -q "non-vacuity" "${WORK}/oxo-rerun.err" \
+        || [ "${oxo_m2}" -ne 0 ] \
+        || [ "${oxo_skip2}" -lt 1 ]; then
+        echo "error: oxo-flow negative control did not fail for the right reason" >&2
+        echo "       (rerun_rc=${oxo_rerun_rc}, executed=${oxo_m2}, skip_marker=${oxo_skip2}; expected rc=3, a non-vacuity diagnostic, 0 executions, and ${N_RULES} skips)" >&2
         exit 5
     fi
-    oxo_m2=$(grep -c '"event":"rule_started"' "${WORK}/run/oxo.log" || true)
     if [ "${oxo_m1}" -ne "${N_RULES}" ] || [ "${oxo_o1}" -ne "${N_RULES}" ]; then
         echo "error: oxo-flow fresh-run proof failed (executed=${oxo_m1}, outputs=${oxo_o1}, expected ${N_RULES})" >&2
         exit 4
     fi
-    echo "oxo-flow | ${oxo_m1} rule_started | ${oxo_o1} outputs | ${oxo_m2} rule_started | rejected (exit != 0)" >> "${PROOF}"
+    echo "oxo-flow | ${oxo_m1} rule_started | ${oxo_o1} outputs | ${oxo_m2} rule_started (skip_marker=${oxo_skip2}) | ${oxo_rerun_rc} | rejected:non-vacuity" >> "${PROOF_TMP}"
 fi
 
 if [ "${HAVE_SM}" = "1" ]; then
@@ -284,17 +357,24 @@ if [ "${HAVE_SM}" = "1" ]; then
     fi
     sm_j1=$(grep -c "Finished job" "${WORK}/run/sm/run.log" || true)
     sm_o1=$(ls "${WORK}"/run/sm/step_*_output.txt 2>/dev/null | wc -l | tr -d ' ')
-    if ( cd "${WORK}" && ./drivers/snakemake_run.sh "${N_RULES}" ) >/dev/null 2>&1; then
-        echo "error: snakemake guard did not reject a cached rerun" >&2
-        exit 5
-    fi
+    sm_rerun_rc=0
+    ( cd "${WORK}" && ./drivers/snakemake_run.sh "${N_RULES}" ) \
+        >"${WORK}/sm-rerun.out" 2>"${WORK}/sm-rerun.err" || sm_rerun_rc=$?
     sm_j2=$(grep -c "Finished job" "${WORK}/run/sm/run.log" || true)
     sm_noop=$(grep -ci "Nothing to be done" "${WORK}/run/sm/run.log" || true)
+    if [ "${sm_rerun_rc}" -ne 3 ] \
+        || ! grep -q "non-vacuity" "${WORK}/sm-rerun.err" \
+        || [ "${sm_j2}" -ne 0 ] \
+        || [ "${sm_noop}" -lt 1 ]; then
+        echo "error: snakemake negative control did not fail for the right reason" >&2
+        echo "       (rerun_rc=${sm_rerun_rc}, jobs=${sm_j2}, noop_marker=${sm_noop}; expected rc=3, a non-vacuity diagnostic, 0 jobs, and the 'Nothing to be done' marker)" >&2
+        exit 5
+    fi
     if [ "${sm_j1}" -lt "${N_RULES}" ] || [ "${sm_o1}" -ne "${N_RULES}" ]; then
         echo "error: snakemake fresh-run proof failed (jobs=${sm_j1}, outputs=${sm_o1}, expected ${N_RULES})" >&2
         exit 4
     fi
-    echo "snakemake | ${sm_j1} Finished job | ${sm_o1} outputs | ${sm_j2} Finished job (noop_marker=${sm_noop}) | rejected (exit != 0)" >> "${PROOF}"
+    echo "snakemake | ${sm_j1} Finished job | ${sm_o1} outputs | ${sm_j2} Finished job (noop_marker=${sm_noop}) | ${sm_rerun_rc} | rejected:non-vacuity" >> "${PROOF_TMP}"
 fi
 
 if [ "${HAVE_NF}" = "1" ]; then
@@ -305,21 +385,39 @@ if [ "${HAVE_NF}" = "1" ]; then
     fi
     nf_s1=$(grep -c "Submitted process" "${WORK}/run/nf/run.log" || true)
     nf_o1=$(ls "${WORK}"/run/nf/results/step_*_output.txt 2>/dev/null | wc -l | tr -d ' ')
-    ( cd "${WORK}" && ./drivers/nextflow_run.sh "${N_RULES}" ) >/dev/null 2>&1 || {
-        echo "error: nextflow rerun in the same directory failed" >&2
-        exit 4
-    }
+    nf_rerun_rc=0
+    ( cd "${WORK}" && ./drivers/nextflow_run.sh "${N_RULES}" ) \
+        >"${WORK}/nf-rerun.out" 2>"${WORK}/nf-rerun.err" || nf_rerun_rc=$?
     nf_s2=$(grep -c "Submitted process" "${WORK}/run/nf/run.log" || true)
+    if [ "${nf_rerun_rc}" -ne 0 ] || [ "${nf_s2}" -ne "${N_RULES}" ]; then
+        echo "error: nextflow rerun did not re-execute the chain" >&2
+        echo "       (rerun_rc=${nf_rerun_rc}, submitted=${nf_s2}; expected rc=0 and ${N_RULES} submissions)" >&2
+        exit 5
+    fi
     if [ "${nf_s1}" -ne "${N_RULES}" ] || [ "${nf_o1}" -ne "${N_RULES}" ]; then
         echo "error: nextflow fresh-run proof failed (submitted=${nf_s1}, outputs=${nf_o1}, expected ${N_RULES})" >&2
         exit 4
     fi
-    echo "nextflow | ${nf_s1} Submitted process | ${nf_o1} outputs | ${nf_s2} Submitted process | n/a (re-executes without -resume)" >> "${PROOF}"
+    echo "nextflow | ${nf_s1} Submitted process | ${nf_o1} outputs | ${nf_s2} Submitted process | ${nf_rerun_rc} | re-executed:no-resume" >> "${PROOF_TMP}"
+fi
+
+if [ "${PROOF_ONLY}" = "1" ]; then
+    {
+        echo "result_json_sha256=$(sha256_of "${RESULT_JSON}")"
+        echo "proof_sha256=$(sha256_of "${PROOF_TMP}")"
+    } >> "${IDENTITY_TMP}"
+    mv "${IDENTITY_TMP}" "${IDENTITY}"
+    mv "${PROOF_TMP}" "${PROOF}"
+    echo ""
+    echo "Regenerated identity: ${IDENTITY}"
+    echo "Regenerated proof:    ${PROOF}"
+    echo "Raw JSON (unchanged): ${RESULT_JSON}"
+    exit 0
 fi
 
 # --- timed comparison ------------------------------------------------------
 HYPERFINE=(hyperfine --warmup "${WARMUP}" --min-runs "${MIN_RUNS}" \
-    --style basic --prepare ./drivers/prepare.sh --export-json "${RESULT_JSON}")
+    --style basic --prepare ./drivers/prepare.sh --export-json "${RESULT_JSON_TMP}")
 ARM_COUNT=0
 
 if engine_enabled "oxo-flow"; then
@@ -350,6 +448,15 @@ echo "    snakemake: ${SM_STATUS}"
 echo ""
 
 ( cd "${WORK}" && "${HYPERFINE[@]}" )
+
+# Publish the complete evidence set atomically (see the tmp definitions above).
+{
+    echo "result_json_sha256=$(sha256_of "${RESULT_JSON_TMP}")"
+    echo "proof_sha256=$(sha256_of "${PROOF_TMP}")"
+} >> "${IDENTITY_TMP}"
+mv "${RESULT_JSON_TMP}" "${RESULT_JSON}"
+mv "${IDENTITY_TMP}" "${IDENTITY}"
+mv "${PROOF_TMP}" "${PROOF}"
 
 echo ""
 echo "Results:"

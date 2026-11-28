@@ -1,5 +1,5 @@
 # Comparative benchmark identity
-generated_utc=2026-11-28T09:22:25Z
+generated_utc=2026-11-28T15:11:57Z
 host_label=tx-ubuntu
 kernel=Linux 6.8.0-137-generic
 arch=x86_64
@@ -8,6 +8,9 @@ nproc=4
 memory_total=3.6 GiB
 git_commit=4d5399d58e49be150dc281af6242bca3dbecf509
 git_dirty_files=8
+git_dirty_paths=Makefile;benches/comparative/README.md;benches/comparative/nextflow/echo_step.nf;benches/comparative/nextflow/hello.nf;benches/comparative/run_comparison.sh;benches/comparative/snakemake/Snakefile;benches/comparative/drivers;benches/comparative/nextflow/generate_nextflow.py
+compiled_inputs_dirty=no
+runner_sha256=f4e8fd40bfe10e6d3d2425b029bcc65ea4563f9a9a0bc9c89f44782ac54220b3
 oxo_version=oxo-flow 0.32.0
 oxo_sha256=b7464e089d434ae06afbf9f422077d8e1bbe0dee9dd257267e8607653644574b
 hyperfine_version=hyperfine 1.18.0
@@ -23,6 +26,7 @@ snakemake_version=9.27.2
 N_rules=100
 warmup=1
 min_runs=5
+evidence_mode=proof_only
 engines_requested=oxo-flow,oxo-flow-dry-run,nextflow,snakemake
 workflow_sha256=e8f3925cfca0b8f51184688c52a1708d08d28f895aad2a55fd3016f8f1ebca36
 nextflow_definition_sha256=adb8eb3782d927817d465a5a55f1a9687548c0e0d25c74facafbdbc0aa40a0e1
@@ -37,3 +41,5 @@ commands (cwd = benchmark sandbox):
   oxo-flow dry:   ./drivers/oxo_dry_run.sh 100
   nextflow:       ./drivers/nextflow_run.sh 100
   snakemake:      ./drivers/snakemake_run.sh 100
+result_json_sha256=ea6b808c060a0fb6dd3ea82a6496c80157f737048472bb313f95203e494b9a6e
+proof_sha256=0496be708d796e006b9977acfeef0d034d7b2d1feb968047251ddd9d142977b1

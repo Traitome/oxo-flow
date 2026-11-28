@@ -235,9 +235,28 @@ bench-macro:
 
 ## Run comparative benchmarks against Nextflow/Snakemake (requires tools).
 ## Build the release CLI first: cargo build --release -p oxo-flow-cli
+## Pinned to the versions recorded in benches/comparative/results (2026-11-28);
+## a present engine with a different version fails the target. Engines absent
+## from PATH are skipped by the harness (the identity records the skip).
+BENCH_NXF_VER ?= 26.10.6
+BENCH_SMK_VER ?= 9.27.2
 bench-compare:
-	./benches/comparative/run_comparison.sh 10 target/release/oxo-flow
-	./benches/comparative/run_comparison.sh 100 target/release/oxo-flow
+	@if command -v nextflow >/dev/null 2>&1; then \
+	  nextflow -version 2>&1 | grep -q 'version $(BENCH_NXF_VER)' || { \
+	    echo "bench-compare: Nextflow $(BENCH_NXF_VER) required; found $$(nextflow -version 2>&1 | awk '/version/ {print $$2; exit}')"; \
+	    exit 1; \
+	  }; \
+	fi
+	@if command -v snakemake >/dev/null 2>&1; then \
+	  test "$$(snakemake --version)" = "$(BENCH_SMK_VER)" || { \
+	    echo "bench-compare: Snakemake $(BENCH_SMK_VER) required; found $$(snakemake --version)"; \
+	    exit 1; \
+	  }; \
+	fi
+	NXF_VER=$(BENCH_NXF_VER) NXF_OFFLINE=true \
+	  ./benches/comparative/run_comparison.sh 10 target/release/oxo-flow
+	NXF_VER=$(BENCH_NXF_VER) NXF_OFFLINE=true \
+	  ./benches/comparative/run_comparison.sh 100 target/release/oxo-flow
 
 ## Build the frontend SPA from source.
 frontend-build:

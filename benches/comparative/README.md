@@ -20,9 +20,9 @@ input.txt ──> step_0 ──> step_1 ──> ... ──> step_{N-1}
 
 Each step executes exactly `echo <i> > step_<i>_output.txt` and consumes the
 previous step's output. `step_0` consumes an empty seed `input.txt`. Every
-engine runs with one worker (`oxo-flow -j 1`, `snakemake --cores 1`; the
-Nextflow chain has a strict dependency between every pair of processes, so it
-cannot parallelize).
+engine runs with one worker (`oxo-flow run` uses its default `-j 1`,
+`snakemake --cores 1`; the Nextflow chain has a strict dependency between
+every pair of processes, so it cannot parallelize).
 
 | Engine | Definition | Depth control |
 | :--- | :--- | :--- |
@@ -55,10 +55,14 @@ real-execution number.
   a partial or cached run.
 - **No-op negative control.** Before timing, the harness runs the exact timed
   driver once (must execute and pass) and then a second time in the unchanged
-  directory. For oxo-flow and Snakemake the second run does no work, so the
-  guard must reject it; the result is recorded in
-  `results/comparative-N<N>-proof.txt`. This is the regression proof for the
-  original bug: a cached no-op can no longer be measured silently.
+  directory. For oxo-flow and Snakemake the rerun must exit with the guard's
+  own code (3) and print its `non-vacuity` diagnostic, with zero executed
+  markers (and the engine's own cache markers: `skipped: N` in oxo-flow's
+  `workflow_completed`, `Nothing to be done` for Snakemake). Nextflow's rerun
+  must succeed and re-execute exactly N processes. This is stricter than
+  "the rerun failed": a crash that never ran a rule cannot satisfy it. The
+  real exit codes and markers are recorded in
+  `results/comparative-N<N>-proof.txt`.
 - **Pinned engines.** Nextflow is pinned with `NXF_VER` and runs offline
   (`NXF_OFFLINE=true`, no update checks); the installed Snakemake version is
   recorded in the identity file. The oxo-flow binary SHA-256, git commit,
@@ -92,9 +96,9 @@ real-execution number.
 - **Definition form differs.** Nextflow DSL2 allows a given process to be
   called only once per workflow, so the generated definition carries N
   `include` aliases (one per chain position) where Snakemake needs one
-  wildcard rule and oxo-flow one generated rule per step. The alias count and
-  the definition size are both proportional to N; definition brevity is a real
-  engine difference, not a timing trick.
+  wildcard rule and oxo-flow one generated rule block per step. The alias
+  count and definition size are both proportional to N; this is the DSL2
+  expression constraint, not a timing trick.
 - **Snakemake depth ceiling.** The DAG builder is recursive: chains deeper
   than about 484 steps hit Python's default recursion limit (measured
   previously at 484 OK / 485 fail on Snakemake 9.x). N > 484 is skipped for
@@ -141,12 +145,18 @@ ENGINES=oxo-flow,oxo-flow-dry-run HOST_LABEL=tx-ubuntu \
   ./benches/comparative/run_comparison.sh 1000 target/release/oxo-flow
 ```
 
-`make bench-compare` runs the N=10 and N=100 commands above (after the release
-build). Useful knobs: `MIN_RUNS` (default 5), `WARMUP` (default 1),
+`make bench-compare` runs the N=10 and N=100 commands above with the engines
+on `PATH`; it fails if a present engine's version differs from the recorded
+pins (`BENCH_NXF_VER=26.10.6`, `BENCH_SMK_VER=9.27.2`) and sets
+`NXF_VER`/`NXF_OFFLINE` for Nextflow. Engines absent from `PATH` are skipped
+by the harness and the skip is recorded in the identity. Useful knobs:
+`MIN_RUNS` (default 5), `WARMUP` (default 1),
 `ENGINES=oxo-flow,oxo-flow-dry-run,nextflow,snakemake`, `RESULT_DIR`,
-`KEEP_WORK=1`, `GIT_COMMIT`/`GIT_DIRTY_FILES` (identity for trees without
-`.git`). The harness creates a temporary sandbox and removes it on exit; every
-path inside it is relative, so the committed JSON contains no host paths.
+`KEEP_WORK=1`, `GIT_COMMIT`/`GIT_DIRTY_FILES`/`GIT_DIRTY_PATHS` (identity for
+trees without `.git`), and `PROOF_ONLY=1` (regenerate identity/proof against
+the existing JSON without re-timing; the raw JSON is left untouched). The
+harness creates a temporary sandbox and removes it on exit; every path inside
+it is relative, so the committed JSON contains no host paths.
 
 Each run writes:
 
@@ -156,8 +166,23 @@ Each run writes:
   commit, binary SHA-256, engine versions and pinned env, definition/driver
   hashes, exact command strings;
 - `results/comparative-N<N>-proof.txt` — fresh-run execution markers, produced
-  artifacts, second-run markers, and whether the timed guard rejected the
-  cached rerun.
+  artifacts, the negative-control rerun's exit code and markers, and the
+  guard verdict.
+
+Evidence is published atomically: the runner deletes the stale target files
+and moves the new JSON/identity/proof into place only after a successful run,
+so a failed phase cannot leave an old JSON beside a new identity/proof.
+
+### Binary provenance
+
+The committed measurement binary (SHA-256 `b7464e08…64574b`) was built on the
+measurement host from commit `4d5399d5` plus bench-only harness changes; no
+compiled input differed. `results/comparative-provenance.txt`, generated by
+`./benches/comparative/check-provenance.sh 4d5399d5… <binary-sha256>`, lists
+the changed paths and asserts that none is under `crates/` or is
+`Cargo.toml`/`Cargo.lock`/`rust-toolchain*`/`*/build.rs`. New runs record
+`git_dirty_paths` and `compiled_inputs_dirty` in the identity and fail fast
+(exit 6) if any compiled input is dirty.
 
 ## No-op proof (the original P0)
 
@@ -170,16 +195,18 @@ other engines executed.
 The new proof file records, for the exact timed drivers:
 
 ```
-engine | fresh_markers | fresh_outputs | second_same_dir_markers | guard_on_cached_rerun
-oxo-flow | <N> rule_started | <N> outputs | 0 rule_started | rejected (exit != 0)
-snakemake | <N+1> Finished job | <N> outputs | 0 Finished job | rejected (exit != 0)
-nextflow | <N> Submitted process | <N> outputs | <N> Submitted process | n/a (re-executes without -resume)
+engine | fresh_markers | fresh_outputs | rerun_markers | rerun_exit | verdict
+oxo-flow | <N> rule_started | <N> outputs | 0 rule_started (skip_marker=1) | 3 | rejected:non-vacuity
+snakemake | <N+1> Finished job | <N> outputs | 0 Finished job (noop_marker=1) | 3 | rejected:non-vacuity
+nextflow | <N> Submitted process | <N> outputs | <N> Submitted process | 0 | re-executed:no-resume
 ```
 
 A second run in the unchanged directory is a cached no-op for oxo-flow and
-Snakemake, and the timed guard rejects it; the measured commands always run
-after `drivers/prepare.sh`, so every timed iteration is a fresh, full
-execution.
+Snakemake; the negative control asserts the guard's own exit code (3), its
+non-vacuity diagnostic, zero executed markers, and the engine's cache marker —
+not merely a non-zero exit. Nextflow must re-execute exactly N processes. The
+measured commands always run after `drivers/prepare.sh`, so every timed
+iteration is a fresh, full execution.
 
 ## Results (tx-ubuntu, 2026-11-28)
 
@@ -192,6 +219,14 @@ hyperfine 1.18.0; warm-up 1, minimum 5 timed runs. Exact files:
 [`results/comparative-N10-identity.txt`](results/comparative-N10-identity.txt)
 and
 [`results/comparative-N100-identity.txt`](results/comparative-N100-identity.txt).
+The identity files record `git_dirty_files=8`; the measurement tree's paths
+were all under `benches/` (plus this README and the Makefile), and
+[`results/comparative-provenance.txt`](results/comparative-provenance.txt)
+records that no compiled input differed from `4d5399d5`. The committed
+identity and proof files were regenerated once with `PROOF_ONLY=1` after the
+negative-control hardening; the raw JSON files were not re-timed or modified
+(their SHA-256 is recorded in the identity), and `evidence_mode=proof_only`
+marks this.
 
 Every timed iteration ran after `drivers/prepare.sh` and passed its
 non-vacuity guard. `n` is the number of timed runs hyperfine selected: the
@@ -286,8 +321,9 @@ N=10 and N=100 (all engines) and N=1000 (oxo-flow only) proof files:
 - **Snakemake:** dynamic chains of any depth via a wildcard rule and an input
   function, but the DAG builder is recursive; chains deeper than ~484 steps
   hit Python's default recursion limit.
-- **oxo-flow:** generated `[[rules]]`; no per-step definition cost and no
-  expression-level depth limit in this range.
+- **oxo-flow:** one generated `[[rules]]` block per step (9 lines per step
+  here), with no fixed static expansion cap and no expression-level recursion
+  limit in this range.
 
 ## Historical numbers (invalid — do not compare)
 
@@ -344,4 +380,5 @@ Why they cannot be read as a cross-engine comparison:
 | `nextflow/generate_nextflow.py` | generates the per-N Nextflow definition |
 | `nextflow/echo_step.nf` | the shared Nextflow process (publishes to `results/`) |
 | `snakemake/Snakefile` | equivalent Snakemake chain |
-| `results/` | committed raw JSON, identity, and proof evidence |
+| `check-provenance.sh` | verifies the binary's source provenance (no compiled input changed) |
+| `results/` | committed raw JSON, identity, proof, and provenance evidence |

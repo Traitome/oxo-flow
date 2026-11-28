@@ -1,7 +1,8 @@
 # Non-vacuity and cached-no-op control
-# generated_utc=2026-11-28T09:24:20Z
+# generated_utc=2026-11-28T15:12:21Z
 # fresh_markers/fresh_outputs prove the workload executed in a clean dir;
-# second_same_dir_markers shows whether the engine reuses prior work;
-# the negative-control column shows the timed guard rejected that rerun.
-# engine | fresh_markers | fresh_outputs | second_same_dir_markers | guard_on_cached_rerun
-oxo-flow | 1000 rule_started | 1000 outputs | 0 rule_started | rejected (exit != 0)
+# rerun_* records the immediate second run in the unchanged directory.
+# The negative control requires the timed guard's own exit code (3), its
+# non-vacuity diagnostic on stderr, and zero executed markers/artifacts.
+# engine | fresh_markers | fresh_outputs | rerun_markers | rerun_exit | verdict
+oxo-flow | 1000 rule_started | 1000 outputs | 0 rule_started (skip_marker=1) | 3 | rejected:non-vacuity
