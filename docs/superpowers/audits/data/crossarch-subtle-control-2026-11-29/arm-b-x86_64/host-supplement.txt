@@ -1,0 +1,7 @@
+captured-utc: 2026-11-28T17:40:46Z
+source: post-run host supplement (the executed arm harness identity.txt omits the Docker version and its /proc/cpuinfo probe records cpu-model unknown)
+host-arch: x86_64
+cpu-model: Intel(R) Xeon(R) Platinum 8255C CPU @ 2.50GHz
+nproc: 4
+docker-version: Docker version 29.7.2, build a7dcaa6
+docker-server: 29.7.2 x86_64 Ubuntu 24.04.4 LTS

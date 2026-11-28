@@ -352,6 +352,10 @@ artifact). The two hashes are exactly the SHA-256 of the literal
   artifact, so the NEGATIVE precedence does not apply.
 - Point estimate: 100.0%. No p-value is computed; the question is estimation,
   not significance.
+- The category above is the frozen artifact-level decision and is unchanged
+  by the post-hoc effective-independent-unit sensitivity in §15; that
+  sensitivity shows the all-identical exact lower bound is 0.158 at workflow
+  level and 0.631 at class level, both below `τ_ARCH`.
 
 **Filled positive statement (PR-06 §C4).**
 
@@ -399,6 +403,18 @@ and they are excluded from the provenance denominator.
 - **Bounded corpus.** Two workflows, 24 declared artifacts, eight classes.
   The result does not establish bitwise reproducibility for arbitrary tools,
   workflows, or artifact types.
+- **Effective independent unit (post-hoc sensitivity, §15).** The 24
+  artifacts are produced by 2 workflows in 8 classes, so the artifact-level
+  trials are not independent population draws. Recomputed at coarser units,
+  the all-identical exact 95% lower bound is 0.158 at workflow level and
+  0.631 at class level, both below `τ_ARCH = 0.80`; the POSITIVE depends on
+  the pre-registered artifact-level unit, and the interval describes this
+  fixed corpus rather than population precision.
+- **No subtle-difference positive control in the frozen corpus.** The frozen
+  negative control (`uname -m`) demonstrates only a gross architecture
+  difference. A separate, post-hoc subtle-difference control (libm 1–2 ulp
+  probes, outside the frozen corpus) is reported in §16; it does not enter
+  the primary endpoint.
 - **One host pair, one image digest.** The arm64 leg is Docker Desktop's
   native Linux VM on Apple Silicon, not bare-metal Linux; the x86_64 leg is a
   Linux VM. Both execute the container natively on their host CPU (no qemu),
@@ -477,6 +493,16 @@ all bioinformatics tools or hardware.
 - Interrupted staging attempt (identity only): `docs/superpowers/audits/data/crossarch-1397/attempt-1-docker-stopped/`.
 - First complete run with the stem-naming defect (not analyzed as the
   campaign result): `docs/superpowers/audits/data/crossarch-1397/attempt-2-stem-mismatch/`.
+- Subtle-difference positive control (outside the frozen corpus):
+  `docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
+  (sanitized per-arm identity/container/checkpoint/verify/artifact hashes,
+  produced artifact files, post-run host supplements,
+  `subtle-control-results.json`, `subtle-control.diff.txt`, and the
+  per-repeat sanitized arms `arm-a-aarch64-repeat/` / `arm-b-x86_64-repeat/`
+  with their own artifact hashes). Control files:
+  `scripts/cross-arch-provenance-subtle-control.oxoflow`,
+  `scripts/cross-arch-provenance-subtle-control-corpus.json`,
+  `scripts/cross-arch-provenance-subtle-control-analyze.py` (§16).
 - Governance: `docs/superpowers/preregistration/AMENDMENTS.md` entries 6–10 for #1166 (main’s 1–5 cover #1163);
   `docs/superpowers/preregistration/MANIFEST.sha256`.
 
@@ -537,3 +563,191 @@ do not require cloud or paid services. By default the orchestrator removes
 the remote raw directory and the local/remote `work/` artifact dirs after the
 sealed evidence is copied and analyzed; `--keep-remote` and `--keep-work`
 retain them, and the remote SSH checkout is retained for reproduction.
+
+## 15. Post-hoc effective-independent-unit sensitivity (2026-11-29, epic #1445 L2a)
+
+> **Post-hoc and descriptive; the governed category is unchanged.** This
+> section was added after the frozen campaign was analyzed. It changes no
+> frozen parameter, corpus or artifact hash, endpoint, denominator, or
+> decision: the governed result remains the pre-registered artifact-level
+> **POSITIVE (pre-sign-off)**. It exists because the 24 artifacts are
+> produced by 2 workflows in 8 classes of 3, so 24 artifact-level trials are
+> not 24 independent opportunities in a population sense. The independent
+> measurement audit (`foundation-remediation-2026-11-28.md` §3) flagged this
+> pseudo-replication.
+
+The same exact Clopper-Pearson function used by the governed analysis
+recomputes the all-identical endpoint at coarser units
+(`scripts/cross-arch-provenance-governed-sensitivity.py`; output
+`docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json`,
+regenerated and drift-checked by `make eval-tests`):
+
+| Unit | Units | Identical | Point estimate | Exact 95% lower | Exact 95% upper | Interval category at τ_ARCH = 0.80 |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| artifact (pre-registered) | 24 | 24 | 100.0% | 85.7526% | 100.0% | POSITIVE |
+| workflow (all 12 primary artifacts identical) | 2 | 2 | 100.0% | 15.8114% | 100.0% | INCONCLUSIVE |
+| class (all 3 members identical) | 8 | 8 | 100.0% | 63.0583% | 100.0% | INCONCLUSIVE |
+
+An artifact is identical when its SHA-256 matches across arms; a workflow or
+class is identical only when every primary artifact it contains is
+identical. Both workflows and all eight classes are all-identical, so the
+coarser-unit point estimate is 100% in each row.
+
+**What this means.** The workflow-level exact lower bound is 0.158 and the
+class-level exact lower bound is 0.631; both are below `τ_ARCH = 0.80`.
+The POSITIVE therefore depends on the pre-registered artifact-level unit.
+At the coarser units the interval straddles the threshold (INCONCLUSIVE),
+so the campaign does not establish a population-level architecture-stable
+proportion at or above 0.80 from 2 workflows. The artifact-level interval is
+a description of this fixed corpus, not population precision: the 24
+artifacts are not independent draws from a population of workflows, tools,
+or artifact types.
+
+The sensitivity does not promote, demote, or re-decide the frozen result.
+It adds no data post hoc; a broader corpus requires a new pre-registered
+campaign (§17). Because both the script and a unit test re-derive the table
+from the committed `crossarch-results.json`, a change to either the evidence
+or the derivation fails `make eval-tests` rather than silently drifting.
+
+## 16. Subtle-difference positive control (2026-11-29, epic #1445 L2a; outside the frozen corpus)
+
+> **Outside the frozen governed corpus.** This control was designed and run
+> after the governed campaign was analyzed. It changes no frozen parameter,
+> corpus or artifact hash, endpoint, denominator, or decision, and it is not
+> part of any primary endpoint. The frozen corpus remains the 2-workflow /
+> 24-artifact corpus of §3.
+
+**Why.** The frozen negative control (`uname -m`) shows that the two arms
+differ **grossly** (`aarch64` vs `x86_64`); it does not show that the harness
+can detect a **small** architecture/tooling difference. A harness that could
+not detect a 1–2 ulp difference would produce the same all-identical
+primary result. This control supplies a known subtle difference.
+
+**Design.** The control is a separate workflow,
+`scripts/cross-arch-provenance-subtle-control.oxoflow` (workflow SHA-256
+`1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3`; manifest
+`scripts/cross-arch-provenance-subtle-control-corpus.json`, SHA-256
+`b5e913fbce2aa19039e7f5ab84b7d973d60193bb22a676b0fa94dfc8d692c251`). It is
+not listed in the frozen corpus manifest and is not a primary artifact or a
+negative control of the campaign. It runs one rule in the SAME pinned
+multi-arch manifest-list digest as the governed campaign and prints the
+shortest round-trip `repr` of libm-backed Python `math` results over a fixed
+input grid. glibc selects architecture-specific implementations for some
+functions, so a 1–2 ulp difference is genuine, not a harness artifact. A
+pure-Python arbitrary-precision integer table is the expected-identical
+companion: it shows that any difference is specific to libm rather than to
+the filesystem or the harness. The manifest declares which artifacts are
+expected to differ (three) and which is expected to be identical (one); the
+analyzer evaluates the observed hashes against those expectations and fails
+closed on invalid evidence.
+
+**Run.** Native `linux/arm64` (local Apple Silicon Docker Desktop VM, no
+qemu) and native `linux/amd64` (`tx-ubuntu`), each executing the same pinned
+digest `sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b`,
+with two runs per arm. The executed-time arm harness
+(`scripts/cross-arch-provenance-arm.sh` at commit `56b109c1`, SHA-256
+`ceee31e545c02a1f44b47ebe0957154641609bd28a78bc646236d480905b955a`, the
+harness recorded in §2.3) was used. The post-run hardened arm script on
+`main` was **not** edited: it is hash-bound to the governed campaign
+(`post_run_hardening.arm_script_sha256`) and its identity capture contains an
+unrelated awk portability defect that aborts under `set -e` on both hosts;
+using the executed-time harness keeps the governed record intact. That
+defect is disclosed here as a residual harness bug for a later layer. Both
+arms ran engine commit `ba7e11154c918481962a4f0143cd4482cfc04e6c` with
+`workflow_git_dirty = false`; the local binary is a debug build
+(`06507b1907d5d0ac240d4dd8fa2764ba8ba0bf3c2f3091cc7a6ac4f8bbb76b80`) and the
+remote binary a release build
+(`e79eab0da199d8761c975898127cb8b64edc7b061284bdf52dc7ab439cc26c4c`) from
+that commit. Docker versions were captured post-run in the host supplements
+(local `29.8.2`, remote `29.7.2`).
+
+**Outcome: subtle difference detected.**
+
+| Artifact | Expectation | arm A aarch64 SHA-256 | arm B x86_64 SHA-256 | Outcome |
+| :--- | :--- | :--- | :--- | :--- |
+| `libm_table.txt` | expected-differ | `97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a` | `81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8` | **differs** |
+| `cbrt_values.txt` | expected-differ | `1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d` | `7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74` | **differs** |
+| `erfc_values.txt` | expected-differ | `10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b` | `96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2` | **differs** |
+| `integer_stable.txt` | expected-identical | `793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6` | `793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6` | **identical** |
+
+The seven divergent lines are all 1–2 ulp differences (least-significant
+bits) in libm results — `cbrt(0.1)` and `cbrt(7.0)` are 2 ulp, the other
+five are 1 ulp. No other line in the 538-line `libm_table.txt` differs:
+
+| Probe | arm A (native aarch64) | arm B (native x86_64) |
+| :--- | :--- | :--- |
+| `cbrt(0.1)` | `0.464158883361278` | `0.46415888336127786` |
+| `cbrt(0.2)` | `0.5848035476425733` | `0.5848035476425731` |
+| `cbrt(1.1)` | `1.0322801154563674` | `1.0322801154563672` |
+| `cbrt(1.5)` | `1.1447142425533319` | `1.1447142425533317` |
+| `cbrt(3.0)` | `1.4422495703074085` | `1.4422495703074083` |
+| `cbrt(7.0)` | `1.912931182772389` | `1.9129311827723894` |
+| `erfc(10.0)` | `2.0884875837625446e-45` | `2.088487583762545e-45` |
+
+The integer companion is SHA-256 identical (`793a4013…`), and both repeated
+runs per arm reproduce the run-1 hashes exactly. This is independently
+checkable, not a runtime-only claim: the per-repeat SHA-256 maps are in
+`subtle-control-results.json` under
+`repeat_consistency.arm_a_repeat_sha256` / `arm_b_repeat_sha256`, and the
+per-repeat sanitized evidence is committed under
+`arm-a-aarch64-repeat/` and `arm-b-x86_64-repeat/` (its artifact hashes also
+verify in place with `shasum -a 256 -c`).
+
+**What it demonstrates.** The harness can detect a subtle 1–2 ulp
+cross-architecture difference in a deterministic computation, not only the
+gross `uname -m` difference. It is a **detection** control: it does not say
+which architecture's libm result is more accurate, and it does not change
+the governed POSITIVE (pre-sign-off) result or its effective-unit
+sensitivity (§15). Sanitized evidence is committed under
+`docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
+(`subtle-control-results.json`, SHA-256
+`d086c2d417fff447f43449fafb16c38d2d4f7804cc475e4952b48a8c1d419894`;
+`subtle-control.diff.txt`, SHA-256
+`6f31512cd63c91334257ba1b4e4b65d71536a61e83612e832bb1ff5204671361`;
+per-arm sanitized identity/container/checkpoint/verify/artifact hashes,
+produced artifact files, and post-run host supplements). The produced files
+mirror the work-dir layout, so each arm's hashes verify from the committed
+directory: `cd arm-a-aarch64 && shasum -a 256 -c
+crossarch-subtle-control.artifacts.sha256` (and likewise for `arm-b-x86_64`).
+
+**Reproduction.** The raw runs were produced by the executed-time arm
+harness on each host with `CROSSARCH_STAGE=0` and the same pinned image:
+
+```bash
+# per host (linux/arm64 locally, linux/amd64 on tx-ubuntu), twice:
+CROSSARCH_STAGE=0 bash cross-arch-provenance-arm.sh <platform> <outdir> <repo> <bin> \
+  scripts/cross-arch-provenance-subtle-control.oxoflow
+
+# analyze raw arms (and the repeat dirs) into sanitized evidence:
+python3 -I scripts/cross-arch-provenance-subtle-control-analyze.py \
+  --arm-a <arm64 run1> --arm-b <amd64 run1> \
+  --repeat-a <arm64 run2> --repeat-b <amd64 run2> \
+  --arm-b-recorded-dir <amd64 run1 path on tx-ubuntu> \
+  --remote-repo <checkout on tx-ubuntu> \
+  --harness <executed-time arm script> \
+  --evidence-out docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29
+```
+
+**Limitations.** One host pair, one image digest, and only the probed libm
+functions; the control shows detection of this difference, not a general
+detection-power claim. A no-difference outcome would have been reported as
+such (the analyzer labels it `no-subtle-difference-detected` and writes the
+same evidence). The control is outside the frozen corpus and adds no
+workflow to it (§17).
+
+## 17. Broader-corpus follow-up (not added post hoc)
+
+The frozen corpus is **not** extended post hoc. Adding workflows or artifacts
+now would change the frozen corpus, its sealed hashes, the planned N of 24,
+and the primary endpoint, so it would be an unregistered change to an
+already-analyzed campaign. The broader corpus is therefore recorded as an
+explicit follow-up: a **new pre-registered campaign** with its own corpus
+manifest, pre-run seal, parameter-closing amendment, analysis script, and
+PR-05 review. Candidate coverage for that campaign: additional tools and
+toolchain families, more workflow structures, additional artifact classes,
+a third architecture (RISC-V), the environment-lock matrix with differing
+tool versions, and other environment backends.
+
+This report's governed corpus remains the frozen 2-workflow / 24-artifact
+corpus; neither the sensitivity in §15 nor the control in §16 adds a
+workflow to it.

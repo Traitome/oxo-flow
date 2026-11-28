@@ -1,0 +1,22 @@
+{
+  "format": "oxo-flow.crossarch-subtle-control/v1",
+  "control": "subtle-difference",
+  "issue": "epic #1445 L2a (positive control for #1166 / #1397)",
+  "description": "A deterministic libm probe run OUTSIDE the frozen governed corpus on the same pinned multi-arch manifest-list digest. It is expected to expose a last-bit cross-architecture difference, demonstrating that the harness can detect a subtle difference rather than only the gross `uname -m` difference. It does not enter any primary endpoint and does not modify any frozen corpus hash or governed decision.",
+  "workflow": {
+    "stem": "crossarch-subtle-control",
+    "file": "scripts/cross-arch-provenance-subtle-control.oxoflow"
+  },
+  "image": {
+    "ref": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+    "manifest_list_digest": "sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+    "staged_tag": "crossarch1397:pin"
+  },
+  "artifacts": {
+    "crossarch-subtle-control/libm_table.txt": "expected-differ",
+    "crossarch-subtle-control/cbrt_values.txt": "expected-differ",
+    "crossarch-subtle-control/erfc_values.txt": "expected-differ",
+    "crossarch-subtle-control/integer_stable.txt": "expected-identical"
+  },
+  "design_note": "libm-backed transcendentals (including math.cbrt and math.erfc) may differ in the last bit between the native x86_64 and native aarch64 builds selected by the shared image. The integer table is pure-Python arbitrary-precision arithmetic and is the expected-identical companion. A difference in an expected-differ artifact is the positive-control detection; an unexpected difference in the companion is a control failure, reported as such, never suppressed."
+}

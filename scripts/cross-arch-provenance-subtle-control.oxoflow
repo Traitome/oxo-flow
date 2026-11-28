@@ -1,0 +1,101 @@
+# Subtle-difference positive control for the cross-architecture harness
+# (epic #1445 L2a; control for #1166 / #1397).
+#
+# This file is SEPARATE from the frozen governed corpus: it is not listed in
+# scripts/cross-arch-provenance-governed-corpus.json, it is not a primary
+# artifact or a negative control of that campaign, and it changes no frozen
+# hash and no governed decision. It is run by the existing arm harness
+# (scripts/cross-arch-provenance-arm.sh) on the same pinned multi-arch
+# manifest-list digest as the governed campaign.
+#
+# Purpose: the frozen campaign's negative control (`uname -m`) proves the
+# arms differ GROSSLY. It does not prove the harness can detect a SMALL
+# architecture/tooling difference. This probe is deterministic and prints the
+# shortest round-trip repr of IEEE-754 results from libm-backed Python math
+# functions. glibc selects architecture-specific implementations for some of
+# these functions, so a last-bit difference between native x86_64 and native
+# aarch64 is a genuine subtle difference. `integer_stable.txt` is pure-Python
+# arbitrary-precision integer arithmetic and is the expected-identical
+# companion: it shows that the difference is specific to libm, not a harness
+# or filesystem artifact.
+#
+# Expected outcome is evaluated by
+# scripts/cross-arch-provenance-subtle-control-analyze.py against
+# scripts/cross-arch-provenance-subtle-control-corpus.json; the workflow
+# itself asserts nothing about which arm wins.
+
+[workflow]
+name = "crossarch-subtle-control"
+version = "1.0.0"
+description = "Subtle-difference positive control: libm last-bit probes vs a pure-integer stability companion"
+author = "oxo-flow research program"
+
+[[rules]]
+name = "probe"
+environment = { docker = "crossarch1397:pin" }
+output = [
+  "libm_table.txt",
+  "cbrt_values.txt",
+  "erfc_values.txt",
+  "integer_stable.txt",
+]
+shell = """
+set -eu
+export LC_ALL=C
+python3 - <<'PY' > {output[0]}
+import math
+inputs = [
+    0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 1.1, 1.5, 2.0, 2.5, 3.0,
+    3.141592653589793, 4.0, 5.0, 7.0, 10.0, 42.0, 100.0, 1000.0,
+    1e-3, 1e-8, 12345.6789, 1e10, 6.283185307179586,
+]
+funcs = [
+    ('sin', math.sin), ('cos', math.cos), ('tan', math.tan),
+    ('asin', math.asin), ('acos', math.acos), ('atan', math.atan),
+    ('exp', math.exp), ('expm1', math.expm1),
+    ('log', math.log), ('log1p', math.log1p), ('log2', math.log2),
+    ('log10', math.log10), ('sqrt', math.sqrt),
+    ('sinh', math.sinh), ('cosh', math.cosh), ('tanh', math.tanh),
+    ('erf', math.erf), ('erfc', math.erfc),
+    ('gamma', math.gamma), ('lgamma', math.lgamma),
+    ('cbrt', math.cbrt),
+]
+for name, fn in funcs:
+    for x in inputs:
+        try:
+            y = fn(x)
+        except (ValueError, OverflowError):
+            continue
+        print('%s %r %r' % (name, x, y))
+for x in [0.5, 1.0, 1.5, 2.0, 3.0, 7.0, 10.0, 0.125, 2.5]:
+    for y in [0.5, 1.5, 2.0, 3.0, 0.25, 7.5]:
+        print('pow %r %r %r' % (x, y, math.pow(x, y)))
+for a, b in [(1.0, 3.0), (0.1, 0.7), (1e-8, 1.0), (123.456, 789.012)]:
+    print('atan2 %r %r %r' % (a, b, math.atan2(a, b)))
+series = [1.0 / i for i in range(1, 100001)]
+print('naive_sum %r' % sum(series))
+print('fsum %r' % math.fsum(series))
+PY
+python3 - <<'PY' > {output[1]}
+import math
+for x in [0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 1.1, 1.5, 2.0, 2.5, 3.0, 7.0, 10.0, 100.0, 1e-3, 12345.6789]:
+    print('cbrt %r %r' % (x, math.cbrt(x)))
+PY
+python3 - <<'PY' > {output[2]}
+import math
+for x in [0.1, 0.5, 1.0, 2.0, 5.0, 10.0]:
+    print('erfc %r %r' % (x, math.erfc(x)))
+PY
+python3 - <<'PY' > {output[3]}
+import math
+print('factorial100 %d' % math.factorial(100))
+print('two256 %d' % (2 ** 256))
+print('mixed %d' % (3 ** 100 + 7 ** 50))
+print('mod %d' % ((2 ** 127 - 1) % 1000000007))
+print('sumsq %d' % sum(i * i for i in range(1, 10001)))
+x = 123456789
+for _ in range(64):
+    x = (1103515245 * x + 12345) % (2 ** 31)
+print('lcg %d' % x)
+PY
+"""
