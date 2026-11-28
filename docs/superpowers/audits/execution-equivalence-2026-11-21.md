@@ -184,7 +184,7 @@ are recorded so "MATCHED" is not read as "the three engines are the same tool".
 
 | # | observation | class | where |
 | :--- | :--- | :--- | :--- |
-| O1 | **Engine-version pin deviation.** PR-03 C3 names Nextflow **25.10.4** / Snakemake **9.19.0** as the reference pins; the measurement host carries **26.10.6 / 9.27.2**. The digests and the container are pinned, the engine builds are not. | protocol deviation (must be closed before a confirmatory claim) | this §2 `toolchain`; PR-03 C3 |
+| O1 | **Engine-version pin deviation.** PR-03 C3 names Nextflow **25.10.4** / Snakemake **9.19.0** as the reference pins; the measurement host carries **26.10.6 / 9.27.2**. The digests and the container are pinned, the engine builds are not. **2026-11-28 pointer:** the repository reference pins were updated to 26.10.6 / 9.27.2 by `AMENDMENTS.md` amendment 12; this historical observation and the frozen PR-03 §C3 text are retained. | protocol deviation (must be closed before a confirmatory claim) | this §2 `toolchain`; PR-03 C3 |
 | O2 | Container image materialization (`docker pull` / `singularity pull`) reaches the network; the rules themselves do not. | below-threshold | harness setup |
 | O3 | Nextflow arm wall-clock is ~8–20× the other two (JVM start, image shim, `.nextflow` bookkeeping); wall-clock is **not** an equivalence endpoint. | systematic | §5 wall-s |
 | O4 | The Snakemake arm needs `--singularity-args '-B /tmp'` because the SIF lives outside the workdir; encoded via `EQ_SNAKEMAKE_EXTRA`, not in the fixture. | env knob, not a fixture fact | `scripts/execution-equivalence_run.py` |

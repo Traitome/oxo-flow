@@ -1,10 +1,11 @@
 # Non-vacuity and cached-no-op control
-# generated_utc=2026-11-28T15:11:59Z
+# generated_utc=2026-11-28T15:23:25Z
 # fresh_markers/fresh_outputs prove the workload executed in a clean dir;
 # rerun_* records the immediate second run in the unchanged directory.
 # The negative control requires the timed guard's own exit code (3), its
-# non-vacuity diagnostic on stderr, and zero executed markers/artifacts.
+# non-vacuity diagnostic on stderr, zero newly executed markers, and the
+# engine's cache marker (fresh-run outputs remain on disk).
 # engine | fresh_markers | fresh_outputs | rerun_markers | rerun_exit | verdict
-oxo-flow | 100 rule_started | 100 outputs | 0 rule_started (skip_marker=1) | 3 | rejected:non-vacuity
+oxo-flow | 100 rule_started | 100 outputs | 0 rule_started (skipped=100) | 3 | rejected:non-vacuity
 snakemake | 101 Finished job | 100 outputs | 0 Finished job (noop_marker=1) | 3 | rejected:non-vacuity
 nextflow | 100 Submitted process | 100 outputs | 100 Submitted process | 0 | re-executed:no-resume

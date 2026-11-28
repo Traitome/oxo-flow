@@ -38,9 +38,10 @@
 #                  tree is a plain copy without a .git directory
 #   GIT_DIRTY_PATHS=...  semicolon-separated sanitized relative paths that were
 #                  dirty in the measurement tree (default: derived from git).
-#                  The run fails if any path is a compiled input (crates/**,
+#                  Entries must be relative and free of '..'; the run fails if
+#                  any path is invalid or a compiled input (crates/**,
 #                  Cargo.toml, Cargo.lock, rust-toolchain*, */build.rs), so the
-#                  binary cannot be attributed to a dirty source tree.
+#                  binary cannot be attributed to a dirty or unknown tree.
 #   NXF_VER=...    Nextflow framework version (default: the installed version)
 #   NXF_OPTS=...   Nextflow JVM options (default: -Xmx1g for small hosts)
 #
@@ -176,9 +177,17 @@ if [ -z "${GIT_DIRTY_PATHS:-}" ]; then
 fi
 GIT_DIRTY_PATHS="${GIT_DIRTY_PATHS:-none}"
 COMPILED_INPUT_DIRTY="no"
+INVALID_DIRTY_PATH="no"
 if [ "${GIT_DIRTY_PATHS}" != "none" ]; then
     IFS=';' read -r -a dirty_paths <<< "${GIT_DIRTY_PATHS}"
     for dirty_path in "${dirty_paths[@]}"; do
+        case "${dirty_path}" in
+            ''|/*|..|../*|*/../*|*/..)
+                INVALID_DIRTY_PATH="yes"
+                echo "error: GIT_DIRTY_PATHS entry must be a relative path without '..': ${dirty_path}" >&2
+                continue
+                ;;
+        esac
         case "${dirty_path}" in
             crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|rust-toolchain|*/build.rs)
                 COMPILED_INPUT_DIRTY="yes"
@@ -187,9 +196,9 @@ if [ "${GIT_DIRTY_PATHS}" != "none" ]; then
         esac
     done
 fi
-if [ "${COMPILED_INPUT_DIRTY}" = "yes" ]; then
+if [ "${INVALID_DIRTY_PATH}" = "yes" ] || [ "${COMPILED_INPUT_DIRTY}" = "yes" ]; then
     echo "error: the benchmark binary cannot be attributed to GIT_COMMIT;" >&2
-    echo "       commit or stash the compiled inputs before measuring." >&2
+    echo "       use sanitized relative paths and commit or stash the compiled inputs before measuring." >&2
     exit 6
 fi
 
@@ -304,9 +313,9 @@ fi
 # Fresh run through the SAME driver the timed arm uses = positive control: the
 # workload must execute and the guard must pass. Running the driver a second
 # time in the unchanged directory = negative control: for caching engines the
-# second run does no work, so the guard must reject it (non-zero). This proves
-# both that measured iterations execute and that a cached no-op cannot be
-# timed silently.
+# second run does no work. The control requires the guard's own exit code (3),
+# its non-vacuity diagnostic, zero newly executed markers, and the engine's
+# cache marker; the fresh-run outputs remain on disk.
 reset_state() {
     ( cd "${WORK}" && ./drivers/prepare.sh )
 }
@@ -317,7 +326,8 @@ reset_state() {
     echo "# fresh_markers/fresh_outputs prove the workload executed in a clean dir;"
     echo "# rerun_* records the immediate second run in the unchanged directory."
     echo "# The negative control requires the timed guard's own exit code (3), its"
-    echo "# non-vacuity diagnostic on stderr, and zero executed markers/artifacts."
+    echo "# non-vacuity diagnostic on stderr, zero newly executed markers, and the"
+    echo "# engine's cache marker (fresh-run outputs remain on disk)."
     echo "# engine | fresh_markers | fresh_outputs | rerun_markers | rerun_exit | verdict"
 } > "${PROOF_TMP}"
 
@@ -333,20 +343,20 @@ if engine_enabled "oxo-flow"; then
     ( cd "${WORK}" && ./drivers/oxo_run.sh "${N_RULES}" ) \
         >"${WORK}/oxo-rerun.out" 2>"${WORK}/oxo-rerun.err" || oxo_rerun_rc=$?
     oxo_m2=$(grep -c '"event":"rule_started"' "${WORK}/run/oxo.log" || true)
-    oxo_skip2=$(grep -c "\"event\":\"workflow_completed\".*\"skipped\":${N_RULES}[,}]" "${WORK}/run/oxo.log" || true)
+    oxo_skipped2=$(sed -n 's/.*"event":"workflow_completed".*"skipped":\([0-9][0-9]*\).*/\1/p' "${WORK}/run/oxo.log" | tail -1)
     if [ "${oxo_rerun_rc}" -ne 3 ] \
         || ! grep -q "non-vacuity" "${WORK}/oxo-rerun.err" \
         || [ "${oxo_m2}" -ne 0 ] \
-        || [ "${oxo_skip2}" -lt 1 ]; then
+        || [ "${oxo_skipped2:-}" != "${N_RULES}" ]; then
         echo "error: oxo-flow negative control did not fail for the right reason" >&2
-        echo "       (rerun_rc=${oxo_rerun_rc}, executed=${oxo_m2}, skip_marker=${oxo_skip2}; expected rc=3, a non-vacuity diagnostic, 0 executions, and ${N_RULES} skips)" >&2
+        echo "       (rerun_rc=${oxo_rerun_rc}, executed=${oxo_m2}, skipped=${oxo_skipped2:-none}; expected rc=3, a non-vacuity diagnostic, 0 executions, and ${N_RULES} skipped rules)" >&2
         exit 5
     fi
     if [ "${oxo_m1}" -ne "${N_RULES}" ] || [ "${oxo_o1}" -ne "${N_RULES}" ]; then
         echo "error: oxo-flow fresh-run proof failed (executed=${oxo_m1}, outputs=${oxo_o1}, expected ${N_RULES})" >&2
         exit 4
     fi
-    echo "oxo-flow | ${oxo_m1} rule_started | ${oxo_o1} outputs | ${oxo_m2} rule_started (skip_marker=${oxo_skip2}) | ${oxo_rerun_rc} | rejected:non-vacuity" >> "${PROOF_TMP}"
+    echo "oxo-flow | ${oxo_m1} rule_started | ${oxo_o1} outputs | ${oxo_m2} rule_started (skipped=${oxo_skipped2}) | ${oxo_rerun_rc} | rejected:non-vacuity" >> "${PROOF_TMP}"
 fi
 
 if [ "${HAVE_SM}" = "1" ]; then

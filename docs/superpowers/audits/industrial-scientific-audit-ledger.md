@@ -1134,7 +1134,9 @@ harness `scripts/execution-equivalence.sh` + `execution_equivalence_run.py`).
 This is the first direct three-engine execution measurement — it does **NOT**
 pass Gate 3: N=3 POSIX-shell fixtures (no aligner, no reference genome), one
 host, one author, the measured Nextflow/Snakemake builds deviate from the
-PR-03 C3 reference pins (26.10.6/9.27.2 vs 25.10.4/9.19.0), and the
+PR-03 C3 reference pins (26.10.6/9.27.2 vs 25.10.4/9.19.0; the repository
+reference pins were updated to 26.10.6/9.27.2 by `AMENDMENTS.md` amendment 12,
+2026-11-28, and this historical Gate-3 note is retained), and the
 three-arm ablation data Gate 3 requires is still entirely uncollected. The
 instrument was extended post-campaign (2026-11-22) to record per-run engine
 version, peak RSS and block-I/O usage plus durable raw records
