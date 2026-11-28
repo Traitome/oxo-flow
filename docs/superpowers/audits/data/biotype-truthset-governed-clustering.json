@@ -1,0 +1,102 @@
+{
+  "campaign": 1163,
+  "clusters": {
+    "format_set_clusters": 55,
+    "largest": {
+      "cases": 39,
+      "code": "TYPE-001",
+      "share_of_reject_cases": 0.46987951807228917
+    },
+    "per_blocking_code": [
+      {
+        "cases": 39,
+        "code": "TYPE-001",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.46987951807228917
+      },
+      {
+        "cases": 9,
+        "code": "TYPE-002",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.10843373493975904
+      },
+      {
+        "cases": 7,
+        "code": "TYPE-003",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.08433734939759036
+      },
+      {
+        "cases": 11,
+        "code": "TYPE-004",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.13253012048192772
+      },
+      {
+        "cases": 3,
+        "code": "TYPE-005",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.03614457831325301
+      },
+      {
+        "cases": 9,
+        "code": "TYPE-006",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.10843373493975904
+      },
+      {
+        "cases": 5,
+        "code": "TYPE-007",
+        "false_accept_cases": 0,
+        "share_of_reject_cases": 0.060240963855421686
+      }
+    ]
+  },
+  "format": "oxo-flow.biotype-truthset-governed-clustering/v1",
+  "frozen_decision_unchanged": true,
+  "interpretation": "Post-hoc descriptive sensitivity only. The governed POSITIVE category is the pre-registered case-level decision and is unchanged. A cluster is a false accept when any member case false-accepted. At format-set and blocking-code units the zero-false-accept exact 95% upper bound is above tau_FA = 0.05 (and the unit count is below the frozen N_min = 73), so the POSITIVE depends on the pre-registered case-level unit and on direction, value pair, and construct class counting as distinct evidence.",
+  "issue": 1396,
+  "post_hoc": true,
+  "recorded_primary": {
+    "denominator": 83,
+    "false_accepts": 0
+  },
+  "remediation": "epic #1445 L2a",
+  "source_results": "docs/superpowers/audits/data/biotype-truthset-governed-results.json",
+  "source_results_sha256": "404e5d59fed8ac40beb174609edaa3b432833cbbaaad6e8c704ddb3259a3e57f",
+  "units": {
+    "blocking_code_post_hoc": {
+      "below_frozen_n_min": true,
+      "ci_lower": 0.0,
+      "ci_upper": 0.4096163972249087,
+      "false_accepts": 0,
+      "interval_category": "INCONCLUSIVE",
+      "n": 7,
+      "proportion": 0.0,
+      "tau_fa": 0.05,
+      "unit": "blocking TYPE code"
+    },
+    "case_pre_registered": {
+      "below_frozen_n_min": false,
+      "ci_lower": 0.0,
+      "ci_upper": 0.043471152166148386,
+      "false_accepts": 0,
+      "interval_category": "POSITIVE",
+      "n": 83,
+      "proportion": 0.0,
+      "tau_fa": 0.05,
+      "unit": "expected-reject case (pre-registered)"
+    },
+    "format_set_post_hoc": {
+      "below_frozen_n_min": true,
+      "ci_lower": 0.0,
+      "ci_upper": 0.06487076082567,
+      "false_accepts": 0,
+      "interval_category": "INCONCLUSIVE",
+      "n": 55,
+      "proportion": 0.0,
+      "tau_fa": 0.05,
+      "unit": "blocking code x unordered declared format set"
+    }
+  }
+}

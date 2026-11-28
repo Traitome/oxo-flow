@@ -352,6 +352,10 @@ artifact). The two hashes are exactly the SHA-256 of the literal
   artifact, so the NEGATIVE precedence does not apply.
 - Point estimate: 100.0%. No p-value is computed; the question is estimation,
   not significance.
+- The category above is the frozen artifact-level decision and is unchanged
+  by the post-hoc effective-independent-unit sensitivity in §15; that
+  sensitivity shows the all-identical exact lower bound is 0.158 at workflow
+  level and 0.631 at class level, both below `τ_ARCH`.
 
 **Filled positive statement (PR-06 §C4).**
 
@@ -399,6 +403,18 @@ and they are excluded from the provenance denominator.
 - **Bounded corpus.** Two workflows, 24 declared artifacts, eight classes.
   The result does not establish bitwise reproducibility for arbitrary tools,
   workflows, or artifact types.
+- **Effective independent unit (post-hoc sensitivity, §15).** The 24
+  artifacts are produced by 2 workflows in 8 classes, so the artifact-level
+  trials are not independent population draws. Recomputed at coarser units,
+  the all-identical exact 95% lower bound is 0.158 at workflow level and
+  0.631 at class level, both below `τ_ARCH = 0.80`; the POSITIVE depends on
+  the pre-registered artifact-level unit, and the interval describes this
+  fixed corpus rather than population precision.
+- **No subtle-difference positive control in the frozen corpus.** The frozen
+  negative control (`uname -m`) demonstrates only a gross architecture
+  difference. A separate, post-hoc subtle-difference control (libm last-bit
+  probes, outside the frozen corpus) is reported in §16; it does not enter
+  the primary endpoint.
 - **One host pair, one image digest.** The arm64 leg is Docker Desktop's
   native Linux VM on Apple Silicon, not bare-metal Linux; the x86_64 leg is a
   Linux VM. Both execute the container natively on their host CPU (no qemu),
@@ -537,3 +553,65 @@ do not require cloud or paid services. By default the orchestrator removes
 the remote raw directory and the local/remote `work/` artifact dirs after the
 sealed evidence is copied and analyzed; `--keep-remote` and `--keep-work`
 retain them, and the remote SSH checkout is retained for reproduction.
+
+## 15. Post-hoc effective-independent-unit sensitivity (2026-11-29, epic #1445 L2a)
+
+> **Post-hoc and descriptive; the governed category is unchanged.** This
+> section was added after the frozen campaign was analyzed. It changes no
+> frozen parameter, corpus or artifact hash, endpoint, denominator, or
+> decision: the governed result remains the pre-registered artifact-level
+> **POSITIVE (pre-sign-off)**. It exists because the 24 artifacts are
+> produced by 2 workflows in 8 classes of 3, so 24 artifact-level trials are
+> not 24 independent opportunities in a population sense. The independent
+> measurement audit (`foundation-remediation-2026-11-28.md` §3) flagged this
+> pseudo-replication.
+
+The same exact Clopper-Pearson function used by the governed analysis
+recomputes the all-identical endpoint at coarser units
+(`scripts/cross-arch-provenance-governed-sensitivity.py`; output
+`docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json`,
+regenerated and drift-checked by `make eval-tests`):
+
+| Unit | Units | Identical | Point estimate | Exact 95% lower | Exact 95% upper | Interval category at τ_ARCH = 0.80 |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| artifact (pre-registered) | 24 | 24 | 100.0% | 85.7526% | 100.0% | POSITIVE |
+| workflow (all 12 primary artifacts identical) | 2 | 2 | 100.0% | 15.8114% | 100.0% | INCONCLUSIVE |
+| class (all 3 members identical) | 8 | 8 | 100.0% | 63.0583% | 100.0% | INCONCLUSIVE |
+
+An artifact is identical when its SHA-256 matches across arms; a workflow or
+class is identical only when every primary artifact it contains is
+identical. Both workflows and all eight classes are all-identical, so the
+coarser-unit point estimate is 100% in each row.
+
+**What this means.** The workflow-level exact lower bound is 0.158 and the
+class-level exact lower bound is 0.631; both are below `τ_ARCH = 0.80`.
+The POSITIVE therefore depends on the pre-registered artifact-level unit.
+At the coarser units the interval straddles the threshold (INCONCLUSIVE),
+so the campaign does not establish a population-level architecture-stable
+proportion at or above 0.80 from 2 workflows. The artifact-level interval is
+a description of this fixed corpus, not population precision: the 24
+artifacts are not independent draws from a population of workflows, tools,
+or artifact types.
+
+The sensitivity does not promote, demote, or re-decide the frozen result.
+It adds no data post hoc; a broader corpus requires a new pre-registered
+campaign (§17). Because both the script and a unit test re-derive the table
+from the committed `crossarch-results.json`, a change to either the evidence
+or the derivation fails `make eval-tests` rather than silently drifting.
+
+## 17. Broader-corpus follow-up (not added post hoc)
+
+The frozen corpus is **not** extended post hoc. Adding workflows or artifacts
+now would change the frozen corpus, its sealed hashes, the planned N of 24,
+and the primary endpoint, so it would be an unregistered change to an
+already-analyzed campaign. The broader corpus is therefore recorded as an
+explicit follow-up: a **new pre-registered campaign** with its own corpus
+manifest, pre-run seal, parameter-closing amendment, analysis script, and
+PR-05 review. Candidate coverage for that campaign: additional tools and
+toolchain families, more workflow structures, additional artifact classes,
+a third architecture (RISC-V), the environment-lock matrix with differing
+tool versions, and other environment backends.
+
+This report's governed corpus remains the frozen 2-workflow / 24-artifact
+corpus; neither the sensitivity in §15 nor the control in §16 adds a
+workflow to it.
