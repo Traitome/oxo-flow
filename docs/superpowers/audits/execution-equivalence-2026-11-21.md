@@ -303,13 +303,14 @@ fields, and persisted the raw records.
 
 ## 10. As-run evidence closure and the non-vacuity gate (2026-11-29, #1445 L2b-2b)
 
-The 2026-11-28 foundation-remediation audit recorded two gaps in this
-campaign: the raw per-run records were ephemeral and the as-run
-runner/wrapper/truth-table hashes were not in the tree, and `--strict` exited
-0 on an all-SKIPPED run, so the exit code alone could be mistaken for a pass.
-This section records the 2026-11-29 re-run that closes both gaps
-operationally. Sections 1–8 are unchanged and remain the historical record;
-§9 remains the instrument-amendment record.
+The 2026-11-28 foundation-remediation audit recorded the raw-evidence gap in
+this campaign: the per-run records were ephemeral and the as-run
+runner/wrapper/truth-table hashes were not in the tree. Separately, the
+harness's `--strict` exited 0 on an all-SKIPPED run, so the exit code alone
+could be mistaken for a pass. This section records the 2026-11-29 re-run and
+the non-vacuity mode that close both gaps operationally. Sections 1–8 are
+unchanged and remain the historical record; §9 remains the
+instrument-amendment record.
 
 ### 10.1 What was re-run
 
