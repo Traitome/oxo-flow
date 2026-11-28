@@ -7,9 +7,10 @@ maintained by hand, so they silently rotted (vision.md still said "3/10"
 repairs after the 13-case campaign landed; a cloud-maturity row still said
 Kubernetes had only mock tests). Every machine-checkable claim now lives in
 docs/claims.json: a claim names a deterministic source (the built CLI's
-help/JSON output, a Rust constant table, a checked-in evidence JSON, the
-generated OpenAPI spec via a small example binary, or a directory listing)
-and the exact assertions the user-facing docs must satisfy.
+help/JSON output, a Rust constant table, a checked-in evidence JSON
+— including named, formatted fields of committed governed-result JSONs —
+the generated OpenAPI spec via a small example binary, or a directory
+listing) and the exact assertions the user-facing docs must satisfy.
 
 The gate is stdlib-only, makes no network calls, and never hardcodes an
 absolute path: paths are relative to the repository root, which is derived
@@ -194,6 +195,85 @@ def source_directory_count(spec: dict) -> dict[str, int]:
     return {"value": count}
 
 
+def lookup_json_key(payload: object, dotted_key: str, path: str):
+    node = payload
+    for part in dotted_key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            raise ClaimError(f"{path} has no `{dotted_key}` field")
+        node = node[part]
+    return node
+
+
+def format_json_value(value: object, fmt: str | None, path: str, key: str) -> str:
+    """Render one evidence value as the exact text the docs must carry.
+
+    Formatting is derivation, not transcription: the percentage / scientific
+    notation spellings are computed from the committed JSON value, so a
+    changed source value changes the required doc string.
+    """
+    if fmt is None or fmt == "str":
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if value is None:
+            return "null"
+        return str(value)
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ClaimError(
+            f"{path}#{key}: format {fmt!r} needs a number, got {value!r}"
+        ) from exc
+    if fmt == "percent2":
+        return f"{100.0 * number:.2f}%"
+    if fmt == "percent4":
+        return f"{100.0 * number:.4f}%"
+    if fmt == "fixed3":
+        return f"{number:.3f}"
+    if fmt == "fixed4":
+        return f"{number:.4f}"
+    if fmt == "fixed6":
+        return f"{number:.6f}"
+    if fmt == "e1":
+        return f"{number:.1e}"
+    if fmt == "e2":
+        return f"{number:.2e}"
+    if fmt == "e4":
+        return f"{number:.4e}"
+    raise ClaimError(f"{path}#{key}: unknown format {fmt!r}")
+
+
+def source_json_fields(spec: dict) -> dict[str, str]:
+    """Read named values (optionally formatted) from committed evidence JSON.
+
+    Each field names its own source file and dotted key so one claim can
+    combine, for example, a governed decision JSON with its sensitivity
+    companion without copying either number into the registry.
+    """
+    fields = spec.get("fields")
+    if not isinstance(fields, list) or not fields:
+        raise ClaimError("json_fields needs a non-empty `fields` list")
+    payloads: dict[str, object] = {}
+    values: dict[str, str] = {}
+    for field in fields:
+        if not isinstance(field, dict):
+            raise ClaimError(f"json_fields entries must be objects, got {field!r}")
+        name = field.get("name")
+        path = field.get("path")
+        key = field.get("key")
+        if not name or not path or not key:
+            raise ClaimError("each json_fields entry needs name/path/key")
+        if name in values:
+            raise ClaimError(f"duplicate json_fields name {name!r}")
+        if path not in payloads:
+            try:
+                payloads[path] = json.loads(read_text(path))
+            except json.JSONDecodeError as exc:
+                raise ClaimError(f"{path} is not valid JSON: {exc}") from exc
+        raw = lookup_json_key(payloads[path], key, path)
+        values[name] = format_json_value(raw, field.get("format"), path, key)
+    return values
+
+
 SOURCES = {
     "cli_help_subcommands": source_cli_help_subcommands,
     "cli_diagnostics_count": source_cli_diagnostics_count,
@@ -203,6 +283,7 @@ SOURCES = {
     "pilot_repair_ratio": source_pilot_repair_ratio,
     "openapi_counts": source_openapi_counts,
     "directory_count": source_directory_count,
+    "json_fields": source_json_fields,
 }
 
 

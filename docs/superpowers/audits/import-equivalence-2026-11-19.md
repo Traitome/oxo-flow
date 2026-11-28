@@ -101,8 +101,13 @@ MATCHED verdict.
 
 ## 5. Confusion matrix and per-case table
 
-Headline: **MATCHED 4 / DRIFTED 0 / IMPORTER-REJECTED 14 / NOT-ATTEMPTED 0**
-over a corpus of 18.
+Headline (current corpus, measured 2026-11-29): **MATCHED 8 / DRIFTED 0 / IMPORTER-REJECTED 19 / NOT-ATTEMPTED 0** over a corpus of 27. The
+machine-readable summary written by the harness is
+`data/import-declared-equivalence-2026-11-29.json`; it records the run command,
+commit, and binary SHA-256, and `make claims-check` asserts these docs match
+it. The per-case table below records the original 2026-11-19 18-fixture run and
+is kept as historical evidence; the 25-fixture addendum result (6/0/19/0) is in
+the addendum at the end of this report.
 
 | case | source | imported? | drift? | what (declared) | rationale / cited source |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -203,6 +208,7 @@ container host, and a second independent derivation of the truth table.
 | :--- | :--- |
 | Harness (bash) | `scripts/import-equivalence.sh` |
 | Corpus runner (python) | `scripts/import_equivalence_run.py` |
+| Machine-readable current summary | `docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json` |
 | Truth table (author-written) | `scripts/import_equivalence_expectations.py` |
 | Corpus | `tests/fixtures/import/nextflow/*.nf`, `tests/fixtures/import/snakemake/*.smk` |
 | Importer | `crates/oxo-flow-core/src/transpile/{nextflow,snakemake,mod}.rs` |

@@ -1,7 +1,21 @@
 #!/usr/bin/env python3
 # Corpus runner for scripts/import-equivalence.sh.
-import importlib.util, os, subprocess, sys, tomllib
+#
+# Optional `--json PATH` writes the machine-readable declared-equivalence
+# summary the claims gate reads (counts + command/commit/binary SHA-256).
+import hashlib, importlib.util, json, os, platform, subprocess, sys, tomllib
+from datetime import datetime, timezone
+
 ROOT, BIN, TMP = sys.argv[1], sys.argv[2], sys.argv[3]
+JSON_OUT = None
+rest = sys.argv[4:]
+while rest:
+    arg = rest.pop(0)
+    if arg == '--json' and rest:
+        JSON_OUT = rest.pop(0)
+    else:
+        print('unknown argument: %s' % arg, file=sys.stderr)
+        sys.exit(2)
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location(
     'expect', os.path.join(HERE, 'import_equivalence_expectations.py'))
@@ -14,6 +28,55 @@ for sub in ('nextflow', 'snakemake'):
     d = os.path.join(FIX, sub)
     for name in sorted(os.listdir(d)):
         cases.append(sub + '/' + name)
+
+
+def neutral_path(path, root):
+    """Relative-to-repo spelling where possible, never a host-absolute path."""
+    try:
+        rel = os.path.relpath(path, root)
+    except ValueError:
+        return os.path.basename(path)
+    return rel if not rel.startswith('..') else os.path.basename(path)
+
+
+def profile_summary(rows):
+    counts = {'matched': 0, 'DRIFTED': 0, 'importer-rejected': 0,
+              'REJECTED?': 0, 'ACCEPTED?': 0}
+    for _, _, verdict, _, _ in rows:
+        counts[verdict] = counts.get(verdict, 0) + 1
+    version = subprocess.run([BIN, '--version'], capture_output=True, text=True)
+    commit = subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'],
+                            capture_output=True, text=True)
+    with open(BIN, 'rb') as handle:
+        binary_sha256 = hashlib.sha256(handle.read()).hexdigest()
+    binary_rel = neutral_path(os.path.abspath(BIN), ROOT)
+    json_rel = neutral_path(os.path.abspath(JSON_OUT), ROOT)
+    return {
+        'format': 'oxo-flow.import-declared-equivalence/v1',
+        'issue': 1165,
+        'generated_at': datetime.now(timezone.utc).replace(
+            microsecond=0).isoformat().replace('+00:00', 'Z'),
+        'command': 'scripts/import-equivalence.sh --bin %s --json %s --strict'
+                   % (binary_rel, json_rel),
+        'commit': commit.stdout.strip() if commit.returncode == 0 else 'unknown',
+        'binary': binary_rel,
+        'binary_sha256': binary_sha256,
+        'binary_version': (version.stdout.strip().splitlines() or ['unknown'])[0],
+        'host': {'platform': platform.platform(), 'machine': platform.machine(),
+                 'python': platform.python_version()},
+        'fixture_root': 'tests/fixtures/import',
+        'fixture_count': len(rows),
+        'accepted': sum(1 for rel in cases if rel in expect.EXPECTED),
+        'matched': counts.get('matched', 0),
+        'drifted': counts.get('DRIFTED', 0),
+        'rejected': counts.get('importer-rejected', 0),
+        'not_attempted': 0,
+        'unexpected': counts.get('REJECTED?', 0) + counts.get('ACCEPTED?', 0),
+        'cases': [
+            {'case': rel, 'arm': arm, 'verdict': verdict, 'detail': detail}
+            for rel, arm, verdict, _, detail in rows
+        ],
+    }
 
 
 def run_import(rel):
@@ -126,4 +189,10 @@ print('  not-attempted     : 0')
 fail = n.get('DRIFTED', 0) + n.get('REJECTED?', 0) + n.get('ACCEPTED?', 0)
 if fail:
     print('DRIFT/UNEXPECTED: %d case(s)' % fail)
+if JSON_OUT:
+    summary = profile_summary(rows)
+    with open(JSON_OUT, 'w', encoding='utf-8') as handle:
+        json.dump(summary, handle, indent=2, sort_keys=True)
+        handle.write('\n')
+    print('\nmachine-readable summary: %s' % JSON_OUT)
 sys.exit(1 if fail else 0)

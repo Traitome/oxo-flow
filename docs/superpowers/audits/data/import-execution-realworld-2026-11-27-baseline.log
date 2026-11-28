@@ -13,8 +13,8 @@ apptainer version 1.3.6
 
 === baseline (no engine PATH) ===
 # import-execution-equivalence corpus run
-# binary:       /home/ubuntu/oxo-1398/target/debug/oxo-flow
-# fixture root: /home/ubuntu/oxo-1398/tests/fixtures/import
+# binary:       <REPO_ROOT>/target/debug/oxo-flow
+# fixture root: <REPO_ROOT>/tests/fixtures/import
 # date:         2026-11-27T15:28:42Z
 # (report-only; pass --strict to fail on drift for executed fixtures)
 

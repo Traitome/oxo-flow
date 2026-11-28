@@ -173,9 +173,15 @@ overrides, which could recompute the decision with non-frozen constants
 while the script hash stayed unchanged. The hardened script removes both
 flags: `TAU_FA = 0.05` and `N_MIN = 73` are the only constants it can use.
 The change is recorded here (v1 hash `c5c0311b…9fbb`; hardened hash
-`0c431b21…2000`); re-running the hardened script on the committed results
-reproduces `biotype-truthset-governed-decision.json` **byte-identically**
-(verified with `diff`).
+`0c431b21…2000`); at the time, re-running the hardened script on the
+committed results reproduced `biotype-truthset-governed-decision.json`
+**byte-identically** (verified with `diff`). After the 2026-11-29 post-hoc
+path sanitization of the results file (and the earlier mainline stamp note),
+a rerun reproduces every measured field but not the byte-identical file —
+`results_sha256` and the post-hoc note differ. `make eval-tests` now enforces
+that field-level comparison from the committed evidence
+(`eval/scripts/test_biotype_governed_decision.py`), failing closed on any
+measured drift.
 
 ## 10. LOW — documentation boundaries added (fixed)
 
@@ -212,6 +218,7 @@ report §11; it is not execution evidence and not biological truth.
 | Primary analysis script (v2, hardened) | `0c431b21f7ca088f720c5fce176ac4bed7ccb9fddef9f88d894d09245ade2000` |
 | Primary runner (sealed, unchanged) | `e7a8e5fde464faebeedfff220ca75f730c2ddf752f52725027cebbbbffffd0ea` |
 | Mainline squash-merge stamp repair (2026-11-28) | governed results/decision and supplement stamps repointed from `6fbf38c1`/`0204c1e4` to the mainline squash commit `b771feb222ba58a5845e860bdd84034e9f096719`; the squash commit contains the identical sealed case tree, and the measured data, `engine_commit`, `binary_sha256`, and manifest binding are unchanged. See `stamp_note` in the three JSON artifacts. |
+| Post-hoc evidence path sanitization (2026-11-29, epic #1445 L2b-1) | absolute host paths in the results/supplement `binary` field replaced with `<REPO_ROOT>/target/debug/oxo-flow`; measured data, `engine_commit`, and `binary_sha256` are unchanged. The results bytes changed, so the decision's `results_sha256` and the clustering sensitivity's `source_results_sha256` were regenerated; `eval/scripts/test_biotype_governed_decision.py` recomputes that binding in CI. |
 | Binary SHA-256 (binding identity) | `463d15e618e28d4e694bc3aab472fe53a11188266e8f3f61a344e3099a820b0a` |
 
 ## 13. PR-05 adjudication checklist

@@ -128,7 +128,12 @@ frontend-lint:
 
 ## Eval-harness unit tests: deterministic judge logic plus evidence-stage,
 ## paired-statistics, hardware-ingestion, and cohort-measurement contracts.
-## Silent rot here would turn missing evidence into fabricated conclusions.
+## Also gates the primary research results against committed evidence: the
+## sealed #1163 decision is recomputed from the per-case results (fail closed
+## on drift), the import-equivalence summary must be internally consistent,
+## and docs/superpowers/audits/data/** must carry no absolute host paths
+## (/Users/, /home/). Silent rot here would turn missing evidence into
+## fabricated conclusions.
 eval-tests:
 	python3 -m unittest discover -s eval/scripts
 	python3 -m unittest discover -s eval/frontier -p 'test_*.py'

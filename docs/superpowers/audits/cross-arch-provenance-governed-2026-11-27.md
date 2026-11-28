@@ -134,7 +134,11 @@ from 2 to 6.
 | `eval/scripts/test_crossarch_governed.py` | `6441be427ab612b9f18571a419f8669a00ff1e90a885e628da93e8b13f712137` |
 
 The hardened analysis re-derives the same **POSITIVE** result on the committed
-evidence; its output is the current `crossarch-results.json` (SHA-256
+evidence. The committed `crossarch-results.json` is that output after the
+2026-11-29 post-hoc path sanitization (per-arm `dir` values replaced with
+`<REPO_ROOT>/...`; a `sanitization_note` records it), so its current SHA-256 is
+`f9f81948d591095a9f85a02faf655d146881bd5bd37f97d6036d50764f38277c` (the
+pre-sanitization artifact was
 `809be892859911cfccc6989d3c07628f3f192eadb6ad55b76d988f696744f217`).
 
 ### 2.4 Pre-data harness revision
@@ -509,7 +513,9 @@ all bioinformatics tools or hardware.
 The raw per-artifact digests are the `artifacts.sha256` files in each arm
 directory; the checkpoints retain the engine-recorded values; the analysis
 script cross-checks the two before deciding. The governed results JSON has
-SHA-256 `809be892859911cfccc6989d3c07628f3f192eadb6ad55b76d988f696744f217`;
+SHA-256 `f9f81948d591095a9f85a02faf655d146881bd5bd37f97d6036d50764f38277c`
+(post-sanitization; the pre-sanitization artifact was
+`809be892859911cfccc6989d3c07628f3f192eadb6ad55b76d988f696744f217`);
 the orchestrator log has SHA-256
 `79f9e26befa195acf75b6c2f639d93cf7f608d7497c05f8d0a47725a4ed47849`.
 

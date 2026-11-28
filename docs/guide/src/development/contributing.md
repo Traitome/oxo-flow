@@ -135,11 +135,11 @@ All required checks must pass:
 - [x] `docs` build (rustdoc with warnings denied)
 - [x] `docs-lint` (MD032 blank-line-before-list gate)
 - [x] `frontend-lint`
-- [x] `eval-tests`
+- [x] `eval-tests` (deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene)
 - [x] `eval-lint`
 - [x] `provenance-check` (publication artifacts carry provenance)
 - [x] `reports-regen` (checked-in reports regenerate from their harnesses)
-- [x] `claims-check` (quantitative and maturity claims in README/ROADMAP/vision match their machine-readable sources, registry in `docs/claims.json`)
+- [x] `claims-check` (quantitative and maturity claims — including the governed BioType, cross-architecture, AI-ablation, and import primary results — match their machine-readable sources, registry in `docs/claims.json`)
 - [x] `extension-test` (VS Code extension fast gate)
 
 ### 4. Commit with Conventional Commits

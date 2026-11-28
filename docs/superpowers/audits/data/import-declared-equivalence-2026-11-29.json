@@ -1,0 +1,187 @@
+{
+  "accepted": 8,
+  "binary": "target/debug/oxo-flow",
+  "binary_sha256": "0e83005e19cace20e8eb9e59068196972e887b974d63e1ee16ebe94120658623",
+  "binary_version": "oxo-flow 0.32.0",
+  "cases": [
+    {
+      "arm": "rejected",
+      "case": "nextflow/bare_glob_output.err.nf",
+      "detail": "bare glob output `*.bam` not anchored to an input variable",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/channel_operator.err.nf",
+      "detail": "unsupported channel expression `.map { it }`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/dynamic_container.err.nf",
+      "detail": "dynamic `container \"${params.container}\"`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/include.err.nf",
+      "detail": "cross-file `include { FASTQC } from './modules/fastqc'`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/mixed_outputs.err.nf",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/nfcore_dynamic_conda.err.nf",
+      "detail": "dynamic conda spec referencing the nf-core per-module environment.yml",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_faidx.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_module.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/rnaseq.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/rnaseq_nf_interpolation.err.nf",
+      "detail": "unresolved Nextflow interpolation for a bare-valued metadata field",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/samtools_sort.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/standalone_module.err.nf",
+      "detail": "module `path reads` never invoked in a `workflow { }`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/directory.err.smk",
+      "detail": "`directory(...)` artifact",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/dynamic_input.err.smk",
+      "detail": "`lambda wildcards:` dynamic input/output",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/expand.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/expand_fan_in.err.smk",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/include.err.smk",
+      "detail": "global `include:` directive",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/mixed_outputs.err.smk",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/multiext_output.err.smk",
+      "detail": "cannot parse input/output declaration `multiext(...)`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/params.err.smk",
+      "detail": "`params:` block",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/rnaseq.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/rseqc_stat.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/rules_output_fan_in.err.smk",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/run_body.err.smk",
+      "detail": "`run:` body",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/script_directive.err.smk",
+      "detail": "Snakemake `script:` is not supported by the importer",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/training_faidx.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/unpack_input.err.smk",
+      "detail": "dynamic input/output `unpack(get_fq)`",
+      "verdict": "importer-rejected"
+    }
+  ],
+  "command": "scripts/import-equivalence.sh --bin target/debug/oxo-flow --json docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json --strict",
+  "commit": "edf317e0f2bc3d2aac6a862811d45404ea0648f5",
+  "drifted": 0,
+  "fixture_count": 27,
+  "fixture_root": "tests/fixtures/import",
+  "format": "oxo-flow.import-declared-equivalence/v1",
+  "generated_at": "2026-11-28T18:20:52Z",
+  "host": {
+    "machine": "arm64",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.13.9"
+  },
+  "issue": 1165,
+  "matched": 8,
+  "not_attempted": 0,
+  "rejected": 19,
+  "unexpected": 0
+}

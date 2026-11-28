@@ -46,7 +46,7 @@ HEALTH_BEFORE=200
 HEALTH_PARTITION code=200 elapsed_ms=4013 body={"status":"degraded","database":"error"}
 RUNS_PARTITION code=500 elapsed_ms=5011 body={"code":"DB_ERROR","message":"Internal database error","detail":null,"suggestion":null}
 CREATE_PARTITION code=000 elapsed_ms=15012 body=
-head: cannot open '/home/ubuntu/probe1402/partition/create-body.json' for reading: No such file or directory
+head: cannot open '<WORK_DIR>/partition/create-body.json' for reading: No such file or directory
 HEALTH_RECOVER code=200 elapsed_ms=22
 RUNS_RECOVER=200
 VERIFY={"ok":true,"findings":0,"events":0}
