@@ -11,7 +11,14 @@ import unittest
 import run_eval
 
 
-def _run(intent_id, tier, *, vague=False, success=True):
+def _run(intent_id, tier, *, vague=False, success=None, gates=None,
+         fidelity=None, guard=True, forbids=None, forbidden=None):
+    if gates is None:
+        gates = success if success is not None else True
+    if fidelity is None:
+        fidelity = success if success is not None else True
+    if success is None:
+        success = gates and fidelity and guard
     return {
         "intent_id": intent_id,
         "tier": tier,
@@ -24,12 +31,15 @@ def _run(intent_id, tier, *, vague=False, success=True):
         "est_cost_usd": 0.0,
         "wall_s": 1.0,
         "gates": {
-            "validate": {"pass": success},
-            "dry-run": {"pass": success},
-            "lint": {"pass": success},
+            "validate": {"pass": gates},
+            "dry-run": {"pass": gates},
+            "lint": {"pass": gates},
         },
-        "all_gates_pass": success,
-        "fidelity_pass": True,
+        "all_gates_pass": gates,
+        "fidelity_pass": fidelity,
+        "method_guard_pass": guard,
+        "method_forbidden": forbidden or [],
+        "forbids": forbids or [],
         "success": success,
         "missing_required_tools": [],
         "error": None,
@@ -166,6 +176,149 @@ class FidelityMatchingTests(unittest.TestCase):
             run_eval.missing_required_tools("fastp --in1 a.fq", ["fastp", "multiqc"]),
             ["multiqc"],
         )
+
+
+class MethodGuardTests(unittest.TestCase):
+    """The narrow, boundary-aware `forbids` guard (L3b of #1445)."""
+
+    def test_forbidden_tool_matches_whole_tokens_and_separator_variants(self):
+        for text in ("bwa mem ref.fa r1.fq r2.fq",
+                     "bwa index ref.fa",
+                     "bwa-mem2 mem ref.fa",
+                     "BWA-MEM alignment",
+                     "bwa_mem alignment"):
+            self.assertEqual(
+                run_eval.forbidden_methods_present(text, ["bwa"]), ["bwa"],
+                text,
+            )
+
+    def test_guard_does_not_splice_a_longer_legitimate_tool_name(self):
+        # `bwameth` is a bisulfite-aware aligner and a legitimate alternative;
+        # splicing `bwa` out of it would over-constrain the corpus.
+        self.assertEqual(
+            run_eval.forbidden_methods_present(
+                "bwameth.py --reference genome.fa reads.fq", ["bwa"]
+            ),
+            [],
+        )
+        self.assertEqual(
+            run_eval.forbidden_methods_present("bt2 index", ["bowtie2"]), []
+        )
+
+    def test_forbids_expand_through_the_documented_aliases(self):
+        # Fail-closed: naming any documented spelling of the forbidden tool
+        # fails the cell, and an alias entry catches its canonical spelling.
+        self.assertEqual(
+            run_eval.forbidden_methods_present("subread-align -a genes.gtf",
+                                               ["featurecounts"]),
+            ["featurecounts"],
+        )
+        self.assertEqual(
+            run_eval.forbidden_methods_present("bamCoverage -b reads.bam",
+                                               ["deeptools"]),
+            ["deeptools"],
+        )
+        self.assertEqual(
+            run_eval.forbidden_methods_present("deepTools bamCoverage",
+                                               ["bamcoverage"]),
+            ["bamcoverage"],
+        )
+
+    def test_no_declared_forbids_is_always_a_pass(self):
+        self.assertEqual(
+            run_eval.forbidden_methods_present("bwa mem ref.fa", []), []
+        )
+
+    def test_guard_is_textual_presence_and_scans_comments(self):
+        # Fail-closed by construction: a comment mentioning the forbidden
+        # tool fails the cell. Documented in README ("Judging semantics").
+        self.assertEqual(
+            run_eval.forbidden_methods_present(
+                "# do not use bwa here\nshell = \"echo ok\"", ["bwa"]
+            ),
+            ["bwa"],
+        )
+
+    def test_judge_workflow_is_cumulative(self):
+        spec = {"requires": ["bismark"], "forbids": ["bwa"]}
+        gates = {gate: {"pass": True} for gate in ("validate", "dry-run", "lint")}
+        judgment = run_eval.judge_workflow(
+            "bismark align plus bwa mem", spec, gates
+        )
+        self.assertTrue(judgment["gates_only_pass"])
+        self.assertTrue(judgment["gates_fidelity_pass"])
+        self.assertFalse(judgment["method_guard_pass"])
+        self.assertFalse(judgment["success"])
+        self.assertEqual(judgment["method_forbidden"], ["bwa"])
+
+    def test_judge_metadata_records_the_declared_guard_scope(self):
+        metadata = run_eval.judge_metadata([
+            {"id": "wgbs-bismark", "forbids": ["bwa"]},
+            {"id": "qc-fastqc", "requires": ["fastqc"]},
+            {"id": "vague", "vague": True, "requires": []},
+        ])
+        self.assertEqual(metadata["version"], "v2")
+        self.assertEqual(
+            metadata["layers"],
+            ["gates_only", "gates_fidelity", "gates_fidelity_method_guard"],
+        )
+        self.assertEqual(metadata["primary_layer"], "gates_fidelity_method_guard")
+        self.assertEqual(metadata["method_guard"], {"wgbs-bismark": ["bwa"]})
+
+    def test_judge_workflow_requires_the_gates_for_every_layer(self):
+        spec = {"requires": ["fastqc"]}
+        failed = {"lint": {"pass": False}}
+        judgment = run_eval.judge_workflow("fastqc", spec, failed)
+        self.assertFalse(judgment["gates_only_pass"])
+        self.assertTrue(judgment["fidelity_pass"])  # the text check alone passes
+        self.assertFalse(judgment["gates_fidelity_pass"])
+        self.assertFalse(judgment["success"])
+
+
+class AggregateReportDecompositionTests(unittest.TestCase):
+    def test_reports_the_three_cumulative_layers_and_guard_isolation(self):
+        runs = [
+            _run("wgbs-bismark", "hard", guard=False, forbids=["bwa"],
+                 forbidden=["bwa"]),
+            _run("qc-fastqc", "easy", success=True),
+        ]
+        report = run_eval.aggregate_report(
+            runs, profile="compact", stamp="test", binary="oxo-flow"
+        )
+        self.assertIn("(a) gates only 2/2", report)
+        self.assertIn("(b) gates + fidelity 2/2", report)
+        self.assertIn("(c) gates + fidelity + method guard 1/2", report)
+        self.assertIn("Method guard: 1/2 pass; 1/2 cell(s) reach layer (b) "
+                      "and fail only the guard", report)
+        self.assertIn("forbidden:bwa", report)
+        self.assertNotIn("| wgbs-bismark | hard | ✅ | ✅ | —", report)
+        self.assertIn("| wgbs-bismark | hard | ✅ | ✅ | ❌ |", report)
+        # Cells without a declaration show an explicit no-guard marker.
+        self.assertIn("| qc-fastqc | easy | ✅ | ✅ | — |", report)
+
+    def test_legacy_rows_state_that_no_method_guard_was_applied(self):
+        legacy = _run("qc-fastqc", "easy", success=True)
+        del legacy["method_guard_pass"]
+        del legacy["forbids"]
+        del legacy["method_forbidden"]
+        report = run_eval.aggregate_report(
+            [legacy], profile="compact", stamp="test", binary="oxo-flow"
+        )
+        self.assertIn("Legacy rows carry no explicit method-guard verdict", report)
+        self.assertIn("judge v1: gates + fidelity", report)
+        self.assertNotIn("No intent in this campaign declares", report)
+
+    def test_new_run_without_any_declared_forbid_says_the_guard_is_a_noop(self):
+        # e.g. the v1 fixture run under the new harness: the guard exists but
+        # no intent declares one, so layer (c) equals layer (b) for every cell.
+        runs = [_run("qc-fastqc", "easy", success=True)]
+        report = run_eval.aggregate_report(
+            runs, profile="compact", stamp="test", binary="oxo-flow"
+        )
+        self.assertIn(
+            "No intent in this campaign declares a forbidden method", report
+        )
+        self.assertNotIn("Legacy rows carry no explicit method-guard verdict", report)
 
 
 class CellPlanTests(unittest.TestCase):

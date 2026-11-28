@@ -299,3 +299,57 @@ performance verdict; the residual limits are listed.
   comparative medians remain one host/session with the documented caveats in
   `benches/comparative/README.md`; PR-05 is still pending and no claim here is
   confirmatory.
+
+## 9. L3b judging semantics and method guard (2026-11-29)
+
+This section records the L3 "judging semantics and negative controls" work
+from §4. It does not upgrade the #1395 verdict; the AI-ablation evidence is
+unchanged and remains **not confirmatory**.
+
+- **Semantics made explicit.** `eval/frontier/README.md` and the #1395
+  report now decompose success into cumulative layers: (a) the three static
+  gates, (b) gates + normalized named-tool fidelity, and (c) gates +
+  fidelity + a narrow per-intent method guard. The docs state what each
+  layer certifies (engine-acceptable structure; requested tool names appear;
+  declared wrong methods absent) and what none of them certifies
+  (scientific, methodological, or execution correctness), with the known
+  blind spots: text presence, prose/comments counting, high gate
+  correlation, non-strict lint, ambiguous intents, and guard coverage
+  limited to declared intents. The 2026-11-28 numbers are labeled **judge
+  v1** (gates + fidelity) and are not re-scored.
+- **Narrow method guard.** Intent v2 gained an optional per-intent
+  `forbids` list. Only the audit's single FLAWED case declares one:
+  `wgbs-bismark` forbids `bwa`, because bwa-mem is not bisulfite-aware.
+  The matcher reuses the fidelity tokenizer (boundary-aware,
+  case/separator-tolerant) and expands the documented alias registry in
+  both directions, fail-closed over the whole artifact. It does not splice
+  `bwa` out of the legitimate bisulfite aligner `bwameth`. The harness fails
+  the cell on a forbidden name (`method_forbidden` / `method_guard_pass`)
+  and reports it separately.
+- **Decomposition.** `run_eval.py` writes layers (a)/(b)/(c) into
+  `report.md`; `statistical_report.py` reports per-arm cumulative counts and
+  isolates guard-only blocks, labeling legacy rows without a guard verdict.
+  Tests cover cumulative aggregation, guard-only blocks, and the legacy
+  fallback.
+- **Provider-free negative controls.** `eval/frontier/negative_controls/`
+  contains five hand-written, gate-passing workflows with pinned verdicts
+  and committed gate evidence (re-run by the contract test when a binary is
+  available). Verdicts: `wgbs_bwa_bismark` passes (a) and (b) and fails only
+  (c) — the v1 counterexample, reproduced statically; `rnaseq_bowtie2`
+  fails at (b) (missing the requested aligner); `shell_only_skeleton`
+  passes **every** layer because its placeholder text names `fastqc` — the
+  documented residual blind spot; `wgbs_bismark_correct` passes all layers
+  (no false positive); `wgbs_bwameth_methyldackel` fails fidelity but not
+  the guard (no over-constraint).
+- **Re-freeze.** No AI/provider call was made. Intent v2 was re-frozen
+  before any campaign cell: fixture
+  `af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d`,
+  harness `5d8594e2d8a2a81a9fbb96665581fe8d17545eb613046a0d8dee2879d5501ad4`,
+  analysis `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5`.
+  The pre-registration note's §12 records the superseded L3a pins.
+- **Residual.** The judge remains a structural/text proxy: a shell-only
+  skeleton that names tools passes it; the method guard encodes exactly one
+  audit finding and cannot detect wrong methods for undeclared assays,
+  flags, or parameters; gate correlation is unchanged; no v2 campaign has
+  run; PR-05 remains pending and nothing here is confirmatory or
+  publication-ready.

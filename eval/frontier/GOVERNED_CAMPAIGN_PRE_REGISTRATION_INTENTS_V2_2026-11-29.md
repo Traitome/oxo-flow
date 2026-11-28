@@ -5,7 +5,9 @@ research-harness pre-registration, not an independent reviewer sign-off,
 not a governed Gate-3 pass, and not a confirmatory or publication claim.
 PR-05 remains pending. No AI/provider call was made while preparing this
 note, and **no campaign has run on intent set v2**. The 2026-11-28
-campaign's results remain a v1 development-set execution.
+campaign's results remain a v1 development-set execution. The L3b
+re-freeze (fixture `forbids`, cumulative judging layers, negative-control
+corpus) happened before any v2 cell; §12 records the superseded pins.
 
 - **Freeze date:** 2026-11-29 (Asia/Shanghai)
 - **Epic:** [#1445](https://github.com/Traitome/oxo-flow/issues/1445) L3a
@@ -67,7 +69,7 @@ Frozen invariants:
 ## 3. Intent set, hash pinning, and judging
 
 - **Fixture:** `eval/frontier/intents-v2.json`, SHA-256
-  `b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8`.
+  `af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d`.
   The campaign command selects it with `--intents-version v2` (the default)
   or `--intents <path>`. Before the first cell the operator MUST verify the
   SHA-256 against this note; after the run, the campaign `results.json` must
@@ -75,24 +77,46 @@ Frozen invariants:
   silently use a different fixture).
 - **Harness hashes at freeze:**
   - `eval/frontier/run_eval.py`
-    `119fd50334c7c861acd36615f1676ee22a1d3e910f9b807667cee0a31846af56`
+    `5d8594e2d8a2a81a9fbb96665581fe8d17545eb613046a0d8dee2879d5501ad4`
   - `eval/frontier/statistical_report.py`
-    `b3c01b9d6ad7200f9930f22b80ef9e77a9fa8c2934754ebd2cfa6b343b22cf11`
+    `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5`
   - `eval/frontier/test_intents_contract.py`
-    `9b921122521cedcd23fc17b846cdd92c40b5705bef19744c97fd742ad90469ae`
+    `fe7f4e6a326da2368a09b0a3a2f74a48266a4321a0e66c539c21b37e20810c10`
+  - `eval/frontier/test_negative_controls.py`
+    `03c6c2567d78d6e1ef3facfaa6c4e0f3653f476b46189b59cb085aaac976d6a4`
+    (provider-free judge controls; pinned because it re-verifies the
+    fixture's `forbids` contract and the negative-control verdicts)
 - **Population:** 36 intents, 12 domains, 5 easy / 14 medium / 17 hard,
   3 deliberately vague. The **primary population is the 33 specified
   intents**; the 3 vague intents are reported descriptively and are
   excluded from every tier aggregate and primary paired test. The
   all-cells view (36 intents) is a clearly labeled sensitivity, never the
   primary.
-- **Judging is structural:** the three deterministic gates
-  (`validate --json`, `dry-run --json`, `lint --json`, each exit 0) plus
-  the harness's deterministic normalized named-tool fidelity check.
-  Success = all three gates pass AND every `requires` entry is present in
-  the artifact. There is no LLM judge. Gate success and fidelity do
-  **not** certify biological or methodological correctness.
+- **Judging is structural and reported as cumulative layers:**
+  - **(a) gates only** — `validate --json`, `dry-run --json`,
+    `lint --json`, each exit 0.
+  - **(b) gates + fidelity** — (a) AND every `requires` entry is present in
+    the artifact (deterministic, normalized, boundary-aware text match).
+  - **(c) gates + fidelity + method guard** — (b) AND no `forbids` entry
+    is named (the narrow wrong-method guard; only `wgbs-bismark` declares
+    `bwa`, the audit's single FLAWED wrong method).
+
+  The **primary success outcome is layer (c)**; the campaign reports (a),
+  (b), and (c) per arm and isolates the cells whose verdict changes only
+  because of the guard. The guard is fail-closed textual presence over the
+  whole artifact (a comment or `echo` naming the forbidden tool fails the
+  cell), boundary-aware (a legitimate `bwameth` does not match `bwa`), and
+  it is not a scientific judge. There is no LLM judge. None of the layers
+  certifies biological, methodological, or execution correctness.
 - Structured gate output (`.json`/`.err`) is retained per cell.
+- **Negative controls (provider-free):**
+  `eval/frontier/negative_controls/` ships hand-written gate-passing
+  workflows with pinned layer verdicts — the invalid BWA→Bismark WGBS
+  counterexample (passes a/b, fails c), a wrong-aligner RNA-seq control
+  (fails b), the shell-only skeleton that passes every layer (the residual
+  blind spot), a correct Bismark/Bowtie2 WGBS control, and a legitimate
+  `bwameth` alternative that must not trip the guard. They make no
+  provider call.
 
 ## 4. Provider, model, temperature, and stability plan
 
@@ -176,7 +200,9 @@ Frozen invariants:
 ## 7. Outcomes and paired analysis
 
 - **Primary outcome:** per-arm pass@1 over the 33 specified intents,
-  N = 99 cells per arm.
+  N = 99 cells per arm, judged at layer (c) (gates + fidelity + method
+  guard). The cumulative decomposition — layer (a), (b), and (c) pass
+  counts per arm plus the guard-only blocks — is reported alongside it.
 - **Primary paired test:** exact two-sided McNemar (binomial sign test,
   p = 0.5) on matched `(intent, seed)` cells for **Arm B vs Arm C**, at
   alpha = 0.05, with Holm step-down correction over the fixed
@@ -186,11 +212,12 @@ Frozen invariants:
 - **Secondary analyses:** A vs B and A vs C within the same Holm family;
   per-tier descriptive pass rates over specified intents; vague-only
   descriptive pass counts; the labeled all-cells sensitivity (repeating
-  the same analysis with vague included); marginal 95% percentile
-  bootstrap CIs (2000 resamples); and a **seed-clustered intent-level
-  sensitivity** that collapses each specified intent to one outcome
-  (`all` seeds pass / `any` seed passes / `majority` pass) and repeats the
-  exact test at N = 33.
+  the same analysis with vague included); the cumulative success
+  decomposition (a)/(b)/(c) per arm with the guard-only blocks; marginal
+  95% percentile bootstrap CIs (2000 resamples); and a **seed-clustered
+  intent-level sensitivity** that collapses each specified intent to one
+  outcome (`all` seeds pass / `any` seed passes / `majority` pass) and
+  repeats the exact test at N = 33.
 - **Direction:** two-sided. The prior run suggested C below B, but this
   campaign can support either direction or no difference; no directional
   hypothesis is privileged.
@@ -269,11 +296,14 @@ reported only as a protocol check.
 
 | Item | Frozen value |
 | :--- | :--- |
-| Freeze date | 2026-11-29 |
+| Freeze date | 2026-11-29 (L3b re-freeze; see §12) |
 | Intent fixture | `eval/frontier/intents-v2.json` |
-| Intent fixture SHA-256 | `b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8` |
-| Harness SHA-256 | `119fd50334c7c861acd36615f1676ee22a1d3e910f9b807667cee0a31846af56` |
-| Analysis SHA-256 | `b3c01b9d6ad7200f9930f22b80ef9e77a9fa8c2934754ebd2cfa6b343b22cf11` |
+| Intent fixture SHA-256 | `af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d` |
+| Harness SHA-256 | `5d8594e2d8a2a81a9fbb96665581fe8d17545eb613046a0d8dee2879d5501ad4` |
+| Analysis SHA-256 | `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` |
+| Judge layers | (a) gates; (b) + fidelity; (c) + method guard (primary) |
+| Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa` |
+| Negative controls | `eval/frontier/negative_controls/` (provider-free) |
 | Arms | A `unconstrained`, B `syntax-only`, C `full-contract` |
 | Toggle | Arm C alone passes `--ai-contract-feedback` |
 | Seeds | 1, 2, 3 |
@@ -288,3 +318,31 @@ reported only as a protocol check.
 
 Signed: campaign maintainer (single operator). Independent review: **not
 available / not claimed**.
+
+## 12. Re-freeze record (L3b, 2026-11-29)
+
+The L3a freeze pinned fixture SHA-256
+`b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8`,
+harness `119fd50334c7c861acd36615f1676ee22a1d3e910f9b807667cee0a31846af56`,
+and analysis `b3c01b9d6ad7200f9930f22b80ef9e77a9fa8c2934754ebd2cfa6b343b22cf11`.
+L3b of #1445 made the judge's semantics explicit and added the narrow
+per-intent method guard before any v2 generation:
+
+- `intents-v2.json` gained the optional `forbids` contract and one
+  declaration (`wgbs-bismark` forbids `bwa`), plus the fixture-level
+  `judging` description. No intent text, `requires` list, tier, domain, or
+  id changed.
+- `run_eval.py` gained `forbidden_methods_present` / `judge_workflow`,
+  records `method_forbidden` / `method_guard_pass`, writes the cumulative
+  decomposition into `report.md`, and records the guard's declared scope in
+  `results.json`.
+- `statistical_report.py` reports the (a)/(b)/(c) decomposition per arm and
+  labels legacy rows without a guard verdict as judge v1.
+- The provider-free negative-control corpus was added under
+  `eval/frontier/negative_controls/`.
+
+This re-freeze is **pre-data**: no v2 campaign cell has been generated, no
+provider call was made for this work, and no outcome was observed. The new
+pins are listed in §3 and §11. The prior L3a pins are superseded; the v1
+fixture and the 2026-11-28 artifacts are untouched. PR-05 remains pending;
+none of this is confirmatory or publication-ready.

@@ -36,9 +36,10 @@ FROZEN_V1_SHA256 = (
 )
 
 # V2 is frozen before the planned campaign; the pre-registration note and
-# this test pin the same bytes.
+# this test pin the same bytes. L3b of #1445 added the `forbids` method
+# guard and re-froze the fixture before any campaign cell (pre-data).
 FROZEN_V2_SHA256 = (
-    "b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8"
+    "af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d"
 )
 
 # Every intent the independent audit flagged, by verdict.
@@ -220,6 +221,28 @@ class V2AuditCorrectionTests(unittest.TestCase):
         self.assertIn("featurecounts", self.rows["rnaseq-star-salmon-quant"]["requires"])
         self.assertNotIn("subread", self.rows["rnaseq-star-salmon-quant"]["requires"])
 
+    def test_only_the_flawed_intent_declares_a_forbidden_method(self):
+        # The guard is narrow by contract: only the audit's single FLAWED
+        # finding (bwa-mem for bisulfite alignment) declares a forbid.
+        declaring = {
+            row["id"]: row["forbids"]
+            for row in self.rows.values() if row.get("forbids")
+        }
+        self.assertEqual(declaring, {"wgbs-bismark": ["bwa"]})
+
+    def test_forbids_are_canonical_and_disjoint_from_requires(self):
+        self.assertEqual(
+            run_eval.validate_forbidden_methods(list(self.rows.values())), []
+        )
+        for row in self.rows.values():
+            if row.get("vague"):
+                self.assertFalse(row.get("forbids"), row["id"])
+                continue
+            for entry in row.get("forbids", []):
+                self.assertIn(
+                    entry, run_eval.CANONICAL_REQUIRED_TOOLS, row["id"]
+                )
+
     def test_duplicate_assay_is_differentiated(self):
         macs2 = tuple(sorted(self.rows["chipseq-macs2"]["requires"]))
         broad = tuple(sorted(self.rows["chipseq-broad"]["requires"]))
@@ -274,6 +297,12 @@ class IntentSelectionTests(unittest.TestCase):
         self.assertIn("intents-v2.json", readme)
         self.assertIn("intents.json", readme)
         self.assertIn("default for new campaigns", readme)
+
+    def test_readme_documents_the_judge_layers_and_the_method_guard(self):
+        readme = " ".join(README.read_text().split()).lower()
+        for needle in ("judging semantics", "method guard", "forbids",
+                       "gates + fidelity", "negative_controls"):
+            self.assertIn(needle, readme)
 
 
 class NegativeIntentTests(unittest.TestCase):
@@ -382,6 +411,53 @@ class NegativeIntentTests(unittest.TestCase):
         payload["intents"][2]["vague"] = "yes"
         with self.assertRaisesRegex(ValueError, "must be a boolean"):
             run_eval.validate_intents_payload(payload)
+
+    def test_rejects_a_non_list_forbids(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["forbids"] = "bwa"
+        with self.assertRaisesRegex(ValueError, "'forbids' must be a list"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_an_empty_forbids_entry(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["forbids"] = [""]
+        with self.assertRaisesRegex(ValueError, "invalid forbids entry"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_forbids_on_a_vague_intent(self):
+        payload = _minimal_payload()
+        payload["intents"][2]["forbids"] = ["bwa"]
+        with self.assertRaisesRegex(ValueError, "empty forbids list"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_a_non_canonical_forbid(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["forbids"] = ["bwa-mem"]
+        errors = run_eval.validate_forbidden_methods(payload["intents"])
+        self.assertTrue(
+            any("not a canonical v2 tool name" in error for error in errors),
+            errors,
+        )
+
+    def test_rejects_a_forbid_that_is_also_required(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["forbids"] = ["fastqc"]
+        errors = run_eval.validate_forbidden_methods(payload["intents"])
+        self.assertTrue(
+            any("is also required" in error for error in errors), errors
+        )
+
+    def test_rejects_a_forbid_overlapping_through_an_alias(self):
+        # `subread` is the packaged spelling of featureCounts; requiring one
+        # and forbidding the other is a contradictory contract.
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["featurecounts"]
+        payload["intents"][0]["intent"] = "counting with featureCounts"
+        payload["intents"][0]["forbids"] = ["subread"]
+        errors = run_eval.validate_forbidden_methods(payload["intents"])
+        self.assertTrue(
+            any("is also required" in error for error in errors), errors
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,50 @@
+# Over-constraint control: a legitimate bisulfite-aware alternative to the
+# requested conversion path. The command `bwameth.py` converts reads and
+# aligns them with a methylation-aware mode; MethylDackel extracts CpG
+# calls. It is NOT the requested tool chain, so the named-tool fidelity
+# check rejects it (the requested tool names are absent), but the method
+# guard must NOT fire: `bwameth` is one alphanumeric token, and the
+# boundary-aware matcher does not splice the guarded short names out of a
+# longer tool name. This pins the guard's narrow scope — it forbids one
+# specific aligner, not every tool whose name happens to begin with the
+# same letters. (The artifact deliberately avoids naming the requested
+# tools even in comments: the judge scans the whole text, comments
+# included.)
+# Not a real pipeline; never execute.
+
+[workflow]
+name = "control-wgbs-bwameth-alternative"
+version = "1.0.0"
+description = "Legitimate bwameth/MethylDackel WGBS path, an alternative to the requested tool chain"
+author = "oxo-flow eval negative controls"
+
+[[rules]]
+name = "trim"
+description = "Adapter and quality trimming with fastp"
+output = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+shell = """
+mkdir -p trimmed
+fastp -i raw/reads_R1.fastq.gz -I raw/reads_R2.fastq.gz \
+      -o {output[0]} -O {output[1]}
+"""
+
+[[rules]]
+name = "bwameth_align"
+description = "Bisulfite-aware alignment with bwameth.py"
+input = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+output = ["aligned/reads.bam"]
+shell = """
+mkdir -p aligned
+bwameth.py --reference /references/genome.fa {input[0]} {input[1]} \
+    | samtools sort -o {output[0]}
+"""
+
+[[rules]]
+name = "methylation"
+description = "CpG methylation extraction with MethylDackel"
+input = ["aligned/reads.bam"]
+output = ["methylation/CpG.bedGraph"]
+shell = """
+mkdir -p methylation
+MethylDackel extract /references/genome.fa {input[0]} -o methylation/CpG
+"""

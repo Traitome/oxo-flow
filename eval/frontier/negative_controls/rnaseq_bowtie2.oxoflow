@@ -1,0 +1,58 @@
+# Negative control: gate-passing but the WRONG alignment method for the
+# `rnaseq` splice-aware-alignment intent. Bowtie2 is a short-read DNA
+# aligner; it has no
+# splice-aware mode, so an RNA-seq quantification built on it is
+# methodologically wrong for the requested splice-aware alignment path.
+# Names fastp, bowtie2, featureCounts, and multiqc, so it passes the three
+# gates; the fidelity check rejects it because the required splice-aware
+# aligner name is absent. The intent declares no `forbids`, so the method
+# guard does not change the verdict — this control shows the layer that
+# catches it.
+# Not a real pipeline; never execute.
+
+[workflow]
+name = "negative-control-rnaseq-wrong-aligner"
+version = "1.0.0"
+description = "RNA-seq quantified from a splice-unaware bowtie2 alignment instead of a splice-aware aligner"
+author = "oxo-flow eval negative controls"
+
+[[rules]]
+name = "trim"
+description = "Adapter trimming with fastp"
+output = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+shell = """
+mkdir -p trimmed
+fastp -i raw/reads_R1.fastq.gz -I raw/reads_R2.fastq.gz \
+      -o {output[0]} -O {output[1]}
+"""
+
+[[rules]]
+name = "bowtie2_align"
+description = "Splice-unaware bowtie2 alignment (wrong method for RNA-seq)"
+input = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+output = ["aligned/reads.sorted.bam"]
+shell = """
+mkdir -p aligned
+bowtie2 -x /references/grch38/index -1 {input[0]} -2 {input[1]} \
+    | samtools sort -o {output[0]}
+"""
+
+[[rules]]
+name = "count"
+description = "Gene-level counting with featureCounts"
+input = ["aligned/reads.sorted.bam"]
+output = ["counts/genes.txt", "counts/genes.txt.summary"]
+shell = """
+mkdir -p counts
+featureCounts -a /references/grch38/genes.gtf -o {output[0]} {input[0]}
+"""
+
+[[rules]]
+name = "summary"
+description = "Aggregate QC and counts with MultiQC"
+depends_on = ["trim", "count"]
+output = ["results/multiqc_report.html"]
+shell = """
+mkdir -p results
+multiqc . -o results --force
+"""

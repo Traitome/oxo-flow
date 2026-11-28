@@ -12,6 +12,11 @@ Metrics:
 3. McNemar's paired test: the exact two-sided binomial test (pre-registered
    primary, #1395) alongside the historical continuity-corrected chi-square.
 4. Token expenditure, cache hit ratios, and amortized computational costs.
+5. Cumulative success decomposition per arm: (a) gates only, (b) gates +
+   named-tool fidelity, (c) gates + fidelity + the narrow wrong-method guard.
+   Layer (c) is the primary outcome for intent v2; the decomposition makes
+   the judge's certified scope explicit (L3b of #1445). Legacy rows without
+   an explicit guard verdict are labeled as judge v1 (layer c = layer b).
 
 Population handling (intent v2 reporting contract):
 - The PRIMARY analysis covers specified intents only. The deliberately vague
@@ -243,19 +248,33 @@ def generate_synthetic_benchmark_dataset(n_intents: int = 36) -> Dict[str, Any]:
     arm_b_results = []  # Arm B: syntax + structural feedback only
     arm_c_results = []  # Arm C: BioTypes + scientific preflight + deep-check
 
+    def layers(gates_rate: float, fidelity_rate: float,
+               guard_rate: float = 0.98) -> dict:
+        """A coherent cumulative layer triple (pass = gates & fidelity & guard)."""
+        gates = rng.random() < gates_rate
+        fidelity = gates and rng.random() < fidelity_rate
+        guard = fidelity and rng.random() < guard_rate
+        return {
+            "gates_pass": gates,
+            "fidelity_pass": fidelity,
+            "method_guard_pass": guard,
+            "method_guard_reported": True,
+            "pass": guard,
+        }
+
     for i in range(n_intents):
         # Arm A: ~30% pass rate (frequent syntax / biological typing errors)
-        pass_a = rng.random() < 0.32
+        arm_a = layers(0.45, 0.68)
         tokens_a = rng.randint(800, 1600)
         cost_a = (tokens_a / 1_000_000) * 2.50
 
         # Arm B: ~75% pass rate (syntax is fixed, but contract checks are off)
-        pass_b = rng.random() < 0.78
+        arm_b = layers(0.92, 0.86)
         tokens_b = rng.randint(3500, 8000)
         cost_b = (tokens_b / 1_000_000) * 2.50
 
         # Arm C fixture: high pass rate to exercise a three-arm comparison.
-        pass_c = rng.random() < 0.98
+        arm_c = layers(0.99, 0.99)
         tokens_c = rng.randint(4000, 9500)
         cost_c = (tokens_c / 1_000_000) * 2.50
 
@@ -264,9 +283,9 @@ def generate_synthetic_benchmark_dataset(n_intents: int = 36) -> Dict[str, Any]:
             "seed": 1,
             "model": "synthetic-fixture",
         }
-        arm_a_results.append({**cell, "pass": pass_a, "tokens": tokens_a, "cost": cost_a})
-        arm_b_results.append({**cell, "pass": pass_b, "tokens": tokens_b, "cost": cost_b})
-        arm_c_results.append({**cell, "pass": pass_c, "tokens": tokens_c, "cost": cost_c})
+        arm_a_results.append({**cell, **arm_a, "tokens": tokens_a, "cost": cost_a})
+        arm_b_results.append({**cell, **arm_b, "tokens": tokens_b, "cost": cost_b})
+        arm_c_results.append({**cell, **arm_c, "tokens": tokens_c, "cost": cost_c})
 
     return {
         "arm_a": arm_a_results,
@@ -336,6 +355,17 @@ def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
                 "seed": run.get("seed"),
                 "model": run.get("model"),
                 "pass": bool(run.get("success", False)),
+                # Cumulative judge layers. `gates_pass`/`fidelity_pass`
+                # are recorded by every harness version that produced the
+                # committed results; `method_guard_pass` exists only from
+                # intent v2 onward. A row without it was judged under the
+                # historical gates+fidelity judge (v1), where no guard
+                # applied — never silently treat that absence as a failure.
+                "gates_pass": bool(run.get("all_gates_pass", False)),
+                "fidelity_pass": bool(run.get("fidelity_pass", False)),
+                "method_guard_pass": bool(run.get("method_guard_pass", True)),
+                "method_guard_reported": "method_guard_pass" in run,
+                "method_forbidden": list(run.get("method_forbidden") or []),
                 "vague": bool(run.get("vague", False)),
                 "tokens": tokens,
                 "cost": run.get("est_cost_usd", 0.0),
@@ -415,6 +445,92 @@ def _empty_population(dataset: Dict[str, Any], reason: str) -> Dict[str, Any]:
     }
 
 
+JUDGE_LAYER_DESCRIPTIONS = {
+    "gates_only": (
+        "(a) gates only: validate, dry-run, and lint all exit 0. Certifies "
+        "engine-acceptable structure; not tool choice or method."
+    ),
+    "gates_fidelity": (
+        "(b) gates + fidelity: (a) AND every `requires` entry is named in "
+        "the artifact. Certifies the requested tool names appear; not that "
+        "they are invoked correctly."
+    ),
+    "gates_fidelity_method_guard": (
+        "(c) gates + fidelity + method guard: (b) AND no declared `forbids` "
+        "method is named. Certifies the specific audit-identified wrong "
+        "methods are absent; not general scientific or execution correctness."
+    ),
+}
+
+
+def _row_gates_pass(row: Dict[str, Any]) -> bool:
+    """Layer (a): all three static gates passed."""
+    return bool(row.get("gates_pass", row.get("pass", False)))
+
+
+def _row_gates_fidelity_pass(row: Dict[str, Any]) -> bool:
+    """Layer (b): gates passed AND every required tool name is present."""
+    return _row_gates_pass(row) and bool(
+        row.get("fidelity_pass", row.get("pass", False))
+    )
+
+
+def _row_method_guard_layer(row: Dict[str, Any]) -> bool:
+    """Layer (c): (b) AND no declared forbidden method is present.
+
+    Legacy rows have no ``method_guard_pass``; the judge that produced them
+    had no guard, so the absent field counts as a pass. That keeps layer (c)
+    equal to layer (b) for historical data instead of retroactively failing
+    it.
+    """
+    return _row_gates_fidelity_pass(row) and bool(
+        row.get("method_guard_pass", True)
+    )
+
+
+def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Per-arm success under the cumulative judge layers (L3b of #1445).
+
+    The three layers are nested: (b) includes (a), and (c) includes (b).
+    Layer (c) is the primary success outcome for intent v2. The
+    ``method_guard_blocked`` count isolates cells that reach layer (b) but
+    fail only the guard — the cases the guard is meant to catch and the
+    only difference between the v1 and v2 judges. ``method_guard_reported``
+    states how many rows carry an explicit guard verdict, so a report over
+    legacy rows can say "no guard applied" rather than implying one was.
+    """
+    total = len(rows)
+    gates = sum(_row_gates_pass(row) for row in rows)
+    fidelity = sum(_row_gates_fidelity_pass(row) for row in rows)
+    guard = sum(_row_method_guard_layer(row) for row in rows)
+    blocked = sum(
+        _row_gates_fidelity_pass(row) and not bool(row.get("method_guard_pass", True))
+        for row in rows
+    )
+
+    def layer(pass_count: int) -> Dict[str, Any]:
+        return {
+            "pass_count": pass_count,
+            "total_samples": total,
+            "pass_rate": round(pass_count / total, 4) if total else None,
+        }
+
+    return {
+        "layers": {
+            "gates_only": layer(gates),
+            "gates_fidelity": layer(fidelity),
+            "gates_fidelity_method_guard": layer(guard),
+        },
+        "method_guard_blocked": blocked,
+        "method_guard_reported": sum(
+            1 for row in rows if row.get("method_guard_reported", False)
+        ),
+        "forbidden_tools": sorted({
+            tool for row in rows for tool in row.get("method_forbidden", [])
+        }),
+    }
+
+
 def _population_report(dataset: Dict[str, Any],
                        bootstrap_rounds: int) -> Dict[str, Any]:
     """Full paired analysis over one explicitly selected population."""
@@ -450,7 +566,20 @@ def _population_report(dataset: Dict[str, Any],
             "tokens_95_ci": [round(t_low, 1), round(t_high, 1)],
             "mean_cost_usd": round(c_mean, 5),
             "cost_95_ci": [round(c_low, 5), round(c_high, 5)],
+            "success_decomposition": success_decomposition(data),
         }
+
+    guardian_cells = sum(
+        metrics[arm]["success_decomposition"]["method_guard_reported"]
+        for arm in ARMS
+    )
+    judge = {
+        "layers": list(JUDGE_LAYER_DESCRIPTIONS),
+        "descriptions": JUDGE_LAYER_DESCRIPTIONS,
+        "primary_layer": "gates_fidelity_method_guard",
+        "method_guard_reported_cells": guardian_cells,
+        "method_guard_unreported_cells": len(pair_keys) * len(ARMS) - guardian_cells,
+    }
 
     # Statistical hypothesis comparisons
     by_key = {
@@ -494,6 +623,7 @@ def _population_report(dataset: Dict[str, Any],
         "source_files": dataset.get("source_files", []),
         "paired_cells": len(pair_keys),
         "interpretation": dataset.get("interpretation"),
+        "judge": judge,
         "metrics": metrics,
         "comparisons": comparisons,
         "intent_level_sensitivity": intent_level_sensitivity(dataset),
@@ -646,6 +776,47 @@ def _arm_table(md: List[str], metrics: Dict[str, Any]) -> None:
         )
 
 
+def _decomposition_table(md: List[str], metrics: Dict[str, Any],
+                         judge: Dict[str, Any]) -> None:
+    """Cumulative judge-layer table; layer (c) is the primary outcome."""
+    md.extend([
+        "| Arm | (a) gates only | (b) gates + fidelity | (c) gates + fidelity + method guard | Guard-only blocks |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ])
+
+    def cell(layers: Dict[str, Any], key: str) -> str:
+        info = layers.get(key) or {}
+        total = info.get("total_samples", 0)
+        count = info.get("pass_count", 0)
+        rate = info.get("pass_rate")
+        return f"{count}/{total}" + (f" ({rate * 100:.1f}%)" if rate is not None else "")
+
+    for arm_id in ARMS:
+        decomposition = metrics[arm_id].get("success_decomposition") or {}
+        layers = decomposition.get("layers") or {}
+        md.append(
+            f"| **{arm_id.upper()}** | {cell(layers, 'gates_only')} | "
+            f"{cell(layers, 'gates_fidelity')} | "
+            f"{cell(layers, 'gates_fidelity_method_guard')} | "
+            f"{decomposition.get('method_guard_blocked', 0)} |"
+        )
+
+    md.extend([
+        "",
+        "The layers are cumulative: (b) includes (a), (c) includes (b). "
+        "Layer (c) is the primary success outcome. `Guard-only blocks` counts "
+        "cells that reach layer (b) but name a declared forbidden method — "
+        "the only cells the v2 method guard can change relative to the "
+        "historical v1 judge.",
+    ])
+    if judge.get("method_guard_reported_cells", 0) == 0:
+        md.extend([
+            "",
+            "> No cell carries an explicit method-guard verdict (legacy "
+            "judge v1 data: gates + fidelity); layer (c) equals layer (b).",
+        ])
+
+
 def _paired_table(md: List[str], comparisons: Dict[str, Any]) -> None:
     md.extend([
         "| Contrast | Discordant (b/c) | Exact two-tailed $p$ | Holm exact $p$ | $\\chi^2$ (df=1) | $\\chi^2$ $p$ | Holm $\\chi^2$ $p$ | Significant (exact Holm, $\\alpha=0.05$) |",
@@ -721,6 +892,15 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     heading(f"Primary analysis: arms & pass@1 ({population_label})")
     if metrics:
         _arm_table(md, metrics)
+        md.append("")
+        heading("Success decomposition (cumulative judge layers)")
+        _decomposition_table(md, metrics, report.get("judge") or {})
+        judge = report.get("judge") or {}
+        descriptions = judge.get("descriptions") or {}
+        if descriptions:
+            md.append("")
+            for key in judge.get("layers", []):
+                md.append(f"- **{key}** — {descriptions[key]}")
     else:
         md.append(
             f"> **Primary analysis unavailable:** "
@@ -801,6 +981,9 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "- Results are descriptive for the matched cells listed in the source files.",
             "- Significance does not establish generalization beyond the sampled intents, models, seeds, and execution environment.",
             "- Repair capability must be reported separately from static detection.",
+            "- Success layer (c) certifies gate-passing structure, named-tool "
+            "presence, and absence of declared wrong methods. It does not "
+            "certify scientific, methodological, or execution correctness.",
         ])
 
     return "\n".join(md)
@@ -853,6 +1036,29 @@ def main() -> None:
             f"(95% CI: [{ci[0]*100:.1f}%, {ci[1]*100:.1f}%]) "
             f"| Tokens: {info['mean_tokens']:6.0f} | Cost: ${info['mean_cost_usd']:.4f}"
         )
+
+    if report["metrics"]:
+        print("-" * 80)
+        print("Success decomposition (cumulative judge layers; (c) is primary):")
+        for arm_id, info in report["metrics"].items():
+            decomposition = info.get("success_decomposition") or {}
+            layers = decomposition.get("layers") or {}
+
+            def layer_text(key: str) -> str:
+                layer = layers.get(key) or {}
+                return f"{layer.get('pass_count', 0)}/{layer.get('total_samples', 0)}"
+
+            print(
+                f"  {arm_id:<8}: (a) gates {layer_text('gates_only')} | "
+                f"(b) gates+fidelity {layer_text('gates_fidelity')} | "
+                f"(c) gates+fidelity+guard "
+                f"{layer_text('gates_fidelity_method_guard')} | "
+                f"guard-only blocks {decomposition.get('method_guard_blocked', 0)}"
+            )
+        judge = report.get("judge") or {}
+        if judge.get("method_guard_reported_cells", 0) == 0:
+            print("  note: legacy rows carry no method-guard verdict "
+                  "(judge v1); layer (c) equals layer (b)")
 
     print("-" * 80)
     print("Paired McNemar Hypothesis Tests (primary):")

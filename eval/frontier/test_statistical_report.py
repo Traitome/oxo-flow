@@ -484,5 +484,167 @@ class VaguePopulationTests(unittest.TestCase):
         self.assertTrue(dataset["arm_a"][0]["vague"])
 
 
+class SuccessDecompositionTests(unittest.TestCase):
+    """Cumulative judge layers: (a) gates, (b) +fidelity, (c) +method guard."""
+
+    @staticmethod
+    def _dataset():
+        dataset = {
+            "evidence_mode": "measured_results",
+            "inferential": True,
+            "source_files": [],
+            "arm_a": [],
+            "arm_b": [],
+            "arm_c": [],
+        }
+        # Three cells per arm:
+        #  wgbs   gates ✓ fidelity ✓ guard ✗  (guard-only block)
+        #  rnaseq gates ✓ fidelity ✗ guard ✓  (fidelity block)
+        #  qc     gates ✓ fidelity ✓ guard ✓  (pass)
+        cells = {
+            "wgbs": (True, True, False, ["bwa"]),
+            "rnaseq": (True, False, True, []),
+            "qc": (True, True, True, []),
+        }
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            for intent_id, (gates, fidelity, guard, forbidden) in cells.items():
+                dataset[arm].append({
+                    "model": "m",
+                    "intent_id": intent_id,
+                    "seed": 1,
+                    "gates_pass": gates,
+                    "fidelity_pass": fidelity,
+                    "method_guard_pass": guard,
+                    "method_guard_reported": True,
+                    "method_forbidden": forbidden,
+                    "pass": gates and fidelity and guard,
+                    "tokens": 10,
+                    "cost": 0.01,
+                })
+        return dataset
+
+    def test_layers_are_cumulative_and_guard_blocks_are_isolated(self):
+        report = analyze_arms(self._dataset(), exclude_vague=False)
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            decomposition = report["metrics"][arm]["success_decomposition"]
+            layers = decomposition["layers"]
+            self.assertEqual(layers["gates_only"]["pass_count"], 3)
+            self.assertEqual(layers["gates_fidelity"]["pass_count"], 2)
+            self.assertEqual(
+                layers["gates_fidelity_method_guard"]["pass_count"], 1
+            )
+            self.assertEqual(decomposition["method_guard_blocked"], 1)
+            self.assertEqual(decomposition["method_guard_reported"], 3)
+            self.assertEqual(decomposition["forbidden_tools"], ["bwa"])
+        self.assertEqual(report["judge"]["method_guard_reported_cells"], 9)
+        self.assertEqual(report["judge"]["method_guard_unreported_cells"], 0)
+        self.assertEqual(
+            report["judge"]["primary_layer"], "gates_fidelity_method_guard"
+        )
+
+    def test_legacy_rows_without_a_guard_verdict_keep_layer_c_equal_to_b(self):
+        dataset = self._dataset()
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            for row in dataset[arm]:
+                row.pop("method_guard_pass")
+                row.pop("method_guard_reported")
+                row.pop("method_forbidden")
+                # Legacy judge: success == gates AND fidelity.
+                row["pass"] = row["gates_pass"] and row["fidelity_pass"]
+        report = analyze_arms(dataset, exclude_vague=False)
+        decomposition = report["metrics"]["arm_b"]["success_decomposition"]
+        layers = decomposition["layers"]
+        self.assertEqual(layers["gates_fidelity"]["pass_count"], 2)
+        self.assertEqual(
+            layers["gates_fidelity_method_guard"]["pass_count"], 2
+        )
+        self.assertEqual(decomposition["method_guard_blocked"], 0)
+        self.assertEqual(decomposition["method_guard_reported"], 0)
+        self.assertEqual(report["judge"]["method_guard_reported_cells"], 0)
+        self.assertEqual(report["judge"]["method_guard_unreported_cells"], 9)
+
+    def test_markdown_renders_the_decomposition_and_its_limits(self):
+        markdown = render_markdown_report(
+            analyze_arms(self._dataset(), exclude_vague=False)
+        )
+        self.assertIn("Success decomposition (cumulative judge layers)", markdown)
+        self.assertIn("(a) gates only", markdown)
+        self.assertIn("(b) gates + fidelity", markdown)
+        self.assertIn("(c) gates + fidelity + method guard", markdown)
+        self.assertIn("Guard-only blocks", markdown)
+        self.assertIn("does not certify scientific", markdown)
+
+    def test_markdown_labels_legacy_rows_that_have_no_guard_verdict(self):
+        dataset = self._dataset()
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            for row in dataset[arm]:
+                row.pop("method_guard_pass")
+                row.pop("method_guard_reported")
+                row.pop("method_forbidden")
+                row["pass"] = row["gates_pass"] and row["fidelity_pass"]
+        markdown = render_markdown_report(
+            analyze_arms(dataset, exclude_vague=False)
+        )
+        self.assertIn("legacy judge v1 data", markdown)
+        self.assertIn("layer (c) equals layer (b)", markdown)
+
+
+class HistoricalV1RegressionTests(unittest.TestCase):
+    """The committed 2026-11-28 analysis must not change under v2 judging.
+
+    Re-derives the all-cells statistics from the committed sanitized
+    manifest and requires exact equality with the committed stats artifact
+    (pass counts, raw/Edwards/exact/Holm p-values, discordant pairs). The
+    v2 method guard must be a no-op on these legacy rows (no row carries a
+    guard verdict; layer c equals layer b).
+    """
+
+    @staticmethod
+    def _committed():
+        repo = Path(__file__).resolve().parents[2]
+        data = repo / "docs" / "superpowers" / "audits" / "data"
+        results = data / "ai-synthesis-ablation-governed-2026-11-28-results.json"
+        stats = data / "ai-synthesis-ablation-governed-2026-11-28-stats.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "results.json").write_bytes(results.read_bytes())
+            dataset = load_benchmark_results(Path(tmp))
+        return dataset, json.loads(stats.read_text())
+
+    def test_recomputation_matches_the_committed_all_cells_statistics(self):
+        dataset, committed = self._committed()
+        report = analyze_arms(dataset, exclude_vague=False)
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            self.assertEqual(
+                report["metrics"][arm]["pass_count"],
+                committed["metrics"][arm]["pass_count"],
+                arm,
+            )
+            self.assertEqual(
+                report["metrics"][arm]["total_samples"],
+                committed["metrics"][arm]["total_samples"],
+                arm,
+            )
+        for pair, expected in committed["comparisons"].items():
+            actual = report["comparisons"][pair]
+            for key in ("b", "c", "p_value", "p_value_exact",
+                        "p_value_holm", "p_value_holm_exact"):
+                self.assertEqual(actual[key], expected[key], f"{pair}.{key}")
+
+    def test_legacy_rows_are_not_retroactively_guarded(self):
+        dataset, _ = self._committed()
+        report = analyze_arms(dataset, exclude_vague=False)
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            decomposition = report["metrics"][arm]["success_decomposition"]
+            self.assertEqual(decomposition["method_guard_blocked"], 0, arm)
+            self.assertEqual(decomposition["method_guard_reported"], 0, arm)
+            self.assertEqual(
+                decomposition["layers"]["gates_fidelity"]["pass_count"],
+                decomposition["layers"]
+                ["gates_fidelity_method_guard"]["pass_count"],
+                arm,
+            )
+        self.assertEqual(report["judge"]["method_guard_reported_cells"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

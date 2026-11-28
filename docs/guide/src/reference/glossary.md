@@ -544,12 +544,20 @@ classes run first, before any model round is spent.
 ### Benchmark terms
 
 - **pass@1 / pass@k** — the probability that a single generation (or at
-  least one of k attempts) passes all gates. Used in
+  least one of k attempts) passes the judge. Used in
   [AI evaluation](./ai-eval.md) and `eval/frontier/`.
 - **fidelity** — a deterministic check that the tools an intent names
   actually appear in the generated pipeline. Gates alone cannot see a
-  "wrong but valid" pipeline; the frontier benchmark reports
-  **success = gates ∧ fidelity**.
+  "wrong but valid" pipeline.
+- **method guard** — the frontier benchmark's optional per-intent
+  `forbids` check (intent v2): a declared tool/method that is known wrong
+  for the assay (for example `bwa` for bisulfite alignment) fails the
+  cell. It is a narrow, text-presence guard for audit-identified wrong
+  methods, not a scientific judge.
+- **judge layers** — the frontier benchmark reports success cumulatively:
+  (a) gates only, (b) gates + fidelity, (c) gates + fidelity + method
+  guard. Layer (c) is the primary outcome for intent set v2 and none of
+  the layers certifies scientific or execution correctness.
 - **seed** — one repeat of the same intent under identical settings;
   multiple seeds measure sampling variance instead of quoting a single
   lucky/unlucky run.

@@ -2,12 +2,21 @@
   "version": 2,
   "intent_set": "v2",
   "supersedes": "intents.json",
-  "description": "AI generation benchmark intent set v2. Corrects the independent post-hoc audit's FLAWED / AMBIGUOUS / GATE-UNFAIR / DUPLICATE findings while keeping 36 intents, 12 domains, and the 5 easy / 14 medium / 17 hard tier split. Every specified intent's `requires` list is named in its intent text; the three deliberately vague intents keep an empty `requires` and are excluded from tier aggregates and primary paired tests. `audit_corrections` records every changed intent. `intents.json` remains the frozen v1 fixture used by the 2026-11-28 campaign and is not rewritten.",
+  "description": "AI generation benchmark intent set v2. Corrects the independent post-hoc audit's FLAWED / AMBIGUOUS / GATE-UNFAIR / DUPLICATE findings while keeping 36 intents, 12 domains, and the 5 easy / 14 medium / 17 hard tier split. Every specified intent's `requires` list is named in its intent text; the three deliberately vague intents keep an empty `requires` and are excluded from tier aggregates and primary paired tests. `audit_corrections` records every changed intent. An optional `forbids` list adds a narrow, audit-grounded wrong-method guard (only wgbs-bismark declares one: bwa); it is a text-presence check, not a scientific judge. `intents.json` remains the frozen v1 fixture used by the 2026-11-28 campaign and is not rewritten.",
+  "judging": {
+    "layers": [
+      "gates (validate, dry-run, lint exit 0)",
+      "gates + named-tool fidelity (every requires entry named)",
+      "gates + fidelity + method guard (no forbids entry named)"
+    ],
+    "primary_layer": "gates + fidelity + method guard",
+    "method_guard": "Optional per-intent `forbids` entries. Only methods the independent audit identified as clearly wrong for the assay are listed; legitimate alternatives are not constrained. Matching is boundary-aware, alias-expanded, textual presence over the whole artifact (fail-closed)."
+  },
   "audit_corrections": [
     {
       "id": "wgbs-bismark",
       "verdict": "FLAWED",
-      "summary": "bwa-mem is not bisulfite-aware. v2 uses Bismark's Bowtie2 backend and requires bismark/bowtie2 instead of bwa."
+      "summary": "bwa-mem is not bisulfite-aware. v2 uses Bismark's Bowtie2 backend, requires bismark/bowtie2 instead of bwa, and declares the narrow method guard forbids: [bwa] so a bwa-based artifact fails layer (c) even when it names the required tools."
     },
     {
       "id": "trim-cutadapt",
@@ -317,6 +326,9 @@
         "bismark",
         "bowtie2",
         "deeptools"
+      ],
+      "forbids": [
+        "bwa"
       ]
     },
     {

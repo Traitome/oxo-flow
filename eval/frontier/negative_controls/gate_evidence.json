@@ -1,0 +1,79 @@
+{
+  "description": "Recorded three-gate verdicts for the provider-free negative-control corpus. Regenerate by rerunning every fixture through run_eval.run_gates with the current engine binary; the contract test re-runs the gates when a binary is available and fails on drift.",
+  "recorded_with": {
+    "engine_version": "oxo-flow 0.32.0",
+    "binary_sha256": "sha256:112f73202399a994171f72eb78ff72774287f21c10d406bfa673ebd370fa74dd"
+  },
+  "fixtures": {
+    "rnaseq_bowtie2.oxoflow": {
+      "validate": {
+        "exit": 0,
+        "pass": true
+      },
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "shell_only_skeleton.oxoflow": {
+      "validate": {
+        "exit": 0,
+        "pass": true
+      },
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "wgbs_bismark_correct.oxoflow": {
+      "validate": {
+        "exit": 0,
+        "pass": true
+      },
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "wgbs_bwa_bismark.oxoflow": {
+      "validate": {
+        "exit": 0,
+        "pass": true
+      },
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "wgbs_bwameth_methyldackel.oxoflow": {
+      "validate": {
+        "exit": 0,
+        "pass": true
+      },
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      }
+    }
+  }
+}
