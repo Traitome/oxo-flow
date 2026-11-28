@@ -1,7 +1,7 @@
 {
   "command": "provenance",
   "verify": {
-    "checkpoint": "/home/ubuntu/armB-arm64/work/.oxo-flow/checkpoint.json",
+    "checkpoint": "<ARM_DIR>/work/.oxo-flow/checkpoint.json",
     "cleaned": 0,
     "entries": [
       {

@@ -208,6 +208,11 @@ native-vs-emulated measurement.*
   `scripts/cross-arch-provenance-compare.sh`,
   `scripts/cross-arch-provenance-compare.py`.
 
+**Evidence sanitization (2026-11-29, epic #1445 L2b-1).** The committed arm
+records (checkpoints, verify JSON, logs) had absolute host paths replaced with
+neutral placeholders (`<REPO_ROOT>`, `<ARM_DIR>`, `<WORK_DIR>`). Artifact
+SHA-256 values, container/image digests, and the 8/8 verdict are unchanged.
+
 Reproduce:
 
 ```bash

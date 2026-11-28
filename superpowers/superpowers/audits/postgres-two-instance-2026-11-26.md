@@ -17,7 +17,9 @@ production-parity claim is made**.
 Raw output for the five new probes is committed at
 [`data/postgres-1402-campaign-2026-11-26.log`](data/postgres-1402-campaign-2026-11-26.log).
 The earlier probes' raw output stayed on the campaign host; the page records
-their measured values.
+their measured values. The committed log was path-sanitized on 2026-11-29
+(epic #1445 L2b-1): absolute host paths were replaced with neutral
+placeholders; probe outcomes and measured values are unchanged.
 
 ## Environment
 

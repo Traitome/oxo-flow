@@ -5,7 +5,7 @@
   "role": "post-hoc descriptive acceptance controls; never in the FA denominator",
   "generated_at": "2026-11-27T17:21:59Z",
   "commit": "b771feb222ba58a5845e860bdd84034e9f096719",
-  "binary": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a5361f7d77789467a/target/debug/oxo-flow",
+  "binary": "<REPO_ROOT>/target/debug/oxo-flow",
   "binary_sha256": "463d15e618e28d4e694bc3aab472fe53a11188266e8f3f61a344e3099a820b0a",
   "engine_version": "oxo-flow 0.32.0",
   "manifest": "docs/superpowers/preregistration/prerun/C1-governed-supplement-2026-11-28.json",
@@ -102,5 +102,6 @@
     "codes_correct": 7,
     "codes_fail": 0
   },
-  "stamp_note": "Mainline squash-merge stamp repair 2026-11-28: the #1396 PR was squash-merged as b771feb2; this stamp points at the mainline squash commit, which contains the identical sealed case tree. The original PR-branch run commit was 0204c1e44ea167b4598be8a27d6b67be13fea207; measured data, engine_commit, binary_sha256, and manifest binding are unchanged."
+  "stamp_note": "Mainline squash-merge stamp repair 2026-11-28: the #1396 PR was squash-merged as b771feb2; this stamp points at the mainline squash commit, which contains the identical sealed case tree. The original PR-branch run commit was 0204c1e44ea167b4598be8a27d6b67be13fea207; measured data, engine_commit, binary_sha256, and manifest binding are unchanged.",
+  "sanitization_note": "Post-hoc path sanitization 2026-11-29 (epic #1445 L2b-1): the absolute host path in `binary` was replaced with `<REPO_ROOT>/target/debug/oxo-flow`; measured data and binary_sha256 are unchanged."
 }

@@ -290,6 +290,11 @@ none occurred.
 The analysis script recomputes the interval from the committed per-case
 JSON, so the decision can be reproduced without rerunning the checker:
 `python3 scripts/biotype-truthset-governed-analysis.py <results.json>`.
+`make eval-tests` enforces this from the committed evidence:
+`eval/scripts/test_biotype_governed_decision.py` re-runs the sealed script
+and fails on any measured drift from the committed decision (a
+reproducibility gate, not a new analysis; post-hoc `stamp_note` /
+`generated_at` fields are excluded).
 
 ## 8. The pilot is exploratory, not confirmatory
 

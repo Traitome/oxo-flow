@@ -1,7 +1,7 @@
 {
   "command": "provenance",
   "verify": {
-    "checkpoint": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.checkpoint.json",
+    "checkpoint": "<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.checkpoint.json",
     "cleaned": 0,
     "cluster_images": {},
     "entries": [

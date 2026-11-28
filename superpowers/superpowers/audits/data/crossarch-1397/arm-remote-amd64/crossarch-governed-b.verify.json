@@ -1,7 +1,7 @@
 {
   "command": "provenance",
   "verify": {
-    "checkpoint": "/home/ubuntu/crossarch-1397-raw/crossarch-governed-b.checkpoint.json",
+    "checkpoint": "<ARM_DIR>/crossarch-governed-b.checkpoint.json",
     "cleaned": 0,
     "cluster_images": {},
     "entries": [

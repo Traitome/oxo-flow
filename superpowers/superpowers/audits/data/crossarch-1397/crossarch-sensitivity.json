@@ -11,7 +11,7 @@
   },
   "remediation": "epic #1445 L2a",
   "source_results": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json",
-  "source_results_sha256": "809be892859911cfccc6989d3c07628f3f192eadb6ad55b76d988f696744f217",
+  "source_results_sha256": "f9f81948d591095a9f85a02faf655d146881bd5bd37f97d6036d50764f38277c",
   "units": {
     "artifact_pre_registered": {
       "ci_lower": 0.8575264022774753,

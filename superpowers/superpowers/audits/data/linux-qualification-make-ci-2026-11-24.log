@@ -5754,11 +5754,11 @@ diff -q crates/oxo-flow-cli/assets/SKILL.md docs/guide/src/SKILL.md >/dev/null 2
 canonical version: 0.32.0
 all version locations agree ✓
 cargo audit --no-fetch 2>&1 || cargo audit
-      Loaded 1395 security advisories (from /home/ubuntu/.cargo/advisory-db)
+      Loaded 1395 security advisories (from <CARGO_HOME>/advisory-db)
     Scanning Cargo.lock for vulnerabilities (514 crate dependencies)
 cargo deny check
 warning[duplicate]: found 2 duplicate entries for crate 'base64'
-   ┌─ /home/ubuntu/qual/oxo-flow-qual/Cargo.lock:13:1
+   ┌─ <REPO_ROOT>/Cargo.lock:13:1
    │  
 13 │ ╭ base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
 14 │ │ base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
@@ -5780,7 +5780,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'base64'
          └── oxo-flow v0.32.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'foldhash'
-   ┌─ /home/ubuntu/qual/oxo-flow-qual/Cargo.lock:66:1
+   ┌─ <REPO_ROOT>/Cargo.lock:66:1
    │  
 66 │ ╭ foldhash 0.1.5 registry+https://github.com/rust-lang/crates.io-index
 67 │ │ foldhash 0.2.0 registry+https://github.com/rust-lang/crates.io-index
@@ -5802,7 +5802,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'foldhash'
                  └── (dev) oxo-flow-core v0.32.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
-   ┌─ /home/ubuntu/qual/oxo-flow-qual/Cargo.lock:80:1
+   ┌─ <REPO_ROOT>/Cargo.lock:80:1
    │  
 80 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
 81 │ │ getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
@@ -5865,7 +5865,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
          └── oxo-flow-ai v0.32.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'hashbrown'
-   ┌─ /home/ubuntu/qual/oxo-flow-qual/Cargo.lock:85:1
+   ┌─ <REPO_ROOT>/Cargo.lock:85:1
    │  
 85 │ ╭ hashbrown 0.15.5 registry+https://github.com/rust-lang/crates.io-index
 86 │ │ hashbrown 0.17.1 registry+https://github.com/rust-lang/crates.io-index
@@ -5885,7 +5885,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'hashbrown'
              └── (dev) oxo-flow-core v0.32.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'syn'
-    ┌─ /home/ubuntu/qual/oxo-flow-qual/Cargo.lock:209:1
+    ┌─ <REPO_ROOT>/Cargo.lock:209:1
     │  
 209 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
 210 │ │ syn 3.0.4 registry+https://github.com/rust-lang/crates.io-index
@@ -6148,7 +6148,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
               └── tinystr v0.8.4 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-sys'
-    ┌─ /home/ubuntu/qual/oxo-flow-qual/Cargo.lock:277:1
+    ┌─ <REPO_ROOT>/Cargo.lock:277:1
     │  
 277 │ ╭ windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index
 278 │ │ windows-sys 0.61.2 registry+https://github.com/rust-lang/crates.io-index
@@ -6228,7 +6228,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-sys'
           └── walkdir v2.5.0 (*)
 
 warning[advisory-not-detected]: advisory was not encountered
-   ┌─ /home/ubuntu/qual/oxo-flow-qual/deny.toml:92:12
+   ┌─ <REPO_ROOT>/deny.toml:92:12
    │
 92 │ ignore = ["RUSTSEC-2026-0459", "RUSTSEC-2026-0543"]
    │            ━━━━━━━━━━━━━━━━━ no crate matched advisory criteria
@@ -6270,16 +6270,16 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
     Checking sqlx v0.9.0
     Checking oxo-license v0.1.1
     Checking utoipa v6.0.0
-    Checking oxo-flow-core v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-core)
-    Checking oxo-flow-ai v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-ai)
+    Checking oxo-flow-core v0.32.0 (<REPO_ROOT>/crates/oxo-flow-core)
+    Checking oxo-flow-ai v0.32.0 (<REPO_ROOT>/crates/oxo-flow-ai)
     Checking toml_edit v0.25.15+spec-1.1.0
- Documenting oxo-flow-core v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-core)
- Documenting oxo-flow-ai v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-ai)
-    Checking oxo-flow-web v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-web)
- Documenting oxo-flow-web v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-web)
- Documenting oxo-flow-cli v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-cli)
+ Documenting oxo-flow-core v0.32.0 (<REPO_ROOT>/crates/oxo-flow-core)
+ Documenting oxo-flow-ai v0.32.0 (<REPO_ROOT>/crates/oxo-flow-ai)
+    Checking oxo-flow-web v0.32.0 (<REPO_ROOT>/crates/oxo-flow-web)
+ Documenting oxo-flow-web v0.32.0 (<REPO_ROOT>/crates/oxo-flow-web)
+ Documenting oxo-flow-cli v0.32.0 (<REPO_ROOT>/crates/oxo-flow-cli)
     Finished `dev` profile [unoptimized] target(s) in 45.04s
-   Generated /home/ubuntu/qual/oxo-flow-qual/target/doc/oxo_flow_ai/index.html and 3 other files
+   Generated <REPO_ROOT>/target/doc/oxo_flow_ai/index.html and 3 other files
 cd frontend && npm install --no-audit --no-fund && npm run lint
 
 added 231 packages in 6s
@@ -6341,7 +6341,7 @@ added 437 packages in 5s
 > oxo-flow@0.32.0 generate
 > node scripts/generate-completions.mjs
 
-generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budget:3, engine:11, cluster:8, citation:4, plugins:4, webhook:8, ai:8, rules:54, rules.resources:10, rules.environment:11, rules.scatter:4, rules.transform:4, rules.expand_inputs:2, rules.resource_hint:4, rules.types:2) → /home/ubuntu/qual/oxo-flow-qual/editors/vscode/src/generated/oxoflow-completions.json (30.9 KB)
+generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budget:3, engine:11, cluster:8, citation:4, plugins:4, webhook:8, ai:8, rules:54, rules.resources:10, rules.environment:11, rules.scatter:4, rules.transform:4, rules.expand_inputs:2, rules.resource_hint:4, rules.types:2) → <REPO_ROOT>/editors/vscode/src/generated/oxoflow-completions.json (30.9 KB)
 
 > oxo-flow@0.32.0 unit-test
 > node --test --test-reporter=spec "out/test/unit/**/*.test.js"
@@ -6442,7 +6442,7 @@ generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budg
 > oxo-flow@0.32.0 generate
 > node scripts/generate-completions.mjs
 
-generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budget:3, engine:11, cluster:8, citation:4, plugins:4, webhook:8, ai:8, rules:54, rules.resources:10, rules.environment:11, rules.scatter:4, rules.transform:4, rules.expand_inputs:2, rules.resource_hint:4, rules.types:2) → /home/ubuntu/qual/oxo-flow-qual/editors/vscode/src/generated/oxoflow-completions.json (30.9 KB)
+generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budget:3, engine:11, cluster:8, citation:4, plugins:4, webhook:8, ai:8, rules:54, rules.resources:10, rules.environment:11, rules.scatter:4, rules.transform:4, rules.expand_inputs:2, rules.resource_hint:4, rules.types:2) → <REPO_ROOT>/editors/vscode/src/generated/oxoflow-completions.json (30.9 KB)
 
 > oxo-flow@0.32.0 bundle
 > node esbuild.mjs
@@ -6479,4 +6479,4 @@ Executing prepublish script 'npm run vscode:prepublish'...
       ├─ overview.md [0.57 KB]
       └─ validate-run.md [0.75 KB]
 
-[42m[30m DONE [39m[49m Packaged: /home/ubuntu/qual/oxo-flow-qual/editors/vscode/oxo-flow-0.32.0.vsix (15 files, 41.98 KB)
+[42m[30m DONE [39m[49m Packaged: <REPO_ROOT>/editors/vscode/oxo-flow-0.32.0.vsix (15 files, 41.98 KB)

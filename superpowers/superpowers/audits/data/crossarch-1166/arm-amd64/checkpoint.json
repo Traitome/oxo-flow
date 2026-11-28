@@ -28,9 +28,9 @@
       "retries": 0
     }
   },
-  "workflow_path": "/home/ubuntu/crossarch-1166/cross-arch-provenance-container.oxoflow",
+  "workflow_path": "<WORK_DIR>/cross-arch-provenance-container.oxoflow",
   "workflow_git_sha": "4b21018f9b3975ce3a9796ce0e9a126c35e6bd65",
-  "workdir": "/home/ubuntu/armA-amd64/work",
+  "workdir": "<ARM_DIR>/work",
   "checksums": {
     "data/bytes.bin": "sha256:103066039ffcce85ebb793b744cae7e0017cd660c2bb6dff327ecbfe55212f75",
     "data/bytes.bin.gz": "sha256:62de65398cfb8c3a523eeb8707ae1b65c5318003328d08d408db5f996ab1b536",
@@ -72,7 +72,7 @@
       "exit_code": 0,
       "started_at": "2026-11-19T19:53:07.337926476Z",
       "finished_at": "2026-11-19T19:53:07.668914897Z",
-      "command": "docker run --rm --user $(id -u):$(id -g) -v '/home/ubuntu/armA-amd64/work':'/home/ubuntu/armA-amd64/work' -w '/home/ubuntu/armA-amd64/work' 'crossarch1166:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'python3 -c \"print('\\''%.17g'\\'' % sum(1.0/i for i in range(1, 1001)))\" > float.txt\n# Many FP values in one file: magnifies any per-operation rounding drift.\npython3 -c \"\nvals = [1.0/i for i in range(1, 2001)]\nimport math\nprint('\\''%.17g'\\'' % math.fsum(vals))\nprint('\\''%.17g'\\'' % sum(vals))\nprint('\\''%.17g'\\'' % (sum(vals) - math.fsum(vals)))\n\" > float_series.txt\n'",
+      "command": "docker run --rm --user $(id -u):$(id -g) -v '<ARM_DIR>/work':'<ARM_DIR>/work' -w '<ARM_DIR>/work' 'crossarch1166:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'python3 -c \"print('\\''%.17g'\\'' % sum(1.0/i for i in range(1, 1001)))\" > float.txt\n# Many FP values in one file: magnifies any per-operation rounding drift.\npython3 -c \"\nvals = [1.0/i for i in range(1, 2001)]\nimport math\nprint('\\''%.17g'\\'' % math.fsum(vals))\nprint('\\''%.17g'\\'' % sum(vals))\nprint('\\''%.17g'\\'' % (sum(vals) - math.fsum(vals)))\n\" > float_series.txt\n'",
       "stderr_tail": "",
       "stdout_tail": "",
       "status": "success"
@@ -81,7 +81,7 @@
       "exit_code": 0,
       "started_at": "2026-11-19T19:53:07.692410439Z",
       "finished_at": "2026-11-19T19:53:08.018662371Z",
-      "command": "docker run --rm --user $(id -u):$(id -g) -v '/home/ubuntu/armA-amd64/work':'/home/ubuntu/armA-amd64/work' -w '/home/ubuntu/armA-amd64/work' 'crossarch1166:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'mkdir -p '\\''data'\\''\nmkdir -p data\n: > data/payload.txt\nfor i in $(seq 1 64); do echo \"line $i value $((i * 37 % 97))\" >> data/payload.txt; done\n# Fixed byte pattern (no /dev/urandom): exercises raw binary output.\npython3 -c \"import sys; sys.stdout.buffer.write(bytes((i*53+7) % 256 for i in range(4096)))\" > data/bytes.bin\n'",
+      "command": "docker run --rm --user $(id -u):$(id -g) -v '<ARM_DIR>/work':'<ARM_DIR>/work' -w '<ARM_DIR>/work' 'crossarch1166:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'mkdir -p '\\''data'\\''\nmkdir -p data\n: > data/payload.txt\nfor i in $(seq 1 64); do echo \"line $i value $((i * 37 % 97))\" >> data/payload.txt; done\n# Fixed byte pattern (no /dev/urandom): exercises raw binary output.\npython3 -c \"import sys; sys.stdout.buffer.write(bytes((i*53+7) % 256 for i in range(4096)))\" > data/bytes.bin\n'",
       "stderr_tail": "",
       "stdout_tail": "",
       "status": "success"
@@ -90,7 +90,7 @@
       "exit_code": 0,
       "started_at": "2026-11-19T19:53:08.035357732Z",
       "finished_at": "2026-11-19T19:53:08.365284662Z",
-      "command": "docker run --rm --user $(id -u):$(id -g) -v '/home/ubuntu/armA-amd64/work':'/home/ubuntu/armA-amd64/work' -w '/home/ubuntu/armA-amd64/work' 'crossarch1166:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'mkdir -p '\\''data'\\''\n{ sort data/payload.txt | wc -l ; sort -u data/payload.txt | head -3 ; } > summary.txt\ngzip -n -c data/payload.txt > data/payload.txt.gz\ngzip -n -c data/bytes.bin > data/bytes.bin.gz\nsha256sum data/payload.txt data/bytes.bin > manifest.sha256\n'",
+      "command": "docker run --rm --user $(id -u):$(id -g) -v '<ARM_DIR>/work':'<ARM_DIR>/work' -w '<ARM_DIR>/work' 'crossarch1166:pin' sh -c 'if command -v bash >/dev/null 2>&1; then exec bash -c \"$1\"; else exec sh -c \"$1\"; fi' sh 'mkdir -p '\\''data'\\''\n{ sort data/payload.txt | wc -l ; sort -u data/payload.txt | head -3 ; } > summary.txt\ngzip -n -c data/payload.txt > data/payload.txt.gz\ngzip -n -c data/bytes.bin > data/bytes.bin.gz\nsha256sum data/payload.txt data/bytes.bin > manifest.sha256\n'",
       "stderr_tail": "",
       "stdout_tail": "",
       "status": "success"

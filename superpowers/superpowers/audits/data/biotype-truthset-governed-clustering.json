@@ -63,7 +63,7 @@
   },
   "remediation": "epic #1445 L2a",
   "source_results": "docs/superpowers/audits/data/biotype-truthset-governed-results.json",
-  "source_results_sha256": "404e5d59fed8ac40beb174609edaa3b432833cbbaaad6e8c704ddb3259a3e57f",
+  "source_results_sha256": "8b306e75ed4fcef4464f8a3a357888e07b89423763eb288b5491509561cbe094",
   "units": {
     "blocking_code_post_hoc": {
       "below_frozen_n_min": true,

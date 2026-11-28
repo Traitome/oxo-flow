@@ -16,7 +16,7 @@
         "staged-tag": "crossarch1397:pin",
         "staging": "pre-staged"
       },
-      "dir": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64",
+      "dir": "<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64",
       "identity": {
         "binary-sha256": "9ce0065a42e60afe17dcb3308a9e430813301ea8e01bbf2964a75d14719236d6",
         "cpu-model": "Apple M5",
@@ -77,7 +77,7 @@
         "staged-tag": "crossarch1397:pin",
         "staging": "pre-staged"
       },
-      "dir": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64",
+      "dir": "<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64",
       "identity": {
         "binary-sha256": "aef9eecc49a09d177bcdbe102f309f64891935f2f18858fd441193c009b0cefd",
         "cpu-model": "unknown",
@@ -528,7 +528,7 @@
       "total": 3
     }
   },
-  "corpus_path": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/scripts/cross-arch-provenance-governed-corpus.json",
+  "corpus_path": "<REPO_ROOT>/scripts/cross-arch-provenance-governed-corpus.json",
   "corpus_sha256": "33a7531882f266dc067ba705b91863eacb709dee36bc00c2720aa0e6aba20bfa",
   "decision": {
     "category": "INVALID",
@@ -634,51 +634,51 @@
     "reasons": [
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-local-arm64/crossarch-governed-a checkpoint: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-a.checkpoint.json'"
+        "detail": "arm-local-arm64/crossarch-governed-a checkpoint: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-a.checkpoint.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-local-arm64/crossarch-governed-a verify: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-a.verify.json'"
+        "detail": "arm-local-arm64/crossarch-governed-a verify: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-a.verify.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-local-arm64/crossarch-governed-a independent hashes: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-a.artifacts.sha256'"
+        "detail": "arm-local-arm64/crossarch-governed-a independent hashes: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-a.artifacts.sha256'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-local-arm64/crossarch-governed-b checkpoint: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.checkpoint.json'"
+        "detail": "arm-local-arm64/crossarch-governed-b checkpoint: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.checkpoint.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-local-arm64/crossarch-governed-b verify: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.verify.json'"
+        "detail": "arm-local-arm64/crossarch-governed-b verify: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.verify.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-local-arm64/crossarch-governed-b independent hashes: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.artifacts.sha256'"
+        "detail": "arm-local-arm64/crossarch-governed-b independent hashes: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64/crossarch-governed-b.artifacts.sha256'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-remote-amd64/crossarch-governed-a checkpoint: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-a.checkpoint.json'"
+        "detail": "arm-remote-amd64/crossarch-governed-a checkpoint: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-a.checkpoint.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-remote-amd64/crossarch-governed-a verify: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-a.verify.json'"
+        "detail": "arm-remote-amd64/crossarch-governed-a verify: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-a.verify.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-remote-amd64/crossarch-governed-a independent hashes: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-a.artifacts.sha256'"
+        "detail": "arm-remote-amd64/crossarch-governed-a independent hashes: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-a.artifacts.sha256'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-remote-amd64/crossarch-governed-b checkpoint: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-b.checkpoint.json'"
+        "detail": "arm-remote-amd64/crossarch-governed-b checkpoint: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-b.checkpoint.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-remote-amd64/crossarch-governed-b verify: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-b.verify.json'"
+        "detail": "arm-remote-amd64/crossarch-governed-b verify: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-b.verify.json'"
       },
       {
         "code": "ARM_EVIDENCE_MISSING",
-        "detail": "arm-remote-amd64/crossarch-governed-b independent hashes: [Errno 2] No such file or directory: '/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-b.artifacts.sha256'"
+        "detail": "arm-remote-amd64/crossarch-governed-b independent hashes: [Errno 2] No such file or directory: '<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64/crossarch-governed-b.artifacts.sha256'"
       },
       {
         "code": "ENGINE_COMMIT_MISMATCH",
@@ -946,5 +946,6 @@
       }
     ],
     "valid": false
-  }
+  },
+  "sanitization_note": "Post-hoc path sanitization 2026-11-29 (epic #1445 L2b-1): absolute host paths were replaced with neutral placeholders; measured values are unchanged."
 }
