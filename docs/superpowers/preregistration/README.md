@@ -1,8 +1,10 @@
 # Pre-Registration and Evidence Governance — Task 4.0
 
-**Status: artifacts frozen at version 1.0.5 (amendments 1–11; amendment 6 is
+**Status: artifacts frozen at version 1.0.5 (amendments 1–12; amendment 6 is
 the #1166 parameter freeze; amendment 11 defines the governed pre-sign-off
-data status and makes PR-05 v1.1.0); independent sign-off PENDING. #1163 and
+data status and makes PR-05 v1.1.0; amendment 12 updates the
+comparative-benchmark reference engine pins without changing any
+PR-01..PR-06 text); independent sign-off PENDING. #1163 and
 #1166 have collected governed pre-sign-off data (under amendments 2 and 6
 respectively; #1163's erratum/PR-04 caveat are amendments 4–5); #1164 and
 #1165 have collected no pre-sign-off data under this protocol.** Task 4.0 is
@@ -134,7 +136,7 @@ not. It must be updated only by amendment.
 
 | Item | Status |
 | :--- | :--- |
-| PR-01 through PR-06 written | Yes, version 1.0.5 (amendments 1–11), frozen; PR-05 is 1.1.0 with sign-off PENDING |
+| PR-01 through PR-06 written | Yes, version 1.0.5 (amendments 1–12; amendment 12 is reference-pin-only and changes no PR-01..PR-06 text), frozen; PR-05 is 1.1.0 with sign-off PENDING |
 | Manifest hashes recorded | Yes; verify with `shasum -a 256 -c MANIFEST.sha256`. Current manifest `7f27300563fcf2baaa82e07a9c68b67b3b757f44493917d6e9b6568b5c11d108`; the v1.0.0–v1.0.4 and pre-merge #1166 branch manifest hashes are retained in `AMENDMENTS.md` §2.1. |
 | Independent reviewer sign-off (#1163) | PENDING |
 | Independent reviewer sign-off (#1164) | PENDING |
