@@ -39,7 +39,7 @@ FROZEN_V1_SHA256 = (
 # this test pin the same bytes. L3b of #1445 added the `forbids` method
 # guard and re-froze the fixture before any campaign cell (pre-data).
 FROZEN_V2_SHA256 = (
-    "af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d"
+    "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2"
 )
 
 # Every intent the independent audit flagged, by verdict.
@@ -456,6 +456,34 @@ class NegativeIntentTests(unittest.TestCase):
         payload["intents"][0]["forbids"] = ["subread"]
         errors = run_eval.validate_forbidden_methods(payload["intents"])
         self.assertTrue(
+            any("is also required" in error for error in errors), errors
+        )
+
+    def test_rejects_a_forbid_that_the_guard_matches_in_a_requirement(self):
+        # `bwa` and `bwa-mem2` are not aliases, but the guard matcher treats
+        # `bwa-mem2` as the BWA aligner, so requiring it while forbidding
+        # `bwa` is an unsatisfiable contract. The overlap check must use the
+        # guard's boundary matcher, not a spelling-set intersection.
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["bwa-mem2"]
+        payload["intents"][0]["intent"] = "alignment with bwa-mem2"
+        payload["intents"][0]["forbids"] = ["bwa"]
+        errors = run_eval.validate_forbidden_methods(payload["intents"])
+        self.assertTrue(
+            any("is also required" in error and "bwa-mem2" in error
+                for error in errors),
+            errors,
+        )
+
+    def test_allows_a_forbid_next_to_the_documented_bwa_meth_exception(self):
+        # `bwa-meth` is a legitimate bisulfite aligner, not the BWA aligner,
+        # so forbidding `bwa` does not conflict with a `bwa-meth` requirement.
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["bwa-meth"]
+        payload["intents"][0]["intent"] = "bisulfite alignment with bwa-meth"
+        payload["intents"][0]["forbids"] = ["bwa"]
+        errors = run_eval.validate_forbidden_methods(payload["intents"])
+        self.assertFalse(
             any("is also required" in error for error in errors), errors
         )
 

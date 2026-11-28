@@ -145,6 +145,15 @@ TOOL_ALIASES = {
     "cellranger-arc": ("cell ranger arc",),
 }
 
+# Documented compound names a forbidden token must NOT match: the legitimate
+# alternative's name is the forbidden token plus one of these suffixes,
+# joined by a non-alphanumeric separator (`bwa-meth`, `bwa meth`). `bwa-meth`
+# is a bisulfite-aware aligner (executable `bwameth.py`), not the BWA aligner,
+# so the WGBS guard must not fire on the package/environment spelling.
+FORBID_COMPOUND_SUFFIXES = {
+    "bwa": ("meth",),
+}
+
 # USD per 1M tokens. Defaults mirror the repo's own cost constant
 # (crates/oxo-flow-ai/src/types.rs: deepseek-v4-pro 0.28 in / 1.10 out,
 # pricing as of 2026-08). Add per-model overrides here as needed.
@@ -297,7 +306,9 @@ def extract_toml(text: str) -> str | None:
     return None
 
 
-def _tool_name_pattern(name: str) -> str | None:
+def _tool_name_pattern(
+    name: str, not_followed_by: tuple[str, ...] = ()
+) -> str | None:
     """Regex fragment for one tool spelling, with word boundaries.
 
     Case and separators inside a name are flexible (`fastq-screen`,
@@ -305,12 +316,27 @@ def _tool_name_pattern(name: str) -> str | None:
     `bismark_genome_preparation`), but the pattern never splices two
     separate alphanumeric tokens: `fast processing` does not contain
     `fastp`, and `first array` does not contain `star`.
+
+    ``not_followed_by`` lists documented compound suffixes that make the
+    matched token a different, legitimate tool (the method guard passes
+    ``("meth",)`` for ``bwa`` so `bwa-meth`/`bwa meth` is not read as the
+    BWA aligner). Each suffix must be separated by a non-alphanumeric and
+    must not itself continue into a longer token.
     """
     chunks = re.findall(r"[a-z0-9]+", name.lower())
     if not chunks:
         return None
     body = r"[^a-z0-9]+".join(re.escape(chunk) for chunk in chunks)
-    return rf"(?<![a-z0-9]){body}(?![a-z0-9])"
+    pattern = rf"(?<![a-z0-9]){body}(?![a-z0-9])"
+    for suffix in not_followed_by:
+        suffix_chunks = re.findall(r"[a-z0-9]+", suffix.lower())
+        if not suffix_chunks:
+            continue
+        suffix_body = r"[^a-z0-9]+".join(
+            re.escape(chunk) for chunk in suffix_chunks
+        )
+        pattern += rf"(?!(?:[^a-z0-9]+){suffix_body}(?![a-z0-9]))"
+    return pattern
 
 
 def _canonical_requirement_name(name: str) -> str:
@@ -360,12 +386,28 @@ def requirement_group_key(group: str) -> str:
     return "|".join(sorted(names))
 
 
-def _name_patterns(names) -> list[str]:
+def _name_patterns(names, not_followed_by: tuple[str, ...] = ()) -> list[str]:
     """Boundary-aware regex fragments for a set of accepted spellings."""
     return [
-        pattern for pattern in (_tool_name_pattern(name) for name in names)
+        pattern for pattern in
+        (_tool_name_pattern(name, not_followed_by=not_followed_by)
+         for name in names)
         if pattern
     ]
+
+
+def _forbid_patterns(entry: str) -> list[str]:
+    """Regex fragments for one `forbids` entry (method-guard semantics).
+
+    Shared by the matcher and the contract validator so a forbid's effective
+    scope cannot drift between them: the documented compound exceptions
+    (e.g. `bwa-meth`) are applied in both places.
+    """
+    canonical = _canonical_requirement_name(entry.strip().lower())
+    return _name_patterns(
+        _equivalent_requirement_names(entry),
+        not_followed_by=FORBID_COMPOUND_SUFFIXES.get(canonical, ()),
+    )
 
 
 def missing_required_tools(text: str, requires: list[str]) -> list[str]:
@@ -401,16 +443,17 @@ def forbidden_methods_present(text: str, forbids: list[str]) -> list[str]:
     fail-closed: a comment or an ``echo`` that merely mentions the
     forbidden tool fails the cell. This is a narrow guard for specific
     audit-identified wrong methods, not a scientific judge, and it does
-    not inspect invocations. Legitimate alternatives whose spelling does
-    not match a whole token (e.g. ``bwa`` must not match the bisulfite
-    aligner ``bwameth``) are left alone.
+    not inspect invocations. Legitimate alternatives are left alone: a
+    distinct token such as ``bwameth``/``bwameth.py`` never matches, and
+    the documented compound exception ``bwa-meth``/``bwa meth`` is not
+    read as the ``bwa`` aligner (see ``FORBID_COMPOUND_SUFFIXES``).
     """
     if not forbids:
         return []
     haystack = text.lower()
     found = []
     for entry in forbids:
-        patterns = _name_patterns(_equivalent_requirement_names(entry))
+        patterns = _forbid_patterns(entry)
         if any(re.search(pattern, haystack) for pattern in patterns):
             found.append(entry)
     return found
@@ -594,6 +637,13 @@ def validate_forbidden_methods(rows: list[dict]) -> list[str]:
     also be required (a contract that both requires and forbids the same
     tool is contradictory and would fail every correct artifact).
 
+    The require/forbid overlap is evaluated with the guard's own boundary
+    matcher, not a spelling-set intersection: forbidding `bwa` conflicts
+    with requiring `bwa-mem2` because the guard matches `bwa-mem2` as the
+    `bwa` aligner, even though the two spellings are not aliases. The
+    documented compound exceptions apply here too (`bwa` does not conflict
+    with `bwa-meth`).
+
     Returns a list of human-readable errors (empty = clean).
     """
     errors: list[str] = []
@@ -603,9 +653,11 @@ def validate_forbidden_methods(rows: list[dict]) -> list[str]:
             if forbids:
                 errors.append(f"{row['id']}: vague intents must not carry forbids")
             continue
-        required: set[str] = set()
-        for group in row.get("requires", []):
-            required |= requirement_alternatives(group)
+        required = sorted({
+            spelling
+            for group in row.get("requires", [])
+            for spelling in requirement_alternatives(group)
+        })
         for entry in forbids:
             name = entry.strip().lower()
             if name not in CANONICAL_REQUIRED_TOOLS:
@@ -613,11 +665,15 @@ def validate_forbidden_methods(rows: list[dict]) -> list[str]:
                     f"{row['id']}: forbids entry {entry!r} is not a "
                     "canonical v2 tool name"
                 )
-            overlap = _equivalent_requirement_names(name) & required
-            if overlap:
+            patterns = _forbid_patterns(entry)
+            conflicts = [
+                spelling for spelling in required
+                if any(re.search(pattern, spelling) for pattern in patterns)
+            ]
+            if conflicts:
                 errors.append(
                     f"{row['id']}: forbids entry {entry!r} is also required "
-                    f"(spellings {sorted(overlap)})"
+                    f"(matching spellings {conflicts})"
                 )
     return errors
 

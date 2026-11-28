@@ -190,8 +190,8 @@ itself is not rewritten; this note records the correction.
   (`validate --json`, `dry-run --json`, `lint --json`, exit 0) plus the
   harness's deterministic named-tool substring fidelity check. Success =
   all three gates pass AND fidelity passes. No LLM judge, and **no method
-  guard existed** for this campaign; §3.6 separates the layers and records
-  the v2 addition.
+  guard existed** for this campaign; §3.5.7 separates the layers and
+  records the v2 addition.
 - **Exclusions:** primary analysis is intention-to-treat over all
   attempted cells (a provider transport/timeout failure is a failure).
   A per-protocol sensitivity excludes only mechanically classified
@@ -388,8 +388,9 @@ the guard.
 The guard is deliberately narrow (intent set v2, `forbids`): only
 `wgbs-bismark` declares one — `bwa` — because the audit identified
 bwa-mem as the single clearly wrong method. The matcher is
-boundary-aware and alias-expanded over the whole artifact; `bwameth`
-(a legitimate bisulfite aligner) is not matched. A provider-free
+boundary-aware and alias-expanded over the whole artifact; the legitimate
+bisulfite aligner spellings `bwameth`, `bwa-meth`, and `bwa meth` are not
+matched (the last by a documented compound exception). A provider-free
 negative-control corpus under `eval/frontier/negative_controls/`
 reproduces the WGBS counterexample and pins the verdicts: the invalid
 BWA→Bismark workflow passes (a) and (b) and fails only (c); the

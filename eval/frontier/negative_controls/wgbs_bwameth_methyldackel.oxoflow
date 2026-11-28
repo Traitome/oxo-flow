@@ -1,15 +1,15 @@
 # Over-constraint control: a legitimate bisulfite-aware alternative to the
-# requested conversion path. The command `bwameth.py` converts reads and
-# aligns them with a methylation-aware mode; MethylDackel extracts CpG
-# calls. It is NOT the requested tool chain, so the named-tool fidelity
-# check rejects it (the requested tool names are absent), but the method
-# guard must NOT fire: `bwameth` is one alphanumeric token, and the
-# boundary-aware matcher does not splice the guarded short names out of a
-# longer tool name. This pins the guard's narrow scope — it forbids one
-# specific aligner, not every tool whose name happens to begin with the
-# same letters. (The artifact deliberately avoids naming the requested
-# tools even in comments: the judge scans the whole text, comments
-# included.)
+# requested conversion path. The command `bwameth.py` (installed from the
+# `bwa-meth` conda package below) converts reads and aligns them with a
+# methylation-aware mode; MethylDackel extracts CpG calls. It is NOT the
+# requested tool chain, so the named-tool fidelity check rejects it (the
+# requested tool names are absent), but the method guard must NOT fire:
+# `bwameth`/`bwa-meth` name a different, legitimate aligner, and the guard's
+# documented compound exception plus its token boundaries leave them alone.
+# This pins the guard's narrow scope — it forbids one specific aligner, not
+# every tool whose name happens to begin with the same letters. (The
+# artifact deliberately avoids naming the requested tools even in comments:
+# the judge scans the whole text, comments included.)
 # Not a real pipeline; never execute.
 
 [workflow]
@@ -38,6 +38,9 @@ mkdir -p aligned
 bwameth.py --reference /references/genome.fa {input[0]} {input[1]} \
     | samtools sort -o {output[0]}
 """
+
+[rules.environment]
+conda = "bioconda::bwa-meth=0.2.7 bioconda::samtools=1.24"
 
 [[rules]]
 name = "methylation"

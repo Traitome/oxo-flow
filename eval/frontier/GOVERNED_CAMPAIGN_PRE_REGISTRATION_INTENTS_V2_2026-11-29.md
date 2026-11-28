@@ -69,7 +69,7 @@ Frozen invariants:
 ## 3. Intent set, hash pinning, and judging
 
 - **Fixture:** `eval/frontier/intents-v2.json`, SHA-256
-  `af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d`.
+  `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2`.
   The campaign command selects it with `--intents-version v2` (the default)
   or `--intents <path>`. Before the first cell the operator MUST verify the
   SHA-256 against this note; after the run, the campaign `results.json` must
@@ -77,13 +77,13 @@ Frozen invariants:
   silently use a different fixture).
 - **Harness hashes at freeze:**
   - `eval/frontier/run_eval.py`
-    `5d8594e2d8a2a81a9fbb96665581fe8d17545eb613046a0d8dee2879d5501ad4`
+    `72eb2a762b8d249d4ea15ef705d373a969cc4f93d01fcf0e73dd58462f65aab1`
   - `eval/frontier/statistical_report.py`
     `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5`
   - `eval/frontier/test_intents_contract.py`
-    `fe7f4e6a326da2368a09b0a3a2f74a48266a4321a0e66c539c21b37e20810c10`
+    `ad547f382fc06ab4aeb57ec30a3a593ee47fd5f341035a95bba1494d4b59a549`
   - `eval/frontier/test_negative_controls.py`
-    `03c6c2567d78d6e1ef3facfaa6c4e0f3653f476b46189b59cb085aaac976d6a4`
+    `b6d2de48050d4723422d325cda694997c9a34e74e8fc88620d7181ef7afd976d`
     (provider-free judge controls; pinned because it re-verifies the
     fixture's `forbids` contract and the negative-control verdicts)
 - **Population:** 36 intents, 12 domains, 5 easy / 14 medium / 17 hard,
@@ -105,8 +105,11 @@ Frozen invariants:
   (b), and (c) per arm and isolates the cells whose verdict changes only
   because of the guard. The guard is fail-closed textual presence over the
   whole artifact (a comment or `echo` naming the forbidden tool fails the
-  cell), boundary-aware (a legitimate `bwameth` does not match `bwa`), and
-  it is not a scientific judge. There is no LLM judge. None of the layers
+  cell), boundary-aware (the legitimate bisulfite aligners `bwameth` and
+  the documented package spelling `bwa-meth`/`bwa meth` do not match
+  `bwa`), and it is not a scientific judge. The require/forbid overlap check
+  uses the same boundary matcher (so `forbids: [bwa]` conflicts with
+  `requires: [bwa-mem2]`). There is no LLM judge. None of the layers
   certifies biological, methodological, or execution correctness.
 - Structured gate output (`.json`/`.err`) is retained per cell.
 - **Negative controls (provider-free):**
@@ -115,8 +118,25 @@ Frozen invariants:
   counterexample (passes a/b, fails c), a wrong-aligner RNA-seq control
   (fails b), the shell-only skeleton that passes every layer (the residual
   blind spot), a correct Bismark/Bowtie2 WGBS control, and a legitimate
-  `bwameth` alternative that must not trip the guard. They make no
-  provider call.
+  `bwa-meth`/`bwameth.py` alternative (with a real conda package spec) that
+  must not trip the guard. They make no provider call.
+- **Negative-control corpus hashes at re-freeze (SHA-256):** the oracle
+  `negative_controls.json` pins every fixture and the gate evidence; this
+  note pins the oracle and the pinning test.
+  - `negative_controls/negative_controls.json`
+    `cceaf1fb643d13877be0666489a3231cdf6f3b30aa1c77d9bb75003fd8a0e816`
+  - `negative_controls/gate_evidence.json`
+    `4e119fe6ea8f9fb5362d74fee49b9734831b85df32d5f6e7311466ffa7a8bcd0`
+  - `negative_controls/rnaseq_bowtie2.oxoflow`
+    `54a499e68ec934a6a085b9c3949540c3cea541ee1f437359664dc42033a81f6b`
+  - `negative_controls/shell_only_skeleton.oxoflow`
+    `6e3c2c773bec7b7c7ecb5d254e57a1b60f20539e626006820e19d7ecfa62661c`
+  - `negative_controls/wgbs_bismark_correct.oxoflow`
+    `94a39c295a4655e72bb2a2bd410f71ff4fb79ed91dcb15065993c39ff6202203`
+  - `negative_controls/wgbs_bwa_bismark.oxoflow`
+    `3cb04158c27503eb87cf326774eb5a79c19b1b96dbccc16da82b6910df40f4d3`
+  - `negative_controls/wgbs_bwameth_methyldackel.oxoflow`
+    `1bb91e02eedffacb53330370c91c262285ce142d84db3fd8b716e14312cbb7b6`
 
 ## 4. Provider, model, temperature, and stability plan
 
@@ -298,12 +318,13 @@ reported only as a protocol check.
 | :--- | :--- |
 | Freeze date | 2026-11-29 (L3b re-freeze; see §12) |
 | Intent fixture | `eval/frontier/intents-v2.json` |
-| Intent fixture SHA-256 | `af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d` |
-| Harness SHA-256 | `5d8594e2d8a2a81a9fbb96665581fe8d17545eb613046a0d8dee2879d5501ad4` |
+| Intent fixture SHA-256 | `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2` |
+| Harness SHA-256 | `72eb2a762b8d249d4ea15ef705d373a969cc4f93d01fcf0e73dd58462f65aab1` |
 | Analysis SHA-256 | `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` |
 | Judge layers | (a) gates; (b) + fidelity; (c) + method guard (primary) |
-| Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa` |
-| Negative controls | `eval/frontier/negative_controls/` (provider-free) |
+| Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa`; documented `bwa-meth` compound exception |
+| Negative controls | `eval/frontier/negative_controls/` (provider-free; per-file hashes in §3) |
+| Negative-control oracle SHA-256 | `cceaf1fb643d13877be0666489a3231cdf6f3b30aa1c77d9bb75003fd8a0e816` |
 | Arms | A `unconstrained`, B `syntax-only`, C `full-contract` |
 | Toggle | Arm C alone passes `--ai-contract-feedback` |
 | Seeds | 1, 2, 3 |
@@ -339,7 +360,17 @@ per-intent method guard before any v2 generation:
 - `statistical_report.py` reports the (a)/(b)/(c) decomposition per arm and
   labels legacy rows without a guard verdict as judge v1.
 - The provider-free negative-control corpus was added under
-  `eval/frontier/negative_controls/`.
+  `eval/frontier/negative_controls/`; its oracle
+  (`negative_controls.json`, SHA-256
+  `cceaf1fb643d13877be0666489a3231cdf6f3b30aa1c77d9bb75003fd8a0e816`),
+  fixtures, and gate evidence are SHA-256-pinned in §3, and the oracle is
+  also pinned by this note's copy of that digest.
+- A post-review L3b revision (same pre-data window) added the documented
+  `bwa-meth` compound exception so the legitimate bisulfite aligner's
+  package spelling is not read as `bwa`, made the require/forbid overlap
+  check use the guard's boundary matcher (so `forbids: [bwa]` conflicts
+  with `requires: [bwa-mem2]`), and re-froze the fixture/harness pins
+  above.
 
 This re-freeze is **pre-data**: no v2 campaign cell has been generated, no
 provider call was made for this work, and no outcome was observed. The new

@@ -10,7 +10,7 @@
       "gates + fidelity + method guard (no forbids entry named)"
     ],
     "primary_layer": "gates + fidelity + method guard",
-    "method_guard": "Optional per-intent `forbids` entries. Only methods the independent audit identified as clearly wrong for the assay are listed; legitimate alternatives are not constrained. Matching is boundary-aware, alias-expanded, textual presence over the whole artifact (fail-closed)."
+    "method_guard": "Optional per-intent `forbids` entries. Only methods the independent audit identified as clearly wrong for the assay are listed; legitimate alternatives are not constrained. Matching is boundary-aware, alias-expanded, textual presence over the whole artifact (fail-closed), with documented compound exceptions: the legitimate `bwa-meth` package / `bwa meth` / `bwameth.py` spellings are not read as the BWA aligner."
   },
   "audit_corrections": [
     {

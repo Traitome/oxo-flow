@@ -323,9 +323,11 @@ unchanged and remains **not confirmatory**.
   The matcher reuses the fidelity tokenizer (boundary-aware,
   case/separator-tolerant) and expands the documented alias registry in
   both directions, fail-closed over the whole artifact. It does not splice
-  `bwa` out of the legitimate bisulfite aligner `bwameth`. The harness fails
-  the cell on a forbidden name (`method_forbidden` / `method_guard_pass`)
-  and reports it separately.
+  `bwa` out of the legitimate bisulfite aligner `bwameth`, and it carries a
+  documented compound exception so the package spelling `bwa-meth` /
+  `bwa meth` is not read as the BWA aligner. The harness fails the cell on
+  a forbidden name (`method_forbidden` / `method_guard_pass`) and reports
+  it separately.
 - **Decomposition.** `run_eval.py` writes layers (a)/(b)/(c) into
   `report.md`; `statistical_report.py` reports per-arm cumulative counts and
   isolates guard-only blocks, labeling legacy rows without a guard verdict.
@@ -343,8 +345,8 @@ unchanged and remains **not confirmatory**.
   the guard (no over-constraint).
 - **Re-freeze.** No AI/provider call was made. Intent v2 was re-frozen
   before any campaign cell: fixture
-  `af4ad590067bc3d2d370904c224c848cb94979df58fb8f43bc4560ee2c92f56d`,
-  harness `5d8594e2d8a2a81a9fbb96665581fe8d17545eb613046a0d8dee2879d5501ad4`,
+  `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2`,
+  harness `72eb2a762b8d249d4ea15ef705d373a969cc4f93d01fcf0e73dd58462f65aab1`,
   analysis `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5`.
   The pre-registration note's §12 records the superseded L3a pins.
 - **Residual.** The judge remains a structural/text proxy: a shell-only

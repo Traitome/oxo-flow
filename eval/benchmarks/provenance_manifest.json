@@ -99,24 +99,24 @@
         "cpu": "Mac17,2",
         "logical_cores": 10,
         "memory_bytes": 25769803776,
-        "os": "macOS 27.0.1 / Darwin 27.0.0 arm64"
+        "os": "macOS 27.2.1 / Darwin 27.2.0 arm64"
       },
       "inputs": [
         {
           "path": "eval/frontier/statistical_report.py",
-          "sha256": "b3c01b9d6ad7200f9930f22b80ef9e77a9fa8c2934754ebd2cfa6b343b22cf11"
+          "sha256": "eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5"
         },
         {
           "path": "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-          "sha256": "fe067e8ee6c485f43295c8da7e673c1a2093dc3e0f51d5e7e7185244e6d2a37f"
+          "sha256": "259fb94939d809df3fa83b9799bfd67221d290409bb1abcbce97efce2c90dd31"
         }
       ],
-      "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot is regenerated and byte-diffed by `make reports-regen` (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",
+      "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot was regenerated at L3b of #1445 (commit 73019935) for the cumulative judge decomposition and is non-inferential; `make reports-regen` byte-diffs it (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",
       "seeds": {
         "bootstrap_rng": 42,
         "synthetic_dataset_rng": 12345
       },
-      "source_commit": "cc211ae883a11e0c4c7ea31b939e6aca62248b26",
+      "source_commit": "730199353181a2164d52645aa1133fe709a78090",
       "tool_versions": {
         "python3": "3.13.9"
       }

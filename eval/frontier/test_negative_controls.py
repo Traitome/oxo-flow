@@ -14,6 +14,7 @@ three-gate exits; when an engine binary is available the gate step is
 re-run and compared, so stale evidence fails instead of aging silently.
 """
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -27,6 +28,9 @@ NEG = HERE / "negative_controls"
 MANIFEST = NEG / "negative_controls.json"
 EVIDENCE = NEG / "gate_evidence.json"
 V2 = HERE / "intents-v2.json"
+PRE_REGISTRATION_V2 = (
+    HERE / "GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md"
+)
 
 GATES = ("validate", "dry-run", "lint")
 COMPARED = (
@@ -176,6 +180,10 @@ class JudgeVerdictTests(unittest.TestCase):
 
     def test_legitimate_alternative_is_not_over_constrained_by_the_guard(self):
         text = (NEG / "wgbs_bwameth_methyldackel.oxoflow").read_text()
+        # The control carries the real conda package spelling and the
+        # executable spelling; neither is the BWA aligner.
+        self.assertIn("bwa-meth", text)
+        self.assertIn("bwameth.py", text)
         self.assertEqual(
             run_eval.forbidden_methods_present(text, ["bwa"]), []
         )
@@ -187,6 +195,33 @@ class JudgeVerdictTests(unittest.TestCase):
         # but the guard must not be the reason.
         self.assertTrue(judgment["method_guard_pass"])
         self.assertFalse(judgment["fidelity_pass"])
+
+
+class CorpusIntegrityTests(unittest.TestCase):
+    """The corpus oracle pins the fixtures; the note pins the oracle.
+
+    Pinning only this test file would let a coordinated fixture + oracle
+    edit keep the pinned test hash unchanged. The chain is therefore:
+    pre-registration note -> negative_controls.json (oracle + hashes) ->
+    fixtures + gate_evidence.json.
+    """
+
+    def test_every_corpus_file_matches_the_manifest_pinned_hashes(self):
+        manifest = _load(MANIFEST)
+        pinned = manifest.get("corpus_sha256")
+        self.assertIsInstance(pinned, dict)
+        on_disk = {path.name for path in NEG.glob("*.oxoflow")}
+        on_disk.add(EVIDENCE.name)
+        self.assertEqual(set(pinned), on_disk)
+        for name, digest in pinned.items():
+            actual = hashlib.sha256((NEG / name).read_bytes()).hexdigest()
+            self.assertEqual(actual, digest, name)
+
+    def test_manifest_hash_is_pinned_in_the_pre_registration(self):
+        digest = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+        note = PRE_REGISTRATION_V2.read_text()
+        self.assertIn(digest, note)
+        self.assertIn("negative_controls.json", note)
 
 
 class GateRerunTests(unittest.TestCase):

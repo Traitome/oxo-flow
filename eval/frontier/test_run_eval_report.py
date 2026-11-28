@@ -205,6 +205,32 @@ class MethodGuardTests(unittest.TestCase):
             run_eval.forbidden_methods_present("bt2 index", ["bowtie2"]), []
         )
 
+    def test_guard_allows_the_documented_bwa_meth_package_spelling(self):
+        # `bwa-meth` is the conda package name of the legitimate bisulfite
+        # aligner whose executable is `bwameth.py`. It is a documented
+        # compound exception, not the BWA aligner.
+        for text in (
+            "bwa-meth",
+            "bwa meth",
+            "bwa_meth",
+            "bioconda::bwa-meth=0.2.7",
+            "bwa-meth.py --reference genome.fa",
+        ):
+            self.assertEqual(
+                run_eval.forbidden_methods_present(text, ["bwa"]), [], text
+            )
+        # The exception is narrow: another real BWA use in the same artifact
+        # (or a longer non-excepted token) still fails the guard.
+        self.assertEqual(
+            run_eval.forbidden_methods_present(
+                "bioconda::bwa-meth=0.2.7\nbwa mem genome.fa reads.fq", ["bwa"]
+            ),
+            ["bwa"],
+        )
+        self.assertEqual(
+            run_eval.forbidden_methods_present("bwa-method", ["bwa"]), ["bwa"]
+        )
+
     def test_forbids_expand_through_the_documented_aliases(self):
         # Fail-closed: naming any documented spelling of the forbidden tool
         # fails the cell, and an alias entry catches its canonical spelling.

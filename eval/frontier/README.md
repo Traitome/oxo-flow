@@ -64,12 +64,14 @@ speculative prohibitions. The guard reuses the fidelity matcher
 (boundary-aware, case/separator-tolerant, expanded through the documented
 alias set in both directions) over the whole artifact: `bwa mem`, `bwa
 index`, `bwa-mem2`, and `BWA` all match, while the legitimate bisulfite
-aligner `bwameth` does not (its longer alphanumeric token does not splice).
-The guard is fail-closed textual presence — a comment or an `echo` that
-names a forbidden tool fails the cell — and it is not a scientific judge:
-it only encodes the specific audit findings, and it does not inspect
-invocations. A correct WGBS workflow and a legitimate alternative such as
-`bwameth` + MethylDackel are covered as controls in
+aligner spellings `bwameth`, `bwameth.py`, `bwa-meth`, and `bwa meth` do
+not (a distinct token is not spliced, and `bwa-meth` is a documented
+compound exception for the package of the same aligner). The guard is
+fail-closed textual presence — a comment or an `echo` that names a
+forbidden tool fails the cell — and it is not a scientific judge: it only
+encodes the specific audit findings, and it does not inspect invocations.
+A correct WGBS workflow and a legitimate alternative such as
+`bwa-meth`/`bwameth.py` + MethylDackel are covered as controls in
 [`negative_controls/`](negative_controls/).
 
 Token accounting: `syntax-only` and `full-contract` read the AI session archive
