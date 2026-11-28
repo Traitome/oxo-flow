@@ -1,0 +1,13 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:58:37.276269Z  INFO workflow run started (log: ./.oxo-flow/logs/oxo-flow.log) workflow=per-sample-qc version=0.1.0 git_sha="35682915de38b405fdb839d98c5a604e9a545cef" workdir=.
+2026-09-13T11:58:37.276313Z  INFO {"event":"workflow_started","timestamp":"2026-09-13T11:58:37.276302+00:00","total_rules":2,"workflow":"per-sample-qc"}
+DAG: 2 rules in execution order
+  1. qc_sample_cohort_sample;2
+  2. qc_sample_cohort_sample_1
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: qc_sample_cohort_sample;2
+2026-09-13T11:58:37.315313Z  INFO {"command":"","event":"rule_started","rule":"qc_sample_cohort_sample;2","timestamp":"2026-09-13T11:58:37.315307+00:00"}
+2026-09-13T11:58:37.315518Z  INFO {"duration_ms":0,"event":"rule_completed","rule":"qc_sample_cohort_sample;2","status":"failed","timestamp":"2026-09-13T11:58:37.315515+00:00"}
+  ✗ rule 'qc_sample_cohort_sample;2' failed: validation error: Wildcard 'sample' has value 'sample;2' outside the safe default character set (^[A-Za-z0-9._/-]+$)
+Error: workflow execution failed

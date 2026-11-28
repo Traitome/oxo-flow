@@ -1,0 +1,32 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: DeepSeek
+
+  Analyzing...
+
+Analysis Results
+
+[ERROR] global: Rules `count_reads` and `count_reads_alt` both write to the same output path `out/counts.txt`, creating a race condition and causing one result to overwrite the other → Give each rule a unique output such as `out/counts_wc.txt` and `out/counts_alt.txt`, then add a downstream rule if both counts must be combined or compared.
+
+[ERROR] count_reads: `wc -l < {input[0]}` reads a gzipped FASTQ directly, so it counts compressed newline bytes rather than reads; even on uncompressed FASTQ it would return 4× the read count → Replace with something like `zcat {input[0]} | awk 'END{print NR/4}' > {output[0]}` or use a dedicated read-counting tool such as `seqkit stats`/`seqtk`, and include `gzip`/`gawk` in the rule environment.
+
+[ERROR] count_reads_alt: `grep -c '^@' {input[0]}` does not decompress the gzipped FASTQ and may count meaningless binary/random lines; even on uncompressed FASTQ, quality lines beginning with `@` can inflate the count → Replace with `zcat {input[0]} | awk 'NR%4==1{n++} END{print n}' > {output[0]}` or a robust FASTQ-aware counting tool.
+
+[ERROR] count_reads: No `threads` or `memory` declared → Add `[rules.resources]` with explicit values, e.g. `threads = 1` and `memory = "1GB"`.
+
+[ERROR] count_reads_alt: No `threads` or `memory` declared → Add `[rules.resources]` with explicit values, e.g. `threads = 1` and `memory = "1GB"`.
+
+[WARNING] count_reads: No `[rules.environment]` or inline environment declared → Add `[rules.environment] conda = "coreutils=9.4"` (plus `gzip=1.13` and `gawk=5.3` if using the suggested shell fix), with pinned versions.
+
+[WARNING] count_reads_alt: No `[rules.environment]` or inline environment declared → Add `[rules.environment] conda = "grep=3.11"` (plus `gzip=1.13` and `gawk=5.3` if using the suggested shell fix), with pinned versions.
+
+[WARNING] global: The input `data/reads/sample_R1.fastq.gz` is neither produced by a dependency rule nor declared in a `[config]` table → Add `[config] reads = "data/reads/sample_R1.fastq.gz"` and reference `{config.reads}` in both rules so the external input is explicitly declared and validated.
+
+[INFO] global: No tool version pins are present because no environment is declared → Pin versions in the environments (e.g., coreutils, grep, gzip, gawk) for reproducibility.
+
+Summary: 5 errors, 3 warnings, 1 suggestion. The workflow has a fatal duplicate-output collision and both counting commands are invalid for gzipped FASTQ; add explicit resources, environments/version pins, and unique outputs before production use.
+
+Summary
+  5 errors, 3 warnings, 1 suggestions
+
+⚠ Fix errors before running this workflow.
+

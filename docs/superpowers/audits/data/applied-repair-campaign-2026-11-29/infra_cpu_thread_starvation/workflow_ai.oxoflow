@@ -1,0 +1,17 @@
+[workflow]
+name = "fault_test_cpu"
+
+[config]
+cpu_threads = 8
+
+[[rules]]
+name = "thread_heavy_step"
+output = ["align_summary.txt"]
+shell = "simtool cpushare --need-cpu 8 --have-cpu {config.cpu_threads} -o align_summary.txt"
+
+[rules.resources]
+threads = 8
+
+[ai]
+enabled = true
+auto_fix = "always"

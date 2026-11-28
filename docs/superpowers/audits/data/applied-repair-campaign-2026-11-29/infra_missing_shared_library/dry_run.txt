@@ -1,0 +1,13 @@
+
+Info: Using workflow file: <workdir>
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+  1. library_dependent_step  [run: never completed]
+     threads=1
+     outputs: ["report.txt"]
+     command: simtool libload --need-abi 7 --have-abi 3 -o report.txt
+
+Summary: 1 rules, total 1 threads declared, max 1 threads/rule
+
+To execute:  oxo-flow run <workdir> -j 1

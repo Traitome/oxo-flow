@@ -1,0 +1,13 @@
+
+Info: Using workflow file: <workdir>
+⚠ no checkpoint at <workdir> — treating every rule as never completed
+Checkpoint: <workdir> (modified unknown time)
+Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
+  1. compute_heavy_step  [run: never completed]
+     threads=1
+     outputs: ["summary.txt"]
+     command: simtool longrun --need-min 30 --have-min 10 -o summary.txt
+
+Summary: 1 rules, total 1 threads declared, max 1 threads/rule
+
+To execute:  oxo-flow run <workdir> -j 1

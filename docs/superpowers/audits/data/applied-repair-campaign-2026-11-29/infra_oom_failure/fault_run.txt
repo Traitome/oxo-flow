@@ -1,0 +1,61 @@
+  ✓ AI session: 20261128-192135-recover-08c7ab8a | tokens: 2100 in + 1284 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:21:35.146016Z  INFO workflow run started (log: <workdir> workflow=fault_test_oom version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:21:35.146132Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:21:35.146115+00:00","total_rules":1,"workflow":"fault_test_oom"}
+DAG: 1 rules in dependency order
+  1. high_memory_step
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: high_memory_step
+2026-11-28T19:21:35.220977Z  INFO {"command":"","event":"rule_started","rule":"high_memory_step","timestamp":"2026-11-28T19:21:35.220953+00:00"}
+  ✗ rule 'high_memory_step' failed
+stderr: Out of memory (OOM): workload requires 8192 MB, allocated 2048 MB (SIGKILL)
+  exit code: 137
+2026-11-28T19:21:35.486746Z  INFO {"duration_ms":241,"event":"rule_failed","exit_code":137,"retries":0,"rule":"high_memory_step","signal":null,"timestamp":"2026-11-28T19:21:35.486707+00:00"}
+  🔍 Root Cause: Process killed due to insufficient memory (OOM). (Resource)
+     💡 Suggestion: Increase memory in [resources] section.
+
+AI Error Recovery
+  Failed rule: high_memory_step
+  Exit code: 137
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:21:41.548759Z  INFO AI recovery analysis completed tokens_in=1018 tokens_out=623
+  ⚠ proposal carried no ```toml fence — one corrective round: requesting the complete corrected workflow
+2026-11-28T19:21:47.672625Z  INFO AI session saved to <session-dir>/20261128-192135-recover-08c7ab8a.json session=20261128-192135-recover-08c7ab8a
+
+Root Cause:
+Exit code 137 (SIGKILL) is the classic OOM signature. The `simtool memhog` workload explicitly requests **8192 MB** (`--need-mb 8192`), but the rule was only allocated **2048 MB** (both via `[config] mem_mb = 2048` and `[rules.resources] memory = "2G"`). The kernel killed the process when it exceeded the 2 GB ceiling.
+Suggested Fix:
+Increase the memory allocation to cover the 8192 MB requirement (add headroom). Two coupled values must change so they stay consistent — `[config] mem_mb` (passed to the tool via `{config.mem_mb}`) and `[rules.resources] memory` (the scheduler's actual cgroup limit):
+
+- `[config] mem_mb`: `2048` → `8192`
+- `[rules.resources] memory`: `"2G"` → `"8G"`
+
+Note: `8192 MB` exactly equals the requirement; giving a small buffer (e.g. `"9G"` / `9216`) would be safer, but `8G` satisfies the stated requirement and is the minimal change. Do **not** reduce threads or alter the shell logic — the bottleneck is purely allocation.
+Safe to auto-apply: yes
+2026-11-28T19:21:47.673419Z  INFO Workflow archived before modification: <workdir>
+  ✓ Original archived to <workdir>
+  ✓ Fix applied to workflow_ai.oxoflow
+REPAIR_APPLIED session_id=20261128-192135-recover-08c7ab8a
+Info: Using workflow file: <workdir>
+2026-11-28T19:21:47.723568Z  INFO workflow run started (log: <workdir> workflow=fault_test_oom version=0.1.0 git_sha="(none)" workdir=<workdir>
+2026-11-28T19:21:47.723710Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:21:47.723692+00:00","total_rules":1,"workflow":"fault_test_oom"}
+DAG: 1 rules in dependency order
+  1. high_memory_step
+Config change:
+  mem_mb: 2048 → 8192
+  → invalidated 1 (1 directly affected), re-running 1/1 this run, skipping 0
+Resume: Resuming 0 completed, re-running 1 failed rules
+  Running: high_memory_step
+2026-11-28T19:21:47.802329Z  INFO {"command":"","event":"rule_started","rule":"high_memory_step","timestamp":"2026-11-28T19:21:47.802300+00:00"}
+2026-11-28T19:21:47.831386Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"high_memory_step","status":"success","timestamp":"2026-11-28T19:21:47.831359+00:00"}
+  ✓ high_memory_step (0.0s)
+2026-11-28T19:21:47.839238Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:47.839225+00:00","total_duration_ms":44}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (22B total)
+REPAIR_RERUN_SUCCEEDED verification rerun completed the workflow
+✓ repair verified — rerun succeeded

@@ -1,0 +1,18 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:02:15.057986Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary** — The `api-enrichment` workflow was run, but it failed before enriching any variants.
+
+**Key metrics** — 1 rule ran, 0 succeeded, and 1 failed. The failure shows that `enrich_variants` needs 1 API resource, but the workflow declared a capacity of 0:
+
+> `resource exhausted: rule 'enrich_variants' requires 1 of resource group 'enrich_api' (declared capacity: 0)`
+
+**Caveats** — This is a workflow configuration problem, not a biology result. No timing or performance data are available because the run did not complete.
+
+**Next steps** — Set the `enrich_api` resource capacity to at least 1, for example in the workflow resource configuration or CLI/resource profile. Then rerun the workflow and confirm that `enrich_variants` completes.
+Report written to report.md

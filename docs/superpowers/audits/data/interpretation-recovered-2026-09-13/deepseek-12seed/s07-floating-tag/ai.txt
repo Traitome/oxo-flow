@@ -1,0 +1,28 @@
+AI Workflow Analysis (dry-run) — workflow.oxoflow
+  Model: DeepSeek
+
+  Analyzing...
+
+Analysis Results
+
+[ERROR] fastqc: Rule declares no `threads` and no `memory`; production runs must not rely on defaults → Add `[rules.resources]` (or inline) with `threads = 2` and `memory = "4GB"` per the tool reference.
+
+[ERROR] fastqc: Output filename mismatch — FastQC emits `<sample>_fastqc.html` (i.e. `out/sample_R1_fastqc.html`), not `out/fastqc.html`, so the declared output will never materialize and downstream/dep checks will fail → Change `output = ["out/sample_R1_fastqc.html"]` or pass `--extract`/an explicit `-o` target that matches.
+
+[WARNING] fastqc: Input `data/reads/sample_R1.fastq.gz` is neither produced by a dependency rule nor declared as external data in a `[config]` section, so provenance/validation is unverifiable → Add a `[config]` entry (e.g. `reads = "data/reads/sample_R1.fastq.gz"`) and reference it via `{config.reads}`, and validate existence before running.
+
+[WARNING] fastqc: `[rules.environment]` uses the mutable tag `biocontainers/fastqc:latest`, which is non-reproducible → Pin to a specific version, e.g. `docker = "biocontainers/fastqc:0.12.1--hdfd78af_0"`.
+
+[WARNING] fastqc: No QC aggregation and no further analysis exists — this is a lone QC rule → Add a `multiqc` rule (`depends_on = ["fastqc"]`) to produce a consolidated report; also consider `fastp`/`fastqc` pairing for trimming.
+
+[INFO] fastqc: Shell command does not pass the thread count, so FastQC runs single-threaded even if resources are later added → Use `fastqc {input[0]} -t {threads} -o out/`.
+
+[INFO] global: Only one sample `sample_R1.fastq.gz` is handled; paired-end R2 is absent for what is typically paired data → If data is paired-end, include the R2 file and adjust the rule to process both mates.
+
+Summary: 2 errors, 3 warnings, 2 suggestions. The workflow is structurally valid TOML but fails production readiness: FastQC lacks resource declarations, its declared output name won't match the tool's actual output, and reproducibility/provenance gaps remain.
+
+Summary
+  2 errors, 3 warnings, 2 suggestions
+
+⚠ Fix errors before running this workflow.
+

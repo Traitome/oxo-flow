@@ -450,25 +450,35 @@
     },
     {
       "id": "repair.verified_campaign",
-      "description": "Verified-repair campaign result parsed from eval/frontier/PILOT_FINDINGS.md (applied and verified rerun must agree).",
+      "description": "Verified-repair campaign result read from the committed machine-readable 2026-11-29 regeneration summary (applied/verified/rerun totals plus the infrastructure/admission/advisory class split), not parsed from prose.",
       "source": {
-        "kind": "pilot_repair_ratio",
-        "path": "eval/frontier/PILOT_FINDINGS.md"
+        "kind": "json_fields",
+        "fields": [
+          {"name": "applied", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.repair_applied"},
+          {"name": "verified", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.repair_verified"},
+          {"name": "rerun", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.workflow_success_on_rerun"},
+          {"name": "total", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.total_cases"},
+          {"name": "infra_cases", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.infrastructure_cases"},
+          {"name": "infra_applied", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.infrastructure_applied"},
+          {"name": "admission_cases", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.admission_abort_cases"},
+          {"name": "admission_applied", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.admission_abort_applied"},
+          {"name": "advisory_cases", "path": "docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json", "key": "totals.advisory_cases"}
+        ]
       },
       "checks": [
         {
           "path": "README.md",
-          "contains": ["closes {applied}/{total} cases end-to-end", "all {applied} repairable"],
+          "contains": ["closes {applied}/{total} cases end-to-end", "{infra_applied}/{infra_cases} infrastructure faults", "{admission_applied}/{admission_cases} admission-abort cases"],
           "not_contains": ["3/10 applied", "3/10 verified", "3/10 cases end-to-end", "all 3 repairable seeded cases", "all 3 repairable infra faults"]
         },
         {
           "path": "docs/guide/src/vision.md",
-          "contains": ["at {applied}/{total} applied, {applied}/{total} verified, and {applied}/{total} rerun successfully", "closes {applied}/{total} cases end-to-end"],
+          "contains": ["at {applied}/{total} applied, {verified}/{total} verified, and {rerun}/{total} rerun successfully", "closes {applied}/{total} cases end-to-end", "{infra_applied}/{infra_cases} infrastructure"],
           "not_contains": ["3/10 applied", "3/10 verified", "3/10 cases end-to-end", "all 3 repairable seeded cases", "all 3 repairable infra faults"]
         },
         {
           "path": "ROADMAP.md",
-          "contains": "{applied}/{total} applied, {applied}/{total} verified, {applied}/{total} rerun successfully",
+          "contains": ["{applied}/{total} applied, {verified}/{total} verified, {rerun}/{total} rerun successfully", "{infra_applied}/{infra_cases} infrastructure class", "{admission_applied}/{admission_cases} admission-abort class"],
           "not_contains": ["3/10 applied", "3/10 verified", "3/10 cases end-to-end"]
         }
       ]

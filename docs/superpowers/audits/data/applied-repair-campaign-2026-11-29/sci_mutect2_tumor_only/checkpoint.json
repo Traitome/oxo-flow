@@ -1,0 +1,72 @@
+{
+  "benchmarks": {
+    "call_somatic": {
+      "cpu_seconds": 0.0,
+      "max_memory_mb": 1,
+      "retries": 0,
+      "rule": "call_somatic",
+      "wall_time_secs": 0.039
+    }
+  },
+  "checkpoint_format_version": 1,
+  "completed_rules": [
+    "call_somatic"
+  ],
+  "env_lock_identity": {
+    "call_somatic": "system|unavailable"
+  },
+  "failed_rules": [],
+  "input_manifests": {
+    "call_somatic": [
+      {
+        "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "mtime_nanos": 1795893694687753347,
+        "path": "tumor.bam",
+        "size": 0
+      }
+    ]
+  },
+  "output_manifests": {
+    "call_somatic": [
+      {
+        "path": "raw_somatic.vcf",
+        "sha256": "sha256:b9e3616154f6c9f636e6e9982008d74a5a9b77a03739334a073cb802be386881",
+        "size": 32
+      }
+    ]
+  },
+  "resource_usage": {
+    "call_somatic": {
+      "cpu_seconds": 0.0,
+      "max_rss_bytes": 671744,
+      "source": {
+        "backend": "local",
+        "raw_fields": {
+          "sample_interval_ms": "200"
+        },
+        "tool": "sysinfo"
+      }
+    }
+  },
+  "rule_fingerprints": {
+    "call_somatic": "sha256:aba6eb21e5b87b4b6ca7fab1228af801006b3c89a0fff360bd25e7a869170075"
+  },
+  "rule_fingerprints_no_input": {
+    "call_somatic": "sha256:0f3d7790a013f3f029cf98a98bc6883ea30e2e9f63a1f115ab6e645dd65216df"
+  },
+  "rule_runs": {
+    "call_somatic": {
+      "command": "gatk Mutect2 -R ref.fa -I tumor.bam -O raw_somatic.vcf",
+      "exit_code": 0,
+      "finished_at": "2026-11-28T19:21:34.905303Z",
+      "started_at": "2026-11-28T19:21:34.866154Z",
+      "status": "success",
+      "stderr_tail": "",
+      "stdout_tail": "[gatk (stub)] invoked: Mutect2 -R ref.fa -I tumor.bam -O raw_somatic.vcf\n"
+    }
+  },
+  "workdir": "<workdir>",
+  "workflow_content_hash": "sha256:2bca5a7bd8d2d4ae1970ebf6aab3b58363e7a587e2a424f80744de991818ad1e",
+  "workflow_path": "<workdir>",
+  "workflow_resolved_hash": "sha256:3875a73de9735ac6f9cd3d7de968cb9fc4d5061b3d3bd8d9d2588cf581c9f8a0"
+}

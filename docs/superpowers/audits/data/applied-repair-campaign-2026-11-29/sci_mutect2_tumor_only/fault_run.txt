@@ -1,0 +1,20 @@
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:21:34.778344Z  INFO workflow run started (log: <workdir> workflow=fault_test_mutect2 version=0.1.0 git_sha="(none)" workdir=<workdir>
+
+Scientific preflight:
+    ⚠ [SCI-MUTECT2-TUMOR-ONLY] call_somatic (×1): Mutect2 runs without a matched normal. Tumor-only mode is supported, but GATK's documentation stresses that a matched normal helps not only with germline filtering — it also exposes technical artifacts (e.g. mapping errors at rare SNPs) that even a large panel of normals can miss. Without a matched normal, germline filtering leans entirely on population allele-frequency priors.
+  1 distinct scientific preflight finding (1 instance across sample rules) — see 'oxo-flow dry-run' for full suggestions
+2026-11-28T19:21:34.778526Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:21:34.778511+00:00","total_rules":1,"workflow":"fault_test_mutect2"}
+DAG: 1 rules in dependency order
+  1. call_somatic
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: call_somatic
+2026-11-28T19:21:34.851093Z  INFO {"command":"","event":"rule_started","rule":"call_somatic","timestamp":"2026-11-28T19:21:34.851061+00:00"}
+2026-11-28T19:21:34.908884Z  INFO {"duration_ms":39,"event":"rule_completed","rule":"call_somatic","status":"success","timestamp":"2026-11-28T19:21:34.908858+00:00"}
+  ✓ call_somatic (0.0s)
+2026-11-28T19:21:34.916836Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:34.916819+00:00","total_duration_ms":74}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (32B total)

@@ -1,0 +1,26 @@
+[workflow]
+name = "fault_test_index"
+
+[types.bam_indexed]
+format = "bam"
+sort_order = "coordinate"
+index = "bai"
+
+[types.bam_unindexed]
+format = "bam"
+sort_order = "coordinate"
+
+[[rules]]
+name = "produce_bam"
+output = ["aligned.bam"]
+shell = "samtools view -b in.sam > aligned.bam"
+[rules.types]
+outputs = { default = "bam_unindexed" }
+
+[[rules]]
+name = "index_dependent_analysis"
+input = ["aligned.bam"]
+output = ["stats.txt"]
+shell = "samtools idxstats aligned.bam > stats.txt"
+[rules.types]
+inputs = { default = "bam_indexed" }

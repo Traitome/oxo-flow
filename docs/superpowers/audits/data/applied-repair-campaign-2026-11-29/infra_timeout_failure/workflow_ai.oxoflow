@@ -1,0 +1,17 @@
+[workflow]
+name = "fault_test_timeout"
+
+[config]
+wall_min = 35
+
+[[rules]]
+name = "compute_heavy_step"
+output = ["summary.txt"]
+shell = "simtool longrun --need-min 30 --have-min {config.wall_min} -o summary.txt"
+
+[rules.resources]
+time_limit = "35m"
+
+[ai]
+enabled = true
+auto_fix = "always"

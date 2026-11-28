@@ -1,0 +1,29 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:36.838886Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary**  
+The `cohort-prep` workflow ran 1 rule, `count_reads`, and it failed. No samples were processed because a required input file was missing.
+
+**Key metrics**  
+- **Rules run:** 1 (`count_reads`)  
+- **Succeeded:** 0  
+- **Failed:** 1 — the workflow stopped before producing count summaries.
+
+**Caveats**  
+The failure is due to the missing file:
+
+```text
+zcat: can't stat: data/reads/sample_R1.fastq.gz ... No such file or directory
+```
+
+This means the tool looked for `data/reads/sample_R1.fastq.gz`, but that file was not present. Until the correct file is available, the read-count results are not reliable.
+
+**Next steps**  
+1. Check the actual reads file name/path, e.g. look in `data/reads/` for the correct sample name, such as `sample1_R1.fastq.gz`.  
+2. Rerun the workflow with the corrected input path, or regenerate/transfer the missing file if it was not created.
+Report written to report.md

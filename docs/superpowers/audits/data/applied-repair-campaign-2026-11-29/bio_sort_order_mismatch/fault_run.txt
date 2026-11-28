@@ -1,0 +1,27 @@
+  ✓ AI session: 20261128-191811-recover-8949ef59 | tokens: 1137 in + 1638 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:18:32.331927Z  INFO AI recovery analysis completed tokens_in=1137 tokens_out=1638
+2026-11-28T19:18:32.334824Z  INFO AI session saved to <session-dir>/20261128-191811-recover-8949ef59.json session=20261128-191811-recover-8949ef59
+
+Root Cause:
+The type system correctly caught a real contract violation: `align_reads` is declared to emit `bam_queryname`, but `call_variants` (GATK HaplotypeCaller) requires coordinate-sorted BAM (`bam_coordinate`). BWA-MEM emits alignments in input/query order and does not guarantee coordinate sort, and no sort step exists between the two rules — so the producer/consumer sort-order contract `[TYPE-002]` fails.
+Suggested Fix:
+Insert a `samtools sort` normalization step between `align_reads` and `call_variants` (the fix the error hint explicitly recommends). This is a **structural** change (new rule + new DAG edge), not a parameter tweak:
+
+- `align_reads` keeps emitting `bam_queryname` → `align.bam` (unchanged).
+- **New rule** `sort_alignments`: consumes `bam_queryname`, emits `bam_coordinate` → `align.sorted.bam`.
+- `call_variants`: input changed `align.bam` → `align.sorted.bam`; shell updated to reference the sorted file. Its input type contract `bam_coordinate` now matches.
+
+Do NOT "fix" this by changing `call_variants`'s input type to `bam_queryname` — HaplotypeCaller genuinely requires coordinate-sorted input, so that would mask the bug and break downstream.
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-002] align_reads -> call_variants (default -> default): sort order mismatch: producer output is queryname, but consumer requires coordinate; hint: sort alignments by coordinate using samtools sort

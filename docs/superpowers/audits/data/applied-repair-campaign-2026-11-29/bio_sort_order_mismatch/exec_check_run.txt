@@ -1,0 +1,7 @@
+nts","status":"success","timestamp":"2026-11-28T19:18:32.842155+00:00"}
+  ✓ call_variants (0.0s)
+2026-11-28T19:18:32.851351Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":3,"timestamp":"2026-11-28T19:18:32.851334+00:00","total_duration_ms":393}
+
+Done: 3 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 3 output files verified (101B total)

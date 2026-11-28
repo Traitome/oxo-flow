@@ -1,0 +1,16 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:51:03.607569Z  INFO workflow run started (log: ./.oxo-flow/logs/oxo-flow.log) workflow=fastq-summary version=0.1.0 git_sha="35682915de38b405fdb839d98c5a604e9a545cef" workdir=.
+2026-09-13T11:51:03.607603Z  INFO {"event":"workflow_started","timestamp":"2026-09-13T11:51:03.607593+00:00","total_rules":1,"workflow":"fastq-summary"}
+DAG: 1 rules in execution order
+  1. summarize
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: summarize
+2026-09-13T11:51:03.641359Z  INFO {"command":"","event":"rule_started","rule":"summarize","timestamp":"2026-09-13T11:51:03.641351+00:00"}
+2026-09-13T11:51:03.650111Z  INFO {"duration_ms":8,"event":"rule_completed","rule":"summarize","status":"success","timestamp":"2026-09-13T11:51:03.650102+00:00"}
+  ✓ summarize (0.0s)
+2026-09-13T11:51:03.658322Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-09-13T11:51:03.658313+00:00","total_duration_ms":17}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: ./.oxo-flow/reports/report-20260913-115103.json
+✓ 1 output files verified (9B total)

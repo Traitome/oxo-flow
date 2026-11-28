@@ -1,0 +1,7 @@
+"status":"success","timestamp":"2026-11-28T19:21:33.691183+00:00"}
+  ✓ recalibrate_variants (0.0s)
+2026-11-28T19:21:33.699351Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:33.699335+00:00","total_duration_ms":45}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (28B total)

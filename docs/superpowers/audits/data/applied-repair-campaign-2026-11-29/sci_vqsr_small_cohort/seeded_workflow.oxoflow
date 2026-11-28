@@ -1,0 +1,12 @@
+[workflow]
+name = "fault_test_vqsr"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1", "S2"]
+
+[[rules]]
+name = "recalibrate_variants"
+input = ["raw.vcf"]
+output = ["recal.table"]
+shell = "gatk VariantRecalibrator -R ref.fa -V raw.vcf -O recal.table"

@@ -433,3 +433,61 @@ pins `model = "claude-sonnet-4-20250514"`, which the school proxy rejects
 campaign pinning `OXO_FLOW_AI_MODEL=GLM` closes 6/6; a run without that
 pin measures 0/13 with every infra `why` = the proxy 503, an
 infrastructure artifact of the endpoint, not a loop regression.
+
+### Raw-evidence closure and independent re-run (2026-11-29, #1445 L2b-2a)
+
+The 2026-11-20 13-case run above was measured before raw-evidence retention
+was enforced: its per-case logs lived under the gitignored
+`eval/frontier/results/` tree and are **not recoverable on the operator
+machine** used for this closure (the only surviving tree was the
+2026-11-18 10-case run; no `live_summary_1278.json` or 13-case per-case
+directory exists). To close the gap the same 13 cases were **re-run** with
+the committed harness on 2026-11-29 against current main
+`3a9f62edf7ac5a5dc61d22d57322bab76c509cd7` (`target/debug/oxo-flow`, built
+with `cargo build -p oxo-flow-cli`; SHA-256
+`d9599d3232f5ad260aa80f3cd2e9b9522fd267416ca04436a23ec6045ef95955`,
+`oxo-flow 0.32.0`; a package-scoped rebuild reproduced that hash), provider
+`openai` / model alias `DeepSeek` at
+`biotree.top:38123` (operator `~/.oxo-flow/ai_config.json`; credential value
+never recorded), `--ai-max-retries 1`. This is a **regeneration, not the
+historical GLM/school-proxy run**; the historical table above stands as
+measured.
+
+The re-run measured: static detection **7/13**, diagnostic attribution
+**10/13**, repair proposal **10/13**, executability **13/13**, repair applied
+**6/13**, verified rerun **6/13**, rerun success **6/13**. The split is
+**6/6 infrastructure faults** (the 3 original plus the 3 #1278 classes) and
+**0/4 admission-abort cases** — repair-eligible since #1265, but the
+2026-11-29 provider/model returned no auto-appliable corrected workflow for
+any of the four — plus 3 advisory SCI findings with no runtime fault. The
+headline therefore reproduces the historical **6/13 applied/verified/rerun
+and 6/6 of the infrastructure class** with a different provider/model on a
+newer binary.
+
+Committed evidence (sanitized):
+
+- `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.json` —
+  machine-readable per-case summary (detected / attributed / proposed /
+  applied / verified / rerun, outcome, why, evidence files) and run totals;
+  this JSON, not prose, is the `docs/claims.json` source for the 6/13 claim.
+- `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29/<fault_id>/`
+  — per-case `seeded_workflow.oxoflow` (the pre-repair seed), `lint.json`,
+  `dry_run.txt`, `fault_run.txt` (repair narration and exit status), and
+  `exec_check_run.txt`. `workflow_ai.oxoflow` and
+  `workflow_ai.oxoflow.post_run` are **post-repair** captures (the harness
+  writes them after the repair-arm run); the pre-run `[ai]`-enabled copy is
+  `seeded_workflow.oxoflow` plus the harness `AI_BLOCK`.
+  `checkpoint.json` (`repair_record`) exists for the 9 cases that produced a
+  checkpoint (6 applied infrastructure + 3 advisory), and `rerun.txt` exists
+  for the 4 admission-abort cases where the harness post-repair rerun ran —
+  the two sets are disjoint.
+- `docs/superpowers/audits/data/applied-repair-campaign-2026-11-29.live_summary.json`
+  — sanitized raw harness `--out-json`; the curated summary above is produced
+  from it by `eval/frontier/curate_repair_evidence.py` (the recorded command
+  is a sanitized reconstruction, and `lint.json` carries a JSON stdout prefix
+  plus a stderr summary tail).
+- `eval/frontier/test_repair_campaign_evidence.py` — provider-free regression
+  gate recomputing detection/attribution/proposal from the committed logs with
+  `assess_case`, recomputing applied/verified/rerun/fault-manifested from the
+  narration/checkpoint with `assess_repair_stages`, grounding executability in
+  the stored exit + check output, and rejecting operator paths.

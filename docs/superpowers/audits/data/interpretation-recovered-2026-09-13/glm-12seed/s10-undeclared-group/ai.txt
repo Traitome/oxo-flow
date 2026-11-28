@@ -1,0 +1,21 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:54:00.935137Z  INFO AI provider from env: claude (model: GLM)
+AI Result Interpretation
+  Model: GLM
+
+## Summary
+The workflow failed before doing any work. The single rule (`enrich_variants`) never ran — the scheduler blocked it because the API resource pool was configured with zero capacity.
+
+## Key metrics
+- **Required 1, capacity 0**: the rule needed one "slot" in the `enrich_api` resource group, but the group allows none. Think of it as a parking lot with 0 spaces for a car that needs 1.
+- **0 succeeded / 1 failed, exit -1**: no variants were enriched; nothing executed at all (no timing data exists because the workflow never started).
+
+## Caveats
+- This is a configuration problem, not a data or API error — the decisive line is `requires 1 of resource group 'enrich_api' (declared capacity: 0)`.
+- Since nothing ran, we can't confirm the external API is reachable; that remains untested.
+
+## Next steps
+1. Find where the `enrich_api` resource group is declared and raise its capacity to at least 1 (it's currently set to 0 or was never registered), then re-run.
+2. If capacity depends on an availability check, verify the external enrichment API is registered/online so a slot gets allocated.
+Report written to report.md

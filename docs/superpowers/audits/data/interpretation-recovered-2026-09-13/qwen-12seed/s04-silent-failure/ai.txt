@@ -1,0 +1,24 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:43.229752Z  INFO AI provider from env: claude (model: Qwen)
+AI Result Interpretation
+  Model: Qwen
+
+
+
+**Summary** — The `fastq-summary` workflow reported success, but the `summarize` step could not find the expected FastQ file, so the results are likely empty or unreliable.
+
+**Key metrics**
+- **1/1 rules succeeded, 0 failed:** the workflow did not flag an error.
+- **Runtime: 0.0 s:** this suggests little or no real read processing happened.
+- **Important stderr warning:**  
+  `zcat: can't stat: data/reads/sample_R1.fastq.gz ... No such file or directory`
+
+**Caveats**
+- The expected input file `data/reads/sample_R1.fastq.gz` was missing, so any reported read count should not be trusted.
+- A step can report success even when an earlier command in a pipeline fails; the stderr warning is a red flag here.
+
+**Next steps**
+- Confirm that `data/reads/sample_R1.fastq.gz` exists at that exact path and filename.
+- If the file is named differently or located elsewhere, update the workflow input and rerun; then check that the read count is non-zero.
+Report written to report.md

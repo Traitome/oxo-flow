@@ -1,0 +1,22 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:54:08.055564Z  INFO AI provider from env: claude (model: GLM)
+AI Result Interpretation
+  Model: GLM
+
+## Summary
+The workflow did not succeed: its single step (mapping reads to a reference genome) crashed immediately because a required reference index file was missing.
+
+## Key metrics
+- **0 of 1 rules succeeded** — nothing in the pipeline produced output.
+- **Exit code 1** — the step stopped with an error rather than completing.
+- **No timing data recorded** — the run failed before any benchmarks were saved.
+
+## Caveats
+- The failure is decisive, not ambiguous. The script tried to read `ref/genome.fa.index` and it didn't exist: `FileNotFoundError: [Errno 2] No such file or directory: 'ref/genome.fa.index'`. An "index" is a lookup file the aligner builds from the reference genome beforehand; without it, no reads can be mapped.
+- Since it crashed at the first step, there are **no partial results** — nothing downstream can be trusted or reused.
+
+## Next steps
+1. Build the missing index first — run whatever indexing step generates `ref/genome.fa.index` (or confirm it was skipped) — then rerun `align_reads`.
+2. Check the path: verify with `ls ref/` that the index exists in the same directory the script runs from; if it lives elsewhere, fix the path in the config or script before rerunning.
+Report written to report.md

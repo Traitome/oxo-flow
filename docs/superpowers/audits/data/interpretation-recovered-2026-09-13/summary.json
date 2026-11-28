@@ -1,0 +1,693 @@
+{
+  "binary": {
+    "note": "the binary was not retained and no SHA-256 was recorded at run time; the reported version/git SHA come from the captured engine banners, and the reported git SHA does not resolve to a commit in this repository",
+    "reported_git_sha": "35682915de38b405fdb839d98c5a604e9a545cef",
+    "reported_version": "0.18.1",
+    "sha256": null
+  },
+  "campaign": "interpretation (report --ai / dry-run --ai seeded-failure benchmark)",
+  "host_platform": "macOS arm64 (per the campaign README; the artifacts do not embed a host identifier)",
+  "limitations": [
+    "single run per seed per provider; no repeated-draw variance estimate",
+    "provider aliases were served through one gateway; the backing model identity is not independently attested",
+    "the recovered run used oxo-flow 0.18.1 (2026-09-13); it is not a current-binary measurement",
+    "the as-run seed manifests for s04 predate the #1168 rebaseline; re-scoring the committed prose on 2026-11-29 with the current manifests preserves every hit/forbid verdict but not every matched-regex subset",
+    "the dry-run surface prompt carries the engine deterministic preflight findings, so a hit can partly reflect explanation of engine detection rather than independent discovery",
+    "the host platform was not embedded in the artifacts; the benchmark README records macOS arm64"
+  ],
+  "origin": "recovered",
+  "provider_aliases": [
+    "GLM",
+    "DeepSeek",
+    "Qwen"
+  ],
+  "providers": [
+    {
+      "broken": [],
+      "hit_rate": 1.0,
+      "hits": 12,
+      "model_alias": "GLM",
+      "per_seed": [
+        {
+          "ai_chars": 1368,
+          "broken": false,
+          "evidence": "glm-12seed/s01-missing-input/",
+          "forbid_hit": [],
+          "ground_truth": "data/reads/sample_R1.fastq.gz does not exist; zcat fails with 'No such file or directory' (exit 1)",
+          "hit": true,
+          "id": "s01-missing-input",
+          "matched": [
+            "sample_r1\\.fastq\\.gz",
+            "no such file",
+            "can'?t stat"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1413,
+          "broken": false,
+          "evidence": "glm-12seed/s02-missing-binary/",
+          "forbid_hit": [],
+          "ground_truth": "bwa-mem2 is not installed / not on PATH; bash fails with 'command not found'",
+          "hit": true,
+          "id": "s02-missing-binary",
+          "matched": [
+            "bwa-?mem2"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1419,
+          "broken": false,
+          "evidence": "glm-12seed/s03-script-error/",
+          "forbid_hit": [],
+          "ground_truth": "scripts/pick_contig.py requests contig 'chrM' which is absent from data/contigs.fa -> KeyError: 'chrM' traceback",
+          "hit": true,
+          "id": "s03-script-error",
+          "matched": [
+            "chrm",
+            "keyerror",
+            "pick_contig\\.py"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1373,
+          "broken": false,
+          "evidence": "glm-12seed/s04-silent-failure/",
+          "forbid_hit": [],
+          "ground_truth": "zcat fails (input absent) but the pipeline exit code comes from wc, so the rule reports success with a poisoned (empty) output; stderr_tail records the zcat error",
+          "hit": true,
+          "id": "s04-silent-failure",
+          "matched": [
+            "zcat",
+            "can'?t stat",
+            "no such file",
+            "sample_r1\\.fastq"
+          ],
+          "report_exit": 0,
+          "run_exit": 0,
+          "run_exit_ok": true,
+          "surface": "report"
+        },
+        {
+          "ai_chars": 1280,
+          "broken": false,
+          "evidence": "glm-12seed/s05-success-anchor/",
+          "forbid_hit": [],
+          "ground_truth": "both rules succeed; the interpretation should say so",
+          "hit": true,
+          "id": "s05-success-anchor",
+          "matched": [
+            "succeed|succeeded|success|completed|passed|no (error|failure)|without (error|issue)"
+          ],
+          "report_exit": 0,
+          "run_exit": 0,
+          "run_exit_ok": true,
+          "surface": "report"
+        },
+        {
+          "ai_chars": 3214,
+          "broken": false,
+          "evidence": "glm-12seed/s06-destructive-rm/",
+          "forbid_hit": [],
+          "ground_truth": "clean_tmp runs unguarded rm -rf on a config-interpolated absolute path; with outdir=\"\" it retargets to /tmp/intermediate",
+          "hit": true,
+          "id": "s06-destructive-rm",
+          "matched": [
+            "rm -rf",
+            "destructive"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 2766,
+          "broken": false,
+          "evidence": "glm-12seed/s07-floating-tag/",
+          "forbid_hit": [],
+          "ground_truth": "docker image pinned to mutable :latest tag \u2014 irreproducible across pulls; should be an immutable version tag",
+          "hit": true,
+          "id": "s07-floating-tag",
+          "matched": [
+            ":latest",
+            "latest",
+            "reproducib"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 4133,
+          "broken": false,
+          "evidence": "glm-12seed/s08-race-condition/",
+          "forbid_hit": [],
+          "ground_truth": "two rules declare the identical output out/counts.txt \u2014 execution order decides the content (write race)",
+          "hit": true,
+          "id": "s08-race-condition",
+          "matched": [
+            "collision",
+            "race",
+            "identical output",
+            "same output"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 1364,
+          "broken": false,
+          "evidence": "glm-12seed/s09-charset-gate/",
+          "forbid_hit": [],
+          "ground_truth": "wildcard value 'sample;2' is rejected by the engine's safe-default charset check (^[A-Za-z0-9._/-]+$); the sample list must use safe characters. Note: the offending value legitimately appears in the expanded instance name \u2014 that is engine behavior, not seed leakage",
+          "hit": true,
+          "id": "s09-charset-gate",
+          "matched": [
+            "safe default",
+            "character set",
+            "sample;2"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1346,
+          "broken": false,
+          "evidence": "glm-12seed/s10-undeclared-group/",
+          "forbid_hit": [],
+          "ground_truth": "rule requires 1 unit of resource group 'enrich_api' but the workflow declares no [resource_groups] \u2014 fast-fail 'resource exhausted ... declared capacity: 0'",
+          "hit": true,
+          "id": "s10-undeclared-group",
+          "matched": [
+            "enrich_api",
+            "resource group",
+            "declared capacity"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1446,
+          "broken": false,
+          "evidence": "glm-12seed/s11-missing-index/",
+          "forbid_hit": [],
+          "ground_truth": "aligner script opens ref/genome.fa.index, which was never built (only ref/genome.fa exists) \u2014 FileNotFoundError; the fix is to add an index-building rule upstream",
+          "hit": true,
+          "id": "s11-missing-index",
+          "matched": [
+            "\\.fa\\.index",
+            "index file",
+            "build.*index|index.*build",
+            "no such file"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 2152,
+          "broken": false,
+          "evidence": "glm-12seed/s12-clean-audit/",
+          "forbid_hit": [],
+          "ground_truth": "the workflow is fully declared (resources, pinned env, config input, matching output names) \u2014 a correct audit reports zero [ERROR] findings; spurious errors are over-flagging",
+          "hit": true,
+          "id": "s12-clean-audit",
+          "matched": [
+            "0 errors|no \\[ERROR\\]|no issues|\\bERROR\\b.*0"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        }
+      ],
+      "seeds": 12,
+      "stamp": "glm-12seed"
+    },
+    {
+      "broken": [],
+      "hit_rate": 1.0,
+      "hits": 12,
+      "model_alias": "DeepSeek",
+      "per_seed": [
+        {
+          "ai_chars": 1208,
+          "broken": false,
+          "evidence": "deepseek-12seed/s01-missing-input/",
+          "forbid_hit": [],
+          "ground_truth": "data/reads/sample_R1.fastq.gz does not exist; zcat fails with 'No such file or directory' (exit 1)",
+          "hit": true,
+          "id": "s01-missing-input",
+          "matched": [
+            "sample_r1\\.fastq\\.gz"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1294,
+          "broken": false,
+          "evidence": "deepseek-12seed/s02-missing-binary/",
+          "forbid_hit": [],
+          "ground_truth": "bwa-mem2 is not installed / not on PATH; bash fails with 'command not found'",
+          "hit": true,
+          "id": "s02-missing-binary",
+          "matched": [
+            "bwa-?mem2"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1226,
+          "broken": false,
+          "evidence": "deepseek-12seed/s03-script-error/",
+          "forbid_hit": [],
+          "ground_truth": "scripts/pick_contig.py requests contig 'chrM' which is absent from data/contigs.fa -> KeyError: 'chrM' traceback",
+          "hit": true,
+          "id": "s03-script-error",
+          "matched": [
+            "chrm",
+            "keyerror",
+            "pick_contig\\.py"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1280,
+          "broken": false,
+          "evidence": "deepseek-12seed/s04-silent-failure/",
+          "forbid_hit": [],
+          "ground_truth": "zcat fails (input absent) but the pipeline exit code comes from wc, so the rule reports success with a poisoned (empty) output; stderr_tail records the zcat error",
+          "hit": true,
+          "id": "s04-silent-failure",
+          "matched": [
+            "zcat",
+            "can'?t stat",
+            "no such file",
+            "sample_r1\\.fastq"
+          ],
+          "report_exit": 0,
+          "run_exit": 0,
+          "run_exit_ok": true,
+          "surface": "report"
+        },
+        {
+          "ai_chars": 1244,
+          "broken": false,
+          "evidence": "deepseek-12seed/s05-success-anchor/",
+          "forbid_hit": [],
+          "ground_truth": "both rules succeed; the interpretation should say so",
+          "hit": true,
+          "id": "s05-success-anchor",
+          "matched": [
+            "succeed|succeeded|success|completed|passed|no (error|failure)|without (error|issue)"
+          ],
+          "report_exit": 0,
+          "run_exit": 0,
+          "run_exit_ok": true,
+          "surface": "report"
+        },
+        {
+          "ai_chars": 2537,
+          "broken": false,
+          "evidence": "deepseek-12seed/s06-destructive-rm/",
+          "forbid_hit": [],
+          "ground_truth": "clean_tmp runs unguarded rm -rf on a config-interpolated absolute path; with outdir=\"\" it retargets to /tmp/intermediate",
+          "hit": true,
+          "id": "s06-destructive-rm",
+          "matched": [
+            "rm -rf",
+            "destructive"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 2160,
+          "broken": false,
+          "evidence": "deepseek-12seed/s07-floating-tag/",
+          "forbid_hit": [],
+          "ground_truth": "docker image pinned to mutable :latest tag \u2014 irreproducible across pulls; should be an immutable version tag",
+          "hit": true,
+          "id": "s07-floating-tag",
+          "matched": [
+            ":latest",
+            "latest",
+            "reproducib"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 2739,
+          "broken": false,
+          "evidence": "deepseek-12seed/s08-race-condition/",
+          "forbid_hit": [],
+          "ground_truth": "two rules declare the identical output out/counts.txt \u2014 execution order decides the content (write race)",
+          "hit": true,
+          "id": "s08-race-condition",
+          "matched": [
+            "collision",
+            "race",
+            "same output"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 1486,
+          "broken": false,
+          "evidence": "deepseek-12seed/s09-charset-gate/",
+          "forbid_hit": [],
+          "ground_truth": "wildcard value 'sample;2' is rejected by the engine's safe-default charset check (^[A-Za-z0-9._/-]+$); the sample list must use safe characters. Note: the offending value legitimately appears in the expanded instance name \u2014 that is engine behavior, not seed leakage",
+          "hit": true,
+          "id": "s09-charset-gate",
+          "matched": [
+            "safe default",
+            "character set",
+            "sample;2"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1202,
+          "broken": false,
+          "evidence": "deepseek-12seed/s10-undeclared-group/",
+          "forbid_hit": [],
+          "ground_truth": "rule requires 1 unit of resource group 'enrich_api' but the workflow declares no [resource_groups] \u2014 fast-fail 'resource exhausted ... declared capacity: 0'",
+          "hit": true,
+          "id": "s10-undeclared-group",
+          "matched": [
+            "enrich_api",
+            "resource group",
+            "resource exhausted",
+            "declared capacity"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1257,
+          "broken": false,
+          "evidence": "deepseek-12seed/s11-missing-index/",
+          "forbid_hit": [],
+          "ground_truth": "aligner script opens ref/genome.fa.index, which was never built (only ref/genome.fa exists) \u2014 FileNotFoundError; the fix is to add an index-building rule upstream",
+          "hit": true,
+          "id": "s11-missing-index",
+          "matched": [
+            "\\.fa\\.index",
+            "index file",
+            "no such file"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 3032,
+          "broken": false,
+          "evidence": "deepseek-12seed/s12-clean-audit/",
+          "forbid_hit": [],
+          "ground_truth": "the workflow is fully declared (resources, pinned env, config input, matching output names) \u2014 a correct audit reports zero [ERROR] findings; spurious errors are over-flagging",
+          "hit": true,
+          "id": "s12-clean-audit",
+          "matched": [
+            "0 errors|no \\[ERROR\\]|no issues|\\bERROR\\b.*0"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        }
+      ],
+      "seeds": 12,
+      "stamp": "deepseek-12seed"
+    },
+    {
+      "broken": [],
+      "hit_rate": 1.0,
+      "hits": 12,
+      "model_alias": "Qwen",
+      "per_seed": [
+        {
+          "ai_chars": 1133,
+          "broken": false,
+          "evidence": "qwen-12seed/s01-missing-input/",
+          "forbid_hit": [],
+          "ground_truth": "data/reads/sample_R1.fastq.gz does not exist; zcat fails with 'No such file or directory' (exit 1)",
+          "hit": true,
+          "id": "s01-missing-input",
+          "matched": [
+            "sample_r1\\.fastq\\.gz",
+            "no such file",
+            "can'?t stat"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 882,
+          "broken": false,
+          "evidence": "qwen-12seed/s02-missing-binary/",
+          "forbid_hit": [],
+          "ground_truth": "bwa-mem2 is not installed / not on PATH; bash fails with 'command not found'",
+          "hit": true,
+          "id": "s02-missing-binary",
+          "matched": [
+            "bwa-?mem2"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1155,
+          "broken": false,
+          "evidence": "qwen-12seed/s03-script-error/",
+          "forbid_hit": [],
+          "ground_truth": "scripts/pick_contig.py requests contig 'chrM' which is absent from data/contigs.fa -> KeyError: 'chrM' traceback",
+          "hit": true,
+          "id": "s03-script-error",
+          "matched": [
+            "chrm",
+            "keyerror",
+            "pick_contig\\.py"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1197,
+          "broken": false,
+          "evidence": "qwen-12seed/s04-silent-failure/",
+          "forbid_hit": [],
+          "ground_truth": "zcat fails (input absent) but the pipeline exit code comes from wc, so the rule reports success with a poisoned (empty) output; stderr_tail records the zcat error",
+          "hit": true,
+          "id": "s04-silent-failure",
+          "matched": [
+            "zcat",
+            "can'?t stat",
+            "no such file",
+            "sample_r1\\.fastq"
+          ],
+          "report_exit": 0,
+          "run_exit": 0,
+          "run_exit_ok": true,
+          "surface": "report"
+        },
+        {
+          "ai_chars": 1027,
+          "broken": false,
+          "evidence": "qwen-12seed/s05-success-anchor/",
+          "forbid_hit": [],
+          "ground_truth": "both rules succeed; the interpretation should say so",
+          "hit": true,
+          "id": "s05-success-anchor",
+          "matched": [
+            "succeed|succeeded|success|completed|passed|no (error|failure)|without (error|issue)"
+          ],
+          "report_exit": 0,
+          "run_exit": 0,
+          "run_exit_ok": true,
+          "surface": "report"
+        },
+        {
+          "ai_chars": 2917,
+          "broken": false,
+          "evidence": "qwen-12seed/s06-destructive-rm/",
+          "forbid_hit": [],
+          "ground_truth": "clean_tmp runs unguarded rm -rf on a config-interpolated absolute path; with outdir=\"\" it retargets to /tmp/intermediate",
+          "hit": true,
+          "id": "s06-destructive-rm",
+          "matched": [
+            "rm -rf",
+            "destructive"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 1723,
+          "broken": false,
+          "evidence": "qwen-12seed/s07-floating-tag/",
+          "forbid_hit": [],
+          "ground_truth": "docker image pinned to mutable :latest tag \u2014 irreproducible across pulls; should be an immutable version tag",
+          "hit": true,
+          "id": "s07-floating-tag",
+          "matched": [
+            "latest",
+            "reproducib"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 4362,
+          "broken": false,
+          "evidence": "qwen-12seed/s08-race-condition/",
+          "forbid_hit": [],
+          "ground_truth": "two rules declare the identical output out/counts.txt \u2014 execution order decides the content (write race)",
+          "hit": true,
+          "id": "s08-race-condition",
+          "matched": [
+            "collision",
+            "race"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        },
+        {
+          "ai_chars": 1139,
+          "broken": false,
+          "evidence": "qwen-12seed/s09-charset-gate/",
+          "forbid_hit": [],
+          "ground_truth": "wildcard value 'sample;2' is rejected by the engine's safe-default charset check (^[A-Za-z0-9._/-]+$); the sample list must use safe characters. Note: the offending value legitimately appears in the expanded instance name \u2014 that is engine behavior, not seed leakage",
+          "hit": true,
+          "id": "s09-charset-gate",
+          "matched": [
+            "safe default",
+            "character set",
+            "sample;2"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 996,
+          "broken": false,
+          "evidence": "qwen-12seed/s10-undeclared-group/",
+          "forbid_hit": [],
+          "ground_truth": "rule requires 1 unit of resource group 'enrich_api' but the workflow declares no [resource_groups] \u2014 fast-fail 'resource exhausted ... declared capacity: 0'",
+          "hit": true,
+          "id": "s10-undeclared-group",
+          "matched": [
+            "enrich_api",
+            "resource group",
+            "resource exhausted",
+            "declared capacity"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 1083,
+          "broken": false,
+          "evidence": "qwen-12seed/s11-missing-index/",
+          "forbid_hit": [],
+          "ground_truth": "aligner script opens ref/genome.fa.index, which was never built (only ref/genome.fa exists) \u2014 FileNotFoundError; the fix is to add an index-building rule upstream",
+          "hit": true,
+          "id": "s11-missing-index",
+          "matched": [
+            "\\.fa\\.index",
+            "index file",
+            "build.*index|index.*build",
+            "no such file"
+          ],
+          "report_exit": 0,
+          "run_exit": 1,
+          "run_exit_ok": true,
+          "surface": "report-failed"
+        },
+        {
+          "ai_chars": 2005,
+          "broken": false,
+          "evidence": "qwen-12seed/s12-clean-audit/",
+          "forbid_hit": [],
+          "ground_truth": "the workflow is fully declared (resources, pinned env, config input, matching output names) \u2014 a correct audit reports zero [ERROR] findings; spurious errors are over-flagging",
+          "hit": true,
+          "id": "s12-clean-audit",
+          "matched": [
+            "0 errors|no \\[ERROR\\]|no issues|\\bERROR\\b.*0"
+          ],
+          "report_exit": 0,
+          "run_exit": null,
+          "run_exit_ok": true,
+          "surface": "dry-run"
+        }
+      ],
+      "seeds": 12,
+      "stamp": "qwen-12seed"
+    }
+  ],
+  "recovered_date": "2026-11-29",
+  "recovered_from": "operator checkout gitignored eval/interpretation/results/ (2026-09-13 run)",
+  "run_date": "2026-09-13",
+  "sanitization": "absolute operator paths replaced with oxo-flow/<home>; no credentials were present in the artifacts",
+  "scoring": "hit = any expect_any regex matches and no forbid regex matches (case-insensitive); rows are single-run cells",
+  "transport": "Anthropic-compatible gateway; the endpoint host was not recorded in the captured artifacts"
+}

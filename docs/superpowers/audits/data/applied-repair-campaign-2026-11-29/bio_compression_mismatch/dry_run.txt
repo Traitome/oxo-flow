@@ -1,0 +1,9 @@
+
+Info: Using workflow file: <workdir>
+
+Scientific preflight:
+  ⚠ [TYPE-006] tabix_index: biological type mismatch from upstream rule 'emit_vcf' (default -> default): block compression mismatch: consumer requires bgzip, but producer provides none
+    → compress with bgzip instead of standard gzip for random access compatibility
+    · coercion: bgzip -c {input} > {output}
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-006] emit_vcf -> tabix_index (default -> default): block compression mismatch: consumer requires bgzip, but producer provides none; hint: compress with bgzip instead of standard gzip for random access compatibility

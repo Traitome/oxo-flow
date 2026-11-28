@@ -1,0 +1,29 @@
+  ✓ AI session: 20261128-192116-recover-9039bcca | tokens: 1136 in + 1471 out
+
+Info: Using workflow file: workflow_ai.oxoflow
+
+AI Error Recovery
+  Failed rule: type-admission-gate
+  Exit code: 1
+  Model: DeepSeek
+
+  Diagnosing...
+2026-11-28T19:21:33.290581Z  INFO AI recovery analysis completed tokens_in=1136 tokens_out=1471
+2026-11-28T19:21:33.292145Z  INFO AI session saved to <session-dir>/20261128-192116-recover-9039bcca.json session=20261128-192116-recover-9039bcca
+
+Root Cause:
+The type-admission gate caught a **producer/consumer compression contract mismatch** (TYPE-006). Rule `emit_vcf` declares its output as type `vcf_plain` (`compression = "none"`), but the downstream `tabix_index` rule declares its input as type `vcf_bgzf` (`compression = "bgzip"`). `tabix` requires bgzip (BGZF) block compression for random access, so the uncompressed producer output can never satisfy the consumer's declared contract — the gate rejects the DAG before execution.
+Suggested Fix:
+Make the producer emit the type the consumer actually requires. In the `emit_vcf` block:
+- Change output filename `uncompressed.vcf` → `uncompressed.vcf.gz` (bgzip output must carry the `.gz` extension).
+- Change shell to pipe through `bgzip` instead of plain stdout redirection.
+- Change declared output type `vcf_plain` → `vcf_bgzf`.
+
+Then update the consumer's input to reference the new (compressed) filename:
+- `tabix_index`: input `["uncompressed.vcf"]` → `["uncompressed.vcf.gz"]`.
+
+The `vcf_plain` type definition can remain (harmless) but is now unused; do not delete rules or change DAG edges beyond this.
+Safe to auto-apply: no
+  AI fix not auto-applied: the proposal carried no corrected workflow. Review the suggestion manually.
+Error: declared biological type contracts are violated — fix before running:
+  [TYPE-006] emit_vcf -> tabix_index (default -> default): block compression mismatch: consumer requires bgzip, but producer provides none; hint: compress with bgzip instead of standard gzip for random access compatibility

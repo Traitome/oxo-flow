@@ -1,0 +1,21 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T12:00:46.326896Z  INFO workflow run started (log: ./.oxo-flow/logs/oxo-flow.log) workflow=hello-pipeline version=0.1.0 git_sha="35682915de38b405fdb839d98c5a604e9a545cef" workdir=.
+2026-09-13T12:00:46.327015Z  INFO {"event":"workflow_started","timestamp":"2026-09-13T12:00:46.326986+00:00","total_rules":2,"workflow":"hello-pipeline"}
+DAG: 2 rules in execution order
+  1. greet
+  2. wrap
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: greet
+2026-09-13T12:00:46.377520Z  INFO {"command":"","event":"rule_started","rule":"greet","timestamp":"2026-09-13T12:00:46.377510+00:00"}
+2026-09-13T12:00:46.389175Z  INFO {"duration_ms":11,"event":"rule_completed","rule":"greet","status":"success","timestamp":"2026-09-13T12:00:46.389161+00:00"}
+  ✓ greet (0.0s)
+  Running: wrap
+2026-09-13T12:00:46.397821Z  INFO {"command":"","event":"rule_started","rule":"wrap","timestamp":"2026-09-13T12:00:46.397789+00:00"}
+2026-09-13T12:00:46.408714Z  INFO {"duration_ms":10,"event":"rule_completed","rule":"wrap","status":"success","timestamp":"2026-09-13T12:00:46.408704+00:00"}
+  ✓ wrap (0.0s)
+2026-09-13T12:00:46.416556Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":2,"timestamp":"2026-09-13T12:00:46.416546+00:00","total_duration_ms":39}
+
+Done: 2 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: ./.oxo-flow/reports/report-20260913-120046.json
+✓ 2 output files verified (12B total)

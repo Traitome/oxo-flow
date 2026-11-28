@@ -1,0 +1,10 @@
+[workflow]
+name = "fault_test_enospc"
+
+[config]
+scratch_gb = 1
+
+[[rules]]
+name = "spill_to_disk"
+output = ["temp_output.dat"]
+shell = "simtool bigscratch --need-gb 10 --free-gb {config.scratch_gb} -o temp_output.dat"

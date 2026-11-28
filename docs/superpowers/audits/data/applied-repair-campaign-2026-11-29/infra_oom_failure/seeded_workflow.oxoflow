@@ -1,0 +1,13 @@
+[workflow]
+name = "fault_test_oom"
+
+[config]
+mem_mb = 2048
+
+[[rules]]
+name = "high_memory_step"
+output = ["out.txt"]
+shell = "simtool memhog --need-mb 8192 --have-mb {config.mem_mb} -o out.txt"
+
+[rules.resources]
+memory = "2G"

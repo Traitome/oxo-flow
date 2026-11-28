@@ -1,0 +1,22 @@
+oxo-flow v0.18.1 — Rust-native bioinformatics pipeline engine
+https://github.com/Traitome/oxo-flow
+2026-09-13T11:55:06.459262Z  INFO AI provider from env: claude (model: DeepSeek)
+AI Result Interpretation
+  Model: DeepSeek
+
+## Summary
+The cohort-prep workflow ran only one rule, `count_reads`, and it failed. No samples were processed, so no count summaries were produced.
+
+## Key metrics
+- **Rules succeeded: 0 of 1** — nothing completed.
+- **Exit code 1** — the read-counting command stopped with an error.
+- **Missing input file** — the expected read file, `data/reads/sample_R1.fastq.gz`, is not present.
+
+## Caveats
+- The error came from `zcat`, which decompresses gzipped FASTQ files. It looked for both the plain name and a `.Z` variant and found neither, so this is a missing-file problem, not a data-format problem.
+- This was the first rule, so nothing downstream could have run regardless.
+
+## Next steps
+1. Confirm the actual filename and location of the sample reads (check for typos, different sample IDs, or a different directory such as `data/reads/` vs. a raw-data folder).
+2. Verify the file was downloaded/copied to the expected path, then re-run the workflow.
+Report written to report.md

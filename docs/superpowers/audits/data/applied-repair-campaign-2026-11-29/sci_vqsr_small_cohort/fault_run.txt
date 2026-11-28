@@ -1,0 +1,20 @@
+
+Info: Using workflow file: workflow_ai.oxoflow
+2026-11-28T19:21:33.426301Z  INFO workflow run started (log: <workdir> workflow=fault_test_vqsr version=0.1.0 git_sha="(none)" workdir=<workdir>
+
+Scientific preflight:
+    ⚠ [SCI-VQSR-COHORT] recalibrate_variants (×1): VariantRecalibrator trains on the cohort, but only 2 samples are in this run — GATK recommends a minimum of ~30 (and considerably more, on the order of 100, for targeted/exome data). The pilot will fail at this step for scientific reasons, not technical ones.
+  1 distinct scientific preflight finding (1 instance across sample rules) — see 'oxo-flow dry-run' for full suggestions
+2026-11-28T19:21:33.426491Z  INFO {"event":"workflow_started","timestamp":"2026-11-28T19:21:33.426476+00:00","total_rules":1,"workflow":"fault_test_vqsr"}
+DAG: 1 rules in dependency order
+  1. recalibrate_variants
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+  Running: recalibrate_variants
+2026-11-28T19:21:33.501175Z  INFO {"command":"","event":"rule_started","rule":"recalibrate_variants","timestamp":"2026-11-28T19:21:33.501150+00:00"}
+2026-11-28T19:21:33.558192Z  INFO {"duration_ms":38,"event":"rule_completed","rule":"recalibrate_variants","status":"success","timestamp":"2026-11-28T19:21:33.558165+00:00"}
+  ✓ recalibrate_variants (0.0s)
+2026-11-28T19:21:33.566330Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:33.566313+00:00","total_duration_ms":73}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (28B total)

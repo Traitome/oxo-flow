@@ -1,0 +1,7 @@
+ep","status":"success","timestamp":"2026-11-28T19:21:47.970453+00:00"}
+  ✓ high_memory_step (0.0s)
+2026-11-28T19:21:47.978413Z  INFO {"event":"workflow_completed","failed":0,"skipped":0,"succeeded":1,"timestamp":"2026-11-28T19:21:47.978398+00:00","total_duration_ms":44}
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: <workdir>
+✓ 1 output files verified (22B total)
