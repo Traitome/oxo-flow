@@ -37,14 +37,19 @@ Gates (exit 0 = pass, machine-readable JSON captured per run):
 3. `oxo-flow lint --json` — best practices
 
 Fidelity: each intent's `requires` entry must appear in the generated
-artifact. Matching normalizes case and separators (`fastq_screen` =
-`fastq-screen` = `FastQ Screen`) and accepts documented package/executable
-aliases (`featurecounts`/`subread`, `deeptools`/`bamCoverage`,
+artifact as a whole word (case and separators inside a name are flexible:
+`fastq_screen` = `fastq-screen` = `FastQ Screen`; `bismark` matches
+`bismark_genome_preparation`, but `fast processing` does not match `fastp`
+and `first array` does not match `star`). The closed semantic alias set is
+`featurecounts`/`subread`, `deeptools`/`bamCoverage`,
 `krona`/`ktImportTaxonomy`, `rctd`/`spacexr`,
-`strelka2`/`configureStrelkaSomaticWorkflow`, `manta`/`configManta`,
-`sniffles2`/`sniffles`); `picard|gatk` alternates cover tools GATK4
-absorbed. This is a text check — it detects a workflow that never names a
-required tool, not biological correctness.
+`strelka2`/`strelka`/`configureStrelkaSomaticWorkflow`,
+`manta`/`configManta`, `sniffles2`/`sniffles`, `star`/`STARsolo`,
+`humann`/`HUMAnN3`, `metaphlan`/`MetaPhlAn4`,
+`spaceranger`/`Space Ranger`, `cellranger-arc`/`Cell Ranger ARC`;
+`picard|gatk` alternates cover tools GATK4 absorbed. This is a text check
+— it detects a workflow that never names a required tool, not biological
+correctness.
 
 Token accounting: `syntax-only` and `full-contract` read the AI session archive
 (`~/.oxo-flow/ai_sessions/*-template-*.json`); `unconstrained` reads the

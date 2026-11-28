@@ -38,7 +38,7 @@ FROZEN_V1_SHA256 = (
 # V2 is frozen before the planned campaign; the pre-registration note and
 # this test pin the same bytes.
 FROZEN_V2_SHA256 = (
-    "eb7c63a2abfdea033bccb55274f73fa11b60ae5f2c2de1f9c163412013b3559a"
+    "b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8"
 )
 
 # Every intent the independent audit flagged, by verdict.
@@ -230,7 +230,7 @@ class V2AuditCorrectionTests(unittest.TestCase):
     def test_ambiguous_intents_gained_method_specifics(self):
         checks = {
             "trim-cutadapt": ("adapter", "18 nt", "20"),
-            "scrna-starsolo": ("r2", "v3", "737k"),
+            "scrna-starsolo": ("r2", "v3", "3m-february-2018"),
             "germline-gatk": ("baserecalibrator", "genomicsdbimport"),
             "somatic-tumor-normal": ("manta", "indel"),
             "variant-annotate": ("qual >= 30", "bcftools stats"),
@@ -304,6 +304,37 @@ class NegativeIntentTests(unittest.TestCase):
             run_eval.validate_intents_payload(
                 payload, forbid_duplicate_recipes=True
             )
+
+    def test_rejects_duplicate_recipes_through_an_alias(self):
+        # `subread` is the packaged name for the featureCounts executable;
+        # the two recipes are the same pipeline.
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["fastp", "featurecounts"]
+        payload["intents"][1]["requires"] = ["fastp", "subread"]
+        with self.assertRaisesRegex(ValueError, "duplicate tool recipe"):
+            run_eval.validate_intents_payload(
+                payload, forbid_duplicate_recipes=True
+            )
+
+    def test_rejects_duplicate_recipes_with_reordered_alternates(self):
+        # `picard|gatk` and `gatk|picard` are the same alternate group.
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["picard|gatk"]
+        payload["intents"][1]["requires"] = ["gatk|picard"]
+        with self.assertRaisesRegex(ValueError, "duplicate tool recipe"):
+            run_eval.validate_intents_payload(
+                payload, forbid_duplicate_recipes=True
+            )
+
+    def test_requirement_group_key_collapses_aliases_and_order(self):
+        self.assertEqual(
+            run_eval.requirement_group_key("subread"),
+            run_eval.requirement_group_key("featurecounts"),
+        )
+        self.assertEqual(
+            run_eval.requirement_group_key("picard|gatk"),
+            run_eval.requirement_group_key("gatk|picard"),
+        )
 
     def test_rejects_a_vague_intent_with_requirements(self):
         payload = _minimal_payload()

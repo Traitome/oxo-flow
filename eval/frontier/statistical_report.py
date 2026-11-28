@@ -717,7 +717,8 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "",
         ])
 
-    heading("Primary analysis: arms & pass@1 (specified intents; vague excluded)")
+    population_label = primary.get("description", "population")
+    heading(f"Primary analysis: arms & pass@1 ({population_label})")
     if metrics:
         _arm_table(md, metrics)
     else:

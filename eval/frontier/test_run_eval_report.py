@@ -66,58 +66,90 @@ class AggregateReportVagueTests(unittest.TestCase):
 
 
 class FidelityMatchingTests(unittest.TestCase):
-    def test_separator_and_case_variants_match(self):
+    # The closed alias registry. If this changes, the README's alias list
+    # and the tests below must change with it.
+    EXPECTED_ALIASES = {
+        "featurecounts": {"subread"},
+        "deeptools": {"bamcoverage"},
+        "krona": {"ktimporttaxonomy"},
+        "rctd": {"spacexr"},
+        "strelka2": {"strelka", "configurestrelkasomaticworkflow"},
+        "manta": {"configmanta"},
+        "sniffles2": {"sniffles"},
+        "star": {"starsolo"},
+        "humann": {"humann3"},
+        "metaphlan": {"metaphlan4"},
+        "spaceranger": {"space ranger"},
+        "cellranger-arc": {"cell ranger arc"},
+    }
+
+    def test_case_and_separator_variants_match_within_a_name(self):
         # fastq_screen (executable) satisfies fastq-screen (package), and
-        # Space Ranger satisfies spaceranger.
+        # FastQ Screen satisfies it too. Separators inside a tool name are
+        # flexible; separate words are not spliced (see the negative test).
+        for text in ("fastq_screen --conf panel.conf",
+                     "sequencing: FastQ Screen"):
+            self.assertEqual(
+                run_eval.missing_required_tools(text, ["fastq-screen"]), []
+            )
         self.assertEqual(
-            run_eval.missing_required_tools("fastq_screen --conf panel.conf",
-                                            ["fastq-screen"]),
+            run_eval.missing_required_tools("bismark_genome_preparation", ["bismark"]),
             [],
         )
         self.assertEqual(
-            run_eval.missing_required_tools("spaceranger count --id=visium",
-                                            ["spaceranger"]),
-            [],
-        )
-        self.assertEqual(
-            run_eval.missing_required_tools("sequencing: FastQ Screen",
-                                            ["fastq-screen"]),
+            run_eval.missing_required_tools("bwa-mem alignment", ["bwa"]),
             [],
         )
 
-    def test_documented_aliases_match_in_both_directions(self):
-        # featureCounts is the executable for the subread package.
+    def test_boundaries_do_not_splice_separate_words(self):
+        # Regression: dropping every non-alphanumeric let "fast processing"
+        # satisfy fastp and "first array" satisfy star, so a workflow that
+        # never named the tool passed fidelity.
         self.assertEqual(
-            run_eval.missing_required_tools("subread FeatureCounts", ["featurecounts"]),
-            [],
+            run_eval.missing_required_tools("fast processing pipeline", ["fastp"]),
+            ["fastp"],
         )
         self.assertEqual(
-            run_eval.missing_required_tools("featureCounts -a gtf", ["subread"]),
-            [],
-        )
-        # deepTools bamCoverage and Krona ktImportTaxonomy are executables.
-        self.assertEqual(
-            run_eval.missing_required_tools("bamCoverage -b x.bam", ["deeptools"]),
-            [],
+            run_eval.missing_required_tools("first array of values", ["star"]),
+            ["star"],
         )
         self.assertEqual(
-            run_eval.missing_required_tools("ktImportTaxonomy -t 5", ["krona"]),
-            [],
+            run_eval.missing_required_tools("the start of the run", ["star"]),
+            ["star"],
         )
-        # Packaged tool vs its distribution/executable name.
-        self.assertEqual(
-            run_eval.missing_required_tools(
-                "configureStrelkaSomaticWorkflow.py --tumor t.bam", ["strelka2"]),
-            [],
-        )
-        self.assertEqual(
-            run_eval.missing_required_tools("configManta.py --normal n.bam", ["manta"]),
-            [],
-        )
-        self.assertEqual(
-            run_eval.missing_required_tools("sniffles --input aln.bam", ["sniffles2"]),
-            [],
-        )
+
+    def test_every_documented_alias_is_accepted(self):
+        cases = [
+            ("subread align", "featurecounts"),
+            ("bamCoverage -b x.bam", "deeptools"),
+            ("ktImportTaxonomy -t 5", "krona"),
+            ("library(spacexr)", "rctd"),
+            ("strelka --tumor", "strelka2"),
+            ("configureStrelkaSomaticWorkflow.py --tumor t.bam", "strelka2"),
+            ("configManta.py --normal n.bam", "manta"),
+            ("sniffles --input aln.bam", "sniffles2"),
+            ("STARsolo --soloType CB_UMI_Simple", "star"),
+            ("HUMAnN3 --input demo", "humann"),
+            ("MetaPhlAn4 profile", "metaphlan"),
+            ("Space Ranger count --id=visium", "spaceranger"),
+            ("Cell Ranger ARC count", "cellranger-arc"),
+        ]
+        for text, requirement in cases:
+            self.assertEqual(
+                run_eval.missing_required_tools(text, [requirement]), [],
+                f"{text!r} should satisfy {requirement!r}",
+            )
+
+    def test_alias_registry_is_closed_and_documented(self):
+        registry = {key: set(value) for key, value in run_eval.TOOL_ALIASES.items()}
+        self.assertEqual(registry, self.EXPECTED_ALIASES)
+        readme = " ".join(
+            (run_eval.HERE / "README.md").read_text().split()
+        ).lower()
+        for canonical, aliases in self.EXPECTED_ALIASES.items():
+            self.assertIn(canonical, readme)
+            for alias in aliases:
+                self.assertIn(alias, readme)
 
     def test_alternates_or_into_one_requirement(self):
         self.assertEqual(

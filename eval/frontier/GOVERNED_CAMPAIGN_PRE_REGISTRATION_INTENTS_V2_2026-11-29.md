@@ -67,7 +67,7 @@ Frozen invariants:
 ## 3. Intent set, hash pinning, and judging
 
 - **Fixture:** `eval/frontier/intents-v2.json`, SHA-256
-  `eb7c63a2abfdea033bccb55274f73fa11b60ae5f2c2de1f9c163412013b3559a`.
+  `b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8`.
   The campaign command selects it with `--intents-version v2` (the default)
   or `--intents <path>`. Before the first cell the operator MUST verify the
   SHA-256 against this note; after the run, the campaign `results.json` must
@@ -75,11 +75,11 @@ Frozen invariants:
   silently use a different fixture).
 - **Harness hashes at freeze:**
   - `eval/frontier/run_eval.py`
-    `0790eb451613bed1281481ca68bf147e34f6bc35761adc81c63533882fe4a130`
+    `119fd50334c7c861acd36615f1676ee22a1d3e910f9b807667cee0a31846af56`
   - `eval/frontier/statistical_report.py`
-    `902177fe2f079857e05ffb83146af70e6902aa9c975213e0c7b8d67cfe92007c`
+    `b3c01b9d6ad7200f9930f22b80ef9e77a9fa8c2934754ebd2cfa6b343b22cf11`
   - `eval/frontier/test_intents_contract.py`
-    `efc3269561b759279aa7226557c48226e6c987537b11d68a76b5ddd2a0551b89`
+    `9b921122521cedcd23fc17b846cdd92c40b5705bef19744c97fd742ad90469ae`
 - **Population:** 36 intents, 12 domains, 5 easy / 14 medium / 17 hard,
   3 deliberately vague. The **primary population is the 33 specified
   intents**; the 3 vague intents are reported descriptively and are
@@ -271,9 +271,9 @@ reported only as a protocol check.
 | :--- | :--- |
 | Freeze date | 2026-11-29 |
 | Intent fixture | `eval/frontier/intents-v2.json` |
-| Intent fixture SHA-256 | `eb7c63a2abfdea033bccb55274f73fa11b60ae5f2c2de1f9c163412013b3559a` |
-| Harness SHA-256 | `0790eb451613bed1281481ca68bf147e34f6bc35761adc81c63533882fe4a130` |
-| Analysis SHA-256 | `902177fe2f079857e05ffb83146af70e6902aa9c975213e0c7b8d67cfe92007c` |
+| Intent fixture SHA-256 | `b6a54b90a3047c96d5bf683d2e4054cc721c7d63caf839cd72cd842d657f55f8` |
+| Harness SHA-256 | `119fd50334c7c861acd36615f1676ee22a1d3e910f9b807667cee0a31846af56` |
+| Analysis SHA-256 | `b3c01b9d6ad7200f9930f22b80ef9e77a9fa8c2934754ebd2cfa6b343b22cf11` |
 | Arms | A `unconstrained`, B `syntax-only`, C `full-contract` |
 | Toggle | Arm C alone passes `--ai-contract-feedback` |
 | Seeds | 1, 2, 3 |

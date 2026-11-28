@@ -121,6 +121,15 @@ TOOL_ALIASES = {
     "strelka2": ("strelka", "configurestrelkasomaticworkflow"),
     "manta": ("configmanta",),
     "sniffles2": ("sniffles",),
+    # Sub-tool names that are embedded in a longer alphanumeric token; the
+    # boundary-aware matcher deliberately does not match `star` inside
+    # `STARsolo` or `humann` inside `HUMAnN3` by prefix, so these are
+    # explicit aliases.
+    "star": ("starsolo",),
+    "humann": ("humann3",),
+    "metaphlan": ("metaphlan4",),
+    "spaceranger": ("space ranger",),
+    "cellranger-arc": ("cell ranger arc",),
 }
 
 # USD per 1M tokens. Defaults mirror the repo's own cost constant
@@ -275,32 +284,45 @@ def extract_toml(text: str) -> str | None:
     return None
 
 
-def normalize_tool_text(text: str) -> str:
-    """Lowercase and drop separators so spelling variants compare equal.
+def _tool_name_pattern(name: str) -> str | None:
+    """Regex fragment for one tool spelling, with word boundaries.
 
-    `fastq-screen`, `fastq_screen`, and `FastQ Screen` all normalize to
-    `fastqscreen`; `Space Ranger` and `spaceranger` normalize alike. The
-    fidelity check was a raw lowercase substring test, which failed a
-    correct workflow that used the executable spelling instead of the
-    packaged name (audit finding: qc-fastq-screen).
+    Case and separators inside a name are flexible (`fastq-screen`,
+    `fastq_screen`, `FastQ Screen`; `bismark` inside
+    `bismark_genome_preparation`), but the pattern never splices two
+    separate alphanumeric tokens: `fast processing` does not contain
+    `fastp`, and `first array` does not contain `star`.
     """
-    return re.sub(r"[^a-z0-9]+", "", text.lower())
+    chunks = re.findall(r"[a-z0-9]+", name.lower())
+    if not chunks:
+        return None
+    body = r"[^a-z0-9]+".join(re.escape(chunk) for chunk in chunks)
+    return rf"(?<![a-z0-9]){body}(?![a-z0-9])"
+
+
+def _canonical_requirement_name(name: str) -> str:
+    """Map an accepted alias to its canonical requirement spelling."""
+    key = name.strip().lower()
+    for canonical, aliases in TOOL_ALIASES.items():
+        if key in (alias.lower() for alias in aliases):
+            return canonical
+    return key
 
 
 def _equivalent_requirement_names(name: str) -> set[str]:
-    """A requirement spelling plus its documented aliases, normalized."""
+    """A requirement spelling plus its documented aliases (raw spellings)."""
     key = name.strip().lower()
-    names = {normalize_tool_text(key)}
-    for alias in TOOL_ALIASES.get(key, ()):
-        names.add(normalize_tool_text(alias))
-    for canonical, aliases in TOOL_ALIASES.items():
-        if key in (alias.lower() for alias in aliases):
-            names.add(normalize_tool_text(canonical))
+    names = {key}
+    names.update(alias.lower() for alias in TOOL_ALIASES.get(key, ()))
+    canonical = _canonical_requirement_name(key)
+    if canonical != key:
+        names.add(canonical)
+        names.update(alias.lower() for alias in TOOL_ALIASES.get(canonical, ()))
     return {value for value in names if value}
 
 
 def requirement_alternatives(group: str) -> set[str]:
-    """All normalized spellings accepted for one `requires` entry.
+    """All spellings accepted for one `requires` entry.
 
     An entry may carry `|` alternates (e.g. `picard|gatk` for
     MarkDuplicates, which GATK4 absorbed).
@@ -312,6 +334,19 @@ def requirement_alternatives(group: str) -> set[str]:
     return alternatives
 
 
+def requirement_group_key(group: str) -> str:
+    """Canonical, order-independent key for duplicate-recipe detection.
+
+    `featurecounts` and `subread` collapse to one key; `picard|gatk` and
+    `gatk|picard` collapse to the same key.
+    """
+    names = {
+        _canonical_requirement_name(part)
+        for part in group.split("|") if part.strip()
+    }
+    return "|".join(sorted(names))
+
+
 def missing_required_tools(text: str, requires: list[str]) -> list[str]:
     """Return the `requires` entries not found in *text*.
 
@@ -319,11 +354,17 @@ def missing_required_tools(text: str, requires: list[str]) -> list[str]:
     and by `test_intents_contract.py` (which asserts every v2 requirement
     is named in its own intent text).
     """
-    haystack = normalize_tool_text(text)
-    return [
-        group for group in requires
-        if not any(alt in haystack for alt in requirement_alternatives(group))
-    ]
+    haystack = text.lower()
+    missing = []
+    for group in requires:
+        patterns = [
+            pattern for pattern in
+            (_tool_name_pattern(name) for name in requirement_alternatives(group))
+            if pattern
+        ]
+        if not any(re.search(pattern, haystack) for pattern in patterns):
+            missing.append(group)
+    return missing
 
 
 def validate_intents_payload(payload: object,
@@ -391,7 +432,7 @@ def validate_intents_payload(payload: object,
                 f"{context}: specified intents must name at least one required tool"
             )
         if forbid_duplicate_recipes:
-            recipe = tuple(sorted(group.strip().lower() for group in requires))
+            recipe = tuple(sorted(requirement_group_key(group) for group in requires))
             if recipe in seen_recipes:
                 raise ValueError(
                     f"{context}: duplicate tool recipe {list(recipe)} "
@@ -767,7 +808,8 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
     `wall_s = None`; they count as 0 s here instead of poisoning the sum.
     """
     lines = ["# AI generation benchmark report", "",
-             f"Stamp: `{stamp}` · binary: `{binary}` · success = all three gates exit 0", ""]
+             f"Stamp: `{stamp}` · binary: `{binary}` · success = all three "
+             "gates exit 0 AND named-tool fidelity", ""]
     groups: dict[tuple, list] = {}
     for r in runs:
         groups.setdefault((r["model"], r["variant"]), []).append(r)

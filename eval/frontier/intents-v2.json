@@ -17,7 +17,7 @@
     {
       "id": "scrna-starsolo",
       "verdict": "AMBIGUOUS",
-      "summary": "R1/R2 roles, 10x 3' v3 chemistry and 737K whitelist, and per-cell QC metrics specified; the read-level FastQC conflation is removed."
+      "summary": "R1/R2 roles, 10x 3' v3 chemistry and the 3M-february-2018 whitelist, and per-cell QC metrics specified; the read-level FastQC conflation is removed."
     },
     {
       "id": "germline-gatk",
@@ -119,7 +119,7 @@
       "id": "trim-cutadapt",
       "tier": "easy",
       "domain": "qc",
-      "intent": "Small RNA sequencing adapter and quality trimming with cutadapt: remove the 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG, discard reads shorter than 18 nt after trimming, and apply the default quality cutoff of 20",
+      "intent": "Small RNA sequencing adapter and quality trimming with cutadapt: remove the 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG, discard reads shorter than 18 nt after trimming, and apply a quality cutoff of 20",
       "requires": [
         "cutadapt"
       ]
@@ -196,7 +196,7 @@
       "id": "scrna-starsolo",
       "tier": "hard",
       "domain": "single-cell",
-      "intent": "10x Genomics 3' single-cell RNA-seq preprocessing with STARsolo: fastp QC on R2 cDNA reads, STARsolo alignment with the 10x Chromium 3' v3 chemistry and the 737K barcode whitelist, and per-cell QC metrics (UMI counts, detected genes, mitochondrial fraction) summarized with MultiQC",
+      "intent": "10x Genomics 3' single-cell RNA-seq preprocessing with STARsolo: fastp QC on R2 cDNA reads, STARsolo alignment with the 10x Chromium 3' v3 chemistry and the 3M-february-2018 barcode whitelist, and per-cell QC metrics (UMI counts, detected genes, mitochondrial fraction) summarized with MultiQC",
       "requires": [
         "fastp",
         "star",
