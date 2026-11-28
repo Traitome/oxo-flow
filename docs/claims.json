@@ -321,7 +321,7 @@
     },
     {
       "id": "ai.ablation_governed",
-      "description": "Governed #1395 AI-synthesis ablation: Arm A 0/108, Arm B 92/108, Arm C 49/108 (intention-to-treat), raw exact McNemar p-values with an honest Holm-adjusted label (the instrument stores sub-1e-6 Holm p as 0.0), and the post-hoc session-level matched finding (C 39/48 vs B 48/48, exact p 0.0039), from the committed stats and mechanism JSONs. The docs must keep the not-held-out / no-publication qualifier.",
+      "description": "Governed #1395 AI-synthesis ablation: Arm A 0/108, Arm B 92/108, Arm C 49/108 (intention-to-treat), raw exact McNemar p-values with an honest Holm-adjusted label (a Holm p that rounds to zero at the instrument's 6-decimal precision is reported as < 1e-6), and the post-hoc session-level matched finding (C 39/48 vs B 48/48, exact p 0.0039), from the committed stats and mechanism JSONs. The docs must keep the not-held-out / no-publication qualifier.",
       "source": {
         "kind": "json_fields",
         "fields": [
