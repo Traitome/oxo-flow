@@ -493,6 +493,14 @@ all bioinformatics tools or hardware.
 - Interrupted staging attempt (identity only): `docs/superpowers/audits/data/crossarch-1397/attempt-1-docker-stopped/`.
 - First complete run with the stem-naming defect (not analyzed as the
   campaign result): `docs/superpowers/audits/data/crossarch-1397/attempt-2-stem-mismatch/`.
+- Subtle-difference positive control (outside the frozen corpus):
+  `docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
+  (sanitized per-arm identity/container/checkpoint/verify/artifact hashes,
+  produced outputs, post-run host supplements, `subtle-control-results.json`,
+  and `subtle-control.diff.txt`). Control files:
+  `scripts/cross-arch-provenance-subtle-control.oxoflow`,
+  `scripts/cross-arch-provenance-subtle-control-corpus.json`,
+  `scripts/cross-arch-provenance-subtle-control-analyze.py` (§16).
 - Governance: `docs/superpowers/preregistration/AMENDMENTS.md` entries 6–10 for #1166 (main’s 1–5 cover #1163);
   `docs/superpowers/preregistration/MANIFEST.sha256`.
 
@@ -598,6 +606,123 @@ It adds no data post hoc; a broader corpus requires a new pre-registered
 campaign (§17). Because both the script and a unit test re-derive the table
 from the committed `crossarch-results.json`, a change to either the evidence
 or the derivation fails `make eval-tests` rather than silently drifting.
+
+## 16. Subtle-difference positive control (2026-11-29, epic #1445 L2a; outside the frozen corpus)
+
+> **Outside the frozen governed corpus.** This control was designed and run
+> after the governed campaign was analyzed. It changes no frozen parameter,
+> corpus or artifact hash, endpoint, denominator, or decision, and it is not
+> part of any primary endpoint. The frozen corpus remains the 2-workflow /
+> 24-artifact corpus of §3.
+
+**Why.** The frozen negative control (`uname -m`) shows that the two arms
+differ **grossly** (`aarch64` vs `x86_64`); it does not show that the harness
+can detect a **small** architecture/tooling difference. A harness that could
+not detect a last-bit difference would produce the same all-identical
+primary result. This control supplies a known subtle difference.
+
+**Design.** The control is a separate workflow,
+`scripts/cross-arch-provenance-subtle-control.oxoflow` (workflow SHA-256
+`1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3`; manifest
+`scripts/cross-arch-provenance-subtle-control-corpus.json`, SHA-256
+`b5e913fbce2aa19039e7f5ab84b7d973d60193bb22a676b0fa94dfc8d692c251`). It is
+not listed in the frozen corpus manifest and is not a primary artifact or a
+negative control of the campaign. It runs one rule in the SAME pinned
+multi-arch manifest-list digest as the governed campaign and prints the
+shortest round-trip `repr` of libm-backed Python `math` results over a fixed
+input grid. glibc selects architecture-specific implementations for some
+functions, so a last-bit difference is genuine, not a harness artifact. A
+pure-Python arbitrary-precision integer table is the expected-identical
+companion: it shows that any difference is specific to libm rather than to
+the filesystem or the harness. The manifest declares which artifacts are
+expected to differ (three) and which is expected to be identical (one); the
+analyzer evaluates the observed hashes against those expectations and fails
+closed on invalid evidence.
+
+**Run.** Native `linux/arm64` (local Apple Silicon Docker Desktop VM, no
+qemu) and native `linux/amd64` (`tx-ubuntu`), each executing the same pinned
+digest `sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b`,
+with two runs per arm. The executed-time arm harness
+(`scripts/cross-arch-provenance-arm.sh` at commit `56b109c1`, SHA-256
+`ceee31e545c02a1f44b47ebe0957154641609bd28a78bc646236d480905b955a`, the
+harness recorded in §2.3) was used. The post-run hardened arm script on
+`main` was **not** edited: it is hash-bound to the governed campaign
+(`post_run_hardening.arm_script_sha256`) and its identity capture contains an
+unrelated awk portability defect that aborts under `set -e` on both hosts;
+using the executed-time harness keeps the governed record intact. That
+defect is disclosed here as a residual harness bug for a later layer. Both
+arms ran engine commit `ba7e11154c918481962a4f0143cd4482cfc04e6c` with
+`workflow_git_dirty = false`; the local binary is a debug build
+(`06507b1907d5d0ac240d4dd8fa2764ba8ba0bf3c2f3091cc7a6ac4f8bbb76b80`) and the
+remote binary a release build
+(`e79eab0da199d8761c975898127cb8b64edc7b061284bdf52dc7ab439cc26c4c`) from
+that commit. Docker versions were captured post-run in the host supplements
+(local `29.8.2`, remote `29.7.2`).
+
+**Outcome: subtle difference detected.**
+
+| Artifact | Expectation | arm A aarch64 SHA-256 | arm B x86_64 SHA-256 | Outcome |
+| :--- | :--- | :--- | :--- | :--- |
+| `libm_table.txt` | expected-differ | `97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a` | `81c34159764986bfbec1129b7990d960fa1fb13552e374d9a4179bccb33239e8` | **differs** |
+| `cbrt_values.txt` | expected-differ | `1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d` | `7b2c1cde6e088c58ff5f95da23a937cd994fcda928f3c3e1836419ac65056f74` | **differs** |
+| `erfc_values.txt` | expected-differ | `10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b` | `96ff9d6cacff8cf4263a0d322066eb6cc7b790ea54fc6b7304ddd8bbb693acd2` | **differs** |
+| `integer_stable.txt` | expected-identical | `793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6` | `793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6` | **identical** |
+
+The seven divergent lines are all last-bit differences in libm results; no
+other line in the 538-line `libm_table.txt` differs:
+
+| Probe | arm A (native aarch64) | arm B (native x86_64) |
+| :--- | :--- | :--- |
+| `cbrt(0.1)` | `0.464158883361278` | `0.46415888336127786` |
+| `cbrt(0.2)` | `0.5848035476425733` | `0.5848035476425731` |
+| `cbrt(1.1)` | `1.0322801154563674` | `1.0322801154563672` |
+| `cbrt(1.5)` | `1.1447142425533319` | `1.1447142425533317` |
+| `cbrt(3.0)` | `1.4422495703074085` | `1.4422495703074083` |
+| `cbrt(7.0)` | `1.912931182772389` | `1.9129311827723894` |
+| `erfc(10.0)` | `2.0884875837625446e-45` | `2.088487583762545e-45` |
+
+The integer companion is SHA-256 identical (`793a4013…`), and both repeated
+runs per arm reproduce the run-1 hashes exactly
+(`repeat_consistency.arm_a = true`, `repeat_consistency.arm_b = true`).
+
+**What it demonstrates.** The harness can detect a subtle last-bit
+cross-architecture difference in a deterministic computation, not only the
+gross `uname -m` difference. It is a **detection** control: it does not say
+which architecture's libm result is more accurate, and it does not change
+the governed POSITIVE (pre-sign-off) result or its effective-unit
+sensitivity (§15). Sanitized evidence is committed under
+`docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29/`
+(`subtle-control-results.json`, SHA-256
+`e294dea614789886f6a80f749cd1dddb6fbc1f3126847e7f566b08bafc596228`;
+`subtle-control.diff.txt`, SHA-256
+`6f31512cd63c91334257ba1b4e4b65d71536a61e83612e832bb1ff5204671361`;
+per-arm sanitized identity/container/checkpoint/verify/artifact hashes,
+produced outputs, and post-run host supplements).
+
+**Reproduction.** The raw runs were produced by the executed-time arm
+harness on each host with `CROSSARCH_STAGE=0` and the same pinned image:
+
+```bash
+# per host (linux/arm64 locally, linux/amd64 on tx-ubuntu), twice:
+CROSSARCH_STAGE=0 bash cross-arch-provenance-arm.sh <platform> <outdir> <repo> <bin> \
+  scripts/cross-arch-provenance-subtle-control.oxoflow
+
+# analyze raw arms (and the repeat dirs) into sanitized evidence:
+python3 -I scripts/cross-arch-provenance-subtle-control-analyze.py \
+  --arm-a <arm64 run1> --arm-b <amd64 run1> \
+  --repeat-a <arm64 run2> --repeat-b <amd64 run2> \
+  --arm-b-recorded-dir <amd64 run1 path on tx-ubuntu> \
+  --remote-repo <checkout on tx-ubuntu> \
+  --harness <executed-time arm script> \
+  --evidence-out docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29
+```
+
+**Limitations.** One host pair, one image digest, and only the probed libm
+functions; the control shows detection of this difference, not a general
+detection-power claim. A no-difference outcome would have been reported as
+such (the analyzer labels it `no-subtle-difference-detected` and writes the
+same evidence). The control is outside the frozen corpus and adds no
+workflow to it (§17).
 
 ## 17. Broader-corpus follow-up (not added post hoc)
 

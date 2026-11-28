@@ -1,0 +1,50 @@
+{
+  "command": "provenance",
+  "verify": {
+    "checkpoint": "<ARM_DIR>/crossarch-subtle-control.checkpoint.json",
+    "cleaned": 0,
+    "cluster_images": {},
+    "entries": [
+      {
+        "actual": "sha256:1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d",
+        "expected": "sha256:1be4a1d4c9ddd0a371876198c0d479c2a89ffbd83b4b1e9c344d6d587571992d",
+        "file": "cbrt_values.txt",
+        "status": "matched"
+      },
+      {
+        "actual": "sha256:10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b",
+        "expected": "sha256:10e8ba0b0292517677ede31c824e83186ce39069e88e5b9326a41efffa13524b",
+        "file": "erfc_values.txt",
+        "status": "matched"
+      },
+      {
+        "actual": "sha256:793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+        "expected": "sha256:793a4013f87ffc1dcb78dc4b8865ff153816f05ed6dbf2366f534bca3cb22fe6",
+        "file": "integer_stable.txt",
+        "status": "matched"
+      },
+      {
+        "actual": "sha256:97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a",
+        "expected": "sha256:97954e02434570fcc26c4feeb13076563e3b13794a2b112ef1b18dfc5cda682a",
+        "file": "libm_table.txt",
+        "status": "matched"
+      }
+    ],
+    "env_lock_identity": {
+      "probe": "docker|crossarch1397@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
+    },
+    "matched": 4,
+    "metadata_digest": null,
+    "mismatched": 0,
+    "missing": 0,
+    "workflow_content_check": {
+      "actual": "sha256:1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3",
+      "recorded": "sha256:1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3",
+      "status": "matched"
+    },
+    "workflow_content_hash": "sha256:1c19cb91c92107f2984e8e5f34d9db1e84ba6ae90ccd0a482c1defd261b845b3",
+    "workflow_git_dirty": false,
+    "workflow_git_sha": "ba7e11154c918481962a4f0143cd4482cfc04e6c",
+    "workflow_resolved_hash": "sha256:de563c499b93f81dfb08b710f9acd6f674cf1e754f1e2e1ec36eec31bc06f042"
+  }
+}

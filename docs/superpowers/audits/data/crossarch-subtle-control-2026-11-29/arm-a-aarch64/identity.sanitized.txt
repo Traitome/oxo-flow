@@ -1,0 +1,14 @@
+hostname:        <redacted>
+host-uname:      Darwin <redacted> 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64
+host-arch:       arm64
+nproc:           10
+cpu-model:       Apple M5
+os-release:      Darwin
+kernel:          27.2.0
+oxo-flow:        oxo-flow 0.32.0
+binary-sha256:   06507b1907d5d0ac240d4dd8fa2764ba8ba0bf3c2f3091cc7a6ac4f8bbb76b80
+engine-commit:   ba7e11154c918481962a4f0143cd4482cfc04e6c
+engine-dirty:    0
+platform:        linux/arm64
+passthru:        DOCKER_DEFAULT_PLATFORM
+date-utc:        2026-11-28T17:30:08Z

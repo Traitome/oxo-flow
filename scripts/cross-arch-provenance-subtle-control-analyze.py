@@ -73,6 +73,21 @@ def read_sha256sum(path):
     return out
 
 
+def first_existing(*paths):
+    for path in paths:
+        if path.is_file():
+            return path
+    raise FileNotFoundError(paths[0])
+
+
+def display_path(path, repo_root):
+    """Repo-relative when inside the repo, else the bare basename."""
+    try:
+        return str(Path(path).resolve().relative_to(Path(repo_root).resolve()))
+    except ValueError:
+        return Path(path).name
+
+
 def normalize_arch(value):
     return {
         "arm64": "aarch64",
@@ -86,14 +101,41 @@ class InvalidEvidence(SystemExit):
     pass
 
 
-def load_arm(arm_dir, stem, manifest, label):
-    input_dir = Path(arm_dir).absolute()
+def load_arm(arm_dir, stem, manifest, label, recorded_dir=None):
+    """Load one arm's evidence.
+
+    `recorded_dir` is the directory path the arm harness used on the host
+    that produced the evidence. It defaults to `arm_dir`; override it when
+    the evidence was copied from another host (the checkpoint records the
+    remote absolute paths, which sanitization must replace).
+    """
+    input_dir = Path(recorded_dir if recorded_dir else arm_dir).absolute()
     arm_dir = Path(arm_dir).resolve()
-    identity = read_kv(arm_dir / "identity.txt")
-    container = read_kv(arm_dir / "container.txt")
-    with open(arm_dir / ("%s.checkpoint.json" % stem), encoding="utf-8") as handle:
+    identity = read_kv(
+        first_existing(
+            arm_dir / "identity.txt", arm_dir / "identity.sanitized.txt"
+        )
+    )
+    container = read_kv(
+        first_existing(
+            arm_dir / "container.txt", arm_dir / "container.sanitized.txt"
+        )
+    )
+    with open(
+        first_existing(
+            arm_dir / ("%s.checkpoint.json" % stem),
+            arm_dir / ("%s.checkpoint.sanitized.json" % stem),
+        ),
+        encoding="utf-8",
+    ) as handle:
         checkpoint = json.load(handle)
-    with open(arm_dir / ("%s.verify.json" % stem), encoding="utf-8") as handle:
+    with open(
+        first_existing(
+            arm_dir / ("%s.verify.json" % stem),
+            arm_dir / ("%s.verify.sanitized.json" % stem),
+        ),
+        encoding="utf-8",
+    ) as handle:
         verify = json.load(handle)["verify"]
     independent = read_sha256sum(arm_dir / ("%s.artifacts.sha256" % stem))
 
@@ -189,7 +231,10 @@ def load_arm(arm_dir, stem, manifest, label):
 
 
 def read_output(arm, artifact):
+    """Read one produced artifact from a raw arm or a sanitized evidence dir."""
     path = arm["dir"] / "work" / artifact
+    if not path.exists():
+        path = arm["dir"] / "outputs" / Path(artifact).name
     return path.read_text(encoding="utf-8", errors="replace")
 
 
@@ -279,12 +324,27 @@ def write_sanitized_evidence(arm, evidence_out, name, stem, repo_root, remote_re
 
 
 def build_results(manifest, manifest_path, arm_a, arm_b, repeat_a, repeat_b,
-                  repo_root, remote_repo):
+                  repo_root, remote_repo, harness_path=None):
     workflow_path = repo_root / manifest["workflow"]["file"]
-    if workflow_path.name not in arm_a["checkpoint"].get("workflow_path", ""):
-        raise InvalidEvidence(
-            "arm A did not execute the control workflow %s" % workflow_path
-        )
+    if not workflow_path.is_file():
+        raise InvalidEvidence("control workflow is missing: %s" % workflow_path)
+    workflow_hash = "sha256:" + sha256_file(workflow_path)
+    for label, arm in (("arm_a", arm_a), ("arm_b", arm_b)):
+        checkpoint = arm["checkpoint"]
+        if workflow_path.name not in checkpoint.get("workflow_path", ""):
+            raise InvalidEvidence(
+                "%s did not execute the control workflow %s" % (label, workflow_path)
+            )
+        if checkpoint.get("workflow_content_hash") != workflow_hash:
+            raise InvalidEvidence(
+                "%s executed workflow content %r, expected %s"
+                % (label, checkpoint.get("workflow_content_hash"), workflow_hash)
+            )
+        if checkpoint.get("workflow_git_dirty") is not False:
+            raise InvalidEvidence(
+                "%s workflow_git_dirty=%r; the control workflow must be clean"
+                % (label, checkpoint.get("workflow_git_dirty"))
+            )
     if arm_a["host_arch"] == arm_b["host_arch"]:
         raise InvalidEvidence(
             "both arms report host architecture %r; a native cross-architecture "
@@ -383,10 +443,18 @@ def build_results(manifest, manifest_path, arm_a, arm_b, repeat_a, repeat_b,
         "format": FORMAT,
         "issue": "epic #1445 L2a",
         "control": manifest["control"],
-        "control_manifest": str(manifest_path),
+        "control_manifest": display_path(manifest_path, repo_root),
         "control_manifest_sha256": sha256_file(manifest_path),
         "control_workflow": manifest["workflow"]["file"],
         "control_workflow_sha256": sha256_file(workflow_path),
+        "harness_script": (
+            display_path(harness_path, repo_root)
+            if harness_path is not None
+            else None
+        ),
+        "harness_script_sha256": (
+            sha256_file(harness_path) if harness_path is not None else None
+        ),
         "outside_frozen_corpus": True,
         "primary_endpoint_affected": False,
         "arms": {
@@ -418,11 +486,26 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arm-a", required=True)
     parser.add_argument("--arm-b", required=True)
+    parser.add_argument(
+        "--arm-a-recorded-dir",
+        default=None,
+        help="arm A's directory path as recorded in its checkpoint (default: --arm-a)",
+    )
+    parser.add_argument(
+        "--arm-b-recorded-dir",
+        default=None,
+        help="arm B's directory path as recorded in its checkpoint (default: --arm-b)",
+    )
     parser.add_argument("--repeat-a", default=None)
     parser.add_argument("--repeat-b", default=None)
     parser.add_argument("--control-manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument("--repo-root", default=str(REPO_ROOT))
     parser.add_argument("--remote-repo", default=None)
+    parser.add_argument(
+        "--harness",
+        default=None,
+        help="arm harness script actually executed (its SHA-256 is recorded)",
+    )
     parser.add_argument(
         "--evidence-out",
         default="docs/superpowers/audits/data/crossarch-subtle-control-2026-11-29",
@@ -438,8 +521,12 @@ def main(argv=None):
     repo_root = Path(args.repo_root).resolve()
     remote_repo = args.remote_repo
 
-    arm_a = load_arm(args.arm_a, stem, manifest, "arm_a")
-    arm_b = load_arm(args.arm_b, stem, manifest, "arm_b")
+    arm_a = load_arm(
+        args.arm_a, stem, manifest, "arm_a", recorded_dir=args.arm_a_recorded_dir
+    )
+    arm_b = load_arm(
+        args.arm_b, stem, manifest, "arm_b", recorded_dir=args.arm_b_recorded_dir
+    )
     repeat_a = (
         load_arm(args.repeat_a, stem, manifest, "arm_a_repeat")
         if args.repeat_a
@@ -460,6 +547,7 @@ def main(argv=None):
         repeat_b,
         repo_root,
         remote_repo,
+        harness_path=Path(args.harness) if args.harness else None,
     )
 
     evidence_out = Path(args.evidence_out)

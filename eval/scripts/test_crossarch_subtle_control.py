@@ -87,11 +87,12 @@ def make_arm(
         ),
         encoding="utf-8",
     )
+    workflow = REPO / "scripts" / "cross-arch-provenance-subtle-control.oxoflow"
     checkpoint = {
         "checksums": {a.split("/", 1)[1]: "sha256:" + h for a, h in hashes.items()},
-        "workflow_path": str(
-            REPO / "scripts" / "cross-arch-provenance-subtle-control.oxoflow"
-        ),
+        "workflow_path": str(workflow),
+        "workflow_content_hash": "sha256:" + sha(workflow.read_text(encoding="utf-8")),
+        "workflow_git_dirty": False,
         "workdir": str(arm_dir / "work" / STEM),
         "completed_rules": ["probe"],
         "failed_rules": [],
@@ -265,6 +266,29 @@ class SubtleControlTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("<REPO_ROOT>", checkpoint)
         self.assertIn("<WORK_DIR>", checkpoint)
+
+    def test_harness_script_hash_is_recorded_repo_relative(self):
+        arm_a, arm_b = self.load_pair(expected_hashes(False), expected_hashes(True))
+        results, _ = analyze.build_results(
+            self.manifest,
+            MANIFEST_PATH,
+            arm_a,
+            arm_b,
+            None,
+            None,
+            REPO,
+            None,
+            harness_path=REPO / "scripts" / "cross-arch-provenance-arm.sh",
+        )
+        self.assertEqual(
+            results["harness_script"], "scripts/cross-arch-provenance-arm.sh"
+        )
+        self.assertEqual(
+            results["harness_script_sha256"],
+            hashlib.sha256(
+                (REPO / "scripts" / "cross-arch-provenance-arm.sh").read_bytes()
+            ).hexdigest(),
+        )
 
     def test_committed_evidence_reanalyzes_to_the_same_outcome(self):
         results_path = EVIDENCE / "subtle-control-results.json"
