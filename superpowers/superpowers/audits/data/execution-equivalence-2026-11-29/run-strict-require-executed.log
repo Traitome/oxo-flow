@@ -1,0 +1,23 @@
+# execution-equivalence run
+# binary: /tmp/eq-1445-20261129/repo/target/debug/oxo-flow (oxo-flow 0.32.0)
+# fixture root: /tmp/eq-1445-20261129/repo/tests/fixtures/execution-equivalence
+# 2026-11-28T20:34:46Z
+
+FIXTURE            ARM      RAN  EXIT  SECS    OUTS   VERDICT
+------------------------------------------------------------------------------
+rnaseq_chain       oxo-flow yes  0     1.95    7/7    
+                   nextflow yes  0     12.29   7/7    
+                   snakemake yes  0     3.94    7/7    
+  -> rnaseq_chain: MATCHED -- all declared outputs byte-identical across three arms
+qc_stats           oxo-flow yes  0     1.1     3/3    
+                   nextflow yes  0     10.35   3/3    
+                   snakemake yes  0     3.02    3/3    
+  -> qc_stats: MATCHED -- all declared outputs byte-identical across three arms
+expand_filter      oxo-flow yes  0     1.42    4/4    
+                   nextflow yes  0     10.95   4/4    
+                   snakemake yes  0     3.46    4/4    
+  -> expand_filter: MATCHED -- all declared outputs byte-identical across three arms
+------------------------------------------------------------------------------
+TALLY  MATCHED=3  DRIFTED=0  SKIPPED=0
+raw records: /tmp/tmp.zARagTTQPE/execution-equivalence-records.json
+raw records persisted: /tmp/eq-1445-20261129/evidence/records-strict-require-executed.json

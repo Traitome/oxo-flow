@@ -1,0 +1,49 @@
+{
+  "commands": {
+    "report_only": "EQ_NEXTFLOW_BIN=/tmp/eq-1445-20261129/bin/nextflow EQ_SNAKEMAKE_BIN=/tmp/eq-1445-20261129/bin/snakemake EQ_SNAKEMAKE_CONTAINER=/tmp/py312.sif EQ_SNAKEMAKE_EXTRA=\"--singularity-args '-B /tmp'\" EQ_RECORDS_PATH=/tmp/eq-1445-20261129/evidence/records-report-only.json scripts/execution-equivalence.sh --bin /tmp/eq-1445-20261129/repo/target/debug/oxo-flow",
+    "strict_require_executed": "EQ_NEXTFLOW_BIN=/tmp/eq-1445-20261129/bin/nextflow EQ_SNAKEMAKE_BIN=/tmp/eq-1445-20261129/bin/snakemake EQ_SNAKEMAKE_CONTAINER=/tmp/py312.sif EQ_SNAKEMAKE_EXTRA=\"--singularity-args '-B /tmp'\" EQ_RECORDS_PATH=/tmp/eq-1445-20261129/evidence/records-strict-require-executed.json scripts/execution-equivalence.sh --strict --require-executed --bin /tmp/eq-1445-20261129/repo/target/debug/oxo-flow"
+  },
+  "container": {
+    "docker_image_id": "sha256:78976a69c067520ef8be34cde307ef9f6fea6dcefa50edb57039773d241ca0db",
+    "pinned_spec": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b",
+    "snakemake_sif_path": "/tmp/py312.sif",
+    "snakemake_sif_sha256": "c5269643bb9293d1e72853065a8c1ec6a857f4915eb5f214ad1a14cd247f141b"
+  },
+  "engines": {
+    "apptainer": "apptainer version 1.3.6",
+    "docker": "Docker version 29.7.2, build a7dcaa6",
+    "java": "openjdk version \"21.0.11\" 2026-04-21",
+    "nextflow": "version 26.10.6 build 15032",
+    "python": "3.12.3",
+    "snakemake": "9.27.2"
+  },
+  "host": {
+    "alias": "tx-ubuntu",
+    "arch": "x86_64",
+    "cpu_count": 4,
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8255C CPU @ 2.50GHz",
+    "kernel": "Linux 6.8.0-137-generic",
+    "mem_total_kib": 3812568,
+    "os": "Ubuntu 24.04.4 LTS"
+  },
+  "instrument": {
+    "runner": {
+      "path": "scripts/execution_equivalence_run.py",
+      "sha256": "7b87e715d81d9e3f00921546667df00b904c4d2767f098c4b5b4652377b237c1"
+    },
+    "truth_table": {
+      "path": "scripts/execution_equivalence_expectations.py",
+      "sha256": "1362c93b66b601a140f16c87e9c7b93898815a6e2606fd8d9c3b83227c58e4f1"
+    },
+    "wrapper": {
+      "path": "scripts/execution-equivalence.sh",
+      "sha256": "62ce80b6d4b669d985b6966634b7ae8499a0d6c13fe557bea062f3dcfbcf88a1"
+    }
+  },
+  "measured_at_utc": "2026-11-28T20:36:16Z",
+  "measured_on": "2026-11-29",
+  "oxo_flow_binary_sha256": "0a49130edf2f4e56c6c89a294d8edcca0cab04d5622a5e3a9586d888ef24b7e5",
+  "oxo_flow_commit": "c7b51448a877f3487ea7460ea2eda885d5430b47",
+  "oxo_flow_version": "oxo-flow 0.32.0",
+  "source_tree_dirty": false
+}
