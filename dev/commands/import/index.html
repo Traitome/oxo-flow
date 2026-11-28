@@ -4758,10 +4758,11 @@ without a declared artifact). No skip is counted as a match. See
 </span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>scripts/import-execution-equivalence.sh<span class="w"> </span>--strict<span class="w"> </span>--require-executed<span class="w"> </span>--bin<span class="w"> </span>./target/debug/oxo-flow
 </span></code></pre></div>
 <p><code>--strict</code> and <code>--require-executed</code> are independent: <code>--strict</code> fails on
-<strong>drift</strong> (exit 1) only for fixtures that actually executed, while
-<code>--require-executed</code> fails on <strong>vacuity</strong> (exit 3) when every fixture was
-SKIPPED because no runtime or backend was present. Passing both demands that
-runs happened <em>and</em> that nothing drifted. The default remains report-only.
+<strong>drift</strong> (exit 1) only for fixtures that actually executed — an all-SKIPPED
+run under <code>--strict</code> still exits 0 — while <code>--require-executed</code> fails on
+<strong>vacuity</strong> (exit 3) when every fixture was SKIPPED because no runtime or
+backend was present. Passing both demands that runs happened <em>and</em> that
+nothing drifted. The default remains report-only.
 With <code>--require-executed</code>, a harness that did not produce a completed report
 (any runner status other than 0, 1, or 3) is surfaced instead of being
 swallowed by report-only mode; usage errors (including a missing <code>--bin</code>

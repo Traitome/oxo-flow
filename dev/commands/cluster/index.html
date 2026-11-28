@@ -5314,11 +5314,16 @@ declare the same straight <code>#SBATCH --array=START-END</code> range (typicall
 </span></code></pre></div>
 <p><code>aftercorr</code> pairs array elements by index, so element 1 of the downstream
 starts as soon as element 1 of the upstream finishes instead of waiting for
-the whole array — a pipelining win on straight scatter chains (measured
-1.33× makespan improvement on a real cluster). Any other shape keeps the
-ready-batch <code>afterok</code> dependency: fan-in (multiple dependencies), mismatched
-index ranges, scalar↔array mixes, or a non-array upstream. A <code>%throttle</code>
-suffix does not block the match — it bounds concurrency, not the index set.</p>
+the whole array — a pipelining win on straight scatter chains. The size of
+the win is workload-dependent (it grows with upstream duration spread,
+downstream task length, and downstream slot contention). A single field
+trial on one SLURM cluster indicated a makespan reduction on a 20-element
+chain, but no raw benchmark artifact is committed, so that observation is
+unverified and must not be read as a general speedup claim. Any other shape
+keeps the ready-batch <code>afterok</code> dependency: fan-in (multiple dependencies),
+mismatched index ranges, scalar↔array mixes, or a non-array upstream. A
+<code>%throttle</code> suffix does not block the match — it bounds concurrency, not the
+index set.</p>
 <hr />
 <h2 id="cluster-submission-run-profile">Cluster submission (<code>run --profile</code>)<a class="headerlink" href="#cluster-submission-run-profile" title="Permanent link">#</a></h2>
 <p>A profile that also carries a <code>[cluster]</code> block makes <code>run --profile</code> submit

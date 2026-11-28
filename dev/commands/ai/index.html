@@ -4603,7 +4603,7 @@ in the repository (see also
 <tr>
 <td><code>OXO_FLOW_AI_TIMEOUT_SECS</code></td>
 <td><code>300</code></td>
-<td>Non-thinking generations complete in 12–20 s; a single thinking round routinely runs past two minutes (a measured GLM round took 145 s, so the old 120 s default killed mid-round) — raise further for slower endpoints, together with <code>OXO_FLOW_AI_MAX_TOKENS</code></td>
+<td>In one operator observation, non-thinking generations completed in 12–20 s while a single thinking round ran past two minutes (a GLM round behind one Anthropic-compatible endpoint took 145 s, which the old 120 s default killed mid-round). That is a single provider/host observation used to justify the default, <strong>not a benchmark</strong> — raise the knob for slower endpoints, together with <code>OXO_FLOW_AI_MAX_TOKENS</code></td>
 </tr>
 </tbody>
 </table>
