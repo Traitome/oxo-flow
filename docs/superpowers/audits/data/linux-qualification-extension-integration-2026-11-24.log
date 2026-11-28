@@ -221,7 +221,7 @@ cargo build -p oxo-flow-cli
    Compiling encoding_rs v0.8.35
    Compiling lazy_static v1.5.0
    Compiling fastrand v2.5.0
-   Compiling oxo-flow-ai v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-ai)
+   Compiling oxo-flow-ai v0.32.0 (<REPO_ROOT>/crates/oxo-flow-ai)
    Compiling base64 v0.23.1
    Compiling anyhow v1.0.104
    Compiling zstd-safe v8.2.0
@@ -271,7 +271,7 @@ cargo build -p oxo-flow-cli
    Compiling utoipa v6.0.0
    Compiling axum v0.8.9
    Compiling tracing-subscriber v0.3.23
-   Compiling oxo-flow-core v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-core)
+   Compiling oxo-flow-core v0.32.0 (<REPO_ROOT>/crates/oxo-flow-core)
    Compiling dashmap v6.2.1
    Compiling async-stream v0.3.6
    Compiling rand v0.10.3
@@ -288,10 +288,10 @@ cargo build -p oxo-flow-cli
    Compiling zstd v0.14.3
    Compiling clap_complete v4.6.11
    Compiling colored v3.1.1
-   Compiling oxo-flow-web v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-web)
-   Compiling oxo-flow-cli v0.32.0 (/home/ubuntu/qual/oxo-flow-qual/crates/oxo-flow-cli)
+   Compiling oxo-flow-web v0.32.0 (<REPO_ROOT>/crates/oxo-flow-web)
+   Compiling oxo-flow-cli v0.32.0 (<REPO_ROOT>/crates/oxo-flow-cli)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 53s
-cd editors/vscode && OXOFLOW_TEST_BIN="/home/ubuntu/qual/oxo-flow-qual/target/debug/oxo-flow" npm run integration-test
+cd editors/vscode && OXOFLOW_TEST_BIN="<REPO_ROOT>/target/debug/oxo-flow" npm run integration-test
 
 > oxo-flow@0.32.0 integration-test
 > npm run compile && npm run bundle && vscode-test
@@ -304,7 +304,7 @@ cd editors/vscode && OXOFLOW_TEST_BIN="/home/ubuntu/qual/oxo-flow-qual/target/de
 > oxo-flow@0.32.0 generate
 > node scripts/generate-completions.mjs
 
-generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budget:3, engine:11, cluster:8, citation:4, plugins:4, webhook:8, ai:8, rules:54, rules.resources:10, rules.environment:11, rules.scatter:4, rules.transform:4, rules.expand_inputs:2, rules.resource_hint:4, rules.types:2) → /home/ubuntu/qual/oxo-flow-qual/editors/vscode/src/generated/oxoflow-completions.json (30.9 KB)
+generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budget:3, engine:11, cluster:8, citation:4, plugins:4, webhook:8, ai:8, rules:54, rules.resources:10, rules.environment:11, rules.scatter:4, rules.transform:4, rules.expand_inputs:2, rules.resource_hint:4, rules.types:2) → <REPO_ROOT>/editors/vscode/src/generated/oxoflow-completions.json (30.9 KB)
 
 > oxo-flow@0.32.0 bundle
 > node esbuild.mjs
@@ -314,7 +314,7 @@ generated 19 contexts (root:24, workflow:16, defaults:6, report:3, resource_budg
 - Found at https://update.code.visualstudio.com/1.99.3/linux-x64/stable?released=true
 ✔ Found at https://update.code.visualstudio.com/1.99.3/linux-x64/stable?released=true
 - Downloading (141.67 MB)
-✔ Downloaded VS Code into /home/ubuntu/qual/oxo-flow-qual/editors/vscode/.vscode-test/vscode-linux-x64-1.99.3
+✔ Downloaded VS Code into <REPO_ROOT>/editors/vscode/.vscode-test/vscode-linux-x64-1.99.3
 [90m[main 2026-11-24T13:01:21.676Z][0m update#setState disabled
 [90m[main 2026-11-24T13:01:21.678Z][0m update#ctor - updates are disabled by the environment
 [3599340:1124/210121.680133:ERROR:viz_main_impl.cc(185)] Exiting GPU process due to errors during initialization
@@ -324,9 +324,9 @@ Via 'product.json#extensionEnabledApiProposals' extension 'ms-python.vscode-pyth
 Via 'product.json#extensionEnabledApiProposals' extension 'github.copilot-chat' wants API proposal 'chatReadonlyPromptReference' but that proposal DOES NOT EXIST. Likely, the proposal has been finalized (check 'vscode.d.ts') or was abandoned.
 ChatSessionStore: Migrating 0 chat sessions from storage service to file system
 Started local extension host with pid 3599514.
-Started initializing default profile extensions in extensions installation folder. file:///home/ubuntu/qual/oxo-flow-qual/editors/vscode/.vscode-test/extensions
-Completed initializing default profile extensions in extensions installation folder. file:///home/ubuntu/qual/oxo-flow-qual/editors/vscode/.vscode-test/extensions
-Loading development extension at /home/ubuntu/qual/oxo-flow-qual/editors/vscode
+Started initializing default profile extensions in extensions installation folder. file://<REPO_ROOT>/editors/vscode/.vscode-test/extensions
+Completed initializing default profile extensions in extensions installation folder. file://<REPO_ROOT>/editors/vscode/.vscode-test/extensions
+Loading development extension at <REPO_ROOT>/editors/vscode
 Settings Sync: Account status changed from uninitialized to unavailable
 
   oxo-flow extension

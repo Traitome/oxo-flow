@@ -21,8 +21,13 @@ script-generation path**, not a claim about live cluster/cloud schedulers.
 | gitleaks | 8.28.0 |
 | Commit | `293761205` (`fix(web): make the Landlock run sandbox usable end-to-end (#1129)`) |
 
-Raw `make ci` log (SHA-256 prefix `f8a3b4a4a79530e1`):
+Raw `make ci` log (SHA-256 prefix `4befad5e20d6d4d4`; pre-sanitization prefix
+`f8a3b4a4a79530e1` — on 2026-11-29 absolute host paths were replaced with
+`<REPO_ROOT>`/`<HOME>` placeholders, with gate outcomes unchanged):
 [`data/linux-qualification-make-ci-2026-11-24.log`](data/linux-qualification-make-ci-2026-11-24.log).
+
+All four raw logs referenced in this report received the same 2026-11-29 path
+sanitization (epic #1445 L2b-1); their gate outcomes and counts are unchanged.
 
 ## `make ci` result — PASS
 

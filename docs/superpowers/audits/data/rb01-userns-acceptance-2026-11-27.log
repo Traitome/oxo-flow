@@ -13,7 +13,7 @@
 #
 === build result (full build) ===
     Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 19s
-  Executable tests/rb01_userns_adversarial.rs (/home/ubuntu/oxo-build-target-1401/debug/deps/rb01_userns_adversarial-bbb0e71c35c9a0c7)
+  Executable tests/rb01_userns_adversarial.rs (<TARGET_DIR>/debug/deps/rb01_userns_adversarial-bbb0e71c35c9a0c7)
 
 === profile + uid check ===
 1000

@@ -23,7 +23,7 @@
         "platform": "linux/arm64",
         "wc": "wc (GNU coreutils) 9.7"
       },
-      "dir": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64",
+      "dir": "<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-local-arm64",
       "host_arch": "aarch64",
       "host_supplement": {
         "captured-utc": "2026-11-27T17:25:45Z",
@@ -138,7 +138,7 @@
         "platform": "linux/amd64",
         "wc": "wc (GNU coreutils) 9.7"
       },
-      "dir": "/Users/wsx/Documents/GitHub/oxo-flow/.claude/worktrees/agent-a4811d73744c25b76/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64",
+      "dir": "<REPO_ROOT>/docs/superpowers/audits/data/crossarch-1397/arm-remote-amd64",
       "host_arch": "x86_64",
       "host_supplement": {
         "captured-utc": "2026-11-27T17:25:45Z",
@@ -814,5 +814,6 @@
   "validity": {
     "reasons": [],
     "valid": true
-  }
+  },
+  "sanitization_note": "Post-hoc path sanitization 2026-11-29 (epic #1445 L2b-1): per-arm absolute `dir` paths were replaced with `<REPO_ROOT>/...`; measured artifacts, decision, and hashes are unchanged. Because the file bytes changed, the sensitivity's source_results_sha256 was regenerated."
 }

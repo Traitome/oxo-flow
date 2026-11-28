@@ -182,6 +182,273 @@
       ]
     },
     {
+      "id": "biotype.governed_decision",
+      "description": "Governed #1163 BioType false-accept decision: POSITIVE, 0 false accepts of 83 expected-reject cases, exact Clopper-Pearson upper bound 4.3471%, tau_FA 0.05. The values are read from the committed decision JSON; eval/scripts/test_biotype_governed_decision.py additionally recomputes them from the committed per-case results and fails closed on drift. The docs must keep the governed pre-sign-off / not-confirmatory qualifier.",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {"name": "category", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.category"},
+          {"name": "denominator", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.primary_denominator"},
+          {"name": "false_accepts", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.false_accepts"},
+          {"name": "true_accepts", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "confusion_matrix.true_accept"},
+          {"name": "point_pct", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.point_estimate", "format": "percent4"},
+          {"name": "lower_pct", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_lower", "format": "percent4"},
+          {"name": "upper", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_upper", "format": "percent4"},
+          {"name": "upper2", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_upper", "format": "percent2"},
+          {"name": "tau", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.tau_fa"}
+        ]
+      },
+      "checks": [
+        {
+          "path": "docs/superpowers/preregistration/README.md",
+          "contains": [
+            "Result: {false_accepts}/{denominator} false accepts, exact 95% upper bound {upper} ≤ `τ_FA = {tau}`",
+            "**{category} (pre-sign-off)**",
+            "The result is not confirmatory and not publication-ready"
+          ]
+        },
+        {
+          "path": "README.md",
+          "contains": [
+            "{category} (pre-sign-off) on the {denominator}-case post-freeze expected-reject set",
+            "exact two-sided 95% upper bound on the false-accept rate is {upper2}, within `τ_FA`",
+            "not confirmatory"
+          ]
+        },
+        {
+          "path": "ROADMAP.md",
+          "contains": [
+            "{true_accepts} TA / {false_accepts} FA / {denominator} TR",
+            "exact 95% upper bound {upper2} ≤ `τ_FA`",
+            "{category} (pre-sign-off)",
+            "**not confirmatory**"
+          ]
+        },
+        {
+          "path": "docs/guide/src/vision.md",
+          "contains": [
+            "{true_accepts} true-accept / {false_accepts} false-accept / {denominator} true-reject",
+            "exact 95% upper bound {upper2} ≤ `τ_FA = {tau}`",
+            "{category} (pre-sign-off)",
+            "not confirmatory and not publication-ready"
+          ]
+        },
+        {
+          "path": "docs/superpowers/audits/biotype-truth-set-governed-2026-11-27.md",
+          "contains": [
+            "**{false_accepts}/{denominator} = {point_pct}**",
+            "[{lower_pct}, {upper}]",
+            "GOVERNED PRE-SIGN-OFF MEASUREMENT",
+            "not a confirmatory result"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crossarch.governed_decision",
+      "description": "Governed #1166 cross-architecture decision: 24/24 declared artifacts identical, exact Clopper-Pearson lower bound 0.857526 (85.75%), category POSITIVE, from the committed results/sensitivity JSONs. The docs must keep the pre-sign-off / not-confirmatory qualifier and the effective-unit caveat (2 workflows / 8 classes).",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {"name": "category", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "decision.category"},
+          {"name": "total", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "primary_endpoint.total"},
+          {"name": "identical", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "primary_endpoint.identical"},
+          {"name": "lower", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.lower", "format": "fixed6"},
+          {"name": "lower_pct", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.lower", "format": "percent2"},
+          {"name": "upper6", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.upper", "format": "fixed6"},
+          {"name": "upper_pct0", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.upper", "format": "percent0"},
+          {"name": "tau_arch", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.tau_ARCH", "format": "fixed2"},
+          {"name": "proportion_pct0", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.artifact_pre_registered.proportion", "format": "percent0"},
+          {"name": "wf_n", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.workflow_post_hoc.n"},
+          {"name": "class_n", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.class_post_hoc.n"},
+          {"name": "wf_lower", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.workflow_post_hoc.ci_lower", "format": "fixed3"},
+          {"name": "class_lower", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.class_post_hoc.ci_lower", "format": "fixed3"}
+        ]
+      },
+      "checks": [
+        {
+          "path": "README.md",
+          "contains": [
+            "**{identical}/{total} artifacts SHA-256 identical** ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
+            "category **{category} (pre-sign-off)**",
+            "the {total} artifacts come from {wf_n} workflows and {class_n} classes",
+            "the all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
+            "both below `τ_ARCH = {tau_arch}`; the POSITIVE therefore depends on the pre-registered artifact-level unit",
+            "not a confirmatory result"
+          ]
+        },
+        {
+          "path": "ROADMAP.md",
+          "contains": [
+            "**{identical}/{total} SHA-256 identical** ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
+            "category {category} (pre-sign-off)",
+            "records the {total} artifacts as {wf_n} workflows / {class_n} classes",
+            "the all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
+            "both below `τ_ARCH = {tau_arch}`, so the POSITIVE depends on the pre-registered artifact-level unit",
+            "**not confirmatory**"
+          ]
+        },
+        {
+          "path": "docs/guide/src/vision.md",
+          "contains": [
+            "{identical}/{total} artifacts were SHA-256 identical ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
+            "category is **{category} (pre-sign-off)**",
+            "records the {total} artifacts as {wf_n} workflows / {class_n} classes",
+            "all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
+            "both below `τ_ARCH = {tau_arch}`, so the POSITIVE depends on the pre-registered artifact-level unit",
+            "not confirmatory and not publication-ready"
+          ]
+        },
+        {
+          "path": "docs/superpowers/preregistration/README.md",
+          "contains": [
+            "{identical}/{total} declared artifacts SHA-256 identical ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
+            "**{category} (pre-sign-off)**",
+            "records the {total} artifacts as {wf_n} workflows / {class_n} classes",
+            "both below `τ_ARCH = {tau_arch}`, so the POSITIVE depends on the pre-registered artifact-level unit",
+            "The result is not confirmatory"
+          ]
+        },
+        {
+          "path": "docs/superpowers/audits/cross-arch-provenance-governed-2026-11-27.md",
+          "contains": [
+            "**[{lower}, {upper6}]**",
+            "**{category} (pre-sign-off)**",
+            "depends on the pre-registered artifact-level unit",
+            "not a confirmatory result"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ai.ablation_governed",
+      "description": "Governed #1395 AI-synthesis ablation: Arm A 0/108, Arm B 92/108, Arm C 49/108 (intention-to-treat), raw exact McNemar p-values with an honest Holm-adjusted label (a Holm p that rounds to zero at the instrument's 6-decimal precision is reported as < 1e-6), and the post-hoc session-level matched finding (C 39/48 vs B 48/48, exact p 0.0039), from the committed stats and mechanism JSONs. The docs must keep the not-held-out / no-publication qualifier.",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {"name": "a_pass", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "metrics.arm_a.pass_count"},
+          {"name": "b_pass", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "metrics.arm_b.pass_count"},
+          {"name": "c_pass", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "metrics.arm_c.pass_count"},
+          {"name": "total", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "metrics.arm_b.total_samples"},
+          {"name": "ba_b", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_b_vs_arm_a.b"},
+          {"name": "ba_c", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_b_vs_arm_a.c"},
+          {"name": "bc_b", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.b"},
+          {"name": "bc_c", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.c"},
+          {"name": "ca_b", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_a.b"},
+          {"name": "ca_c", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_a.c"},
+          {"name": "p_ba_e4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_b_vs_arm_a.p_value_exact", "format": "e4"},
+          {"name": "p_bc_e4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "e4"},
+          {"name": "p_bc_e2", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "e2"},
+          {"name": "p_bc_e1", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "e1"},
+          {"name": "holm_bc", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_holm_exact", "format": "holm"},
+          {"name": "p_bc_edw_e4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value", "format": "e4"},
+          {"name": "p_bc_edw_e2", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value", "format": "e2"},
+          {"name": "p_bc_edw_e1", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value", "format": "e1"},
+          {"name": "p_ca_e4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_a.p_value_exact", "format": "e4"},
+          {"name": "sess_b", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-mechanism.json", "key": "per_protocol_matched.session.b_success"},
+          {"name": "sess_c", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-mechanism.json", "key": "per_protocol_matched.session.c_success"},
+          {"name": "sess_n", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-mechanism.json", "key": "per_protocol_matched.session.n_cells"},
+          {"name": "sess_p4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-mechanism.json", "key": "per_protocol_matched.session.exact_p", "format": "fixed4"}
+        ]
+      },
+      "checks": [
+        {
+          "path": "README.md",
+          "contains": [
+            "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}, and Arm C `full-contract` {c_pass}/{total}",
+            "(raw B vs C exact p = {p_bc_e1}, Holm-adjusted p {holm_bc}; Edwards sensitivity raw p = {p_bc_edw_e1})",
+            "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p = {sess_p4})",
+            "**not held out**",
+            "no publication claim is made"
+          ]
+        },
+        {
+          "path": "ROADMAP.md",
+          "contains": [
+            "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}",
+            "pre-registered exact McNemar with Holm adjustment: raw B vs C exact p={p_bc_e1}, Holm-adjusted p {holm_bc}",
+            "Edwards sensitivity raw p={p_bc_edw_e1}",
+            "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p={sess_p4})",
+            "**not held out**",
+            "no publication decision is claimed"
+          ]
+        },
+        {
+          "path": "docs/guide/src/vision.md",
+          "contains": [
+            "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}, and Arm C `full-contract` {c_pass}/{total} intention-to-treat",
+            "The pre-registered primary is exact McNemar with Holm adjustment (raw B vs C exact p = {p_bc_e1}, Holm-adjusted p {holm_bc}; Edwards sensitivity raw p = {p_bc_edw_e1})",
+            "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p = {sess_p4})",
+            "not held out and no publication claim is made"
+          ]
+        },
+        {
+          "path": "docs/superpowers/audits/ai-synthesis-ablation-governed-2026-11-28.md",
+          "contains": [
+            "| A `unconstrained` | {a_pass} / {total} |",
+            "| B `syntax-only` | {b_pass} / {total} |",
+            "| C `full-contract` | {c_pass} / {total} |",
+            "B > C** (raw exact p = {p_bc_e2}",
+            "Holm-adjusted p {holm_bc}",
+            "Edwards raw p = {p_bc_edw_e2}",
+            "B {sess_b}/{sess_n} vs C {sess_c}/{sess_n}",
+            "not a held-out confirmatory",
+            "not held out",
+            "no publication, peer-review, or generalization claim"
+          ]
+        },
+        {
+          "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.md",
+          "contains": [
+            "| **ARM B VS ARM A** | {ba_b} / {ba_c} | {p_ba_e4}",
+            "| **ARM C VS ARM B** | {bc_b} / {bc_c} | {p_bc_e4}",
+            "| **ARM C VS ARM A** | {ca_b} / {ca_c} | {p_ca_e4}",
+            "{p_bc_edw_e4}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "import.declared_equivalence",
+      "description": "Declared-artifact import equivalence over the whole fixture corpus (current snapshot: every accepted workflow matched, zero drift, every other fixture importer-rejected). Derived from the committed summary written by scripts/import-equivalence.sh, which records the real --strict flag, commit, binary SHA-256/version, and git dirty/untracked markers; eval/scripts/test_import_declared_summary.py binds the snapshot to the on-disk corpus and the hand-derived expectations table.",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {"name": "fixture_count", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json", "key": "fixture_count"},
+          {"name": "accepted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json", "key": "accepted"},
+          {"name": "matched", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json", "key": "matched"},
+          {"name": "drifted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json", "key": "drifted"},
+          {"name": "rejected", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json", "key": "rejected"},
+          {"name": "not_attempted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json", "key": "not_attempted"}
+        ]
+      },
+      "checks": [
+        {
+          "path": "README.md",
+          "contains": [
+            "over all {fixture_count} `tests/fixtures/import/**` fixtures the real importer matched {matched}/{accepted} accepted workflows",
+            "and rejected {rejected}",
+            "**declared-artifact** level"
+          ]
+        },
+        {
+          "path": "ROADMAP.md",
+          "contains": [
+            "(matched {matched} / drifted {drifted} / importer-rejected {rejected} / not-attempted {not_attempted}"
+          ]
+        },
+        {
+          "path": "docs/superpowers/audits/import-equivalence-2026-11-19.md",
+          "contains": [
+            "MATCHED {matched} / DRIFTED {drifted} / IMPORTER-REJECTED {rejected} / NOT-ATTEMPTED {not_attempted}",
+            "over a corpus of {fixture_count}",
+            "declared-artifact equivalence",
+            "Not execution equivalence."
+          ]
+        }
+      ]
+    },
+    {
       "id": "repair.verified_campaign",
       "description": "Verified-repair campaign result parsed from eval/frontier/PILOT_FINDINGS.md (applied and verified rerun must agree).",
       "source": {

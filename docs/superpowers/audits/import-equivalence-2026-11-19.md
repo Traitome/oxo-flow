@@ -101,8 +101,23 @@ MATCHED verdict.
 
 ## 5. Confusion matrix and per-case table
 
-Headline: **MATCHED 4 / DRIFTED 0 / IMPORTER-REJECTED 14 / NOT-ATTEMPTED 0**
-over a corpus of 18.
+Headline (current corpus, measured 2026-11-29): **MATCHED 8 / DRIFTED 0 / IMPORTER-REJECTED 19 / NOT-ATTEMPTED 0** over a corpus of 27. The
+machine-readable summary written by the harness is
+`data/import-declared-equivalence-2026-11-29.json`; it records the run command
+(including the real `--strict` flag), commit, binary SHA-256/version, and the
+git dirty/untracked state, and `make claims-check` asserts these docs match
+it. The per-case table below records the original 2026-11-19 18-fixture run and
+is kept as historical evidence; the 25-fixture addendum result (6/0/19/0) is in
+the addendum at the end of this report.
+
+**Corpus 25 → 27 (2026-11-27, #1398/#1441).** The real-world execution campaign
+added two accepted fixtures: `nextflow/nfcore_faidx.ok.nf` (nf-core/modules
+`samtools/faidx`, upstream commit `49d0ca7a887eeb1b85cfb68ab18c8039753bd1de`)
+and `snakemake/training_faidx.ok.smk` (troycomi/snakemake-training rule
+`index_reference`, upstream commit `1b2861ccc52bda56c0838cdd5b6f55c23fc16e2e`).
+Both import cleanly and match the hand-derived declared-artifact truth, so the
+accepted count rose 6 → 8 while the rejected count stayed 19 and the corpus
+25 → 27. Each fixture's header lists its upstream URL and every wrapper change.
 
 | case | source | imported? | drift? | what (declared) | rationale / cited source |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -203,6 +218,7 @@ container host, and a second independent derivation of the truth table.
 | :--- | :--- |
 | Harness (bash) | `scripts/import-equivalence.sh` |
 | Corpus runner (python) | `scripts/import_equivalence_run.py` |
+| Machine-readable current summary | `docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json` |
 | Truth table (author-written) | `scripts/import_equivalence_expectations.py` |
 | Corpus | `tests/fixtures/import/nextflow/*.nf`, `tests/fixtures/import/snakemake/*.smk` |
 | Importer | `crates/oxo-flow-core/src/transpile/{nextflow,snakemake,mod}.rs` |

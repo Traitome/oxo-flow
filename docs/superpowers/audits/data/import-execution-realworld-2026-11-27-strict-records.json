@@ -22,7 +22,7 @@
           "GENOME_PATH/genome.fna.fai": "696683592f087bb9aa2bf8cb2b9bd85df1b482c809c3770d86c9450d629d6cfe"
         },
         "command": [
-          "/home/ubuntu/oxo-1398/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -57,7 +57,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/home/ubuntu/oxo-1398/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -86,7 +86,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/home/ubuntu/oxo-1398/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -129,7 +129,7 @@
           "GENOME_PATH/GCF_000001215.4_Release_6_plus_ISO1_MT_genomic.fna.fai": "696683592f087bb9aa2bf8cb2b9bd85df1b482c809c3770d86c9450d629d6cfe"
         },
         "command": [
-          "/home/ubuntu/oxo-1398/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",

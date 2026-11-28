@@ -33,10 +33,11 @@ seeds). Intention-to-treat (ITT) over the frozen all-36 population:
 | B `syntax-only` | 92 / 108 | **85.2%** | [78.7%, 91.7%] |
 | C `full-contract` | 49 / 108 | **45.4%** | [36.1%, 54.6%] |
 
-Under the pre-registered primary inference (exact McNemar + Holm;
-Edwards + Holm sensitivity), **B > A** (exact p = 4.04e-28; Edwards
-p = 2.41e-21), **B > C** (exact p = 1.60e-11; Edwards p = 9.03e-10),
-and **C > A** (exact p = 3.55e-15; Edwards p = 7.07e-12). The ITT
+Under the pre-registered primary inference (exact McNemar with Holm
+adjustment; Edwards sensitivity), **B > A** (raw exact p = 4.04e-28;
+Edwards raw p = 2.41e-21), **B > C** (raw exact p = 1.60e-11,
+Holm-adjusted p < 1e-6; Edwards raw p = 9.03e-10), and **C > A** (raw
+exact p = 3.55e-15; Edwards raw p = 7.07e-12). The ITT
 direction is therefore the same as the prior non-governed run: A worst,
 B above C.
 
@@ -428,9 +429,9 @@ model/feedback result.
 ### 4.3 Paired statistics (exact McNemar + Holm primary; Edwards + Holm sensitivity)
 
 `b` = second-arm-only pass, `c` = first-arm-only pass. For B vs C,
-`b` is C-only and `c` is B-only. Holm p-values below 1e-6 are stored as
-0.0 by the instrument's 6-decimal rounding; they are reported here as
-`< 1e-6`.
+`b` is C-only and `c` is B-only. The instrument rounds Holm p-values to 6
+decimal places, so values that round to zero are stored as 0.0; they are
+reported here as `< 1e-6` (the conservative bound implied by that sentinel).
 
 | Population | N/arm | Contrast | b / c | Exact p (primary) | Holm exact p | Edwards p (sensitivity) | Holm Edwards p |
 | :--- | :---: | :--- | :---: | ---: | ---: | ---: | ---: |
