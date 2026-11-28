@@ -190,6 +190,8 @@
           {"name": "category", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.category"},
           {"name": "denominator", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.primary_denominator"},
           {"name": "false_accepts", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.false_accepts"},
+          {"name": "true_accepts", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "confusion_matrix.true_accept"},
+          {"name": "point_pct", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.point_estimate", "format": "percent4"},
           {"name": "upper", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_upper", "format": "percent4"},
           {"name": "upper2", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.ci_upper", "format": "percent2"},
           {"name": "tau", "path": "docs/superpowers/audits/data/biotype-truthset-governed-decision.json", "key": "decision.tau_fa"}
@@ -215,7 +217,7 @@
         {
           "path": "ROADMAP.md",
           "contains": [
-            "33 TA / {false_accepts} FA / {denominator} TR",
+            "{true_accepts} TA / {false_accepts} FA / {denominator} TR",
             "exact 95% upper bound {upper2} ≤ `τ_FA`",
             "{category} (pre-sign-off)",
             "**not confirmatory**"
@@ -224,7 +226,7 @@
         {
           "path": "docs/guide/src/vision.md",
           "contains": [
-            "33 true-accept / {false_accepts} false-accept / {denominator} true-reject",
+            "{true_accepts} true-accept / {false_accepts} false-accept / {denominator} true-reject",
             "exact 95% upper bound {upper2} ≤ `τ_FA = {tau}`",
             "{category} (pre-sign-off)",
             "not confirmatory and not publication-ready"
@@ -233,8 +235,8 @@
         {
           "path": "docs/superpowers/audits/biotype-truth-set-governed-2026-11-27.md",
           "contains": [
-            "**{false_accepts}/{denominator} = 0.0000%**",
-            "[0.0000%, {upper}]",
+            "**{false_accepts}/{denominator} = {point_pct}**",
+            "[{point_pct}, {upper}]",
             "GOVERNED PRE-SIGN-OFF MEASUREMENT",
             "not a confirmatory result"
           ]
@@ -252,6 +254,10 @@
           {"name": "identical", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "primary_endpoint.identical"},
           {"name": "lower", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.lower", "format": "fixed6"},
           {"name": "lower_pct", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.lower", "format": "percent2"},
+          {"name": "upper6", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.upper", "format": "fixed6"},
+          {"name": "upper_pct0", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.upper", "format": "percent0"},
+          {"name": "tau_arch", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-results.json", "key": "interval.tau_ARCH", "format": "fixed2"},
+          {"name": "proportion_pct0", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.artifact_pre_registered.proportion", "format": "percent0"},
           {"name": "wf_n", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.workflow_post_hoc.n"},
           {"name": "class_n", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.class_post_hoc.n"},
           {"name": "wf_lower", "path": "docs/superpowers/audits/data/crossarch-1397/crossarch-sensitivity.json", "key": "units.workflow_post_hoc.ci_lower", "format": "fixed3"},
@@ -262,51 +268,52 @@
         {
           "path": "README.md",
           "contains": [
-            "**{identical}/{total} artifacts SHA-256 identical**",
-            "exact 95% CI [{lower_pct}, 100%]",
+            "**{identical}/{total} artifacts SHA-256 identical** ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
             "category **{category} (pre-sign-off)**",
             "the {total} artifacts come from {wf_n} workflows and {class_n} classes",
             "the all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
+            "both below `τ_ARCH = {tau_arch}`; the POSITIVE therefore depends on the pre-registered artifact-level unit",
             "not a confirmatory result"
           ]
         },
         {
           "path": "ROADMAP.md",
           "contains": [
-            "**{identical}/{total} SHA-256 identical**",
-            "exact 95% CI [{lower_pct}, 100%]",
+            "**{identical}/{total} SHA-256 identical** ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
             "category {category} (pre-sign-off)",
             "records the {total} artifacts as {wf_n} workflows / {class_n} classes",
             "the all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
+            "both below `τ_ARCH = {tau_arch}`, so the POSITIVE depends on the pre-registered artifact-level unit",
             "**not confirmatory**"
           ]
         },
         {
           "path": "docs/guide/src/vision.md",
           "contains": [
-            "{identical}/{total} artifacts were SHA-256 identical",
-            "exact 95% CI [{lower_pct}, 100%]",
+            "{identical}/{total} artifacts were SHA-256 identical ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
             "category is **{category} (pre-sign-off)**",
             "records the {total} artifacts as {wf_n} workflows / {class_n} classes",
             "all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
+            "both below `τ_ARCH = {tau_arch}`, so the POSITIVE depends on the pre-registered artifact-level unit",
             "not confirmatory and not publication-ready"
           ]
         },
         {
           "path": "docs/superpowers/preregistration/README.md",
           "contains": [
-            "{identical}/{total} declared artifacts SHA-256 identical",
-            "exact 95% CI [{lower_pct}, 100%]",
+            "{identical}/{total} declared artifacts SHA-256 identical ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
             "**{category} (pre-sign-off)**",
             "records the {total} artifacts as {wf_n} workflows / {class_n} classes",
+            "both below `τ_ARCH = {tau_arch}`, so the POSITIVE depends on the pre-registered artifact-level unit",
             "The result is not confirmatory"
           ]
         },
         {
           "path": "docs/superpowers/audits/cross-arch-provenance-governed-2026-11-27.md",
           "contains": [
-            "**[{lower}, 1.000000]**",
+            "**[{lower}, {upper6}]**",
             "**{category} (pre-sign-off)**",
+            "depends on the pre-registered artifact-level unit",
             "not a confirmatory result"
           ]
         }
@@ -314,7 +321,7 @@
     },
     {
       "id": "ai.ablation_governed",
-      "description": "Governed #1395 AI-synthesis ablation: Arm A 0/108, Arm B 92/108, Arm C 49/108 (intention-to-treat), exact McNemar primary p-values and the post-hoc session-level matched finding (C 39/48 vs B 48/48, exact p 0.0039), from the committed stats and mechanism JSONs. The docs must keep the not-held-out / no-publication qualifier.",
+      "description": "Governed #1395 AI-synthesis ablation: Arm A 0/108, Arm B 92/108, Arm C 49/108 (intention-to-treat), raw exact McNemar p-values with an honest Holm-adjusted label (the instrument stores sub-1e-6 Holm p as 0.0), and the post-hoc session-level matched finding (C 39/48 vs B 48/48, exact p 0.0039), from the committed stats and mechanism JSONs. The docs must keep the not-held-out / no-publication qualifier.",
       "source": {
         "kind": "json_fields",
         "fields": [
@@ -332,6 +339,7 @@
           {"name": "p_bc_e4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "e4"},
           {"name": "p_bc_e2", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "e2"},
           {"name": "p_bc_e1", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "e1"},
+          {"name": "holm_bc", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_holm_exact", "format": "holm"},
           {"name": "p_bc_edw_e4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value", "format": "e4"},
           {"name": "p_bc_edw_e2", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value", "format": "e2"},
           {"name": "p_bc_edw_e1", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value", "format": "e1"},
@@ -347,28 +355,30 @@
           "path": "README.md",
           "contains": [
             "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}, and Arm C `full-contract` {c_pass}/{total}",
-            "(B vs C p = {p_bc_e1}; Edwards+Holm sensitivity p = {p_bc_edw_e1})",
+            "(raw B vs C exact p = {p_bc_e1}, Holm-adjusted p {holm_bc}; Edwards sensitivity raw p = {p_bc_edw_e1})",
             "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p = {sess_p4})",
-            "**not held out**"
+            "**not held out**",
+            "no publication claim is made"
           ]
         },
         {
           "path": "ROADMAP.md",
           "contains": [
             "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}",
-            "exact McNemar+Holm B vs C p={p_bc_e1}",
-            "Edwards+Holm sensitivity p={p_bc_edw_e1}",
+            "pre-registered exact McNemar with Holm adjustment: raw B vs C exact p={p_bc_e1}, Holm-adjusted p {holm_bc}",
+            "Edwards sensitivity raw p={p_bc_edw_e1}",
             "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p={sess_p4})",
-            "**not held out**"
+            "**not held out**",
+            "no publication decision is claimed"
           ]
         },
         {
           "path": "docs/guide/src/vision.md",
           "contains": [
             "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}, and Arm C `full-contract` {c_pass}/{total} intention-to-treat",
-            "Exact McNemar+Holm is the primary (B vs C p = {p_bc_e1}; Edwards sensitivity p = {p_bc_edw_e1})",
+            "The pre-registered primary is exact McNemar with Holm adjustment (raw B vs C exact p = {p_bc_e1}, Holm-adjusted p {holm_bc}; Edwards sensitivity raw p = {p_bc_edw_e1})",
             "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p = {sess_p4})",
-            "not held out"
+            "not held out and no publication claim is made"
           ]
         },
         {
@@ -377,10 +387,13 @@
             "| A `unconstrained` | {a_pass} / {total} |",
             "| B `syntax-only` | {b_pass} / {total} |",
             "| C `full-contract` | {c_pass} / {total} |",
-            "B > C** (exact p = {p_bc_e2}; Edwards p = {p_bc_edw_e2})",
+            "B > C** (raw exact p = {p_bc_e2}",
+            "Holm-adjusted p {holm_bc}",
+            "Edwards raw p = {p_bc_edw_e2}",
             "B {sess_b}/{sess_n} vs C {sess_c}/{sess_n}",
             "not a held-out confirmatory",
-            "not held out"
+            "not held out",
+            "no publication, peer-review, or generalization claim"
           ]
         },
         {
@@ -396,7 +409,7 @@
     },
     {
       "id": "import.declared_equivalence",
-      "description": "Declared-artifact import equivalence over the whole fixture corpus: 27 fixtures, 8/8 accepted workflows matched, 0 drifted, 19 importer-rejected, 0 not-attempted. Derived from the committed summary written by scripts/import-equivalence.sh (command, commit, binary SHA-256 recorded there).",
+      "description": "Declared-artifact import equivalence over the whole fixture corpus (current snapshot: every accepted workflow matched, zero drift, every other fixture importer-rejected). Derived from the committed summary written by scripts/import-equivalence.sh, which records the real --strict flag, commit, binary SHA-256/version, and git dirty/untracked markers; eval/scripts/test_import_declared_summary.py binds the snapshot to the on-disk corpus and the hand-derived expectations table.",
       "source": {
         "kind": "json_fields",
         "fields": [
@@ -413,7 +426,8 @@
           "path": "README.md",
           "contains": [
             "over all {fixture_count} `tests/fixtures/import/**` fixtures the real importer matched {matched}/{accepted} accepted workflows",
-            "and rejected {rejected}"
+            "and rejected {rejected}",
+            "**declared-artifact** level"
           ]
         },
         {
@@ -426,7 +440,9 @@
           "path": "docs/superpowers/audits/import-equivalence-2026-11-19.md",
           "contains": [
             "MATCHED {matched} / DRIFTED {drifted} / IMPORTER-REJECTED {rejected} / NOT-ATTEMPTED {not_attempted}",
-            "over a corpus of {fixture_count}"
+            "over a corpus of {fixture_count}",
+            "declared-artifact equivalence",
+            "Not execution equivalence."
           ]
         }
       ]

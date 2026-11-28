@@ -55,6 +55,16 @@ class FormattingTest(unittest.TestCase):
             claims.format_json_value(0.00390625, "fixed4", "x", "k"), "0.0039"
         )
 
+    def test_zero_decimal_percentage_is_derived(self):
+        self.assertEqual(claims.format_json_value(1.0, "percent0", "x", "k"), "100%")
+        self.assertEqual(claims.format_json_value(0.0, "percent0", "x", "k"), "0%")
+
+    def test_holm_sentinel_is_rendered_as_a_bound_not_zero(self):
+        self.assertEqual(claims.format_json_value(0.0, "holm", "x", "k"), "< 1e-6")
+        self.assertEqual(
+            claims.format_json_value(0.0034, "holm", "x", "k"), "3.4000e-03"
+        )
+
 
 class DerivationTest(unittest.TestCase):
     def test_changed_evidence_changes_the_rendered_value(self):

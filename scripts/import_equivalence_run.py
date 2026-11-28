@@ -8,11 +8,14 @@ from datetime import datetime, timezone
 
 ROOT, BIN, TMP = sys.argv[1], sys.argv[2], sys.argv[3]
 JSON_OUT = None
+STRICT = False
 rest = sys.argv[4:]
 while rest:
     arg = rest.pop(0)
     if arg == '--json' and rest:
         JSON_OUT = rest.pop(0)
+    elif arg == '--strict':
+        STRICT = True
     else:
         print('unknown argument: %s' % arg, file=sys.stderr)
         sys.exit(2)
@@ -31,12 +34,44 @@ for sub in ('nextflow', 'snakemake'):
 
 
 def neutral_path(path, root):
-    """Relative-to-repo spelling where possible, never a host-absolute path."""
+    """Relative-to-repo spelling where possible, never a host-absolute path.
+
+    Both sides are realpath-resolved first: on macOS /tmp is a symlink to
+    /private/tmp, so a logical repo root and Python's physical cwd would
+    otherwise disagree and turn every relative path into a `..` escape.
+    """
     try:
-        rel = os.path.relpath(path, root)
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
     except ValueError:
         return os.path.basename(path)
     return rel if not rel.startswith('..') else os.path.basename(path)
+
+
+def git_worktree_state(root, json_out):
+    """(tracked_dirty, untracked_count) excluding the summary being written.
+
+    Returns (None, None) outside a git worktree. Untracked files are counted
+    individually so a fixture added but not committed is visible in the
+    recorded provenance rather than silently absent.
+    """
+    tracked = subprocess.run(
+        ['git', '-C', root, 'status', '--porcelain', '--untracked-files=no'],
+        capture_output=True, text=True)
+    everything = subprocess.run(
+        ['git', '-C', root, 'status', '--porcelain', '--untracked-files=all'],
+        capture_output=True, text=True)
+    if tracked.returncode != 0 or everything.returncode != 0:
+        return None, None
+    summary_rel = neutral_path(os.path.abspath(json_out), root)
+    untracked = 0
+    for line in everything.stdout.splitlines():
+        if not line.startswith('?? '):
+            continue
+        path = line[3:].strip()
+        if path == summary_rel:
+            continue
+        untracked += 1
+    return bool(tracked.stdout.strip()), untracked
 
 
 def profile_summary(rows):
@@ -51,14 +86,22 @@ def profile_summary(rows):
         binary_sha256 = hashlib.sha256(handle.read()).hexdigest()
     binary_rel = neutral_path(os.path.abspath(BIN), ROOT)
     json_rel = neutral_path(os.path.abspath(JSON_OUT), ROOT)
+    dirty, untracked = git_worktree_state(ROOT, JSON_OUT)
+    command = 'scripts/import-equivalence.sh --bin %s --json %s' % (
+        binary_rel, json_rel)
+    if STRICT:
+        command += ' --strict'
     return {
         'format': 'oxo-flow.import-declared-equivalence/v1',
         'issue': 1165,
         'generated_at': datetime.now(timezone.utc).replace(
             microsecond=0).isoformat().replace('+00:00', 'Z'),
-        'command': 'scripts/import-equivalence.sh --bin %s --json %s --strict'
-                   % (binary_rel, json_rel),
+        'command': command,
+        'strict': STRICT,
         'commit': commit.stdout.strip() if commit.returncode == 0 else 'unknown',
+        'git_dirty': dirty,
+        'git_untracked': untracked,
+        'git_clean': (dirty is False and untracked == 0) if dirty is not None else None,
         'binary': binary_rel,
         'binary_sha256': binary_sha256,
         'binary_version': (version.stdout.strip().splitlines() or ['unknown'])[0],

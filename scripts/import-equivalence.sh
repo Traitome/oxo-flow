@@ -13,7 +13,8 @@
 # --strict: exits non-zero if any SUPPORTED fixture drifts from its expected
 #           declared artifacts, or any REJECTED fixture unexpectedly imports.
 # --json:   writes the machine-readable summary the claims gate reads
-#           (counts + command/commit/binary SHA-256).
+#           (counts + command/commit/binary SHA-256 + git state); when
+#           requested, a failed runner or missing summary fails closed.
 #
 # OXO_FLOW_BIN overrides --bin; default resolves target/debug then PATH.
 set -euo pipefail
@@ -49,11 +50,22 @@ trap 'rm -rf "$tmp"' EXIT
 # Capture the runner's status without tripping `set -e`: a bare `python3 ...`
 # that exits non-zero would abort the script before the STRICT check below,
 # making the report-only (default) contract exit non-zero on drift.
+# `--json` is a provenance request: if it was asked for, a missing summary or
+# a failed runner fails closed instead of exiting 0 with no evidence.
 rc=0
+runner_args=("$ROOT" "$BIN" "$tmp")
+if [ "$STRICT" = 1 ]; then runner_args+=(--strict); fi
+if [ -n "$JSON_OUT" ]; then runner_args+=(--json "$JSON_OUT"); fi
+python3 "$ROOT/scripts/import_equivalence_run.py" "${runner_args[@]}" || rc=$?
 if [ -n "$JSON_OUT" ]; then
-  python3 "$ROOT/scripts/import_equivalence_run.py" "$ROOT" "$BIN" "$tmp" --json "$JSON_OUT" || rc=$?
-else
-  python3 "$ROOT/scripts/import_equivalence_run.py" "$ROOT" "$BIN" "$tmp" || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "import-equivalence: runner failed (exit $rc); no trustworthy summary" >&2
+    exit "$rc"
+  fi
+  if [ ! -s "$JSON_OUT" ]; then
+    echo "import-equivalence: requested --json summary was not written: $JSON_OUT" >&2
+    exit 2
+  fi
 fi
 if [ "$STRICT" = 1 ] && [ "$rc" != 0 ]; then
   echo; echo "STRICT: drift detected (exit $rc)" >&2; exit "$rc"

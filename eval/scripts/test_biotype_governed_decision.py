@@ -21,6 +21,7 @@ provider calls, no binary required.
 """
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -32,6 +33,11 @@ REPO = Path(__file__).resolve().parents[2]
 ANALYSIS = REPO / "scripts" / "biotype-truthset-governed-analysis.py"
 RESULTS = REPO / "docs/superpowers/audits/data/biotype-truthset-governed-results.json"
 DECISION = REPO / "docs/superpowers/audits/data/biotype-truthset-governed-decision.json"
+
+# Sealed v2 (hardened) analysis script, as recorded in the erratum. Pinning it
+# here prevents a coordinated script+decision edit from silently redefining
+# the decision rule while the reproduction test keeps passing.
+ANALYSIS_SHA256 = "0c431b21f7ca088f720c5fce176ac4bed7ccb9fddef9f88d894d09245ade2000"
 
 MEASURED_FIELDS = (
     "format",
@@ -98,6 +104,10 @@ def load_json(path):
 
 
 class CommittedEvidenceTest(unittest.TestCase):
+    def test_sealed_analysis_script_is_hash_pinned(self):
+        digest = hashlib.sha256(ANALYSIS.read_bytes()).hexdigest()
+        self.assertEqual(digest, ANALYSIS_SHA256)
+
     def test_committed_decision_is_recomputed_from_committed_results(self):
         committed = load_json(DECISION)
         recomputed = run_analysis(RESULTS)

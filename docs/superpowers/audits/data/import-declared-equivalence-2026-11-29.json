@@ -168,12 +168,15 @@
     }
   ],
   "command": "scripts/import-equivalence.sh --bin target/debug/oxo-flow --json docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json --strict",
-  "commit": "edf317e0f2bc3d2aac6a862811d45404ea0648f5",
+  "commit": "5a9530fb0b1f114996a77e6aed50a04164b63cdf",
   "drifted": 0,
   "fixture_count": 27,
   "fixture_root": "tests/fixtures/import",
   "format": "oxo-flow.import-declared-equivalence/v1",
-  "generated_at": "2026-11-28T18:20:52Z",
+  "generated_at": "2026-11-28T18:53:54Z",
+  "git_clean": false,
+  "git_dirty": true,
+  "git_untracked": 0,
   "host": {
     "machine": "arm64",
     "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
@@ -183,5 +186,6 @@
   "matched": 8,
   "not_attempted": 0,
   "rejected": 19,
+  "strict": true,
   "unexpected": 0
 }

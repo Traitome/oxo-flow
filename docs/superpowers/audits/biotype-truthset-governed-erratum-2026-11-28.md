@@ -175,11 +175,12 @@ flags: `TAU_FA = 0.05` and `N_MIN = 73` are the only constants it can use.
 The change is recorded here (v1 hash `c5c0311b…9fbb`; hardened hash
 `0c431b21…2000`); at the time, re-running the hardened script on the
 committed results reproduced `biotype-truthset-governed-decision.json`
-**byte-identically** (verified with `diff`). After the 2026-11-29 post-hoc
-path sanitization of the results file (and the earlier mainline stamp note),
-a rerun reproduces every measured field but not the byte-identical file —
-`results_sha256` and the post-hoc note differ. `make eval-tests` now enforces
-that field-level comparison from the committed evidence
+**byte-identically** (verified with `diff`). After the sanctioned 2026-11-29
+path sanitization of the results file (and the earlier mainline stamp repair),
+a rerun reproduces every measured field — including `results_sha256` — and
+differs only in the post-hoc `stamp_note`; `results_sha256` differs from the
+pre-sanitization decision, which is why it was regenerated. `make eval-tests`
+now enforces that field-level comparison from the committed evidence
 (`eval/scripts/test_biotype_governed_decision.py`), failing closed on any
 measured drift.
 

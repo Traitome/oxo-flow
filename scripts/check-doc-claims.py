@@ -223,12 +223,16 @@ def format_json_value(value: object, fmt: str | None, path: str, key: str) -> st
         raise ClaimError(
             f"{path}#{key}: format {fmt!r} needs a number, got {value!r}"
         ) from exc
+    if fmt == "percent0":
+        return f"{100.0 * number:.0f}%"
     if fmt == "percent2":
         return f"{100.0 * number:.2f}%"
     if fmt == "percent4":
         return f"{100.0 * number:.4f}%"
     if fmt == "fixed3":
         return f"{number:.3f}"
+    if fmt == "fixed2":
+        return f"{number:.2f}"
     if fmt == "fixed4":
         return f"{number:.4f}"
     if fmt == "fixed6":
@@ -239,6 +243,11 @@ def format_json_value(value: object, fmt: str | None, path: str, key: str) -> st
         return f"{number:.2e}"
     if fmt == "e4":
         return f"{number:.4e}"
+    if fmt == "holm":
+        # The statistical instrument stores Holm values at 6-decimal
+        # precision, so a sub-1e-6 adjusted p is recorded as 0.0. Render that
+        # sentinel as the honest bound, never as an exact zero.
+        return "< 1e-6" if number == 0.0 else f"{number:.4e}"
     raise ClaimError(f"{path}#{key}: unknown format {fmt!r}")
 
 

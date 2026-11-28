@@ -135,8 +135,12 @@ from 2 to 6.
 
 The hardened analysis re-derives the same **POSITIVE** result on the committed
 evidence. The committed `crossarch-results.json` is that output after the
-2026-11-29 post-hoc path sanitization (per-arm `dir` values replaced with
-`<REPO_ROOT>/...`; a `sanitization_note` records it), so its current SHA-256 is
+2026-11-29 post-hoc path sanitization: the per-arm `dir` fields in the primary
+results, the `corpus_path`/`dir` fields in the retained attempt-2 record, and
+path-bearing checkpoint/verify/log entries all have absolute host paths
+replaced by neutral placeholders (`<REPO_ROOT>`, `<ARM_DIR>`, `<WORK_DIR>`),
+with a `sanitization_note` in the results artifact. Measured artifacts,
+decision, and hashes are unchanged, so the current results SHA-256 is
 `f9f81948d591095a9f85a02faf655d146881bd5bd37f97d6036d50764f38277c` (the
 pre-sanitization artifact was
 `809be892859911cfccc6989d3c07628f3f192eadb6ad55b76d988f696744f217`).
@@ -517,7 +521,9 @@ SHA-256 `f9f81948d591095a9f85a02faf655d146881bd5bd37f97d6036d50764f38277c`
 (post-sanitization; the pre-sanitization artifact was
 `809be892859911cfccc6989d3c07628f3f192eadb6ad55b76d988f696744f217`);
 the orchestrator log has SHA-256
-`79f9e26befa195acf75b6c2f639d93cf7f608d7497c05f8d0a47725a4ed47849`.
+`6ffac8cccd1866e7a95b9aaa22b7e632979a06326f9a9874a3f5e0e1fee7e78c`
+(post-sanitization; the pre-sanitization log was
+`79f9e26befa195acf75b6c2f639d93cf7f608d7497c05f8d0a47725a4ed47849`).
 
 **Retention / cleanup.** The hardened orchestrator removes the remote raw
 evidence directory and the local/remote `work/` artifact dirs after copying
@@ -525,7 +531,9 @@ and analyzing the sealed evidence; `--keep-remote` and `--keep-work` retain
 them. The remote SSH checkout (`<remote-repo>`) is retained for reproduction.
 The committed evidence files (checkpoints, verify JSON, independent hashes,
 identity/container records, supplements, analysis JSON, log) are the retained
-raw record.
+raw record, with the 2026-11-29 path sanitization described above applied:
+absolute host paths are placeholders, while measured values, artifact hashes,
+and the decision are unchanged.
 
 ## 14. Reproduction
 

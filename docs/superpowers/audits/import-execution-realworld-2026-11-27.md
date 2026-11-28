@@ -313,7 +313,15 @@ installed Nextflow compiles unmodified.
 | Strict-run raw records | `docs/superpowers/audits/data/import-execution-realworld-2026-11-27-strict-records.json` |
 | Campaign identity (head, binary hash, image/SIF digests) | `docs/superpowers/audits/data/import-execution-realworld-2026-11-27-identity.txt` |
 
+**Evidence sanitization (2026-11-29, epic #1445 L2b-1).** The committed
+baseline/campaign/strict logs and both records JSONs had absolute host paths
+(`/home/ubuntu/...`) replaced with the neutral placeholders `<REPO_ROOT>` and
+`<WORK_DIR>`. Per-arm commands, exit codes, artifact SHA-256 values, the
+matched/drifted/skipped counts, and the identity digests are unchanged; the
+records remain the same measured run, with paths made portable.
+
 Reproduce: build the CLI, plant the two FASTA files, set
 `PATH=$HOME/bin:$HOME/smk-venv/bin:$PATH`,
 `APPTAINER_CACHEDIR=<writable cache>`, `NXF_OPTS=-Xmx1g`, then run §3. The
-runner records the exact per-arm commands it executed.
+runner records the exact per-arm commands it executed (modulo the placeholder
+paths above).

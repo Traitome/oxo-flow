@@ -17,7 +17,10 @@ The exact two-sided test is the pre-registered primary (#1395); with few
 discordant pairs the asymptotic chi-square is not trustworthy and is kept
 only for continuity. The significance column judges the Holm step-down
 adjusted EXACT p-value over the 3-contrast family (raw values shown
-alongside) so the family-wise error rate stays at alpha=0.05.
+alongside) so the family-wise error rate stays at alpha=0.05. The
+instrument stores Holm p-values at 6-decimal precision, so any adjusted p
+below 1e-6 appears as `0.0000e+00`; the prose reports that sentinel as
+`< 1e-6`, never as an exact zero.
 
 | Contrast | Discordant (b/c) | Exact two-tailed $p$ | Holm exact $p$ | $\chi^2$ (df=1) | $\chi^2$ $p$ | Holm $\chi^2$ $p$ | Significant (exact Holm, $\alpha=0.05$) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

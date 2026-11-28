@@ -12,7 +12,11 @@ The residual list at the end is part of the result: this is a measured
 per-run uid/PID boundary on one host, not a complete security boundary.
 
 Raw key output: [`data/rb01-userns-acceptance-2026-11-27.log`](data/rb01-userns-acceptance-2026-11-27.log).
-The full run log (including the build) stayed on the campaign host.
+The full run log (including the build) stayed on the campaign host. The
+committed key log was path-sanitized on 2026-11-29 (epic #1445 L2b-1):
+absolute host paths were replaced with `<REPO_ROOT>`/`<WORK_DIR>` placeholders;
+the measured uid/PID outcomes and the control-leak/denial verdicts are
+unchanged.
 
 ## Environment
 
