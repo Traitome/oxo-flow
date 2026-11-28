@@ -352,5 +352,137 @@ class ExactMcNemarTests(unittest.TestCase):
             self.assertAlmostEqual(comparison["p_value_exact"], 0.5, places=12)
 
 
+class VaguePopulationTests(unittest.TestCase):
+    """The README reporting contract: vague cells never enter the primary.
+
+    Regression: `analyze_arms` used to include the three deliberately vague
+    intents in the McNemar comparisons and in every per-arm metric, while
+    the README said they were reported separately. The primary is now the
+    specified-intent population; the all-cells view is a labeled
+    sensitivity and the vague cells get a descriptive-only table.
+    """
+
+    @staticmethod
+    def _measured_dataset():
+        dataset = {
+            "evidence_mode": "measured_results",
+            "inferential": True,
+            "source_files": [],
+            "arm_a": [],
+            "arm_b": [],
+            "arm_c": [],
+        }
+        # One specified cell where B and C both pass; one vague cell where
+        # only C passes. The vague cell is the only discordant pair, so the
+        # primary and sensitivity must disagree if the filter works.
+        for intent_id, vague, b_pass in (
+            ("specified", False, True),
+            ("vague", True, False),
+        ):
+            for arm, passed in (
+                ("arm_a", False),
+                ("arm_b", b_pass),
+                ("arm_c", True),
+            ):
+                dataset[arm].append({
+                    "model": "m", "intent_id": intent_id, "seed": 1,
+                    "pass": passed, "vague": vague, "tokens": 10, "cost": 0.01,
+                })
+        return dataset
+
+    def test_vague_cells_are_excluded_from_primary_metrics_and_tests(self):
+        report = analyze_arms(self._measured_dataset())
+        self.assertEqual(report["paired_cells"], 1)
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            self.assertEqual(report["metrics"][arm]["total_samples"], 1)
+        comparison = report["comparisons"]["arm_c_vs_arm_b"]
+        self.assertEqual((comparison["b"], comparison["c"]), (0, 0))
+        self.assertEqual(comparison["p_value_exact"], 1.0)
+
+    def test_vague_cells_are_reported_descriptively(self):
+        report = analyze_arms(self._measured_dataset())
+        vague = report["vague_only"]
+        self.assertIsNotNone(vague)
+        self.assertEqual(vague["arms"]["arm_a"]["pass_count"], 0)
+        self.assertEqual(vague["arms"]["arm_b"]["pass_count"], 0)
+        self.assertEqual(vague["arms"]["arm_c"]["pass_count"], 1)
+        self.assertIn("never compared", vague["description"])
+
+    def test_with_vague_sensitivity_includes_them_and_is_labeled(self):
+        report = analyze_arms(self._measured_dataset())
+        sensitivity = report["with_vague_sensitivity"]
+        self.assertIsNotNone(sensitivity)
+        self.assertIn("SENSITIVITY ONLY", sensitivity["description"])
+        self.assertEqual(sensitivity["paired_cells"], 2)
+        comparison = sensitivity["comparisons"]["arm_c_vs_arm_b"]
+        self.assertEqual((comparison["b"], comparison["c"]), (1, 0))
+
+    def test_markdown_labels_every_population(self):
+        markdown = render_markdown_report(analyze_arms(self._measured_dataset()))
+        self.assertIn("EXCLUDED from the primary", markdown)
+        self.assertIn("Vague intents (descriptive only)", markdown)
+        self.assertIn("Sensitivity: all cells including vague", markdown)
+
+    def test_vague_only_dataset_has_no_primary_but_has_sensitivity(self):
+        dataset = {
+            "evidence_mode": "measured_results",
+            "inferential": True,
+            "source_files": [],
+            "arm_a": [],
+            "arm_b": [],
+            "arm_c": [],
+        }
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            dataset[arm].append({
+                "model": "m", "intent_id": "vague", "seed": 1,
+                "pass": True, "vague": True, "tokens": 1, "cost": 0.0,
+            })
+        report = analyze_arms(dataset)
+        self.assertEqual(report["metrics"], {})
+        self.assertEqual(report["comparisons"], {})
+        self.assertIn("vague-only", report["primary_unavailable"])
+        self.assertEqual(
+            report["with_vague_sensitivity"]["metrics"]["arm_a"]["total_samples"], 1
+        )
+        self.assertIn(
+            "Primary analysis unavailable",
+            render_markdown_report(report),
+        )
+
+    def test_exclude_vague_false_preserves_the_historical_all_cells_view(self):
+        # posthoc_analysis.py selects its own populations (including the
+        # vague-only subset), so it must still be able to analyze all cells.
+        report = analyze_arms(self._measured_dataset(), exclude_vague=False)
+        self.assertFalse(report["exclude_vague"])
+        self.assertEqual(report["paired_cells"], 2)
+        self.assertEqual(report["metrics"]["arm_a"]["total_samples"], 2)
+        self.assertIsNone(report["vague_only"])
+        self.assertIsNone(report["with_vague_sensitivity"])
+        self.assertEqual(
+            report["comparisons"]["arm_c_vs_arm_b"]["b"], 1
+        )
+
+    def test_loader_preserves_the_vague_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [
+                {
+                    "variant": variant,
+                    "intent_id": "vague",
+                    "seed": 1,
+                    "model": "test-model",
+                    "success": True,
+                    "vague": True,
+                    "input_tokens": 1,
+                    "output_tokens": 1,
+                    "est_cost_usd": 0.0,
+                }
+                for variant in ("unconstrained", "syntax-only", "full-contract")
+            ]
+            (root / "results.json").write_text(json.dumps({"runs": runs}))
+            dataset = load_benchmark_results(root)
+        self.assertTrue(dataset["arm_a"][0]["vague"])
+
+
 if __name__ == "__main__":
     unittest.main()

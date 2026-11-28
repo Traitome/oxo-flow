@@ -4,7 +4,7 @@
 > deterministic synthetic fixture to test the analysis code. It must
 > not be cited as a benchmark result or used to claim superiority.
 
-## 1. Arms & Pass@1
+## 1. Primary analysis: arms & pass@1 (specified intents; vague excluded)
 
 | Arm | Description | Total Samples | Pass@1 | 95% Bootstrap CI | Mean Tokens | Mean Cost ($) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -12,7 +12,7 @@
 | **ARM_B** | Arm B (Syntax + Structural Feedback Only) | 36 | **83.3%** | [0.694, 0.944] | 5553 | $0.0139 |
 | **ARM_C** | Arm C (BioTypes + Scientific Preflight + Deep-Check) | 36 | **100.0%** | [1.000, 1.000] | 6870 | $0.0172 |
 
-## 2. Paired Hypothesis Testing
+## 2. Primary paired hypothesis testing
 
 McNemar's test is applied only after exact cell matching across all arms.
 The exact two-sided test is the pre-registered primary (#1395); with few
@@ -27,7 +27,7 @@ alongside) so the family-wise error rate stays at alpha=0.05.
 | **ARM C VS ARM B** | 6 / 0 | 0.0312 | 0.0312 | 4.1667 | 0.0412 | 0.0412 | **YES** (exact Holm p < 0.05) |
 | **ARM C VS ARM A** | 21 / 0 | 9.5367e-07 | 3.0000e-06 | 19.0476 | 1.2760e-05 | 3.8000e-05 | **YES** (exact Holm p < 0.05) |
 
-## 3. Intent-level sensitivity (seed-clustered)
+## 3. Intent-level sensitivity (seed-clustered; primary population)
 
 Descriptive sensitivity only: each intent is collapsed to one binary
 outcome across its seeds and the exact test is repeated with N = number

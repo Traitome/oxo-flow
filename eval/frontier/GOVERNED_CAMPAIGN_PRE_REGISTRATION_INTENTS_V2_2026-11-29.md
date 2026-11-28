@@ -1,0 +1,290 @@
+# Pre-registration — governed three-arm AI-synthesis ablation on intent set v2 (issue #1445, L3a)
+
+**Status: FROZEN before the first v2 campaign generation.** This is a
+research-harness pre-registration, not an independent reviewer sign-off,
+not a governed Gate-3 pass, and not a confirmatory or publication claim.
+PR-05 remains pending. No AI/provider call was made while preparing this
+note, and **no campaign has run on intent set v2**. The 2026-11-28
+campaign's results remain a v1 development-set execution.
+
+- **Freeze date:** 2026-11-29 (Asia/Shanghai)
+- **Epic:** [#1445](https://github.com/Traitome/oxo-flow/issues/1445) L3a
+- **Intent fixture:** `eval/frontier/intents-v2.json` (v2)
+- **Harness:** `eval/frontier/run_eval.py`
+- **Analysis instrument:** `eval/frontier/statistical_report.py`
+- **Contract test:** `eval/frontier/test_intents_contract.py`
+
+## 1. Question and relationship to prior work
+
+The 2026-11-28 governed execution used the 36-intent v1 fixture and the
+historical all-36 reporting convention (vague cells counted in their base
+tiers and paired tests). An independent post-hoc audit found 1 FLAWED,
+10 AMBIGUOUS, 6 GATE-UNFAIR, and 1 DUPLICATE intent. Intent set v2 corrects
+those findings: the bisulfite method is fixed (`wgbs-bismark`), the
+ambiguous prompts name the method/parameter specifics that change the
+correct pipeline, `requires` is aligned with the intent text, package vs
+executable spellings are normalized, and `chipseq-broad` is differentiated
+from `chipseq-macs2`. See `eval/frontier/README.md` and
+`docs/superpowers/audits/data/ai-synthesis-ablation-governed-2026-11-28-intent-audit.md`.
+
+The frozen questions are:
+
+1. Do all three arms actually execute their distinct code paths on the
+   measured binary (Arm C passes `--ai-contract-feedback`)?
+2. What is the paired success difference between the arms on the v2
+   specified-intent population under the frozen provider, model, seeds,
+   order, and deterministic gates?
+3. Does the v2 vague-exclusion contract (primary over specified intents;
+   vague reported separately; labeled all-cells sensitivity) change the
+   reported estimand compared with the v1 all-36 convention? Both the
+   primary and the labeled sensitivity are reported.
+
+The intents are **NOT held out**. V2 is a corrected development set
+derived from the same corpus; this campaign is a pre-registered execution
+on that development set, not an out-of-sample or confirmatory campaign.
+No leakage-controlled or publication claim is made.
+
+## 2. Arms and exact toggles
+
+| Arm | Harness variant | Path | Exact generation command |
+| :--- | :--- | :--- | :--- |
+| A `unconstrained` | `unconstrained` | Direct single-shot LLM call with the bare 7-rule system prompt (`NAIVE_SYSTEM`, unchanged) | protocol-native HTTP call; OpenAI chat-completions when the resolved provider is OpenAI-compatible |
+| B `syntax-only` | `syntax-only` | `oxo-flow template --ai` (PipelineGenAgent + tools + syntax/structural feedback) | `[binary, "template", "--ai", "<intent>", "-o", "<run_dir>/", "--no-color"]` |
+| C `full-contract` | `full-contract` | Same `template --ai` path plus the engine contract-feedback loop | Arm B argv **plus** `--ai-contract-feedback` |
+
+Frozen invariants:
+
+- `--profile compact` for every arm. `--profile full` is the Scientist
+  Team product axis, **not** Arm C.
+- `--ai-attempts 1` (the default) and no `--ai-max-retries` override; the
+  binary's shipped default tool-loop budget applies.
+- The only Arm B/Arm C difference is the `--ai-contract-feedback` flag;
+  `test_statistical_report.py` and `test_run_eval_provider.py` pin this by
+  argv equality.
+- Each engine run writes `argv.json` beside its artifacts, so the
+  executed toggle is direct evidence, never a label.
+
+## 3. Intent set, hash pinning, and judging
+
+- **Fixture:** `eval/frontier/intents-v2.json`, SHA-256
+  `eb7c63a2abfdea033bccb55274f73fa11b60ae5f2c2de1f9c163412013b3559a`.
+  The campaign command selects it with `--intents-version v2` (the default)
+  or `--intents <path>`. Before the first cell the operator MUST verify the
+  SHA-256 against this note; after the run, the campaign `results.json` must
+  record the same `intents_sha256`. A mismatch aborts the campaign (do not
+  silently use a different fixture).
+- **Harness hashes at freeze:**
+  - `eval/frontier/run_eval.py`
+    `0790eb451613bed1281481ca68bf147e34f6bc35761adc81c63533882fe4a130`
+  - `eval/frontier/statistical_report.py`
+    `902177fe2f079857e05ffb83146af70e6902aa9c975213e0c7b8d67cfe92007c`
+  - `eval/frontier/test_intents_contract.py`
+    `efc3269561b759279aa7226557c48226e6c987537b11d68a76b5ddd2a0551b89`
+- **Population:** 36 intents, 12 domains, 5 easy / 14 medium / 17 hard,
+  3 deliberately vague. The **primary population is the 33 specified
+  intents**; the 3 vague intents are reported descriptively and are
+  excluded from every tier aggregate and primary paired test. The
+  all-cells view (36 intents) is a clearly labeled sensitivity, never the
+  primary.
+- **Judging is structural:** the three deterministic gates
+  (`validate --json`, `dry-run --json`, `lint --json`, each exit 0) plus
+  the harness's deterministic normalized named-tool fidelity check.
+  Success = all three gates pass AND every `requires` entry is present in
+  the artifact. There is no LLM judge. Gate success and fidelity do
+  **not** certify biological or methodological correctness.
+- Structured gate output (`.json`/`.err`) is retained per cell.
+
+## 4. Provider, model, temperature, and stability plan
+
+- **Credential source:** `--creds-from config` — the operator's
+  `~/.oxo-flow/ai_config.json` (an OpenAI-compatible endpoint). The
+  endpoint host, URL, and API key are never printed or committed. The
+  campaign environment exports only non-secret budget variables.
+- **Model:** the operator-configured alias. The backend version is opaque
+  and is a frozen limitation. Each run records the endpoint-reported
+  `reported_model`; a different reported identity is recorded, never
+  substituted. A mid-campaign change in `reported_model` is reported, not
+  normalized away.
+- **Arm A protocol:** follows the resolved provider (`--arm-a-protocol
+  auto`); the bare prompt is unchanged, `max_tokens = 8192`, temperature
+  0.0.
+- **Arms B/C provider pinning:** the child environment sets
+  `OXO_FLOW_AI_PROVIDER` and the generic `OXO_FLOW_AI_API_KEY` /
+  `OXO_FLOW_AI_API_URL` / `OXO_FLOW_AI_MODEL` trio from the resolved
+  credentials; every ambient provider credential is scrubbed first.
+- **Temperature:** Arm A is pinned to 0.0 (where honored); Arms B/C
+  inherit the engine's `[ai] temperature`, which is unset (provider
+  default). This asymmetry is frozen and reported as a limitation.
+- **Budget:** `OXO_FLOW_AI_MAX_TOKENS=16384`,
+  `OXO_FLOW_AI_TIMEOUT_SECS=600`, `OXO_FLOW_AI_CONTEXT_TOKENS` unset;
+  harness `--timeout 900 --sleep 1`. These are the 2026-11-28 values; a
+  pre-data amendment is permitted only if the protocol pilot shows a hard
+  provider constraint (see §10).
+- **Provider stability and run order:** the campaign runs cells in the
+  deterministic **interleaved** order (`--order interleaved`:
+  model → intent → seed → arm), so each intent's three arms are adjacent
+  and a provider outage cannot remove one arm's contiguous tail. A
+  pre-campaign liveness probe (not an intent) is allowed; no intent may be
+  generated before the freeze is verified. The exact cell plan is recorded
+  as `cell_plan_sha256` in `results.json`.
+- **Transport failures remain failures.** A zero-token
+  transport/timeout/HTTP failure is an intention-to-treat failure in the
+  primary. The harness now records per-cell `started_at`/`finished_at`;
+  the session archive carries the provider cause. If a contiguous
+  transport outage makes the campaign uninterpretable, the operator stops,
+  records the incident, and restarts **from scratch into a fresh results
+  directory** after recovery. Partial datasets are never combined.
+
+## 5. Seeds, run order, and size
+
+- **Seeds 1, 2, 3** (`--seeds 3`): every `(intent, arm, seed)` cell is
+  attempted exactly once.
+- **Primary N:** 33 specified intents × 3 seeds = **99 cells per arm**
+  (297 total). Vague descriptive cells: 3 × 3 = 9 per arm. All cells:
+  36 × 3 = 108 per arm (324 total), reported only as the labeled
+  sensitivity.
+- **Run order:** deterministic interleaved (`--order interleaved`), no
+  randomization. `results.json` records `run_order` and
+  `cell_plan_sha256`.
+- **One host, one process, one provider.** No parallel campaign
+  processes.
+
+## 6. Exclusions, stopping, and missing data
+
+- **Primary analysis is intention-to-treat over all attempted specified
+  cells.** A cell that fails to produce a workflow because of provider
+  transport/auth/timeout is a **failure** in the primary; it is never
+  silently dropped.
+- **Per-protocol sensitivity** (secondary) excludes a cell only when it
+  is mechanically classified as an infrastructure failure:
+  `generated = false`, `input_tokens = 0`, `output_tokens = 0`, and the
+  recorded error is a transport/timeout/HTTP-status string. Content
+  failures (no extractable TOML, gate failures, fidelity misses) are never
+  excluded.
+- **Vague cells never enter the primary.** They are reported on their own
+  descriptive row; the all-cells view is a labeled sensitivity.
+- **No imputation.** No cell-level rerun is added to the primary dataset.
+  If the campaign process is interrupted, it is restarted from scratch
+  into a fresh results directory; partial datasets are never combined.
+  Both attempts are recorded.
+- **BLOCKED rule:** if no working provider/credentials exist (no
+  successful generation in the pilot), the campaign stops and reports the
+  exact error; no result is fabricated.
+- No early stopping: all 324 cells are attempted regardless of interim
+  results.
+
+## 7. Outcomes and paired analysis
+
+- **Primary outcome:** per-arm pass@1 over the 33 specified intents,
+  N = 99 cells per arm.
+- **Primary paired test:** exact two-sided McNemar (binomial sign test,
+  p = 0.5) on matched `(intent, seed)` cells for **Arm B vs Arm C**, at
+  alpha = 0.05, with Holm step-down correction over the fixed
+  three-contrast family {B vs A, C vs B, C vs A}. The exact p-value is the
+  pre-registered test; the asymptotic continuity-corrected Edwards
+  chi-square is reported as a sensitivity for continuity.
+- **Secondary analyses:** A vs B and A vs C within the same Holm family;
+  per-tier descriptive pass rates over specified intents; vague-only
+  descriptive pass counts; the labeled all-cells sensitivity (repeating
+  the same analysis with vague included); marginal 95% percentile
+  bootstrap CIs (2000 resamples); and a **seed-clustered intent-level
+  sensitivity** that collapses each specified intent to one outcome
+  (`all` seeds pass / `any` seed passes / `majority` pass) and repeats the
+  exact test at N = 33.
+- **Direction:** two-sided. The prior run suggested C below B, but this
+  campaign can support either direction or no difference; no directional
+  hypothesis is privileged.
+- **Reporting rule:** every arm and every contrast is reported regardless
+  of direction, with N, seeds, provider/model, order, exclusions, and
+  limitations. No POSITIVE/NEGATIVE publication decision and no
+  peer-review claim are made.
+
+## 8. Commands and data handling
+
+Frozen campaign command (run from the repository root, after building the
+pinned binary and verifying the fixture hash):
+
+```bash
+export OXO_FLOW_AI_MAX_TOKENS=16384
+export OXO_FLOW_AI_TIMEOUT_SECS=600
+python3 eval/frontier/run_eval.py \
+  --intents-version v2 \
+  --order interleaved \
+  --creds-from config \
+  --arm-a-protocol auto \
+  --variants unconstrained,syntax-only,full-contract \
+  --seeds 3 \
+  --binary "$PWD/target/debug/oxo-flow" \
+  --timeout 900 --sleep 1 \
+  --campaign-note "intent v2 pre-registered execution #1445; specified-intent primary; not held out; R=3; interleaved" \
+  --out eval/frontier/results/governed-v2-<stamp>
+```
+
+Analysis command (same frozen instrument):
+
+```bash
+python3 eval/frontier/statistical_report.py \
+  --results-dir eval/frontier/results/governed-v2-<stamp> \
+  --out-json docs/superpowers/audits/data/ai-synthesis-ablation-v2-<stamp>-stats.json \
+  --out-md docs/superpowers/audits/data/ai-synthesis-ablation-v2-<stamp>-stats.md
+```
+
+- Raw artifacts (per-cell `workflow.oxoflow`, gate JSON/stderr,
+  `cli.log`, `session.json`, `argv.json`, `result.json`; campaign
+  `results.json` + `report.md`) live under `eval/frontier/results/`
+  (gitignored).
+- Committed evidence: a **sanitized** results manifest (absolute paths
+  stripped, `binary` normalized to repo-relative, no API key/endpoint/
+  proxy host) plus a compact per-cell manifest (generated-workflow
+  SHA-256, gate exits, tokens, cost, wall time, error, provider,
+  requested/reported model, argv, `started_at`/`finished_at`) under
+  `docs/superpowers/audits/data/`.
+- `results.json` must record `intents_version = "v2"`, the frozen
+  `intents_sha256`, `binary_sha256`, `harness_sha256`, `run_order`,
+  and `cell_plan_sha256`.
+
+## 9. Pilot (protocol check, not primary data)
+
+After this note is committed, a **1-intent × 3-arm pilot** runs on
+`qc-fastp-multiqc` into a separate results directory. It verifies that
+Arm A receives content, Arms B/C execute and archive sessions, Arm C
+carries `--ai-contract-feedback`, and the loaded fixture hash equals the
+freeze value. The pilot is **excluded from the primary dataset** and is
+reported only as a protocol check.
+
+## 10. Amendments
+
+- A **pre-data amendment** is permitted only if the protocol check
+  reveals a hard provider constraint (for example, the alias cannot
+  produce content at the frozen budget). The amendment records the exact
+  failure, changes only the affected frozen parameter, and is made before
+  any primary cell; outcome exposure is none. Any such amendment makes
+  the affected analysis exploratory if outcomes were already seen.
+- Any post-data change makes the affected analysis **exploratory**; it
+  cannot be presented as pre-registered.
+- No independent sign-off is claimed. This campaign is not the governed
+  Gate-3 pass and does not resolve the #1163–#1166 pre-registration gaps.
+
+## 11. Freeze record
+
+| Item | Frozen value |
+| :--- | :--- |
+| Freeze date | 2026-11-29 |
+| Intent fixture | `eval/frontier/intents-v2.json` |
+| Intent fixture SHA-256 | `eb7c63a2abfdea033bccb55274f73fa11b60ae5f2c2de1f9c163412013b3559a` |
+| Harness SHA-256 | `0790eb451613bed1281481ca68bf147e34f6bc35761adc81c63533882fe4a130` |
+| Analysis SHA-256 | `902177fe2f079857e05ffb83146af70e6902aa9c975213e0c7b8d67cfe92007c` |
+| Arms | A `unconstrained`, B `syntax-only`, C `full-contract` |
+| Toggle | Arm C alone passes `--ai-contract-feedback` |
+| Seeds | 1, 2, 3 |
+| Run order | `--order interleaved` (model → intent → seed → arm) |
+| Cells | 33 specified × 3 seeds × 3 arms = 297 primary; 9 vague cells/arm descriptive; 324 total |
+| Primary test | Exact two-sided McNemar, B vs C, Holm over 3 contrasts, alpha 0.05 |
+| Primary population | Specified intents only (vague excluded) |
+| Vague handling | Descriptive only + labeled all-cells sensitivity |
+| Provider | operator `~/.oxo-flow/ai_config.json`, OpenAI-compatible, alias opaque |
+| Temperature | A = 0.0; B/C = provider default (unpinned) |
+| Exclusions | primary ITT; per-protocol infrastructure sensitivity only |
+
+Signed: campaign maintainer (single operator). Independent review: **not
+available / not claimed**.

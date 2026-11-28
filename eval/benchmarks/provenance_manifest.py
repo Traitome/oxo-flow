@@ -631,7 +631,7 @@ def build_manifest() -> dict:
         "docs/superpowers/plans/statistical-benchmark-report.md": (
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "f1e90246b20e893c25963e83b03029ea380a6f960871addface65b78c9529c44",
+                "902177fe2f079857e05ffb83146af70e6902aa9c975213e0c7b8d67cfe92007c",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},

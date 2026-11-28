@@ -1,14 +1,15 @@
 # AI Generation Frontier Benchmark (issue #342 / proposal P6)
 
 Measures the **quality/cost frontier** of the AI pipeline-generation paths
-against the engine's three deterministic static gates. Success is judged
-**only** by the gates — never by an LLM judge — so numbers are cheap and
-the judging is deterministic; the `unconstrained` arm is pinned to
-temperature 0 where the provider honors it but is not fully reproducible
-across providers or runs. The `syntax-only` and `full-contract` arms run
-the real binary and inherit the engine's `[ai] temperature` config
-(unset = provider default), so the arms may sample at different
-temperatures.
+against the engine's three deterministic static gates plus a deterministic
+named-tool fidelity check. Success = all three gates exit 0 **and** every
+`requires` entry is present in the generated artifact; judging never uses
+an LLM, so numbers are cheap and reproducible given the same artifacts.
+The `unconstrained` arm is pinned to temperature 0 where the provider
+honors it but is not fully reproducible across providers or runs. The
+`syntax-only` and `full-contract` arms run the real binary and inherit the
+engine's `[ai] temperature` config (unset = provider default), so the arms
+may sample at different temperatures.
 
 This complements the gold-set evaluation in [`eval/`](../README.md) and
 [docs/guide/src/reference/ai-eval.md](https://traitome.github.io/oxo-flow/latest/reference/ai-eval/):
@@ -35,6 +36,16 @@ Gates (exit 0 = pass, machine-readable JSON captured per run):
 2. `oxo-flow dry-run --json` — expansion preview, resource audit
 3. `oxo-flow lint --json` — best practices
 
+Fidelity: each intent's `requires` entry must appear in the generated
+artifact. Matching normalizes case and separators (`fastq_screen` =
+`fastq-screen` = `FastQ Screen`) and accepts documented package/executable
+aliases (`featurecounts`/`subread`, `deeptools`/`bamCoverage`,
+`krona`/`ktImportTaxonomy`, `rctd`/`spacexr`,
+`strelka2`/`configureStrelkaSomaticWorkflow`, `manta`/`configManta`,
+`sniffles2`/`sniffles`); `picard|gatk` alternates cover tools GATK4
+absorbed. This is a text check — it detects a workflow that never names a
+required tool, not biological correctness.
+
 Token accounting: `syntax-only` and `full-contract` read the AI session archive
 (`~/.oxo-flow/ai_sessions/*-template-*.json`); `unconstrained` reads the
 provider response usage. Cost is derived from the price table in
@@ -48,6 +59,8 @@ provider response usage. Cost is derived from the price table in
 # values are never printed)
 
 python3 run_eval.py                          # all 36 intents x unconstrained,syntax-only,full-contract
+python3 run_eval.py --intents-version v1     # historical v1 fixture (2026-11-28 campaign)
+python3 run_eval.py --order interleaved      # new-campaign run order (arms adjacent)
 python3 run_eval.py --filter rnaseq-star     # subset
 python3 run_eval.py --models deepseek-chat   # model axis (quality/cost frontier)
 python3 run_eval.py --variants unconstrained # cheapest sweep
@@ -56,6 +69,7 @@ python3 run_eval.py --profile full           # Scientist Team roles (compact is 
 python3 run_eval.py --binary /path/oxo-flow  # pin the binary for a whole campaign
 python3 run_eval.py --creds-from config      # spend only the operator's oxo-flow provider
 python3 run_eval.py --arm-a-protocol openai  # bare Arm A prompt over OpenAI chat-completions
+python3 run_eval.py --intents my-set.json    # explicit fixture (records its SHA-256)
 ```
 
 ### Provider identity and protocol adaptation (issue #1395)
@@ -110,15 +124,41 @@ Three operational lessons are pinned there:
   (exact p = 0.0039).
 - Because the arms ran in serial arm-major blocks, the outage correlated
   with the C block. The intention-to-treat B > C result is therefore
-  **not** a contract-feedback effect. Prefer interleaved or randomized
-  run orders for any future campaign.
+  **not** a contract-feedback effect. The harness now exposes
+  `--order interleaved`, which keeps each intent's arms adjacent so an
+  outage cannot remove one arm's contiguous tail; a future campaign should
+  pin it.
 
-The intent set (`intents.json`) spans 12 domains across three complexity
-tiers (5 easy / 14 medium / 17 hard), plus three deliberately
+That campaign used the v1 fixture and the historical all-36 reporting
+convention (vague cells counted in their base tiers and paired tests). Its
+committed `-stats.json`/`-posthoc.json` artifacts are **historical evidence
+and are not regenerated**. The corrected v2 fixture and the vague-exclusion
+reporting contract are frozen for a future re-run in
+[`GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md`](GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md);
+no campaign has run on v2 yet.
+
+The default for new campaigns is intent set **v2**
+([`intents-v2.json`](intents-v2.json)); [`intents.json`](intents.json) is
+the frozen v1 historical fixture used by the 2026-11-28 campaign. The v2
+fixture spans 12 domains across three complexity tiers (5 easy / 14 medium
+/ 17 hard) with the same 36 ids as v1, plus three deliberately
 under-specified intents (`"vague": true`) used to measure how well a
-profile standardizes ambiguous requests. Vague cells are reported
-on their own row and are never compared against the specified tiers. The
-counts in this paragraph are gated against `intents.json` by
+profile standardizes ambiguous requests. V2 corrects the independent
+post-hoc audit's 1 FLAWED (`wgbs-bismark`), 10 AMBIGUOUS, 6 GATE-UNFAIR,
+and 1 DUPLICATE findings: every `requires` entry is named in its intent
+text, package vs executable spellings are normalized, and `chipseq-broad`
+is differentiated
+from `chipseq-macs2`. The `audit_corrections` array records each change.
+The v1 fixture's SHA-256 is frozen (`76136532…`) and pinned by the contract
+test; do not rewrite it.
+
+Vague cells are reported on their own row and are **excluded from every
+tier aggregate and from the primary paired tests**. `run_eval.py` excludes
+them from the tier table and prints a specified-only aggregate beside the
+all-cells line; `statistical_report.py` computes the primary analysis over
+specified intents only, reports the vague cells descriptively, and keeps a
+clearly labeled all-cells sensitivity. The counts in this paragraph and the
+v1 freeze hash are gated against the fixtures by
 `test_intents_contract.py`.
 
 Thinking-style backends (e.g. DeepSeek behind an Anthropic-compatible
@@ -155,9 +195,13 @@ tokens, cost, latency).
 
 - Intent set is 36 (3 of them deliberately vague); still small enough that
   single-seed absolute numbers wobble — quote the multi-seed aggregates.
-- Judging is deterministic (the three gates + substring fidelity), but
-  only the unconstrained arm is pinned to temperature 0 — the
-  `syntax-only`/`full-contract` arms inherit the engine's `[ai]
+- Judging is deterministic (the three gates + normalized tool-name
+  fidelity), but it certifies structural validity and named-tool presence,
+  **not biological or methodological correctness**. The 2026-11-28 v1 audit
+  found a gate-passing `wgbs-bismark` workflow that aligned bisulfite reads
+  with bwa-mem (invalid); v2 corrects that prompt, but the fidelity check
+  remains a text check. Only the unconstrained arm is pinned to temperature
+  0 — the `syntax-only`/`full-contract` arms inherit the engine's `[ai]
   temperature` (unset = provider default), and an Anthropic-compatible
   endpoint may still sample non-deterministically, so identical reruns can
   produce different workflows. Unconstrained numbers in PILOT_FINDINGS.md
@@ -167,10 +211,19 @@ tokens, cost, latency).
   `DeepSeek` (or any other alias) to a different backend model. The
   reported identity is recorded per run (`reported_model`), and cost is a
   static price-table estimate, not a billing receipt.
-- The harness runs cells serially in a fixed arm-major order (model →
+- The harness defaults to the historical fixed arm-major order (model →
   arm → intent → seed). A time-varying provider or a warm-cache effect can
-  therefore confound arms; a governed campaign should record the order and
-  treat run-order randomization as an unmeasured limitation.
+  therefore confound arms — the 2026-11-28 C arm lost 59/108 cells to one
+  contiguous outage for exactly this reason. `--order interleaved` keeps
+  each intent's arms adjacent and is the frozen order for the v2 campaign;
+  it does not randomize across intents, so intent-level time drift remains
+  an unmeasured limitation. `results.json` records the order and a
+  `cell_plan_sha256` of the exact plan.
+- The historical v1 campaign counted vague cells in their base tiers and in
+  the paired tests (the double-count disclosed in the 2026-11-28 report).
+  That report and its committed statistics are historical evidence. The v2
+  reporting contract excludes them from the primary analysis; see the
+  population-handling section above.
 - Since the #342 unification, `--ai-max-retries` sizes the orchestrator's
   combined tool + correction-round budget, and engine validation feeds the
   loop; numbers above the unification marker in PILOT_FINDINGS.md were

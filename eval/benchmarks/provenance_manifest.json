@@ -104,11 +104,11 @@
       "inputs": [
         {
           "path": "eval/frontier/statistical_report.py",
-          "sha256": "f1e90246b20e893c25963e83b03029ea380a6f960871addface65b78c9529c44"
+          "sha256": "902177fe2f079857e05ffb83146af70e6902aa9c975213e0c7b8d67cfe92007c"
         },
         {
           "path": "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-          "sha256": "0736e979ab61588f03d034e2a15cc97beff06d465d059dbf068c25eb62a89510"
+          "sha256": "fe067e8ee6c485f43295c8da7e673c1a2093dc3e0f51d5e7e7185244e6d2a37f"
         }
       ],
       "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot is regenerated and byte-diffed by `make reports-regen` (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",

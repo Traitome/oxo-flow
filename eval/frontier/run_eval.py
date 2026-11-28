@@ -39,9 +39,19 @@ Usage
     # pilot: all intents, all three arms, the model configured in the env
     python3 run_eval.py
 
+    # historical v1 fixture (the frozen 2026-11-28 campaign intent set)
+    python3 run_eval.py --intents-version v1
+
     # subset, specific models, custom output dir
     python3 run_eval.py --filter rnaseq-star,atacseq \
         --models deepseek-chat --out results/pilot2
+
+The default intent set is v2 (`intents-v2.json`), which corrects the
+independent post-hoc audit findings; `intents.json` remains the frozen v1
+fixture. Vague intents are reported on their own row and excluded from tier
+aggregates and the primary paired tests. New campaigns should pin
+`--order interleaved` so a provider outage cannot remove one arm's
+contiguous tail.
 
 Credentials are read from the environment (ANTHROPIC_BASE_URL /
 ANTHROPIC_AUTH_TOKEN / ANTHROPIC_MODEL), from the dedicated
@@ -70,9 +80,48 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 import common  # noqa: E402
+
+# Frozen intent-set fixtures. v2 corrects the independent post-hoc audit
+# findings and is the default for new campaigns; v1 is the historical
+# fixture used by the 2026-11-28 campaign and must not be rewritten.
+INTENT_SETS = {
+    "v1": HERE / "intents.json",
+    "v2": HERE / "intents-v2.json",
+}
+DEFAULT_INTENT_VERSION = "v2"
+TIERS = ("easy", "medium", "hard")
+
+# Canonical `requires` spellings for v2. A contract test pins every v2
+# alternative to this set so package/executable drift cannot re-enter the
+# fixture. `TOOL_ALIASES` maps a canonical requirement to other spellings a
+# correct workflow may use; the fidelity check accepts both directions.
+CANONICAL_REQUIRED_TOOLS = frozenset({
+    "bcftools", "bismark", "bowtie2", "bracken", "bwa", "bwa-mem2",
+    "cellranger-arc", "clair3", "cnvkit", "cooler", "cutadapt", "dada2",
+    "deeptools", "deseq2", "fastp", "fastqc", "fastq-screen", "featurecounts",
+    "filtlong", "flye", "gatk", "hisat2", "humann", "kraken2", "krona",
+    "macs2", "macs3", "manta", "medaka", "megahit", "metaphlan", "minimap2",
+    "multiqc", "nanoplot", "pairix", "pairtools", "picard", "prodigal",
+    "quast", "rctd", "salmon", "samtools", "seacr", "seurat", "signac",
+    "sniffles2", "snpeff", "spaceranger", "spades", "star", "strelka2",
+    "stringtie",
+})
+TOOL_ALIASES = {
+    "featurecounts": ("subread",),
+    "deeptools": ("bamcoverage",),
+    "krona": ("ktimporttaxonomy",),
+    "rctd": ("spacexr",),
+    # Packaged tool vs executable/distribution name: a correct workflow may
+    # name only the executable (Strelka2's configure script, Manta's config
+    # script, and Sniffles2's `sniffles` binary).
+    "strelka2": ("strelka", "configurestrelkasomaticworkflow"),
+    "manta": ("configmanta",),
+    "sniffles2": ("sniffles",),
+}
 
 # USD per 1M tokens. Defaults mirror the repo's own cost constant
 # (crates/oxo-flow-ai/src/types.rs: deepseek-v4-pro 0.28 in / 1.10 out,
@@ -224,6 +273,169 @@ def extract_toml(text: str) -> str | None:
     if "[workflow]" in text:
         return text[text.index("[workflow]"):].strip()
     return None
+
+
+def normalize_tool_text(text: str) -> str:
+    """Lowercase and drop separators so spelling variants compare equal.
+
+    `fastq-screen`, `fastq_screen`, and `FastQ Screen` all normalize to
+    `fastqscreen`; `Space Ranger` and `spaceranger` normalize alike. The
+    fidelity check was a raw lowercase substring test, which failed a
+    correct workflow that used the executable spelling instead of the
+    packaged name (audit finding: qc-fastq-screen).
+    """
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _equivalent_requirement_names(name: str) -> set[str]:
+    """A requirement spelling plus its documented aliases, normalized."""
+    key = name.strip().lower()
+    names = {normalize_tool_text(key)}
+    for alias in TOOL_ALIASES.get(key, ()):
+        names.add(normalize_tool_text(alias))
+    for canonical, aliases in TOOL_ALIASES.items():
+        if key in (alias.lower() for alias in aliases):
+            names.add(normalize_tool_text(canonical))
+    return {value for value in names if value}
+
+
+def requirement_alternatives(group: str) -> set[str]:
+    """All normalized spellings accepted for one `requires` entry.
+
+    An entry may carry `|` alternates (e.g. `picard|gatk` for
+    MarkDuplicates, which GATK4 absorbed).
+    """
+    alternatives: set[str] = set()
+    for part in group.split("|"):
+        if part.strip():
+            alternatives |= _equivalent_requirement_names(part)
+    return alternatives
+
+
+def missing_required_tools(text: str, requires: list[str]) -> list[str]:
+    """Return the `requires` entries not found in *text*.
+
+    This is the single fidelity implementation used by the live harness
+    and by `test_intents_contract.py` (which asserts every v2 requirement
+    is named in its own intent text).
+    """
+    haystack = normalize_tool_text(text)
+    return [
+        group for group in requires
+        if not any(alt in haystack for alt in requirement_alternatives(group))
+    ]
+
+
+def validate_intents_payload(payload: object,
+                             forbid_duplicate_recipes: bool = False) -> list[dict]:
+    """Validate the shape of an intent-set fixture; raise ValueError.
+
+    Enforced invariants: a JSON object with a non-empty `intents` array;
+    every row carries non-empty id/tier/domain/intent; tiers are known;
+    ids are unique; `requires` is a list of non-empty `|` groups; `vague`
+    is a bool; vague intents carry an empty `requires`; and specified
+    intents carry at least one requirement. With
+    ``forbid_duplicate_recipes`` (v2 and later), no two specified intents
+    may share the same normalized tool recipe — the `chipseq-broad`
+    duplicate finding. The historical v1 fixture deliberately keeps its
+    duplicate and is loaded without that check.
+    Semantic checks (canonical spellings, requires/text alignment) are
+    version-specific and live in `validate_requires_alignment`.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("intent set must be a JSON object")
+    rows = payload.get("intents")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("intent set must carry a non-empty 'intents' array")
+
+    seen_ids: set[str] = set()
+    seen_recipes: dict[tuple[str, ...], str] = {}
+    for index, row in enumerate(rows):
+        context = f"intents[{index}]"
+        if not isinstance(row, dict):
+            raise ValueError(f"{context}: must be a JSON object")
+        intent_id = row.get("id")
+        if not isinstance(intent_id, str) or not intent_id.strip():
+            raise ValueError(f"{context}: missing or empty id")
+        context = f"intent {intent_id!r}"
+        for key in ("tier", "domain", "intent"):
+            value = row.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{context}: missing or empty {key}")
+        if row["tier"] not in TIERS:
+            raise ValueError(f"{context}: tier {row['tier']!r} not one of {TIERS}")
+        if intent_id in seen_ids:
+            raise ValueError(f"{context}: duplicate id")
+        seen_ids.add(intent_id)
+
+        requires = row.get("requires")
+        if not isinstance(requires, list):
+            raise ValueError(f"{context}: 'requires' must be a list")
+        for group in requires:
+            if not isinstance(group, str) or not any(
+                part.strip() for part in group.split("|")
+            ):
+                raise ValueError(f"{context}: invalid requires entry {group!r}")
+
+        vague = row.get("vague", False)
+        if not isinstance(vague, bool):
+            raise ValueError(f"{context}: 'vague' must be a boolean")
+        if vague:
+            if requires:
+                raise ValueError(
+                    f"{context}: vague intents must carry an empty requires list"
+                )
+            continue
+        if not requires:
+            raise ValueError(
+                f"{context}: specified intents must name at least one required tool"
+            )
+        if forbid_duplicate_recipes:
+            recipe = tuple(sorted(group.strip().lower() for group in requires))
+            if recipe in seen_recipes:
+                raise ValueError(
+                    f"{context}: duplicate tool recipe {list(recipe)} "
+                    f"(also used by {seen_recipes[recipe]!r})"
+                )
+            seen_recipes[recipe] = intent_id
+    return rows
+
+
+def validate_requires_alignment(rows: list[dict]) -> list[str]:
+    """Check every requirement is named in its intent text and canonical.
+
+    Returns a list of human-readable errors (empty = clean). This is
+    v2-specific: it enforces that `requires` cannot drift into package
+    names the prompt never mentions (the GATE-UNFAIR finding) and that a
+    row cannot be shifted onto another intent's tool list.
+    """
+    errors: list[str] = []
+    for row in rows:
+        if row.get("vague"):
+            continue
+        for group in row["requires"]:
+            for alternative in group.split("|"):
+                name = alternative.strip().lower()
+                if name not in CANONICAL_REQUIRED_TOOLS:
+                    errors.append(
+                        f"{row['id']}: requires entry {alternative!r} is not a "
+                        "canonical v2 tool name"
+                    )
+        missing = missing_required_tools(row["intent"], row["requires"])
+        for group in missing:
+            errors.append(
+                f"{row['id']}: requires {group!r} is not named in the intent text"
+            )
+    return errors
+
+
+def load_intents(path: Path, forbid_duplicate_recipes: bool = False) -> dict:
+    """Load and shape-validate an intent-set fixture."""
+    payload = json.loads(path.read_text())
+    validate_intents_payload(
+        payload, forbid_duplicate_recipes=forbid_duplicate_recipes
+    )
+    return payload
 
 
 def anthropic_chat(creds: dict, model: str, system: str, user: str,
@@ -561,41 +773,70 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
         groups.setdefault((r["model"], r["variant"]), []).append(r)
     for (model, variant), rs in sorted(groups.items()):
         n = len(rs)
+        # Vague intents are reported on their own row and never compared
+        # against the specified tiers (README reporting contract). They are
+        # excluded from every tier aggregate below.
+        specified = [r for r in rs if not r.get("vague")]
+        vague = [r for r in rs if r.get("vague")]
         gen_n = sum(r["generated"] for r in rs)
-        v = sum(r["gates"].get("validate", {}).get("pass", False) for r in rs)
-        d = sum(r["gates"].get("dry-run", {}).get("pass", False) for r in rs)
-        l = sum(r["gates"].get("lint", {}).get("pass", False) for r in rs)
-        allp = sum(r["all_gates_pass"] for r in rs)
-        fid = sum(r["fidelity_pass"] for r in rs)
-        ok = sum(r["success"] for r in rs)
         tok_in = sum(r["input_tokens"] for r in rs)
         tok_out = sum(r["output_tokens"] for r in rs)
         wall = [r.get("wall_s") or 0 for r in rs]
         cost = sum(r["est_cost_usd"] for r in rs)
+
+        def gate_counts(subset: list[dict]) -> dict[str, int]:
+            return {
+                "n": len(subset),
+                "v": sum(r["gates"].get("validate", {}).get("pass", False) for r in subset),
+                "d": sum(r["gates"].get("dry-run", {}).get("pass", False) for r in subset),
+                "l": sum(r["gates"].get("lint", {}).get("pass", False) for r in subset),
+                "all": sum(r["all_gates_pass"] for r in subset),
+                "fid": sum(r["fidelity_pass"] for r in subset),
+                "ok": sum(r["success"] for r in subset),
+            }
+
+        spec = gate_counts(specified)
+        total = gate_counts(rs)
+        def line(label: str, c: dict[str, int]) -> str:
+            denom = max(c["n"], 1)
+            return (
+                f"- gate pass@1 ({label}): validate {c['v']}/{c['n']}, "
+                f"dry-run {c['d']}/{c['n']}, lint {c['l']}/{c['n']}, "
+                f"**all-gates {c['all']}/{c['n']}** ({c['all'] / denom:.0%}); "
+                f"fidelity {c['fid']}/{c['n']}; "
+                f"**success (gates ∧ fidelity) {c['ok']}/{c['n']}** "
+                f"({c['ok'] / denom:.0%})"
+            )
+
         lines += [
             f"## {model} / {variant} / profile={profile}", "",
-            f"- runs: {n}, generated: {gen_n}",
-            f"- gate pass@1: validate {v}/{n}, dry-run {d}/{n}, lint {l}/{n}, "
-            f"**all-gates {allp}/{n}** ({allp / n:.0%})",
-            f"- fidelity (named tools present): {fid}/{n} — "
-            f"**success (gates ∧ fidelity) {ok}/{n}** ({ok / n:.0%})",
-            f"- tokens: in {tok_in:,} / out {tok_out:,} "
+            f"- runs: {n} (specified {spec['n']} + vague {len(vague)}), "
+            f"generated: {gen_n}",
+        ]
+        if specified:
+            lines.append(line("specified intents; vague excluded", spec))
+        if vague:
+            lines.append(line("all cells incl. vague", total))
+        lines += [
+            f"- tokens (all cells): in {tok_in:,} / out {tok_out:,} "
             f"(mean {tok_in // max(n, 1):,}/{tok_out // max(n, 1):,} per run)",
             f"- est. cost: ${cost:.4f} (price table {PRICE_PER_MTOK.get(model, PRICE_PER_MTOK['*'])}/Mtok)",
             f"- wall: mean {sum(wall) / max(n, 1):.0f}s, max {max(wall or [0]):.0f}s",
             "",
-            "| tier | success (gates ∧ fidelity) | runs |",
+            "| tier (specified only) | success (gates ∧ fidelity) | runs |",
             "|---|---|---|",
         ]
         for tier in ("easy", "medium", "hard"):
-            trs = [r for r in rs if r["tier"] == tier]
+            trs = [r for r in specified if r["tier"] == tier]
             if trs:
                 tp = sum(r["success"] for r in trs)
                 lines.append(f"| {tier} | {tp}/{len(trs)} | {len(trs)} |")
-        vague = [r for r in rs if r.get("vague")]
         if vague:
             vp = sum(r["success"] for r in vague)
-            lines.append(f"| vague | {vp}/{len(vague)} | {len(vague)} |")
+            lines.append(
+                f"| vague (separate; not compared to tiers) | "
+                f"{vp}/{len(vague)} | {len(vague)} |"
+            )
         lines += [
             "",
             "| intent | tier | gates | fidelity | tok in | tok out | wall s | note |",
@@ -627,6 +868,45 @@ def sha256_file(path: Path) -> str | None:
         return None
 
 
+def planned_cells(models: list[str], variants: list[str],
+                  intents: list[dict], seeds: int,
+                  order: str = "serial") -> list[tuple[str, str, dict, int]]:
+    """Build the campaign cell list in the frozen run order.
+
+    ``serial`` is the historical model -> arm -> intent -> seed order.
+    ``interleaved`` keeps each intent's three arms adjacent
+    (model -> intent -> seed -> arm) so a provider outage cannot remove a
+    contiguous tail of one arm — the 2026-11-28 campaign failure mode.
+    """
+    if order == "serial":
+        return [
+            (model, variant, spec, seed)
+            for model in models
+            for variant in variants
+            for spec in intents
+            for seed in range(1, seeds + 1)
+        ]
+    if order == "interleaved":
+        return [
+            (model, variant, spec, seed)
+            for model in models
+            for spec in intents
+            for seed in range(1, seeds + 1)
+            for variant in variants
+        ]
+    raise ValueError(f"unknown run order: {order}")
+
+
+def cell_plan_digest(cells: list[tuple[str, str, dict, int]]) -> str:
+    """Stable digest of the exact campaign cell plan."""
+    payload = [[model, variant, spec["id"], seed]
+               for model, variant, spec, seed in cells]
+    digest = hashlib.sha256(
+        json.dumps(payload, separators=(",", ":")).encode()
+    ).hexdigest()
+    return f"sha256:{digest}"
+
+
 BUDGET_ENV_VARS = (
     "OXO_FLOW_AI_TIMEOUT_SECS",
     "OXO_FLOW_AI_MAX_TOKENS",
@@ -636,8 +916,20 @@ BUDGET_ENV_VARS = (
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--intents", default=str(Path(__file__).parent / "intents.json"))
-    ap.add_argument("--out", default=None, help="results directory (default: results/<stamp>)")
+    ap.add_argument("--intents", default=None,
+                    help="explicit intent-set path (overrides --intents-version); "
+                         "the campaign records its SHA-256")
+    ap.add_argument("--intents-version", default=DEFAULT_INTENT_VERSION,
+                    choices=sorted(INTENT_SETS),
+                    help="frozen intent set: v2 (default for new campaigns) or "
+                         "v1 (the historical 2026-11-28 fixture)")
+    ap.add_argument("--order", default="serial", choices=["serial", "interleaved"],
+                    help="cell run order: serial (historical model->arm->intent"
+                         "->seed) or interleaved (model->intent->seed->arm), so "
+                         "a provider outage cannot remove one arm's contiguous "
+                         "tail. New campaigns should pin interleaved")
+    ap.add_argument("--out", default=None,
+                    help="results directory (default: results/<stamp>)")
     ap.add_argument("--report-only", default=None, metavar="RESULTS_JSON",
                     help="rebuild report.md from an existing results.json "
                          "without calling any provider (reuses the campaign "
@@ -706,8 +998,25 @@ def main() -> None:
         sys.exit(f"unknown variant(s): {', '.join(unknown)} "
                  f"(expected one of {', '.join(ARMS)})")
 
-    intents_path = Path(args.intents)
-    intents = json.loads(intents_path.read_text())["intents"]
+    if args.intents:
+        intents_path = Path(args.intents)
+        intents_version = "custom"
+    else:
+        intents_version = args.intents_version
+        intents_path = INTENT_SETS[intents_version]
+    try:
+        payload = load_intents(
+            intents_path, forbid_duplicate_recipes=(intents_version == "v2")
+        )
+    except (OSError, ValueError) as exc:
+        sys.exit(f"invalid intent set {intents_path}: {exc}")
+    if intents_version == "v2":
+        # The v2 fixture's audit corrections are part of the frozen
+        # contract: canonical spellings and requires/text alignment.
+        alignment = validate_requires_alignment(payload["intents"])
+        if alignment:
+            sys.exit("invalid v2 intent set:\n  " + "\n  ".join(alignment))
+    intents = payload["intents"]
     if args.filter:
         keep = {x.strip() for x in args.filter.split(",")}
         intents = [i for i in intents if i["id"] in keep]
@@ -719,73 +1028,64 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     runs = []
-    total = len(intents) * len(models) * len(variants) * args.seeds
-    done = 0
+    cells = planned_cells(models, variants, intents, args.seeds, args.order)
+    total = len(cells)
     print(f"benchmark: {len(intents)} intents x {len(models)} model(s) x "
           f"{len(variants)} variant(s) x {args.seeds} seed(s) = {total} runs "
-          f"-> {out_dir}")
-    for model in models:
-        for variant in variants:
-            for spec in intents:
-                for seed in range(1, args.seeds + 1):
-                    done += 1
-                    seed_tag = "" if args.seeds == 1 else f"__s{seed}"
-                    run_dir = out_dir / f"{model}__{variant}__{spec['id']}{seed_tag}"
-                    run_dir.mkdir(parents=True, exist_ok=True)
-                    print(f"[{done}/{total}] {model} / {variant} / {spec['id']}"
-                          f"{seed_tag} ...", flush=True)
-                    gen = run_generation(variant, spec["intent"], model, run_dir,
-                                         creds, binary, args)
-                    wf = run_dir / "workflow.oxoflow"
-                    if not wf.exists():
-                        alt = sorted(run_dir.rglob("*.oxoflow"))
-                        if alt:
-                            wf.write_text(alt[0].read_text())
-                        else:
-                            wf = None
-                    gates = run_gates(binary, wf, run_dir) if wf else {}
-                    # Fidelity: the intent names tools; a gate-valid artifact
-                    # that never mentions them passes the gates but does not
-                    # do what was asked. Deterministic substring check on the
-                    # lowercased artifact (tool names, not flags/paths).
-                    # A requires entry may carry '|' alternates for tool
-                    # equivalences (e.g. "picard|gatk": GATK4 absorbed the
-                    # Picard tools, so MarkDuplicates under gatk4 satisfies a
-                    # picard requirement).
-                    artifact_text = wf.read_text().lower() if wf else ""
-                    missing_tools = [
-                        group
-                        for group in spec.get("requires", [])
-                        if not any(
-                            alt.strip().lower() in artifact_text
-                            for alt in group.split("|")
-                        )
-                    ]
-                    result = {
-                        "intent_id": spec["id"], "tier": spec["tier"],
-                        "domain": spec["domain"], "model": model, "variant": variant,
-                        "seed": seed, "vague": spec.get("vague", False),
-                        "profile": args.profile,
-                        **gen,
-                        "gates": gates,
-                        "all_gates_pass": bool(gates) and all(g["pass"] for g in gates.values()),
-                        "missing_required_tools": missing_tools,
-                        "fidelity_pass": not missing_tools,
-                        "success": bool(gates)
-                        and all(g["pass"] for g in gates.values())
-                        and not missing_tools,
-                        "workflow_file": str(wf) if wf else None,
-                        "est_cost_usd": round(cost_usd(model, gen["input_tokens"],
-                                                       gen["output_tokens"]), 5),
-                    }
-                    (run_dir / "result.json").write_text(json.dumps(result, indent=2))
-                    runs.append(result)
-                    print(f"    generated={result['generated']} "
-                          f"gates={'PASS' if result['all_gates_pass'] else 'FAIL'} "
-                          f"fidelity={'OK' if result['fidelity_pass'] else 'MISSING:' + ','.join(missing_tools)} "
-                          f"tok(in/out)={result['input_tokens']}/{result['output_tokens']} "
-                          f"wall={result.get('wall_s')}s", flush=True)
-                    time.sleep(args.sleep)
+          f"({args.order} order, intent set {intents_version}) -> {out_dir}")
+    for done, (model, variant, spec, seed) in enumerate(cells, start=1):
+        seed_tag = "" if args.seeds == 1 else f"__s{seed}"
+        run_dir = out_dir / f"{model}__{variant}__{spec['id']}{seed_tag}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[{done}/{total}] {model} / {variant} / {spec['id']}"
+              f"{seed_tag} ...", flush=True)
+        cell_started = datetime.now(timezone.utc).isoformat()
+        gen = run_generation(variant, spec["intent"], model, run_dir,
+                             creds, binary, args)
+        wf = run_dir / "workflow.oxoflow"
+        if not wf.exists():
+            alt = sorted(run_dir.rglob("*.oxoflow"))
+            if alt:
+                wf.write_text(alt[0].read_text())
+            else:
+                wf = None
+        gates = run_gates(binary, wf, run_dir) if wf else {}
+        # Fidelity: the intent names tools; a gate-valid artifact that never
+        # mentions them passes the gates but does not do what was asked.
+        # Deterministic matching normalizes case/separators (fastq_screen ==
+        # fastq-screen == FastQ Screen) and accepts the documented aliases;
+        # a requires entry may also carry '|' alternates (e.g. "picard|gatk":
+        # GATK4 absorbed the Picard tools).
+        missing_tools = missing_required_tools(
+            wf.read_text() if wf else "", spec.get("requires", [])
+        )
+        result = {
+            "intent_id": spec["id"], "tier": spec["tier"],
+            "domain": spec["domain"], "model": model, "variant": variant,
+            "seed": seed, "vague": spec.get("vague", False),
+            "profile": args.profile,
+            "started_at": cell_started,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            **gen,
+            "gates": gates,
+            "all_gates_pass": bool(gates) and all(g["pass"] for g in gates.values()),
+            "missing_required_tools": missing_tools,
+            "fidelity_pass": not missing_tools,
+            "success": bool(gates)
+            and all(g["pass"] for g in gates.values())
+            and not missing_tools,
+            "workflow_file": str(wf) if wf else None,
+            "est_cost_usd": round(cost_usd(model, gen["input_tokens"],
+                                           gen["output_tokens"]), 5),
+        }
+        (run_dir / "result.json").write_text(json.dumps(result, indent=2))
+        runs.append(result)
+        print(f"    generated={result['generated']} "
+              f"gates={'PASS' if result['all_gates_pass'] else 'FAIL'} "
+              f"fidelity={'OK' if result['fidelity_pass'] else 'MISSING:' + ','.join(missing_tools)} "
+              f"tok(in/out)={result['input_tokens']}/{result['output_tokens']} "
+              f"wall={result.get('wall_s')}s", flush=True)
+        time.sleep(args.sleep)
 
     (out_dir / "results.json").write_text(json.dumps({
         "stamp": stamp,
@@ -800,7 +1100,11 @@ def main() -> None:
         "binary": binary,
         "binary_sha256": sha256_file(binary_path),
         "harness_sha256": sha256_file(Path(__file__).resolve()),
+        "intents_file": intents_path.name,
+        "intents_version": intents_version,
         "intents_sha256": sha256_file(intents_path),
+        "run_order": args.order,
+        "cell_plan_sha256": cell_plan_digest(cells),
         "budget_env": {key: os.environ[key] for key in BUDGET_ENV_VARS
                        if os.environ.get(key)},
         "default_model": default_model,

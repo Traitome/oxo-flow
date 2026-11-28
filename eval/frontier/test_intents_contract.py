@@ -1,14 +1,19 @@
-"""Contract checks for the frontier intent fixture (`intents.json`).
+"""Contract checks for the frontier intent fixtures (v1 historical, v2 current).
 
 The intent set is the fixture the frontier benchmark scores against; the
 README states its size, domain coverage, and tier split so readers can size
 a campaign without opening the JSON. Those numbers are contract statements,
 not commentary: they must be derived from the fixture, never hand-copied
-(the audit's "reuse, never retype" invariant). This test fails when the
-README drifts from `intents.json` (observed: the README said 29 intents /
-10 domains while the fixture carried 36 / 12 — issue #1168).
+(the audit's "reuse, never retype" invariant).
+
+`intents.json` is the **frozen v1 fixture** used by the 2026-11-28 campaign;
+its bytes and SHA-256 are historical evidence and must not change.
+`intents-v2.json` is the corrected default for new campaigns: it fixes the
+independent post-hoc audit's FLAWED / AMBIGUOUS / GATE-UNFAIR / DUPLICATE
+findings and keeps the 36-intent / 12-domain / 5-14-17 tier structure.
 """
 
+import hashlib
 import json
 import unittest
 from collections import Counter
@@ -17,47 +22,335 @@ from pathlib import Path
 import run_eval
 
 HERE = Path(__file__).resolve().parent
-INTENTS = HERE / "intents.json"
+V1 = HERE / "intents.json"
+V2 = HERE / "intents-v2.json"
 README = HERE / "README.md"
-TIERS = {"easy", "medium", "hard"}
+PRE_REGISTRATION_V2 = (
+    HERE / "GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md"
+)
+
+# The v1 fixture is evidence: the 2026-11-28 pre-registration and the
+# provenance manifest both pin this digest.
+FROZEN_V1_SHA256 = (
+    "76136532e308464bed29827e001b6d894840c5d2e7bdd8925f24361bde75bd51"
+)
+
+# V2 is frozen before the planned campaign; the pre-registration note and
+# this test pin the same bytes.
+FROZEN_V2_SHA256 = (
+    "eb7c63a2abfdea033bccb55274f73fa11b60ae5f2c2de1f9c163412013b3559a"
+)
+
+# Every intent the independent audit flagged, by verdict.
+AUDIT_VERDICTS = {
+    "FLAWED": {"wgbs-bismark"},
+    "AMBIGUOUS": {
+        "trim-cutadapt", "scrna-starsolo", "germline-gatk",
+        "somatic-tumor-normal", "variant-annotate", "amplicon-dada2",
+        "metag-assembly", "metagenome-humann-pathways",
+        "longread-structural-variants", "cutandtag-epigenomics",
+    },
+    "GATE-UNFAIR": {
+        "qc-fastq-screen", "rnaseq-de-deseq2", "cnv-cnvkit", "hic-cooler",
+        "gatk-cohort-joint-genotyping", "rnaseq-star-salmon-quant",
+    },
+    "DUPLICATE": {"chipseq-broad"},
+}
 
 
-def load_intents():
-    return json.loads(INTENTS.read_text())["intents"]
+def _load(path):
+    return json.loads(path.read_text())
 
 
-class IntentsContractTests(unittest.TestCase):
-    def test_every_intent_has_the_required_shape(self):
-        intents = load_intents()
-        ids = [row["id"] for row in intents]
-        self.assertEqual(len(ids), len(set(ids)), "intent ids must be unique")
-        for row in intents:
-            for key in ("id", "tier", "domain", "intent"):
-                self.assertIn(key, row, f"{row.get('id')}: missing {key}")
-                self.assertTrue(row[key], f"{row.get('id')}: empty {key}")
-            self.assertIn(row["tier"], TIERS, row["id"])
-            self.assertIsInstance(row.get("requires"), list, row["id"])
-            # The vague intents deliberately carry no required tool list;
-            # every specified intent must name at least one.
-            if not row.get("vague"):
-                self.assertTrue(row["requires"], f"{row['id']}: empty requires")
+def _rows(payload):
+    return payload["intents"]
 
-    def test_readme_counts_are_derived_from_the_fixture(self):
-        intents = load_intents()
-        domains = {row["domain"] for row in intents}
-        tiers = Counter(row["tier"] for row in intents)
-        vague = sum(1 for row in intents if row.get("vague"))
-        readme = README.read_text()
+
+def _by_id(rows):
+    return {row["id"]: row for row in rows}
+
+
+def _minimal_payload():
+    return {
+        "intents": [
+            {
+                "id": "one", "tier": "easy", "domain": "qc",
+                "intent": "quality control with fastqc",
+                "requires": ["fastqc"],
+            },
+            {
+                "id": "two", "tier": "medium", "domain": "qc",
+                "intent": "trimming with cutadapt",
+                "requires": ["cutadapt"],
+            },
+            {
+                "id": "three-vague", "tier": "easy", "domain": "qc",
+                "vague": True, "intent": "do something", "requires": [],
+            },
+        ]
+    }
+
+
+class V1FixtureFreezeTests(unittest.TestCase):
+    def test_v1_fixture_bytes_are_frozen(self):
+        digest = hashlib.sha256(V1.read_bytes()).hexdigest()
+        self.assertEqual(
+            digest, FROZEN_V1_SHA256,
+            "intents.json is the frozen v1 evidence fixture; do not rewrite it",
+        )
+
+    def test_v1_still_passes_shape_validation(self):
+        rows = run_eval.validate_intents_payload(_load(V1))
+        self.assertEqual(len(rows), 36)
+        # v1 deliberately carries the chipseq duplicate; the strict recipe
+        # check belongs to v2 and later.
+        self.assertEqual(sum(1 for row in rows if row.get("vague")), 3)
+
+
+class V2StructureTests(unittest.TestCase):
+    def setUp(self):
+        self.payload = _load(V2)
+        self.rows = _rows(self.payload)
+
+    def test_v2_fixture_bytes_are_frozen_before_the_campaign(self):
+        digest = hashlib.sha256(V2.read_bytes()).hexdigest()
+        self.assertEqual(
+            digest, FROZEN_V2_SHA256,
+            "intents-v2.json is frozen for the planned campaign; a pre-data "
+            "amendment must update this constant and the pre-registration note",
+        )
+        note = PRE_REGISTRATION_V2.read_text()
+        self.assertIn(digest, note)
+        self.assertIn("no campaign has run on intent set v2", note.lower())
+        self.assertIn("PR-05 remains pending", note)
+
+    def test_v2_passes_shape_and_duplicate_recipe_validation(self):
+        validated = run_eval.validate_intents_payload(
+            self.payload, forbid_duplicate_recipes=True
+        )
+        self.assertEqual(len(validated), 36)
+
+    def test_counts_tiers_domains_and_vague(self):
+        self.assertEqual(self.payload["intent_set"], "v2")
+        self.assertEqual(self.payload["supersedes"], "intents.json")
+        self.assertEqual(len(self.rows), 36)
+        self.assertEqual(len({row["domain"] for row in self.rows}), 12)
+        tiers = Counter(row["tier"] for row in self.rows)
+        self.assertEqual(dict(tiers), {"easy": 5, "medium": 14, "hard": 17})
+        vague = [row for row in self.rows if row.get("vague")]
+        self.assertEqual(
+            {row["id"] for row in vague},
+            {"qc-vague", "rnaseq-vague", "variant-vague"},
+        )
+        for row in vague:
+            self.assertEqual(row["requires"], [])
+
+    def test_ids_and_specified_recipes_are_unique(self):
+        ids = [row["id"] for row in self.rows]
+        self.assertEqual(len(ids), len(set(ids)))
+        recipes = [
+            tuple(sorted(group.lower() for group in row["requires"]))
+            for row in self.rows if not row.get("vague")
+        ]
+        self.assertEqual(len(recipes), len(set(recipes)))
+
+    def test_v1_and_v2_share_ids_tiers_and_domains(self):
+        # A correction may rewrite the text/requires, never shift an id onto
+        # another assay or tier.
+        v1 = _by_id(_rows(_load(V1)))
+        v2 = _by_id(self.rows)
+        self.assertEqual(set(v1), set(v2))
+        for intent_id in v1:
+            self.assertEqual(
+                (v1[intent_id]["tier"], v1[intent_id]["domain"]),
+                (v2[intent_id]["tier"], v2[intent_id]["domain"]),
+                intent_id,
+            )
+
+
+class V2AuditCorrectionTests(unittest.TestCase):
+    def setUp(self):
+        self.payload = _load(V2)
+        self.rows = _by_id(_rows(self.payload))
+
+    def test_every_audit_finding_is_recorded_once(self):
+        corrections = self.payload["audit_corrections"]
+        ids = [entry["id"] for entry in corrections]
+        self.assertEqual(len(ids), len(set(ids)))
+        found = Counter(entry["verdict"] for entry in corrections)
+        expected = {verdict: len(want) for verdict, want in AUDIT_VERDICTS.items()}
+        self.assertEqual(dict(found), expected)
+        for verdict, wanted in AUDIT_VERDICTS.items():
+            got = {entry["id"] for entry in corrections if entry["verdict"] == verdict}
+            self.assertEqual(got, wanted, verdict)
+            for intent_id in wanted:
+                self.assertIn(intent_id, self.rows)
+        self.assertEqual(set(ids), set().union(*AUDIT_VERDICTS.values()))
+
+    def test_requires_are_canonical_and_named_in_the_intent_text(self):
+        errors = run_eval.validate_requires_alignment(list(self.rows.values()))
+        self.assertEqual(errors, [])
+        for row in self.rows.values():
+            if row.get("vague"):
+                continue
+            for group in row["requires"]:
+                for alternative in group.split("|"):
+                    self.assertIn(
+                        alternative.strip().lower(),
+                        run_eval.CANONICAL_REQUIRED_TOOLS,
+                        f"{row['id']}: {alternative}",
+                    )
+
+    def test_flawed_wgbs_uses_the_bisulfite_aware_bismark_path(self):
+        row = self.rows["wgbs-bismark"]
+        self.assertNotIn("bwa", row["intent"].lower())
+        self.assertNotIn("bwa", row["requires"])
+        self.assertIn("bismark", row["requires"])
+        self.assertIn("bowtie2", row["requires"])
+        self.assertIn("bisulfite-aware", row["intent"])
+
+    def test_gate_unfair_requires_match_their_text(self):
+        self.assertIn("multiqc", self.rows["rnaseq-de-deseq2"]["requires"])
+        self.assertIn("picard|gatk", self.rows["cnv-cnvkit"]["requires"])
+        self.assertIn("pairix", self.rows["hic-cooler"]["requires"])
+        self.assertIn("pairtools", self.rows["hic-cooler"]["requires"])
+        self.assertEqual(
+            self.rows["gatk-cohort-joint-genotyping"]["requires"], ["gatk"]
+        )
+        self.assertIn("featurecounts", self.rows["rnaseq-star-salmon-quant"]["requires"])
+        self.assertNotIn("subread", self.rows["rnaseq-star-salmon-quant"]["requires"])
+
+    def test_duplicate_assay_is_differentiated(self):
+        macs2 = tuple(sorted(self.rows["chipseq-macs2"]["requires"]))
+        broad = tuple(sorted(self.rows["chipseq-broad"]["requires"]))
+        self.assertNotEqual(macs2, broad)
+        self.assertIn("broad", self.rows["chipseq-broad"]["intent"].lower())
+        self.assertIn("control", self.rows["chipseq-broad"]["intent"].lower())
+
+    def test_ambiguous_intents_gained_method_specifics(self):
+        checks = {
+            "trim-cutadapt": ("adapter", "18 nt", "20"),
+            "scrna-starsolo": ("r2", "v3", "737k"),
+            "germline-gatk": ("baserecalibrator", "genomicsdbimport"),
+            "somatic-tumor-normal": ("manta", "indel"),
+            "variant-annotate": ("qual >= 30", "bcftools stats"),
+            "amplicon-dada2": ("515f", "trunclen", "silva"),
+            "metag-assembly": ("per-sample", "grch38"),
+            "metagenome-humann-pathways": ("metaphlan",),
+            "longread-structural-variants": ("ont", "map-ont", "clair3"),
+            "cutandtag-epigenomics": ("spike-in", "0.01", "mm10"),
+        }
+        for intent_id, needles in checks.items():
+            text = self.rows[intent_id]["intent"].lower()
+            for needle in needles:
+                self.assertIn(needle, text, f"{intent_id}: {needle}")
+
+
+class IntentSelectionTests(unittest.TestCase):
+    def test_v2_is_the_default_and_v1_stays_selectable(self):
+        self.assertEqual(run_eval.DEFAULT_INTENT_VERSION, "v2")
+        self.assertEqual(run_eval.INTENT_SETS["v1"].name, "intents.json")
+        self.assertEqual(run_eval.INTENT_SETS["v2"].name, "intents-v2.json")
+        self.assertTrue(run_eval.INTENT_SETS["v2"].is_file())
+
+    def test_readme_counts_are_derived_from_v2(self):
+        rows = _rows(_load(V2))
+        domains = {row["domain"] for row in rows}
+        tiers = Counter(row["tier"] for row in rows)
+        vague = sum(1 for row in rows if row.get("vague"))
+        # Markdown wraps; compare on normalized whitespace so prose can stay
+        # readable without weakening the count contract.
+        readme = " ".join(README.read_text().split())
 
         variants = ",".join(run_eval.ARMS)
-        self.assertIn(f"all {len(intents)} intents x {variants}", readme)
+        self.assertIn(f"all {len(rows)} intents x {variants}", readme)
         self.assertIn(f"spans {len(domains)} domains", readme)
-        self.assertIn(f"Intent set is {len(intents)}", readme)
+        self.assertIn(f"Intent set is {len(rows)}", readme)
         self.assertIn(f"{vague} of them deliberately vague", readme)
         self.assertIn(
             f"{tiers['easy']} easy / {tiers['medium']} medium / {tiers['hard']} hard",
             readme,
         )
+        self.assertIn("intents-v2.json", readme)
+        self.assertIn("intents.json", readme)
+        self.assertIn("default for new campaigns", readme)
+
+
+class NegativeIntentTests(unittest.TestCase):
+    """Each validator branch must be proven to fail, not just to exist."""
+
+    def test_rejects_a_missing_required_field(self):
+        payload = _minimal_payload()
+        del payload["intents"][0]["domain"]
+        with self.assertRaisesRegex(ValueError, "missing or empty domain"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_an_unknown_tier(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["tier"] = "impossible"
+        with self.assertRaisesRegex(ValueError, "not one of"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_duplicate_ids(self):
+        payload = _minimal_payload()
+        payload["intents"][1]["id"] = "one"
+        with self.assertRaisesRegex(ValueError, "duplicate id"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_duplicate_recipes(self):
+        payload = _minimal_payload()
+        payload["intents"][1]["requires"] = ["fastqc"]
+        with self.assertRaisesRegex(ValueError, "duplicate tool recipe"):
+            run_eval.validate_intents_payload(
+                payload, forbid_duplicate_recipes=True
+            )
+
+    def test_rejects_a_vague_intent_with_requirements(self):
+        payload = _minimal_payload()
+        payload["intents"][2]["requires"] = ["fastqc"]
+        with self.assertRaisesRegex(ValueError, "empty requires"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_a_specified_intent_without_requirements(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = []
+        with self.assertRaisesRegex(ValueError, "at least one required tool"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_a_non_list_requires(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = "fastqc"
+        with self.assertRaisesRegex(ValueError, "'requires' must be a list"):
+            run_eval.validate_intents_payload(payload)
+
+    def test_rejects_a_shifted_requires_list(self):
+        # `fastqc`'s row carrying MACS2's tool list is exactly the
+        # "shifted intents" failure the alignment check must catch.
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["macs2"]
+        errors = run_eval.validate_requires_alignment(payload["intents"])
+        self.assertTrue(any("not named in the intent text" in e for e in errors), errors)
+
+    def test_rejects_a_package_spelling_drift(self):
+        payload = _minimal_payload()
+        payload["intents"][0]["requires"] = ["subread"]
+        payload["intents"][0]["intent"] = "counting with subread featureCounts"
+        errors = run_eval.validate_requires_alignment(payload["intents"])
+        self.assertTrue(any("not a canonical v2 tool name" in e for e in errors), errors)
+
+    def test_rejects_a_payload_without_intents(self):
+        with self.assertRaisesRegex(ValueError, "non-empty 'intents' array"):
+            run_eval.validate_intents_payload({"version": 2})
+
+    def test_rejects_a_non_object_payload(self):
+        with self.assertRaisesRegex(ValueError, "must be a JSON object"):
+            run_eval.validate_intents_payload([])
+
+    def test_rejects_a_non_boolean_vague_flag(self):
+        payload = _minimal_payload()
+        payload["intents"][2]["vague"] = "yes"
+        with self.assertRaisesRegex(ValueError, "must be a boolean"):
+            run_eval.validate_intents_payload(payload)
 
 
 if __name__ == "__main__":
