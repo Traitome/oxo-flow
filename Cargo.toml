@@ -107,6 +107,11 @@ lto = true
 codegen-units = 1
 strip = true
 
+# `cargo bench` uses Cargo's `bench` profile, which inherits this release
+# profile (opt-level, lto, codegen-units, strip). Benchmarks therefore run
+# with the same optimization settings as a shipped release build. There is
+# no `time` profile: do not pass `--profile=time` to bench commands.
+
 [dev-dependencies]
 oxo-flow-ai = { workspace = true }
 assert_cmd = "2.2.0"

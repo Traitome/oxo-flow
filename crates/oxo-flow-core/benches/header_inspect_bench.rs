@@ -1,6 +1,11 @@
 //! Benchmark: Biological binary header introspection performance.
 //!
-//! Target: <1ms per file, sub-millisecond bounded initial 64 KiB read.
+//! Measured inputs: small SAM/VCF/FASTQ headers as bytes, a gzip-compressed
+//! BAM payload as bytes, the same payload through the file path, and with a
+//! sidecar `.bai`. The "<1 ms per file" figure is a hypothesis, not an
+//! assertion: criterion measures the mean, and the enforced bound is the
+//! relative regression threshold in `scripts/bench-noise-policy.json` (see
+//! `BENCHMARKS.md`).
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;

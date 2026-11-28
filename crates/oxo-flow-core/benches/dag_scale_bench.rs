@@ -1,6 +1,9 @@
 //! Benchmark: DAG construction scalability.
 //!
-//! Goal: <50ms for 500 rules.
+//! Measured sizes: 10 / 50 / 100 / 500 rules. The "<50 ms for 500 rules"
+//! figure is a hypothesis, not an assertion; the enforced bound is the
+//! relative regression threshold in `scripts/bench-noise-policy.json` (see
+//! `BENCHMARKS.md`).
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use oxo_flow_core::WorkflowConfig;

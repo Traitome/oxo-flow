@@ -1,0 +1,52 @@
+{
+  "schema": "oxo-flow.bench-noise-policy/v1",
+  "default_threshold_pct": 10.0,
+  "overrides": [
+    {
+      "prefix": "header_inspection",
+      "threshold_pct": 25.0,
+      "reason": "includes file-system I/O (introspect_file, introspect_path_with_spec) and sub-microsecond byte inspection where scheduler/timer noise dominates the percentage change"
+    },
+    {
+      "prefix": "wildcard/expand_basic",
+      "threshold_pct": 20.0,
+      "reason": "sub-microsecond string substitution; a 10% change is a few tens of nanoseconds, below the gate's measurement noise"
+    },
+    {
+      "prefix": "wildcard/expand_multi_var",
+      "threshold_pct": 20.0,
+      "reason": "sub-microsecond string substitution; a 10% change is a few tens of nanoseconds, below the gate's measurement noise"
+    },
+    {
+      "prefix": "wildcard/expand_nested_path",
+      "threshold_pct": 20.0,
+      "reason": "sub-microsecond string substitution; a 10% change is a few tens of nanoseconds, below the gate's measurement noise"
+    },
+    {
+      "prefix": "wildcard/regex_simple",
+      "threshold_pct": 20.0,
+      "reason": "single-pattern regex construction is dominated by fixed allocation noise at this size"
+    },
+    {
+      "prefix": "wildcard/regex_multi",
+      "threshold_pct": 20.0,
+      "reason": "single-pattern regex construction is dominated by fixed allocation noise at this size"
+    },
+    {
+      "prefix": "wildcard/regex_constrained",
+      "threshold_pct": 20.0,
+      "reason": "single-pattern regex construction is dominated by fixed allocation noise at this size"
+    },
+    {
+      "prefix": "diagnostics",
+      "threshold_pct": 15.0,
+      "reason": "synthetic substring matcher over 3 and 1000 log lines; short enough that noisy-neighbour scheduling shifts a few percent"
+    },
+    {
+      "prefix": "dag_scale/topological_order",
+      "threshold_pct": 20.0,
+      "reason": "10-500-rule graph ordering runs in sub-10-microsecond time; a same-commit rerun moved the 50-rule case by ~9%, so a 10% gate would be dominated by scheduler noise"
+    }
+  ],
+  "ignore": []
+}

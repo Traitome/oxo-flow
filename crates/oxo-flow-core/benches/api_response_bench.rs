@@ -1,6 +1,10 @@
-//! Benchmark: API response serialization speed.
+//! Benchmark: JSON serialisation speed for representative API payload shapes.
 //!
-//! Goal: p50 <5ms, p99 <50ms for typical API responses.
+//! This bench builds LOCAL shadow types (`RunStatusResponse` /
+//! `DagStatusResponse`) at 10 and 200 nodes; it does not import the web
+//! crate's production response types. Criterion reports mean/median and
+//! confidence intervals, not percentiles, so the old "p50 <5ms, p99 <50ms"
+//! goal is not measured and is not claimed. See `BENCHMARKS.md`.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use serde::{Deserialize, Serialize};

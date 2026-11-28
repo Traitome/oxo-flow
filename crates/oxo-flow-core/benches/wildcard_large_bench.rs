@@ -1,6 +1,10 @@
 //! Benchmark: Wildcard expansion at scale.
 //!
-//! Goal: <500ms for 10,000 combinations.
+//! Measured sizes: 10, 200, and 10,000 emitted combinations. The 10,000-case
+//! is the scale stated in the benchmark's original goal (<500 ms); that goal
+//! is a hypothesis, not an assertion. The enforceable bound is the relative
+//! regression threshold in `scripts/bench-noise-policy.json` (see
+//! `BENCHMARKS.md`); this bench records the measured mean.
 
 use std::collections::HashMap;
 
@@ -36,6 +40,24 @@ fn bench_wildcard_large(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("expand", "200_combos"), |b| {
         b.iter(|| {
             let result = wildcard::cartesian_expand("{sample}_{lane}", &vars_large).unwrap();
+            black_box(result)
+        })
+    });
+
+    // Stated scale: 100 × 100 = 10,000 expansions
+    let mut vars_huge: HashMap<String, Vec<String>> = HashMap::new();
+    vars_huge.insert(
+        "sample".into(),
+        (1..=100).map(|i| format!("sample{i:03}")).collect(),
+    );
+    vars_huge.insert(
+        "lane".into(),
+        (1..=100).map(|i| format!("L{i:03}")).collect(),
+    );
+
+    group.bench_function(BenchmarkId::new("expand", "10000_combos"), |b| {
+        b.iter(|| {
+            let result = wildcard::cartesian_expand("{sample}_{lane}", &vars_huge).unwrap();
             black_box(result)
         })
     });

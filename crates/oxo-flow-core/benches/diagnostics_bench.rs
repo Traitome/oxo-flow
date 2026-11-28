@@ -1,13 +1,13 @@
-//! Benchmark: Diagnostics engine performance.
+//! Benchmark: Synthetic log-pattern matching (not the production engine).
 //!
-//! Goal: <100ms for 1000 log lines against full error pattern library.
+//! This benchmark defines a local 17-entry lowercase substring matcher over
+//! 3 and 1000 log lines. It is NOT the web crate's 31-pattern diagnostics
+//! engine and does not exercise its rules; a real-engine bench remains open
+//! (see `BENCHMARKS.md`). The old "<100 ms against the full pattern library"
+//! goal therefore does not describe a measured engine claim.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
-
-// Simulate the diagnostics benchmark using the core diagnostic logic.
-// In v0.8, the DiagnosticsEngine lives in oxo-flow-web. We benchmark
-// the pattern matching core that both share.
 
 fn bench_pattern_match(c: &mut Criterion) {
     let mut group = c.benchmark_group("diagnostics");

@@ -1,0 +1,271 @@
+name: Bench
+
+# Criterion regression gate (foundation remediation #1445, L1b).
+#
+# Deliberately NOT part of per-PR CI: a full criterion run compiles the bench
+# profile (release settings) and measures ~70 benchmark IDs for roughly
+# 20-40 minutes on a hosted runner. It runs weekly and on demand.
+#
+# Design (documented in crates/oxo-flow-core/benches/BENCHMARKS.md):
+#   * Default trigger measures the candidate (main) and the latest v* release
+#     tag IN THE SAME JOB on the same runner instance, so a comparison is not
+#     contaminated by runner-to-runner hardware variation.
+#   * scripts/bench_regression.py applies scripts/bench-noise-policy.json: a
+#     named percentage threshold on criterion's mean point estimate, with
+#     explained per-benchmark overrides and an explicit ignore list.
+#   * Both result trees are uploaded as artifacts. `baseline_artifact` +
+#     `baseline_run_id` can reuse a prior baseline instead of re-measuring it;
+#     that cross-run comparison gates only when the recorded host/toolchain
+#     fingerprint matches, otherwise it is report-only.
+#   * No user secrets are required (only the automatic GITHUB_TOKEN is read,
+#     with `actions: read`, to download a prior artifact).
+
+on:
+  schedule:
+    # Weekly, Monday 04:17 UTC. Baseline = latest v* tag, candidate = main.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      candidate_ref:
+        description: "Candidate git ref (branch, tag, or SHA) to benchmark"
+        required: false
+        default: main
+      baseline_ref:
+        description: "Baseline git ref. Empty = latest v* release tag reachable from the candidate"
+        required: false
+        default: ""
+      baseline_artifact:
+        description: "Optional prior artifact name (bench-baseline-<sha>) to compare against instead of measuring baseline_ref"
+        required: false
+        default: ""
+      baseline_run_id:
+        description: "Workflow run id that uploaded baseline_artifact (required when baseline_artifact is set)"
+        required: false
+        default: ""
+      report_only:
+        description: "Compute and report regressions without failing the job"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CANDIDATE_REF: ${{ github.event.inputs.candidate_ref || 'main' }}
+  BASELINE_REF: ${{ github.event.inputs.baseline_ref || '' }}
+  BASELINE_ARTIFACT: ${{ github.event.inputs.baseline_artifact || '' }}
+  BASELINE_RUN_ID: ${{ github.event.inputs.baseline_run_id || '' }}
+  REPORT_ONLY: ${{ github.event.inputs.report_only || 'false' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  criterion:
+    name: Criterion regression gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE_REF }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install the candidate's pinned Rust toolchain
+        # Both the baseline tag and the candidate run under the SAME toolchain
+        # (the candidate's rust-toolchain.toml channel). Without this, a
+        # baseline tag that predates a toolchain bump would pin a different
+        # rustc, the environment fingerprint would differ, and the comparison
+        # would correctly refuse to gate.
+        run: |
+          set -euo pipefail
+          TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | head -1)
+          if [ -z "$TOOLCHAIN" ]; then
+            echo "::error::rust-toolchain.toml has no channel"
+            exit 1
+          fi
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "Pinned toolchain for both sides: $TOOLCHAIN"
+
+      - name: Resolve candidate and baseline refs
+        id: refs
+        run: |
+          set -euo pipefail
+          CANDIDATE_SHA=$(git rev-parse HEAD)
+          if [ -n "${BASELINE_ARTIFACT:-}" ] && [ -z "${BASELINE_RUN_ID:-}" ]; then
+            echo "::error::baseline_artifact requires baseline_run_id (the run that uploaded it)"
+            exit 1
+          fi
+          BASELINE_REF_RESOLVED="artifact:${BASELINE_ARTIFACT:-}"
+          BASELINE_SHA="artifact"
+          BASELINE_SHORT="artifact"
+          if [ -z "${BASELINE_ARTIFACT:-}" ]; then
+            if [ -z "${BASELINE_REF:-}" ]; then
+              BASELINE_REF_RESOLVED=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+            else
+              BASELINE_REF_RESOLVED="$BASELINE_REF"
+            fi
+            if [ -z "$BASELINE_REF_RESOLVED" ]; then
+              echo "::warning::No v* release tag reachable from the candidate; comparing the candidate against itself (noise floor only)."
+              BASELINE_REF_RESOLVED="$CANDIDATE_REF (same commit)"
+              BASELINE_SHA="$CANDIDATE_SHA"
+            else
+              BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF_RESOLVED}^{commit}")
+            fi
+            BASELINE_SHORT="${BASELINE_SHA:0:12}"
+          fi
+          {
+            echo "candidate_sha=$CANDIDATE_SHA"
+            echo "candidate_short=${CANDIDATE_SHA:0:12}"
+            echo "baseline_sha=$BASELINE_SHA"
+            echo "baseline_short=$BASELINE_SHORT"
+          } >> "$GITHUB_OUTPUT"
+          echo "candidate: $CANDIDATE_REF @ $CANDIDATE_SHA"
+          echo "baseline: $BASELINE_REF_RESOLVED @ $BASELINE_SHA"
+
+      - name: Download cached baseline artifact
+        if: env.BASELINE_ARTIFACT != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.BASELINE_ARTIFACT }}
+          path: bench-results/baseline
+          run-id: ${{ env.BASELINE_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Check out baseline commit
+        if: env.BASELINE_ARTIFACT == ''
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/baseline-src" "${{ steps.refs.outputs.baseline_sha }}"
+
+      - name: Record baseline environment
+        if: env.BASELINE_ARTIFACT == ''
+        run: |
+          set -euo pipefail
+          mkdir -p bench-results/baseline
+          python3 -I scripts/bench_env.py \
+            --repo-root "$RUNNER_TEMP/baseline-src" \
+            --output bench-results/baseline/bench-env.json
+
+      - name: Measure baseline
+        id: baseline
+        if: env.BASELINE_ARTIFACT == ''
+        env:
+          CRITERION_HOME: ${{ github.workspace }}/bench-results/baseline
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/baseline-src"
+          # Enumerate the BASELINE's own [[bench]] targets: a release tag that
+          # predates `[lib] bench = false` would otherwise forward criterion
+          # flags to libtest and fail. Cargo accepts repeated --bench flags.
+          mapfile -t targets < <(
+            python3 -I "$GITHUB_WORKSPACE/scripts/bench_inventory.py" \
+              --list-targets \
+              --cargo-toml "$RUNNER_TEMP/baseline-src/crates/oxo-flow-core/Cargo.toml" |
+              sort
+          )
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::error::baseline has no [[bench]] targets"
+            exit 1
+          fi
+          bench_args=()
+          for target in "${targets[@]}"; do
+            bench_args+=(--bench "$target")
+          done
+          cargo bench --locked -p oxo-flow-core "${bench_args[@]}" -- --save-baseline baseline --noplot
+
+      - name: Record candidate environment
+        run: |
+          set -euo pipefail
+          mkdir -p bench-results/candidate
+          python3 -I scripts/bench_env.py --output bench-results/candidate/bench-env.json
+
+      - name: Measure candidate
+        env:
+          CRITERION_HOME: ${{ github.workspace }}/bench-results/candidate
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
+        run: |
+          set -euo pipefail
+          mapfile -t targets < <(
+            python3 -I scripts/bench_inventory.py --list-targets | sort
+          )
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::error::candidate has no [[bench]] targets"
+            exit 1
+          fi
+          bench_args=()
+          for target in "${targets[@]}"; do
+            bench_args+=(--bench "$target")
+          done
+          cargo bench --locked -p oxo-flow-core "${bench_args[@]}" -- --save-baseline candidate --noplot
+
+      - name: Apply the regression policy
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ -n "${BASELINE_ARTIFACT:-}" ]; then
+            extra+=(--allow-env-mismatch)
+          fi
+          if [ "${REPORT_ONLY:-false}" = "true" ]; then
+            extra+=(--report-only)
+          fi
+          set +e
+          python3 -I scripts/bench_regression.py \
+            --baseline-root bench-results/baseline \
+            --baseline-label baseline \
+            --candidate-root bench-results/candidate \
+            --candidate-label candidate \
+            --policy scripts/bench-noise-policy.json \
+            --json bench-results/comparison.json \
+            --require-env \
+            "${extra[@]}" > bench-results/report.md 2>&1
+          status=$?
+          set -e
+          cat bench-results/report.md
+          cat bench-results/report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${BASELINE_ARTIFACT:-}" ]; then
+            echo "::warning::Baseline came from a downloaded artifact; cross-run comparisons gate only when the recorded host fingerprint matches (otherwise report-only)."
+          fi
+          if [ "$status" -eq 3 ]; then
+            if [ -n "${BASELINE_ARTIFACT:-}" ]; then
+              echo "::warning::Environment mismatch: the downloaded baseline was measured on a different host/toolchain, so regression gating was skipped (report only)."
+              exit 0
+            fi
+            echo "::error::Environment mismatch in a same-job comparison; the toolchain/host setup is not reproducible. Refusing to report a pass."
+            exit 3
+          fi
+          exit "$status"
+
+      - name: Upload baseline results
+        if: always() && env.BASELINE_ARTIFACT == '' && steps.baseline.outcome == 'success' && steps.refs.outputs.baseline_short != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-baseline-${{ steps.refs.outputs.baseline_short }}
+          path: bench-results/baseline
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Upload candidate results and report
+        if: always() && steps.refs.outputs.candidate_short != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-candidate-${{ steps.refs.outputs.candidate_short }}
+          path: |
+            bench-results/candidate
+            bench-results/comparison.json
+            bench-results/report.md
+          if-no-files-found: warn
+          retention-days: 90

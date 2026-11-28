@@ -2,7 +2,9 @@
 //!
 //! Measures TOML parsing, validation, and serialisation round-trips.
 //! Timings are reported for the full `parse → validate → prepare`
-//! lifecycle at increasing workflow sizes (1–10 000 rules).
+//! lifecycle at increasing workflow sizes (10–10 000 rules). The largest
+//! size is the stated scale hypothesis, not a pass/fail assertion; see
+//! `BENCHMARKS.md` for the regression policy that is actually enforced.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxo_flow_core::config::{Ready, WorkflowConfig, WorkflowState};
@@ -95,6 +97,15 @@ fn parse_1000(c: &mut Criterion) {
     });
 }
 
+fn parse_10000(c: &mut Criterion) {
+    let toml = make_workflow_toml(10000, false);
+    c.bench_function("parse/10000_simple", |b| {
+        b.iter(|| {
+            black_box(WorkflowConfig::parse(black_box(&toml)).unwrap());
+        })
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Full lifecycle (parse + validate + prepare)
 // ---------------------------------------------------------------------------
@@ -116,6 +127,13 @@ fn lifecycle_100(c: &mut Criterion) {
 fn lifecycle_1000(c: &mut Criterion) {
     let toml = make_workflow_toml(1000, false);
     c.bench_function("lifecycle/1000_simple", |b| {
+        b.iter(|| black_box(parse_to_ready(black_box(&toml))))
+    });
+}
+
+fn lifecycle_10000(c: &mut Criterion) {
+    let toml = make_workflow_toml(10000, false);
+    c.bench_function("lifecycle/10000_simple", |b| {
         b.iter(|| black_box(parse_to_ready(black_box(&toml))))
     });
 }
@@ -162,9 +180,11 @@ criterion_group!(
     parse_10,
     parse_100,
     parse_1000,
+    parse_10000,
     lifecycle_10,
     lifecycle_100,
     lifecycle_1000,
+    lifecycle_10000,
     lifecycle_with_pairs_10,
     lifecycle_with_pairs_100,
     serialise_roundtrip_100,
