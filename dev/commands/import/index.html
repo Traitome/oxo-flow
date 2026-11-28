@@ -4751,7 +4751,21 @@ without a declared artifact). No skip is counted as a match. See
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>scripts/import-execution-equivalence.sh<span class="w"> </span>--bin<span class="w"> </span>./target/debug/oxo-flow
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="c1"># falsifiable: exit non-zero only if an executed fixture drifted</span>
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>scripts/import-execution-equivalence.sh<span class="w"> </span>--strict<span class="w"> </span>--bin<span class="w"> </span>./target/debug/oxo-flow
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="c1"># non-vacuity gate: exit 3 when NO fixture executed (all SKIPPED), so an</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="c1"># all-skipped report cannot be mistaken for a pass</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>scripts/import-execution-equivalence.sh<span class="w"> </span>--require-executed<span class="w"> </span>--bin<span class="w"> </span>./target/debug/oxo-flow
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="c1"># both gates: runs must have happened AND no executed fixture may drift</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>scripts/import-execution-equivalence.sh<span class="w"> </span>--strict<span class="w"> </span>--require-executed<span class="w"> </span>--bin<span class="w"> </span>./target/debug/oxo-flow
 </span></code></pre></div>
+<p><code>--strict</code> and <code>--require-executed</code> are independent: <code>--strict</code> fails on
+<strong>drift</strong> (exit 1) only for fixtures that actually executed, while
+<code>--require-executed</code> fails on <strong>vacuity</strong> (exit 3) when every fixture was
+SKIPPED because no runtime or backend was present. Passing both demands that
+runs happened <em>and</em> that nothing drifted. The default remains report-only.
+With <code>--require-executed</code>, a harness that did not produce a completed report
+(any runner status other than 0, 1, or 3) is surfaced instead of being
+swallowed by report-only mode; usage errors (including a missing <code>--bin</code>
+value) exit 2.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <p>Transpile a Nextflow pipeline and print to stdout:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>oxo-flow<span class="w"> </span>import<span class="w"> </span>main.nf
