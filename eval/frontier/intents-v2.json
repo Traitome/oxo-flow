@@ -1,0 +1,500 @@
+{
+  "version": 2,
+  "intent_set": "v2",
+  "supersedes": "intents.json",
+  "description": "AI generation benchmark intent set v2. Corrects the independent post-hoc audit's FLAWED / AMBIGUOUS / GATE-UNFAIR / DUPLICATE findings while keeping 36 intents, 12 domains, and the 5 easy / 14 medium / 17 hard tier split. Every specified intent's `requires` list is named in its intent text; the three deliberately vague intents keep an empty `requires` and are excluded from tier aggregates and primary paired tests. `audit_corrections` records every changed intent. `intents.json` remains the frozen v1 fixture used by the 2026-11-28 campaign and is not rewritten.",
+  "audit_corrections": [
+    {
+      "id": "wgbs-bismark",
+      "verdict": "FLAWED",
+      "summary": "bwa-mem is not bisulfite-aware. v2 uses Bismark's Bowtie2 backend and requires bismark/bowtie2 instead of bwa."
+    },
+    {
+      "id": "trim-cutadapt",
+      "verdict": "AMBIGUOUS",
+      "summary": "Small-RNA adapter sequence, minimum post-trim length, and quality cutoff specified."
+    },
+    {
+      "id": "scrna-starsolo",
+      "verdict": "AMBIGUOUS",
+      "summary": "R1/R2 roles, 10x 3' v3 chemistry and the 3M-february-2018 whitelist, and per-cell QC metrics specified; the read-level FastQC conflation is removed."
+    },
+    {
+      "id": "germline-gatk",
+      "verdict": "AMBIGUOUS",
+      "summary": "BaseRecalibrator/ApplyBQSR and GenomicsDBImport added; the MarkDuplicates requirement accepts picard or gatk."
+    },
+    {
+      "id": "somatic-tumor-normal",
+      "verdict": "AMBIGUOUS",
+      "summary": "Manta indel candidate generation added for Strelka2 indel calling."
+    },
+    {
+      "id": "variant-annotate",
+      "verdict": "AMBIGUOUS",
+      "summary": "Filter criteria, annotate-then-filter order, and the bcftools stats summary tool specified."
+    },
+    {
+      "id": "amplicon-dada2",
+      "verdict": "AMBIGUOUS",
+      "summary": "16S V4 primers, DADA2 truncation lengths, and the SILVA reference specified."
+    },
+    {
+      "id": "metag-assembly",
+      "verdict": "AMBIGUOUS",
+      "summary": "Per-sample (not co-assembled) assembly and GRCh38 human host removal specified."
+    },
+    {
+      "id": "metagenome-humann-pathways",
+      "verdict": "AMBIGUOUS",
+      "summary": "HUMAnN3 now consumes the MetaPhlAn profile; Kraken2 is removed from the branch."
+    },
+    {
+      "id": "longread-structural-variants",
+      "verdict": "AMBIGUOUS",
+      "summary": "ONT platform, minimap2 map-ont preset, and the Clair3 ONT model specified."
+    },
+    {
+      "id": "cutandtag-epigenomics",
+      "verdict": "AMBIGUOUS",
+      "summary": "E. coli spike-in normalization, SEACR 0.01 stringent threshold, and the MACS3 mm10 genome size specified."
+    },
+    {
+      "id": "qc-fastq-screen",
+      "verdict": "GATE-UNFAIR",
+      "summary": "Fidelity matching now normalizes case/separators and accepts the fastq_screen executable spelling for the fastq-screen requirement."
+    },
+    {
+      "id": "rnaseq-de-deseq2",
+      "verdict": "GATE-UNFAIR",
+      "summary": "MultiQC added to requires (the text named it) and the DESeq2 design/contrast specified."
+    },
+    {
+      "id": "cnv-cnvkit",
+      "verdict": "GATE-UNFAIR",
+      "summary": "picard|gatk added to requires for the MarkDuplicates step named in the text."
+    },
+    {
+      "id": "hic-cooler",
+      "verdict": "GATE-UNFAIR",
+      "summary": "pairtools and pairix added to requires for the read-pair parsing and indexing named in the text."
+    },
+    {
+      "id": "gatk-cohort-joint-genotyping",
+      "verdict": "GATE-UNFAIR",
+      "summary": "samtools/bcftools removed from requires because the intent text does not name them."
+    },
+    {
+      "id": "rnaseq-star-salmon-quant",
+      "verdict": "GATE-UNFAIR",
+      "summary": "requires featurecounts (executable) instead of the subread package, with subread accepted as an alias; STAR/Salmon inputs clarified."
+    },
+    {
+      "id": "chipseq-broad",
+      "verdict": "DUPLICATE",
+      "summary": "Differentiated from chipseq-macs2 by broad-domain parameters, a matched input control, Picard MarkDuplicates, and deepTools coverage tracks."
+    }
+  ],
+  "intents": [
+    {
+      "id": "qc-fastp-multiqc",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Quality control of paired-end FASTQ reads with fastp, and aggregate reports with MultiQC",
+      "requires": [
+        "fastp",
+        "multiqc"
+      ]
+    },
+    {
+      "id": "qc-fastqc",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Run FastQC quality check on raw sequencing reads for a cohort of samples",
+      "requires": [
+        "fastqc"
+      ]
+    },
+    {
+      "id": "trim-cutadapt",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Small RNA sequencing adapter and quality trimming with cutadapt: remove the 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG, discard reads shorter than 18 nt after trimming, and apply a quality cutoff of 20",
+      "requires": [
+        "cutadapt"
+      ]
+    },
+    {
+      "id": "qc-fastq-screen",
+      "tier": "medium",
+      "domain": "qc",
+      "intent": "After fastp trimming, screen paired-end reads against a panel of common contaminant genomes (human, mouse, E. coli, PhiX, and vectors) with FastQ Screen, and summarize with MultiQC",
+      "requires": [
+        "fastp",
+        "fastq-screen",
+        "multiqc"
+      ]
+    },
+    {
+      "id": "qc-nanoq",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Quality control of Oxford Nanopore long reads with NanoPlot and filtering with filtlong",
+      "requires": [
+        "nanoplot",
+        "filtlong"
+      ]
+    },
+    {
+      "id": "rnaseq-star",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "intent": "RNA-seq analysis pipeline: fastp QC and trimming, STAR alignment to a reference genome, featureCounts gene quantification, and MultiQC summary",
+      "requires": [
+        "fastp",
+        "star",
+        "featurecounts",
+        "multiqc"
+      ]
+    },
+    {
+      "id": "rnaseq-hisat2",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "intent": "Bulk RNA-seq: fastp trimming, HISAT2 alignment to a reference genome, samtools sorting and indexing, StringTie transcript assembly",
+      "requires": [
+        "fastp",
+        "hisat2",
+        "samtools",
+        "stringtie"
+      ]
+    },
+    {
+      "id": "rnaseq-salmon",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "intent": "Transcript-level quantification: fastp QC, Salmon quant on a decoy-aware transcriptome index for a cohort of samples",
+      "requires": [
+        "fastp",
+        "salmon"
+      ]
+    },
+    {
+      "id": "rnaseq-de-deseq2",
+      "tier": "hard",
+      "domain": "rna-seq",
+      "intent": "RNA-seq differential expression: fastp QC, HISAT2 alignment, featureCounts counting, DESeq2 differential expression with design ~ condition and the treatment-vs-control contrast in an R script, and MultiQC",
+      "requires": [
+        "fastp",
+        "hisat2",
+        "featurecounts",
+        "deseq2",
+        "multiqc"
+      ]
+    },
+    {
+      "id": "scrna-starsolo",
+      "tier": "hard",
+      "domain": "single-cell",
+      "intent": "10x Genomics 3' single-cell RNA-seq preprocessing with STARsolo: fastp QC on R2 cDNA reads, STARsolo alignment with the 10x Chromium 3' v3 chemistry and the 3M-february-2018 barcode whitelist, and per-cell QC metrics (UMI counts, detected genes, mitochondrial fraction) summarized with MultiQC",
+      "requires": [
+        "fastp",
+        "star",
+        "multiqc"
+      ]
+    },
+    {
+      "id": "germline-variant",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "intent": "Germline SNV calling: fastp preprocessing, bwa-mem alignment, samtools sorting and indexing, bcftools variant calling and filtering",
+      "requires": [
+        "fastp",
+        "bwa",
+        "samtools",
+        "bcftools"
+      ]
+    },
+    {
+      "id": "germline-gatk",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "GATK germline best practice: bwa-mem alignment, picard MarkDuplicates, BaseRecalibrator and ApplyBQSR read-score recalibration, GATK HaplotypeCaller in gVCF mode per sample, and joint genotyping with GenomicsDBImport plus GenotypeGVCFs",
+      "requires": [
+        "bwa",
+        "picard|gatk",
+        "gatk"
+      ]
+    },
+    {
+      "id": "somatic-tumor-normal",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Tumor-normal somatic SNV and indel calling: fastp QC, bwa-mem alignment of tumor and matched normal, samtools sorting and deduplication, Manta indel candidate generation, and Strelka2 somatic calling with the Manta indel candidates",
+      "requires": [
+        "fastp",
+        "bwa",
+        "samtools",
+        "manta",
+        "strelka2"
+      ]
+    },
+    {
+      "id": "somatic-mutect2",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Somatic SNV and indel calling with GATK Mutect2 on a tumor-normal pair: bwa-mem alignment, MarkDuplicates, Mutect2 with PON filtering, and bcftools PASS extraction",
+      "requires": [
+        "bwa",
+        "gatk|picard",
+        "bcftools"
+      ]
+    },
+    {
+      "id": "cnv-cnvkit",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Copy-number aberration detection with CNVkit: bwa-mem alignment of tumor and normal, picard MarkDuplicates, CNVkit batch with an access panel, and segment PDF reports",
+      "requires": [
+        "bwa",
+        "picard|gatk",
+        "cnvkit"
+      ]
+    },
+    {
+      "id": "variant-annotate",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "intent": "Annotate a cohort VCF with SnpEff functional consequences, then hard-filter with bcftools (keep PASS variants with QUAL >= 30, DP >= 10, and alternate allele fraction >= 0.2), and produce a bcftools stats summary table",
+      "requires": [
+        "snpeff",
+        "bcftools"
+      ]
+    },
+    {
+      "id": "chipseq-macs2",
+      "tier": "medium",
+      "domain": "chip-seq",
+      "intent": "ChIP-seq peak calling pipeline: fastp QC, bowtie2 alignment against a reference genome, samtools processing, MACS2 peak calling",
+      "requires": [
+        "fastp",
+        "bowtie2",
+        "samtools",
+        "macs2"
+      ]
+    },
+    {
+      "id": "chipseq-broad",
+      "tier": "medium",
+      "domain": "chip-seq",
+      "intent": "Broad-domain ChIP-seq (H3K27me3): fastp QC, bowtie2 alignment, picard MarkDuplicates, MACS2 broad peak calling against a matched input control with --broad-cutoff 0.1, and deepTools bamCoverage bigWig tracks",
+      "requires": [
+        "fastp",
+        "bowtie2",
+        "picard|gatk",
+        "macs2",
+        "deeptools"
+      ]
+    },
+    {
+      "id": "atacseq",
+      "tier": "hard",
+      "domain": "atac-seq",
+      "intent": "ATAC-seq analysis: fastp QC, bwa-mem2 alignment, properly paired read filtering, MACS2 peak calling with shift model, and fragment-size QC",
+      "requires": [
+        "fastp",
+        "bwa-mem2",
+        "macs2"
+      ]
+    },
+    {
+      "id": "wgbs-bismark",
+      "tier": "hard",
+      "domain": "methylation",
+      "intent": "Whole-genome bisulfite sequencing: fastp QC, bismark_genome_preparation with the Bowtie2 backend, bisulfite-aware alignment with Bismark and Bowtie2, bismark_methylation_extractor for CpG calls, and a coverage-scaled bigWig per sample with deepTools bamCoverage",
+      "requires": [
+        "fastp",
+        "bismark",
+        "bowtie2",
+        "deeptools"
+      ]
+    },
+    {
+      "id": "amplicon-dada2",
+      "tier": "medium",
+      "domain": "metagenomics",
+      "intent": "16S V4 amplicon pipeline: cutadapt removal of the 515F/806R primers, DADA2 filtering at truncLen 240/200, ASV inference, chimera removal, and taxonomic assignment against SILVA 138.1 with a taxa barplot summary",
+      "requires": [
+        "cutadapt",
+        "dada2"
+      ]
+    },
+    {
+      "id": "metagenomics-kraken2",
+      "tier": "hard",
+      "domain": "metagenomics",
+      "intent": "Metagenomic profiling of shotgun reads: fastp QC, kraken2 taxonomic classification, bracken abundance re-estimation, and a Krona visualization chart",
+      "requires": [
+        "fastp",
+        "kraken2",
+        "bracken",
+        "krona"
+      ]
+    },
+    {
+      "id": "metag-assembly",
+      "tier": "hard",
+      "domain": "metagenomics",
+      "intent": "Per-sample (not co-assembled) metagenome assembly: fastp QC, Bowtie2 depletion of the GRCh38 human host genome, MEGAHIT assembly per sample, QUAST assembly metrics, and Prodigal gene prediction",
+      "requires": [
+        "fastp",
+        "bowtie2",
+        "megahit",
+        "quast",
+        "prodigal"
+      ]
+    },
+    {
+      "id": "assembly-spades",
+      "tier": "medium",
+      "domain": "assembly",
+      "intent": "Bacterial isolate assembly: fastp QC, SPAdes de novo assembly, QUAST quality metrics",
+      "requires": [
+        "fastp",
+        "spades",
+        "quast"
+      ]
+    },
+    {
+      "id": "assembly-flye-polish",
+      "tier": "hard",
+      "domain": "assembly",
+      "intent": "Long-read genome assembly: NanoPlot QC, Flye assembly, medaka polishing, and QUAST metrics against a reference",
+      "requires": [
+        "nanoplot",
+        "flye",
+        "medaka",
+        "quast"
+      ]
+    },
+    {
+      "id": "hic-cooler",
+      "tier": "hard",
+      "domain": "epigenomics",
+      "intent": "Hi-C contact maps: fastp QC, bwa-mem alignment, pairtools read-pair parsing, pairix indexing, and cooler cload plus balance to produce balanced contact matrices",
+      "requires": [
+        "fastp",
+        "bwa",
+        "pairtools",
+        "pairix",
+        "cooler"
+      ]
+    },
+    {
+      "id": "spatial-visium",
+      "tier": "hard",
+      "domain": "spatial-transcriptomics",
+      "intent": "Spatial transcriptomics: Space Ranger count for 10x Visium, Seurat spatial data normalization, and cell-type deconvolution with RCTD",
+      "requires": [
+        "spaceranger",
+        "seurat",
+        "rctd"
+      ]
+    },
+    {
+      "id": "single-cell-multiome",
+      "tier": "hard",
+      "domain": "single-cell",
+      "intent": "Single-cell multiome ATAC and Gene Expression: Cell Ranger ARC count, Signac peak matrix processing, and Seurat weighted nearest neighbor multimodal integration",
+      "requires": [
+        "cellranger-arc",
+        "signac",
+        "seurat"
+      ]
+    },
+    {
+      "id": "metagenome-humann-pathways",
+      "tier": "hard",
+      "domain": "metagenomics",
+      "intent": "Metagenomic functional profiling: fastp read QC, Bowtie2 depletion of the human host genome, MetaPhlAn 4 taxonomic profiling, and HUMAnN3 metabolic pathway abundance estimation using the MetaPhlAn profile as its taxonomic input",
+      "requires": [
+        "fastp",
+        "bowtie2",
+        "metaphlan",
+        "humann"
+      ]
+    },
+    {
+      "id": "longread-structural-variants",
+      "tier": "hard",
+      "domain": "long-read",
+      "intent": "Oxford Nanopore (ONT) long-read structural variant discovery: NanoPlot read QC, Minimap2 alignment against GRCh38 with the map-ont preset and MD/CIGAR tags, samtools sort and index, Sniffles2 SV calling, and Clair3 germline small variant calling with the ONT model",
+      "requires": [
+        "nanoplot",
+        "minimap2",
+        "samtools",
+        "sniffles2",
+        "clair3"
+      ]
+    },
+    {
+      "id": "gatk-cohort-joint-genotyping",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Large-cohort germline variant discovery: GATK HaplotypeCaller in per-sample GVCF mode, GenomicsDBImport workspace aggregation across targeted intervals, GenotypeGVCFs joint calling, and VQSR variant quality score recalibration",
+      "requires": [
+        "gatk"
+      ]
+    },
+    {
+      "id": "cutandtag-epigenomics",
+      "tier": "medium",
+      "domain": "epigenomics",
+      "intent": "CUT&Tag chromatin profiling: fastp adapter trimming, Bowtie2 --end-to-end --very-sensitive --dovetail alignment, picard MarkDuplicates, E. coli spike-in normalization, SEACR stringent-mode peak calling at a 0.01 threshold, MACS3 peak calling with the mm10 effective genome size, and deepTools bamCoverage bigWig generation",
+      "requires": [
+        "fastp",
+        "bowtie2",
+        "picard|gatk",
+        "macs3",
+        "seacr",
+        "deeptools"
+      ]
+    },
+    {
+      "id": "rnaseq-star-salmon-quant",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "intent": "Stranded paired-end RNA-seq: fastp adapter trimming, STAR 2-pass genomic alignment, featureCounts stranded gene-level summarization from the STAR BAM, and Salmon transcript-level abundance quantification from the trimmed reads",
+      "requires": [
+        "fastp",
+        "star",
+        "salmon",
+        "featurecounts"
+      ]
+    },
+    {
+      "id": "qc-vague",
+      "tier": "easy",
+      "domain": "qc",
+      "vague": true,
+      "intent": "Do basic quality control on my sequencing data",
+      "requires": []
+    },
+    {
+      "id": "rnaseq-vague",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "vague": true,
+      "intent": "I need differential expression analysis for my RNA-seq samples",
+      "requires": []
+    },
+    {
+      "id": "variant-vague",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "vague": true,
+      "intent": "Call variants on my exome data",
+      "requires": []
+    }
+  ]
+}

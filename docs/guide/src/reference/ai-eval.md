@@ -109,7 +109,14 @@ Capture manifests record git SHA, gold/knowledge hashes, provider/model identity
 
 `eval/frontier/` is a complementary, self-contained benchmark that measures
 the **quality/cost frontier across generation paths** rather than
-gold-set coverage on a single path. It runs a tiered intent set (easy /
+gold-set coverage on a single path. The default intent set for new
+campaigns is v2 (`eval/frontier/intents-v2.json`), which corrects the
+independent 2026-11-28 audit's FLAWED / AMBIGUOUS / GATE-UNFAIR /
+DUPLICATE findings; `eval/frontier/intents.json` remains the frozen v1
+fixture used by the historical campaign. Deliberately vague intents
+(`"vague": true`) are reported separately and excluded from tier
+aggregates and the primary paired tests (an all-cells sensitivity is
+labeled). It runs a tiered intent set (easy /
 medium / hard) through three variants matching the pre-registered
 matched three-arm ablation — `unconstrained` (Arm A: a single-shot naive
 prompt, no tools, no knowledge injection; a bare-prompt baseline, not a

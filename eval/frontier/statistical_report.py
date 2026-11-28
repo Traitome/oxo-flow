@@ -13,6 +13,15 @@ Metrics:
    primary, #1395) alongside the historical continuity-corrected chi-square.
 4. Token expenditure, cache hit ratios, and amortized computational costs.
 
+Population handling (intent v2 reporting contract):
+- The PRIMARY analysis covers specified intents only. The deliberately vague
+  intents are reported descriptively (``vague_only``) and included only in
+  the clearly labeled ``with_vague_sensitivity``; they never enter the
+  primary metrics, tier aggregates, or paired tests.
+- ``analyze_arms(..., exclude_vague=False)`` preserves the historical
+  all-cells behavior for callers that select their own population
+  (``posthoc_analysis.py``).
+
 Comparison Arms (pre-registered matched ablation, plan:109-111):
 - Arm A: unconstrained baseline (direct single-shot LLM generation, no compiler feedback).
 - Arm B: PipelineGenAgent with TOML/DAG syntax + structural feedback only; BioTypes
@@ -327,6 +336,7 @@ def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
                 "seed": run.get("seed"),
                 "model": run.get("model"),
                 "pass": bool(run.get("success", False)),
+                "vague": bool(run.get("vague", False)),
                 "tokens": tokens,
                 "cost": run.get("est_cost_usd", 0.0),
             })
@@ -371,10 +381,44 @@ def validate_paired_dataset(dataset: Dict[str, Any]) -> List[Tuple[str, str, int
     return sorted(expected or set())
 
 
-def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000) -> Dict[str, Any]:
-    """Performs full statistical evaluation across arms."""
+ARMS = ("arm_a", "arm_b", "arm_c")
+
+
+def _filter_dataset(dataset: Dict[str, Any], *, vague: bool) -> Dict[str, Any]:
+    """Return a dataset copy carrying only specified (or only vague) rows."""
+    filtered: Dict[str, Any] = {
+        "evidence_mode": dataset["evidence_mode"],
+        "inferential": dataset["inferential"],
+        "source_files": dataset.get("source_files", []),
+        "interpretation": dataset.get("interpretation"),
+    }
+    for arm in ARMS:
+        filtered[arm] = [
+            row for row in dataset[arm]
+            if bool(row.get("vague", False)) is vague
+        ]
+    return filtered
+
+
+def _empty_population(dataset: Dict[str, Any], reason: str) -> Dict[str, Any]:
+    """A report shape for a population that carries no scored cells."""
+    return {
+        "evidence_mode": dataset["evidence_mode"],
+        "inferential": bool(dataset["inferential"]),
+        "source_files": dataset.get("source_files", []),
+        "paired_cells": 0,
+        "interpretation": dataset.get("interpretation"),
+        "metrics": {},
+        "comparisons": {},
+        "intent_level_sensitivity": {},
+        "primary_unavailable": reason,
+    }
+
+
+def _population_report(dataset: Dict[str, Any],
+                       bootstrap_rounds: int) -> Dict[str, Any]:
+    """Full paired analysis over one explicitly selected population."""
     pair_keys = validate_paired_dataset(dataset)
-    arms = ["arm_a", "arm_b", "arm_c"]
     arm_names = {
         "arm_a": "Arm A (Unconstrained Baseline)",
         "arm_b": "Arm B (Syntax + Structural Feedback Only)",
@@ -382,13 +426,13 @@ def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000) -> Dict[
     }
 
     metrics = {}
-    for arm in arms:
+    for arm in ARMS:
         data = dataset[arm]
         passes = [1.0 if x["pass"] else 0.0 for x in data]
         tokens = [float(x["tokens"]) for x in data]
         costs = [float(x["cost"]) for x in data]
 
-        p_mean, p_low, p_high = bootstrap_ci(passes, rounds=bootstrap_rounds)
+        _p_mean, p_low, p_high = bootstrap_ci(passes, rounds=bootstrap_rounds)
         t_mean, t_low, t_high = bootstrap_ci(tokens, rounds=bootstrap_rounds)
         c_mean, c_low, c_high = bootstrap_ci(costs, rounds=bootstrap_rounds)
 
@@ -411,7 +455,7 @@ def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000) -> Dict[
     # Statistical hypothesis comparisons
     by_key = {
         arm: {_pair_key(row): row for row in dataset[arm]}
-        for arm in arms
+        for arm in ARMS
     }
     passes_a = [by_key["arm_a"][key]["pass"] for key in pair_keys]
     passes_b = [by_key["arm_b"][key]["pass"] for key in pair_keys]
@@ -456,6 +500,97 @@ def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000) -> Dict[
     }
 
 
+def _vague_descriptives(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Per-arm pass counts over the vague cells only (no comparisons)."""
+    rows_by_arm = {arm: dataset[arm] for arm in ARMS}
+    if not any(rows_by_arm.values()):
+        return None
+    return {
+        "description": (
+            "Deliberately vague intents; reported separately and never "
+            "compared against the specified tiers."
+        ),
+        "arms": {
+            arm: {
+                "total_samples": len(rows),
+                "pass_count": sum(1 for row in rows if row["pass"]),
+                "pass_rate": round(
+                    sum(1 for row in rows if row["pass"]) / len(rows), 4
+                ) if rows else None,
+            }
+            for arm, rows in rows_by_arm.items()
+        },
+    }
+
+
+def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000,
+                 exclude_vague: bool = True) -> Dict[str, Any]:
+    """Performs full statistical evaluation across arms.
+
+    By default the primary analysis covers **specified intents only**:
+    the three deliberately vague intents are excluded from every metric,
+    tier aggregate, and paired test, matching the reporting contract the
+    README states. They are reported descriptively in ``vague_only`` and
+    included only in the clearly labeled ``with_vague_sensitivity``.
+
+    ``exclude_vague=False`` preserves the historical behavior for callers
+    that select their own population explicitly (``posthoc_analysis.py``,
+    whose ``vague3`` subset would otherwise be empty).
+    """
+    full_pair_keys = validate_paired_dataset(dataset)
+
+    if exclude_vague:
+        primary = _filter_dataset(dataset, vague=False)
+        vague = _filter_dataset(dataset, vague=True)
+        if any(primary[arm] for arm in ARMS):
+            report = _population_report(primary, bootstrap_rounds)
+        else:
+            report = _empty_population(
+                dataset,
+                "no specified cells: a vague-only dataset cannot support "
+                "the primary analysis",
+            )
+        report["exclude_vague"] = True
+        report["primary_population"] = {
+            "description": "specified intents; vague excluded",
+            "paired_cells": report["paired_cells"],
+            "vague_cells_per_arm": len(vague["arm_a"]),
+        }
+        report["vague_only"] = _vague_descriptives(vague)
+        if any(vague[arm] for arm in ARMS):
+            sensitivity = _population_report(dataset, bootstrap_rounds)
+            report["with_vague_sensitivity"] = {
+                "description": (
+                    "SENSITIVITY ONLY: all cells including the vague intents; "
+                    "not the primary analysis"
+                ),
+                "paired_cells": sensitivity["paired_cells"],
+                "metrics": sensitivity["metrics"],
+                "comparisons": sensitivity["comparisons"],
+                "intent_level_sensitivity":
+                    sensitivity["intent_level_sensitivity"],
+            }
+        else:
+            report["with_vague_sensitivity"] = None
+    else:
+        report = _population_report(dataset, bootstrap_rounds)
+        report["exclude_vague"] = False
+        report["primary_population"] = {
+            "description": "caller-selected population; no vague filtering",
+            "paired_cells": report["paired_cells"],
+            "vague_cells_per_arm": sum(
+                1 for row in dataset["arm_a"] if row.get("vague")
+            ),
+        }
+        report["vague_only"] = None
+        report["with_vague_sensitivity"] = None
+
+    # `full_pair_keys` are distinct (model, intent, seed) cells, so this is
+    # already the per-arm cell count for the whole campaign.
+    report["all_cells_per_arm"] = len(full_pair_keys)
+    return report
+
+
 def intent_level_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
     """Seed-clustered sensitivity analysis at the intent level.
 
@@ -496,71 +631,32 @@ def intent_level_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def render_markdown_report(report: Dict[str, Any]) -> str:
-    """Render a report whose evidence status is unambiguous."""
-    m = report["metrics"]
-    c = report["comparisons"]
-    synthetic = report["evidence_mode"] == "synthetic_fixture"
-
-    md = [
-        (
-            "# Synthetic Statistical Analysis Fixture (Non-Inferential)"
-            if synthetic
-            else "# Paired Statistical Benchmark Report"
-        ),
-        "",
-    ]
-    if synthetic:
-        md.extend([
-            "> **NOT EXPERIMENTAL EVIDENCE.** This report was generated from a",
-            "> deterministic synthetic fixture to test the analysis code. It must",
-            "> not be cited as a benchmark result or used to claim superiority.",
-            "",
-        ])
-    else:
-        md.extend([
-            f"> Paired cells: {report['paired_cells']}. Source files: "
-            f"{len(report['source_files'])}.",
-            "",
-        ])
-
+def _arm_table(md: List[str], metrics: Dict[str, Any]) -> None:
     md.extend([
-        "## 1. Arms & Pass@1",
-        "",
         "| Arm | Description | Total Samples | Pass@1 | 95% Bootstrap CI | Mean Tokens | Mean Cost ($) |",
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |",
     ])
-
-    for arm_id in ["arm_a", "arm_b", "arm_c"]:
-        info = m[arm_id]
+    for arm_id in ARMS:
+        info = metrics[arm_id]
         ci = f"[{info['pass_rate_95_ci'][0]:.3f}, {info['pass_rate_95_ci'][1]:.3f}]"
-        t_ci = f"{info['mean_tokens']:.0f}"
-        cost_str = f"${info['mean_cost_usd']:.4f}"
         md.append(
             f"| **{arm_id.upper()}** | {info['name']} | {info['total_samples']} | "
-            f"**{info['pass_at_1']*100:.1f}%** | {ci} | {t_ci} | {cost_str} |"
+            f"**{info['pass_at_1']*100:.1f}%** | {ci} | "
+            f"{info['mean_tokens']:.0f} | ${info['mean_cost_usd']:.4f} |"
         )
 
+
+def _paired_table(md: List[str], comparisons: Dict[str, Any]) -> None:
     md.extend([
-        "",
-        "## 2. Paired Hypothesis Testing",
-        "",
-        "McNemar's test is applied only after exact cell matching across all arms.",
-        "The exact two-sided test is the pre-registered primary (#1395); with few",
-        "discordant pairs the asymptotic chi-square is not trustworthy and is kept",
-        "only for continuity. The significance column judges the Holm step-down",
-        "adjusted EXACT p-value over the 3-contrast family (raw values shown",
-        "alongside) so the family-wise error rate stays at alpha=0.05.",
-        "",
         "| Contrast | Discordant (b/c) | Exact two-tailed $p$ | Holm exact $p$ | $\\chi^2$ (df=1) | $\\chi^2$ $p$ | Holm $\\chi^2$ $p$ | Significant (exact Holm, $\\alpha=0.05$) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
-
-    for pair, res in c.items():
+    for pair, res in comparisons.items():
         label = pair.replace("_", " ").upper()
         p_str = f"{res['p_value']:.4e}" if res["p_value"] < 0.001 else f"{res['p_value']:.4f}"
         holm_str = (
-            f"{res['p_value_holm']:.4e}" if res["p_value_holm"] < 0.001 else f"{res['p_value_holm']:.4f}"
+            f"{res['p_value_holm']:.4e}"
+            if res["p_value_holm"] < 0.001 else f"{res['p_value_holm']:.4f}"
         )
         exact = res["p_value_exact"]
         exact_str = f"{exact:.4e}" if exact < 0.001 else f"{exact:.4f}"
@@ -574,12 +670,110 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             f"{exact_holm_str} | {res['chi2']} | {p_str} | {holm_str} | {sig_str} |"
         )
 
-    sensitivity = report.get("intent_level_sensitivity") or {}
-    if sensitivity:
+
+def render_markdown_report(report: Dict[str, Any]) -> str:
+    """Render a report whose evidence status is unambiguous."""
+    metrics = report.get("metrics") or {}
+    comparisons = report.get("comparisons") or {}
+    synthetic = report["evidence_mode"] == "synthetic_fixture"
+    primary = report.get("primary_population") or {}
+    section = 1
+
+    md = [
+        (
+            "# Synthetic Statistical Analysis Fixture (Non-Inferential)"
+            if synthetic
+            else "# Paired Statistical Benchmark Report"
+        ),
+        "",
+    ]
+
+    def heading(title: str) -> None:
+        nonlocal section
+        md.extend([f"## {section}. {title}", ""])
+        section += 1
+
+    if synthetic:
         md.extend([
+            "> **NOT EXPERIMENTAL EVIDENCE.** This report was generated from a",
+            "> deterministic synthetic fixture to test the analysis code. It must",
+            "> not be cited as a benchmark result or used to claim superiority.",
             "",
-            "## 3. Intent-level sensitivity (seed-clustered)",
+        ])
+    else:
+        md.extend([
+            f"> Primary population: {primary.get('description', 'unspecified')}. "
+            f"Paired cells: {report.get('paired_cells', 0)}. Source files: "
+            f"{len(report.get('source_files', []))}.",
             "",
+        ])
+    if report.get("exclude_vague", False) and report.get("vague_only"):
+        md.extend([
+            "> The deliberately vague intents are EXCLUDED from the primary",
+            "> metrics, every tier aggregate, and every paired test in this report.",
+            "> They are reported descriptively and included only in the labeled",
+            "> all-cells sensitivity; they are never compared against the",
+            "> specified tiers.",
+            "",
+        ])
+
+    population_label = primary.get("description", "population")
+    heading(f"Primary analysis: arms & pass@1 ({population_label})")
+    if metrics:
+        _arm_table(md, metrics)
+    else:
+        md.append(
+            f"> **Primary analysis unavailable:** "
+            f"{report.get('primary_unavailable', 'no scored specified cells')}"
+        )
+
+    md.append("")
+    heading("Primary paired hypothesis testing")
+    if comparisons:
+        md.extend([
+            "McNemar's test is applied only after exact cell matching across all arms.",
+            "The exact two-sided test is the pre-registered primary (#1395); with few",
+            "discordant pairs the asymptotic chi-square is not trustworthy and is kept",
+            "only for continuity. The significance column judges the Holm step-down",
+            "adjusted EXACT p-value over the 3-contrast family (raw values shown",
+            "alongside) so the family-wise error rate stays at alpha=0.05.",
+            "",
+        ])
+        _paired_table(md, comparisons)
+    else:
+        md.append("> No primary paired test is available.")
+
+    vague = report.get("vague_only")
+    if vague:
+        md.append("")
+        heading("Vague intents (descriptive only)")
+        md.extend([f"> {vague['description']}", ""])
+        md.extend([
+            "| Arm | Cells | Pass | Rate |",
+            "| :--- | :---: | :---: | :---: |",
+        ])
+        for arm_id in ARMS:
+            info = vague["arms"][arm_id]
+            rate = "—" if info["pass_rate"] is None else f"{info['pass_rate']*100:.1f}%"
+            md.append(
+                f"| **{arm_id.upper()}** | {info['total_samples']} | "
+                f"{info['pass_count']} | {rate} |"
+            )
+
+    sensitivity = report.get("with_vague_sensitivity")
+    if sensitivity:
+        md.append("")
+        heading("Sensitivity: all cells including vague (not the primary analysis)")
+        md.extend([f"> {sensitivity['description']}", ""])
+        _arm_table(md, sensitivity["metrics"])
+        md.extend(["", "Paired tests over all cells:", ""])
+        _paired_table(md, sensitivity["comparisons"])
+
+    intent_sensitivity = report.get("intent_level_sensitivity") or {}
+    if intent_sensitivity:
+        md.append("")
+        heading("Intent-level sensitivity (seed-clustered; primary population)")
+        md.extend([
             "Descriptive sensitivity only: each intent is collapsed to one binary",
             "outcome across its seeds and the exact test is repeated with N = number",
             "of intents. `all` = passed every seed, `any` = passed at least one,",
@@ -589,7 +783,7 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "| Rule | A vs B (b/c, exact p) | B vs C (b/c, exact p) | A vs C (b/c, exact p) |",
             "| :--- | :---: | :---: | :---: |",
         ])
-        for rule_name, comps in sensitivity.items():
+        for rule_name, comps in intent_sensitivity.items():
             cells = []
             for pair in ("arm_b_vs_arm_a", "arm_c_vs_arm_b", "arm_c_vs_arm_a"):
                 res = comps[pair]
@@ -598,18 +792,12 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
                 cells.append(f"{res['b']}/{res['c']}, {p_str}")
             md.append(f"| {rule_name} | " + " | ".join(cells) + " |")
 
+    md.append("")
+    heading("Interpretation")
     if synthetic:
-        md.extend([
-            "",
-            "## 4. Interpretation",
-            "",
-            "- Fixture-only output; no scientific conclusion is supported.",
-        ])
+        md.append("- Fixture-only output; no scientific conclusion is supported.")
     else:
         md.extend([
-            "",
-            "## 4. Interpretation",
-            "",
             "- Results are descriptive for the matched cells listed in the source files.",
             "- Significance does not establish generalization beyond the sampled intents, models, seeds, and execution environment.",
             "- Repair capability must be reported separately from static detection.",
@@ -653,6 +841,11 @@ def main() -> None:
         else "oxo-flow Paired Statistical Benchmark Report"
     )
     print("=" * 80)
+    population = report.get("primary_population") or {}
+    print(f"Primary population: {population.get('description', 'unspecified')} "
+          f"({report.get('paired_cells', 0)} paired cells/arm)")
+    if not report["metrics"]:
+        print(f"  primary unavailable: {report.get('primary_unavailable', '—')}")
     for arm_id, info in report["metrics"].items():
         ci = info["pass_rate_95_ci"]
         print(
@@ -662,11 +855,27 @@ def main() -> None:
         )
 
     print("-" * 80)
-    print("Paired McNemar Hypothesis Tests:")
+    print("Paired McNemar Hypothesis Tests (primary):")
     for pair, res in report["comparisons"].items():
         sig = "SIGNIFICANT" if res["significant"] else "NOT SIGNIFICANT"
         p_val = res["p_value"]
         print(f"  {pair:<18}: chi2={res['chi2']:<6.2f} p={p_val:<10.4e} OR={res['odds_ratio']} ({sig})")
+
+    vague = report.get("vague_only")
+    if vague:
+        print("-" * 80)
+        print("Vague intents (descriptive only; never compared to specified tiers):")
+        for arm_id, info in vague["arms"].items():
+            rate = "—" if info["pass_rate"] is None else f"{info['pass_rate']*100:.1f}%"
+            print(f"  {arm_id:<8}: {info['pass_count']}/{info['total_samples']} ({rate})")
+
+    sensitivity = report.get("with_vague_sensitivity")
+    if sensitivity:
+        print("-" * 80)
+        print("SENSITIVITY (all cells incl. vague; not the primary analysis):")
+        for arm_id, info in sensitivity["metrics"].items():
+            print(f"  {arm_id:<8}: Pass@1 {info['pass_at_1']*100:5.1f}% "
+                  f"({info['pass_count']}/{info['total_samples']})")
     print("=" * 80)
 
     if args.out_json:

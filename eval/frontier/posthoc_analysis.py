@@ -89,7 +89,11 @@ def analyze(root: Path) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "results.json").write_text(json.dumps({"runs": runs}))
             dataset = load_benchmark_results(Path(tmp))
-            report = analyze_arms(dataset)
+            # This script selects its populations explicitly (all36,
+            # specified33, sound15, vague3). The default `exclude_vague=True`
+            # would empty the vague3 subset, so the historical all-cells
+            # behavior is requested here.
+            report = analyze_arms(dataset, exclude_vague=False)
         report.pop("source_files", None)
         out["subsets"][name] = {
             "intents": sorted(ids),
