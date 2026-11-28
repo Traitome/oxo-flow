@@ -24,16 +24,34 @@ import bench_regression  # noqa: E402
 
 
 class InventoryTests(unittest.TestCase):
-    def _repo(self, cargo_targets: list[str], files: dict[str, str]) -> Path:
-        root = Path(self.tempdir.name)
-        bench_dir = root / bench_inventory.BENCH_DIR
+    def _crate(
+        self,
+        root: Path,
+        package: str,
+        cargo_targets: list[str],
+        files: dict[str, str],
+    ) -> None:
+        crate_dir = root / "crates" / package
+        bench_dir = crate_dir / "benches"
         bench_dir.mkdir(parents=True)
         blocks = "\n".join(
             f'[[bench]]\nname = "{name}"\nharness = false\n' for name in cargo_targets
         )
-        (root / bench_inventory.CARGO_TOML).write_text(blocks, encoding="utf-8")
+        (crate_dir / "Cargo.toml").write_text(
+            f'[package]\nname = "{package}"\nversion = "0.0.0"\n\n{blocks}',
+            encoding="utf-8",
+        )
         for filename, source in files.items():
             (bench_dir / filename).write_text(source, encoding="utf-8")
+
+    def _repo(
+        self,
+        cargo_targets: list[str],
+        files: dict[str, str],
+        package: str = "oxo-flow-core",
+    ) -> Path:
+        root = Path(self.tempdir.name)
+        self._crate(root, package, cargo_targets, files)
         return root
 
     def setUp(self) -> None:
@@ -71,6 +89,7 @@ class InventoryTests(unittest.TestCase):
         )
         inventory = bench_inventory.collect_inventory(root)
         self.assertEqual([row.target for row in inventory.rows], ["alpha_bench", "beta_bench"])
+        self.assertEqual([row.package for row in inventory.rows], ["oxo-flow-core"] * 2)
         self.assertEqual(inventory.rows[0].functions, 2)
         self.assertEqual(inventory.rows[0].sites, 2)
         self.assertEqual(inventory.rows[0].runtime_ids, 2)
@@ -94,10 +113,13 @@ class InventoryTests(unittest.TestCase):
     def test_bench_target_without_harness_false_is_an_error(self) -> None:
         for index, extra in enumerate(("", "harness = true\n")):
             root = Path(self.tempdir.name) / f"case{index}"
-            bench_dir = root / bench_inventory.BENCH_DIR
+            crate_dir = root / "crates" / "oxo-flow-core"
+            bench_dir = crate_dir / "benches"
             bench_dir.mkdir(parents=True)
-            (root / bench_inventory.CARGO_TOML).write_text(
-                f'[[bench]]\nname = "alpha_bench"\n{extra}', encoding="utf-8"
+            (crate_dir / "Cargo.toml").write_text(
+                f'[package]\nname = "oxo-flow-core"\n\n'
+                f'[[bench]]\nname = "alpha_bench"\n{extra}',
+                encoding="utf-8",
             )
             (bench_dir / "alpha_bench.rs").write_text(
                 "criterion_group!(benches, a);\nfn a() {}", encoding="utf-8"
@@ -141,6 +163,121 @@ class InventoryTests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertEqual(buffer.getvalue().split(), ["alpha_bench", "beta_bench"])
+
+    def test_list_crates_cli_prints_bench_packages(self) -> None:
+        root = Path(self.tempdir.name)
+        self._crate(
+            root,
+            "oxo-flow-core",
+            ["alpha_bench"],
+            {"alpha_bench.rs": "criterion_group!(benches, a);\nfn a() {}"},
+        )
+        self._crate(
+            root,
+            "oxo-flow-web",
+            ["beta_bench"],
+            {"beta_bench.rs": "criterion_group!(benches, b);\nfn b() {}"},
+        )
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = bench_inventory.main(["--list-crates", "--repo-root", str(root)])
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            buffer.getvalue().split(), ["oxo-flow-core", "oxo-flow-web"]
+        )
+
+    def test_second_crate_targets_are_inventoried(self) -> None:
+        root = Path(self.tempdir.name)
+        self._crate(
+            root,
+            "oxo-flow-core",
+            ["alpha_bench"],
+            {"alpha_bench.rs": "//! Alpha things.\ncriterion_group!(benches, a);\nfn a() {}"},
+        )
+        self._crate(
+            root,
+            "oxo-flow-web",
+            ["beta_bench"],
+            {"beta_bench.rs": "//! Beta things.\ncriterion_group!(benches, b);\nfn b() {}"},
+        )
+        inventory = bench_inventory.collect_inventory(root)
+        self.assertEqual(
+            [row.package for row in inventory.rows],
+            ["oxo-flow-core", "oxo-flow-web"],
+        )
+        self.assertEqual([row.target for row in inventory.rows], ["alpha_bench", "beta_bench"])
+        self.assertEqual(inventory.totals, (2, 2, 2, 0, 0))
+        block = bench_inventory.render_block(inventory)
+        self.assertIn("`oxo-flow-web` | `beta_bench.rs`", block)
+        self.assertIn("2 bench crates", block)
+        self.assertIn("2 binary targets", block)
+
+    def test_unregistered_file_in_second_crate_is_an_error(self) -> None:
+        root = Path(self.tempdir.name)
+        self._crate(
+            root,
+            "oxo-flow-core",
+            ["alpha_bench"],
+            {"alpha_bench.rs": "criterion_group!(benches, a);\nfn a() {}"},
+        )
+        self._crate(
+            root,
+            "oxo-flow-web",
+            ["beta_bench"],
+            {
+                "beta_bench.rs": "criterion_group!(benches, b);\nfn b() {}",
+                "stray_bench.rs": "criterion_group!(benches, c);\nfn c() {}",
+            },
+        )
+        with self.assertRaises(bench_inventory.InventoryError) as raised:
+            bench_inventory.collect_inventory(root)
+        self.assertIn("oxo-flow-web: benches/stray_bench.rs", str(raised.exception))
+
+    def test_duplicate_target_names_across_crates_need_crate_filter(self) -> None:
+        root = Path(self.tempdir.name)
+        for package in ("oxo-flow-core", "oxo-flow-web"):
+            self._crate(
+                root,
+                package,
+                ["shared_bench"],
+                {"shared_bench.rs": "criterion_group!(benches, a);\nfn a() {}"},
+            )
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer):
+            code = bench_inventory.main(["--list-targets", "--repo-root", str(root)])
+        self.assertEqual(code, 1)
+        self.assertIn("--crate", buffer.getvalue())
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = bench_inventory.main(
+                [
+                    "--list-targets",
+                    "--crate",
+                    "oxo-flow-web",
+                    "--repo-root",
+                    str(root),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(output.getvalue().split(), ["shared_bench"])
+
+    def test_unknown_crate_filter_is_an_error(self) -> None:
+        root = self._repo(
+            ["alpha_bench"],
+            {"alpha_bench.rs": "criterion_group!(benches, a);\nfn a() {}"},
+        )
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = bench_inventory.main(
+                [
+                    "--list-targets",
+                    "--crate",
+                    "does-not-exist",
+                    "--repo-root",
+                    str(root),
+                ]
+            )
+        self.assertEqual(code, 1)
 
     def test_check_detects_drift_and_write_regenerates(self) -> None:
         source = """

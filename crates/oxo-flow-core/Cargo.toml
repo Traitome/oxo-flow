@@ -101,10 +101,6 @@ name = "scheduling_bench"
 harness = false
 
 [[bench]]
-name = "api_response_bench"
-harness = false
-
-[[bench]]
 name = "diagnostics_bench"
 harness = false
 

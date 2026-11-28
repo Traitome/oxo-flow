@@ -7,15 +7,17 @@ inventory of the criterion suite. It silently drifted from the source: the
 function/measurement counts were wrong. This script derives the inventory
 from the only two authorities that exist:
 
-  * `crates/oxo-flow-core/Cargo.toml` — the `[[bench]] harness = false`
-    targets. A bench file without an entry compiles against libtest and
-    reports "0 tests", so the target list is part of the contract.
-  * each `crates/oxo-flow-core/benches/*.rs` file — the functions passed to
-    `criterion_group!` and the `.bench_function` / `.bench_with_input`
-    registration sites. A registration site inside a `for` loop over an
-    array literal expands to one runtime criterion ID per element
-    (`dag_scale_bench.rs`: 3 sites x 4 sizes = 12 IDs); the estimator
-    follows those literal loops.
+  * every `crates/*/Cargo.toml` that owns a `benches/*.rs` source tree — the
+    `[[bench]] harness = false` targets. A bench file without an entry
+    compiles against libtest and reports "0 tests", so the target list is
+    part of the contract. Criterion benches live in more than one crate
+    (`oxo-flow-core` engine internals, `oxo-flow-web` production response
+    types); discovery is by bench tree, not a hard-coded crate list.
+  * each bench source file — the functions passed to `criterion_group!` and
+    the `.bench_function` / `.bench_with_input` registration sites. A
+    registration site inside a `for` loop over an array literal expands to
+    one runtime criterion ID per element (`dag_scale_bench.rs`: 3 sites x 4
+    sizes = 12 IDs); the estimator follows those literal loops.
 
 The managed Markdown block in BENCHMARKS.md is delimited by the markers
 below. `--check` fails when the committed block differs from generated
@@ -26,6 +28,8 @@ Usage:
     python3 scripts/bench_inventory.py --check   (make bench-docs-check)
     python3 scripts/bench_inventory.py --write   (make bench-docs-write)
     python3 scripts/bench_inventory.py --print
+    python3 scripts/bench_inventory.py --list-crates
+    python3 scripts/bench_inventory.py --list-targets [--crate PKG]
 
 Exit: 0 = in sync; 1 = drift or an unusable bench tree.
 """
@@ -40,10 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE_CRATE = Path("crates") / "oxo-flow-core"
-CARGO_TOML = CORE_CRATE / "Cargo.toml"
-BENCH_DIR = CORE_CRATE / "benches"
-DOC = BENCH_DIR / "BENCHMARKS.md"
+CRATES_DIR = Path("crates")
+DOC = CRATES_DIR / "oxo-flow-core" / "benches" / "BENCHMARKS.md"
 
 BEGIN_MARKER = "<!-- BEGIN GENERATED BENCH INVENTORY (scripts/bench_inventory.py) -->"
 END_MARKER = "<!-- END GENERATED BENCH INVENTORY -->"
@@ -64,7 +66,16 @@ class InventoryError(Exception):
 
 
 @dataclass(frozen=True)
+class BenchCrate:
+    """A crate that owns a `benches/*.rs` tree."""
+
+    package: str
+    directory: Path
+
+
+@dataclass(frozen=True)
 class BenchRow:
+    package: str
     target: str
     functions: int
     sites: int
@@ -77,8 +88,9 @@ class Inventory:
     rows: tuple[BenchRow, ...]
 
     @property
-    def totals(self) -> tuple[int, int, int, int]:
+    def totals(self) -> tuple[int, int, int, int, int]:
         return (
+            len({row.package for row in self.rows}),
             len(self.rows),
             sum(row.functions for row in self.rows),
             sum(row.sites for row in self.rows),
@@ -333,6 +345,12 @@ def analyze_source(source: str) -> tuple[list[str], int, int, bool]:
 
 
 def parse_bench_targets(cargo_toml: str) -> list[str]:
+    """Return the `[[bench]]` target names; an empty list is legitimate.
+
+    A crate can own a `benches/` tree before it declares a target (the source
+    files are then reported as unregistered by `collect_inventory`), and a
+    historical baseline checkout may predate a crate's first criterion bench.
+    """
     targets: list[str] = []
     for block in re.findall(r"\[\[bench\]\](.*?)(?=\n\s*\[|\Z)", cargo_toml, re.S):
         match = re.search(r'^\s*name\s*=\s*"([^"]+)"', block, re.M)
@@ -348,84 +366,141 @@ def parse_bench_targets(cargo_toml: str) -> list[str]:
         if name in targets:
             raise InventoryError(f"duplicate [[bench]] target: {name}")
         targets.append(name)
-    if not targets:
-        raise InventoryError("no [[bench]] targets found in Cargo.toml")
     return targets
 
 
-def collect_inventory(repo_root: Path = ROOT) -> Inventory:
-    cargo_path = repo_root / CARGO_TOML
-    bench_dir = repo_root / BENCH_DIR
-    try:
-        cargo_toml = cargo_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise InventoryError(f"cannot read {CARGO_TOML}: {exc}") from exc
-    targets = parse_bench_targets(cargo_toml)
-    source_files = sorted(path.name for path in bench_dir.glob("*.rs"))
+def parse_package_name(cargo_toml: str) -> str:
+    """Return the `[package] name` of a Cargo.toml."""
+    in_package = False
+    for line in cargo_toml.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_package = stripped == "[package]"
+            continue
+        if in_package:
+            match = re.match(r'name\s*=\s*"([^"]+)"', stripped)
+            if match:
+                return match.group(1)
+    raise InventoryError("Cargo.toml has no [package] name")
 
-    problems: list[str] = []
-    for target in targets:
-        if f"{target}.rs" not in source_files:
-            problems.append(
-                f"[[bench]] target {target!r} has no benches/{target}.rs file"
-            )
-    for filename in source_files:
-        if filename.removesuffix(".rs") not in targets:
-            problems.append(
-                f"benches/{filename} has no [[bench]] entry in Cargo.toml "
-                "(it would report 0 tests instead of running)"
-            )
-    rows: list[BenchRow] = []
-    for target in targets:
-        path = bench_dir / f"{target}.rs"
-        if not path.exists():
+
+def discover_bench_crates(repo_root: Path = ROOT) -> tuple[BenchCrate, ...]:
+    """Find every crate under `crates/` that owns a `benches/*.rs` tree."""
+    crates_dir = repo_root / CRATES_DIR
+    if not crates_dir.is_dir():
+        raise InventoryError(f"cannot find {CRATES_DIR.as_posix()}/ under {repo_root}")
+    crates: list[BenchCrate] = []
+    seen: set[str] = set()
+    for cargo_path in sorted(crates_dir.glob("*/Cargo.toml")):
+        bench_dir = cargo_path.parent / "benches"
+        if not bench_dir.is_dir() or not any(bench_dir.glob("*.rs")):
             continue
-        source = path.read_text(encoding="utf-8")
         try:
-            functions, sites, runtime_ids, dynamic = analyze_source(source)
-        except InventoryError as exc:
-            problems.append(f"benches/{target}.rs: {exc}")
-            continue
-        if dynamic:
-            problems.append(
-                f"benches/{target}.rs registers benchmarks inside a loop whose "
-                "iteration count cannot be derived from an array literal; the "
-                "runtime ID count would be wrong"
-            )
-        rows.append(
-            BenchRow(
-                target=target,
-                functions=len(functions),
-                sites=sites,
-                runtime_ids=runtime_ids,
-                scope=module_summary(source),
+            cargo_toml = cargo_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise InventoryError(
+                f"cannot read {cargo_path.relative_to(repo_root)}: {exc}"
+            ) from exc
+        package = parse_package_name(cargo_toml)
+        if package in seen:
+            raise InventoryError(f"duplicate bench crate package name: {package!r}")
+        seen.add(package)
+        crates.append(
+            BenchCrate(
+                package=package,
+                directory=cargo_path.parent.relative_to(repo_root),
             )
         )
+    if not crates:
+        raise InventoryError("no crate under crates/ owns a benches/*.rs source tree")
+    return tuple(crates)
+
+
+def collect_inventory(repo_root: Path = ROOT) -> Inventory:
+    crates = discover_bench_crates(repo_root)
+    problems: list[str] = []
+    rows: list[BenchRow] = []
+    for crate in crates:
+        cargo_path = repo_root / crate.directory / "Cargo.toml"
+        bench_dir = repo_root / crate.directory / "benches"
+        try:
+            cargo_toml = cargo_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            problems.append(f"cannot read {cargo_path.relative_to(repo_root)}: {exc}")
+            continue
+        try:
+            targets = parse_bench_targets(cargo_toml)
+        except InventoryError as exc:
+            problems.append(f"{crate.package}: {exc}")
+            continue
+        source_files = sorted(path.name for path in bench_dir.glob("*.rs"))
+
+        for target in targets:
+            if f"{target}.rs" not in source_files:
+                problems.append(
+                    f"{crate.package}: [[bench]] target {target!r} has no "
+                    f"benches/{target}.rs file"
+                )
+        for filename in source_files:
+            if filename.removesuffix(".rs") not in targets:
+                problems.append(
+                    f"{crate.package}: benches/{filename} has no [[bench]] entry "
+                    "in Cargo.toml (it would report 0 tests instead of running)"
+                )
+        for target in targets:
+            path = bench_dir / f"{target}.rs"
+            if not path.exists():
+                continue
+            source = path.read_text(encoding="utf-8")
+            try:
+                functions, sites, runtime_ids, dynamic = analyze_source(source)
+            except InventoryError as exc:
+                problems.append(f"{crate.package}: benches/{target}.rs: {exc}")
+                continue
+            if dynamic:
+                problems.append(
+                    f"{crate.package}: benches/{target}.rs registers benchmarks "
+                    "inside a loop whose iteration count cannot be derived from "
+                    "an array literal; the runtime ID count would be wrong"
+                )
+            rows.append(
+                BenchRow(
+                    package=crate.package,
+                    target=target,
+                    functions=len(functions),
+                    sites=sites,
+                    runtime_ids=runtime_ids,
+                    scope=module_summary(source),
+                )
+            )
     if problems:
         raise InventoryError("\n".join(problems))
+    if not rows:
+        raise InventoryError("no [[bench]] targets found in any bench crate")
     return Inventory(rows=tuple(rows))
 
 
 def render_block(inventory: Inventory) -> str:
-    targets, functions, sites, runtime_ids = inventory.totals
+    crates, targets, functions, sites, runtime_ids = inventory.totals
     lines = [
         BEGIN_MARKER,
         "",
-        "Generated from `crates/oxo-flow-core/Cargo.toml` (`[[bench]]`",
-        "`harness = false` targets) and each bench source (`criterion_group!` entry",
-        "functions, benchmark registration sites, and array-literal loop expansion).",
+        "Generated from every `crates/*/Cargo.toml` that owns a `benches/*.rs`",
+        "tree (`[[bench]]` `harness = false` targets) and each bench source",
+        "(`criterion_group!` entry functions, benchmark registration sites, and",
+        "array-literal loop expansion).",
         "Do not edit by hand: run `python3 scripts/bench_inventory.py --write`",
         "(`make bench-docs-write`) and commit the result. `make bench-docs-check`",
         "fails when this block drifts from the source or when a `benches/*.rs` file",
         "and a `[[bench]]` entry disagree.",
         "",
-        "| Bench target | Criterion entry functions | Registration sites | Runtime criterion IDs | Scope |",
-        "|---|---:|---:|---:|---|",
+        "| Crate | Bench target | Criterion entry functions | Registration sites | Runtime criterion IDs | Scope |",
+        "|---|---|---:|---:|---:|---|",
     ]
     for row in inventory.rows:
         lines.append(
-            f"| `{row.target}.rs` | {row.functions} | {row.sites} | "
-            f"{row.runtime_ids} | {row.scope} |"
+            f"| `{row.package}` | `{row.target}.rs` | {row.functions} | "
+            f"{row.sites} | {row.runtime_ids} | {row.scope} |"
         )
     expanded = [row for row in inventory.rows if row.runtime_ids != row.sites]
     if expanded:
@@ -435,23 +510,29 @@ def render_block(inventory: Inventory) -> str:
                 row.runtime_ids // row.sites if row.sites and row.runtime_ids % row.sites == 0 else None
             )
             if factor is not None:
-                details.append(f"`{row.target}.rs`: {row.sites} sites x {factor} = {row.runtime_ids} IDs")
+                details.append(
+                    f"`{row.package}: {row.target}.rs`: {row.sites} sites x "
+                    f"{factor} = {row.runtime_ids} IDs"
+                )
             else:
-                details.append(f"`{row.target}.rs`: {row.sites} -> {row.runtime_ids} IDs")
+                details.append(
+                    f"`{row.package}: {row.target}.rs`: {row.sites} -> "
+                    f"{row.runtime_ids} IDs"
+                )
         expansion_note = "Runtime IDs expand array-literal `for` loops: " + "; ".join(details) + "."
     else:
         expansion_note = "No bench currently registers inside a loop."
     lines.extend(
         [
             "",
-            f"**Totals: {targets} binary targets, {functions} criterion entry "
-            f"functions, {sites} registration sites, {runtime_ids} runtime "
-            "criterion IDs.**",
+            f"**Totals: {crates} bench crates, {targets} binary targets, "
+            f"{functions} criterion entry functions, {sites} registration "
+            f"sites, {runtime_ids} runtime criterion IDs.**",
             "",
             expansion_note,
             "",
-            "`cargo bench --locked -p oxo-flow-core -- --list` enumerates the IDs",
-            "criterion will execute.",
+            "`cargo bench --locked -p <package> --bench <target> -- --list`",
+            "enumerates the IDs criterion will execute for that target.",
             "",
             END_MARKER,
         ]
@@ -514,6 +595,11 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--write", action="store_true", help="regenerate the block")
     action.add_argument("--print", action="store_true", help="print the block")
     action.add_argument(
+        "--list-crates",
+        action="store_true",
+        help="print the Cargo package names that own a benches/*.rs tree",
+    )
+    action.add_argument(
         "--list-targets",
         action="store_true",
         help="print the [[bench]] target names, one per line",
@@ -525,22 +611,49 @@ def main(argv: list[str] | None = None) -> int:
         help="repository root (defaults to this script's parent)",
     )
     parser.add_argument(
-        "--cargo-toml",
-        type=Path,
-        help="Cargo.toml read by --list-targets (default: <repo-root>/crates/oxo-flow-core/Cargo.toml)",
+        "--crate",
+        help=(
+            "with --list-targets: only list targets of this Cargo package. "
+            "Without it, target names must be unique across bench crates."
+        ),
     )
     args = parser.parse_args(argv)
     try:
         if args.print:
             print(render_block(collect_inventory(args.repo_root)), end="")
+        elif args.list_crates:
+            for crate in discover_bench_crates(args.repo_root):
+                print(crate.package)
         elif args.list_targets:
-            cargo_path = args.cargo_toml or (args.repo_root / CARGO_TOML)
-            try:
-                cargo_toml = cargo_path.read_text(encoding="utf-8")
-            except OSError as exc:
-                raise InventoryError(f"cannot read {cargo_path}: {exc}") from exc
-            targets = parse_bench_targets(cargo_toml)
-            print("\n".join(targets))
+            crates = discover_bench_crates(args.repo_root)
+            if args.crate:
+                crates = tuple(crate for crate in crates if crate.package == args.crate)
+                if not crates:
+                    raise InventoryError(
+                        f"no bench crate named {args.crate!r} under "
+                        f"{(args.repo_root / CRATES_DIR).as_posix()}"
+                    )
+            outputs: list[tuple[str, str]] = []
+            for crate in crates:
+                cargo_path = args.repo_root / crate.directory / "Cargo.toml"
+                try:
+                    cargo_toml = cargo_path.read_text(encoding="utf-8")
+                except OSError as exc:
+                    raise InventoryError(f"cannot read {cargo_path}: {exc}") from exc
+                outputs.extend(
+                    (crate.package, target)
+                    for target in parse_bench_targets(cargo_toml)
+                )
+            seen: dict[str, str] = {}
+            for package, target in outputs:
+                if target in seen and seen[target] != package:
+                    raise InventoryError(
+                        f"bench target {target!r} exists in both "
+                        f"{seen[target]!r} and {package!r}; pass --crate to "
+                        "select one"
+                    )
+                seen[target] = package
+            print("\n".join(target for _, target in outputs))
         elif args.write:
             write(args.repo_root)
         else:
