@@ -31,14 +31,17 @@ Usage:
         --candidate-root target/criterion --candidate-label candidate \
         --policy scripts/bench-noise-policy.json [--json report.json]
 
-Exit: 0 = pass / report-only / explicitly ungated; 1 = regression;
-      2 = unusable input or policy; 3 = environment mismatch (not gated).
+Exit: 0 = pass, report-only with a matching identity, or explicitly ungated;
+      1 = regression; 2 = unusable input or policy; 3 = environment mismatch
+      (not gated). `--report-only` suppresses only the regression failure;
+      `--allow-env-mismatch` is what makes a mismatched identity non-fatal.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,6 +111,10 @@ def _require_number(value: object, what: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RegressionError(f"{what} must be a number")
     number = float(value)
+    if not math.isfinite(number):
+        # JSON parsers accept NaN/Infinity; a NaN threshold silently makes
+        # `change_pct > threshold` false for every benchmark.
+        raise RegressionError(f"{what} must be finite")
     if number < 0:
         raise RegressionError(f"{what} must be >= 0")
     return number
@@ -602,7 +609,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--report-only",
         action="store_true",
-        help="report regressions but always exit 0",
+        help=(
+            "do not fail on regressions; input errors (2) still fail, and a "
+            "host-identity mismatch (3) still fails unless "
+            "--allow-env-mismatch is set"
+        ),
     )
     parser.add_argument(
         "--allow-env-mismatch",

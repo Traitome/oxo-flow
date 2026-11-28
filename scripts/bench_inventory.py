@@ -339,6 +339,12 @@ def parse_bench_targets(cargo_toml: str) -> list[str]:
         if match is None:
             raise InventoryError("a [[bench]] block has no name")
         name = match.group(1)
+        if not re.search(r"^\s*harness\s*=\s*false\s*$", block, re.M):
+            raise InventoryError(
+                f"[[bench]] target {name!r} must set harness = false; a "
+                "libtest-harness bench reports 0 tests and rejects criterion "
+                "flags, so it cannot be part of this inventory or gate"
+            )
         if name in targets:
             raise InventoryError(f"duplicate [[bench]] target: {name}")
         targets.append(name)
@@ -405,13 +411,13 @@ def render_block(inventory: Inventory) -> str:
     lines = [
         BEGIN_MARKER,
         "",
-        "Generated from `crates/oxo-flow-core/Cargo.toml` (`[[bench]]` targets)",
-        "and each bench source (`criterion_group!` entry functions, benchmark",
-        "registration sites, and array-literal loop expansion). Do not edit by",
-        "hand: run `python3 scripts/bench_inventory.py --write`",
+        "Generated from `crates/oxo-flow-core/Cargo.toml` (`[[bench]]`",
+        "`harness = false` targets) and each bench source (`criterion_group!` entry",
+        "functions, benchmark registration sites, and array-literal loop expansion).",
+        "Do not edit by hand: run `python3 scripts/bench_inventory.py --write`",
         "(`make bench-docs-write`) and commit the result. `make bench-docs-check`",
-        "fails when this block drifts from the source or when a `benches/*.rs`",
-        "file and a `[[bench]]` entry disagree.",
+        "fails when this block drifts from the source or when a `benches/*.rs` file",
+        "and a `[[bench]]` entry disagree.",
         "",
         "| Bench target | Criterion entry functions | Registration sites | Runtime criterion IDs | Scope |",
         "|---|---:|---:|---:|---|",

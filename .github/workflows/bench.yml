@@ -111,6 +111,7 @@ jobs:
           BASELINE_REF_RESOLVED="artifact:${BASELINE_ARTIFACT:-}"
           BASELINE_SHA="artifact"
           BASELINE_SHORT="artifact"
+          SAME_COMMIT=false
           if [ -z "${BASELINE_ARTIFACT:-}" ]; then
             if [ -z "${BASELINE_REF:-}" ]; then
               BASELINE_REF_RESOLVED=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
@@ -118,9 +119,10 @@ jobs:
               BASELINE_REF_RESOLVED="$BASELINE_REF"
             fi
             if [ -z "$BASELINE_REF_RESOLVED" ]; then
-              echo "::warning::No v* release tag reachable from the candidate; comparing the candidate against itself (noise floor only)."
+              echo "::warning::No v* release tag reachable from the candidate; comparing the candidate against itself as a report-only noise-floor run."
               BASELINE_REF_RESOLVED="$CANDIDATE_REF (same commit)"
               BASELINE_SHA="$CANDIDATE_SHA"
+              SAME_COMMIT=true
             else
               BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF_RESOLVED}^{commit}")
             fi
@@ -131,6 +133,7 @@ jobs:
             echo "candidate_short=${CANDIDATE_SHA:0:12}"
             echo "baseline_sha=$BASELINE_SHA"
             echo "baseline_short=$BASELINE_SHORT"
+            echo "same_commit=$SAME_COMMIT"
           } >> "$GITHUB_OUTPUT"
           echo "candidate: $CANDIDATE_REF @ $CANDIDATE_SHA"
           echo "baseline: $BASELINE_REF_RESOLVED @ $BASELINE_SHA"
@@ -213,6 +216,8 @@ jobs:
           cargo bench --locked -p oxo-flow-core "${bench_args[@]}" -- --save-baseline candidate --noplot
 
       - name: Apply the regression policy
+        env:
+          SAME_COMMIT_BASELINE: ${{ steps.refs.outputs.same_commit }}
         run: |
           set -euo pipefail
           extra=()
@@ -220,6 +225,10 @@ jobs:
             extra+=(--allow-env-mismatch)
           fi
           if [ "${REPORT_ONLY:-false}" = "true" ]; then
+            extra+=(--report-only)
+          elif [ "${SAME_COMMIT_BASELINE:-false}" = "true" ]; then
+            # No release tag existed, so baseline and candidate are the same
+            # commit: the run is a noise-floor measurement, never a gate.
             extra+=(--report-only)
           fi
           set +e

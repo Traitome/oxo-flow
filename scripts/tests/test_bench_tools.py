@@ -91,6 +91,21 @@ class InventoryTests(unittest.TestCase):
             bench_inventory.collect_inventory(root)
         self.assertIn("stray_bench.rs", str(raised.exception))
 
+    def test_bench_target_without_harness_false_is_an_error(self) -> None:
+        for index, extra in enumerate(("", "harness = true\n")):
+            root = Path(self.tempdir.name) / f"case{index}"
+            bench_dir = root / bench_inventory.BENCH_DIR
+            bench_dir.mkdir(parents=True)
+            (root / bench_inventory.CARGO_TOML).write_text(
+                f'[[bench]]\nname = "alpha_bench"\n{extra}', encoding="utf-8"
+            )
+            (bench_dir / "alpha_bench.rs").write_text(
+                "criterion_group!(benches, a);\nfn a() {}", encoding="utf-8"
+            )
+            with self.assertRaises(bench_inventory.InventoryError) as raised:
+                bench_inventory.collect_inventory(root)
+            self.assertIn("harness = false", str(raised.exception))
+
     def test_missing_target_file_is_an_error(self) -> None:
         root = self._repo(["alpha_bench", "ghost_bench"], {"alpha_bench.rs": "criterion_group!(benches, a);\nfn a() {}"})
         with self.assertRaises(bench_inventory.InventoryError) as raised:
@@ -344,6 +359,42 @@ class RegressionTests(unittest.TestCase):
             )
         self.assertEqual(code, 1)
         self.assertIn("REGRESSION", buffer.getvalue())
+
+    def test_report_only_does_not_suppress_identity_refusal(self) -> None:
+        baseline = self.root / "baseline-root"
+        candidate = self.root / "candidate-root"
+        self._result(baseline, "group_bench", "baseline", 1_000_000)
+        self._result(candidate, "group_bench", "candidate", 1_000_000)
+        self._env(baseline, "sha256:aaa")
+        self._env(candidate, "sha256:bbb")
+        evaluation = self._evaluate(
+            baseline_root=baseline,
+            candidate_root=candidate,
+            report_only=True,
+        )
+        self.assertEqual(evaluation.env_status, "mismatch")
+        self.assertEqual(evaluation.exit_code, 3)
+
+    def test_policy_loader_rejects_non_finite_thresholds(self) -> None:
+        # Python's json parser accepts NaN/Infinity by default; a NaN
+        # threshold would make every `change_pct > threshold` comparison
+        # false and silently disable the gate.
+        schema = bench_regression.POLICY_SCHEMA
+        policies = [
+            '{"schema": "'
+            + schema
+            + '", "default_threshold_pct": NaN, "overrides": [], "ignore": []}',
+            '{"schema": "'
+            + schema
+            + '", "default_threshold_pct": 10.0, "overrides": '
+            '[{"prefix": "x", "threshold_pct": Infinity, "reason": "r"}], '
+            '"ignore": []}',
+        ]
+        policy_path = self.root / "policy.json"
+        for payload in policies:
+            policy_path.write_text(payload, encoding="utf-8")
+            with self.assertRaises(bench_regression.RegressionError):
+                bench_regression.load_policy(policy_path)
 
     def test_missing_baseline_results_is_an_input_error(self) -> None:
         self._result(self.root, "group_bench", "candidate", 1_000_000)
