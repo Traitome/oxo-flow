@@ -429,9 +429,9 @@ model/feedback result.
 ### 4.3 Paired statistics (exact McNemar + Holm primary; Edwards + Holm sensitivity)
 
 `b` = second-arm-only pass, `c` = first-arm-only pass. For B vs C,
-`b` is C-only and `c` is B-only. Holm p-values below 1e-6 are stored as
-0.0 by the instrument's 6-decimal rounding; they are reported here as
-`< 1e-6`.
+`b` is C-only and `c` is B-only. The instrument rounds Holm p-values to 6
+decimal places, so values that round to zero are stored as 0.0; they are
+reported here as `< 1e-6` (the conservative bound implied by that sentinel).
 
 | Population | N/arm | Contrast | b / c | Exact p (primary) | Holm exact p | Edwards p (sensitivity) | Holm Edwards p |
 | :--- | :---: | :--- | :---: | ---: | ---: | ---: | ---: |
