@@ -5885,7 +5885,7 @@ below list every code the engine currently emits.</p>
 </tr>
 <tr>
 <td><code>E017</code></td>
-<td>Unknown key in a rule — usually a foreign workflow dialect (e.g. <code>foreach</code>, <code>inputs = {...}</code>). A hard parse error; the message names the offending keys and points at the workflow format reference</td>
+<td>Unknown key in a rule — usually a foreign workflow dialect (e.g. <code>foreach</code>, <code>inputs = {...}</code>). A hard parse error; the message names the offending keys and points at the workflow format reference. The known <code>container</code> slip inside an environment table gets a contextual hint: a container image is declared as <code>environment = { docker = "image:tag" }</code> or <code>environment = { singularity = "docker://image:tag" }</code></td>
 </tr>
 <tr>
 <td><code>E018</code></td>

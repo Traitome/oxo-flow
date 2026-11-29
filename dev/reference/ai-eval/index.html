@@ -4388,10 +4388,12 @@ matched three-arm ablation — <code>unconstrained</code> (Arm A: a single-shot 
 prompt, no tools, no knowledge injection; a bare-prompt baseline, not a
 product path), <code>syntax-only</code> (Arm B: the full CLI path <code>template --ai</code>
 with TOML/DAG syntax + structural feedback only), and <code>full-contract</code>
-(Arm C: the same path plus a deep-check feedback loop over the engine's
-BioTypes, scientific-preflight, and <code>deep_check</code> checks, enabled by
-<code>--ai-contract-feedback</code>) — and judges every
-artifact with cumulative deterministic layers: (a) the three static gates
+(Arm C: the same path plus a feedback loop over the engine's blocking
+BioTypes, scientific-preflight, and <code>deep_check</code> contract findings, enabled
+by <code>--ai-contract-feedback</code>; advisory warnings — D003/D004, advisory
+TYPE-008/009/010, and operational SCI advisories — are not fed back, issue</p>
+<h1 id="1445-l3c-and-judges-every">1445 L3c) — and judges every<a class="headerlink" href="#1445-l3c-and-judges-every" title="Permanent link">#</a></h1>
+<p>artifact with cumulative deterministic layers: (a) the three static gates
 (<code>validate</code>, <code>dry-run</code>, <code>lint</code>; exit code only), (b) gates plus a
 normalized named-tool fidelity check, and (c) gates + fidelity plus the
 v2 method guard that rejects a declared wrong method (the audit-identified

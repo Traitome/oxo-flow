@@ -6577,6 +6577,20 @@ context-aware diagnostics run.</p>
 </span><span id="__span-22-30"><a id="__codelineno-22-30" name="__codelineno-22-30" href="#__codelineno-22-30"></a><span class="c1"># # Reference a named environment group (defined in [env_groups])</span>
 </span><span id="__span-22-31"><a id="__codelineno-22-31" name="__codelineno-22-31" href="#__codelineno-22-31"></a><span class="c1"># env_group = "qc_env"</span>
 </span></code></pre></div>
+<p><strong><code>container</code> is not an environment key (E017).</strong> Several neighboring
+workflow dialects call the image field <code>container</code>; <code>.oxoflow</code> names the
+backend explicitly. Write <code>environment = { docker = "image:tag" }</code> or
+<code>environment = { singularity = "docker://image:tag" }</code>. The hint is scoped
+to environment tables (<code>[rules.*.environment]</code>, inline
+<code>environment = { ... }</code>, <code>[defaults].environment</code>,
+<code>[[references]] #N.environment</code>, and <code>[env_groups.*]</code>); a <code>container</code> key
+anywhere else stays an ordinary unknown key. The vendor-only 10x pipelines
+(<code>cellranger</code>, <code>cellranger-arc</code>, <code>spaceranger</code>) have no Bioconda package —
+run them from an image you supply and pin its tag. RCTD's <code>spacexr</code> R
+package is available from Bioconda as <code>r-spacexr</code> (currently 2.2.1) and
+from Bioconductor: prefer <code>environment = { conda = "bioconda::r-spacexr=&lt;version&gt;" }</code>
+or a pinned R image; a run-time <code>remotes::install_github(...)</code> needs
+network and is not reproducible.</p>
 <p><strong>Setup runs with the operator's environment (accepted risk, issue #1174).</strong>
 The commands that create or verify an environment (<code>conda env create -f</code>,
 <code>pixi install</code>, <code>python3 -m venv</code> plus <code>pip install -r</code>, and their
