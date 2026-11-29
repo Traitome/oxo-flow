@@ -716,6 +716,21 @@ provider outage wipe out an entire arm's tail.
 8. Intent-set v2, gate/fidelity corrections, and the vague double-count
    fix.
 
+**L3c fixes (2026-11-29, issue #1445).** This report's historical counts are
+unchanged and were not re-scored. What landed: `--ai-contract-feedback` now
+feeds back only blocking findings (proven TYPE-001..007, domain-science
+SCI-*, D001); advisory D003/D004, TYPE-008/009/010, and the operational
+SCI-* class are dropped, so an advisory-only draft validates on the first
+round. E017 teaches `environment = { docker = ... }` / `singularity` for
+`container`. The generation knowledge base carries Cell Ranger ARC / Space
+Ranger entries and a spacexr (RCTD) entry pointing at the Bioconda
+`r-spacexr` package and Bioconductor. **Not done:** the "bound no-progress
+rounds" part of target 1 has no repeated-draft detector (the loop is still
+bounded only by `max_rounds`), and target 6's Signac/Seurat entries were
+not added because their Bioconda packages were not verified in this layer.
+See `foundation-remediation-2026-11-28.md` §10; no v2 cell or intent
+generation occurred for this work.
+
 ### 4.7 Per-intent B/C differences
 
 Only these specified intents differ between B and C (all other specified
