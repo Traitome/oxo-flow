@@ -687,17 +687,19 @@ def build_manifest() -> dict:
             _implementation_plan_entry()
         ),
         "docs/superpowers/plans/statistical-benchmark-report.md": (
-            # Regenerated at L3b of #1445 (73019935) for the cumulative judge
-            # decomposition; the source commit is the one whose tree produced
-            # the current snapshot, not the original #1305 wave.
+            # Regenerated at L3d of #1445 for the pre-analysis
+            # analysis-instrument re-freeze (exact-primary surfaces, planned-N
+            # guard, per-protocol, tier rates); the source commit is the one
+            # whose tree produced the current snapshot, not the original #1305
+            # wave.
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5",
+                "30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},
                 "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-                source_commit="730199353181a2164d52645aa1133fe709a78090",
+                source_commit="f458e8be",
                 host={
                     "os": "macOS 27.2.1 / Darwin 27.2.0 arm64",
                     "cpu": "Mac17,2",
@@ -709,10 +711,10 @@ def build_manifest() -> dict:
                     "this entry pins the generator RUN behind the committed "
                     "snapshot "
                     "(eval/benchmarks/snapshots/statistical_synthetic_fixture.md), "
-                    "not a measurement. The snapshot was regenerated at L3b of "
-                    "#1445 (commit 73019935) for the cumulative judge "
-                    "decomposition and is non-inferential; `make reports-regen` "
-                    "byte-diffs it (host-dependent fields excluded by name in "
+                    "not a measurement. The snapshot was regenerated at L3d of "
+                    "#1445 for the pre-analysis analysis-instrument re-freeze "
+                    "and is non-inferential; `make reports-regen` byte-diffs it "
+                    "(host-dependent fields excluded by name in "
                     "eval/benchmarks/reports_regen.py)."
                 ),
             )

@@ -264,15 +264,15 @@ class ProvenanceManifestTests(unittest.TestCase):
             any("pinned input not found" in error for error in errors), errors
         )
 
-    def test_statistical_entry_pins_the_l3b_regeneration(self):
+    def test_statistical_entry_pins_the_l3d_regeneration(self):
         entry = build_manifest()["artifacts"][
             "docs/superpowers/plans/statistical-benchmark-report.md"
         ]
         self.assertEqual(
             entry["inputs"][0]["sha256"],
-            "eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5",
+            "30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6",
         )
-        self.assertTrue(entry["source_commit"].startswith("73019935"))
+        self.assertTrue(entry["source_commit"].startswith("f458e8be"))
         self.assertEqual(
             entry["inputs"][1]["path"],
             "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",

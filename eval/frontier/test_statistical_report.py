@@ -1,30 +1,184 @@
+import contextlib
+import hashlib
+import io
 import json
 import math
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import statistical_report
 from statistical_report import (
+    ALPHA,
     AnalysisError,
+    PRIMARY_CONTRAST,
+    PRIMARY_TEST,
     analyze_arms,
+    bootstrap_ci,
     chi2_p_value_df1,
     erfc_approx,
     generate_synthetic_benchmark_dataset,
     holm_adjust_p_values,
+    intent_cluster_bootstrap_ci,
     intent_level_sensitivity,
+    is_infrastructure_failure,
     load_benchmark_results,
     mcnemar_exact,
     mcnemar_test,
     pass_at_k,
+    per_protocol_sensitivity,
+    per_tier_rates,
+    print_console_report,
     render_markdown_report,
+    success_decomposition,
     validate_paired_dataset,
 )
+
+FIXTURE_PATH = Path(statistical_report.__file__).resolve().with_name("intents-v2.json")
+
+
+def _fixture() -> dict:
+    return json.loads(FIXTURE_PATH.read_text())
+
+
+def _fixture_sha256() -> str:
+    return hashlib.sha256(FIXTURE_PATH.read_bytes()).hexdigest()
+
+
+def run_record(variant, intent_id, seed, passed, *, model="test-model",
+               tier="easy", vague=False, gates=None, fidelity=None,
+               guard=None, success=None, generated=True,
+               input_tokens=100, output_tokens=50, error=None,
+               session_error=None, est_cost_usd=0.01):
+    """A run rows in the shape run_eval.py writes (all judge fields present)."""
+    passed = bool(passed)
+    if gates is None:
+        gates = True
+    if fidelity is None:
+        fidelity = passed
+    if guard is None:
+        guard = True
+    gates, fidelity, guard = bool(gates), bool(fidelity), bool(guard)
+    if success is None:
+        success = gates and fidelity and guard
+    return {
+        "variant": variant,
+        "intent_id": intent_id,
+        "seed": seed,
+        "model": model,
+        "tier": tier,
+        "vague": vague,
+        "all_gates_pass": gates,
+        "fidelity_pass": fidelity,
+        "method_guard_pass": guard,
+        "method_forbidden": [],
+        "success": success,
+        "generated": generated,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "error": error,
+        "session_error": session_error,
+        "est_cost_usd": est_cost_usd,
+    }
+
+
+def write_results(root, runs, campaign=None):
+    payload = {"runs": runs}
+    if campaign:
+        payload.update(campaign)
+    Path(root, "results.json").write_text(json.dumps(payload))
+
+
+def frozen_campaign_metadata():
+    return {
+        "stamp": "test-stamp",
+        "generated_at": "2026-11-29T00:00:00+00:00",
+        "provider": "test-provider",
+        "default_model": "test-model",
+        "arm_a_protocol": "auto",
+        "seeds": 3,
+        "run_order": "interleaved",
+        "intents_version": "v2",
+        "intents_sha256": _fixture_sha256(),
+        "harness_sha256": "b" * 64,
+        "binary_sha256": "c" * 64,
+        "cell_plan_sha256": "d" * 64,
+        "campaign_note": "provider-free unit-test campaign",
+    }
+
+
+def frozen_campaign_runs(patterns):
+    """Build the full 36-intent × 3-seed × 3-arm run rows.
+
+    ``patterns`` carries one ``(a, b, c)`` pass tuple per specified
+    (intent, seed) cell; vague cells pass everywhere.
+    """
+    intents = _fixture()["intents"]
+    iterator = iter(patterns)
+    runs = []
+    for intent in intents:
+        for seed in (1, 2, 3):
+            if intent.get("vague", False):
+                a = b = c = True
+            else:
+                a, b, c = next(iterator)
+            for variant, passed in (
+                ("unconstrained", a),
+                ("syntax-only", b),
+                ("full-contract", c),
+            ):
+                runs.append(run_record(
+                    variant, intent["id"], seed, passed,
+                    tier=intent["tier"], vague=bool(intent.get("vague", False)),
+                ))
+    return runs
+
+
+def write_frozen_campaign(root, patterns):
+    write_results(root, frozen_campaign_runs(patterns), frozen_campaign_metadata())
+    return load_benchmark_results(Path(root))
+
+
+# 99 specified cells; the B-vs-C discordant counts are b=31, c=14. On this
+# dataset the exact Holm p is 0.048283 (significant) while the Edwards Holm
+# p is 0.051218 (not significant) — the audit's C1 disagreement example.
+DISAGREEMENT_COUNTS = {
+    (0, 0, 0): 12,
+    (0, 0, 1): 16,
+    (0, 1, 0): 9,
+    (0, 1, 1): 10,
+    (1, 0, 0): 17,
+    (1, 0, 1): 15,
+    (1, 1, 0): 5,
+    (1, 1, 1): 15,
+}
+DISAGREEMENT_PATTERNS = [
+    pattern
+    for pattern, count in DISAGREEMENT_COUNTS.items()
+    for _ in range(count)
+]
+
+
+def measured_dataset(rows_by_arm, campaign=None):
+    dataset = {
+        "evidence_mode": "measured_results",
+        "inferential": True,
+        "source_files": [],
+        "arm_a": rows_by_arm.get("arm_a", []),
+        "arm_b": rows_by_arm.get("arm_b", []),
+        "arm_c": rows_by_arm.get("arm_c", []),
+    }
+    if campaign is not None:
+        dataset["campaign"] = campaign
+    return dataset
 
 
 class StatisticalReportTests(unittest.TestCase):
     def test_synthetic_report_is_explicitly_noninferential(self):
-        report = analyze_arms(generate_synthetic_benchmark_dataset(4))
+        report = analyze_arms(generate_synthetic_benchmark_dataset(4),
+                             bootstrap_rounds=0)
         markdown = render_markdown_report(report)
         self.assertFalse(report["inferential"])
         self.assertIn("NOT EXPERIMENTAL EVIDENCE", markdown)
@@ -33,41 +187,22 @@ class StatisticalReportTests(unittest.TestCase):
     def test_loader_preserves_pairing_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            runs = []
-            for variant in ("unconstrained", "syntax-only", "full-contract"):
-                runs.append(
-                    {
-                        "variant": variant,
-                        "intent_id": "rna-seq",
-                        "seed": 3,
-                        "model": "test-model",
-                        "success": variant != "unconstrained",
-                        "input_tokens": 10,
-                        "output_tokens": 5,
-                        "est_cost_usd": 0.1,
-                    }
-                )
-            (root / "results.json").write_text(json.dumps({"runs": runs}))
+            runs = [
+                run_record(variant, "rna-seq", 3, variant != "unconstrained")
+                for variant in ("unconstrained", "syntax-only", "full-contract")
+            ]
+            write_results(root, runs)
             dataset = load_benchmark_results(root)
-            self.assertEqual(validate_paired_dataset(dataset), [("test-model", "rna-seq", 3)])
+            self.assertEqual(validate_paired_dataset(dataset),
+                             [("test-model", "rna-seq", 3)])
             self.assertEqual(dataset["arm_b"][0]["intent_id"], "rna-seq")
 
     def test_loader_rejects_missing_pairing_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "results.json").write_text(
-                json.dumps(
-                    {
-                        "runs": [
-                            {
-                                "variant": "unconstrained",
-                                "success": True,
-                                "model": "m",
-                            }
-                        ]
-                    }
-                )
-            )
+            row = run_record("unconstrained", "rna-seq", 1, True)
+            row.pop("intent_id")
+            write_results(root, [row])
             dataset = load_benchmark_results(root)
             with self.assertRaises(AnalysisError):
                 validate_paired_dataset(dataset)
@@ -76,7 +211,7 @@ class StatisticalReportTests(unittest.TestCase):
         dataset = generate_synthetic_benchmark_dataset(3)
         dataset["arm_b"] = dataset["arm_b"][:-1]
         with self.assertRaisesRegex(AnalysisError, "not paired"):
-            analyze_arms(dataset)
+            analyze_arms(dataset, bootstrap_rounds=0)
 
     def test_duplicate_cell_fails_closed(self):
         dataset = generate_synthetic_benchmark_dataset(2)
@@ -149,9 +284,9 @@ class FormulaOracleTests(unittest.TestCase):
 
     def test_holm_step_down_known_ordering_monotonicity_and_cap(self):
         comparisons = {
-            "strong": {"p_value": 0.01},
-            "moderate": {"p_value": 0.04},
-            "null": {"p_value": 0.90},
+            "strong": {"p_value_exact": 0.01},
+            "moderate": {"p_value_exact": 0.04},
+            "null": {"p_value_exact": 0.90},
         }
         holm_adjust_p_values(comparisons)
         # m - rank multipliers: 3*0.01, 2*0.04, 1*0.90.
@@ -162,20 +297,92 @@ class FormulaOracleTests(unittest.TestCase):
         self.assertFalse(comparisons["moderate"]["significant"])
         self.assertFalse(comparisons["null"]["significant"])
         # Raw p-values are kept alongside the adjusted ones.
-        self.assertEqual(comparisons["strong"]["p_value"], 0.01)
+        self.assertEqual(comparisons["strong"]["p_value_exact"], 0.01)
 
         # 2*0.012 = 0.024 would undercut the first adjusted value (0.03);
         # the step-down running maximum must enforce monotonicity, and the
         # 1.0 cap must hold for multipliers that overflow.
         comparisons = {
-            "a": {"p_value": 0.01},
-            "b": {"p_value": 0.012},
-            "c": {"p_value": 0.50},
+            "a": {"p_value_exact": 0.01},
+            "b": {"p_value_exact": 0.012},
+            "c": {"p_value_exact": 0.50},
         }
         holm_adjust_p_values(comparisons)
         self.assertEqual(comparisons["a"]["p_value_holm"], 0.03)
         self.assertEqual(comparisons["b"]["p_value_holm"], 0.03)
         self.assertEqual(comparisons["c"]["p_value_holm"], 0.5)
+
+    def test_holm_boundary_uses_unrounded_value_and_keeps_tiny_p(self):
+        # An adjusted value that displays as 0.0500 but is actually below
+        # alpha must be significant (L12 boundary); a p below 5e-7 must not
+        # be recorded as an exact 0.0.
+        boundary = {"only": {"p_value_exact": 0.0499999 / 1.0}}
+        holm_adjust_p_values(boundary)
+        self.assertLess(boundary["only"]["p_value_holm"], ALPHA)
+        self.assertTrue(boundary["only"]["significant"])
+
+        tiny = {"only": {"p_value_exact": 1e-9}}
+        holm_adjust_p_values(tiny)
+        self.assertEqual(tiny["only"]["p_value_holm"], 1e-9)
+        self.assertGreater(tiny["only"]["p_value_holm"], 0.0)
+
+
+class BootstrapTests(unittest.TestCase):
+    """The bootstrap unit, its known percentiles, and the zero-round path."""
+
+    def test_cell_bootstrap_known_percentiles(self):
+        # Hardcoded from the documented percentile policy (2000 resamples,
+        # RNG seed 42, resampling n = len(data) cells with replacement). A
+        # mutant that resamples n/3 cannot reproduce these values.
+        mean, low, high = bootstrap_ci([0.0, 0.0, 0.0, 0.0, 1.0], rounds=2000)
+        self.assertEqual(mean, 0.2)
+        self.assertAlmostEqual(low, 0.0, places=12)
+        self.assertAlmostEqual(high, 0.6, places=12)
+
+        mean, low, high = bootstrap_ci([1.0] * 6 + [0.0] * 3, rounds=2000)
+        self.assertAlmostEqual(mean, 2 / 3, places=12)
+        self.assertAlmostEqual(low, 0.3333333333333333, places=12)
+        self.assertAlmostEqual(high, 0.8888888888888888, places=12)
+
+    def test_zero_rounds_skips_without_crashing(self):
+        mean, low, high = bootstrap_ci([0.0, 1.0], rounds=0)
+        self.assertEqual(mean, 0.5)
+        self.assertIsNone(low)
+        self.assertIsNone(high)
+        with self.assertRaises(AnalysisError):
+            bootstrap_ci([0.0, 1.0], rounds=-1)
+
+    def test_intent_cluster_bootstrap_preserves_all_seeds(self):
+        # Six intents × three seeds; intents 0-3 pass on every seed, 4-5 fail.
+        # Resampling (model, intent) clusters yields a wider interval than the
+        # cell bootstrap; the hardcoded values pin the cluster unit.
+        rows = [
+            {"model": "m", "intent_id": f"i{index}", "seed": seed,
+             "pass": index < 4}
+            for index in range(6)
+            for seed in (1, 2, 3)
+        ]
+        mean, low, high = intent_cluster_bootstrap_ci(rows, rounds=2000)
+        self.assertAlmostEqual(mean, 2 / 3, places=12)
+        self.assertAlmostEqual(low, 0.3333333333333333, places=12)
+        self.assertAlmostEqual(high, 1.0, places=12)
+
+        cell_low, cell_high = bootstrap_ci(
+            [1.0] * 12 + [0.0] * 6, rounds=2000
+        )[1:]
+        self.assertLess(cell_high - cell_low, high - low)
+
+    def test_analyze_arms_records_bootstrap_unit_and_refuses_foreign_rounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dataset = write_frozen_campaign(tmp, DISAGREEMENT_PATTERNS)
+            report = analyze_arms(dataset, bootstrap_rounds=0)
+        self.assertEqual(report["bootstrap"]["unit"], "cell")
+        self.assertEqual(report["bootstrap"]["rounds"], 0)
+        self.assertIn("skipped", report["bootstrap"]["note"])
+        with tempfile.TemporaryDirectory() as tmp:
+            dataset = write_frozen_campaign(tmp, DISAGREEMENT_PATTERNS)
+            with self.assertRaisesRegex(AnalysisError, "pre-registered"):
+                analyze_arms(dataset, bootstrap_rounds=500)
 
 
 class ArmsAblationHarnessTests(unittest.TestCase):
@@ -192,19 +399,15 @@ class ArmsAblationHarnessTests(unittest.TestCase):
             list(run_eval.ARMS),
             ["unconstrained", "syntax-only", "full-contract"],
         )
-        # The variants the loader recognises must equal the harness's arms:
-        # derived, not hand-copied (reuse-never-retype).
-        from statistical_report import load_benchmark_results as _load
-
         source = Path(statistical_report.__file__).read_text()
         for variant in run_eval.ARMS:
             self.assertIn(f'"{variant}"', source)
-        # The retired two-variant names must be gone from the mapping.
         for retired in ("naive-prompt", "cli", "full"):
             self.assertNotIn(f'"{retired}":', source)
 
     def test_analyze_arms_pairs_abc_on_synthetic_matched_set(self):
-        report = analyze_arms(generate_synthetic_benchmark_dataset(6))
+        report = analyze_arms(generate_synthetic_benchmark_dataset(6),
+                             bootstrap_rounds=0)
         for arm in ("arm_a", "arm_b", "arm_c"):
             self.assertIn(arm, report["metrics"])
             self.assertEqual(report["metrics"][arm]["total_samples"], 6)
@@ -215,21 +418,9 @@ class ArmsAblationHarnessTests(unittest.TestCase):
         # must now abort, never skip.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "results.json").write_text(
-                json.dumps(
-                    {
-                        "runs": [
-                            {
-                                "variant": "full",
-                                "intent_id": "rna-seq",
-                                "seed": 1,
-                                "model": "m",
-                                "success": True,
-                            }
-                        ]
-                    }
-                )
-            )
+            row = run_record("unconstrained", "rna-seq", 1, True)
+            row["variant"] = "full"
+            write_results(root, [row])
             with self.assertRaisesRegex(AnalysisError, "unknown variant"):
                 load_benchmark_results(root)
 
@@ -238,21 +429,7 @@ class ArmsAblationHarnessTests(unittest.TestCase):
         # empty arm_b/arm_c and a fail-closed report from the wrong layer.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "results.json").write_text(
-                json.dumps(
-                    {
-                        "runs": [
-                            {
-                                "variant": "unconstrained",
-                                "intent_id": "rna-seq",
-                                "seed": 1,
-                                "model": "m",
-                                "success": True,
-                            }
-                        ]
-                    }
-                )
-            )
+            write_results(root, [run_record("unconstrained", "rna-seq", 1, True)])
             dataset = load_benchmark_results(root)
             with self.assertRaisesRegex(AnalysisError, "arm_b has no benchmark runs"):
                 validate_paired_dataset(dataset)
@@ -271,22 +448,17 @@ class ArmFeedbackToggleTests(unittest.TestCase):
 
         source = Path(run_eval.__file__).read_text()
         self.assertIn('"--ai-contract-feedback"', source)
-        # The flag is added only for the full-contract (Arm C) variant.
         self.assertIn('variant == "full-contract"', source)
 
     def test_contract_feedback_flag_is_opt_in_default_off(self):
-        # The engine default (no flag) is Arm B; the flag must be added only
-        # for Arm C, else Arm B and Arm C collapse into one measurement.
         import run_eval
 
         source = Path(run_eval.__file__).read_text()
-        # The base command (shared by both CLI arms) does NOT carry the flag.
         shared = next(
             line for line in source.splitlines()
             if line.strip().startswith('cmd = [binary, "template"')
         )
         self.assertNotIn("--ai-contract-feedback", shared)
-        # The flag appears exactly once, inside the full-contract branch.
         self.assertEqual(source.count('"--ai-contract-feedback"'), 1)
 
 
@@ -322,16 +494,31 @@ class ExactMcNemarTests(unittest.TestCase):
         res = mcnemar_exact([True, False], [True, False])
         self.assertEqual(res["p_value_exact"], 1.0)
 
-    def test_analyze_arms_reports_exact_and_holm_family(self):
-        report = analyze_arms(generate_synthetic_benchmark_dataset(6))
+    def test_analyze_arms_reports_exact_primary_and_edwards_sensitivity(self):
+        report = analyze_arms(generate_synthetic_benchmark_dataset(6),
+                             bootstrap_rounds=0)
         for comparison in report["comparisons"].values():
             self.assertIn("p_value_exact", comparison)
-            self.assertIn("p_value_holm_exact", comparison)
-            self.assertIsInstance(comparison["significant_exact"], bool)
-            self.assertGreaterEqual(comparison["p_value_holm_exact"],
+            self.assertIn("p_value_holm", comparison)
+            self.assertIsInstance(comparison["significant"], bool)
+            self.assertIn("p_value_chi2", comparison)
+            self.assertIn("p_value_holm_chi2", comparison)
+            self.assertIsInstance(comparison["significant_chi2_sensitivity"], bool)
+            # No generic p_value key can be read as the Edwards result.
+            self.assertNotIn("p_value", comparison)
+            self.assertEqual(comparison["p_value_holm"],
+                             comparison["p_value_holm_exact"])
+            self.assertEqual(comparison["significant"],
+                             comparison["significant_exact"])
+            self.assertGreaterEqual(comparison["p_value_holm"],
                                     comparison["p_value_exact"])
         self.assertEqual(set(report["intent_level_sensitivity"]),
                          {"all", "any", "majority"})
+        self.assertEqual(report["primary_test"], PRIMARY_TEST)
+        self.assertEqual(report["primary_contrast"], PRIMARY_CONTRAST)
+        self.assertTrue(
+            report["comparisons"][PRIMARY_CONTRAST]["is_primary_contrast"]
+        )
 
     def test_intent_level_sensitivity_collapses_seeds(self):
         dataset = {"evidence_mode": "measured_results", "inferential": True,
@@ -346,10 +533,508 @@ class ExactMcNemarTests(unittest.TestCase):
         sensitivity = intent_level_sensitivity(dataset)
         for rule in ("all", "any", "majority"):
             comparison = sensitivity[rule]["arm_c_vs_arm_b"]
-            # b = B-fail/C-pass, c = B-pass/C-fail: B always passes, C never does.
             self.assertEqual((comparison["b"], comparison["c"]), (0, 2))
-            # N reduces to the number of intents (2): p = 2*(1/4) = 0.5.
             self.assertAlmostEqual(comparison["p_value_exact"], 0.5, places=12)
+
+    def test_intent_rules_are_distinct(self):
+        # Four intents where all/any/majority disagree:
+        #   all: (b,c)=(1,0); any: (1,2); majority: (1,1).
+        # A mutant that wires every rule to `any` yields (1,2) three times.
+        seeds = {
+            # intent: (B outcomes, C outcomes)
+            "i1": ([True, False, False], [True, True, True]),
+            "i2": ([True, True, False], [False, False, False]),
+            "i3": ([False, False, False], [True, False, False]),
+            "i4": ([True, False, False], [False, False, False]),
+        }
+        dataset = {"evidence_mode": "measured_results", "inferential": True,
+                   "source_files": [], "arm_a": [], "arm_b": [], "arm_c": []}
+        for index, (intent, (b_outcomes, c_outcomes)) in enumerate(seeds.items()):
+            for seed_index, seed in enumerate((1, 2, 3)):
+                dataset["arm_a"].append({"model": "m", "intent_id": intent,
+                                         "seed": seed, "pass": False})
+                dataset["arm_b"].append({"model": "m", "intent_id": intent,
+                                         "seed": seed,
+                                         "pass": b_outcomes[seed_index]})
+                dataset["arm_c"].append({"model": "m", "intent_id": intent,
+                                         "seed": seed,
+                                         "pass": c_outcomes[seed_index]})
+        sensitivity = intent_level_sensitivity(dataset)
+        observed = {
+            rule: (comparisons["arm_c_vs_arm_b"]["b"],
+                   comparisons["arm_c_vs_arm_b"]["c"])
+            for rule, comparisons in sensitivity.items()
+        }
+        self.assertEqual(observed, {"all": (1, 0), "any": (1, 2),
+                                    "majority": (1, 1)})
+
+
+class PrimaryVerdictSurfaceTests(unittest.TestCase):
+    """C1: every surface reports the exact-Holm verdict as primary.
+
+    The fixture reproduces the audit's disagreement: exact Holm p = 0.048283
+    (significant) vs Edwards Holm p = 0.051218 (not significant).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.dataset = write_frozen_campaign(cls._tmp.name,
+                                            DISAGREEMENT_PATTERNS)
+        cls.report = analyze_arms(cls.dataset, bootstrap_rounds=0)
+        cls.comparison = cls.report["comparisons"][PRIMARY_CONTRAST]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_fixture_reproduces_the_exact_vs_edwards_disagreement(self):
+        self.assertEqual((self.comparison["b"], self.comparison["c"]), (31, 14))
+        self.assertAlmostEqual(self.comparison["p_value_exact"],
+                               0.016094360031274846, places=12)
+        self.assertAlmostEqual(self.comparison["p_value_chi2"],
+                               0.017072641081255675, places=12)
+        self.assertLess(self.comparison["p_value_holm"], 0.05)
+        self.assertGreaterEqual(self.comparison["p_value_holm_chi2"], 0.05)
+
+    def test_json_primary_is_exact_and_edwards_is_plainly_named(self):
+        self.assertIs(self.comparison["significant"], True)
+        self.assertIs(self.comparison["significant_chi2_sensitivity"], False)
+        self.assertNotIn("p_value", self.comparison)
+        self.assertEqual(self.report["primary_test"], PRIMARY_TEST)
+        self.assertEqual(self.report["primary_contrast"], PRIMARY_CONTRAST)
+        self.assertEqual(self.report["sensitivity_test"],
+                         statistical_report.SENSITIVITY_TEST)
+        # Every comparison is JSON-serializable and unambiguous.
+        payload = json.loads(json.dumps(self.report))
+        for comparison in payload["comparisons"].values():
+            self.assertNotIn("p_value", comparison)
+
+    def test_markdown_exact_table_says_yes_and_edwards_table_says_no(self):
+        markdown = render_markdown_report(self.report)
+        self.assertIn("PRE-REGISTERED PRIMARY", markdown)
+        exact_row = next(
+            line for line in markdown.splitlines()
+            if "ARM C VS ARM B" in line and "PRE-REGISTERED PRIMARY" in line
+        )
+        self.assertIn("31 / 14", exact_row)
+        self.assertIn("**YES** (Holm exact p < 0.05)", exact_row)
+
+        sensitivity = markdown.split(
+            "Sensitivity — asymptotic Edwards", 1
+        )[1].split("##", 1)[0]
+        edwards_row = next(
+            line for line in sensitivity.splitlines()
+            if "ARM C VS ARM B" in line
+        )
+        self.assertIn("| no |", edwards_row)
+        self.assertIn("NOT the primary test", markdown)
+
+    def test_console_primary_block_uses_exact_and_labels_edwards(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            print_console_report(self.report)
+        output = buffer.getvalue()
+
+        primary_block = output.split(
+            "Sensitivity — Edwards", 1
+        )[0]
+        primary_row = next(
+            line for line in primary_block.splitlines()
+            if "arm_c_vs_arm_b [PRIMARY]" in line
+        )
+        self.assertIn("b=31 c=14", primary_row)
+        self.assertIn("SIGNIFICANT", primary_row)
+        self.assertIn("exact p=", primary_row)
+        self.assertIn("holm exact p=", primary_row)
+
+        sensitivity_block = output.split("Sensitivity — Edwards", 1)[1]
+        edwards_row = next(
+            line for line in sensitivity_block.splitlines()
+            if "arm_c_vs_arm_b [primary contrast]" in line
+        )
+        self.assertIn("NOT SIGNIFICANT", edwards_row)
+        self.assertIn("sensitivity only", edwards_row)
+
+    def test_plan_is_validated_and_reported(self):
+        plan = self.report["plan"]
+        self.assertEqual(plan["status"], "validated")
+        self.assertEqual(self.report["primary_label"], "pre-registered")
+        self.assertEqual(plan["specified_intents"], 33)
+        self.assertEqual(plan["vague_intents"], 3)
+        self.assertEqual(plan["planned_cells_per_arm"]["primary_specified"], 99)
+        self.assertEqual(plan["planned_cells_per_arm"]["all"], 108)
+        self.assertEqual(self.report["paired_cells"], 99)
+        self.assertEqual(self.report["all_cells_per_arm"], 108)
+        campaign = self.report["campaign"]
+        self.assertEqual(campaign["seeds"]["values"], [1, 2, 3])
+        self.assertEqual(campaign["provider"], "test-provider")
+        self.assertEqual(campaign["model"], "test-model")
+        self.assertEqual(campaign["run_order"], "interleaved")
+        markdown = render_markdown_report(self.report)
+        self.assertIn("Analysis provenance and plan validation", markdown)
+        for needle in ("Planned N", "harness_sha256", "binary_sha256",
+                       "cell_plan_sha256", "Limitations"):
+            self.assertIn(needle, markdown)
+
+
+class PlanGuardTests(unittest.TestCase):
+    """H2/M4: a dataset that is not the frozen v2 plan fails closed."""
+
+    def test_missing_cells_in_all_arms_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+            dropped_intent = "qc-fastp-multiqc"
+            runs = [run for run in runs if run["intent_id"] != dropped_intent]
+            write_results(root, runs, frozen_campaign_metadata())
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "frozen v2 cell plan"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_wrong_seed_plan_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            campaign = frozen_campaign_metadata()
+            campaign["seeds"] = 2
+            write_results(root, frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                          campaign)
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "seed plan"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_foreign_intent_hash_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            campaign = frozen_campaign_metadata()
+            campaign["intents_sha256"] = "0" * 64
+            write_results(root, frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                          campaign)
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "intents_sha256"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_multi_model_without_a_label_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+            for run in runs:
+                if run["intent_id"] == "qc-fastp-multiqc":
+                    run["model"] = "second-model"
+            write_results(root, runs, frozen_campaign_metadata())
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "multi_model_label"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_strict_mode_refuses_a_dataset_without_campaign_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [
+                run_record(variant, "rna-seq", 1, variant != "unconstrained")
+                for variant in ("unconstrained", "syntax-only", "full-contract")
+            ]
+            write_results(root, runs)
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "campaign metadata"):
+                analyze_arms(dataset, bootstrap_rounds=0, require_plan=True)
+
+    def test_explicit_opt_out_labels_a_non_frozen_dataset_exploratory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [
+                run_record(variant, "rna-seq", 1, variant != "unconstrained")
+                for variant in ("unconstrained", "syntax-only", "full-contract")
+            ]
+            write_results(root, runs)
+            dataset = load_benchmark_results(root)
+            report = analyze_arms(dataset, bootstrap_rounds=0,
+                                  require_plan=False)
+            self.assertEqual(report["primary_label"], "exploratory")
+            self.assertEqual(report["plan"]["status"], "not_applicable")
+
+
+class LoaderConsistencyTests(unittest.TestCase):
+    """M6/L10: layer (c) is primary; types are validated at the boundary."""
+
+    def test_success_field_disagreement_is_flagged_and_layer_c_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [
+                run_record(
+                    variant, "rna-seq", 1, passed=True,
+                    gates=True, fidelity=True, guard=False, success=True,
+                )
+                for variant in ("unconstrained", "syntax-only", "full-contract")
+            ]
+            write_results(root, runs)
+            dataset = load_benchmark_results(root)
+        # The recorded success says pass; layer (c) fails on the guard.
+        self.assertTrue(dataset["arm_b"][0]["recorded_success"])
+        self.assertFalse(dataset["arm_b"][0]["pass"])
+        report = analyze_arms(dataset, bootstrap_rounds=0, require_plan=False)
+        for arm in ("arm_a", "arm_b", "arm_c"):
+            self.assertEqual(report["metrics"][arm]["pass_count"], 0)
+        consistency = report["judge_consistency"]
+        self.assertEqual(consistency["primary_pass_source"], "layer_c")
+        self.assertEqual(consistency["disagreement_count"], 3)
+        self.assertFalse(consistency["recorded_success_agrees"])
+        markdown = render_markdown_report(report)
+        self.assertIn("Judge consistency warning", markdown)
+        self.assertIn("disagree", markdown)
+
+    def test_zero_token_non_generated_cell_stays_in_n_as_a_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [
+                run_record("unconstrained", "rna-seq", 1, False),
+                run_record("syntax-only", "rna-seq", 1, True),
+                run_record("full-contract", "rna-seq", 1, False,
+                           generated=False, input_tokens=0, output_tokens=0,
+                           error="generation timed out"),
+            ]
+            write_results(root, runs)
+            dataset = load_benchmark_results(root)
+        # The loader must keep the zero-token cell (ITT), not drop it.
+        self.assertEqual(len(dataset["arm_c"]), 1)
+        report = analyze_arms(dataset, bootstrap_rounds=0, require_plan=False)
+        self.assertEqual(report["metrics"]["arm_c"]["total_samples"], 1)
+        self.assertEqual(report["metrics"]["arm_c"]["pass_count"], 0)
+        comparison = report["comparisons"]["arm_c_vs_arm_b"]
+        # B passes, C's zero-token transport cell fails: c (B-only pass) = 1.
+        self.assertEqual((comparison["b"], comparison["c"]), (0, 1))
+
+    def test_boolean_and_seed_types_are_validated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = run_record("unconstrained", "rna-seq", 1, True)
+            row["success"] = "false"  # truthy string must never become a pass
+            write_results(root, [row])
+            with self.assertRaisesRegex(AnalysisError, "JSON boolean"):
+                load_benchmark_results(root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = run_record("unconstrained", "rna-seq", 1, True)
+            row["seed"] = True  # bool is an int subclass; reject explicitly
+            write_results(root, [row])
+            with self.assertRaisesRegex(AnalysisError, "seed must be"):
+                load_benchmark_results(root)
+
+    def test_multiple_results_files_are_never_combined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("a", "b"):
+                sub = root / name
+                sub.mkdir()
+                write_results(sub, [run_record("unconstrained", "i", 1, True)])
+            with self.assertRaisesRegex(AnalysisError, "never combined"):
+                load_benchmark_results(root)
+
+    def test_session_archive_error_is_read_for_the_predicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [
+                run_record("unconstrained", "rna-seq", 1, False),
+                run_record("syntax-only", "rna-seq", 1, True),
+                run_record("full-contract", "rna-seq", 1, False,
+                           generated=False, input_tokens=0, output_tokens=0,
+                           error=None, session_error=None),
+            ]
+            write_results(root, runs)
+            run_dir = root / "test-model__full-contract__rna-seq__s1"
+            run_dir.mkdir()
+            (run_dir / "session.json").write_text(json.dumps(
+                {"error": "error sending request for url (https://api.example/v1)"}
+            ))
+            dataset = load_benchmark_results(root)
+        row = dataset["arm_c"][0]
+        self.assertIn("error sending request", row["session_error"])
+        # The URL must never reach a report surface.
+        self.assertNotIn("https://", row["session_error"])
+        self.assertTrue(is_infrastructure_failure(row))
+
+
+class PerProtocolTests(unittest.TestCase):
+    """H3: the pre-registered §6 infrastructure predicate and its paired run."""
+
+    def _row(self, **overrides):
+        row = {
+            "model": "m",
+            "intent_id": "i",
+            "seed": 1,
+            "generated": False,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "error": "generation timed out",
+            "session_error": None,
+        }
+        row.update(overrides)
+        return row
+
+    def test_predicate_clause_matrix(self):
+        self.assertTrue(is_infrastructure_failure(self._row()))
+        # Each clause alone is enough to retain the cell.
+        self.assertFalse(is_infrastructure_failure(self._row(generated=True)))
+        self.assertFalse(is_infrastructure_failure(self._row(input_tokens=1)))
+        self.assertFalse(is_infrastructure_failure(self._row(output_tokens=1)))
+        self.assertFalse(is_infrastructure_failure(
+            self._row(error="no .oxoflow file produced")))
+        self.assertFalse(is_infrastructure_failure(
+            self._row(error="template exited 1")))
+        self.assertFalse(is_infrastructure_failure(
+            self._row(error="Agent exceeded max rounds (10)")))
+        self.assertFalse(is_infrastructure_failure(self._row(error=None)))
+
+    def test_transport_timeout_and_http_status_strings(self):
+        for error in (
+            "generation timed out",
+            "request timed out",
+            "HTTP 502 Bad Gateway",
+            "HTTP 429 Too Many Requests",
+            "connection reset by peer",
+            "error sending request for url",
+        ):
+            self.assertTrue(is_infrastructure_failure(self._row(error=error)),
+                            error)
+        # The session archive is part of the recorded evidence.
+        self.assertTrue(is_infrastructure_failure(
+            self._row(error=None, session_error="remote end closed connection")))
+
+    def test_paired_analysis_drops_infrastructure_pairs_only(self):
+        def arm_rows(passes):
+            rows = []
+            for index, passed in enumerate(passes):
+                rows.append({
+                    "model": "m", "intent_id": f"i{index}", "seed": 1,
+                    "pass": passed, "generated": True,
+                    "input_tokens": 10, "output_tokens": 5,
+                    "error": None, "session_error": None,
+                })
+            return rows
+
+        dataset = measured_dataset({
+            "arm_a": arm_rows([False, False, False, False]),
+            "arm_b": [
+                # i0: B pass/C pass; i1: B fail/C pass; i2: B infrastructure;
+                # i3: B pass/C content failure (retained).
+                {"model": "m", "intent_id": "i0", "seed": 1, "pass": True,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": None, "session_error": None},
+                {"model": "m", "intent_id": "i1", "seed": 1, "pass": False,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": None, "session_error": None},
+                {"model": "m", "intent_id": "i2", "seed": 1, "pass": False,
+                 "generated": False, "input_tokens": 0, "output_tokens": 0,
+                 "error": "HTTP 502 Bad Gateway", "session_error": None},
+                {"model": "m", "intent_id": "i3", "seed": 1, "pass": True,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": None, "session_error": None},
+            ],
+            "arm_c": [
+                {"model": "m", "intent_id": "i0", "seed": 1, "pass": True,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": None, "session_error": None},
+                {"model": "m", "intent_id": "i1", "seed": 1, "pass": True,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": None, "session_error": None},
+                {"model": "m", "intent_id": "i2", "seed": 1, "pass": True,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": None, "session_error": None},
+                {"model": "m", "intent_id": "i3", "seed": 1, "pass": False,
+                 "generated": True, "input_tokens": 10, "output_tokens": 5,
+                 "error": "no .oxoflow file produced", "session_error": None},
+            ],
+        })
+        result = per_protocol_sensitivity(dataset)
+        self.assertEqual(result["status"], "computed")
+        self.assertEqual(result["infrastructure_cells"]["arm_b"]["count"], 1)
+        self.assertEqual(result["infrastructure_cells"]["arm_c"]["count"], 0)
+        comparison = result["comparisons"]["arm_c_vs_arm_b"]
+        # i2 (infrastructure) is the only dropped pair; the content failure
+        # at i3 stays in and is counted as c.
+        self.assertEqual(comparison["paired_cells"], 3)
+        self.assertEqual(comparison["dropped_pairs"], 1)
+        self.assertEqual((comparison["b"], comparison["c"]), (1, 1))
+
+    def test_per_protocol_is_unavailable_without_generation_metadata(self):
+        result = per_protocol_sensitivity(measured_dataset({
+            "arm_a": [{"model": "m", "intent_id": "i", "seed": 1, "pass": True}],
+            "arm_b": [{"model": "m", "intent_id": "i", "seed": 1, "pass": True}],
+            "arm_c": [{"model": "m", "intent_id": "i", "seed": 1, "pass": True}],
+        }))
+        self.assertEqual(result["status"], "unavailable")
+
+    def test_per_protocol_keys_include_the_model(self):
+        # Two models sharing one intent/seed must stay distinct (M7).
+        rows = []
+        for model, passed in (("model-a", True), ("model-b", False)):
+            rows.append({
+                "model": model, "intent_id": "i", "seed": 1,
+                "pass": passed, "generated": True,
+                "input_tokens": 1, "output_tokens": 1,
+                "error": None, "session_error": None,
+            })
+        dataset = measured_dataset({
+            "arm_a": [dict(row) for row in rows],
+            "arm_b": [dict(row) for row in rows],
+            "arm_c": [dict(row) for row in rows],
+        })
+        result = per_protocol_sensitivity(dataset)
+        self.assertEqual(
+            result["comparisons"]["arm_c_vs_arm_b"]["paired_cells"], 2
+        )
+
+
+class ModelAwareGroupingTests(unittest.TestCase):
+    def test_intent_level_groups_by_model_and_intent(self):
+        dataset = {"evidence_mode": "measured_results", "inferential": True,
+                   "source_files": [], "arm_a": [], "arm_b": [], "arm_c": []}
+        for model in ("model-a", "model-b"):
+            for arm, passed in (("arm_a", False), ("arm_b", True),
+                                ("arm_c", bool(model == "model-a"))):
+                dataset[arm].append({
+                    "model": model, "intent_id": "same-intent", "seed": 1,
+                    "pass": passed,
+                })
+        sensitivity = intent_level_sensitivity(dataset)
+        comparison = sensitivity["all"]["arm_c_vs_arm_b"]
+        # Two (model, intent) clusters, not one overwritten cell: both B
+        # clusters pass, only model-a passes in C -> one discordant c.
+        self.assertEqual((comparison["b"], comparison["c"]), (0, 1))
+
+
+class TierRateTests(unittest.TestCase):
+    def test_per_tier_rates_count_layer_c_over_specified_rows(self):
+        rows = {
+            "arm_a": [
+                {"tier": "easy", "pass": True},
+                {"tier": "easy", "pass": False},
+                {"tier": "hard", "pass": False},
+            ],
+            "arm_b": [
+                {"tier": "easy", "pass": True},
+                {"tier": "easy", "pass": True},
+                {"tier": "hard", "pass": False},
+            ],
+            "arm_c": [
+                {"tier": "easy", "pass": True},
+                {"tier": "easy", "pass": True},
+                {"tier": "hard", "pass": True},
+            ],
+        }
+        table = per_tier_rates(rows)
+        self.assertEqual(table["status"], "computed")
+        self.assertEqual(table["tiers"], ["easy", "hard"])
+        self.assertEqual(table["arms"]["arm_a"]["easy"]["pass_count"], 1)
+        self.assertEqual(table["arms"]["arm_b"]["easy"]["pass_count"], 2)
+        self.assertEqual(table["arms"]["arm_c"]["hard"]["pass_count"], 1)
+
+    def test_synthetic_report_renders_the_tier_table(self):
+        report = analyze_arms(generate_synthetic_benchmark_dataset(6),
+                             bootstrap_rounds=0)
+        self.assertEqual(report["per_tier_rates"]["status"], "computed")
+        markdown = render_markdown_report(report)
+        self.assertIn("Per-tier pass rates", markdown)
 
 
 class VaguePopulationTests(unittest.TestCase):
@@ -391,7 +1076,8 @@ class VaguePopulationTests(unittest.TestCase):
         return dataset
 
     def test_vague_cells_are_excluded_from_primary_metrics_and_tests(self):
-        report = analyze_arms(self._measured_dataset())
+        report = analyze_arms(self._measured_dataset(), bootstrap_rounds=0,
+                              require_plan=False)
         self.assertEqual(report["paired_cells"], 1)
         for arm in ("arm_a", "arm_b", "arm_c"):
             self.assertEqual(report["metrics"][arm]["total_samples"], 1)
@@ -400,7 +1086,8 @@ class VaguePopulationTests(unittest.TestCase):
         self.assertEqual(comparison["p_value_exact"], 1.0)
 
     def test_vague_cells_are_reported_descriptively(self):
-        report = analyze_arms(self._measured_dataset())
+        report = analyze_arms(self._measured_dataset(), bootstrap_rounds=0,
+                              require_plan=False)
         vague = report["vague_only"]
         self.assertIsNotNone(vague)
         self.assertEqual(vague["arms"]["arm_a"]["pass_count"], 0)
@@ -409,7 +1096,8 @@ class VaguePopulationTests(unittest.TestCase):
         self.assertIn("never compared", vague["description"])
 
     def test_with_vague_sensitivity_includes_them_and_is_labeled(self):
-        report = analyze_arms(self._measured_dataset())
+        report = analyze_arms(self._measured_dataset(), bootstrap_rounds=0,
+                              require_plan=False)
         sensitivity = report["with_vague_sensitivity"]
         self.assertIsNotNone(sensitivity)
         self.assertIn("SENSITIVITY ONLY", sensitivity["description"])
@@ -418,7 +1106,10 @@ class VaguePopulationTests(unittest.TestCase):
         self.assertEqual((comparison["b"], comparison["c"]), (1, 0))
 
     def test_markdown_labels_every_population(self):
-        markdown = render_markdown_report(analyze_arms(self._measured_dataset()))
+        markdown = render_markdown_report(
+            analyze_arms(self._measured_dataset(), bootstrap_rounds=0,
+                         require_plan=False)
+        )
         self.assertIn("EXCLUDED from the primary", markdown)
         self.assertIn("Vague intents (descriptive only)", markdown)
         self.assertIn("Sensitivity: all cells including vague", markdown)
@@ -437,7 +1128,7 @@ class VaguePopulationTests(unittest.TestCase):
                 "model": "m", "intent_id": "vague", "seed": 1,
                 "pass": True, "vague": True, "tokens": 1, "cost": 0.0,
             })
-        report = analyze_arms(dataset)
+        report = analyze_arms(dataset, bootstrap_rounds=0, require_plan=False)
         self.assertEqual(report["metrics"], {})
         self.assertEqual(report["comparisons"], {})
         self.assertIn("vague-only", report["primary_unavailable"])
@@ -452,7 +1143,8 @@ class VaguePopulationTests(unittest.TestCase):
     def test_exclude_vague_false_preserves_the_historical_all_cells_view(self):
         # posthoc_analysis.py selects its own populations (including the
         # vague-only subset), so it must still be able to analyze all cells.
-        report = analyze_arms(self._measured_dataset(), exclude_vague=False)
+        report = analyze_arms(self._measured_dataset(), bootstrap_rounds=0,
+                              exclude_vague=False, require_plan=False)
         self.assertFalse(report["exclude_vague"])
         self.assertEqual(report["paired_cells"], 2)
         self.assertEqual(report["metrics"]["arm_a"]["total_samples"], 2)
@@ -466,20 +1158,10 @@ class VaguePopulationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             runs = [
-                {
-                    "variant": variant,
-                    "intent_id": "vague",
-                    "seed": 1,
-                    "model": "test-model",
-                    "success": True,
-                    "vague": True,
-                    "input_tokens": 1,
-                    "output_tokens": 1,
-                    "est_cost_usd": 0.0,
-                }
+                run_record(variant, "vague", 1, True, vague=True)
                 for variant in ("unconstrained", "syntax-only", "full-contract")
             ]
-            (root / "results.json").write_text(json.dumps({"runs": runs}))
+            write_results(root, runs)
             dataset = load_benchmark_results(root)
         self.assertTrue(dataset["arm_a"][0]["vague"])
 
@@ -524,7 +1206,8 @@ class SuccessDecompositionTests(unittest.TestCase):
         return dataset
 
     def test_layers_are_cumulative_and_guard_blocks_are_isolated(self):
-        report = analyze_arms(self._dataset(), exclude_vague=False)
+        report = analyze_arms(self._dataset(), bootstrap_rounds=0,
+                              exclude_vague=False, require_plan=False)
         for arm in ("arm_a", "arm_b", "arm_c"):
             decomposition = report["metrics"][arm]["success_decomposition"]
             layers = decomposition["layers"]
@@ -549,9 +1232,9 @@ class SuccessDecompositionTests(unittest.TestCase):
                 row.pop("method_guard_pass")
                 row.pop("method_guard_reported")
                 row.pop("method_forbidden")
-                # Legacy judge: success == gates AND fidelity.
                 row["pass"] = row["gates_pass"] and row["fidelity_pass"]
-        report = analyze_arms(dataset, exclude_vague=False)
+        report = analyze_arms(dataset, bootstrap_rounds=0,
+                              exclude_vague=False, require_plan=False)
         decomposition = report["metrics"]["arm_b"]["success_decomposition"]
         layers = decomposition["layers"]
         self.assertEqual(layers["gates_fidelity"]["pass_count"], 2)
@@ -565,7 +1248,8 @@ class SuccessDecompositionTests(unittest.TestCase):
 
     def test_markdown_renders_the_decomposition_and_its_limits(self):
         markdown = render_markdown_report(
-            analyze_arms(self._dataset(), exclude_vague=False)
+            analyze_arms(self._dataset(), bootstrap_rounds=0,
+                         exclude_vague=False, require_plan=False)
         )
         self.assertIn("Success decomposition (cumulative judge layers)", markdown)
         self.assertIn("(a) gates only", markdown)
@@ -583,7 +1267,8 @@ class SuccessDecompositionTests(unittest.TestCase):
                 row.pop("method_forbidden")
                 row["pass"] = row["gates_pass"] and row["fidelity_pass"]
         markdown = render_markdown_report(
-            analyze_arms(dataset, exclude_vague=False)
+            analyze_arms(dataset, bootstrap_rounds=0,
+                         exclude_vague=False, require_plan=False)
         )
         self.assertIn("legacy judge v1 data", markdown)
         self.assertIn("layer (c) equals layer (b)", markdown)
@@ -593,10 +1278,11 @@ class HistoricalV1RegressionTests(unittest.TestCase):
     """The committed 2026-11-28 analysis must not change under v2 judging.
 
     Re-derives the all-cells statistics from the committed sanitized
-    manifest and requires exact equality with the committed stats artifact
+    manifest and requires equality with the committed stats artifact
     (pass counts, raw/Edwards/exact/Holm p-values, discordant pairs). The
-    v2 method guard must be a no-op on these legacy rows (no row carries a
-    guard verdict; layer c equals layer b).
+    renamed keys carry the same numbers: ``p_value_chi2``/``p_value_holm_chi2``
+    are the historical Edwards family; ``p_value_exact``/``p_value_holm`` are
+    the exact family that is now the generic primary.
     """
 
     @staticmethod
@@ -612,7 +1298,8 @@ class HistoricalV1RegressionTests(unittest.TestCase):
 
     def test_recomputation_matches_the_committed_all_cells_statistics(self):
         dataset, committed = self._committed()
-        report = analyze_arms(dataset, exclude_vague=False)
+        report = analyze_arms(dataset, bootstrap_rounds=0,
+                              exclude_vague=False)
         for arm in ("arm_a", "arm_b", "arm_c"):
             self.assertEqual(
                 report["metrics"][arm]["pass_count"],
@@ -626,13 +1313,20 @@ class HistoricalV1RegressionTests(unittest.TestCase):
             )
         for pair, expected in committed["comparisons"].items():
             actual = report["comparisons"][pair]
-            for key in ("b", "c", "p_value", "p_value_exact",
-                        "p_value_holm", "p_value_holm_exact"):
-                self.assertEqual(actual[key], expected[key], f"{pair}.{key}")
+            self.assertEqual(actual["b"], expected["b"], pair)
+            self.assertEqual(actual["c"], expected["c"], pair)
+            self.assertEqual(actual["p_value_exact"],
+                             expected["p_value_exact"], pair)
+            self.assertEqual(actual["p_value_chi2"], expected["p_value"], pair)
+            self.assertEqual(round(actual["p_value_holm_chi2"], 6),
+                             expected["p_value_holm"], pair)
+            self.assertEqual(round(actual["p_value_holm"], 6),
+                             expected["p_value_holm_exact"], pair)
 
     def test_legacy_rows_are_not_retroactively_guarded(self):
         dataset, _ = self._committed()
-        report = analyze_arms(dataset, exclude_vague=False)
+        report = analyze_arms(dataset, bootstrap_rounds=0,
+                              exclude_vague=False)
         for arm in ("arm_a", "arm_b", "arm_c"):
             decomposition = report["metrics"][arm]["success_decomposition"]
             self.assertEqual(decomposition["method_guard_blocked"], 0, arm)
@@ -644,6 +1338,43 @@ class HistoricalV1RegressionTests(unittest.TestCase):
                 arm,
             )
         self.assertEqual(report["judge"]["method_guard_reported_cells"], 0)
+
+
+class CliWiringTests(unittest.TestCase):
+    """The CLI must wire the same primary semantics and fail closed on input."""
+
+    def test_synthetic_cli_writes_both_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "stats.json"
+            out_md = Path(tmp) / "stats.md"
+            argv = [sys.argv[0], "--synthetic-fixture",
+                    "--bootstrap-rounds", "0",
+                    "--out-json", str(out_json), "--out-md", str(out_md)]
+            buffer = io.StringIO()
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(buffer):
+                statistical_report.main()
+            payload = json.loads(out_json.read_text())
+            self.assertEqual(payload["primary_test"], PRIMARY_TEST)
+            self.assertIn("PRIMARY", buffer.getvalue())
+            self.assertIn("Synthetic Statistical Analysis Fixture",
+                          out_md.read_text())
+
+    def test_cli_refuses_a_non_frozen_results_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = [
+                run_record(variant, "rna-seq", 1, variant != "unconstrained")
+                for variant in ("unconstrained", "syntax-only", "full-contract")
+            ]
+            write_results(Path(tmp), runs)
+            argv = [sys.argv[0], "--results-dir", tmp]
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    statistical_report.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("campaign metadata", stderr.getvalue())
 
 
 if __name__ == "__main__":
