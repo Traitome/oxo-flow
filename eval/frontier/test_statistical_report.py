@@ -1589,6 +1589,29 @@ class CliWiringTests(unittest.TestCase):
             self.assertIn("Synthetic Statistical Analysis Fixture",
                           out_md.read_text())
 
+    def test_cli_analyzes_a_run_eval_shaped_campaign(self):
+        # D1 end-to-end: the frozen §8 command must accept the harness's real
+        # `sha256:`-prefixed payload and produce the pre-registered analysis.
+        with tempfile.TemporaryDirectory() as tmp:
+            dataset = write_frozen_campaign(tmp, DISAGREEMENT_PATTERNS)
+            self.assertEqual(dataset["campaign"]["intents_sha256"],
+                             _fixture_sha256())
+            out_json = Path(tmp) / "stats.json"
+            out_md = Path(tmp) / "stats.md"
+            argv = [sys.argv[0], "--results-dir", tmp,
+                    "--bootstrap-rounds", "0",
+                    "--out-json", str(out_json), "--out-md", str(out_md)]
+            with patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                statistical_report.main()
+            payload = json.loads(out_json.read_text())
+            self.assertEqual(payload["plan"]["status"], "validated")
+            self.assertEqual(payload["primary_label"], "pre-registered")
+            self.assertEqual(payload["paired_cells"], 99)
+            self.assertEqual(payload["campaign"]["intents_sha256"],
+                             _fixture_sha256())
+            self.assertIn("PRE-REGISTERED PRIMARY", out_md.read_text())
+
     def test_cli_refuses_a_non_frozen_results_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             runs = [
