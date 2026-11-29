@@ -355,3 +355,79 @@ unchanged and remains **not confirmatory**.
   flags, or parameters; gate correlation is unchanged; no v2 campaign has
   run; PR-05 remains pending and nothing here is confirmatory or
   publication-ready.
+
+## 10. L3c contract-feedback, E017, and proprietary-tool knowledge (2026-11-29)
+
+This section records the L3 product-defect fixes from §4. The historical
+#1395 campaign data is **not re-scored** and no provider call was made; the
+AI-ablation verdict is unchanged and remains **not confirmatory**.
+
+- **Advisory findings no longer masquerade as hard contract feedback.**
+  The Arm C toggle (`--ai-contract-feedback`) now builds its feedback at a
+  single shared entry point, `contract_feedback_errors` in
+  `crates/oxo-flow-cli/src/commands/ai_template.rs`, and retains only
+  blocking findings: proven BioType violations (`TYPE-001`..`TYPE-007` and
+  the non-advisory resolution codes), domain scientific-parameter `SCI-*`
+  findings, and deep-check errors (`D001`). Dropped as advisory: deep-check
+  warnings D002–D006 (including the D003 binary-not-in-PATH and D004
+  reference-path-not-found findings that exhausted the round budget on 9
+  gate-success cells), unverifiable-edge `TYPE-008`/`TYPE-009`/`TYPE-010`,
+  and the six operational `SCI-*` advisories now enumerated once in
+  `oxo_flow_core::scientific_catalog::ADVISORY_SCI_CODES`
+  (`SCI-AGG-RACE`, `SCI-MULTI-TENANT-PORT-COLLISION`,
+  `SCI-PIPE-FAIL-DISABLED`, `SCI-SORT-THREADS-MEM-PRODUCT`,
+  `SCI-TMPDIR-NOT-SCRATCH`, `SCI-ZERO-BYTE-COMPLETION`). The filter is
+  shared by the CLI validator through `generation_validation_errors`, so
+  the tested acceptance policy is the one the loop runs. An advisory-only
+  workflow now validates on the first round, so no advisory-only path can
+  exhaust the correction budget; blocking findings still produce the
+  existing terminal `Agent exceeded max rounds (N)` error and the CLI's
+  visible correction-round-budget warning. Arm B (toggle off) semantics
+  are unchanged.
+- **E017 teaches the `container` replacement.** A `container` key inside a
+  rule environment table — `[rules.environment]` or
+  `environment = { container = ... }` — now gets a contextual E017 hint:
+  `did you mean 'docker'? a container image is declared as environment =
+  { docker = "image:tag" } or environment = { singularity =
+  "docker://image:tag" }`. The hint is scoped to environment tables
+  (`[rules.*.environment]`, `[defaults].environment`,
+  `[env_groups.*]`); a `container` key anywhere else stays an ordinary
+  unknown key with no blanket suggestion. Core unit tests and CLI
+  `validate` tests cover the table form, the inline form, the env-group
+  context, and the negative controls.
+- **Proprietary / GitHub-only tool knowledge.** The generation reference
+  table (`oxo_flow_ai::knowledge::builtin::TOOL_TABLE`, injected into the
+  shared generation prompt) gained `cellranger-arc`, `spaceranger`, and
+  `spacexr` (RCTD) entries that name their real commands and state they
+  have no Bioconda package: run them from an operator-supplied image with
+  `environment = { docker = "..." }` or `{ singularity = "docker://..." }`,
+  never `container`. The prompt's environment section and quality
+  checklist state the same rule, and the commercial-tool registry notes
+  (`commercial_tools.jsonl` plus its refresh script) carry the same
+  guidance for the two 10x tools. The auto-refreshed skillgraph docs
+  already contain the spacexr/RCTD protocol; the durable curated guidance
+  lives in the built-in table and prompt because the skillgraph JSONL is
+  regenerated from the upstream MCP. Retrieval tests are offline
+  (`ToolRef::find`, `format_tool_table`, registry formatting, and prompt
+  assertions); no network and no provider call.
+- **Test coverage.** `make ci` includes the new unit tests: advisory-only
+  D003/D004, TYPE-008, and SCI-PIPE-FAIL-DISABLED fixtures prove (a) the
+  fixture really emits the advisory and (b) it produces zero feedback;
+  blocking TYPE-001, SCI-BWA-MEM-NO-RG, and D001 fixtures prove the filter
+  is non-vacuous; a mixed fixture proves an advisory cannot mask a blocking
+  finding; an Arm B test pins that the toggle-off path still ignores
+  contract codes. The deterministic Ollama loopback stub in
+  `crates/oxo-flow-cli/tests/ai_policy.rs` adds two end-to-end tests: an
+  advisory-only draft is accepted with exactly ONE provider request
+  (no correction round), and a blocking TYPE-001 draft makes exactly two
+  requests under a two-round budget and prints the visible
+  correction-round-budget status. No external provider is called. E017 and
+  knowledge retrieval have core/AI/CLI tests as described above.
+- **Residual.** The classification of the six operational `SCI-*` codes as
+  advisory is a policy choice recorded in code and docs, not a property
+  the catalog previously had; a future rule needs a deliberate
+  blocking/advisory decision. The knowledge entries deliberately do not
+  invent numeric vendor versions (the 10x pages are not scriptable): they
+  direct the generator to pin the image tag instead. The #1395 report's
+  counts, p-values, and cost figures are unmodified; no v2 campaign has
+  run; PR-05 remains pending.

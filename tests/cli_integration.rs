@@ -12884,6 +12884,75 @@ fn e017_message_no_longer_claims_silent_ignoral() {
     );
 }
 
+/// #1445 L3c: `container` inside a rule environment table is a known
+/// foreign-dialect slip (generated for proprietary 10x tools with no
+/// Bioconda package). E017 must teach the real syntax instead of only
+/// "check the spelling".
+#[test]
+fn e017_container_key_suggests_docker_or_singularity_with_syntax() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("container-key.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"container-key\"\n\n[[rules]]\nname = \"arc\"\noutput = [\"o.txt\"]\nshell = \"echo hi\"\n\n[rules.environment]\ncontainer = \"10xgenomics/cellranger-arc:2.2.1\"\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E017"), "E017 must fire: {stderr}");
+    assert!(
+        stderr.contains("docker") && stderr.contains("singularity"),
+        "the diagnostic must name both container backends: {stderr}"
+    );
+    assert!(
+        stderr.contains("environment = { docker = \"image:tag\" }"),
+        "the diagnostic must carry the correct replacement syntax: {stderr}"
+    );
+
+    // The suggested syntax really validates (no container runtime needed).
+    let fixed = dir.path().join("container-fixed.oxoflow");
+    fs::write(
+        &fixed,
+        "[workflow]\nname = \"container-fixed\"\n\n[[rules]]\nname = \"arc\"\noutput = [\"o.txt\"]\nshell = \"echo hi\"\n\n[rules.environment]\ndocker = \"10xgenomics/cellranger-arc:2.2.1\"\n",
+    )
+    .unwrap();
+    oxo_flow_cmd()
+        .args(["validate", fixed.to_str().unwrap()])
+        .assert()
+        .success();
+}
+
+/// #1445 L3c: the inline `environment = { container = ... }` form gets the
+/// same contextual hint as the table form.
+#[test]
+fn e017_inline_container_key_suggests_docker_or_singularity() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("inline-container.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"inline\"\n\n[[rules]]\nname = \"visium\"\noutput = [\"o.txt\"]\nshell = \"echo hi\"\nenvironment = { container = \"10xgenomics/spaceranger:3.0.1\" }\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("E017") && stderr.contains("docker") && stderr.contains("singularity"),
+        "inline container key must get the contextual suggestion: {stderr}"
+    );
+}
+
 #[test]
 fn cli_run_resource_budget_max_jobs_serializes_local_run() {
     let dir = tempfile::tempdir().unwrap();

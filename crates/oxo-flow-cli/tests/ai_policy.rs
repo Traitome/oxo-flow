@@ -42,7 +42,11 @@ struct Stub {
 }
 
 impl Stub {
-    fn spawn(body: &'static str, on_first_request: Option<Box<dyn Fn() + Send + 'static>>) -> Self {
+    fn spawn(
+        body: impl Into<String>,
+        on_first_request: Option<Box<dyn Fn() + Send + 'static>>,
+    ) -> Self {
+        let body = body.into();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
         listener.set_nonblocking(true).expect("nonblocking stub");
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -215,6 +219,25 @@ fn run(cmd: &mut Command) -> Output {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// An Ollama chat-completion body whose assistant turn is one fenced TOML
+/// workflow. The generation agent extracts the fence verbatim.
+fn ollama_generation_body(toml: &str) -> String {
+    serde_json::json!({
+        "message": {
+            "role": "assistant",
+            "content": format!("```toml\n{toml}\n```"),
+        },
+        "done": true,
+        "prompt_eval_count": 3,
+        "eval_count": 5,
+    })
+    .to_string()
 }
 
 /// Workflow `[ai]` provider/model win over the project file, the
@@ -596,5 +619,146 @@ fn destination_created_while_generating_is_not_clobbered() {
         std::fs::read_to_string(&destination).unwrap(),
         "# created while generating\n",
         "the file created during generation must be left untouched"
+    );
+}
+
+/// #1445 L3c: an advisory-only draft (D003 binary-not-found + D004
+/// reference-path-not-found) is accepted on the FIRST round under
+/// `--ai-contract-feedback`. This is the #1395 non-convergence bug end to
+/// end: the stub serves one request, and a second request would prove the
+/// loop tried to make the generation sandbox satisfy advisory warnings.
+#[test]
+fn template_ai_contract_feedback_accepts_advisory_only_draft_in_one_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let toml = r#"
+[workflow]
+name = "advisory-only"
+version = "1.0.0"
+
+[config]
+ref_fasta = "references/oxoflow-ci-missing-genome.fa"
+
+[[rules]]
+name = "probe"
+output = ["probe.txt"]
+threads = 1
+memory = "1G"
+shell = "oxoflow_ci_missing_binary_xyz cat {config.ref_fasta} > {output[0]}"
+"#;
+    let stub = Stub::spawn(ollama_generation_body(toml), None);
+    let destination = dir.path().join("advisory.oxoflow");
+
+    let output = run(cli(dir.path())
+        .args([
+            "template",
+            "advisory-only probe",
+            "--ai",
+            "--ai-contract-feedback",
+            "--ai-max-retries",
+            "3",
+            "-o",
+            destination.to_str().unwrap(),
+        ])
+        .env("OXO_FLOW_AI_PROVIDER", "ollama")
+        .env("OLLAMA_HOST", &stub.url));
+    let out = stdout(&output);
+    let err = stderr(&output);
+
+    assert!(
+        output.status.success(),
+        "an advisory-only draft must be accepted; stdout:\n{out}\nstderr:\n{err}"
+    );
+    assert!(
+        stub.wait_for_hits(1, Duration::from_secs(10)),
+        "the stub must serve the generation call"
+    );
+    assert_eq!(
+        stub.hits(),
+        1,
+        "advisory findings must not trigger a correction round; stdout:\n{out}\nstderr:\n{err}"
+    );
+    assert!(
+        out.contains("Schema validation passed"),
+        "the first-round draft must validate; stdout:\n{out}"
+    );
+    assert!(
+        !out.contains("correction-round budget"),
+        "no budget exhaustion is expected; stdout:\n{out}"
+    );
+    assert!(destination.exists(), "the artifact must be written");
+}
+
+/// #1445 L3c: a blocking TYPE-001 draft is fed back (a second provider
+/// round), and when the round budget is exhausted the CLI emits the visible
+/// terminal correction-round-budget status instead of failing silently.
+#[test]
+fn template_ai_contract_feedback_feeds_back_blocking_type_violation() {
+    let dir = tempfile::tempdir().unwrap();
+    let toml = r#"
+[workflow]
+name = "typed"
+version = "1.0.0"
+
+[[rules]]
+name = "producer"
+output = ["stage.bam"]
+threads = 1
+memory = "1G"
+shell = "echo"
+
+[rules.types]
+outputs = { default = "SAM" }
+
+[[rules]]
+name = "consumer"
+input = ["stage.bam"]
+output = ["final.vcf"]
+threads = 1
+memory = "1G"
+shell = "echo"
+
+[rules.types]
+inputs = { default = "BAM" }
+"#;
+    let stub = Stub::spawn(ollama_generation_body(toml), None);
+    let destination = dir.path().join("typed.oxoflow");
+
+    let output = run(cli(dir.path())
+        .args([
+            "template",
+            "typed mismatch",
+            "--ai",
+            "--ai-contract-feedback",
+            "--ai-max-retries",
+            "2",
+            "-o",
+            destination.to_str().unwrap(),
+        ])
+        .env("OXO_FLOW_AI_PROVIDER", "ollama")
+        .env("OLLAMA_HOST", &stub.url));
+    let out = stdout(&output);
+    let err = stderr(&output);
+
+    assert!(
+        output.status.success(),
+        "the degraded path still writes the generated artifact; stdout:\n{out}\nstderr:\n{err}"
+    );
+    assert!(
+        stub.wait_for_hits(2, Duration::from_secs(10)),
+        "the blocking TYPE-001 must be fed back as a correction round; hits={}",
+        stub.hits()
+    );
+    assert_eq!(
+        stub.hits(),
+        2,
+        "the two-round budget must stop at two provider calls"
+    );
+    assert!(
+        out.contains("reached its correction-round budget"),
+        "round-budget exhaustion must be visible, not silent; stdout:\n{out}"
+    );
+    assert!(
+        destination.exists(),
+        "the degraded artifact must be written"
     );
 }

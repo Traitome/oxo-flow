@@ -122,9 +122,11 @@ matched three-arm ablation — `unconstrained` (Arm A: a single-shot naive
 prompt, no tools, no knowledge injection; a bare-prompt baseline, not a
 product path), `syntax-only` (Arm B: the full CLI path `template --ai`
 with TOML/DAG syntax + structural feedback only), and `full-contract`
-(Arm C: the same path plus a deep-check feedback loop over the engine's
-BioTypes, scientific-preflight, and `deep_check` checks, enabled by
-`--ai-contract-feedback`) — and judges every
+(Arm C: the same path plus a feedback loop over the engine's blocking
+BioTypes, scientific-preflight, and `deep_check` contract findings, enabled
+by `--ai-contract-feedback`; advisory warnings — D003/D004, advisory
+TYPE-008/009/010, and operational SCI advisories — are not fed back, issue
+#1445 L3c) — and judges every
 artifact with cumulative deterministic layers: (a) the three static gates
 (`validate`, `dry-run`, `lint`; exit code only), (b) gates plus a
 normalized named-tool fidelity check, and (c) gates + fidelity plus the

@@ -618,11 +618,14 @@ pub enum Commands {
         #[arg(long = "ai-attempts", value_name = "N", default_value_t = 1)]
         ai_attempts: u32,
         /// Arm C contract feedback for the AI generation loop (issue #1315):
-        /// feed BioTypes (`TYPE-*`), scientific preflight (`SCI-*`), and deep
-        /// check (`D00*`) findings back to the model, so the generation
-        /// enforces the same biological/scientific contracts the run gate
-        /// does. Off by default (syntax/structural feedback only) — a
-        /// harness-scoped opt-in for the pre-registered matched ablation.
+        /// feed blocking BioTypes (`TYPE-*`), scientific preflight (`SCI-*`),
+        /// and deep check (`D00*`) findings back to the model, so the
+        /// generation enforces the same biological/scientific contracts the
+        /// run gate does. Advisory findings (deep-check warnings such as
+        /// D003/D004, advisory TYPE-008/009/010, operational SCI advisories)
+        /// are not fed back (issue #1445 L3c). Off by default (syntax/
+        /// structural feedback only) — a harness-scoped opt-in for the
+        /// pre-registered matched ablation.
         #[arg(long = "ai-contract-feedback")]
         ai_contract_feedback: bool,
     },

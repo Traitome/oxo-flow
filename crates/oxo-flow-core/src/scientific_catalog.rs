@@ -310,6 +310,40 @@ pub fn sci_catalog() -> Vec<SciRuleInfo> {
         .collect()
 }
 
+/// `SCI-*` findings that are operational/best-practice advisories rather than
+/// proven scientific-parameter violations.
+///
+/// These are the catalog's "Workflow Concurrency, Hardware & Dataflow" class:
+/// a hardcoded port, a missing `pipefail`, an instance-independent output
+/// path, a system-temp write, a thread×memory over-commit, or a failure masked
+/// by an empty output. They describe a runability/robustness risk, not a
+/// scientifically wrong method — `validate` reports the statically detectable
+/// ones (e.g. `SCI-AGG-RACE`) as warnings with exit 0.
+///
+/// The distinction is load-bearing for the Arm C generation loop
+/// (`--ai-contract-feedback`): only blocking findings may be fed back as
+/// hard contract failures. Feeding advisory findings back burned the
+/// correction-round budget in the 2026-11-28 #1395 campaign (D003/D004, and
+/// the same principle applies to these operational SCI advisories).
+///
+/// This is the single source of truth for the classification; the CLI
+/// contract-feedback filter calls [`is_advisory_sci_code`] instead of
+/// retyping a list.
+pub const ADVISORY_SCI_CODES: [&str; 6] = [
+    sci_codes::AGG_RACE,
+    sci_codes::MULTI_TENANT_PORT_COLLISION,
+    sci_codes::PIPE_FAIL_DISABLED,
+    sci_codes::SORT_THREADS_MEM_PRODUCT,
+    sci_codes::TMPDIR_NOT_SCRATCH,
+    sci_codes::ZERO_BYTE_COMPLETION,
+];
+
+/// Whether `code` is an advisory (non-blocking) `SCI-*` finding.
+#[must_use]
+pub fn is_advisory_sci_code(code: &str) -> bool {
+    ADVISORY_SCI_CODES.contains(&code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,5 +419,50 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(codes, sorted, "sci_catalog must be code-sorted");
         assert!(rows.iter().all(|r| !r.summary.is_empty()));
+    }
+
+    #[test]
+    fn advisory_sci_codes_are_catalog_members() {
+        let catalog: BTreeSet<&str> = SCI_CATALOG.iter().map(|(code, _)| *code).collect();
+        for code in ADVISORY_SCI_CODES {
+            assert!(
+                catalog.contains(code),
+                "advisory SCI code {code} is not in SCI_CATALOG"
+            );
+            assert!(is_advisory_sci_code(code));
+        }
+    }
+
+    #[test]
+    fn domain_science_codes_remain_blocking() {
+        // The advisory class is deliberately limited to the operational
+        // concurrency/hardware/dataflow section; a scientific-parameter
+        // finding must still reach contract feedback.
+        for code in [
+            sci_codes::BWA_MEM_NO_RG,
+            sci_codes::MUTECT2_NO_PON,
+            sci_codes::VQSR_COHORT,
+            sci_codes::FEATURECOUNTS_STRAND,
+            sci_codes::SALMON_LIBTYPE,
+        ] {
+            assert!(
+                !is_advisory_sci_code(code),
+                "{code} must remain blocking contract feedback"
+            );
+        }
+    }
+
+    #[test]
+    fn advisory_class_is_exactly_the_operational_section() {
+        // 51 catalog rules, 6 operational advisories, 45 domain-science
+        // findings that can still fail the generation contract. A future
+        // reclassification must update this count deliberately.
+        assert_eq!(ADVISORY_SCI_CODES.len(), 6);
+        assert_eq!(SCI_CATALOG.len(), 51);
+        let blocking = SCI_CATALOG
+            .iter()
+            .filter(|(code, _)| !is_advisory_sci_code(code))
+            .count();
+        assert_eq!(blocking, 45);
     }
 }

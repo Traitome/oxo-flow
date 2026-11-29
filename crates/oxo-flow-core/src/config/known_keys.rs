@@ -419,6 +419,11 @@ pub(crate) struct UnknownKey {
     pub(crate) key: String,
     /// The closest known key, when one is close enough to be a likely typo.
     pub(crate) suggestion: Option<String>,
+    /// A location/key-specific remediation for a known foreign-dialect slip
+    /// where no single closest key is enough (e.g. `container` in an
+    /// environment table must name the replacement syntax). `None` for a
+    /// plain typo.
+    pub(crate) hint: Option<String>,
 }
 
 impl std::fmt::Display for UnknownKey {
@@ -429,6 +434,9 @@ impl std::fmt::Display for UnknownKey {
         }
         if let Some(ref suggestion) = self.suggestion {
             write!(f, " — did you mean '{suggestion}'?")?;
+        }
+        if let Some(ref hint) = self.hint {
+            write!(f, " {hint}")?;
         }
         Ok(())
     }
@@ -480,12 +488,50 @@ fn closest<'a>(key: &str, candidates: &[&'a str]) -> Option<&'a str> {
         .map(|(c, _)| *c)
 }
 
+/// Whether `location` names an environment specification table:
+/// `[rules] #0.environment`, `[defaults].environment`, or an
+/// `[env_groups].<name>` entry (which IS an environment spec, not a table
+/// containing one).
+fn is_environment_location(location: &str) -> bool {
+    location == "environment"
+        || location.ends_with(".environment")
+        || location.starts_with("[env_groups]")
+}
+
+/// Contextual remediation for the `container` foreign-dialect slip.
+///
+/// `container` is the field name several adjacent workflow dialects use for
+/// "run this rule in an image", but `.oxoflow` names the backend explicitly.
+/// A generic "check the spelling" hint made models repeat the same E017
+/// across seeds in the #1395 campaign, so the key gets the exact replacement
+/// syntax. Scoped to environment tables: a `container` key anywhere else
+/// stays a plain unknown key (no blanket suggestion).
+fn environment_container_hint(location: &str, key: &str) -> Option<String> {
+    if key != "container" || !is_environment_location(location) {
+        return None;
+    }
+    Some(
+        "a container image is declared as environment = { docker = \"image:tag\" } or \
+         environment = { singularity = \"docker://image:tag\" }"
+            .to_string(),
+    )
+}
+
 /// Build the report for one unknown key found under `location`.
 fn unknown(location: &str, key: &str, candidates: &[&str]) -> UnknownKey {
+    let hint = environment_container_hint(location, key);
     UnknownKey {
         location: location.to_string(),
         key: key.to_string(),
-        suggestion: closest(key, candidates).map(str::to_string),
+        // A contextual hint supersedes the edit-distance guess: `container`
+        // is not a typo of any single environment key (it needs the whole
+        // replacement syntax), so name the primary backend explicitly.
+        suggestion: if hint.is_some() {
+            Some("docker".to_string())
+        } else {
+            closest(key, candidates).map(str::to_string)
+        },
+        hint,
     }
 }
 
@@ -732,10 +778,19 @@ pub(crate) fn check(raw: &toml::Table) -> Result<()> {
         .take(MAX_LISTED)
         .map(ToString::to_string)
         .collect();
-    let mut message = format!(
-        "{} — not a .oxoflow key. Check the spelling (see the workflow format reference for the valid sections).",
-        listed.join("; ")
-    );
+    // A contextual hint (e.g. `container` in an environment table) already
+    // names the replacement syntax; repeating "check the spelling" there
+    // buried the actionable part of the message (#1395).
+    let trailing = if unknown
+        .iter()
+        .take(MAX_LISTED)
+        .any(|key| key.hint.is_some())
+    {
+        "The hint above gives the replacement syntax; see the workflow format reference for the valid sections."
+    } else {
+        "Check the spelling (see the workflow format reference for the valid sections)."
+    };
+    let mut message = format!("{} — not a .oxoflow key. {trailing}", listed.join("; "));
     let hidden = unknown.len() - listed.len();
     if hidden > 0 {
         message.push_str(&format!(" … and {hidden} more"));
@@ -1037,6 +1092,109 @@ mod tests {
         assert!(
             errs[0].contains("'defualt'") && errs[0].contains("'default'"),
             "{errs:?}"
+        );
+    }
+
+    // ---- foreign-dialect `container` key -------------------------------------
+    //
+    // #1395: proprietary 10x tools with no Bioconda package led the model to
+    // `[rules.environment] container = "..."`. The generic "check the
+    // spelling" message did not converge; the diagnostic must teach the real
+    // syntax (docker/singularity), scoped to environment tables only.
+
+    #[test]
+    fn reports_container_key_in_rule_environment_with_docker_singularity_hint() {
+        let toml = r#"
+            [[rules]]
+            name = "r"
+            shell = "true"
+            [rules.environment]
+            container = "10xgenomics/cellranger-arc:2.2.1"
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        let msg = &errs[0];
+        assert!(
+            msg.contains("unknown key 'container'") && msg.contains("environment"),
+            "{errs:?}"
+        );
+        assert!(msg.contains("did you mean 'docker'?"), "{errs:?}");
+        assert!(
+            msg.contains("environment = { docker = \"image:tag\" }")
+                && msg.contains("environment = { singularity = \"docker://image:tag\" }"),
+            "the hint must teach both container backends' syntax: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn reports_container_key_in_inline_environment_table() {
+        let toml = r#"
+            [[rules]]
+            name = "r"
+            shell = "true"
+            environment = { container = "10xgenomics/spaceranger:3.0.1" }
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("'container'") && errs[0].contains("'docker'"),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn container_key_outside_an_environment_table_gets_no_blanket_hint() {
+        let toml = r#"
+            [container]
+            image = "x"
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+            container = "not-an-environment-context"
+        "#;
+        let errs = errors(toml);
+        assert!(!errs.is_empty(), "{errs:?}");
+        assert!(
+            errs.iter().all(|e| !e.contains("environment = { docker")),
+            "the docker/singularity hint is scoped to environment tables: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn reports_container_key_in_env_group_with_the_same_hint() {
+        let toml = r#"
+            [env_groups.arc]
+            container = "10xgenomics/cellranger-arc:2.2.1"
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+            env_group = "arc"
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("'container'") && errs[0].contains("'docker'"),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn ordinary_environment_typo_does_not_get_the_container_hint() {
+        let toml = r#"
+            [[rules]]
+            name = "r"
+            shell = "true"
+            [rules.environment]
+            dockr = "biocontainers/bwa:0.7.17"
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("did you mean 'docker'?"), "{errs:?}");
+        assert!(
+            !errs[0].contains("environment = { singularity"),
+            "a genuine docker typo needs only the edit-distance suggestion: {errs:?}"
         );
     }
 

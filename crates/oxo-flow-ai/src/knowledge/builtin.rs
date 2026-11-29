@@ -424,6 +424,40 @@ pub static TOOL_TABLE: &[ToolRef] = &[
         output_types: "GTF, FPKM tables",
         notes: "Transcriptome assembly and differential expression for RNA-seq. Legacy — StringTie is the modern replacement.",
     },
+    // Vendor-only and GitHub-only tools (issue #1445 L3c). They have no
+    // Bioconda package, so the generator must not invent a conda pin; it
+    // must run them from an image. The notes also name the invalid
+    // `container` key, the #1395 dialect slip this knowledge exists to stop.
+    ToolRef {
+        name: "cellranger-arc",
+        domain: "Single-cell multiome (10x Chromium ARC)",
+        key_params: "cellranger-arc count --reference --libraries --localcores --localmem; mkref, mkgtf, mkfastq",
+        recommended_threads: "16",
+        recommended_memory: "64GB",
+        input_types: "10x ARC FASTQ/BCL + cellranger-arc reference",
+        output_types: "count matrix (.h5), cloupe, fragments, per-library web summary",
+        notes: "Vendor-only 10x Genomics pipeline (EULA), NOT on Bioconda. Run it from an image you supply: environment = { docker = \"<registry>/cellranger-arc:<version>\" } or environment = { singularity = \"docker://<registry>/cellranger-arc:<version>\" }; never the invalid key `container`. Pin the image tag to the 10x release you validated.",
+    },
+    ToolRef {
+        name: "spaceranger",
+        domain: "Spatial transcriptomics (10x Visium / Visium HD)",
+        key_params: "spaceranger count --reference --spaceranger-probe-set --localcores --localmem; mkref, mkgtf",
+        recommended_threads: "16",
+        recommended_memory: "64GB",
+        input_types: "Visium/Visium HD FASTQ + image + spaceranger reference/probe set",
+        output_types: "filtered_feature_bc_matrix.h5, spatial/ coordinates + scalefactors, cloupe",
+        notes: "Vendor-only 10x Genomics pipeline (EULA), NOT on Bioconda. Run it from an image you supply: environment = { docker = \"<registry>/spaceranger:<version>\" } or environment = { singularity = \"docker://<registry>/spaceranger:<version>\" }; never the invalid key `container`. Downstream Seurat/RCTD reads its outs/ directory.",
+    },
+    ToolRef {
+        name: "spacexr",
+        domain: "Spatial deconvolution (RCTD, R)",
+        key_params: "Reference(), SpatialRNA(), create.RCTD(), run.RCTD(doublet_mode = \"doublet\")",
+        recommended_threads: "8",
+        recommended_memory: "32GB",
+        input_types: "scRNA-seq reference counts + spatial counts/coordinates",
+        output_types: "RCTD results_df (spot -> cell-type weights)",
+        notes: "RCTD lives in the GitHub-only R package spacexr (dmcable/spacexr), NOT on Bioconda. Run it from an R image that has spacexr installed: environment = { docker = \"<registry>/r-spacexr:<version>\" } or environment = { singularity = \"docker://...\" }; an install step (remotes::install_github(\"dmcable/spacexr\")) needs network and is not reproducible — prefer a pinned image. Call it from Rscript, e.g. Rscript -e 'library(spacexr); ...'; never the invalid key `container`.",
+    },
 ];
 
 impl ToolRef {
@@ -641,6 +675,58 @@ mod tests {
         assert!(table.contains("STAR"));
         assert!(table.contains("fastp"));
         assert!(table.contains("## Tools"));
+    }
+
+    #[test]
+    fn proprietary_and_r_only_tools_carry_env_syntax_guidance() {
+        // Issue #1445 L3c: the generator must find these tools in the
+        // reference table and learn that they are image-only (no Bioconda
+        // pin) and that `container` is not the key.
+        for (name, command) in [
+            ("cellranger-arc", "cellranger-arc count"),
+            ("spaceranger", "spaceranger count"),
+            ("spacexr", "run.RCTD"),
+        ] {
+            let tool = ToolRef::find(name)
+                .unwrap_or_else(|| panic!("{name} must be in the tool reference table"));
+            assert!(
+                tool.notes.contains("environment = { docker =")
+                    && tool.notes.contains("singularity"),
+                "{name} must teach the docker/singularity syntax: {}",
+                tool.notes
+            );
+            assert!(
+                tool.notes.contains("container"),
+                "{name} must warn that `container` is not a valid key: {}",
+                tool.notes
+            );
+            assert!(
+                tool.key_params.contains(command),
+                "{name} must name its real command ({command}): {}",
+                tool.key_params
+            );
+            assert!(
+                tool.notes.contains("NOT on Bioconda"),
+                "{name} must say it has no Bioconda package"
+            );
+        }
+    }
+
+    #[test]
+    fn format_tool_table_surfaces_the_vendor_tool_guidance() {
+        let table = format_tool_table();
+        for needle in [
+            "cellranger-arc",
+            "spaceranger",
+            "spacexr",
+            "environment = { docker =",
+            "never the invalid key `container`",
+        ] {
+            assert!(
+                table.contains(needle),
+                "generation tool table must contain {needle:?}"
+            );
+        }
     }
 
     #[test]

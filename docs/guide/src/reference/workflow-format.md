@@ -911,6 +911,14 @@ environment = { conda = "envs/tools.yaml" }
 # env_group = "qc_env"
 ```
 
+**`container` is not an environment key (E017).** Several neighboring
+workflow dialects call the image field `container`; `.oxoflow` names the
+backend explicitly. Write `environment = { docker = "image:tag" }` or
+`environment = { singularity = "docker://image:tag" }`. Vendor-only
+pipelines (`cellranger`, `cellranger-arc`, `spaceranger`) and GitHub-only R
+packages (`spacexr`/RCTD) have no Bioconda package — run them from an image
+you supply and pin its tag.
+
 **Setup runs with the operator's environment (accepted risk, issue #1174).**
 The commands that create or verify an environment (`conda env create -f`,
 `pixi install`, `python3 -m venv` plus `pip install -r`, and their

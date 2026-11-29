@@ -29,7 +29,7 @@ unification proposal and its TeamProfile tiers.
 |---|---|
 | `unconstrained` | **Arm A** — direct LLM generation from a single-shot naive prompt (7 generic rules, no tools, no knowledge injection) — the unconstrained baseline |
 | `syntax-only` | **Arm B** — `oxo-flow template --ai` (PipelineGenAgent + knowledge tools + tool-calling loop) with TOML/DAG syntax + structural feedback only; BioTypes (`TYPE-*`) and scientific-preflight (`SCI-*`) / deep-check (`D00*`) feedback OFF |
-| `full-contract` | **Arm C** — same as Arm B plus the engine's BioTypes + scientific-preflight + deep-check contract feedback loop (`--ai-contract-feedback`) |
+| `full-contract` | **Arm C** — same as Arm B plus the engine's BioTypes + scientific-preflight + deep-check contract feedback loop (`--ai-contract-feedback`), restricted to blocking findings (advisory D003/D004, TYPE-008/009/010, and operational SCI advisories are not fed back; issue #1445 L3c) |
 
 Arm B and Arm C go through the SAME `template --ai` path and differ by an
 actual engine feedback toggle, not a label: `full-contract` passes

@@ -78,9 +78,9 @@ PINNED = [
 # (name, version, description, note) — vendor pages not scriptable.
 MANUAL = [
     ("spaceranger", "", "10x Genomics Visium spatial-transcriptomics analysis pipeline",
-     "10x Genomics website is JS-rendered; no scriptable version endpoint"),
+     "10x Genomics website is JS-rendered; no scriptable version endpoint. Vendor-only (EULA), no Bioconda package: run from an operator-supplied image with environment = { docker = \"<registry>/spaceranger:<version>\" } or environment = { singularity = \"docker://...\" }, never the invalid key `container`; command: spaceranger count."),
     ("cellranger-arc", "", "10x Genomics multiome (RNA + ATAC) analysis pipeline",
-     "10x Genomics website is JS-rendered; no scriptable version endpoint"),
+     "10x Genomics website is JS-rendered; no scriptable version endpoint. Vendor-only (EULA), no Bioconda package: run from an operator-supplied image with environment = { docker = \"<registry>/cellranger-arc:<version>\" } or environment = { singularity = \"docker://...\" }, never the invalid key `container`; command: cellranger-arc count."),
     ("smrt-link", "", "PacBio SMRT Link analysis suite (GUI + CLI)",
      "PacBio download pages block scraping (HTTP 403)"),
     ("minknow", "", "Oxford Nanopore MinKNOW sequencing control software",
