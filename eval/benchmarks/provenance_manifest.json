@@ -116,7 +116,7 @@
         "bootstrap_rng": 42,
         "synthetic_dataset_rng": 12345
       },
-      "source_commit": "f458e8be",
+      "source_commit": "1d5783f6e45efa565fc6abd0dd0ef9836f1e6e17",
       "tool_versions": {
         "python3": "3.13.9"
       }
