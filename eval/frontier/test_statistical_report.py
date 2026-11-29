@@ -92,24 +92,25 @@ def write_results(root, runs, campaign=None):
     Path(root, "results.json").write_text(json.dumps(payload))
 
 
-def frozen_campaign_metadata():
+def frozen_campaign_metadata(model="test-model"):
     """Campaign metadata in run_eval's REAL recorded format.
 
     The four provenance hashes are produced by the harness's own helpers
     (``sha256_file`` / ``cell_plan_digest``), which return ``sha256:<hex>``;
     hand-written bare digests would hide the prefix-normalization contract.
+    ``model`` is the operator alias the cell plan is computed for.
     """
     import run_eval
 
     cells = run_eval.planned_cells(
-        ["test-model"], list(run_eval.ARMS), _fixture()["intents"], 3,
+        [model], list(run_eval.ARMS), _fixture()["intents"], 3,
         "interleaved",
     )
     return {
         "stamp": "test-stamp",
         "generated_at": "2026-11-29T00:00:00+00:00",
         "provider": "test-provider",
-        "default_model": "test-model",
+        "default_model": model,
         "arm_a_protocol": "openai",
         "profile": "compact",
         "attempts": 1,
@@ -140,7 +141,7 @@ def frozen_campaign_metadata():
     }
 
 
-def frozen_campaign_runs(patterns):
+def frozen_campaign_runs(patterns, model="test-model"):
     """Build the full 36-intent × 3-seed × 3-arm run rows.
 
     ``patterns`` carries one ``(a, b, c)`` pass tuple per specified
@@ -161,14 +162,15 @@ def frozen_campaign_runs(patterns):
                 ("full-contract", c),
             ):
                 runs.append(run_record(
-                    variant, intent["id"], seed, passed,
+                    variant, intent["id"], seed, passed, model=model,
                     tier=intent["tier"], vague=bool(intent.get("vague", False)),
                 ))
     return runs
 
 
-def write_frozen_campaign(root, patterns):
-    write_results(root, frozen_campaign_runs(patterns), frozen_campaign_metadata())
+def write_frozen_campaign(root, patterns, model="test-model"):
+    write_results(root, frozen_campaign_runs(patterns, model=model),
+                  frozen_campaign_metadata(model=model))
     return load_benchmark_results(Path(root))
 
 
@@ -718,7 +720,8 @@ class PrimaryVerdictSurfaceTests(unittest.TestCase):
         self.assertIn("Analysis provenance and plan validation", markdown)
         for needle in ("Planned N", "harness_sha256", "binary_sha256",
                        "cell_plan_sha256", "Limitations", "Execution profile",
-                       "Credentials source", "Arm A protocol"):
+                       "Credentials source", "Arm A protocol",
+                       "Cell plan verification"):
             self.assertIn(needle, markdown)
 
     def test_run_eval_prefixed_hashes_are_accepted_and_normalized(self):
@@ -933,6 +936,7 @@ class PlanGuardTests(unittest.TestCase):
             "non-string": 12345,
             "leading space": " " + "a" * 64,
             "double prefix": "sha256:sha256:" + "a" * 64,
+            "non-sha prefix": "foo:" + "a" * 64,
             "empty": "",
         }
         for field in ("intents_sha256", "harness_sha256", "binary_sha256",
@@ -1028,6 +1032,35 @@ class PlanGuardTests(unittest.TestCase):
             campaign["cell_plan_sha256"] = run_eval.cell_plan_digest(cells[:-1])
             write_results(Path(tmp), frozen_campaign_runs(DISAGREEMENT_PATTERNS),
                           campaign)
+            dataset = load_benchmark_results(Path(tmp))
+            with self.assertRaisesRegex(AnalysisError, "cell plan"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_cell_plan_verification_uses_the_recorded_model_alias(self):
+        # F1: the genuine campaign's model is the operator alias, not
+        # `test-model`. Hardcoding a model in the recompute would reject it.
+        for model in ("DeepSeek", "DeepSeek-X"):
+            with self.subTest(model=model):
+                with tempfile.TemporaryDirectory() as tmp:
+                    dataset = write_frozen_campaign(
+                        tmp, DISAGREEMENT_PATTERNS, model=model
+                    )
+                    report = analyze_arms(dataset, bootstrap_rounds=0)
+                self.assertEqual(report["plan"]["status"], "validated")
+                self.assertEqual(report["plan"]["cell_plan_verification"],
+                                 "verified")
+                self.assertEqual(report["campaign"]["model"], model)
+
+    def test_model_mismatch_between_rows_and_cell_plan_is_rejected(self):
+        # F1: the recomputation must use the rows' model; a plan recorded for
+        # a different alias is not this dataset's plan.
+        with tempfile.TemporaryDirectory() as tmp:
+            write_results(
+                Path(tmp),
+                frozen_campaign_runs(DISAGREEMENT_PATTERNS,
+                                     model="DeepSeek-X"),
+                frozen_campaign_metadata(model="DeepSeek"),
+            )
             dataset = load_benchmark_results(Path(tmp))
             with self.assertRaisesRegex(AnalysisError, "cell plan"):
                 analyze_arms(dataset, bootstrap_rounds=0)

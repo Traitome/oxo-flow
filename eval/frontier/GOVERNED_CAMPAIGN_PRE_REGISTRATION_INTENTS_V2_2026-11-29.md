@@ -527,11 +527,35 @@ delta review closed the remaining fail-open and test gaps:
   cell plan fails closed; the report records `cell_plan_verification`.
 - **R7 (operational):** the guard requires exact budget equality, so any
   pre-data budget amendment under §4/§10 would require updating
-  `FROZEN_BUDGET_ENV` and re-freezing this analysis hash. The tx-ubuntu
-  launcher exports exactly `OXO_FLOW_AI_TIMEOUT_SECS=600` and
-  `OXO_FLOW_AI_MAX_TOKENS=16384` and unsets `OXO_FLOW_AI_CONTEXT_TOKENS`;
-  the coordinator verifies the pilot manifest records those exact values.
-  These are still pre-analysis corrections; no v2 cell has been analyzed.
+  `FROZEN_BUDGET_ENV` and re-freezing this analysis hash. The campaign will
+  be launched from a clean environment whose launcher explicitly unsets
+  `OXO_FLOW_AI_CONTEXT_TOKENS` and then exports the frozen §8 values
+  (`OXO_FLOW_AI_TIMEOUT_SECS=600`, `OXO_FLOW_AI_MAX_TOKENS=16384`); the §8
+  command block's two exported values are unchanged. The coordinator is to
+  confirm the pilot manifest records exactly that two-key budget before the
+  first cell. These are still pre-analysis corrections; no v2 cell has been
+  analyzed.
+
+**Delta-3 review (same pre-analysis window).** The third scoped review found
+no implementation defect; its items are test pinning and wording:
+
+- The cell-plan recomputation is now exercised with non-`test-model`
+  operator aliases (`DeepSeek`, `DeepSeek-X`) asserting
+  `cell_plan_verification == "verified"`, plus a mismatched-model rejection;
+  a hardcoded recompute model fails the suite.
+- The Markdown "Cell plan verification" provenance row is asserted (removing
+  it fails the suite).
+- The malformed-hash matrix additionally rejects a non-`sha256:` prefix
+  (`foo:<64hex>`); an any-prefix normalization fails the suite.
+- The R7 wording now states precisely that the campaign launcher starts from
+  a clean environment and explicitly unsets `OXO_FLOW_AI_CONTEXT_TOKENS`
+  before exporting the frozen §8 values (the §8 command block itself is
+  unchanged), and that the pilot manifest is to confirm that two-key budget.
+
+These are test/wording-only: the instrument bytes are unchanged, so the
+final analysis SHA-256 remains
+`52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4`, and the
+§3/§11 pins are unchanged. No v2 cell has been analyzed.
 
 Unchanged: estimands, alpha = 0.05, seeds 1–3, the three arms and the Arm C
 toggle, the judge layers (a)/(b)/(c), the vague-exclusion policy, the
