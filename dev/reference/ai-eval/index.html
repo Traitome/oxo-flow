@@ -4391,9 +4391,14 @@ with TOML/DAG syntax + structural feedback only), and <code>full-contract</code>
 (Arm C: the same path plus a deep-check feedback loop over the engine's
 BioTypes, scientific-preflight, and <code>deep_check</code> checks, enabled by
 <code>--ai-contract-feedback</code>) — and judges every
-artifact with the three deterministic static gates (<code>validate</code>,
-<code>dry-run</code>, <code>lint</code>; exit code only, no LLM judge). Arm B and Arm C differ
-by the engine feedback toggle, not a label.</p>
+artifact with cumulative deterministic layers: (a) the three static gates
+(<code>validate</code>, <code>dry-run</code>, <code>lint</code>; exit code only), (b) gates plus a
+normalized named-tool fidelity check, and (c) gates + fidelity plus the
+v2 method guard that rejects a declared wrong method (the audit-identified
+<code>bwa</code> for whole-genome bisulfite sequencing). Layer (c) is the primary
+outcome; no LLM judge is used, and none of the layers certifies scientific
+or execution correctness. Arm B and Arm C differ by the engine feedback
+toggle, not a label.</p>
 <p>Per-run token usage comes from the AI session archives (the
 <code>syntax-only</code>/<code>full-contract</code> variants) or the provider response (the
 <code>unconstrained</code> variant), so each cell of the {arm × model} matrix
