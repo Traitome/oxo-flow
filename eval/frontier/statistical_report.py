@@ -3,10 +3,14 @@
 
 The inferential path fails closed: it requires measured ``results.json`` files,
 exactly matched cells for all three arms, and — for the frozen v2 campaign — a
-dataset that matches the pre-registered cell plan (intent fixture, seeds, run
-order, single provider/model). A deterministic synthetic fixture is available
-only behind ``--synthetic-fixture`` for testing the analysis code; fixture
-output is explicitly non-inferential.
+dataset that matches the pre-registered plan (intent fixture and literal hash,
+seeds, run order, single provider/model, and the frozen execution parameters:
+``compact`` profile, one attempt, no retry override, the frozen token/timeout
+budget, ``config`` credentials, judge v2). The harness records provenance
+hashes as ``sha256:<hex>``; an optional prefix is accepted and normalized. A
+deterministic synthetic fixture is available only behind
+``--synthetic-fixture`` for testing the analysis code; fixture output is
+explicitly non-inferential.
 
 Pre-registered analysis (GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2):
 
@@ -81,10 +85,28 @@ class AnalysisError(ValueError):
 # the intent ids/tiers/vague flags (never retyped here).
 FROZEN_INTENTS_VERSION = "v2"
 FROZEN_INTENTS_FILENAME = "intents-v2.json"
+# Independent defense-in-depth pin of the intent fixture (the campaign's
+# recorded hash is compared to this literal as well as to the local file).
+FROZEN_INTENTS_SHA256 = (
+    "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2"
+)
 FROZEN_SPECIFIED_INTENTS = 33
 FROZEN_VAGUE_INTENTS = 3
 FROZEN_SEEDS = (1, 2, 3)
 FROZEN_RUN_ORDER = "interleaved"
+# Frozen execution parameters (§2, §4). A dataset that ran a different
+# profile, attempt count, retry override, token/timeout budget, credential
+# source, or judge version is a different estimand and must fail closed.
+FROZEN_PROFILE = "compact"
+FROZEN_ATTEMPTS = 1
+FROZEN_MAX_RETRIES = None  # no --ai-max-retries override
+FROZEN_CREDS_SOURCE = "config"
+FROZEN_JUDGE_VERSION = "v2"
+FROZEN_JUDGE_PRIMARY_LAYER = "gates_fidelity_method_guard"
+FROZEN_BUDGET_ENV = {
+    "OXO_FLOW_AI_TIMEOUT_SECS": "600",
+    "OXO_FLOW_AI_MAX_TOKENS": "16384",
+}
 FROZEN_BOOTSTRAP_ROUNDS = 2000
 BOOTSTRAP_RNG_SEED = 42
 INTENT_CLUSTER_BOOTSTRAP_RNG_SEED = 43
@@ -171,8 +193,10 @@ LIMITATIONS = (
     "Success layer (c) certifies gate-passing structure, named-tool presence, "
     "and absence of declared forbidden methods. It does not certify "
     "scientific, methodological, or execution correctness.",
-    "The per-protocol exclusion is a text-based classification of recorded "
-    "error strings; cells without generation metadata are not classified.",
+    "The per-protocol exclusion is a closed, conservative text "
+    "classification of recorded error strings; unrecognized DNS/TLS wordings "
+    "stay in the analysis (never a false exclusion), and cells without "
+    "generation metadata are not classified.",
     "No POSITIVE/NEGATIVE publication decision, peer review, or independent "
     "sign-off is claimed.",
 )
@@ -314,9 +338,9 @@ def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, 
       c: arm1=True, arm2=False (discordant in favor of arm1)
 
     This is the ASYMPTOTIC sensitivity primitive; the pre-registered primary
-    test is ``mcnemar_exact``. The ``significant`` key this function returns
-    is a raw (uncorrected, unadjusted) Edwards flag used only by downstream
-    sensitivity code; report surfaces never consume it as the primary verdict.
+    test is ``mcnemar_exact``. The raw (uncorrected, unadjusted) Edwards flag
+    is named ``significant_chi2_raw`` so no caller can mistake it for the
+    primary verdict; report surfaces never consume it as one.
     """
     assert len(arm1_passes) == len(arm2_passes), "Arm sample lengths must match"
     a = b = c = d = 0
@@ -340,7 +364,9 @@ def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, 
             "chi2": 0.0,
             "p_value": 1.0,
             "odds_ratio": 1.0,
-            "significant": False,
+            # Raw Edwards flag: named so no generic key can be read as the
+            # pre-registered primary (the exact test supplies that).
+            "significant_chi2_raw": False,
         }
 
     # Edwards continuity correction
@@ -356,7 +382,7 @@ def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, 
         "chi2": round(chi2, 4),
         "p_value": p_val,
         "odds_ratio": round(odds_ratio, 3) if odds_ratio != float("inf") else "inf",
-        "significant": p_val < 0.05,
+        "significant_chi2_raw": p_val < 0.05,
     }
 
 
@@ -547,12 +573,20 @@ def _require_number(mapping: Dict[str, Any], key: str, context: str,
     return float(value)
 
 
+def _strip_sha256_prefix(value: Any) -> Any:
+    """Strip run_eval's optional ``sha256:`` prefix (its recorded format)."""
+    if isinstance(value, str) and value.startswith("sha256:"):
+        return value[len("sha256:"):]
+    return value
+
+
 def _require_hex64(mapping: Dict[str, Any], key: str, context: str) -> str:
-    value = mapping.get(key)
+    recorded = mapping.get(key)
+    value = _strip_sha256_prefix(recorded)
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
         raise AnalysisError(
-            f"{context}: {key!r} must be a recorded 64-hex SHA-256, "
-            f"got {value!r}"
+            f"{context}: {key!r} must be a recorded SHA-256 (bare 64-hex or "
+            f"prefixed 'sha256:<hex>'), got {recorded!r}"
         )
     return value
 
@@ -603,9 +637,17 @@ def load_frozen_plan() -> Dict[str, Any]:
             f"frozen intent fixture has {len(vague)} vague intents; "
             f"the pre-registration fixes {FROZEN_VAGUE_INTENTS}"
         )
+    sha = hashlib.sha256(raw).hexdigest()
+    # Defense-in-depth: the local fixture must match the literal frozen in
+    # the pre-registration, not merely whatever file sits beside this script.
+    if sha != FROZEN_INTENTS_SHA256:
+        raise AnalysisError(
+            "frozen intent fixture has drifted from the pre-registered pin "
+            f"(local {sha}, pinned {FROZEN_INTENTS_SHA256})"
+        )
     return {
         "path": f"eval/frontier/{FROZEN_INTENTS_FILENAME}",
-        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sha256": sha,
         "all_ids": [i["id"] for i in intents],
         "specified_ids": specified,
         "vague_ids": vague,
@@ -627,6 +669,8 @@ def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "arm_a_protocol", "seeds", "run_order", "intents_version",
         "intents_sha256", "harness_sha256", "binary_sha256", "binary",
         "cell_plan_sha256", "campaign_note", "multi_model_label",
+        "profile", "attempts", "max_retries", "budget_env", "creds_source",
+        "judge",
     )
     if not any(field in payload for field in fields):
         return None
@@ -645,14 +689,22 @@ def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "seeds_count": seeds_count,
         "run_order": payload.get("run_order"),
         "intents_version": payload.get("intents_version"),
-        "intents_sha256": payload.get("intents_sha256"),
-        "harness_sha256": payload.get("harness_sha256"),
-        "binary_sha256": payload.get("binary_sha256"),
+        # run_eval records these as ``sha256:<hex>``; accept either form so a
+        # genuine campaign payload is analyzable, and normalize to bare hex.
+        "intents_sha256": _strip_sha256_prefix(payload.get("intents_sha256")),
+        "harness_sha256": _strip_sha256_prefix(payload.get("harness_sha256")),
+        "binary_sha256": _strip_sha256_prefix(payload.get("binary_sha256")),
         "binary": Path(str(payload.get("binary"))).name
         if payload.get("binary") else None,
-        "cell_plan_sha256": payload.get("cell_plan_sha256"),
+        "cell_plan_sha256": _strip_sha256_prefix(payload.get("cell_plan_sha256")),
         "campaign_note": payload.get("campaign_note"),
         "multi_model_label": label,
+        "profile": payload.get("profile"),
+        "attempts": payload.get("attempts"),
+        "max_retries": payload.get("max_retries"),
+        "budget_env": payload.get("budget_env"),
+        "creds_source": payload.get("creds_source"),
+        "judge": payload.get("judge"),
     }
 
 
@@ -781,6 +833,7 @@ def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
             "model": run.get("model"),
             "tier": tier if isinstance(tier, str) else None,
             "domain": run.get("domain"),
+            "profile": run.get("profile"),
             # Layer (c) is the primary success outcome; the recorded field is
             # kept beside it so a contradiction can be reported, never hidden.
             "pass": bool(gates and fidelity and guard),
@@ -843,6 +896,68 @@ def validate_paired_dataset(dataset: Dict[str, Any]) -> List[Tuple[str, str, int
     return sorted(expected or set())
 
 
+def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
+    """Fail closed unless the recorded execution parameters are the frozen ones.
+
+    A different profile, attempt count, retry override, token/timeout budget,
+    credential source, judge version, or resolved Arm A protocol is a
+    different estimand (and repeats the historical `--profile full`
+    masquerade), so it is never analyzed as the pre-registered campaign.
+    """
+    profile = campaign.get("profile")
+    if profile != FROZEN_PROFILE:
+        raise AnalysisError(
+            f"campaign profile {profile!r} is not the frozen "
+            f"{FROZEN_PROFILE!r}"
+        )
+    attempts = campaign.get("attempts")
+    if (isinstance(attempts, bool) or not isinstance(attempts, int)
+            or attempts != FROZEN_ATTEMPTS):
+        raise AnalysisError(
+            f"campaign attempts {attempts!r} is not the frozen "
+            f"{FROZEN_ATTEMPTS!r}"
+        )
+    if campaign.get("max_retries") is not None:
+        raise AnalysisError(
+            f"campaign max_retries {campaign.get('max_retries')!r} is not the "
+            "frozen null (no --ai-max-retries override)"
+        )
+    budget = campaign.get("budget_env")
+    if budget != FROZEN_BUDGET_ENV:
+        raise AnalysisError(
+            "campaign budget_env is not the frozen token/timeout budget "
+            f"(recorded {budget!r}, expected {FROZEN_BUDGET_ENV!r})"
+        )
+    if campaign.get("creds_source") != FROZEN_CREDS_SOURCE:
+        raise AnalysisError(
+            f"campaign creds_source {campaign.get('creds_source')!r} is not "
+            f"the frozen {FROZEN_CREDS_SOURCE!r}"
+        )
+    judge = campaign.get("judge")
+    if not isinstance(judge, dict):
+        raise AnalysisError("campaign judge metadata is missing")
+    if judge.get("version") != FROZEN_JUDGE_VERSION:
+        raise AnalysisError(
+            f"campaign judge version {judge.get('version')!r} is not the "
+            f"frozen {FROZEN_JUDGE_VERSION!r}"
+        )
+    if judge.get("primary_layer") != FROZEN_JUDGE_PRIMARY_LAYER:
+        raise AnalysisError(
+            f"campaign judge primary_layer {judge.get('primary_layer')!r} is "
+            f"not {FROZEN_JUDGE_PRIMARY_LAYER!r}"
+        )
+    # run_eval records only the resolved protocol; `auto` resolves to the
+    # Anthropic Messages protocol for a Claude provider and OpenAI-compatible
+    # chat completions otherwise (§4).
+    expected_protocol = "anthropic" if provider == "claude" else "openai"
+    if campaign.get("arm_a_protocol") != expected_protocol:
+        raise AnalysisError(
+            f"campaign arm_a_protocol {campaign.get('arm_a_protocol')!r} is "
+            f"not the frozen auto resolution {expected_protocol!r} for "
+            f"provider {provider!r}"
+        )
+
+
 def validate_dataset_plan(dataset: Dict[str, Any], *,
                           strict: bool) -> Dict[str, Any]:
     """Validate that a measured dataset is the pre-registered v2 cell plan.
@@ -900,6 +1015,7 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
             f"campaign run_order {campaign.get('run_order')!r} is not the "
             f"frozen {FROZEN_RUN_ORDER!r} order"
         )
+    _validate_frozen_execution(campaign, provider)
 
     rows = [row for arm in ARMS for row in dataset.get(arm, [])]
     if not rows:
@@ -912,6 +1028,12 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
         if (isinstance(row.get("seed"), bool)
                 or not isinstance(row.get("seed"), int)):
             raise AnalysisError("campaign row is missing integer seed")
+        if row.get("profile") != FROZEN_PROFILE:
+            raise AnalysisError(
+                f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
+                f"profile {row.get('profile')!r} is not the frozen "
+                f"{FROZEN_PROFILE!r}"
+            )
     seed_values = sorted({row.get("seed") for row in rows})
     if (campaign.get("seeds_count") != len(FROZEN_SEEDS)
             or seed_values != list(FROZEN_SEEDS)):
@@ -1164,6 +1286,15 @@ def is_infrastructure_failure(row: Dict[str, Any]) -> bool:
     counts are zero, and the recorded run/session error matches a
     transport/timeout/HTTP-status string. Content failures (no extractable
     TOML, gate/fidelity misses, max-round exhaustion) never match.
+
+    The error match is a deliberately CLOSED, CONSERVATIVE heuristic: it
+    accepts the transport/timeout/HTTP-status families the pre-registration
+    names (timeouts, connection resets/refusals, "remote end closed",
+    "error sending request", HTTP 4xx/5xx statuses, rate-limit/gateway
+    phrases). DNS/TLS wordings outside that set (e.g. "Name or service not
+    known", "certificate verify failed") do NOT match, so such a failure
+    stays in the analysis rather than being excluded — the conservative
+    direction, never a false exclusion.
     """
     if row.get("generated") is not False:
         return False
@@ -1271,6 +1402,11 @@ def per_protocol_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
             "generated=false AND input_tokens=0 AND output_tokens=0 AND the "
             "recorded run/session error matches a transport, timeout, or "
             "HTTP-status string"
+        ),
+        "predicate_scope": (
+            "closed, conservative text heuristic over the recorded error "
+            "strings; unrecognized DNS/TLS wordings stay in the analysis "
+            "rather than being excluded (never a false exclusion)"
         ),
         "pairing_rule": (
             "a (model, intent, seed) pair is dropped when either arm's cell "
@@ -1521,6 +1657,7 @@ def _campaign_for_report(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row.get("model") for arm in ARMS for row in dataset.get(arm, [])
         if isinstance(row.get("model"), str)
     })
+    judge = campaign.get("judge")
     return {
         "stamp": campaign.get("stamp"),
         "generated_at": campaign.get("generated_at"),
@@ -1529,6 +1666,15 @@ def _campaign_for_report(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "model": models[0] if len(models) == 1 else None,
         "multi_model_label": campaign.get("multi_model_label"),
         "arm_a_protocol": campaign.get("arm_a_protocol"),
+        "profile": campaign.get("profile"),
+        "attempts": campaign.get("attempts"),
+        "max_retries": campaign.get("max_retries"),
+        "budget_env": campaign.get("budget_env"),
+        "creds_source": campaign.get("creds_source"),
+        "judge_version": judge.get("version") if isinstance(judge, dict) else None,
+        "judge_primary_layer": (
+            judge.get("primary_layer") if isinstance(judge, dict) else None
+        ),
         "seeds": {
             "declared_count": campaign.get("seeds_count"),
             "values": seed_values,
@@ -1823,6 +1969,15 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
         f"| Provider | {campaign.get('provider') or '—'} |",
         f"| Model | {campaign.get('model') or campaign.get('models') or '—'} |",
         f"| Run order | {campaign.get('run_order') or '—'} |",
+        f"| Execution profile | {campaign.get('profile') or '—'} |",
+        f"| Attempts / max_retries | {campaign.get('attempts', '—')} / "
+        f"{campaign.get('max_retries', '—')} |",
+        f"| Budget env | "
+        f"{'; '.join(f'{k}={v}' for k, v in sorted((campaign.get('budget_env') or {}).items())) or '—'} |",
+        f"| Credentials source | {campaign.get('creds_source') or '—'} |",
+        f"| Judge | {campaign.get('judge_version') or '—'} "
+        f"(primary layer {campaign.get('judge_primary_layer') or '—'}) |",
+        f"| Arm A protocol (resolved) | {campaign.get('arm_a_protocol') or '—'} |",
         f"| Intent set | {campaign.get('intents_version') or '—'} |",
         f"| intents_sha256 | `{campaign.get('intents_sha256') or '—'}` |",
         f"| harness_sha256 | `{campaign.get('harness_sha256') or '—'}` |",
@@ -1967,6 +2122,7 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     if per_protocol.get("status") == "computed":
         md.extend([
             f"> Predicate: {per_protocol['predicate']}.",
+            f"> Scope: {per_protocol['predicate_scope']}.",
             f"> Pairing rule: {per_protocol['pairing_rule']}.",
             "",
         ])
@@ -2119,6 +2275,17 @@ def print_console_report(report: Dict[str, Any]) -> None:
               f"| Provider: {campaign.get('provider') or '—'} "
               f"| Model: {campaign.get('model') or campaign.get('models') or '—'} "
               f"| Order: {campaign.get('run_order') or '—'}")
+        budget = "; ".join(
+            f"{key}={value}"
+            for key, value in sorted((campaign.get("budget_env") or {}).items())
+        ) or "—"
+        print(f"Execution: profile={campaign.get('profile') or '—'} "
+              f"| attempts={campaign.get('attempts', '—')} "
+              f"| max_retries={campaign.get('max_retries', '—')} "
+              f"| creds_source={campaign.get('creds_source') or '—'} "
+              f"| judge={campaign.get('judge_version') or '—'} "
+              f"| arm_a_protocol={campaign.get('arm_a_protocol') or '—'} "
+              f"| budget: {budget}")
     for key, value in (report.get("exclusions") or {}).items():
         print(f"Exclusion ({key}): {value}")
     if not report["metrics"]:

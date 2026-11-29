@@ -104,19 +104,19 @@
       "inputs": [
         {
           "path": "eval/frontier/statistical_report.py",
-          "sha256": "30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6"
+          "sha256": "b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b"
         },
         {
           "path": "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-          "sha256": "b7e26f6c74ab3a56cb810503f9ec950a879681521ac6b494684f62745eef2e6f"
+          "sha256": "dc5be36983afb9f677fd18ecb59fea8acdd1cc01bee30d8e79b518efd924d90f"
         }
       ],
-      "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot was regenerated at L3d of #1445 for the pre-analysis analysis-instrument re-freeze and is non-inferential; `make reports-regen` byte-diffs it (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",
+      "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot was regenerated at L3d of #1445 (including its delta review) for the pre-analysis analysis-instrument re-freeze and is non-inferential; `make reports-regen` byte-diffs it (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",
       "seeds": {
         "bootstrap_rng": 42,
         "synthetic_dataset_rng": 12345
       },
-      "source_commit": "1d5783f6e45efa565fc6abd0dd0ef9836f1e6e17",
+      "source_commit": "8fbbe3f1",
       "tool_versions": {
         "python3": "3.13.9"
       }

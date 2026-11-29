@@ -17,12 +17,18 @@
 | Provider | — |
 | Model | — |
 | Run order | — |
+| Execution profile | — |
+| Attempts / max_retries | — / — |
+| Budget env | — |
+| Credentials source | — |
+| Judge | — (primary layer —) |
+| Arm A protocol (resolved) | — |
 | Intent set | — |
 | intents_sha256 | `—` |
 | harness_sha256 | `—` |
 | binary_sha256 | `—` |
 | cell_plan_sha256 | `—` |
-| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6` |
+| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b` |
 
 > Plan not validated (dataset carries no campaign metadata; caller-selected population or historical dataset): this report is **exploratory**, not a pre-registered analysis.
 
@@ -92,6 +98,7 @@ Counts are layer (c) passes over specified cells in each tier.
 ## 6. Per-protocol infrastructure sensitivity (secondary)
 
 > Predicate: generated=false AND input_tokens=0 AND output_tokens=0 AND the recorded run/session error matches a transport, timeout, or HTTP-status string.
+> Scope: closed, conservative text heuristic over the recorded error strings; unrecognized DNS/TLS wordings stay in the analysis rather than being excluded (never a false exclusion).
 > Pairing rule: a (model, intent, seed) pair is dropped when either arm's cell is infrastructure-classified; content failures are never excluded.
 
 | Arm | Infrastructure cells |
@@ -129,7 +136,7 @@ The cell-level exact test above remains the pre-registered primary.
 - The model alias and backend version are opaque; a change in the endpoint-reported identity is recorded, never normalized away.
 - One host, one process, one provider: no parallel campaign processes, and provider-side routing or quantization may change without notice.
 - Success layer (c) certifies gate-passing structure, named-tool presence, and absence of declared forbidden methods. It does not certify scientific, methodological, or execution correctness.
-- The per-protocol exclusion is a text-based classification of recorded error strings; cells without generation metadata are not classified.
+- The per-protocol exclusion is a closed, conservative text classification of recorded error strings; unrecognized DNS/TLS wordings stay in the analysis (never a false exclusion), and cells without generation metadata are not classified.
 - No POSITIVE/NEGATIVE publication decision, peer review, or independent sign-off is claimed.
 
 ## 9. Interpretation

@@ -694,12 +694,12 @@ def build_manifest() -> dict:
             # wave.
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6",
+                "b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},
                 "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-                source_commit="1d5783f6e45efa565fc6abd0dd0ef9836f1e6e17",
+                source_commit="8fbbe3f1",
                 host={
                     "os": "macOS 27.2.1 / Darwin 27.2.0 arm64",
                     "cpu": "Mac17,2",
@@ -712,10 +712,10 @@ def build_manifest() -> dict:
                     "snapshot "
                     "(eval/benchmarks/snapshots/statistical_synthetic_fixture.md), "
                     "not a measurement. The snapshot was regenerated at L3d of "
-                    "#1445 for the pre-analysis analysis-instrument re-freeze "
-                    "and is non-inferential; `make reports-regen` byte-diffs it "
-                    "(host-dependent fields excluded by name in "
-                    "eval/benchmarks/reports_regen.py)."
+                    "#1445 (including its delta review) for the pre-analysis "
+                    "analysis-instrument re-freeze and is non-inferential; "
+                    "`make reports-regen` byte-diffs it (host-dependent fields "
+                    "excluded by name in eval/benchmarks/reports_regen.py)."
                 ),
             )
         ),

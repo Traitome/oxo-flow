@@ -51,7 +51,7 @@ def run_record(variant, intent_id, seed, passed, *, model="test-model",
                tier="easy", vague=False, gates=None, fidelity=None,
                guard=None, success=None, generated=True,
                input_tokens=100, output_tokens=50, error=None,
-               session_error=None, est_cost_usd=0.01):
+               session_error=None, est_cost_usd=0.01, profile="compact"):
     """A run rows in the shape run_eval.py writes (all judge fields present)."""
     passed = bool(passed)
     if gates is None:
@@ -70,6 +70,7 @@ def run_record(variant, intent_id, seed, passed, *, model="test-model",
         "model": model,
         "tier": tier,
         "vague": vague,
+        "profile": profile,
         "all_gates_pass": gates,
         "fidelity_pass": fidelity,
         "method_guard_pass": guard,
@@ -92,19 +93,49 @@ def write_results(root, runs, campaign=None):
 
 
 def frozen_campaign_metadata():
+    """Campaign metadata in run_eval's REAL recorded format.
+
+    The four provenance hashes are produced by the harness's own helpers
+    (``sha256_file`` / ``cell_plan_digest``), which return ``sha256:<hex>``;
+    hand-written bare digests would hide the prefix-normalization contract.
+    """
+    import run_eval
+
+    cells = run_eval.planned_cells(
+        ["test-model"], list(run_eval.ARMS), _fixture()["intents"], 3,
+        "interleaved",
+    )
     return {
         "stamp": "test-stamp",
         "generated_at": "2026-11-29T00:00:00+00:00",
         "provider": "test-provider",
         "default_model": "test-model",
-        "arm_a_protocol": "auto",
+        "arm_a_protocol": "openai",
+        "profile": "compact",
+        "attempts": 1,
+        "max_retries": None,
+        "budget_env": {
+            "OXO_FLOW_AI_TIMEOUT_SECS": "600",
+            "OXO_FLOW_AI_MAX_TOKENS": "16384",
+        },
+        "creds_source": "config",
+        "judge": {
+            "version": "v2",
+            "layers": ["gates_only", "gates_fidelity",
+                       "gates_fidelity_method_guard"],
+            "primary_layer": "gates_fidelity_method_guard",
+            "method_guard": {"wgbs-bismark": ["bwa"]},
+        },
         "seeds": 3,
         "run_order": "interleaved",
         "intents_version": "v2",
-        "intents_sha256": _fixture_sha256(),
-        "harness_sha256": "b" * 64,
-        "binary_sha256": "c" * 64,
-        "cell_plan_sha256": "d" * 64,
+        # run_eval's helpers return the recorded `sha256:`-prefixed form.
+        "intents_sha256": run_eval.sha256_file(FIXTURE_PATH),
+        "harness_sha256": run_eval.sha256_file(Path(run_eval.__file__)),
+        "binary_sha256": run_eval.sha256_file(
+            Path(statistical_report.__file__)
+        ),
+        "cell_plan_sha256": run_eval.cell_plan_digest(cells),
         "campaign_note": "provider-free unit-test campaign",
     }
 
@@ -259,7 +290,7 @@ class FormulaOracleTests(unittest.TestCase):
         # math.erfc by at most the A&S 7.1.26 bound.
         self.assertAlmostEqual(res["p_value"], math.erfc(math.sqrt(4.9 / 2)), delta=1.5e-7)
         self.assertLess(res["p_value"], 0.05)
-        self.assertTrue(res["significant"])
+        self.assertTrue(res["significant_chi2_raw"])
         self.assertEqual(res["odds_ratio"], round(1 / 9, 3))
 
     def test_chi2_to_p_matches_df1_survival_function(self):
@@ -643,18 +674,19 @@ class PrimaryVerdictSurfaceTests(unittest.TestCase):
             line for line in primary_block.splitlines()
             if "arm_c_vs_arm_b [PRIMARY]" in line
         )
+        # Pin the VERDICT, not just the substring: "NOT SIGNIFICANT" would
+        # satisfy a bare assertIn("SIGNIFICANT").
         self.assertIn("b=31 c=14", primary_row)
-        self.assertIn("SIGNIFICANT", primary_row)
-        self.assertIn("exact p=", primary_row)
-        self.assertIn("holm exact p=", primary_row)
+        self.assertIn("exact p=1.6094e-02", primary_row)
+        self.assertIn("holm exact p=4.8283e-02 (SIGNIFICANT)", primary_row)
+        self.assertNotIn("NOT SIGNIFICANT", primary_row)
 
         sensitivity_block = output.split("Sensitivity — Edwards", 1)[1]
         edwards_row = next(
             line for line in sensitivity_block.splitlines()
             if "arm_c_vs_arm_b [primary contrast]" in line
         )
-        self.assertIn("NOT SIGNIFICANT", edwards_row)
-        self.assertIn("sensitivity only", edwards_row)
+        self.assertIn("(NOT SIGNIFICANT, sensitivity only)", edwards_row)
 
     def test_plan_is_validated_and_reported(self):
         plan = self.report["plan"]
@@ -666,6 +698,16 @@ class PrimaryVerdictSurfaceTests(unittest.TestCase):
         self.assertEqual(plan["planned_cells_per_arm"]["all"], 108)
         self.assertEqual(self.report["paired_cells"], 99)
         self.assertEqual(self.report["all_cells_per_arm"], 108)
+        # D5: the per-protocol sensitivity is computed over the vague-excluded
+        # primary population (99), never the 108 all-cells set.
+        per_protocol = self.report["per_protocol"]
+        self.assertEqual(per_protocol["status"], "computed")
+        self.assertEqual(
+            per_protocol["comparisons"][PRIMARY_CONTRAST]["paired_cells"], 99
+        )
+        self.assertEqual(
+            per_protocol["comparisons"][PRIMARY_CONTRAST]["dropped_pairs"], 0
+        )
         campaign = self.report["campaign"]
         self.assertEqual(campaign["seeds"]["values"], [1, 2, 3])
         self.assertEqual(campaign["provider"], "test-provider")
@@ -674,8 +716,45 @@ class PrimaryVerdictSurfaceTests(unittest.TestCase):
         markdown = render_markdown_report(self.report)
         self.assertIn("Analysis provenance and plan validation", markdown)
         for needle in ("Planned N", "harness_sha256", "binary_sha256",
-                       "cell_plan_sha256", "Limitations"):
+                       "cell_plan_sha256", "Limitations", "Execution profile",
+                       "Credentials source", "Arm A protocol"):
             self.assertIn(needle, markdown)
+
+    def test_run_eval_prefixed_hashes_are_accepted_and_normalized(self):
+        # D1: the real harness records `sha256:<hex>`. The fixture used by
+        # every strict-plan test is built through run_eval's own helpers; this
+        # test pins that format and the normalized report values.
+        metadata = frozen_campaign_metadata()
+        self.assertTrue(metadata["intents_sha256"].startswith("sha256:"))
+        self.assertTrue(metadata["harness_sha256"].startswith("sha256:"))
+        self.assertTrue(metadata["binary_sha256"].startswith("sha256:"))
+        self.assertTrue(metadata["cell_plan_sha256"].startswith("sha256:"))
+        campaign = self.report["campaign"]
+        self.assertEqual(campaign["intents_sha256"], _fixture_sha256())
+        for key in ("harness_sha256", "binary_sha256", "cell_plan_sha256"):
+            self.assertRegex(campaign[key], r"^[0-9a-f]{64}$")
+
+    def test_execution_parameters_are_reported(self):
+        campaign = self.report["campaign"]
+        self.assertEqual(campaign["profile"], "compact")
+        self.assertEqual(campaign["attempts"], 1)
+        self.assertIsNone(campaign["max_retries"])
+        self.assertEqual(campaign["budget_env"], {
+            "OXO_FLOW_AI_TIMEOUT_SECS": "600",
+            "OXO_FLOW_AI_MAX_TOKENS": "16384",
+        })
+        self.assertEqual(campaign["creds_source"], "config")
+        self.assertEqual(campaign["judge_version"], "v2")
+        self.assertEqual(campaign["judge_primary_layer"],
+                         "gates_fidelity_method_guard")
+        self.assertEqual(campaign["arm_a_protocol"], "openai")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            print_console_report(self.report)
+        self.assertIn("profile=compact", output.getvalue())
+        self.assertIn("attempts=1", output.getvalue())
+        self.assertIn("creds_source=config", output.getvalue())
+        self.assertIn("arm_a_protocol=openai", output.getvalue())
 
 
 class PlanGuardTests(unittest.TestCase):
@@ -737,6 +816,110 @@ class PlanGuardTests(unittest.TestCase):
             dataset = load_benchmark_results(root)
             with self.assertRaisesRegex(AnalysisError, "campaign metadata"):
                 analyze_arms(dataset, bootstrap_rounds=0, require_plan=True)
+
+    def test_missing_vague_intent_fails_closed(self):
+        # D7: both vague and specified cells are part of the frozen plan;
+        # accepting a dataset with the vague cells dropped would silently
+        # change the all-cells sensitivity.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = [run for run in frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+                    if run["intent_id"] != "qc-vague"]
+            write_results(root, runs, frozen_campaign_metadata())
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "frozen v2 cell plan"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_extra_cells_fail_closed(self):
+        # D7: a cell outside the frozen fixture (here an extra intent) must
+        # be rejected as an extra cell, not silently analyzed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+            extra_intent = "extra-not-in-fixture"
+            for seed in (1, 2, 3):
+                for variant in ("unconstrained", "syntax-only",
+                                "full-contract"):
+                    runs.append(run_record(variant, extra_intent, seed, True))
+            write_results(root, runs, frozen_campaign_metadata())
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "extra="):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_v2_row_without_a_guard_verdict_fails_closed(self):
+        # D8: the frozen v2 judge always records method_guard_pass; a row
+        # without it cannot be silently treated as judge-v1 data.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+            runs[0].pop("method_guard_pass")
+            write_results(root, runs, frozen_campaign_metadata())
+            dataset = load_benchmark_results(root)
+            with self.assertRaisesRegex(AnalysisError, "method-guard verdict"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_non_frozen_execution_parameters_fail_closed(self):
+        # D3: profile/attempts/retries/budget/credentials/judge/protocol are
+        # part of the frozen execution contract, not labels.
+        def reject(mutate):
+            with tempfile.TemporaryDirectory() as tmp:
+                campaign = frozen_campaign_metadata()
+                runs = frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+                mutate(campaign, runs)
+                write_results(Path(tmp), runs, campaign)
+                dataset = load_benchmark_results(Path(tmp))
+                with self.assertRaises(AnalysisError):
+                    analyze_arms(dataset, bootstrap_rounds=0)
+
+        def with_budget(value):
+            def mutate(campaign, _runs):
+                campaign["budget_env"] = value
+            return mutate
+
+        mutations = {
+            "profile": lambda c, r: c.__setitem__("profile", "full"),
+            "attempts": lambda c, r: c.__setitem__("attempts", 2),
+            "max_retries": lambda c, r: c.__setitem__("max_retries", 5),
+            "budget missing timeout": with_budget(
+                {"OXO_FLOW_AI_MAX_TOKENS": "4096"}),
+            "budget extra context": with_budget({
+                "OXO_FLOW_AI_TIMEOUT_SECS": "600",
+                "OXO_FLOW_AI_MAX_TOKENS": "16384",
+                "OXO_FLOW_AI_CONTEXT_TOKENS": "131072",
+            }),
+            "creds_source": lambda c, r: c.__setitem__("creds_source", "env"),
+            "judge version": lambda c, r: c["judge"].__setitem__(
+                "version", "v1"),
+            "judge primary layer": lambda c, r: c["judge"].__setitem__(
+                "primary_layer", "gates_fidelity"),
+            "arm_a_protocol": lambda c, r: c.__setitem__(
+                "arm_a_protocol", "anthropic"),
+            "row profile": lambda c, r: r[0].__setitem__("profile", "full"),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(parameter=name):
+                reject(mutate)
+
+    def test_cli_refuses_non_frozen_execution_parameters(self):
+        # D3 end-to-end: the frozen §8 command must exit nonzero on a payload
+        # that ran a different profile/attempts/retry/budget.
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = frozen_campaign_metadata()
+            campaign["profile"] = "full"
+            campaign["attempts"] = 2
+            campaign["max_retries"] = 5
+            campaign["budget_env"] = {"OXO_FLOW_AI_MAX_TOKENS": "4096"}
+            write_results(Path(tmp), frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                          campaign)
+            argv = [sys.argv[0], "--results-dir", tmp]
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    statistical_report.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("profile", stderr.getvalue())
 
     def test_explicit_opt_out_labels_a_non_frozen_dataset_exploratory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -956,6 +1139,46 @@ class PerProtocolTests(unittest.TestCase):
         self.assertEqual(comparison["dropped_pairs"], 1)
         self.assertEqual((comparison["b"], comparison["c"]), (1, 1))
 
+    def test_paired_analysis_drops_infrastructure_in_either_arm(self):
+        # D4: a pair must be dropped when EITHER arm's cell is infrastructure.
+        # i1 fails in the first arm (B), i2 in the second arm (C); i3 is a
+        # content failure and stays in.
+        def cell(intent, passed, *, generated=True, tokens=(10, 5),
+                 error=None):
+            return {
+                "model": "m", "intent_id": intent, "seed": 1,
+                "pass": passed, "generated": generated,
+                "input_tokens": tokens[0], "output_tokens": tokens[1],
+                "error": error, "session_error": None,
+            }
+
+        dataset = measured_dataset({
+            "arm_a": [cell("i0", False), cell("i1", False),
+                      cell("i2", False), cell("i3", False)],
+            "arm_b": [
+                cell("i0", True),
+                cell("i1", False, generated=False, tokens=(0, 0),
+                     error="HTTP 503 Service Unavailable"),
+                cell("i2", True),
+                cell("i3", True),
+            ],
+            "arm_c": [
+                cell("i0", True),
+                cell("i1", True),
+                cell("i2", True, generated=False, tokens=(0, 0),
+                     error="connection reset by peer"),
+                cell("i3", False, error="no .oxoflow file produced"),
+            ],
+        })
+        result = per_protocol_sensitivity(dataset)
+        comparison = result["comparisons"]["arm_c_vs_arm_b"]
+        self.assertEqual(comparison["paired_cells"], 2)
+        self.assertEqual(comparison["dropped_pairs"], 2)
+        # i0 (both pass) and i3 (B pass / C content failure -> c).
+        self.assertEqual((comparison["b"], comparison["c"]), (0, 1))
+        self.assertEqual(result["infrastructure_cells"]["arm_b"]["count"], 1)
+        self.assertEqual(result["infrastructure_cells"]["arm_c"]["count"], 1)
+
     def test_per_protocol_is_unavailable_without_generation_metadata(self):
         result = per_protocol_sensitivity(measured_dataset({
             "arm_a": [{"model": "m", "intent_id": "i", "seed": 1, "pass": True}],
@@ -1001,6 +1224,13 @@ class ModelAwareGroupingTests(unittest.TestCase):
         # Two (model, intent) clusters, not one overwritten cell: both B
         # clusters pass, only model-a passes in C -> one discordant c.
         self.assertEqual((comparison["b"], comparison["c"]), (0, 1))
+        # D6: `any` distinguishes per-model clusters from a merged intent
+        # cluster (merged: C has [True, False] -> any=True, so 0/0).
+        self.assertEqual(
+            (sensitivity["any"]["arm_c_vs_arm_b"]["b"],
+             sensitivity["any"]["arm_c_vs_arm_b"]["c"]),
+            (0, 1),
+        )
 
 
 class TierRateTests(unittest.TestCase):

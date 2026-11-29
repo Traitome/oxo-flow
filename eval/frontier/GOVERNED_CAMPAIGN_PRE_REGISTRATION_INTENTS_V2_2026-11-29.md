@@ -80,9 +80,9 @@ Frozen invariants:
   - `eval/frontier/run_eval.py`
     `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39`
   - `eval/frontier/statistical_report.py`
-    `30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6`
-    (L3d analysis-instrument re-freeze; the L3c pin `eb816116…` is
-    superseded pre-analysis — see §14)
+    `b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b`
+    (L3d analysis-instrument re-freeze, including its delta review; the
+    L3c pin `eb816116…` is superseded pre-analysis — see §14)
   - `eval/frontier/test_intents_contract.py`
     `ad547f382fc06ab4aeb57ec30a3a593ee47fd5f341035a95bba1494d4b59a549`
   - `eval/frontier/test_negative_controls.py`
@@ -323,7 +323,7 @@ reported only as a protocol check.
 | Intent fixture | `eval/frontier/intents-v2.json` |
 | Intent fixture SHA-256 | `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2` |
 | Harness SHA-256 | `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39` |
-| Analysis SHA-256 | `30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6` |
+| Analysis SHA-256 | `b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b` |
 | Judge layers | (a) gates; (b) + fidelity; (c) + method guard (primary) |
 | Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa`; documented `bwa-meth` compound exception |
 | Negative controls | `eval/frontier/negative_controls/` (provider-free; per-file hashes in §3) |
@@ -431,7 +431,7 @@ instrument is unchanged. The prior analysis pin
 `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` is
 superseded. The new final SHA-256 of
 `eval/frontier/statistical_report.py` is
-`30f205e408c6592604426be8c29f9ef55d9a010600cb971f404a089e159c6dd6`.
+`b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b`.
 
 What changed, and why it is a correction rather than a redesign:
 
@@ -479,6 +479,31 @@ What changed, and why it is a correction rather than a redesign:
   that drops zero-token non-generated cells, a cell- rather than cluster-unit
   bootstrap, missing planned cells, a recorded-`success`-over-layer-(c)
   primary, and each clause of the §6 predicate all fail the suite.
+
+**Delta-review corrections (same pre-analysis window).** The first L3d
+revision rejected the harness's own recorded hash format: `run_eval.py`
+writes all four provenance hashes as `sha256:<hex>`, while the guard required
+bare 64-hex. The guard now accepts and normalizes an optional `sha256:`
+prefix, and the strict-plan test fixture is built through the harness's own
+`sha256_file` / `cell_plan_digest` helpers. The guard now also fails closed
+unless the recorded execution is the frozen one — `profile = "compact"`,
+`attempts = 1`, `max_retries = null`, `budget_env` exactly
+`{OXO_FLOW_AI_TIMEOUT_SECS: "600", OXO_FLOW_AI_MAX_TOKENS: "16384"}` (no
+context-token entry), `creds_source = "config"`, judge `version = "v2"` with
+primary layer `gates_fidelity_method_guard`, and the resolved
+`arm_a_protocol` equal to the plan's `auto` resolution (`openai` for a
+non-`claude` provider) — and records all of them in the JSON, Markdown, and
+console artifacts. The intent fixture hash is additionally checked against
+the literal `11d4686e…`. The console primary-verdict test now pins the exact
+`(SIGNIFICANT)` verdict and exact-Holm p (the previous substring assertion
+also matched "NOT SIGNIFICANT"); the raw Edwards flag returned by
+`mcnemar_test` is renamed `significant_chi2_raw`; per-protocol tests cover
+either-arm drops, the vague-excluded primary population, and model-aware
+grouping; plan-guard tests cover extra cells, missing vague cells, and a
+missing judge verdict; the closed conservative predicate is documented; and
+`mechanism_analysis.py` carries a deprecation note (docstring only, behavior
+unchanged). These remain pre-analysis corrections: no v2 cell has been
+analyzed and the data-collection instrument is unchanged.
 
 Unchanged: estimands, alpha = 0.05, seeds 1–3, the three arms and the Arm C
 toggle, the judge layers (a)/(b)/(c), the vague-exclusion policy, the
