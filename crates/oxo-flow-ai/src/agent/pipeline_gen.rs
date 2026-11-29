@@ -140,6 +140,21 @@ utility (`coreutils` for `echo`, a `sed`/`grep` package, …): the pin turns a
 hello-world into an environment-creation dependency and the rule fails on any
 host without conda.
 
+- **Container keys (memorize)**: an environment table names the backend
+  explicitly — `docker`, `singularity`, `conda`, `pixi`, `mamba`, `venv`,
+  `modules`, `gpus`, … There is NO `container` key. Write
+  `environment = {{ docker = "image:tag" }}` or
+  `environment = {{ singularity = "docker://image:tag" }}`; `container = ...`
+  is a hard E017 parse error.
+- **Vendor-only 10x pipelines and R/RCTD**: `cellranger`, `cellranger-arc`,
+  and `spaceranger` are vendor-only (EULA) and have no Bioconda package. Run
+  them from an image you supply (docker/singularity as above) and pin its
+  tag; never invent a `bioconda::` pin for them. RCTD's `spacexr` R package
+  IS on Bioconda as `r-spacexr` (currently 2.2.1) and on Bioconductor:
+  declare `environment = {{ conda = "bioconda::r-spacexr=<version>" }}` (or a
+  pinned R image). A run-time `remotes::install_github(...)` needs network
+  and is not reproducible; never use `container`.
+
 System-only rule example (NO `[rules.environment]` table):
 
 ```toml
@@ -215,6 +230,7 @@ Your TOML MUST include:
 ## Quality Checklist (self-verify before responding)
 - [ ] Every rule has threads AND memory set
 - [ ] Every rule invoking an external tool has [rules.environment] with a version-pinned package; builtin/POSIX-only rules have NO environment table
+- [ ] Container images use `docker`/`singularity` — NO `container` key anywhere
 - [ ] All depends_on references exist as rule names
 - [ ] Template variables use SINGLE braces: `{{var}}` NOT `{{{{var}}}}`
 - [ ] NO `shell +=`, `foreach`, or string concatenation — valid TOML only
@@ -708,6 +724,36 @@ mod tests {
         assert!(p.contains("lookup_tool"));
         assert!(p.contains("lookup_doc"));
         assert!(p.contains("NO `foreach`"));
+    }
+
+    #[test]
+    fn system_prompt_teaches_container_environment_syntax() {
+        // Issue #1445 L3c: the `container` foreign-dialect slip (proprietary
+        // 10x tools) must be pre-empted in the prompt, not only repaired by
+        // E017 after a paid round.
+        let p = generation_system_prompt();
+        assert!(
+            p.contains("environment = { docker = \"image:tag\" }")
+                && p.contains("environment = { singularity = \"docker://image:tag\" }"),
+            "prompt must show both container backends' syntax"
+        );
+        assert!(
+            p.contains("There is NO `container` key") && p.contains("E017"),
+            "prompt must name the invalid key and its diagnostic"
+        );
+        assert!(
+            p.contains("cellranger-arc") && p.contains("spacexr"),
+            "prompt must name the vendor-only / R tools"
+        );
+        assert!(
+            p.contains("r-spacexr")
+                && p.contains("environment = { conda = \"bioconda::r-spacexr=<version>\" }"),
+            "prompt must teach the real Bioconda package for spacexr"
+        );
+        assert!(
+            !p.contains("GitHub-only R package"),
+            "prompt must not call spacexr GitHub-only (it is on Bioconda/Bioconductor)"
+        );
     }
 
     #[test]

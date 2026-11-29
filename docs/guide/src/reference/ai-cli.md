@@ -500,7 +500,11 @@ the binary at build time. Exact current record counts are exposed by
 `oxo-flow ai` and by `knowledge_meta.json`; do not hard-code a catalog count
 in a manuscript or release claim.
 
-1. **Tool reference data** with resource guidance for common bioinformatics tools.
+1. **Tool reference data** with resource guidance for common bioinformatics
+   tools, plus vendor-only 10x entries (`cellranger-arc`, `spaceranger`)
+   that teach the image-based environment syntax — `docker` or
+   `singularity`, never the invalid `container` key — and an RCTD/spacexr
+   entry that points at the version-pinned Bioconda/Bioconductor R package.
 2. **Bioconda tool records** with versions and descriptions, queried on demand
    through `lookup_tool`.
 3. **bioSkills records** with domain procedures, commands, and caveats,

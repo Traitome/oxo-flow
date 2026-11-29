@@ -481,6 +481,29 @@ mod tests {
     }
 
     #[test]
+    fn vendor_10x_tools_are_retrievable_with_environment_guidance() {
+        // Issue #1445 L3c: the registry fallback (lookup_tool) must carry
+        // the image-only / invalid-`container` guidance for the vendor tools
+        // that caused the #1395 dialect slip.
+        for name in ["cellranger-arc", "spaceranger"] {
+            let tool = get_commercial_tool(name)
+                .unwrap_or_else(|| panic!("{name} must be in the commercial table"));
+            assert!(
+                tool.note.contains("environment = { docker =")
+                    && tool.note.contains("singularity")
+                    && tool.note.contains("`container`"),
+                "{name} note must teach the environment syntax: {}",
+                tool.note
+            );
+        }
+        let rendered = format_registry_results("cellranger-arc", 5);
+        assert!(
+            rendered.contains("cellranger-arc") && rendered.contains("docker"),
+            "lookup_tool fallback must surface the guidance: {rendered}"
+        );
+    }
+
+    #[test]
     fn commercial_unknown_query_returns_empty() {
         assert!(search_commercial("zzzznonexistent", 5).is_empty());
     }

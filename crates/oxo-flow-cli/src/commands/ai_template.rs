@@ -447,20 +447,11 @@ pub async fn generate_workflow(
     };
 
     let validator: OutputValidator = Arc::new(move |toml: &str| {
-        if let Err(e) = validate_basic_structure(toml) {
-            return ValidationResult::failed(vec![e.to_string()]);
-        }
-        match toml::from_str::<oxo_flow_core::config::WorkflowConfig>(toml) {
-            Ok(_) => {
-                if contract_feedback {
-                    let contract_errors = contract_feedback_errors(toml);
-                    if !contract_errors.is_empty() {
-                        return ValidationResult::failed(contract_errors);
-                    }
-                }
-                ValidationResult::passed()
-            }
-            Err(e) => ValidationResult::failed(vec![format!("engine schema: {e}")]),
+        let errors = generation_validation_errors(toml, contract_feedback);
+        if errors.is_empty() {
+            ValidationResult::passed()
+        } else {
+            ValidationResult::failed(errors)
         }
     });
 
@@ -894,7 +885,29 @@ fn validate_basic_structure(toml: &str) -> Result<()> {
     }
 }
 
-/// Contract-level feedback for the Arm C generation loop (issue #1315).
+/// The complete generation validator: the structural floor, the engine
+/// schema, and (for Arm C only) blocking contract findings.
+///
+/// Extracted from the validator closure so the acceptance policy is
+/// unit-testable without a provider round. A clean result means the
+/// orchestrator accepts the draft on that round; any error is fed back.
+fn generation_validation_errors(toml: &str, contract_feedback: bool) -> Vec<String> {
+    if let Err(e) = validate_basic_structure(toml) {
+        return vec![e.to_string()];
+    }
+    match toml::from_str::<oxo_flow_core::config::WorkflowConfig>(toml) {
+        Ok(_) => {
+            if contract_feedback {
+                contract_feedback_errors(toml)
+            } else {
+                Vec::new()
+            }
+        }
+        Err(e) => vec![format!("engine schema: {e}")],
+    }
+}
+
+/// Blocking contract-level feedback for the Arm C generation loop (issue #1315).
 ///
 /// The matched three-arm ablation (plan:109-111) needs a real engine toggle
 /// between Arm B (syntax/structural feedback only) and Arm C (BioTypes
@@ -902,6 +915,27 @@ fn validate_basic_structure(toml: &str) -> Result<()> {
 /// that Arm C path: the same three checks the run-time admission gate uses,
 /// reusing their existing entry points (reuse, never retype), rendered into
 /// the orchestrator's correction channel.
+///
+/// **Only blocking findings are returned** (issue #1445 L3c). Advisory
+/// findings — deep-check warnings such as D003 (binary not in PATH) and D004
+/// (reference path not found), unverifiable-edge BioTypes
+/// (TYPE-008/009/010), and the operational SCI advisories
+/// ([`oxo_flow_core::scientific_catalog::ADVISORY_SCI_CODES`]) — describe
+/// things the generation sandbox cannot satisfy or that the engine itself
+/// never enforces. Feeding them back as hard failures in the 2026-11-28
+/// #1395 campaign exhausted the correction-round budget on 9 gate-success
+/// cells after the model could not make the sandbox satisfy D003/D004.
+///
+/// The blocking classes are:
+///
+/// - proven BioType violations (`TYPE-001`..`TYPE-007`, plus unresolved /
+///   uninspectable type references — everything
+///   [`oxo_flow_core::types::is_advisory_type_code`] does not classify as
+///   advisory);
+/// - domain scientific-parameter findings (`SCI-*` minus the operational
+///   advisory class);
+/// - deterministic deep-check errors (`D001`: a missing script/explicit-path
+///   first command). D002–D006 are warnings by construction.
 ///
 /// The findings are returned as `ValidationResult::failed` ERRORS, not
 /// warnings: the orchestrator only feeds `validation.errors` back to the
@@ -921,19 +955,34 @@ fn contract_feedback_errors(toml: &str) -> Vec<String> {
 
     // BioTypes (TYPE-*): the DAG edge type verification the run gate applies.
     // Build the DAG with the same placeholder expansion, then surface every
-    // fatal type diagnostic. A DAG-build failure is already an engine-schema
-    // class, not a contract finding, so it is not reported here.
+    // *blocking* type diagnostic. Advisory unverifiable-edge codes
+    // (TYPE-008/009/010) are deliberately dropped: the gate never fails on
+    // them, so asking the model to satisfy them is an unsatisfiable loop. A
+    // DAG-build failure is already an engine-schema class, not a contract
+    // finding, so it is not reported here.
     let placeholder_values = crate::commands::run::config_placeholder_values(&config.config);
     if let Ok(dag) =
         oxo_flow_core::dag::WorkflowDag::from_rules_with_config(&config.rules, &placeholder_values)
     {
         for d in oxo_flow_core::types::check_workflow_types(&config, &dag) {
+            if oxo_flow_core::types::is_advisory_type_code(&d.violation.code) {
+                continue;
+            }
             findings.push(d.to_string());
         }
     }
 
-    // Scientific preflight (SCI-*): cohort/parameter sanity warnings.
+    // Scientific preflight (SCI-*): domain scientific-parameter findings are
+    // hard contract feedback; the operational concurrency/hardware/dataflow
+    // class is advisory (see `ADVISORY_SCI_CODES`). The preflight also
+    // re-emits the BioType bridge findings, so the same advisory filter is
+    // applied to TYPE codes here.
     for w in oxo_flow_core::scientific_preflight::analyze_scientific_constraints(&config) {
+        if oxo_flow_core::types::is_advisory_type_code(&w.code)
+            || oxo_flow_core::scientific_catalog::is_advisory_sci_code(&w.code)
+        {
+            continue;
+        }
         findings.push(format!(
             "[{}] {}: {}{}",
             w.code,
@@ -948,9 +997,16 @@ fn contract_feedback_errors(toml: &str) -> Vec<String> {
     }
 
     // Deep check (D00*): script/env/command/reference probes against the
-    // current directory (generation has no workflow file yet).
+    // current directory (generation has no workflow file yet). Only D001 is
+    // an error by construction; D002–D006 are warnings describing
+    // machine/filesystem state (D003 PATH binaries, D004 reference data) that
+    // a generation sandbox cannot guarantee. Feeding those back is the exact
+    // #1395 non-convergence bug this filter exists to prevent.
     let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     for f in oxo_flow_core::deep_check::compute_deep_check(&config, &base_dir).findings {
+        if f.severity != oxo_flow_core::format::Severity::Error {
+            continue;
+        }
         let rule = f.rule.as_deref().unwrap_or("-");
         let hint = f
             .suggestion
@@ -1400,5 +1456,241 @@ shell = \"echo hi\"
                 && !has_code(&findings, "[D"),
             "a clean workflow must yield no TYPE-/SCI-/D00* contract codes, got: {findings:?}"
         );
+    }
+
+    // --- L3c (#1445): advisory findings are not hard contract feedback -------
+    //
+    // The #1395 campaign's 9 max-round gate-successes were caused by
+    // D003/D004 advisory warnings being fed back as hard failures. These
+    // tests pin the filter at the shared entry point, and each fixture is
+    // first proven to produce the advisory finding so "no feedback" cannot
+    // pass vacuously.
+
+    /// D003 (binary not in PATH) + D004 (reference path not found): a system
+    /// rule invoking a nonexistent binary and a path-like `[config]` value
+    /// used in the command. Both are warning-severity by construction.
+    const ADVISORY_DEEP_CHECK: &str = "\
+[workflow]
+name = \"advisory-deep-check\"
+
+[config]
+ref_fasta = \"references/this-genome-does-not-exist.fa\"
+
+[[rules]]
+name = \"probe\"
+output = [\"out.txt\"]
+shell = \"oxoflow_missing_binary_xyz cat {config.ref_fasta} > {output[0]}\"
+";
+
+    /// TYPE-008: a typed consumer reads from an untyped producer — an
+    /// unverifiable edge the admission gate deliberately does not fail.
+    const ADVISORY_TYPE_EDGE: &str = "\
+[workflow]
+name = \"advisory-type\"
+
+[[rules]]
+name = \"producer\"
+output = [\"stage.bam\"]
+shell = \"echo\"
+
+[[rules]]
+name = \"consumer\"
+input = [\"stage.bam\"]
+output = [\"final.vcf\"]
+shell = \"echo\"
+[rules.types]
+inputs = { default = \"BAM\" }
+";
+
+    /// SCI-PIPE-FAIL-DISABLED, an operational dataflow advisory.
+    const ADVISORY_SCI: &str = "\
+[workflow]
+name = \"advisory-sci\"
+
+[[rules]]
+name = \"pipeline\"
+output = [\"out.txt\"]
+shell = \"cat a.txt | grep x | sort > {output[0]}\"
+";
+
+    /// D001, the only error-severity deep-check code: a missing script file.
+    const DEEP_CHECK_ERROR: &str = "\
+[workflow]
+name = \"deep-error\"
+
+[[rules]]
+name = \"run\"
+output = [\"out.txt\"]
+script = \"scripts/this-script-does-not-exist.py\"
+";
+
+    fn parse(toml: &str) -> oxo_flow_core::config::WorkflowConfig {
+        toml::from_str(toml).expect("fixture must parse")
+    }
+
+    fn deep_codes(toml: &str) -> Vec<String> {
+        let config = parse(toml);
+        let base = std::env::current_dir().unwrap();
+        oxo_flow_core::deep_check::compute_deep_check(&config, &base)
+            .findings
+            .into_iter()
+            .map(|f| f.code)
+            .collect()
+    }
+
+    fn sci_codes(toml: &str) -> Vec<String> {
+        let config = parse(toml);
+        oxo_flow_core::scientific_preflight::analyze_scientific_constraints(&config)
+            .into_iter()
+            .map(|w| w.code)
+            .collect()
+    }
+
+    fn type_codes(toml: &str) -> Vec<String> {
+        let config = parse(toml);
+        let values = crate::commands::run::config_placeholder_values(&config.config);
+        let dag = oxo_flow_core::dag::WorkflowDag::from_rules_with_config(&config.rules, &values)
+            .expect("fixture must build a DAG");
+        oxo_flow_core::types::check_workflow_types(&config, &dag)
+            .into_iter()
+            .map(|d| d.violation.code)
+            .collect()
+    }
+
+    #[test]
+    fn arm_c_advisory_deep_check_warnings_do_not_feed_back() {
+        // Non-vacuity: the fixture really does trigger D003 and D004.
+        let codes = deep_codes(ADVISORY_DEEP_CHECK);
+        assert!(
+            codes.iter().any(|c| c == "D003") && codes.iter().any(|c| c == "D004"),
+            "fixture must produce D003 and D004, got: {codes:?}"
+        );
+
+        let findings = contract_feedback_errors(ADVISORY_DEEP_CHECK);
+        assert!(
+            !has_code(&findings, "[D003]") && !has_code(&findings, "[D004]"),
+            "advisory D003/D004 must not be hard contract feedback, got: {findings:?}"
+        );
+        assert!(
+            generation_validation_errors(ADVISORY_DEEP_CHECK, true).is_empty(),
+            "an advisory-only workflow must pass the Arm C validator (no correction round)"
+        );
+    }
+
+    #[test]
+    fn arm_c_advisory_type_codes_do_not_feed_back() {
+        let codes = type_codes(ADVISORY_TYPE_EDGE);
+        assert!(
+            codes.iter().any(|c| c == "TYPE-008"),
+            "fixture must produce TYPE-008, got: {codes:?}"
+        );
+
+        let findings = contract_feedback_errors(ADVISORY_TYPE_EDGE);
+        assert!(
+            !has_code(&findings, "TYPE-008"),
+            "advisory TYPE-008 must not be hard contract feedback, got: {findings:?}"
+        );
+        assert!(
+            generation_validation_errors(ADVISORY_TYPE_EDGE, true).is_empty(),
+            "an unverifiable-edge workflow must pass the Arm C validator"
+        );
+    }
+
+    #[test]
+    fn arm_c_advisory_sci_codes_do_not_feed_back() {
+        let codes = sci_codes(ADVISORY_SCI);
+        assert!(
+            codes.iter().any(|c| c == "SCI-PIPE-FAIL-DISABLED"),
+            "fixture must produce SCI-PIPE-FAIL-DISABLED, got: {codes:?}"
+        );
+
+        let findings = contract_feedback_errors(ADVISORY_SCI);
+        assert!(
+            !has_code(&findings, "SCI-PIPE-FAIL-DISABLED"),
+            "an operational SCI advisory must not be hard contract feedback, got: {findings:?}"
+        );
+        assert!(
+            generation_validation_errors(ADVISORY_SCI, true).is_empty(),
+            "an advisory-only workflow must pass the Arm C validator"
+        );
+    }
+
+    #[test]
+    fn arm_c_blocking_deep_check_error_still_feeds_back() {
+        // Non-vacuity for the D00* branch: D001 is a deterministic failure.
+        let codes = deep_codes(DEEP_CHECK_ERROR);
+        assert!(
+            codes.iter().any(|c| c == "D001"),
+            "fixture must produce D001, got: {codes:?}"
+        );
+
+        let findings = contract_feedback_errors(DEEP_CHECK_ERROR);
+        assert!(
+            has_code(&findings, "[D001]"),
+            "blocking D001 must feed back, got: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn arm_c_advisory_findings_do_not_mask_blocking_findings() {
+        // A workflow with both an advisory (D003/D004) and a blocking
+        // (TYPE-001) finding: the blocking finding must survive the filter,
+        // proving the per-finding gate is not a collector short-circuit.
+        let toml = "\
+[workflow]
+name = \"mixed\"
+
+[config]
+ref_fasta = \"references/this-genome-does-not-exist.fa\"
+
+[[rules]]
+name = \"producer\"
+output = [\"stage.bam\"]
+shell = \"echo\"
+[rules.types]
+outputs = { default = \"SAM\" }
+
+[[rules]]
+name = \"consumer\"
+input = [\"stage.bam\"]
+output = [\"final.vcf\"]
+shell = \"echo\"
+[rules.types]
+inputs = { default = \"BAM\" }
+
+[[rules]]
+name = \"probe\"
+output = [\"probe.txt\"]
+shell = \"oxoflow_missing_binary_xyz cat {config.ref_fasta} > {output[0]}\"
+";
+        // Local non-vacuity: this exact mixed fixture emits both the
+        // blocking TYPE-001 and the advisory D003/D004 findings before any
+        // filtering is applied.
+        assert!(
+            type_codes(toml).iter().any(|code| code == "TYPE-001"),
+            "mixed fixture must emit TYPE-001"
+        );
+        let deep = deep_codes(toml);
+        assert!(
+            deep.iter().any(|code| code == "D003") && deep.iter().any(|code| code == "D004"),
+            "mixed fixture must emit D003 and D004, got: {deep:?}"
+        );
+        let findings = contract_feedback_errors(toml);
+        assert!(
+            has_code(&findings, "TYPE-001"),
+            "the blocking TYPE-001 must feed back, got: {findings:?}"
+        );
+        assert!(
+            !has_code(&findings, "[D003]") && !has_code(&findings, "[D004]"),
+            "the advisory D003/D004 must stay filtered, got: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn arm_b_contract_toggle_off_ignores_blocking_findings() {
+        // Arm B semantics are unchanged: with the toggle off the validator
+        // still accepts a TYPE-001 workflow (syntax/structural only).
+        assert!(generation_validation_errors(TYPED_VIOLATION, false).is_empty());
+        assert!(!generation_validation_errors(TYPED_VIOLATION, true).is_empty());
     }
 }

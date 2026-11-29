@@ -18,10 +18,13 @@ Variants (pre-registered matched three-arm ablation, plan:109-111)
                     feedback only. BioTypes (`TYPE-*`), scientific preflight
                     (`SCI-*`) and deep-check (`D00*`) feedback are DISABLED
                     (the engine's `--ai-contract-feedback` flag is omitted).
-    full-contract   Arm C: PipelineGenAgent with BioTypes (`TYPE-*`) +
-                    scientific_preflight (`SCI-*`) + deep_check (`D00*`)
-                    feedback ENABLED (the engine is invoked with
-                    `--ai-contract-feedback`).
+    full-contract   Arm C: PipelineGenAgent with blocking BioTypes
+                    (`TYPE-*`) + scientific_preflight (`SCI-*`) +
+                    deep_check (`D00*`) feedback ENABLED (the engine is
+                    invoked with `--ai-contract-feedback`). Advisory
+                    findings (D003/D004 warnings, TYPE-008/009/010,
+                    operational SCI advisories) are not fed back
+                    (issue #1445 L3c).
 
 Arms B and C share the same engine path (`oxo-flow template --ai`); they differ
 by an actual feedback toggle (`--ai-contract-feedback`), never by a label.
