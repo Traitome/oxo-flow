@@ -1,0 +1,23 @@
+# Negative control: shell-only skeleton. No QC tool ever runs; the rule
+# writes a placeholder report whose TEXT names fastqc. That is enough for
+# the named-tool fidelity check, so this deliberately wrong workflow passes
+# all three judge layers — the residual blind spot of any text-presence
+# judge (documented in README "Judging semantics"). The manifest pins this
+# expected PASS so a future change that silently starts claiming scientific
+# validity fails the negative-control test.
+# Not a real pipeline; never execute.
+
+[workflow]
+name = "negative-control-shell-only-skeleton"
+version = "1.0.0"
+description = "Shell-only skeleton that names fastqc in an echo and never runs it"
+author = "oxo-flow eval negative controls"
+
+[[rules]]
+name = "qc_report"
+description = "Placeholder report that mentions fastqc but performs no QC"
+output = ["qc/fastqc_summary.txt"]
+shell = """
+mkdir -p qc
+echo 'fastqc was not executed; this placeholder is not a QC result' > {output[0]}
+"""

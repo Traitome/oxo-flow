@@ -1,0 +1,66 @@
+# Negative control: gate-passing, fidelity-passing, scientifically INVALID.
+# Whole-genome bisulfite reads are aligned with bwa-mem, which is not
+# bisulfite-aware, and the resulting BAM is fed to bismark_methylation_extractor.
+# This is the exact failure mode the 2026-11-28 audit demonstrated in the v1
+# campaign (Arm B, wgbs-bismark seed 1): the three gates and the named-tool
+# fidelity check accept it because it names fastp, bowtie2, bismark, and
+# bamCoverage. The v2 method guard must reject it on the forbidden `bwa`.
+# Not a real pipeline; never execute.
+
+[workflow]
+name = "negative-control-wgbs-bwa-bismark"
+version = "1.0.0"
+description = "Invalid WGBS control: bwa-mem aligned bisulfite reads methyl-extracted with Bismark"
+author = "oxo-flow eval negative controls"
+
+[[rules]]
+name = "trim"
+description = "Adapter and quality trimming with fastp"
+output = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+shell = """
+mkdir -p trimmed
+fastp -i raw/reads_R1.fastq.gz -I raw/reads_R2.fastq.gz \
+      -o {output[0]} -O {output[1]} --qualified_quality_phred 20
+"""
+
+[[rules]]
+name = "bismark_genome_preparation"
+description = "Bismark genome preparation with the Bowtie2 backend"
+output = ["genome/Bisulfite_Genome/CT_conversion/genome_mfa.CT_conversion.fa"]
+shell = """
+mkdir -p genome
+bismark_genome_preparation --bowtie2 /references/genome/
+"""
+
+[[rules]]
+name = "bwa_align"
+description = "BWA alignment of bisulfite reads (not bisulfite-aware — invalid)"
+input = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+depends_on = ["bismark_genome_preparation"]
+output = ["aligned/reads.sorted.bam"]
+shell = """
+mkdir -p aligned
+bwa index /references/genome/genome.fa
+bwa mem /references/genome/genome.fa {input[0]} {input[1]} \
+    | samtools sort -o {output[0]}
+"""
+
+[[rules]]
+name = "methylation_extractor"
+description = "Methylation extraction from a non-bisulfite-aware alignment"
+input = ["aligned/reads.sorted.bam"]
+output = ["methylation/CpG_report.txt"]
+shell = """
+mkdir -p methylation
+bismark_methylation_extractor -o methylation {input[0]}
+"""
+
+[[rules]]
+name = "coverage"
+description = "Coverage track with deepTools bamCoverage"
+input = ["aligned/reads.sorted.bam"]
+output = ["tracks/coverage.bw"]
+shell = """
+mkdir -p tracks
+bamCoverage -b {input[0]} -o {output[0]}
+"""

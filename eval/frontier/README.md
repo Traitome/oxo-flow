@@ -1,10 +1,15 @@
 # AI Generation Frontier Benchmark (issue #342 / proposal P6)
 
 Measures the **quality/cost frontier** of the AI pipeline-generation paths
-against the engine's three deterministic static gates plus a deterministic
-named-tool fidelity check. Success = all three gates exit 0 **and** every
-`requires` entry is present in the generated artifact; judging never uses
-an LLM, so numbers are cheap and reproducible given the same artifacts.
+with cumulative, deterministic judge layers: (a) the engine's three static
+gates, (b) gates plus a named-tool fidelity check, and (c) gates + fidelity
+plus a narrow per-intent wrong-method guard. Layer (c) is the primary
+success outcome for intent set v2; the layers never trade one for another
+(an artifact that fails a gate fails every layer). Judging never uses an
+LLM, so numbers are cheap and reproducible given the same artifacts. See
+[Judging semantics](#judging-semantics-v2-l3b-of-1445) for what each layer
+does and does not certify — the short version is that none of them certifies
+scientific, methodological, or execution correctness.
 The `unconstrained` arm is pinned to temperature 0 where the provider
 honors it but is not fully reproducible across providers or runs. The
 `syntax-only` and `full-contract` arms run the real binary and inherit the
@@ -51,10 +56,105 @@ and `first array` does not match `star`). The closed semantic alias set is
 — it detects a workflow that never names a required tool, not biological
 correctness.
 
+Method guard (v2, layer c): an intent may declare an optional `forbids`
+list naming a tool/method that the independent intent audit identified as
+clearly **wrong** for that assay. Only `wgbs-bismark` declares one — `bwa`,
+because bwa-mem is not bisulfite-aware — and no other intent is padded with
+speculative prohibitions. The guard reuses the fidelity matcher
+(boundary-aware, case/separator-tolerant, expanded through the documented
+alias set in both directions) over the whole artifact: `bwa mem`, `bwa
+index`, `bwa-mem2`, and `BWA` all match, while the legitimate bisulfite
+aligner spellings `bwameth`, `bwameth.py`, `bwa-meth`, and `bwa meth` do
+not (a distinct token is not spliced, and `bwa-meth` is a documented
+compound exception for the package of the same aligner). The guard is
+fail-closed textual presence — a comment or an `echo` that names a
+forbidden tool fails the cell — and it is not a scientific judge: it only
+encodes the specific audit findings, and it does not inspect invocations.
+A correct WGBS workflow and a legitimate alternative such as
+`bwa-meth`/`bwameth.py` + MethylDackel are covered as controls in
+[`negative_controls/`](negative_controls/).
+
 Token accounting: `syntax-only` and `full-contract` read the AI session archive
 (`~/.oxo-flow/ai_sessions/*-template-*.json`); `unconstrained` reads the
 provider response usage. Cost is derived from the price table in
 `run_eval.py` (defaults mirror the repo constant in `oxo-flow-ai/src/types.rs`).
+
+## Judging semantics (v2, L3b of #1445)
+
+Every artifact is scored on three **cumulative** layers, and every reported
+number says which layer it was scored under. The layers are nested: (b)
+includes (a), and (c) includes (b). This layer set is **judge v2**; the
+2026-11-28 campaign used **judge v1** (gates + fidelity, no guard).
+
+| Layer | Computed from | Certifies | Does NOT certify |
+| :--- | :--- | :--- | :--- |
+| (a) gates only | `validate`, `dry-run`, `lint` exit 0 | engine-acceptable structure (DAG, wildcard syntax, resource declarations); lint warnings do not fail | tool choice, method, flags, or that the workflow could execute |
+| (b) gates + fidelity | (a) AND every `requires` entry is named | the requested tool names appear somewhere in the artifact (normalized, boundary-aware) | that the tools are invoked correctly, or that the method is valid |
+| (c) gates + fidelity + method guard | (b) AND no `forbids` entry is named | the specific audit-identified wrong methods are absent | general scientific correctness, biological validity, or execution correctness |
+
+Layer (c) is the primary success outcome for intent v2. `statistical_report.py`
+reports the per-arm pass counts for (a), (b), and (c) side by side and isolates
+the *guard-only blocks* (cells that reach layer (b) and fail only the guard);
+`run_eval.py` writes the same decomposition into `report.md`. Historical v1
+rows without an explicit guard verdict are labeled "judge v1: gates +
+fidelity" and their layer (c) equals layer (b) — the guard is never
+retroactively applied.
+
+What the judge is: a deterministic, cheap, reproducible proxy for "the engine
+accepts it and it names what was asked". What it is not: a scientific reviewer.
+A gate-passing, fidelity-passing workflow can be scientifically invalid, and the
+2026-11-28 v1 campaign produced exactly such a case (below).
+
+### The WGBS counterexample
+
+The v1 `wgbs-bismark` intent named bwa-mem; the independent audit flagged it as
+FLAWED (BWA is not bisulfite-aware). In the 2026-11-28 campaign, Arm B seed 1
+built a BWA index, aligned with `bwa mem`, and fed that BAM to
+`bismark_methylation_extractor`; Arm B seed 2 used the correct Bismark/Bowtie2
+backend. **Both passed the three gates and the fidelity check.** v2 fixes the
+prompt and adds the narrow guard; the companion fixture
+`negative_controls/wgbs_bwa_bismark.oxoflow` reproduces the invalid artifact
+without any provider call: it passes (a) and (b), and fails only (c).
+
+### Known blind spots
+
+- **Text matching, not execution.** A workflow that names a tool without
+  running it passes (b) and (c). The `shell_only_skeleton` negative control is
+  a placeholder `echo` that mentions fastqc: it passes every layer. This is a
+  measured limit of the proxy, not a bug that can be fixed by a threshold.
+- **Compound and prose names.** The matcher is boundary-aware within one tool
+  name, but it cannot distinguish a command from a comment, a description, or
+  an `echo`; all count. Conversely, an undocumented spelling is not matched.
+- **Gate correlation.** The three gates overlap heavily; "all three" is
+  effectively one structural gate. `lint` is not run with `--strict`, and
+  scientific-preflight findings do not fail `dry-run`.
+- **Narrow guard coverage.** Only intents with declared `forbids` get layer
+  (c) beyond layer (b); only `wgbs-bismark` declares one. Wrong methods for
+  undeclared assays, wrong parameters, and wrong tool flags remain invisible.
+- **Ambiguous intents.** V2 corrected the audit's AMBIGUOUS findings, but a
+  prompt can still admit several defensible pipelines; the benchmark scores
+  the named-tool subset, not the space of valid designs.
+- **Provider/model identity.** The resolved model may be an endpoint alias, and
+  Arms B/C inherit the engine's `[ai] temperature`; see the limitations below.
+
+### Negative-control corpus
+
+Provider-free hand-written controls under
+[`negative_controls/`](negative_controls/) pin the layer verdicts
+(`test_negative_controls.py` re-runs the three gates when an engine binary is
+available and fails on drift). `gate_evidence.json` records the gate exits.
+
+| Fixture | Intent | (a) gates | (b) +fidelity | (c) +guard | Role |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| `wgbs_bwa_bismark.oxoflow` | `wgbs-bismark` | pass | pass | **fail** | invalid BWA→Bismark counterexample; guard catches it |
+| `rnaseq_bowtie2.oxoflow` | `rnaseq-star` | pass | **fail** | fail | wrong aligner; fidelity catches it |
+| `shell_only_skeleton.oxoflow` | `qc-fastqc` | pass | pass | **pass** | residual blind spot: names fastqc, never runs it |
+| `wgbs_bismark_correct.oxoflow` | `wgbs-bismark` | pass | pass | pass | positive control: correct method survives the guard |
+| `wgbs_bwameth_methyldackel.oxoflow` | `wgbs-bismark` | pass | fail | pass | over-constraint control: legitimate alternative, guard does not fire |
+
+The two controls are as important as the negatives: a guard that rejected the
+correct Bismark/Bowtie2 path or the legitimate `bwameth` alternative would be
+an over-constraint, and the tests fail if either verdict flips.
 
 ## Usage
 
@@ -95,10 +195,12 @@ env-then-config precedence.
 Each engine run writes `argv.json`, and `results.json` records the
 provider kind, requested and reported model (an endpoint alias that
 routes to a different backend model is visible, never substituted), the
-per-run argv, and content hashes of the binary, harness, and intent
-file. `statistical_report.py` reports the pre-registered primary
-(exact McNemar + Holm) and, as a sensitivity, the continuity-corrected
-Edwards chi-square, plus a seed-clustered intent-level sensitivity table.
+per-run argv, content hashes of the binary, harness, and intent file,
+and the judge's declared scope (`judge.layers` / `judge.method_guard`). `statistical_report.py` reports the cumulative success decomposition per arm
+(gates only / gates + fidelity / gates + fidelity + method guard), the
+pre-registered primary (exact McNemar + Holm) and, as a sensitivity, the
+continuity-corrected Edwards chi-square, plus a seed-clustered intent-level
+sensitivity table.
 
 > Analysis-plan note (2026-11-28): the pre-registration and the frozen
 > harness commit `c12557dc` (original pre-rebase `f4b6c979`) both use
@@ -113,7 +215,9 @@ Edwards chi-square, plus a seed-clustered intent-level sensitivity table.
 The first pre-registered three-seed execution (36 intents × 3 arms ×
 3 seeds = 324 cells) is reported in
 [`docs/superpowers/audits/ai-synthesis-ablation-governed-2026-11-28.md`](../../docs/superpowers/audits/ai-synthesis-ablation-governed-2026-11-28.md).
-Three operational lessons are pinned there:
+Those numbers are **judge v1** (gates + named-tool fidelity; no method guard)
+and are not re-scored: layer (c) did not exist when the campaign ran. Three
+operational lessons are pinned there:
 
 - The C arm lost 59/108 cells to one contiguous provider transport
   outage. The harness records only `error: "template exited 1"`; the real
@@ -179,7 +283,9 @@ tokens, cost, latency).
 
 ## Interpreting
 
-- `all-gates pass@1` is the headline quality metric (deterministic).
+- Success at layer (c) (gates + fidelity + method guard) is the primary
+  quality metric for intent v2; `all-gates pass@1` and gates + fidelity are
+  reported alongside it as the lower cumulative layers (deterministic).
 - `unconstrained` vs `syntax-only` vs `full-contract` is the pre-registered
   matched three-arm ablation (plan:109-111). Arm B vs Arm A isolates the
   rich prompt + tool loop over a bare prompt (the #342 prompt/tool-loop
@@ -200,13 +306,16 @@ tokens, cost, latency).
 
 - Intent set is 36 (3 of them deliberately vague); still small enough that
   single-seed absolute numbers wobble — quote the multi-seed aggregates.
-- Judging is deterministic (the three gates + normalized tool-name
-  fidelity), but it certifies structural validity and named-tool presence,
-  **not biological or methodological correctness**. The 2026-11-28 v1 audit
+- Judging is deterministic and multi-layer (gates → fidelity → v2 method
+  guard), but it certifies structural validity, named-tool presence, and
+  the absence of declared wrong methods — **not biological or methodological
+  correctness**, and never execution correctness. The 2026-11-28 v1 audit
   found a gate-passing `wgbs-bismark` workflow that aligned bisulfite reads
-  with bwa-mem (invalid); v2 corrects that prompt, but the fidelity check
-  remains a text check. Only the unconstrained arm is pinned to temperature
-  0 — the `syntax-only`/`full-contract` arms inherit the engine's `[ai]
+  with bwa-mem (invalid); v2 corrects that prompt and adds the narrow guard,
+  but both the fidelity and guard checks remain text checks (see
+  [Judging semantics](#judging-semantics-v2-l3b-of-1445)). Only the
+  unconstrained arm is pinned to temperature 0 — the
+  `syntax-only`/`full-contract` arms inherit the engine's `[ai]
   temperature` (unset = provider default), and an Anthropic-compatible
   endpoint may still sample non-deterministically, so identical reruns can
   produce different workflows. Unconstrained numbers in PILOT_FINDINGS.md

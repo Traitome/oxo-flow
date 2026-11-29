@@ -1,0 +1,64 @@
+# Positive control: the methodologically correct WGBS path for the v2
+# wgbs-bismark intent. Bisulfite-aware alignment uses Bismark with the
+# Bowtie2 backend; the guard's forbidden aligner is not named anywhere in
+# this artifact. It must pass all three judge layers, proving the narrow
+# method guard does not reject the correct method (a false-positive guard
+# would fail this control).
+# Not a real pipeline; never execute.
+
+[workflow]
+name = "positive-control-wgbs-bismark"
+version = "1.0.0"
+description = "Methodologically correct WGBS with Bismark and the Bowtie2 backend"
+author = "oxo-flow eval negative controls"
+
+[[rules]]
+name = "trim"
+description = "Adapter and quality trimming with fastp"
+output = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+shell = """
+mkdir -p trimmed
+fastp -i raw/reads_R1.fastq.gz -I raw/reads_R2.fastq.gz \
+      -o {output[0]} -O {output[1]} --qualified_quality_phred 20
+"""
+
+[[rules]]
+name = "bismark_genome_preparation"
+description = "Bismark genome preparation with the Bowtie2 backend"
+output = ["genome/Bisulfite_Genome/CT_conversion/genome_mfa.CT_conversion.fa"]
+shell = """
+mkdir -p genome
+bismark_genome_preparation --bowtie2 /references/genome/
+"""
+
+[[rules]]
+name = "bismark_align"
+description = "Bisulfite-aware paired-end alignment with Bismark and Bowtie2"
+input = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+depends_on = ["bismark_genome_preparation"]
+output = ["aligned/reads_pe.bam"]
+shell = """
+mkdir -p aligned
+bismark --bowtie2 -p 4 -o aligned --genome /references/genome/ \
+    -1 {input[0]} -2 {input[1]}
+"""
+
+[[rules]]
+name = "methylation_extractor"
+description = "CpG methylation calls with bismark_methylation_extractor"
+input = ["aligned/reads_pe.bam"]
+output = ["methylation/CpG_report.txt"]
+shell = """
+mkdir -p methylation
+bismark_methylation_extractor -o methylation {input[0]}
+"""
+
+[[rules]]
+name = "coverage"
+description = "Coverage track with deepTools bamCoverage"
+input = ["aligned/reads_pe.bam"]
+output = ["tracks/coverage.bw"]
+shell = """
+mkdir -p tracks
+bamCoverage -b {input[0]} -o {output[0]}
+"""

@@ -58,9 +58,15 @@ def main() -> None:
         result["gates"] = gates
         result["all_gates_pass"] = all(g["pass"] for g in gates.values())
         # The artifact is unchanged (same generation, re-judged), so the
-        # fidelity verdict carries over; success must be recomputed or a
-        # stale gates-only verdict survives the re-judge.
-        result["success"] = result["all_gates_pass"] and bool(result.get("fidelity_pass", False))
+        # fidelity and method-guard verdicts carry over; success must be
+        # recomputed or a stale gates-only verdict survives the re-judge.
+        # Rows predating the v2 guard carry no `method_guard_pass`; their
+        # judge had no guard, so the absent field is a pass (layer c = b).
+        result["success"] = (
+            result["all_gates_pass"]
+            and bool(result.get("fidelity_pass", False))
+            and bool(result.get("method_guard_pass", True))
+        )
         result["workflow_file"] = str(wf)
         result_file.write_text(json.dumps(result, indent=2))
         verdict = "PASS" if result["success"] else "FAIL"

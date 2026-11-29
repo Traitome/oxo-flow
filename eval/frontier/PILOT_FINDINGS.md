@@ -9,6 +9,12 @@
 > Arm C (`full-contract`) variant, so no Arm C row appears here. The
 > historical results stand as measured.
 
+> Judge note (2026-11-29, L3b of #1445): every `success` column in this
+> historical pilot is **judge v1** — the three static gates plus the
+> named-tool fidelity check. The cumulative layers reported now (README
+> "Judging semantics") and the v2 method guard did not exist for these
+> runs; the numbers are historical evidence and are not re-scored.
+
 First run of the frontier benchmark, 2026-09-09. 9 intents (3 easy /
 3 medium / 3 hard), one seed per cell, `deepseek-v4-flash-vision-exp`
 via `https://api.deepseek.com/anthropic` (the same wire protocol Claude

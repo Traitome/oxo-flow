@@ -8,11 +8,25 @@
 
 | Arm | Description | Total Samples | Pass@1 | 95% Bootstrap CI | Mean Tokens | Mean Cost ($) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **ARM_A** | Arm A (Unconstrained Baseline) | 36 | **41.7%** | [0.278, 0.583] | 1220 | $0.0031 |
-| **ARM_B** | Arm B (Syntax + Structural Feedback Only) | 36 | **83.3%** | [0.694, 0.944] | 5553 | $0.0139 |
-| **ARM_C** | Arm C (BioTypes + Scientific Preflight + Deep-Check) | 36 | **100.0%** | [1.000, 1.000] | 6870 | $0.0172 |
+| **ARM_A** | Arm A (Unconstrained Baseline) | 36 | **41.7%** | [0.250, 0.583] | 1147 | $0.0029 |
+| **ARM_B** | Arm B (Syntax + Structural Feedback Only) | 36 | **75.0%** | [0.611, 0.889] | 5361 | $0.0134 |
+| **ARM_C** | Arm C (BioTypes + Scientific Preflight + Deep-Check) | 36 | **97.2%** | [0.917, 1.000] | 6705 | $0.0168 |
 
-## 2. Primary paired hypothesis testing
+## 2. Success decomposition (cumulative judge layers)
+
+| Arm | (a) gates only | (b) gates + fidelity | (c) gates + fidelity + method guard | Guard-only blocks |
+| :--- | :---: | :---: | :---: | :---: |
+| **ARM_A** | 21/36 (58.3%) | 16/36 (44.4%) | 15/36 (41.7%) | 1 |
+| **ARM_B** | 35/36 (97.2%) | 27/36 (75.0%) | 27/36 (75.0%) | 0 |
+| **ARM_C** | 36/36 (100.0%) | 36/36 (100.0%) | 35/36 (97.2%) | 1 |
+
+The layers are cumulative: (b) includes (a), (c) includes (b). Layer (c) is the primary success outcome. `Guard-only blocks` counts cells that reach layer (b) but name a declared forbidden method — the only cells the v2 method guard can change relative to the historical v1 judge.
+
+- **gates_only** — (a) gates only: validate, dry-run, and lint all exit 0. Certifies engine-acceptable structure; not tool choice or method.
+- **gates_fidelity** — (b) gates + fidelity: (a) AND every `requires` entry is named in the artifact. Certifies the requested tool names appear; not that they are invoked correctly.
+- **gates_fidelity_method_guard** — (c) gates + fidelity + method guard: (b) AND no declared `forbids` method is named. Certifies the specific audit-identified wrong methods are absent; not general scientific or execution correctness.
+
+## 3. Primary paired hypothesis testing
 
 McNemar's test is applied only after exact cell matching across all arms.
 The exact two-sided test is the pre-registered primary (#1395); with few
@@ -23,11 +37,11 @@ alongside) so the family-wise error rate stays at alpha=0.05.
 
 | Contrast | Discordant (b/c) | Exact two-tailed $p$ | Holm exact $p$ | $\chi^2$ (df=1) | $\chi^2$ $p$ | Holm $\chi^2$ $p$ | Significant (exact Holm, $\alpha=0.05$) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ARM B VS ARM A** | 17 / 2 | 7.2861e-04 | 0.0015 | 10.3158 | 0.0013 | 0.0026 | **YES** (exact Holm p < 0.05) |
-| **ARM C VS ARM B** | 6 / 0 | 0.0312 | 0.0312 | 4.1667 | 0.0412 | 0.0412 | **YES** (exact Holm p < 0.05) |
-| **ARM C VS ARM A** | 21 / 0 | 9.5367e-07 | 3.0000e-06 | 19.0476 | 1.2760e-05 | 3.8000e-05 | **YES** (exact Holm p < 0.05) |
+| **ARM B VS ARM A** | 16 / 4 | 0.0118 | 0.0236 | 6.05 | 0.0139 | 0.0278 | **YES** (exact Holm p < 0.05) |
+| **ARM C VS ARM B** | 9 / 1 | 0.0215 | 0.0236 | 4.9 | 0.0269 | 0.0278 | **YES** (exact Holm p < 0.05) |
+| **ARM C VS ARM A** | 20 / 0 | 1.9073e-06 | 6.0000e-06 | 18.05 | 2.1532e-05 | 6.5000e-05 | **YES** (exact Holm p < 0.05) |
 
-## 3. Intent-level sensitivity (seed-clustered; primary population)
+## 4. Intent-level sensitivity (seed-clustered; primary population)
 
 Descriptive sensitivity only: each intent is collapsed to one binary
 outcome across its seeds and the exact test is repeated with N = number
@@ -37,10 +51,10 @@ remains the pre-registered primary.
 
 | Rule | A vs B (b/c, exact p) | B vs C (b/c, exact p) | A vs C (b/c, exact p) |
 | :--- | :---: | :---: | :---: |
-| all | 17/2, 7.2861e-04 | 6/0, 0.0312 | 21/0, 9.5367e-07 |
-| any | 17/2, 7.2861e-04 | 6/0, 0.0312 | 21/0, 9.5367e-07 |
-| majority | 17/2, 7.2861e-04 | 6/0, 0.0312 | 21/0, 9.5367e-07 |
+| all | 16/4, 0.0118 | 9/1, 0.0215 | 20/0, 1.9073e-06 |
+| any | 16/4, 0.0118 | 9/1, 0.0215 | 20/0, 1.9073e-06 |
+| majority | 16/4, 0.0118 | 9/1, 0.0215 | 20/0, 1.9073e-06 |
 
-## 4. Interpretation
+## 5. Interpretation
 
 - Fixture-only output; no scientific conclusion is supported.

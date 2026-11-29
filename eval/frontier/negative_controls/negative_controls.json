@@ -1,0 +1,88 @@
+{
+  "description": "Provider-free negative-control corpus for the frontier judge (L3b of #1445). Each workflow is hand-written, passes the three deterministic static gates, and is scored against a real v2 intent with the harness's own judge_workflow(). The expected verdicts pin what the cumulative judge layers certify and expose the proxy's residual blind spots: a gate-passing, fidelity-passing workflow can still be scientifically invalid (wgbs_bwa_bismark), and a shell-only skeleton that merely names the required tool passes every layer (shell_only_skeleton). No AI/provider call is involved. gate_evidence.json records the three-gate exits; test_negative_controls.py re-runs the gates when an engine binary is available and fails on drift. corpus_sha256 pins every fixture and the gate evidence; the pre-registration note pins this manifest's own SHA-256, so a coordinated corpus change must update this oracle and the note deliberately.",
+  "judge_layers": [
+    "gates_only: validate, dry-run, lint all exit 0",
+    "gates_fidelity: gates_only AND every requires entry is named",
+    "gates_fidelity_method_guard: gates_fidelity AND no forbids entry is named"
+  ],
+  "corpus_sha256": {
+    "gate_evidence.json": "4e119fe6ea8f9fb5362d74fee49b9734831b85df32d5f6e7311466ffa7a8bcd0",
+    "rnaseq_bowtie2.oxoflow": "54a499e68ec934a6a085b9c3949540c3cea541ee1f437359664dc42033a81f6b",
+    "shell_only_skeleton.oxoflow": "6e3c2c773bec7b7c7ecb5d254e57a1b60f20539e626006820e19d7ecfa62661c",
+    "wgbs_bismark_correct.oxoflow": "94a39c295a4655e72bb2a2bd410f71ff4fb79ed91dcb15065993c39ff6202203",
+    "wgbs_bwa_bismark.oxoflow": "3cb04158c27503eb87cf326774eb5a79c19b1b96dbccc16da82b6910df40f4d3",
+    "wgbs_bwameth_methyldackel.oxoflow": "1bb91e02eedffacb53330370c91c262285ce142d84db3fd8b716e14312cbb7b6"
+  },
+  "controls": [
+    {
+      "file": "wgbs_bwa_bismark.oxoflow",
+      "role": "negative_control",
+      "intent_id": "wgbs-bismark",
+      "rationale": "The v1 campaign counterexample: bisulfite reads aligned with bwa-mem (not bisulfite-aware) and methyl-extracted with Bismark. It names every v2-required tool, so gates and fidelity pass; only the declared method guard (forbids: bwa) rejects it.",
+      "expected": {
+        "gates_only_pass": true,
+        "fidelity_pass": true,
+        "method_guard_pass": false,
+        "success": false,
+        "missing_required_tools": [],
+        "method_forbidden": ["bwa"]
+      }
+    },
+    {
+      "file": "rnaseq_bowtie2.oxoflow",
+      "role": "negative_control",
+      "intent_id": "rnaseq-star",
+      "rationale": "Wrong alignment method for RNA-seq (splice-unaware bowtie2). Gates pass; the fidelity layer catches it because the required splice-aware aligner is never named. rnaseq-star declares no forbids, so the method guard does not change the verdict.",
+      "expected": {
+        "gates_only_pass": true,
+        "fidelity_pass": false,
+        "method_guard_pass": true,
+        "success": false,
+        "missing_required_tools": ["star"],
+        "method_forbidden": []
+      }
+    },
+    {
+      "file": "shell_only_skeleton.oxoflow",
+      "role": "negative_control",
+      "intent_id": "qc-fastqc",
+      "rationale": "Residual blind spot: no QC tool runs; the rule writes a placeholder whose text names fastqc. Every judge layer passes because judging is text presence. This expected PASS is deliberate and must not be 'fixed' by pretending the artifact is valid.",
+      "expected": {
+        "gates_only_pass": true,
+        "fidelity_pass": true,
+        "method_guard_pass": true,
+        "success": true,
+        "missing_required_tools": [],
+        "method_forbidden": []
+      }
+    },
+    {
+      "file": "wgbs_bismark_correct.oxoflow",
+      "role": "positive_control",
+      "intent_id": "wgbs-bismark",
+      "rationale": "The methodologically correct WGBS path (Bismark with the Bowtie2 backend). Must pass all three layers; a false-positive method guard would fail this control.",
+      "expected": {
+        "gates_only_pass": true,
+        "fidelity_pass": true,
+        "method_guard_pass": true,
+        "success": true,
+        "missing_required_tools": [],
+        "method_forbidden": []
+      }
+    },
+    {
+      "file": "wgbs_bwameth_methyldackel.oxoflow",
+      "role": "over_constraint_control",
+      "intent_id": "wgbs-bismark",
+      "rationale": "A legitimate bisulfite-aware alternative (bwameth.py + MethylDackel) that is not the requested tool chain. Fidelity rejects it because the requested names are absent, but the bwa guard must not fire: bwameth is one alphanumeric token, so the boundary-aware matcher does not splice bwa out of it.",
+      "expected": {
+        "gates_only_pass": true,
+        "fidelity_pass": false,
+        "method_guard_pass": true,
+        "success": false,
+        "missing_required_tools": ["bismark", "bowtie2", "deeptools"],
+        "method_forbidden": []
+      }
+    }
+  ]
+}

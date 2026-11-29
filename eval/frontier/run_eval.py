@@ -26,14 +26,27 @@ Variants (pre-registered matched three-arm ablation, plan:109-111)
 Arms B and C share the same engine path (`oxo-flow template --ai`); they differ
 by an actual feedback toggle (`--ai-contract-feedback`), never by a label.
 
-Success is judged ONLY by the deterministic gates (never by an LLM judge),
-so the numbers are cheap and the judging is deterministic; the unconstrained
-arm is pinned to temperature 0 where the provider honors it but is not
-fully reproducible across providers/runs (the syntax-only / full-contract arms
-inherit the engine's [ai] temperature config, unset = provider default). Token
-usage comes from the AI session archives (syntax-only / full-contract) or the
-provider response (unconstrained); cost is derived from a configurable price
-table.
+Success is judged by deterministic, cumulative layers (never by an LLM
+judge), so the numbers are cheap and the judging is reproducible:
+
+    (a) gates only        all three static gates exit 0
+    (b) gates + fidelity  (a) AND every `requires` entry is named in the
+                          artifact (normalized, boundary-aware text match)
+    (c) gates + fidelity  (b) AND no `forbids` entry is named (the narrow
+        + method guard    per-intent wrong-method guard; v2 only)
+
+Layer (c) is the primary success outcome for intent set v2. These layers
+certify engine-acceptable structure and tool-name presence (plus the
+absence of declared wrong methods); they do NOT certify scientific,
+methodological, or execution correctness. See README.md "Judging
+semantics" and the negative-control corpus under `negative_controls/`.
+
+The unconstrained arm is pinned to temperature 0 where the provider honors
+it but is not fully reproducible across providers/runs (the syntax-only /
+full-contract arms inherit the engine's [ai] temperature config, unset =
+provider default). Token usage comes from the AI session archives
+(syntax-only / full-contract) or the provider response (unconstrained);
+cost is derived from a configurable price table.
 
 Usage
     # pilot: all intents, all three arms, the model configured in the env
@@ -130,6 +143,15 @@ TOOL_ALIASES = {
     "metaphlan": ("metaphlan4",),
     "spaceranger": ("space ranger",),
     "cellranger-arc": ("cell ranger arc",),
+}
+
+# Documented compound names a forbidden token must NOT match: the legitimate
+# alternative's name is the forbidden token plus one of these suffixes,
+# joined by a non-alphanumeric separator (`bwa-meth`, `bwa meth`). `bwa-meth`
+# is a bisulfite-aware aligner (executable `bwameth.py`), not the BWA aligner,
+# so the WGBS guard must not fire on the package/environment spelling.
+FORBID_COMPOUND_SUFFIXES = {
+    "bwa": ("meth",),
 }
 
 # USD per 1M tokens. Defaults mirror the repo's own cost constant
@@ -284,7 +306,9 @@ def extract_toml(text: str) -> str | None:
     return None
 
 
-def _tool_name_pattern(name: str) -> str | None:
+def _tool_name_pattern(
+    name: str, not_followed_by: tuple[str, ...] = ()
+) -> str | None:
     """Regex fragment for one tool spelling, with word boundaries.
 
     Case and separators inside a name are flexible (`fastq-screen`,
@@ -292,12 +316,27 @@ def _tool_name_pattern(name: str) -> str | None:
     `bismark_genome_preparation`), but the pattern never splices two
     separate alphanumeric tokens: `fast processing` does not contain
     `fastp`, and `first array` does not contain `star`.
+
+    ``not_followed_by`` lists documented compound suffixes that make the
+    matched token a different, legitimate tool (the method guard passes
+    ``("meth",)`` for ``bwa`` so `bwa-meth`/`bwa meth` is not read as the
+    BWA aligner). Each suffix must be separated by a non-alphanumeric and
+    must not itself continue into a longer token.
     """
     chunks = re.findall(r"[a-z0-9]+", name.lower())
     if not chunks:
         return None
     body = r"[^a-z0-9]+".join(re.escape(chunk) for chunk in chunks)
-    return rf"(?<![a-z0-9]){body}(?![a-z0-9])"
+    pattern = rf"(?<![a-z0-9]){body}(?![a-z0-9])"
+    for suffix in not_followed_by:
+        suffix_chunks = re.findall(r"[a-z0-9]+", suffix.lower())
+        if not suffix_chunks:
+            continue
+        suffix_body = r"[^a-z0-9]+".join(
+            re.escape(chunk) for chunk in suffix_chunks
+        )
+        pattern += rf"(?!(?:[^a-z0-9]+){suffix_body}(?![a-z0-9]))"
+    return pattern
 
 
 def _canonical_requirement_name(name: str) -> str:
@@ -347,6 +386,30 @@ def requirement_group_key(group: str) -> str:
     return "|".join(sorted(names))
 
 
+def _name_patterns(names, not_followed_by: tuple[str, ...] = ()) -> list[str]:
+    """Boundary-aware regex fragments for a set of accepted spellings."""
+    return [
+        pattern for pattern in
+        (_tool_name_pattern(name, not_followed_by=not_followed_by)
+         for name in names)
+        if pattern
+    ]
+
+
+def _forbid_patterns(entry: str) -> list[str]:
+    """Regex fragments for one `forbids` entry (method-guard semantics).
+
+    Shared by the matcher and the contract validator so a forbid's effective
+    scope cannot drift between them: the documented compound exceptions
+    (e.g. `bwa-meth`) are applied in both places.
+    """
+    canonical = _canonical_requirement_name(entry.strip().lower())
+    return _name_patterns(
+        _equivalent_requirement_names(entry),
+        not_followed_by=FORBID_COMPOUND_SUFFIXES.get(canonical, ()),
+    )
+
+
 def missing_required_tools(text: str, requires: list[str]) -> list[str]:
     """Return the `requires` entries not found in *text*.
 
@@ -357,14 +420,94 @@ def missing_required_tools(text: str, requires: list[str]) -> list[str]:
     haystack = text.lower()
     missing = []
     for group in requires:
-        patterns = [
-            pattern for pattern in
-            (_tool_name_pattern(name) for name in requirement_alternatives(group))
-            if pattern
-        ]
+        patterns = _name_patterns(requirement_alternatives(group))
         if not any(re.search(pattern, haystack) for pattern in patterns):
             missing.append(group)
     return missing
+
+
+def forbidden_methods_present(text: str, forbids: list[str]) -> list[str]:
+    """Return the `forbids` entries named in *text* (the v2 method guard).
+
+    A `forbids` entry names a tool/method that is known wrong for the assay
+    (see the audit's single FLAWED finding, wgbs-bismark). Matching reuses
+    the fidelity matcher: case and separators inside a name are flexible,
+    separate alphanumeric tokens are never spliced, and the entry is
+    expanded through the closed alias registry in both directions
+    (``featurecounts`` also catches ``subread``; a forbidden alias catches
+    its canonical spelling). That expansion is deliberately fail-closed:
+    if the artifact names any documented spelling of a forbidden tool, the
+    cell fails.
+
+    Matching is textual presence over the whole artifact, also
+    fail-closed: a comment or an ``echo`` that merely mentions the
+    forbidden tool fails the cell. This is a narrow guard for specific
+    audit-identified wrong methods, not a scientific judge, and it does
+    not inspect invocations. Legitimate alternatives are left alone: a
+    distinct token such as ``bwameth``/``bwameth.py`` never matches, and
+    the documented compound exception ``bwa-meth``/``bwa meth`` is not
+    read as the ``bwa`` aligner (see ``FORBID_COMPOUND_SUFFIXES``).
+    """
+    if not forbids:
+        return []
+    haystack = text.lower()
+    found = []
+    for entry in forbids:
+        patterns = _forbid_patterns(entry)
+        if any(re.search(pattern, haystack) for pattern in patterns):
+            found.append(entry)
+    return found
+
+
+def judge_workflow(text: str, spec: dict, gates: dict) -> dict:
+    """Score one artifact under the cumulative judge layers.
+
+    (a) ``gates_only_pass`` — every static gate passed.
+    (b) ``gates_fidelity_pass`` — (a) AND every ``requires`` entry appears.
+    (c) ``success`` — (b) AND no ``forbids`` entry appears (method guard).
+
+    ``fidelity_pass`` and ``method_guard_pass`` are also returned as the
+    independent text verdicts the layers compose, plus the failure detail
+    (``missing_required_tools`` / ``method_forbidden``). This is the single
+    judging implementation used by the live cell loop and by the
+    provider-free negative-control tests, so the reported decomposition
+    cannot drift from the campaign verdict.
+    """
+    gates_only_pass = bool(gates) and all(
+        gate.get("pass", False) for gate in gates.values()
+    )
+    missing = missing_required_tools(text, spec.get("requires", []))
+    forbidden = forbidden_methods_present(text, spec.get("forbids", []))
+    fidelity_pass = not missing
+    method_guard_pass = not forbidden
+    return {
+        "gates_only_pass": gates_only_pass,
+        "fidelity_pass": fidelity_pass,
+        "method_guard_pass": method_guard_pass,
+        "gates_fidelity_pass": gates_only_pass and fidelity_pass,
+        "success": gates_only_pass and fidelity_pass and method_guard_pass,
+        "missing_required_tools": missing,
+        "method_forbidden": forbidden,
+    }
+
+
+def judge_metadata(intents: list[dict]) -> dict:
+    """The judge's declared scope, recorded in the campaign results.json.
+
+    `method_guard` lists every intent that declares a forbidden method, so a
+    reader can tell which cells the guard applied to (all others are "no
+    declaration" and have layer (c) equal to layer (b)).
+    """
+    return {
+        "version": "v2",
+        "layers": ["gates_only", "gates_fidelity",
+                   "gates_fidelity_method_guard"],
+        "primary_layer": "gates_fidelity_method_guard",
+        "method_guard": {
+            row["id"]: row["forbids"]
+            for row in intents if row.get("forbids")
+        },
+    }
 
 
 def validate_intents_payload(payload: object,
@@ -373,9 +516,10 @@ def validate_intents_payload(payload: object,
 
     Enforced invariants: a JSON object with a non-empty `intents` array;
     every row carries non-empty id/tier/domain/intent; tiers are known;
-    ids are unique; `requires` is a list of non-empty `|` groups; `vague`
-    is a bool; vague intents carry an empty `requires`; and specified
-    intents carry at least one requirement. With
+    ids are unique; `requires` is a list of non-empty `|` groups; the
+    optional `forbids` guard is a list of non-empty spellings; `vague` is
+    a bool; vague intents carry an empty `requires` and `forbids`; and
+    specified intents carry at least one requirement. With
     ``forbid_duplicate_recipes`` (v2 and later), no two specified intents
     may share the same normalized tool recipe — the `chipseq-broad`
     duplicate finding. The historical v1 fixture deliberately keeps its
@@ -418,6 +562,16 @@ def validate_intents_payload(payload: object,
             ):
                 raise ValueError(f"{context}: invalid requires entry {group!r}")
 
+        # Optional narrow wrong-method guard (v2). Shape only here; the
+        # semantic checks (canonical names, no require/forbid overlap) live
+        # in `validate_forbidden_methods`.
+        forbids = row.get("forbids", [])
+        if not isinstance(forbids, list):
+            raise ValueError(f"{context}: 'forbids' must be a list")
+        for entry in forbids:
+            if not isinstance(entry, str) or not entry.strip():
+                raise ValueError(f"{context}: invalid forbids entry {entry!r}")
+
         vague = row.get("vague", False)
         if not isinstance(vague, bool):
             raise ValueError(f"{context}: 'vague' must be a boolean")
@@ -425,6 +579,10 @@ def validate_intents_payload(payload: object,
             if requires:
                 raise ValueError(
                     f"{context}: vague intents must carry an empty requires list"
+                )
+            if forbids:
+                raise ValueError(
+                    f"{context}: vague intents must carry an empty forbids list"
                 )
             continue
         if not requires:
@@ -467,6 +625,56 @@ def validate_requires_alignment(rows: list[dict]) -> list[str]:
             errors.append(
                 f"{row['id']}: requires {group!r} is not named in the intent text"
             )
+    return errors
+
+
+def validate_forbidden_methods(rows: list[dict]) -> list[str]:
+    """Check the optional per-intent `forbids` method guard (v2-specific).
+
+    The guard is deliberately narrow: an entry must be a canonical v2 tool
+    name (so the fixture cannot smuggle in an undeclared spelling), a vague
+    intent may not carry one (there is no assay to judge), and no entry may
+    also be required (a contract that both requires and forbids the same
+    tool is contradictory and would fail every correct artifact).
+
+    The require/forbid overlap is evaluated with the guard's own boundary
+    matcher, not a spelling-set intersection: forbidding `bwa` conflicts
+    with requiring `bwa-mem2` because the guard matches `bwa-mem2` as the
+    `bwa` aligner, even though the two spellings are not aliases. The
+    documented compound exceptions apply here too (`bwa` does not conflict
+    with `bwa-meth`).
+
+    Returns a list of human-readable errors (empty = clean).
+    """
+    errors: list[str] = []
+    for row in rows:
+        forbids = row.get("forbids", [])
+        if row.get("vague"):
+            if forbids:
+                errors.append(f"{row['id']}: vague intents must not carry forbids")
+            continue
+        required = sorted({
+            spelling
+            for group in row.get("requires", [])
+            for spelling in requirement_alternatives(group)
+        })
+        for entry in forbids:
+            name = entry.strip().lower()
+            if name not in CANONICAL_REQUIRED_TOOLS:
+                errors.append(
+                    f"{row['id']}: forbids entry {entry!r} is not a "
+                    "canonical v2 tool name"
+                )
+            patterns = _forbid_patterns(entry)
+            conflicts = [
+                spelling for spelling in required
+                if any(re.search(pattern, spelling) for pattern in patterns)
+            ]
+            if conflicts:
+                errors.append(
+                    f"{row['id']}: forbids entry {entry!r} is also required "
+                    f"(matching spellings {conflicts})"
+                )
     return errors
 
 
@@ -808,8 +1016,26 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
     `wall_s = None`; they count as 0 s here instead of poisoning the sum.
     """
     lines = ["# AI generation benchmark report", "",
-             f"Stamp: `{stamp}` · binary: `{binary}` · success = all three "
-             "gates exit 0 AND named-tool fidelity", ""]
+             f"Stamp: `{stamp}` · binary: `{binary}` · judge: (a) gates → "
+             "(b) gates + named-tool fidelity → (c) gates + fidelity + "
+             "method guard; the primary outcome is layer (c)", ""]
+    if not any("method_guard_pass" in r for r in runs):
+        # Historical rows were judged before the v2 method guard existed.
+        # Say so instead of presenting layer (c) as if it had been applied.
+        lines += [
+            "> Legacy rows carry no explicit method-guard verdict "
+            "(judge v1: gates + fidelity); layer (c) equals layer (b).",
+            "",
+        ]
+    elif not any(r.get("forbids") for r in runs):
+        # A fixture can be run with the new harness without declaring any
+        # forbidden method (e.g. the v1 fixture). Layer (c) is then a no-op
+        # on every cell; state it rather than implying the guard filtered.
+        lines += [
+            "> No intent in this campaign declares a forbidden method; "
+            "layer (c) equals layer (b).",
+            "",
+        ]
     groups: dict[tuple, list] = {}
     for r in runs:
         groups.setdefault((r["model"], r["variant"]), []).append(r)
@@ -834,6 +1060,13 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                 "l": sum(r["gates"].get("lint", {}).get("pass", False) for r in subset),
                 "all": sum(r["all_gates_pass"] for r in subset),
                 "fid": sum(r["fidelity_pass"] for r in subset),
+                "gf": sum(r["all_gates_pass"] and r["fidelity_pass"] for r in subset),
+                "guard": sum(r.get("method_guard_pass", True) for r in subset),
+                "blocked": sum(
+                    r["all_gates_pass"] and r["fidelity_pass"]
+                    and not r.get("method_guard_pass", True)
+                    for r in subset
+                ),
                 "ok": sum(r["success"] for r in subset),
             }
 
@@ -846,8 +1079,23 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                 f"dry-run {c['d']}/{c['n']}, lint {c['l']}/{c['n']}, "
                 f"**all-gates {c['all']}/{c['n']}** ({c['all'] / denom:.0%}); "
                 f"fidelity {c['fid']}/{c['n']}; "
-                f"**success (gates ∧ fidelity) {c['ok']}/{c['n']}** "
+                f"**success (gates ∧ fidelity ∧ method guard) {c['ok']}/{c['n']}** "
                 f"({c['ok'] / denom:.0%})"
+            )
+
+        def decomposition(label: str, c: dict[str, int]) -> str:
+            denom = max(c["n"], 1)
+            return (
+                f"- success decomposition ({label}): "
+                f"(a) gates only {c['all']}/{c['n']} "
+                f"({c['all'] / denom:.0%}); "
+                f"(b) gates + fidelity {c['gf']}/{c['n']} "
+                f"({c['gf'] / denom:.0%}); "
+                f"(c) gates + fidelity + method guard {c['ok']}/{c['n']} "
+                f"({c['ok'] / denom:.0%}). "
+                f"Method guard: {c['guard']}/{c['n']} pass; "
+                f"{c['blocked']}/{c['n']} cell(s) reach layer (b) and fail "
+                "only the guard"
             )
 
         lines += [
@@ -857,15 +1105,17 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
         ]
         if specified:
             lines.append(line("specified intents; vague excluded", spec))
+            lines.append(decomposition("specified intents; vague excluded", spec))
         if vague:
             lines.append(line("all cells incl. vague", total))
+            lines.append(decomposition("all cells incl. vague", total))
         lines += [
             f"- tokens (all cells): in {tok_in:,} / out {tok_out:,} "
             f"(mean {tok_in // max(n, 1):,}/{tok_out // max(n, 1):,} per run)",
             f"- est. cost: ${cost:.4f} (price table {PRICE_PER_MTOK.get(model, PRICE_PER_MTOK['*'])}/Mtok)",
             f"- wall: mean {sum(wall) / max(n, 1):.0f}s, max {max(wall or [0]):.0f}s",
             "",
-            "| tier (specified only) | success (gates ∧ fidelity) | runs |",
+            "| tier (specified only) | success (gates ∧ fidelity ∧ method guard) | runs |",
             "|---|---|---|",
         ]
         for tier in ("easy", "medium", "hard"):
@@ -881,17 +1131,22 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
             )
         lines += [
             "",
-            "| intent | tier | gates | fidelity | tok in | tok out | wall s | note |",
-            "|---|---|---|---|---|---|---|---|",
+            "| intent | tier | gates | fidelity | method guard | tok in | tok out | wall s | note |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         for r in rs:
             note = r.get("error") or ""
             if r["missing_required_tools"]:
                 note = (note + " missing:" + ",".join(r["missing_required_tools"])).strip()
+            forbidden = r.get("method_forbidden") or []
+            if forbidden:
+                note = (note + " forbidden:" + ",".join(forbidden)).strip()
+            guard = ("—" if not r.get("forbids")
+                     else "✅" if r.get("method_guard_pass", True) else "❌")
             lines.append(
                 f"| {r['intent_id']} | {r['tier']} | "
                 f"{'✅' if r['all_gates_pass'] else '❌'} | "
-                f"{'✅' if r['fidelity_pass'] else '❌'} | "
+                f"{'✅' if r['fidelity_pass'] else '❌'} | {guard} | "
                 f"{r['input_tokens']:,} | {r['output_tokens']:,} | "
                 f"{r.get('wall_s', '')} | {note[:60]} |")
         lines.append("")
@@ -1054,10 +1309,14 @@ def main() -> None:
         sys.exit(f"invalid intent set {intents_path}: {exc}")
     if intents_version == "v2":
         # The v2 fixture's audit corrections are part of the frozen
-        # contract: canonical spellings and requires/text alignment.
+        # contract: canonical spellings, requires/text alignment, and the
+        # narrow per-intent wrong-method guard.
         alignment = validate_requires_alignment(payload["intents"])
         if alignment:
             sys.exit("invalid v2 intent set:\n  " + "\n  ".join(alignment))
+        method_guard = validate_forbidden_methods(payload["intents"])
+        if method_guard:
+            sys.exit("invalid v2 method guard:\n  " + "\n  ".join(method_guard))
     intents = payload["intents"]
     if args.filter:
         keep = {x.strip() for x in args.filter.split(",")}
@@ -1092,30 +1351,32 @@ def main() -> None:
             else:
                 wf = None
         gates = run_gates(binary, wf, run_dir) if wf else {}
-        # Fidelity: the intent names tools; a gate-valid artifact that never
-        # mentions them passes the gates but does not do what was asked.
-        # Deterministic matching normalizes case/separators (fastq_screen ==
-        # fastq-screen == FastQ Screen) and accepts the documented aliases;
-        # a requires entry may also carry '|' alternates (e.g. "picard|gatk":
-        # GATK4 absorbed the Picard tools).
-        missing_tools = missing_required_tools(
-            wf.read_text() if wf else "", spec.get("requires", [])
+        # One shared judging implementation for the live loop and the
+        # provider-free negative controls. Fidelity normalizes
+        # case/separators (fastq_screen == fastq-screen == FastQ Screen)
+        # and accepts documented aliases; `picard|gatk` alternates cover
+        # tools GATK4 absorbed. The method guard is the narrow, optional
+        # `forbids` layer on top (v2).
+        judgment = judge_workflow(
+            wf.read_text() if wf else "", spec, gates
         )
+        missing_tools = judgment["missing_required_tools"]
         result = {
             "intent_id": spec["id"], "tier": spec["tier"],
             "domain": spec["domain"], "model": model, "variant": variant,
             "seed": seed, "vague": spec.get("vague", False),
             "profile": args.profile,
+            "forbids": spec.get("forbids", []),
             "started_at": cell_started,
             "finished_at": datetime.now(timezone.utc).isoformat(),
             **gen,
             "gates": gates,
-            "all_gates_pass": bool(gates) and all(g["pass"] for g in gates.values()),
+            "all_gates_pass": judgment["gates_only_pass"],
             "missing_required_tools": missing_tools,
-            "fidelity_pass": not missing_tools,
-            "success": bool(gates)
-            and all(g["pass"] for g in gates.values())
-            and not missing_tools,
+            "fidelity_pass": judgment["fidelity_pass"],
+            "method_forbidden": judgment["method_forbidden"],
+            "method_guard_pass": judgment["method_guard_pass"],
+            "success": judgment["success"],
             "workflow_file": str(wf) if wf else None,
             "est_cost_usd": round(cost_usd(model, gen["input_tokens"],
                                            gen["output_tokens"]), 5),
@@ -1125,6 +1386,7 @@ def main() -> None:
         print(f"    generated={result['generated']} "
               f"gates={'PASS' if result['all_gates_pass'] else 'FAIL'} "
               f"fidelity={'OK' if result['fidelity_pass'] else 'MISSING:' + ','.join(missing_tools)} "
+              f"guard={'OFF' if not result['forbids'] else ('OK' if result['method_guard_pass'] else 'FORBIDDEN:' + ','.join(result['method_forbidden']))} "
               f"tok(in/out)={result['input_tokens']}/{result['output_tokens']} "
               f"wall={result.get('wall_s')}s", flush=True)
         time.sleep(args.sleep)
@@ -1145,6 +1407,10 @@ def main() -> None:
         "intents_file": intents_path.name,
         "intents_version": intents_version,
         "intents_sha256": sha256_file(intents_path),
+        # The judge's declared scope travels with the campaign: layer (c) is
+        # the primary outcome; `method_guard` lists every intent that
+        # declares a forbidden method.
+        "judge": judge_metadata(intents),
         "run_order": args.order,
         "cell_plan_sha256": cell_plan_digest(cells),
         "budget_env": {key: os.environ[key] for key in BUDGET_ENV_VARS

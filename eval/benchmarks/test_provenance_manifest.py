@@ -6,6 +6,7 @@ from provenance_manifest import (
     DESIGN_DOC_OPTOUT,
     build_manifest,
     check_provenance,
+    default_report_paths,
     discover_report_paths,
     report_has_measured_number,
 )
@@ -232,6 +233,50 @@ class ProvenanceManifestTests(unittest.TestCase):
         manifest = build_manifest()
         keys = list(manifest["artifacts"].keys())
         self.assertEqual(keys, sorted(keys))
+
+    def test_eval_inputs_match_their_pinned_hashes(self):
+        # Regenerating the manifest in memory and running the checker against
+        # the real plans directory must reproduce every reproducible eval/
+        # input (generator scripts + committed snapshots). This is the drift
+        # check that a shape-only validation would miss.
+        errors = check_provenance(build_manifest(), default_report_paths())
+        self.assertEqual(errors, [])
+
+    def test_drifted_eval_input_fails_closed(self):
+        manifest = build_manifest()
+        entry = manifest["artifacts"][
+            "docs/superpowers/plans/statistical-benchmark-report.md"
+        ]
+        entry["inputs"][0]["sha256"] = "0" * 64
+        errors = check_provenance(manifest, default_report_paths())
+        self.assertTrue(
+            any("pinned input drifted" in error for error in errors), errors
+        )
+
+    def test_missing_eval_input_fails_closed(self):
+        manifest = build_manifest()
+        entry = manifest["artifacts"][
+            "docs/superpowers/plans/statistical-benchmark-report.md"
+        ]
+        entry["inputs"][0]["path"] = "eval/frontier/does-not-exist.py"
+        errors = check_provenance(manifest, default_report_paths())
+        self.assertTrue(
+            any("pinned input not found" in error for error in errors), errors
+        )
+
+    def test_statistical_entry_pins_the_l3b_regeneration(self):
+        entry = build_manifest()["artifacts"][
+            "docs/superpowers/plans/statistical-benchmark-report.md"
+        ]
+        self.assertEqual(
+            entry["inputs"][0]["sha256"],
+            "eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5",
+        )
+        self.assertTrue(entry["source_commit"].startswith("73019935"))
+        self.assertEqual(
+            entry["inputs"][1]["path"],
+            "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
+        )
 
     def test_design_doc_optout_is_exactly_the_one_protocol_doc(self):
         # P3-1 (review PR #1307): DESIGN_DOC_OPTOUT is a narrow allow-list, not a
