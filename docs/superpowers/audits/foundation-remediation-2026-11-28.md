@@ -359,8 +359,10 @@ unchanged and remains **not confirmatory**.
 ## 10. L3c contract-feedback, E017, and proprietary-tool knowledge (2026-11-29)
 
 This section records the L3 product-defect fixes from §4. The historical
-#1395 campaign data is **not re-scored** and no provider call was made; the
-AI-ablation verdict is unchanged and remains **not confirmatory**.
+#1395 campaign data is **not re-scored**; no v2 cell or intent generation was
+performed for this work; one §4 pre-campaign liveness probe was executed
+(recorded in the v2 pre-registration §13). The AI-ablation verdict is
+unchanged and remains **not confirmatory**.
 
 - **Advisory findings no longer masquerade as hard contract feedback.**
   The Arm C toggle (`--ai-contract-feedback`) now builds its feedback at a

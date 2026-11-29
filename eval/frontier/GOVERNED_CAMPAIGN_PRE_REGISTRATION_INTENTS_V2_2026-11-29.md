@@ -4,7 +4,8 @@
 research-harness pre-registration, not an independent reviewer sign-off,
 not a governed Gate-3 pass, and not a confirmatory or publication claim.
 PR-05 remains pending. No AI/provider call was made while preparing this
-note, and **no campaign has run on intent set v2**. The 2026-11-28
+note (the only provider call since is the post-freeze §4 liveness probe
+recorded in §13), and **no campaign has run on intent set v2**. The 2026-11-28
 campaign's results remain a v1 development-set execution. The L3b
 re-freeze (fixture `forbids`, cumulative judging layers, negative-control
 corpus) happened before any v2 cell; §12 records the superseded pins.
