@@ -699,7 +699,7 @@ def build_manifest() -> dict:
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},
                 "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-                source_commit="bd54ab9d",
+                source_commit="2b060a9683a93b3259580d920d8934887a0ea572",
                 host={
                     "os": "macOS 27.2.1 / Darwin 27.2.0 arm64",
                     "cpu": "Mac17,2",
