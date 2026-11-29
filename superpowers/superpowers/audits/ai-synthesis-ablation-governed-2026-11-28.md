@@ -27,11 +27,14 @@ No independent reviewer sign-off exists; this is not the governed
 The campaign completed all **324/324** cells (36 intents × 3 arms × 3
 seeds). Intention-to-treat (ITT) over the frozen all-36 population:
 
-| Arm | Success / cells | pass@1 | 95% bootstrap CI |
+| Arm | Success / cells (judge v1) | pass@1 | 95% bootstrap CI |
 | :--- | :---: | :---: | :---: |
 | A `unconstrained` | 0 / 108 | **0.0%** | [0.0%, 0.0%] |
 | B `syntax-only` | 92 / 108 | **85.2%** | [78.7%, 91.7%] |
 | C `full-contract` | 49 / 108 | **45.4%** | [36.1%, 54.6%] |
+
+"Judge v1" means the three static gates plus named-tool fidelity; the v2
+method guard (layer c) did not exist when these cells were scored (§3.5.7).
 
 Under the pre-registered primary inference (exact McNemar with Holm
 adjustment; Edwards sensitivity), **B > A** (raw exact p = 4.04e-28;
@@ -183,10 +186,12 @@ itself is not rewritten; this note records the correction.
 - **Arm C `full-contract`:** the identical Arm B argv plus
   `--ai-contract-feedback`; this is the only difference. Each engine run
   writes `argv.json` as direct evidence.
-- **Judging:** only the three deterministic gates (`validate --json`,
-  `dry-run --json`, `lint --json`, exit 0) plus the harness's
-  deterministic named-tool substring fidelity check. Success = all three
-  gates pass AND fidelity passes. No LLM judge.
+- **Judging (judge v1):** only the three deterministic gates
+  (`validate --json`, `dry-run --json`, `lint --json`, exit 0) plus the
+  harness's deterministic named-tool substring fidelity check. Success =
+  all three gates pass AND fidelity passes. No LLM judge, and **no method
+  guard existed** for this campaign; §3.5.7 separates the layers and
+  records the v2 addition.
 - **Exclusions:** primary analysis is intention-to-treat over all
   attempted cells (a provider transport/timeout failure is a failure).
   A per-protocol sensitivity excludes only mechanically classified
@@ -362,14 +367,56 @@ for the audit's FLAWED verdict on the intent (which itself names
 bwa-mem). The intent stays in the frozen gate-pass primary, annotated;
 it is excluded from any endpoint interpreted as scientifically valid.
 
+### 3.5.7 Judge semantics (this report: judge v1; v2 method guard, L3b)
+
+This report's success numbers are **judge v1**: the three static gates
+plus the named-tool fidelity text match. The harness now reports success
+as three cumulative layers, and every number carries its layer:
+
+| Layer | Computed from | Certifies | Does NOT certify |
+| :--- | :--- | :--- | :--- |
+| (a) gates only | `validate`, `dry-run`, `lint` exit 0 | engine-acceptable structure | tool choice, method, flags, executability |
+| (b) gates + fidelity | (a) AND every `requires` entry named | the requested tool names appear | correct invocation or valid method |
+| (c) gates + fidelity + method guard | (b) AND no declared `forbids` method named | the specific audit-identified wrong methods are absent | general scientific or execution correctness |
+
+This campaign was scored at layer (b); layer (c) did not exist. Its
+committed `-stats.json`/`-posthoc.json` artifacts are **historical
+evidence and are not regenerated**. A v2 campaign reports (a), (b), and
+(c) per arm and isolates the cells whose verdict changes only because of
+the guard.
+
+The guard is deliberately narrow (intent set v2, `forbids`): only
+`wgbs-bismark` declares one — `bwa` — because the audit identified
+bwa-mem as the single clearly wrong method. The matcher is
+boundary-aware and alias-expanded over the whole artifact; the legitimate
+bisulfite aligner spellings `bwameth`, `bwa-meth`, and `bwa meth` are not
+matched (the last by a documented compound exception). A provider-free
+negative-control corpus under `eval/frontier/negative_controls/`
+reproduces the WGBS counterexample and pins the verdicts: the invalid
+BWA→Bismark workflow passes (a) and (b) and fails only (c); the
+scientifically correct Bismark/Bowtie2 control and the legitimate
+`bwameth` alternative survive the guard; and a shell-only skeleton that
+merely echoes `fastqc` passes **every** layer, the residual blind spot of
+any text-presence judge.
+
+Known blind spots of the judge, in addition to those disclosed in §5:
+text matching cannot distinguish an invocation from a comment or an
+`echo`; compound names and undocumented spellings can be missed; the
+three gates are highly correlated (effectively one structural gate plus
+a tool-name check); the guard covers only declared intents; ambiguous
+prompts still admit several defensible designs. None of these layers
+certifies scientific, methodological, or execution correctness. PR-05
+remains pending; nothing here is confirmatory or publication-ready.
+
 ## 4. Results
 
 ### 4.1 Overall (frozen all-36 population, ITT)
 
-Success = all three deterministic gates pass AND the named-tool fidelity
-check passes. "Gate pass" means all three gates; fidelity counts include
-non-generated cells whose partial artifact happened to contain every
-required tool name.
+Success (judge v1) = all three deterministic gates pass AND the
+named-tool fidelity check passes; the v2 method guard (layer c, §3.5.7)
+did not exist for this campaign. "Gate pass" means all three gates;
+fidelity counts include non-generated cells whose partial artifact
+happened to contain every required tool name.
 
 | Arm | Generated | Gate pass | Fidelity | Success | pass@1 | 95% bootstrap CI | Tokens in | Tokens out | Total tokens | Est. cost | Wall mean / max |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: | :---: |
@@ -714,7 +761,9 @@ successes but not as loop completions (§4.5).
   36; the post-hoc validity-restricted analysis uses only the 15 SOUND
   specified intents. The audit and its per-intent table are in §3.5.
 - **Gate success ≠ scientific correctness.** Success is the three
-  deterministic gates plus a raw substring fidelity check. `lint` is not
+  deterministic gates plus a raw substring fidelity check (judge v1). The
+  harness now reports layers (a)/(b)/(c) (§3.5.7); this campaign is layer
+  (b), and the v2 method guard (c) was not applied. `lint` is not
   `--strict`, SCI preflight never fails `dry-run`, and fidelity only
   checks that a tool name appears. The in-campaign counterexample is
   `wgbs-bismark` (§3.5.6): a gate-passing BWA→`bismark_methylation_extractor`
