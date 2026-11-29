@@ -696,6 +696,7 @@ class PrimaryVerdictSurfaceTests(unittest.TestCase):
         self.assertEqual(plan["vague_intents"], 3)
         self.assertEqual(plan["planned_cells_per_arm"]["primary_specified"], 99)
         self.assertEqual(plan["planned_cells_per_arm"]["all"], 108)
+        self.assertEqual(plan["cell_plan_verification"], "verified")
         self.assertEqual(self.report["paired_cells"], 99)
         self.assertEqual(self.report["all_cells_per_arm"], 108)
         # D5: the per-protocol sensitivity is computed over the vague-excluded
@@ -880,6 +881,7 @@ class PlanGuardTests(unittest.TestCase):
             "profile": lambda c, r: c.__setitem__("profile", "full"),
             "attempts": lambda c, r: c.__setitem__("attempts", 2),
             "max_retries": lambda c, r: c.__setitem__("max_retries", 5),
+            "max_retries missing": lambda c, r: c.pop("max_retries"),
             "budget missing timeout": with_budget(
                 {"OXO_FLOW_AI_MAX_TOKENS": "4096"}),
             "budget extra context": with_budget({
@@ -920,6 +922,115 @@ class PlanGuardTests(unittest.TestCase):
                     statistical_report.main()
             self.assertEqual(raised.exception.code, 2)
             self.assertIn("profile", stderr.getvalue())
+
+    def test_malformed_provenance_hashes_fail_closed(self):
+        # R2/R6: the prefix normalization must not turn into a lax check.
+        cases = {
+            "short after prefix": "sha256:abc",
+            "trailing junk": "a" * 64 + "JUNK",
+            "63 hex": "a" * 63,
+            "uppercase": "A" * 64,
+            "non-string": 12345,
+            "leading space": " " + "a" * 64,
+            "double prefix": "sha256:sha256:" + "a" * 64,
+            "empty": "",
+        }
+        for field in ("intents_sha256", "harness_sha256", "binary_sha256",
+                      "cell_plan_sha256"):
+            for name, value in cases.items():
+                with self.subTest(field=field, malformed=name):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        campaign = frozen_campaign_metadata()
+                        campaign[field] = value
+                        write_results(
+                            Path(tmp),
+                            frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                            campaign,
+                        )
+                        dataset = load_benchmark_results(Path(tmp))
+                        with self.assertRaises(AnalysisError):
+                            analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_cli_refuses_a_malformed_provenance_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = frozen_campaign_metadata()
+            campaign["harness_sha256"] = "sha256:abc"
+            write_results(Path(tmp), frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                          campaign)
+            argv = [sys.argv[0], "--results-dir", tmp]
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    statistical_report.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("harness_sha256", stderr.getvalue())
+
+    def test_fixture_drift_is_detected(self):
+        # R3: the literal pin, not merely the local file's self-consistency,
+        # must reject a modified fixture.
+        payload = _fixture()
+        payload["description"] = str(payload.get("description", "")) + " "
+        with tempfile.TemporaryDirectory() as tmp:
+            drifted = Path(tmp) / "intents-v2.json"
+            drifted.write_text(json.dumps(payload))
+            with patch.object(statistical_report, "FROZEN_INTENTS_PATH",
+                              drifted):
+                with self.assertRaisesRegex(AnalysisError, "drifted"):
+                    statistical_report.load_frozen_plan()
+
+    def test_claude_provider_uses_the_anthropic_auto_resolution(self):
+        # R4: the auto resolution is provider-dependent; always-openai is a bug.
+        def run(protocol):
+            with tempfile.TemporaryDirectory() as tmp:
+                campaign = frozen_campaign_metadata()
+                campaign["provider"] = "claude"
+                campaign["arm_a_protocol"] = protocol
+                write_results(Path(tmp),
+                              frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                              campaign)
+                dataset = load_benchmark_results(Path(tmp))
+                return analyze_arms(dataset, bootstrap_rounds=0)
+
+        report = run("anthropic")
+        self.assertEqual(report["plan"]["status"], "validated")
+        self.assertEqual(report["campaign"]["arm_a_protocol"], "anthropic")
+        with self.assertRaisesRegex(AnalysisError, "arm_a_protocol"):
+            run("openai")
+
+    def test_foreign_harness_is_rejected(self):
+        # R5: shape-valid but non-frozen harness identity must fail closed.
+        import run_eval
+
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = frozen_campaign_metadata()
+            campaign["harness_sha256"] = run_eval.sha256_file(
+                Path(statistical_report.__file__)
+            )
+            write_results(Path(tmp), frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                          campaign)
+            dataset = load_benchmark_results(Path(tmp))
+            with self.assertRaisesRegex(AnalysisError, "frozen harness"):
+                analyze_arms(dataset, bootstrap_rounds=0)
+
+    def test_mutated_cell_plan_is_rejected(self):
+        # R5: the recorded cell plan is recomputed through the harness's own
+        # planner; a different (but same-sized) plan is rejected.
+        import run_eval
+
+        cells = run_eval.planned_cells(
+            ["test-model"], list(run_eval.ARMS), _fixture()["intents"], 3,
+            "interleaved",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = frozen_campaign_metadata()
+            campaign["cell_plan_sha256"] = run_eval.cell_plan_digest(cells[:-1])
+            write_results(Path(tmp), frozen_campaign_runs(DISAGREEMENT_PATTERNS),
+                          campaign)
+            dataset = load_benchmark_results(Path(tmp))
+            with self.assertRaisesRegex(AnalysisError, "cell plan"):
+                analyze_arms(dataset, bootstrap_rounds=0)
 
     def test_explicit_opt_out_labels_a_non_frozen_dataset_exploratory(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -90,6 +90,11 @@ FROZEN_INTENTS_FILENAME = "intents-v2.json"
 FROZEN_INTENTS_SHA256 = (
     "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2"
 )
+# The data-collection harness is independently pinned too (§3): a dataset
+# produced by a different harness is not the pre-registered campaign.
+FROZEN_HARNESS_SHA256 = (
+    "de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39"
+)
 FROZEN_SPECIFIED_INTENTS = 33
 FROZEN_VAGUE_INTENTS = 3
 FROZEN_SEEDS = (1, 2, 3)
@@ -574,21 +579,26 @@ def _require_number(mapping: Dict[str, Any], key: str, context: str,
 
 
 def _strip_sha256_prefix(value: Any) -> Any:
-    """Strip run_eval's optional ``sha256:`` prefix (its recorded format)."""
+    """Strip at most ONE run_eval ``sha256:`` prefix (its recorded format).
+
+    Called exactly once, when campaign metadata is loaded. A double prefix is
+    therefore not normalized away and later fails the bare-hex check.
+    """
     if isinstance(value, str) and value.startswith("sha256:"):
         return value[len("sha256:"):]
     return value
 
 
 def _require_hex64(mapping: Dict[str, Any], key: str, context: str) -> str:
+    """Require a bare 64-hex digest (campaign fields are normalized on load)."""
     recorded = mapping.get(key)
-    value = _strip_sha256_prefix(recorded)
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+    if not isinstance(recorded, str) or not re.fullmatch(r"[0-9a-f]{64}",
+                                                        recorded):
         raise AnalysisError(
-            f"{context}: {key!r} must be a recorded SHA-256 (bare 64-hex or "
-            f"prefixed 'sha256:<hex>'), got {recorded!r}"
+            f"{context}: {key!r} must be a recorded SHA-256 (bare 64-hex "
+            f"after one optional 'sha256:' prefix), got {mapping.get(key)!r}"
         )
-    return value
+    return recorded
 
 
 def _display_path(path: Path) -> str:
@@ -648,6 +658,7 @@ def load_frozen_plan() -> Dict[str, Any]:
     return {
         "path": f"eval/frontier/{FROZEN_INTENTS_FILENAME}",
         "sha256": sha,
+        "intents": intents,
         "all_ids": [i["id"] for i in intents],
         "specified_ids": specified,
         "vague_ids": vague,
@@ -702,6 +713,9 @@ def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "profile": payload.get("profile"),
         "attempts": payload.get("attempts"),
         "max_retries": payload.get("max_retries"),
+        # run_eval always records the key; an ABSENT key is not the frozen
+        # explicit null and must be distinguishable from it.
+        "max_retries_present": "max_retries" in payload,
         "budget_env": payload.get("budget_env"),
         "creds_source": payload.get("creds_source"),
         "judge": payload.get("judge"),
@@ -896,6 +910,27 @@ def validate_paired_dataset(dataset: Dict[str, Any]) -> List[Tuple[str, str, int
     return sorted(expected or set())
 
 
+def _expected_cell_plan_sha(plan: Dict[str, Any], model: str) -> str:
+    """Recompute the frozen cell-plan digest through the harness's own helper.
+
+    Reusing ``run_eval.planned_cells``/``cell_plan_digest`` keeps the planner
+    and its canonicalization single-sourced; a hand-copied digest would drift
+    from the harness the pre-registration pins.
+    """
+    try:
+        import run_eval
+    except ImportError as exc:  # pragma: no cover - repo checkout always has it
+        raise AnalysisError(
+            "cannot recompute cell_plan_sha256: eval/frontier/run_eval.py is "
+            "unavailable"
+        ) from exc
+    cells = run_eval.planned_cells(
+        [model], list(run_eval.ARMS), plan["intents"],
+        len(FROZEN_SEEDS), FROZEN_RUN_ORDER,
+    )
+    return _strip_sha256_prefix(run_eval.cell_plan_digest(cells))
+
+
 def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
     """Fail closed unless the recorded execution parameters are the frozen ones.
 
@@ -916,6 +951,11 @@ def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
         raise AnalysisError(
             f"campaign attempts {attempts!r} is not the frozen "
             f"{FROZEN_ATTEMPTS!r}"
+        )
+    if not campaign.get("max_retries_present"):
+        raise AnalysisError(
+            "campaign max_retries key is missing; the frozen harness records "
+            "it explicitly as null (no --ai-max-retries override)"
         )
     if campaign.get("max_retries") is not None:
         raise AnalysisError(
@@ -1050,6 +1090,27 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
             f"dataset pools models {models} without an explicit "
             "multi_model_label; the frozen v2 plan is single-model"
         )
+    # The harness itself is frozen (§3): same cells from a different harness
+    # is not the pre-registered campaign.
+    if harness_sha != FROZEN_HARNESS_SHA256:
+        raise AnalysisError(
+            "campaign harness_sha256 does not match the frozen harness "
+            f"(recorded {harness_sha}, pinned {FROZEN_HARNESS_SHA256})"
+        )
+    # Recompute the cell-plan digest from the frozen fixture and model. A
+    # labeled multi-model dataset has no single frozen plan order to
+    # reconstruct, so verification is explicitly skipped and labeled.
+    if len(models) == 1:
+        recomputed_cell_plan = _expected_cell_plan_sha(plan, models[0])
+        if cell_plan_sha != recomputed_cell_plan:
+            raise AnalysisError(
+                "campaign cell_plan_sha256 does not match the frozen cell "
+                f"plan (recorded {cell_plan_sha}, recomputed "
+                f"{recomputed_cell_plan})"
+            )
+        cell_plan_verification = "verified"
+    else:
+        cell_plan_verification = "skipped (labeled multi-model dataset)"
 
     expected = {(intent, seed) for intent in plan["all_ids"]
                 for seed in FROZEN_SEEDS}
@@ -1095,6 +1156,7 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
         "harness_sha256": harness_sha,
         "binary_sha256": binary_sha,
         "cell_plan_sha256": cell_plan_sha,
+        "cell_plan_verification": cell_plan_verification,
         "specified_intents": len(plan["specified_ids"]),
         "vague_intents": len(plan["vague_ids"]),
         "seeds": list(FROZEN_SEEDS),
@@ -1983,6 +2045,8 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
         f"| harness_sha256 | `{campaign.get('harness_sha256') or '—'}` |",
         f"| binary_sha256 | `{campaign.get('binary_sha256') or '—'}` |",
         f"| cell_plan_sha256 | `{campaign.get('cell_plan_sha256') or '—'}` |",
+        f"| Cell plan verification | "
+        f"{plan.get('cell_plan_verification', '—')} |",
         f"| Analysis instrument | `{instrument.get('path', '—')}` sha256 "
         f"`{instrument.get('sha256', '—')}` |",
     ])

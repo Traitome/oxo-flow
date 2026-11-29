@@ -80,7 +80,7 @@ Frozen invariants:
   - `eval/frontier/run_eval.py`
     `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39`
   - `eval/frontier/statistical_report.py`
-    `b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b`
+    `52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4`
     (L3d analysis-instrument re-freeze, including its delta review; the
     L3c pin `eb816116…` is superseded pre-analysis — see §14)
   - `eval/frontier/test_intents_contract.py`
@@ -323,7 +323,7 @@ reported only as a protocol check.
 | Intent fixture | `eval/frontier/intents-v2.json` |
 | Intent fixture SHA-256 | `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2` |
 | Harness SHA-256 | `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39` |
-| Analysis SHA-256 | `b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b` |
+| Analysis SHA-256 | `52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4` |
 | Judge layers | (a) gates; (b) + fidelity; (c) + method guard (primary) |
 | Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa`; documented `bwa-meth` compound exception |
 | Negative controls | `eval/frontier/negative_controls/` (provider-free; per-file hashes in §3) |
@@ -431,7 +431,7 @@ instrument is unchanged. The prior analysis pin
 `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` is
 superseded. The new final SHA-256 of
 `eval/frontier/statistical_report.py` is
-`b4a97c7dd0527809dfc0ed91b472d05ef0d39809ca9207e592574748e5dfd08b`.
+`52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4`.
 
 What changed, and why it is a correction rather than a redesign:
 
@@ -504,6 +504,34 @@ missing judge verdict; the closed conservative predicate is documented; and
 `mechanism_analysis.py` carries a deprecation note (docstring only, behavior
 unchanged). These remain pre-analysis corrections: no v2 cell has been
 analyzed and the data-collection instrument is unchanged.
+
+**Delta-2 residual corrections (same pre-analysis window).** The second
+delta review closed the remaining fail-open and test gaps:
+
+- A **missing `max_retries` key** is no longer accepted as the frozen null:
+  key presence is tracked separately from the value, so an absent record
+  fails closed (the harness always writes the key explicitly as null).
+- **Malformed provenance hashes** are pinned by unit and CLI exit-2 tests:
+  `sha256:abc`, a 64-hex string with trailing junk, 63 hex, uppercase,
+  a non-string, a leading space, an empty value, and a double
+  `sha256:sha256:` prefix are all rejected. Normalization strips at most one
+  prefix, at a single point (campaign load); `_require_hex64` accepts bare
+  hex only.
+- **Fixture drift** is tested by pointing the instrument at a one-byte-
+  modified temporary fixture; the literal pin rejects it.
+- The **Claude-provider Arm A resolution** (`auto` → `anthropic`) is tested
+  and an always-`openai` implementation fails the suite.
+- The **harness is pinned** to `de71c53b…`, and the recorded
+  `cell_plan_sha256` is recomputed from the frozen fixture/model through
+  `run_eval.planned_cells`/`cell_plan_digest`. A foreign harness or a mutated
+  cell plan fails closed; the report records `cell_plan_verification`.
+- **R7 (operational):** the guard requires exact budget equality, so any
+  pre-data budget amendment under §4/§10 would require updating
+  `FROZEN_BUDGET_ENV` and re-freezing this analysis hash. The tx-ubuntu
+  launcher exports exactly `OXO_FLOW_AI_TIMEOUT_SECS=600` and
+  `OXO_FLOW_AI_MAX_TOKENS=16384` and unsets `OXO_FLOW_AI_CONTEXT_TOKENS`;
+  the coordinator verifies the pilot manifest records those exact values.
+  These are still pre-analysis corrections; no v2 cell has been analyzed.
 
 Unchanged: estimands, alpha = 0.05, seeds 1–3, the three arms and the Arm C
 toggle, the judge layers (a)/(b)/(c), the vague-exclusion policy, the
