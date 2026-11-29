@@ -390,26 +390,33 @@ AI-ablation verdict is unchanged and remains **not confirmatory**.
   `did you mean 'docker'? a container image is declared as environment =
   { docker = "image:tag" } or environment = { singularity =
   "docker://image:tag" }`. The hint is scoped to environment tables
-  (`[rules.*.environment]`, `[defaults].environment`,
+  (`[rules.*.environment]`, inline `environment = { ... }`,
+  `[defaults].environment`, `[[references]] #N.environment`, and
   `[env_groups.*]`); a `container` key anywhere else stays an ordinary
   unknown key with no blanket suggestion. Core unit tests and CLI
   `validate` tests cover the table form, the inline form, the env-group
-  context, and the negative controls.
-- **Proprietary / GitHub-only tool knowledge.** The generation reference
+  and reference contexts, the truncation boundary, and the negative
+  controls.
+- **10x vendor tools and spacexr/RCTD knowledge.** The generation reference
   table (`oxo_flow_ai::knowledge::builtin::TOOL_TABLE`, injected into the
-  shared generation prompt) gained `cellranger-arc`, `spaceranger`, and
-  `spacexr` (RCTD) entries that name their real commands and state they
-  have no Bioconda package: run them from an operator-supplied image with
-  `environment = { docker = "..." }` or `{ singularity = "docker://..." }`,
-  never `container`. The prompt's environment section and quality
-  checklist state the same rule, and the commercial-tool registry notes
-  (`commercial_tools.jsonl` plus its refresh script) carry the same
-  guidance for the two 10x tools. The auto-refreshed skillgraph docs
-  already contain the spacexr/RCTD protocol; the durable curated guidance
-  lives in the built-in table and prompt because the skillgraph JSONL is
-  regenerated from the upstream MCP. Retrieval tests are offline
-  (`ToolRef::find`, `format_tool_table`, registry formatting, and prompt
-  assertions); no network and no provider call.
+  shared generation prompt) gained `cellranger-arc` and `spaceranger`
+  entries (vendor-only EULA pipelines with no Bioconda package: run from an
+  operator-supplied image with `environment = { docker = "..." }` or
+  `{ singularity = "docker://..." }`, never `container`; real commands,
+  including `spaceranger count --probe-set`) and a `spacexr` entry that
+  teaches the real packaging sources: Bioconda `r-spacexr` (currently
+  2.2.1) and Bioconductor, with `environment = { conda =
+  "bioconda::r-spacexr=<version>" }` preferred and a pinned R image as the
+  alternative; a run-time `remotes::install_github(...)` needs network and
+  is not reproducible. The prompt's environment section and quality
+  checklist state the same policy, and the commercial-tool registry notes
+  (`commercial_tools.jsonl` plus its refresh script) carry the 10x
+  guidance. The auto-refreshed skillgraph docs already contain the
+  spacexr/RCTD protocol; the durable curated guidance lives in the
+  built-in table and prompt because the skillgraph JSONL is regenerated
+  from the upstream MCP. Retrieval tests are offline (`ToolRef::find`,
+  `format_tool_table`, registry formatting, and prompt assertions); no
+  network and no provider call.
 - **Test coverage.** `make ci` includes the new unit tests: advisory-only
   D003/D004, TYPE-008, and SCI-PIPE-FAIL-DISABLED fixtures prove (a) the
   fixture really emits the advisory and (b) it produces zero feedback;
@@ -427,7 +434,14 @@ AI-ablation verdict is unchanged and remains **not confirmatory**.
   advisory is a policy choice recorded in code and docs, not a property
   the catalog previously had; a future rule needs a deliberate
   blocking/advisory decision. The knowledge entries deliberately do not
-  invent numeric vendor versions (the 10x pages are not scriptable): they
-  direct the generator to pin the image tag instead. The #1395 report's
-  counts, p-values, and cost figures are unmodified; no v2 campaign has
-  run; PR-05 remains pending.
+  invent numeric vendor versions beyond the reviewer-verified Bioconda
+  `r-spacexr` 2.2.1 (the 10x pages are not scriptable): they direct the
+  generator to pin the image tag instead. **Not done in L3c:** the #1395
+  optimization target's "bound no-progress rounds" has no repeated-draft
+  detector — the loop is still bounded only by `max_rounds`; and the
+  target's Signac/Seurat knowledge entries were not added because their
+  Bioconda package identities were not verified in this layer (no invented
+  conda pins). `crates/oxo-flow-cli/src/commands/ai_template.rs` remains
+  above the 800-line guideline (it was already over before L3c; this layer
+  added tests, no refactor). The #1395 report's counts, p-values, and cost
+  figures are unmodified; no v2 campaign has run; PR-05 remains pending.

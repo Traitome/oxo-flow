@@ -489,13 +489,11 @@ fn closest<'a>(key: &str, candidates: &[&'a str]) -> Option<&'a str> {
 }
 
 /// Whether `location` names an environment specification table:
-/// `[rules] #0.environment`, `[defaults].environment`, or an
-/// `[env_groups].<name>` entry (which IS an environment spec, not a table
-/// containing one).
+/// `[rules] #0.environment` (table or inline), `[defaults].environment`,
+/// `[[references]] #N.environment`, or an `[env_groups].<name>` entry
+/// (which IS an environment spec, not a table containing one).
 fn is_environment_location(location: &str) -> bool {
-    location == "environment"
-        || location.ends_with(".environment")
-        || location.starts_with("[env_groups]")
+    location.ends_with(".environment") || location.starts_with("[env_groups]")
 }
 
 /// Contextual remediation for the `container` foreign-dialect slip.
@@ -773,19 +771,16 @@ pub(crate) fn check(raw: &toml::Table) -> Result<()> {
         return Ok(());
     }
     const MAX_LISTED: usize = 5;
-    let listed: Vec<String> = unknown
-        .iter()
-        .take(MAX_LISTED)
-        .map(ToString::to_string)
-        .collect();
+    // The hint sentence is only truthful when the hint-bearing key is
+    // actually in the listed (non-truncated) prefix.
+    let listed_unknown: Vec<&UnknownKey> = unknown.iter().take(MAX_LISTED).collect();
+    let listed: Vec<String> = listed_unknown.iter().map(ToString::to_string).collect();
     // A contextual hint (e.g. `container` in an environment table) already
     // names the replacement syntax; repeating "check the spelling" there
-    // buried the actionable part of the message (#1395).
-    let trailing = if unknown
-        .iter()
-        .take(MAX_LISTED)
-        .any(|key| key.hint.is_some())
-    {
+    // buried the actionable part of the message (#1395). A hint on a
+    // truncated (>MAX_LISTED) key is not visible, so it must not select
+    // this sentence.
+    let trailing = if listed_unknown.iter().any(|key| key.hint.is_some()) {
         "The hint above gives the replacement syntax; see the workflow format reference for the valid sections."
     } else {
         "Check the spelling (see the workflow format reference for the valid sections)."
@@ -1124,6 +1119,13 @@ mod tests {
                 && msg.contains("environment = { singularity = \"docker://image:tag\" }"),
             "the hint must teach both container backends' syntax: {errs:?}"
         );
+        let full = check(&parse(toml))
+            .expect_err("unknown key must fail")
+            .to_string();
+        assert!(
+            full.contains("The hint above gives the replacement syntax"),
+            "a listed hint must select the hint-aware trailing sentence: {full}"
+        );
     }
 
     #[test]
@@ -1178,6 +1180,66 @@ mod tests {
             errs[0].contains("'container'") && errs[0].contains("'docker'"),
             "{errs:?}"
         );
+    }
+
+    #[test]
+    fn reports_container_key_in_reference_environment_with_the_same_hint() {
+        // `[[references]] #N.environment` is an environment spec too.
+        let toml = r#"
+            [[references]]
+            name = "genome"
+            output = "ref/genome.fa"
+            source = "https://example.com/genome.fa"
+            environment = { container = "10xgenomics/cellranger-arc:2.2.1" }
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("[references] #0.environment")
+                && errs[0].contains("'container'")
+                && errs[0].contains("'docker'"),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn truncated_hint_does_not_select_the_hint_sentence() {
+        // Five unknown rule keys sort before `environment`, so `container`
+        // is the sixth offender and is truncated from the listed prefix.
+        // The message must fall back to "Check the spelling" rather than
+        // claiming a hint above that the reader cannot see.
+        let toml = r#"
+            [[rules]]
+            name = "r"
+            shell = "true"
+            aaa = 1
+            bbb = 2
+            ccc = 3
+            ddd = 4
+            eee = 5
+            [rules.environment]
+            container = "10xgenomics/cellranger-arc:2.2.1"
+        "#;
+        let errs = errors(toml);
+        // `errors()` renders each offender independently; exercise the full
+        // `check` message because the truncation decision lives there.
+        let err = check(&parse(toml)).expect_err("unknown keys must fail");
+        let message = err.to_string();
+        assert!(
+            message.contains("… and 1 more"),
+            "the container hint key must be truncated: {message}"
+        );
+        assert!(
+            message.contains("Check the spelling"),
+            "a truncated hint must not select the hint sentence: {message}"
+        );
+        assert!(
+            !message.contains("The hint above gives the replacement syntax"),
+            "the hint sentence must not appear without the hint: {message}"
+        );
+        // The offender is still reported as an unknown key (not silently
+        // dropped), which is what the truncation clause is for.
+        assert_eq!(errs.len(), 6, "{errs:?}");
     }
 
     #[test]

@@ -424,10 +424,11 @@ pub static TOOL_TABLE: &[ToolRef] = &[
         output_types: "GTF, FPKM tables",
         notes: "Transcriptome assembly and differential expression for RNA-seq. Legacy — StringTie is the modern replacement.",
     },
-    // Vendor-only and GitHub-only tools (issue #1445 L3c). They have no
-    // Bioconda package, so the generator must not invent a conda pin; it
-    // must run them from an image. The notes also name the invalid
-    // `container` key, the #1395 dialect slip this knowledge exists to stop.
+    // Vendor-only 10x pipelines and the R/RCTD tool (issue #1445 L3c). The
+    // 10x tools have no Bioconda package and must run from an image; the
+    // spacexr R package IS on Bioconda (r-spacexr) and Bioconductor. The
+    // notes also name the invalid `container` key, the #1395 dialect slip
+    // this knowledge exists to stop.
     ToolRef {
         name: "cellranger-arc",
         domain: "Single-cell multiome (10x Chromium ARC)",
@@ -441,7 +442,7 @@ pub static TOOL_TABLE: &[ToolRef] = &[
     ToolRef {
         name: "spaceranger",
         domain: "Spatial transcriptomics (10x Visium / Visium HD)",
-        key_params: "spaceranger count --reference --spaceranger-probe-set --localcores --localmem; mkref, mkgtf",
+        key_params: "spaceranger count --reference --probe-set --localcores --localmem; mkref, mkgtf",
         recommended_threads: "16",
         recommended_memory: "64GB",
         input_types: "Visium/Visium HD FASTQ + image + spaceranger reference/probe set",
@@ -456,7 +457,7 @@ pub static TOOL_TABLE: &[ToolRef] = &[
         recommended_memory: "32GB",
         input_types: "scRNA-seq reference counts + spatial counts/coordinates",
         output_types: "RCTD results_df (spot -> cell-type weights)",
-        notes: "RCTD lives in the GitHub-only R package spacexr (dmcable/spacexr), NOT on Bioconda. Run it from an R image that has spacexr installed: environment = { docker = \"<registry>/r-spacexr:<version>\" } or environment = { singularity = \"docker://...\" }; an install step (remotes::install_github(\"dmcable/spacexr\")) needs network and is not reproducible — prefer a pinned image. Call it from Rscript, e.g. Rscript -e 'library(spacexr); ...'; never the invalid key `container`.",
+        notes: "RCTD is provided by the R package spacexr. It IS available from Bioconda as r-spacexr (currently 2.2.1) and from Bioconductor (spacexr, a fork of dmcable/spacexr). Prefer a version-pinned environment = { conda = \"bioconda::r-spacexr=2.2.1\" } (mamba/pixi equivalents are fine), with a pinned R image as the alternative: environment = { docker = \"<registry>/r-spacexr:<version>\" } or environment = { singularity = \"docker://...\" }. A run-time install (remotes::install_github(\"dmcable/spacexr\")) needs network and is not reproducible — do not use it as a run step. Call it from Rscript, e.g. Rscript -e 'library(spacexr); ...'; never the invalid key `container`.",
     },
 ];
 
@@ -678,14 +679,13 @@ mod tests {
     }
 
     #[test]
-    fn proprietary_and_r_only_tools_carry_env_syntax_guidance() {
-        // Issue #1445 L3c: the generator must find these tools in the
-        // reference table and learn that they are image-only (no Bioconda
-        // pin) and that `container` is not the key.
+    fn proprietary_10x_tools_carry_env_syntax_guidance() {
+        // Issue #1445 L3c: the 10x pipelines have no Bioconda package, so
+        // the generator must find them in the reference table and learn that
+        // they are image-only and that `container` is not the key.
         for (name, command) in [
             ("cellranger-arc", "cellranger-arc count"),
             ("spaceranger", "spaceranger count"),
-            ("spacexr", "run.RCTD"),
         ] {
             let tool = ToolRef::find(name)
                 .unwrap_or_else(|| panic!("{name} must be in the tool reference table"));
@@ -713,12 +713,69 @@ mod tests {
     }
 
     #[test]
+    fn spaceranger_uses_the_real_probe_set_flag() {
+        // Review finding: `--spaceranger-probe-set` does not exist. The
+        // Visium HD option is `--probe-set` (nf-core spaceranger/count).
+        let tool = ToolRef::find("spaceranger").expect("spaceranger must be tracked");
+        assert!(
+            tool.key_params.contains("--probe-set"),
+            "spaceranger must name the real --probe-set flag: {}",
+            tool.key_params
+        );
+        assert!(
+            !tool.key_params.contains("--spaceranger-probe-set"),
+            "spaceranger must not contain the fabricated flag: {}",
+            tool.key_params
+        );
+    }
+
+    #[test]
+    fn spacexr_knowledge_matches_the_real_packaging_sources() {
+        // Review finding: spacexr is NOT GitHub-only — Bioconda ships
+        // `r-spacexr` (2.2.1 at review time) and Bioconductor ships a fork.
+        // The entry must teach the conda pin first and keep GitHub-install
+        // only as a non-reproducible run-time warning.
+        let tool = ToolRef::find("spacexr").expect("spacexr must be in the tool reference table");
+        assert!(
+            tool.notes.contains("r-spacexr")
+                && tool
+                    .notes
+                    .contains("environment = { conda = \"bioconda::r-spacexr=2.2.1\" }"),
+            "spacexr must teach the version-pinned Bioconda package: {}",
+            tool.notes
+        );
+        assert!(
+            tool.notes.contains("Bioconductor"),
+            "spacexr must name the Bioconductor source: {}",
+            tool.notes
+        );
+        assert!(
+            tool.notes.contains("remotes::install_github")
+                && tool.notes.contains("not reproducible"),
+            "spacexr must warn that a run-time GitHub install is not reproducible: {}",
+            tool.notes
+        );
+        assert!(
+            !tool.notes.contains("NOT on Bioconda") && !tool.notes.contains("GitHub-only"),
+            "spacexr must not repeat the false GitHub-only claim: {}",
+            tool.notes
+        );
+        assert!(
+            tool.key_params.contains("run.RCTD"),
+            "spacexr must name the real RCTD entry point: {}",
+            tool.key_params
+        );
+    }
+
+    #[test]
     fn format_tool_table_surfaces_the_vendor_tool_guidance() {
         let table = format_tool_table();
         for needle in [
             "cellranger-arc",
             "spaceranger",
             "spacexr",
+            "r-spacexr",
+            "--probe-set",
             "environment = { docker =",
             "never the invalid key `container`",
         ] {

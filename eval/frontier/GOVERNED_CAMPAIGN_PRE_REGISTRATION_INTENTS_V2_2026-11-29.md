@@ -75,9 +75,9 @@ Frozen invariants:
   SHA-256 against this note; after the run, the campaign `results.json` must
   record the same `intents_sha256`. A mismatch aborts the campaign (do not
   silently use a different fixture).
-- **Harness hashes at freeze:**
+- **Harness hashes at the L3c re-freeze (§13):**
   - `eval/frontier/run_eval.py`
-    `72eb2a762b8d249d4ea15ef705d373a969cc4f93d01fcf0e73dd58462f65aab1`
+    `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39`
   - `eval/frontier/statistical_report.py`
     `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5`
   - `eval/frontier/test_intents_contract.py`
@@ -316,10 +316,10 @@ reported only as a protocol check.
 
 | Item | Frozen value |
 | :--- | :--- |
-| Freeze date | 2026-11-29 (L3b re-freeze; see §12) |
+| Freeze date | 2026-11-29 (L3c re-freeze; see §13) |
 | Intent fixture | `eval/frontier/intents-v2.json` |
 | Intent fixture SHA-256 | `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2` |
-| Harness SHA-256 | `72eb2a762b8d249d4ea15ef705d373a969cc4f93d01fcf0e73dd58462f65aab1` |
+| Harness SHA-256 | `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39` |
 | Analysis SHA-256 | `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` |
 | Judge layers | (a) gates; (b) + fidelity; (c) + method guard (primary) |
 | Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa`; documented `bwa-meth` compound exception |
@@ -377,3 +377,44 @@ provider call was made for this work, and no outcome was observed. The new
 pins are listed in §3 and §11. The prior L3a pins are superseded; the v1
 fixture and the 2026-11-28 artifacts are untouched. PR-05 remains pending;
 none of this is confirmatory or publication-ready.
+
+## 13. Re-freeze record (L3c, 2026-11-29; pre-data)
+
+L3c of #1445 changed the Arm C implementation and one harness docstring
+before any v2 generation. This record keeps the frozen instrument honest;
+it does not re-score the 2026-11-28 v1 campaign.
+
+- **Harness change.** `eval/frontier/run_eval.py` changed in its module
+  docstring only (the Arm C description now names the blocking-findings
+  policy). There is no logic, argument, order, judge, or output-schema
+  change. The final file SHA-256 after this re-freeze is
+  `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39`,
+  matching §3 and §11. The prior L3b harness pin
+  `72eb2a762b8d249d4ea15ef705d373a969cc4f93d01fcf0e73dd58462f65aab1`
+  is superseded.
+- **Arm C implementation change.** `--ai-contract-feedback` now feeds back
+  only blocking findings, at the shared `contract_feedback_errors` entry
+  point:
+  - BioTypes: every code for which
+    `oxo_flow_core::types::is_advisory_type_code` is false (so
+    `TYPE-001`..`TYPE-007`, `TYPE-UNKNOWN`, and `TYPE-INSPECT` are kept;
+    `TYPE-008`/`TYPE-009`/`TYPE-010` are dropped).
+  - Scientific preflight: every `SCI-*` finding except the six codes in
+    `oxo_flow_core::scientific_catalog::ADVISORY_SCI_CODES`
+    (`SCI-AGG-RACE`, `SCI-MULTI-TENANT-PORT-COLLISION`,
+    `SCI-PIPE-FAIL-DISABLED`, `SCI-SORT-THREADS-MEM-PRODUCT`,
+    `SCI-TMPDIR-NOT-SCRATCH`, `SCI-ZERO-BYTE-COMPLETION`).
+  - Deep check: only `Severity::Error` findings (`D001`); `D002`–`D006`
+    warnings, including D003/D004, are dropped.
+  Arm B and the product default are unchanged. This is a bug fix to the
+  Arm C toggle, not a change to any arm's generation path or to the
+  success judges (a)/(b)/(c).
+- **Data status.** No v2 campaign cell was generated and no intent
+  generation occurred for this work. One §4 pre-campaign liveness probe
+  (not an intent) was executed on 2026-11-29 after the freeze and before
+  any campaign cell: HTTP 200. The probe is not part of any dataset, and
+  its endpoint/key are not recorded here. No outcome was observed.
+- **Ratification.** §12's L3b pins remain the historical record of that
+  re-freeze. §3 and §11 now carry the L3c harness hash above. This
+  re-freeze is pre-data; PR-05 remains pending and nothing here is
+  confirmatory or publication-ready.

@@ -146,11 +146,14 @@ host without conda.
   `environment = {{ docker = "image:tag" }}` or
   `environment = {{ singularity = "docker://image:tag" }}`; `container = ...`
   is a hard E017 parse error.
-- **Vendor-only and GitHub-only tools**: vendor pipelines (`cellranger`,
-  `cellranger-arc`, `spaceranger`) and GitHub-only R packages
-  (`spacexr`/RCTD) have no Bioconda package. Run them from an image you
-  supply (docker/singularity as above) and pin its tag; never invent a
-  `bioconda::` pin for them.
+- **Vendor-only 10x pipelines and R/RCTD**: `cellranger`, `cellranger-arc`,
+  and `spaceranger` are vendor-only (EULA) and have no Bioconda package. Run
+  them from an image you supply (docker/singularity as above) and pin its
+  tag; never invent a `bioconda::` pin for them. RCTD's `spacexr` R package
+  IS on Bioconda as `r-spacexr` (currently 2.2.1) and on Bioconductor:
+  declare `environment = {{ conda = "bioconda::r-spacexr=<version>" }}` (or a
+  pinned R image). A run-time `remotes::install_github(...)` needs network
+  and is not reproducible; never use `container`.
 
 System-only rule example (NO `[rules.environment]` table):
 
@@ -740,7 +743,16 @@ mod tests {
         );
         assert!(
             p.contains("cellranger-arc") && p.contains("spacexr"),
-            "prompt must name the vendor-only / GitHub-only tools"
+            "prompt must name the vendor-only / R tools"
+        );
+        assert!(
+            p.contains("r-spacexr")
+                && p.contains("environment = { conda = \"bioconda::r-spacexr=<version>\" }"),
+            "prompt must teach the real Bioconda package for spacexr"
+        );
+        assert!(
+            !p.contains("GitHub-only R package"),
+            "prompt must not call spacexr GitHub-only (it is on Bioconda/Bioconductor)"
         );
     }
 

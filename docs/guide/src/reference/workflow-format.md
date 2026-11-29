@@ -914,10 +914,17 @@ environment = { conda = "envs/tools.yaml" }
 **`container` is not an environment key (E017).** Several neighboring
 workflow dialects call the image field `container`; `.oxoflow` names the
 backend explicitly. Write `environment = { docker = "image:tag" }` or
-`environment = { singularity = "docker://image:tag" }`. Vendor-only
-pipelines (`cellranger`, `cellranger-arc`, `spaceranger`) and GitHub-only R
-packages (`spacexr`/RCTD) have no Bioconda package — run them from an image
-you supply and pin its tag.
+`environment = { singularity = "docker://image:tag" }`. The hint is scoped
+to environment tables (`[rules.*.environment]`, inline
+`environment = { ... }`, `[defaults].environment`,
+`[[references]] #N.environment`, and `[env_groups.*]`); a `container` key
+anywhere else stays an ordinary unknown key. The vendor-only 10x pipelines
+(`cellranger`, `cellranger-arc`, `spaceranger`) have no Bioconda package —
+run them from an image you supply and pin its tag. RCTD's `spacexr` R
+package is available from Bioconda as `r-spacexr` (currently 2.2.1) and
+from Bioconductor: prefer `environment = { conda = "bioconda::r-spacexr=<version>" }`
+or a pinned R image; a run-time `remotes::install_github(...)` needs
+network and is not reproducible.
 
 **Setup runs with the operator's environment (accepted risk, issue #1174).**
 The commands that create or verify an environment (`conda env create -f`,

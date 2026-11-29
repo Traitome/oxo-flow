@@ -1663,6 +1663,18 @@ name = \"probe\"
 output = [\"probe.txt\"]
 shell = \"oxoflow_missing_binary_xyz cat {config.ref_fasta} > {output[0]}\"
 ";
+        // Local non-vacuity: this exact mixed fixture emits both the
+        // blocking TYPE-001 and the advisory D003/D004 findings before any
+        // filtering is applied.
+        assert!(
+            type_codes(toml).iter().any(|code| code == "TYPE-001"),
+            "mixed fixture must emit TYPE-001"
+        );
+        let deep = deep_codes(toml);
+        assert!(
+            deep.iter().any(|code| code == "D003") && deep.iter().any(|code| code == "D004"),
+            "mixed fixture must emit D003 and D004, got: {deep:?}"
+        );
         let findings = contract_feedback_errors(toml);
         assert!(
             has_code(&findings, "TYPE-001"),
