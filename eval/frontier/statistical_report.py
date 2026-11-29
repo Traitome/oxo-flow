@@ -1,22 +1,42 @@
 #!/usr/bin/env python3
 """Paired statistical analysis for oxo-flow benchmark results.
 
-The inferential path fails closed: it requires measured ``results.json`` files
-and exactly matched cells for all three arms. A deterministic synthetic fixture
-is available only behind ``--synthetic-fixture`` for testing the analysis code;
-fixture output is explicitly non-inferential.
+The inferential path fails closed: it requires measured ``results.json`` files,
+exactly matched cells for all three arms, and — for the frozen v2 campaign — a
+dataset that matches the pre-registered plan (intent fixture and literal hash,
+seeds, run order, single provider/model, and the frozen execution parameters:
+``compact`` profile, one attempt, no retry override, the frozen token/timeout
+budget, ``config`` credentials, judge v2). The harness records provenance
+hashes as ``sha256:<hex>``; an optional prefix is accepted and normalized. A
+deterministic synthetic fixture is available only behind
+``--synthetic-fixture`` for testing the analysis code; fixture output is
+explicitly non-inferential.
 
-Metrics:
-1. pass@k estimation (unbiased combinatorial estimator, Chen et al. (HumanEval)).
-2. Empirical bootstrap 95% confidence intervals (percentile bootstrap).
-3. McNemar's paired test: the exact two-sided binomial test (pre-registered
-   primary, #1395) alongside the historical continuity-corrected chi-square.
+Pre-registered analysis (GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2):
+
+1. pass@k estimation (unbiased combinatorial estimator, Chen et al. HumanEval)
+   and a cell-level percentile bootstrap CI. The bootstrap unit is stated in
+   the artifacts; an intent-cluster bootstrap (resampling intents with all
+   seeds preserved) is a labeled sensitivity because seeds of one intent are
+   not independent units (PR-01 rule 2).
+2. PRIMARY test: exact two-sided McNemar (binomial sign test, p = 0.5) with
+   Holm step-down over the fixed three-contrast family, alpha = 0.05. The
+   pre-registered primary contrast is Arm B vs Arm C.
+3. SENSITIVITY: the continuity-corrected Edwards chi-square is reported only
+   under an explicit asymptotic-sensitivity label. It never supplies the
+   generic ``significant`` verdict.
 4. Token expenditure, cache hit ratios, and amortized computational costs.
 5. Cumulative success decomposition per arm: (a) gates only, (b) gates +
    named-tool fidelity, (c) gates + fidelity + the narrow wrong-method guard.
-   Layer (c) is the primary outcome for intent v2; the decomposition makes
-   the judge's certified scope explicit (L3b of #1445). Legacy rows without
-   an explicit guard verdict are labeled as judge v1 (layer c = layer b).
+   Layer (c) is derived from its components and is the primary outcome; the
+   redundant recorded ``success`` field stays visible and any disagreement is
+   flagged. Legacy rows without a guard verdict are labeled as judge v1.
+6. Per-tier descriptive pass rates over specified intents.
+7. A per-protocol infrastructure sensitivity implementing the pre-registration
+   §6 predicate exactly: ``generated = false``, zero input and output tokens,
+   and a recorded transport/timeout/HTTP-status error. Content failures are
+   never excluded; a pair is dropped when either arm's cell is classified as
+   infrastructure.
 
 Population handling (intent v2 reporting contract):
 - The PRIMARY analysis covers specified intents only. The deliberately vague
@@ -25,7 +45,7 @@ Population handling (intent v2 reporting contract):
   primary metrics, tier aggregates, or paired tests.
 - ``analyze_arms(..., exclude_vague=False)`` preserves the historical
   all-cells behavior for callers that select their own population
-  (``posthoc_analysis.py``).
+  (``posthoc_analysis.py``, historical re-analysis).
 
 Comparison Arms (pre-registered matched ablation, plan:109-111):
 - Arm A: unconstrained baseline (direct single-shot LLM generation, no compiler feedback).
@@ -45,17 +65,146 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import random
+import re
 import sys
-from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
 class AnalysisError(ValueError):
     """Raised when an inferential report would be unsupported by the data."""
+
+
+# ── Frozen plan constants ────────────────────────────────────────────────────
+# These mirror the pre-registration; the intent fixture's SHA-256 is verified
+# against the dataset's recorded value, and the fixture itself is the source of
+# the intent ids/tiers/vague flags (never retyped here).
+FROZEN_INTENTS_VERSION = "v2"
+FROZEN_INTENTS_FILENAME = "intents-v2.json"
+# Independent defense-in-depth pin of the intent fixture (the campaign's
+# recorded hash is compared to this literal as well as to the local file).
+FROZEN_INTENTS_SHA256 = (
+    "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2"
+)
+# The data-collection harness is independently pinned too (§3): a dataset
+# produced by a different harness is not the pre-registered campaign.
+FROZEN_HARNESS_SHA256 = (
+    "de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39"
+)
+FROZEN_SPECIFIED_INTENTS = 33
+FROZEN_VAGUE_INTENTS = 3
+FROZEN_SEEDS = (1, 2, 3)
+FROZEN_RUN_ORDER = "interleaved"
+# Frozen execution parameters (§2, §4). A dataset that ran a different
+# profile, attempt count, retry override, token/timeout budget, credential
+# source, or judge version is a different estimand and must fail closed.
+FROZEN_PROFILE = "compact"
+FROZEN_ATTEMPTS = 1
+FROZEN_MAX_RETRIES = None  # no --ai-max-retries override
+FROZEN_CREDS_SOURCE = "config"
+FROZEN_JUDGE_VERSION = "v2"
+FROZEN_JUDGE_PRIMARY_LAYER = "gates_fidelity_method_guard"
+FROZEN_BUDGET_ENV = {
+    "OXO_FLOW_AI_TIMEOUT_SECS": "600",
+    "OXO_FLOW_AI_MAX_TOKENS": "16384",
+}
+FROZEN_BOOTSTRAP_ROUNDS = 2000
+BOOTSTRAP_RNG_SEED = 42
+INTENT_CLUSTER_BOOTSTRAP_RNG_SEED = 43
+ALPHA = 0.05
+PRIMARY_CONTRAST = "arm_c_vs_arm_b"
+PRIMARY_TEST = "exact_two_sided_mcnemar_holm"
+SENSITIVITY_TEST = "edwards_chi2_df1_holm_asymptotic_sensitivity"
+
+ARMS = ("arm_a", "arm_b", "arm_c")
+ARM_NAMES = {
+    "arm_a": "Arm A (Unconstrained Baseline)",
+    "arm_b": "Arm B (Syntax + Structural Feedback Only)",
+    "arm_c": "Arm C (BioTypes + Scientific Preflight + Deep-Check)",
+}
+CONTRASTS = (
+    # (comparison name, first arm, second arm); b favors the second arm.
+    ("arm_b_vs_arm_a", "arm_a", "arm_b"),
+    ("arm_c_vs_arm_b", "arm_b", "arm_c"),
+    ("arm_c_vs_arm_a", "arm_a", "arm_c"),
+)
+FROZEN_INTENTS_PATH = Path(__file__).resolve().with_name(FROZEN_INTENTS_FILENAME)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# The §6 infrastructure-failure predicate. A content failure (no TOML, a gate
+# failure, max-round exhaustion) must never match; a transport/timeout/
+# HTTP-status string must.
+_INFRASTRUCTURE_ERROR_RE = re.compile(
+    r"(?:"
+    r"\btimed?\s*out\b|\btimeout\b|\btime\s*out\b|"
+    r"\btransport\b|\bnetwork(?:\s+error)?\b|"
+    r"\bconnection\s+(?:reset|refused|closed|aborted|timed\s*out)\b|"
+    r"\bremote\s+end\s+closed\b|\berror\s+sending\s+request\b|"
+    r"\bbroken\s+pipe\b|\btls\s+handshake\b|\bunreachable\b|"
+    r"\bhttp(?:\s*(?:status|error|code))?\s*[1-5]\d{2}\b|"
+    r"\bstatus(?:\s*code)?\s*[45]\d{2}\b|"
+    r"\btoo\s+many\s+requests\b|\brate[\s-]*limit\b|"
+    r"\bservice\s+unavailable\b|\bbad\s+gateway\b|\bgateway\s+timeout\b"
+    r")",
+    re.IGNORECASE,
+)
+_URL_RE = re.compile(r"https?://[^\s\"']+")
+
+EXCLUSION_POLICY = {
+    "primary": (
+        "intention-to-treat over every attempted specified cell: a "
+        "zero-token transport/timeout/HTTP failure stays in N and counts as "
+        "a failure; nothing is imputed or re-run"
+    ),
+    "vague": (
+        "vague intents never enter the primary metrics, tier aggregates, or "
+        "paired tests; they are reported descriptively and in the labeled "
+        "all-cells sensitivity only"
+    ),
+    "per_protocol": (
+        "secondary sensitivity only: a cell is excluded when generated=false, "
+        "input_tokens=0, output_tokens=0, and its recorded error is a "
+        "transport/timeout/HTTP-status string; content failures are never "
+        "excluded, and a pair is dropped when either arm's cell is "
+        "infrastructure"
+    ),
+    "partial_datasets": (
+        "partial datasets are never combined: this instrument refuses multiple "
+        "results.json files and any v2 dataset that does not match the frozen "
+        "cell plan (missing/extra cells fail closed, never silently shrink N)"
+    ),
+}
+
+LIMITATIONS = (
+    "The 36 v2 intents are a corrected development set, not held out; no "
+    "out-of-sample, confirmatory, or publication claim is made.",
+    "Cells are (intent, seed) pairs. Repeated seeds of one intent are not "
+    "independent units (PR-01 rule 2); the pre-registered primary is the "
+    "cell-level exact test, with an intent-level collapse and an "
+    "intent-cluster bootstrap as labeled sensitivities.",
+    "The default percentile bootstrap resamples CELLS, so correlated seeds of "
+    "one intent make it narrower than a cluster bootstrap; the "
+    "intent-cluster CI is reported alongside as a sensitivity.",
+    "Temperature is asymmetric by design: Arm A is pinned to 0.0 (where "
+    "honored); Arms B/C inherit the provider default and are unpinned.",
+    "The model alias and backend version are opaque; a change in the "
+    "endpoint-reported identity is recorded, never normalized away.",
+    "One host, one process, one provider: no parallel campaign processes, and "
+    "provider-side routing or quantization may change without notice.",
+    "Success layer (c) certifies gate-passing structure, named-tool presence, "
+    "and absence of declared forbidden methods. It does not certify "
+    "scientific, methodological, or execution correctness.",
+    "The per-protocol exclusion is a closed, conservative text "
+    "classification of recorded error strings; unrecognized DNS/TLS wordings "
+    "stay in the analysis (never a false exclusion), and cells without "
+    "generation metadata are not classified.",
+    "No POSITIVE/NEGATIVE publication decision, peer review, or independent "
+    "sign-off is claimed.",
+)
 
 
 def pass_at_k(n: int, c: int, k: int) -> float:
@@ -77,19 +226,39 @@ def pass_at_k(n: int, c: int, k: int) -> float:
     return 1.0 - product
 
 
+def _percentile_bounds(values: List[float], alpha: float,
+                       rounds: int) -> Tuple[float, float]:
+    """Percentile indices for a sorted bootstrap distribution (shared policy)."""
+    low_idx = int((alpha / 2.0) * rounds)
+    high_idx = int((1.0 - alpha / 2.0) * rounds)
+    low_idx = max(0, min(low_idx, rounds - 1))
+    high_idx = max(0, min(high_idx, rounds - 1))
+    return values[low_idx], values[high_idx]
+
+
 def bootstrap_ci(
     data: List[float],
-    rounds: int = 2000,
+    rounds: int = FROZEN_BOOTSTRAP_ROUNDS,
     alpha: float = 0.05,
-    seed: int = 42,
-) -> Tuple[float, float, float]:
-    """Computes empirical percentile bootstrap confidence interval [lower, upper] and mean."""
+    seed: int = BOOTSTRAP_RNG_SEED,
+) -> Tuple[float, Optional[float], Optional[float]]:
+    """Cell-level percentile bootstrap CI (resampling unit: one cell).
+
+    ``rounds == 0`` means "skip": the mean is still returned and the bounds
+    are None, never a crash. Negative rounds are a usage error. The resampling
+    unit is the per-cell value; correlated seeds of one intent are the reason
+    ``intent_cluster_bootstrap_ci`` exists as a labeled sensitivity.
+    """
+    if rounds < 0:
+        raise AnalysisError("bootstrap rounds must be >= 0")
     if not data:
         return 0.0, 0.0, 0.0
     n = len(data)
     mean_val = sum(data) / n
     if n == 1:
         return mean_val, mean_val, mean_val
+    if rounds == 0:
+        return mean_val, None, None
 
     rng = random.Random(seed)
     boot_means = []
@@ -98,12 +267,49 @@ def bootstrap_ci(
         boot_means.append(sum(sample) / n)
 
     boot_means.sort()
-    low_idx = int((alpha / 2.0) * rounds)
-    high_idx = int((1.0 - alpha / 2.0) * rounds)
-    low_idx = max(0, min(low_idx, rounds - 1))
-    high_idx = max(0, min(high_idx, rounds - 1))
+    low, high = _percentile_bounds(boot_means, alpha, rounds)
+    return mean_val, low, high
 
-    return mean_val, boot_means[low_idx], boot_means[high_idx]
+
+def intent_cluster_bootstrap_ci(
+    rows: List[Dict[str, Any]],
+    rounds: int = FROZEN_BOOTSTRAP_ROUNDS,
+    alpha: float = 0.05,
+    seed: int = INTENT_CLUSTER_BOOTSTRAP_RNG_SEED,
+) -> Tuple[float, Optional[float], Optional[float]]:
+    """Intent-cluster percentile bootstrap of the primary pass rate.
+
+    Resampling unit: a ``(model, intent)`` cluster. Every seed of a sampled
+    intent travels with it, preserving within-intent dependence. This is a
+    labeled sensitivity; the pre-registered primary remains the cell-level
+    exact test.
+    """
+    if rounds < 0:
+        raise AnalysisError("bootstrap rounds must be >= 0")
+    if not rows:
+        return 0.0, 0.0, 0.0
+    groups: Dict[Tuple[Any, Any], List[float]] = {}
+    for row in rows:
+        key = (row.get("model"), row.get("intent_id"))
+        groups.setdefault(key, []).append(
+            1.0 if _row_primary_pass(row) else 0.0
+        )
+    cluster_keys = sorted(groups, key=lambda k: (str(k[0]), str(k[1])))
+    cluster_means = [sum(groups[k]) / len(groups[k]) for k in cluster_keys]
+    mean_val = sum(cluster_means) / len(cluster_means)
+    if rounds == 0 or len(cluster_keys) == 1:
+        return mean_val, mean_val if rounds else None, mean_val if rounds else None
+
+    rng = random.Random(seed)
+    boot_means = []
+    for _ in range(rounds):
+        chosen = [cluster_keys[rng.randrange(len(cluster_keys))]
+                  for _ in range(len(cluster_keys))]
+        values = [v for key in chosen for v in groups[key]]
+        boot_means.append(sum(values) / len(values))
+    boot_means.sort()
+    low, high = _percentile_bounds(boot_means, alpha, rounds)
+    return mean_val, low, high
 
 
 def erfc_approx(x: float) -> float:
@@ -130,11 +336,16 @@ def chi2_p_value_df1(chi2_stat: float) -> float:
 
 
 def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, Any]:
-    """Computes McNemar's test for paired binary classification with continuity correction.
+    """Edwards continuity-corrected McNemar chi-square (asymptotic sensitivity).
 
     Contingency matrix:
       b: arm1=False, arm2=True (discordant in favor of arm2)
       c: arm1=True, arm2=False (discordant in favor of arm1)
+
+    This is the ASYMPTOTIC sensitivity primitive; the pre-registered primary
+    test is ``mcnemar_exact``. The raw (uncorrected, unadjusted) Edwards flag
+    is named ``significant_chi2_raw`` so no caller can mistake it for the
+    primary verdict; report surfaces never consume it as one.
     """
     assert len(arm1_passes) == len(arm2_passes), "Arm sample lengths must match"
     a = b = c = d = 0
@@ -158,7 +369,9 @@ def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, 
             "chi2": 0.0,
             "p_value": 1.0,
             "odds_ratio": 1.0,
-            "significant": False,
+            # Raw Edwards flag: named so no generic key can be read as the
+            # pre-registered primary (the exact test supplies that).
+            "significant_chi2_raw": False,
         }
 
     # Edwards continuity correction
@@ -174,7 +387,7 @@ def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, 
         "chi2": round(chi2, 4),
         "p_value": p_val,
         "odds_ratio": round(odds_ratio, 3) if odds_ratio != float("inf") else "inf",
-        "significant": p_val < 0.05,
+        "significant_chi2_raw": p_val < 0.05,
     }
 
 
@@ -183,7 +396,6 @@ def mcnemar_exact(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str,
 
     The governed campaign pre-registers this exact test (#1395): with few
     discordant pairs the asymptotic chi-square p-value is not trustworthy.
-    ``mcnemar_test`` above is retained for continuity with earlier reports.
     """
     assert len(arm1_passes) == len(arm2_passes), "Arm sample lengths must match"
     a = b = c = d = 0
@@ -218,16 +430,16 @@ def mcnemar_exact(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str,
 
 
 def holm_adjust_p_values(comparisons: Dict[str, Dict[str, Any]],
-                         p_key: str = "p_value",
+                         p_key: str = "p_value_exact",
                          out_key: str = "p_value_holm",
-                         significance_key: str = "significant") -> None:
+                         significance_key: str = "significant",
+                         alpha: float = ALPHA) -> None:
     """Adds Holm step-down adjusted p-values to a fixed family of tests.
 
-    Mutates each comparison in place with ``out_key`` (monotone step-down
-    over the chosen raw p-values) and, when ``significance_key`` is not
-    None, judges the adjusted value into that key. The defaults preserve
-    the historical chi-square behavior; the exact-test family passes
-    ``p_key="p_value_exact"`` and its own output/significance keys.
+    The adjusted value is stored unrounded (a p-value below 5e-7 must never be
+    recorded as an exact 0.0), and the significance verdict is computed from
+    the unrounded running maximum, so a value that displays as 0.05 cannot be
+    silently called non-significant.
     """
     m = len(comparisons)
     ordered = sorted(comparisons.items(), key=lambda kv: kv[1][p_key])
@@ -235,9 +447,9 @@ def holm_adjust_p_values(comparisons: Dict[str, Dict[str, Any]],
     for rank, (_name, res) in enumerate(ordered):
         adjusted = min(1.0, (m - rank) * res[p_key])
         running_max = max(running_max, adjusted)  # enforce monotonicity
-        res[out_key] = round(running_max, 6)
+        res[out_key] = running_max
         if significance_key is not None:
-            res[significance_key] = res[out_key] < 0.05
+            res[significance_key] = running_max < alpha
 
 
 def generate_synthetic_benchmark_dataset(n_intents: int = 36) -> Dict[str, Any]:
@@ -282,10 +494,21 @@ def generate_synthetic_benchmark_dataset(n_intents: int = 36) -> Dict[str, Any]:
             "intent_id": f"synthetic-{i:03d}",
             "seed": 1,
             "model": "synthetic-fixture",
+            "tier": ("easy", "medium", "hard")[i % 3],
+            "vague": False,
+            "generated": True,
+            "error": None,
+            "session_error": None,
         }
-        arm_a_results.append({**cell, **arm_a, "tokens": tokens_a, "cost": cost_a})
-        arm_b_results.append({**cell, **arm_b, "tokens": tokens_b, "cost": cost_b})
-        arm_c_results.append({**cell, **arm_c, "tokens": tokens_c, "cost": cost_c})
+        arm_a_results.append({**cell, **arm_a, "tokens": tokens_a,
+                              "input_tokens": tokens_a, "output_tokens": 0,
+                              "cost": cost_a})
+        arm_b_results.append({**cell, **arm_b, "tokens": tokens_b,
+                              "input_tokens": tokens_b, "output_tokens": 0,
+                              "cost": cost_b})
+        arm_c_results.append({**cell, **arm_c, "tokens": tokens_c,
+                              "input_tokens": tokens_c, "output_tokens": 0,
+                              "cost": cost_c})
 
     return {
         "arm_a": arm_a_results,
@@ -301,75 +524,351 @@ def generate_synthetic_benchmark_dataset(n_intents: int = 36) -> Dict[str, Any]:
     }
 
 
+# ── Input validation helpers ─────────────────────────────────────────────────
+
+_REQUIRED = object()
+
+
+def _require_bool(mapping: Dict[str, Any], key: str, context: str,
+                  default: Any = _REQUIRED) -> Optional[bool]:
+    """Read a JSON boolean, refusing truthy strings (``"false"`` != a pass)."""
+    if key not in mapping:
+        if default is _REQUIRED:
+            raise AnalysisError(f"{context}: missing required boolean {key!r}")
+        return default
+    value = mapping[key]
+    if not isinstance(value, bool):
+        raise AnalysisError(
+            f"{context}: {key!r} must be a JSON boolean, got {value!r}"
+        )
+    return value
+
+
+def _require_nonneg_int(mapping: Dict[str, Any], key: str, context: str,
+                        default: Any = _REQUIRED) -> Optional[int]:
+    """Read a non-negative JSON integer; ``bool`` is not accepted as ``int``."""
+    if key not in mapping:
+        if default is _REQUIRED:
+            raise AnalysisError(f"{context}: missing required integer {key!r}")
+        return default
+    value = mapping[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise AnalysisError(
+            f"{context}: {key!r} must be a non-negative JSON integer, "
+            f"got {value!r}"
+        )
+    return value
+
+
+def _require_number(mapping: Dict[str, Any], key: str, context: str,
+                    default: Any = _REQUIRED) -> Optional[float]:
+    if key not in mapping:
+        if default is _REQUIRED:
+            raise AnalysisError(f"{context}: missing required number {key!r}")
+        return default
+    value = mapping[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise AnalysisError(
+            f"{context}: {key!r} must be a JSON number, got {value!r}"
+        )
+    if not math.isfinite(float(value)):
+        raise AnalysisError(
+            f"{context}: {key!r} must be a finite number, got {value!r}"
+        )
+    return float(value)
+
+
+def _strip_sha256_prefix(value: Any) -> Any:
+    """Strip at most ONE run_eval ``sha256:`` prefix (its recorded format).
+
+    Called exactly once, when campaign metadata is loaded. A double prefix is
+    therefore not normalized away and later fails the bare-hex check.
+    """
+    if isinstance(value, str) and value.startswith("sha256:"):
+        return value[len("sha256:"):]
+    return value
+
+
+def _require_hex64(mapping: Dict[str, Any], key: str, context: str) -> str:
+    """Require a bare 64-hex digest (campaign fields are normalized on load)."""
+    recorded = mapping.get(key)
+    if not isinstance(recorded, str) or not re.fullmatch(r"[0-9a-f]{64}",
+                                                        recorded):
+        raise AnalysisError(
+            f"{context}: {key!r} must be a recorded SHA-256 (bare 64-hex "
+            f"after one optional 'sha256:' prefix), got {mapping.get(key)!r}"
+        )
+    return recorded
+
+
+def _display_path(path: Path) -> str:
+    """Repo-relative when possible; a bare name otherwise (never a host path)."""
+    try:
+        return str(Path(path).resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return Path(path).name
+
+
+def sanitize_error(value: Any, limit: int = 240) -> Optional[str]:
+    """Strip provider endpoints and bound the length of recorded error text."""
+    if value is None:
+        return None
+    text = _URL_RE.sub("<provider-endpoint>", str(value))
+    return text[:limit]
+
+
+# ── Frozen plan and dataset loading ─────────────────────────────────────────
+
+def load_frozen_plan() -> Dict[str, Any]:
+    """Read the frozen v2 intent fixture (source of ids, tiers, vague flags)."""
+    path = FROZEN_INTENTS_PATH
+    if not path.is_file():
+        raise AnalysisError(
+            f"frozen intent fixture not found at {_display_path(path)}; the "
+            "pre-registered v2 plan cannot be verified"
+        )
+    raw = path.read_bytes()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise AnalysisError(f"frozen intent fixture is not valid JSON: {exc}") from exc
+    intents = payload.get("intents")
+    if not isinstance(intents, list) or not intents:
+        raise AnalysisError("frozen intent fixture has no 'intents' list")
+    specified = [i["id"] for i in intents if not i.get("vague", False)]
+    vague = [i["id"] for i in intents if i.get("vague", False)]
+    if len(specified) != FROZEN_SPECIFIED_INTENTS:
+        raise AnalysisError(
+            f"frozen intent fixture has {len(specified)} specified intents; "
+            f"the pre-registration fixes {FROZEN_SPECIFIED_INTENTS}"
+        )
+    if len(vague) != FROZEN_VAGUE_INTENTS:
+        raise AnalysisError(
+            f"frozen intent fixture has {len(vague)} vague intents; "
+            f"the pre-registration fixes {FROZEN_VAGUE_INTENTS}"
+        )
+    sha = hashlib.sha256(raw).hexdigest()
+    # Defense-in-depth: the local fixture must match the literal frozen in
+    # the pre-registration, not merely whatever file sits beside this script.
+    if sha != FROZEN_INTENTS_SHA256:
+        raise AnalysisError(
+            "frozen intent fixture has drifted from the pre-registered pin "
+            f"(local {sha}, pinned {FROZEN_INTENTS_SHA256})"
+        )
+    return {
+        "path": f"eval/frontier/{FROZEN_INTENTS_FILENAME}",
+        "sha256": sha,
+        "intents": intents,
+        "all_ids": [i["id"] for i in intents],
+        "specified_ids": specified,
+        "vague_ids": vague,
+        "tier": {i["id"]: i.get("tier") for i in intents},
+        "vague": {i["id"]: bool(i.get("vague", False)) for i in intents},
+    }
+
+
+def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Read the campaign-level metadata run_eval writes beside ``runs``.
+
+    Returns None when the payload carries no campaign identity at all (a
+    caller-selected population or a historical/sanitized dataset), so the
+    plan guard can distinguish "not a pre-registered v2 campaign" from
+    "a v2 campaign with a missing field".
+    """
+    fields = (
+        "stamp", "generated_at", "provider", "default_model",
+        "arm_a_protocol", "seeds", "run_order", "intents_version",
+        "intents_sha256", "harness_sha256", "binary_sha256", "binary",
+        "cell_plan_sha256", "campaign_note", "multi_model_label",
+        "profile", "attempts", "max_retries", "budget_env", "creds_source",
+        "judge",
+    )
+    if not any(field in payload for field in fields):
+        return None
+    seeds_count = payload.get("seeds")
+    if isinstance(seeds_count, bool) or not isinstance(seeds_count, int):
+        seeds_count = None
+    label = payload.get("multi_model_label")
+    if not isinstance(label, str) or not label.strip():
+        label = None
+    return {
+        "stamp": payload.get("stamp"),
+        "generated_at": payload.get("generated_at"),
+        "provider": payload.get("provider"),
+        "default_model": payload.get("default_model"),
+        "arm_a_protocol": payload.get("arm_a_protocol"),
+        "seeds_count": seeds_count,
+        "run_order": payload.get("run_order"),
+        "intents_version": payload.get("intents_version"),
+        # run_eval records these as ``sha256:<hex>``; accept either form so a
+        # genuine campaign payload is analyzable, and normalize to bare hex.
+        "intents_sha256": _strip_sha256_prefix(payload.get("intents_sha256")),
+        "harness_sha256": _strip_sha256_prefix(payload.get("harness_sha256")),
+        "binary_sha256": _strip_sha256_prefix(payload.get("binary_sha256")),
+        "binary": Path(str(payload.get("binary"))).name
+        if payload.get("binary") else None,
+        "cell_plan_sha256": _strip_sha256_prefix(payload.get("cell_plan_sha256")),
+        "campaign_note": payload.get("campaign_note"),
+        "multi_model_label": label,
+        "profile": payload.get("profile"),
+        "attempts": payload.get("attempts"),
+        "max_retries": payload.get("max_retries"),
+        # run_eval always records the key; an ABSENT key is not the frozen
+        # explicit null and must be distinguishable from it.
+        "max_retries_present": "max_retries" in payload,
+        "budget_env": payload.get("budget_env"),
+        "creds_source": payload.get("creds_source"),
+        "judge": payload.get("judge"),
+    }
+
+
+def _session_error_for(root: Path, run: Dict[str, Any],
+                       seeds_count: Optional[int]) -> Optional[str]:
+    """Best-effort read of the archived session error for a run cell."""
+    row_error = run.get("session_error")
+    if isinstance(row_error, str) and row_error:
+        return row_error
+    model = run.get("model")
+    variant = run.get("variant", "")
+    intent = run.get("intent_id")
+    seed = run.get("seed")
+    if not isinstance(model, str) or not isinstance(intent, str):
+        return None
+    tags = [""]
+    if seeds_count != 1:
+        tags.append(f"__s{seed}")
+    for tag in dict.fromkeys(tags):
+        session = root / f"{model}__{variant}__{intent}{tag}" / "session.json"
+        if not session.is_file():
+            continue
+        try:
+            payload = json.loads(session.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        error = payload.get("error")
+        if isinstance(error, str) and error:
+            return error
+    return None
+
+
 def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
     """Load real benchmark results produced by run_eval.py.
 
-    Reads every ``results.json`` under *results_dir* (one per campaign
-    stamp) and maps each run's ``variant`` to an arm:
+    Reads the campaign's ``results.json`` and maps each run's ``variant`` to
+    an arm:
 
     - ``unconstrained`` -> arm_a  (unconstrained baseline, plan:109-111)
     - ``syntax-only``   -> arm_b  (syntax/structural feedback only)
     - ``full-contract`` -> arm_c  (BioTypes + scientific preflight + deep-check)
 
-    Runs whose variant is not recognised **fail loudly** (``AnalysisError``):
-    a silently skipped variant would starve an arm and let the analysis run on
-    a mislabelled set (issue #1315 - ``--profile full`` once masqueraded as
-    arm_c while recording the cli variant).
+    Runs whose variant is not recognised **fail loudly** (``AnalysisError``).
+    The primary outcome is derived as layer (c) = gates AND fidelity AND
+    method guard; the recorded ``success`` field is kept as
+    ``recorded_success`` for a consistency check.
+
+    Multiple ``results.json`` files fail closed: the pre-registration forbids
+    combining partial datasets.
     """
-    # variant -> (arm_key, arm_label)
     VARIANT_MAP = {
         "unconstrained": "arm_a",
         "syntax-only": "arm_b",
         "full-contract": "arm_c",
     }
 
-    results_files = sorted(results_dir.rglob("results.json"))
+    results_files = sorted(Path(results_dir).rglob("results.json"))
     if not results_files:
         raise FileNotFoundError(
             f"No results.json files found under {results_dir}. "
             "Run eval/frontier/run_eval.py first or pass --results-dir."
         )
+    if len(results_files) > 1:
+        raise AnalysisError(
+            "multiple results.json files found ("
+            + ", ".join(_display_path(p) for p in results_files)
+            + "); partial datasets are never combined"
+        )
 
+    rfile = results_files[0]
+    try:
+        payload = json.loads(rfile.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise AnalysisError(
+            f"{_display_path(rfile)} is not readable JSON: {exc}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise AnalysisError(f"{_display_path(rfile)}: root must be a JSON object")
+    runs = payload.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise AnalysisError(f"{_display_path(rfile)}: 'runs' must be a non-empty list")
+
+    campaign = _extract_campaign(payload)
     dataset: Dict[str, Any] = {
         "arm_a": [],
         "arm_b": [],
         "arm_c": [],
         "evidence_mode": "measured_results",
         "inferential": True,
-        "source_files": [str(path) for path in results_files],
+        "source_files": [_display_path(rfile)],
+        "campaign": campaign,
     }
 
-    for rfile in results_files:
-        payload = json.loads(rfile.read_text())
-        for run in payload.get("runs", []):
-            variant = run.get("variant", "")
-            arm = VARIANT_MAP.get(variant)
-            if arm is None:
-                raise AnalysisError(
-                    f"unknown variant {variant!r} in {rfile}; "
-                    f"expected one of {sorted(VARIANT_MAP)}"
-                )
-            tokens = run.get("input_tokens", 0) + run.get("output_tokens", 0)
-            dataset[arm].append({
-                "intent_id": run.get("intent_id"),
-                "seed": run.get("seed"),
-                "model": run.get("model"),
-                "pass": bool(run.get("success", False)),
-                # Cumulative judge layers. `gates_pass`/`fidelity_pass`
-                # are recorded by every harness version that produced the
-                # committed results; `method_guard_pass` exists only from
-                # intent v2 onward. A row without it was judged under the
-                # historical gates+fidelity judge (v1), where no guard
-                # applied — never silently treat that absence as a failure.
-                "gates_pass": bool(run.get("all_gates_pass", False)),
-                "fidelity_pass": bool(run.get("fidelity_pass", False)),
-                "method_guard_pass": bool(run.get("method_guard_pass", True)),
-                "method_guard_reported": "method_guard_pass" in run,
-                "method_forbidden": list(run.get("method_forbidden") or []),
-                "vague": bool(run.get("vague", False)),
-                "tokens": tokens,
-                "cost": run.get("est_cost_usd", 0.0),
-            })
+    for index, run in enumerate(runs):
+        if not isinstance(run, dict):
+            raise AnalysisError(f"run #{index} is not a JSON object")
+        context = f"run #{index}"
+        variant = run.get("variant", "")
+        arm = VARIANT_MAP.get(variant)
+        if arm is None:
+            raise AnalysisError(
+                f"unknown variant {variant!r} in {_display_path(rfile)}; "
+                f"expected one of {sorted(VARIANT_MAP)}"
+            )
+        seed = run.get("seed")
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise AnalysisError(f"{context}: seed must be a JSON integer, got {seed!r}")
+        success = _require_bool(run, "success", context)
+        gates = _require_bool(run, "all_gates_pass", context)
+        fidelity = _require_bool(run, "fidelity_pass", context)
+        guard_reported = "method_guard_pass" in run
+        guard = _require_bool(run, "method_guard_pass", context, default=True)
+        input_tokens = _require_nonneg_int(run, "input_tokens", context, default=0)
+        output_tokens = _require_nonneg_int(run, "output_tokens", context, default=0)
+        cost = _require_number(run, "est_cost_usd", context, default=0.0)
+        generated = _require_bool(run, "generated", context, default=None)
+        vague = _require_bool(run, "vague", context, default=False)
+        forbidden = run.get("method_forbidden") or []
+        if not isinstance(forbidden, list):
+            raise AnalysisError(f"{context}: method_forbidden must be a list")
+
+        tier = run.get("tier")
+        dataset[arm].append({
+            "intent_id": run.get("intent_id"),
+            "seed": seed,
+            "model": run.get("model"),
+            "tier": tier if isinstance(tier, str) else None,
+            "domain": run.get("domain"),
+            "profile": run.get("profile"),
+            # Layer (c) is the primary success outcome; the recorded field is
+            # kept beside it so a contradiction can be reported, never hidden.
+            "pass": bool(gates and fidelity and guard),
+            "recorded_success": success,
+            "gates_pass": gates,
+            "fidelity_pass": fidelity,
+            "method_guard_pass": guard,
+            "method_guard_reported": guard_reported,
+            "method_forbidden": list(forbidden),
+            "vague": vague,
+            "generated": generated,
+            "error": sanitize_error(run.get("error")),
+            "session_error": sanitize_error(
+                _session_error_for(rfile.parent, run,
+                                   (campaign or {}).get("seeds_count"))
+            ),
+            "tokens": input_tokens + output_tokens,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cost": cost,
+        })
 
     return dataset
 
@@ -382,7 +881,7 @@ def _pair_key(row: Dict[str, Any]) -> Tuple[str, str, int]:
         raise AnalysisError(f"row is missing model identity: {row}")
     if not isinstance(intent_id, str) or not intent_id:
         raise AnalysisError(f"row is missing intent_id: {row}")
-    if not isinstance(seed, int):
+    if isinstance(seed, bool) or not isinstance(seed, int):
         raise AnalysisError(f"row is missing integer seed: {row}")
     return model, intent_id, seed
 
@@ -390,7 +889,7 @@ def _pair_key(row: Dict[str, Any]) -> Tuple[str, str, int]:
 def validate_paired_dataset(dataset: Dict[str, Any]) -> List[Tuple[str, str, int]]:
     """Require identical, unique ``(model, intent, seed)`` cells in every arm."""
     expected: Optional[set[Tuple[str, str, int]]] = None
-    for arm in ("arm_a", "arm_b", "arm_c"):
+    for arm in ARMS:
         rows = dataset.get(arm, [])
         if not rows:
             raise AnalysisError(f"{arm} has no benchmark runs")
@@ -411,7 +910,272 @@ def validate_paired_dataset(dataset: Dict[str, Any]) -> List[Tuple[str, str, int
     return sorted(expected or set())
 
 
-ARMS = ("arm_a", "arm_b", "arm_c")
+def _expected_cell_plan_sha(plan: Dict[str, Any], model: str) -> str:
+    """Recompute the frozen cell-plan digest through the harness's own helper.
+
+    Reusing ``run_eval.planned_cells``/``cell_plan_digest`` keeps the planner
+    and its canonicalization single-sourced; a hand-copied digest would drift
+    from the harness the pre-registration pins.
+    """
+    try:
+        import run_eval
+    except ImportError as exc:  # pragma: no cover - repo checkout always has it
+        raise AnalysisError(
+            "cannot recompute cell_plan_sha256: eval/frontier/run_eval.py is "
+            "unavailable"
+        ) from exc
+    cells = run_eval.planned_cells(
+        [model], list(run_eval.ARMS), plan["intents"],
+        len(FROZEN_SEEDS), FROZEN_RUN_ORDER,
+    )
+    return _strip_sha256_prefix(run_eval.cell_plan_digest(cells))
+
+
+def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
+    """Fail closed unless the recorded execution parameters are the frozen ones.
+
+    A different profile, attempt count, retry override, token/timeout budget,
+    credential source, judge version, or resolved Arm A protocol is a
+    different estimand (and repeats the historical `--profile full`
+    masquerade), so it is never analyzed as the pre-registered campaign.
+    """
+    profile = campaign.get("profile")
+    if profile != FROZEN_PROFILE:
+        raise AnalysisError(
+            f"campaign profile {profile!r} is not the frozen "
+            f"{FROZEN_PROFILE!r}"
+        )
+    attempts = campaign.get("attempts")
+    if (isinstance(attempts, bool) or not isinstance(attempts, int)
+            or attempts != FROZEN_ATTEMPTS):
+        raise AnalysisError(
+            f"campaign attempts {attempts!r} is not the frozen "
+            f"{FROZEN_ATTEMPTS!r}"
+        )
+    if not campaign.get("max_retries_present"):
+        raise AnalysisError(
+            "campaign max_retries key is missing; the frozen harness records "
+            "it explicitly as null (no --ai-max-retries override)"
+        )
+    if campaign.get("max_retries") is not None:
+        raise AnalysisError(
+            f"campaign max_retries {campaign.get('max_retries')!r} is not the "
+            "frozen null (no --ai-max-retries override)"
+        )
+    budget = campaign.get("budget_env")
+    if budget != FROZEN_BUDGET_ENV:
+        raise AnalysisError(
+            "campaign budget_env is not the frozen token/timeout budget "
+            f"(recorded {budget!r}, expected {FROZEN_BUDGET_ENV!r})"
+        )
+    if campaign.get("creds_source") != FROZEN_CREDS_SOURCE:
+        raise AnalysisError(
+            f"campaign creds_source {campaign.get('creds_source')!r} is not "
+            f"the frozen {FROZEN_CREDS_SOURCE!r}"
+        )
+    judge = campaign.get("judge")
+    if not isinstance(judge, dict):
+        raise AnalysisError("campaign judge metadata is missing")
+    if judge.get("version") != FROZEN_JUDGE_VERSION:
+        raise AnalysisError(
+            f"campaign judge version {judge.get('version')!r} is not the "
+            f"frozen {FROZEN_JUDGE_VERSION!r}"
+        )
+    if judge.get("primary_layer") != FROZEN_JUDGE_PRIMARY_LAYER:
+        raise AnalysisError(
+            f"campaign judge primary_layer {judge.get('primary_layer')!r} is "
+            f"not {FROZEN_JUDGE_PRIMARY_LAYER!r}"
+        )
+    # run_eval records only the resolved protocol; `auto` resolves to the
+    # Anthropic Messages protocol for a Claude provider and OpenAI-compatible
+    # chat completions otherwise (§4).
+    expected_protocol = "anthropic" if provider == "claude" else "openai"
+    if campaign.get("arm_a_protocol") != expected_protocol:
+        raise AnalysisError(
+            f"campaign arm_a_protocol {campaign.get('arm_a_protocol')!r} is "
+            f"not the frozen auto resolution {expected_protocol!r} for "
+            f"provider {provider!r}"
+        )
+
+
+def validate_dataset_plan(dataset: Dict[str, Any], *,
+                          strict: bool) -> Dict[str, Any]:
+    """Validate that a measured dataset is the pre-registered v2 cell plan.
+
+    ``strict`` decides what happens when the dataset carries no campaign
+    metadata or declares a different intent set: fail closed (CLI) or mark the
+    analysis exploratory (programmatic historical/post-hoc re-analysis). A
+    dataset that DOES declare ``intents_version = v2`` is always validated in
+    full — missing/extra cells, wrong seeds, a foreign fixture hash, mixed
+    judge versions, or multiple models without an explicit label all raise.
+    """
+    campaign = dataset.get("campaign") or {}
+    if not campaign:
+        if strict:
+            raise AnalysisError(
+                "dataset carries no campaign metadata; only a pre-registered "
+                "v2 campaign (intents-v2.json, seeds 1..3, interleaved, one "
+                "provider/model) is analyzable by this instrument"
+            )
+        return {
+            "status": "not_applicable",
+            "primary_label": "exploratory",
+            "reason": "dataset carries no campaign metadata; caller-selected "
+                      "population or historical dataset",
+        }
+    if campaign.get("intents_version") != FROZEN_INTENTS_VERSION:
+        if strict:
+            raise AnalysisError(
+                f"intent set {campaign.get('intents_version')!r} is not the "
+                f"frozen {FROZEN_INTENTS_VERSION} plan"
+            )
+        return {
+            "status": "not_frozen_v2",
+            "primary_label": "exploratory",
+            "reason": f"intent set {campaign.get('intents_version')!r} is not "
+                      "the frozen v2 plan",
+        }
+
+    plan = load_frozen_plan()
+    context = "campaign"
+    if campaign.get("intents_sha256") != plan["sha256"]:
+        raise AnalysisError(
+            "campaign intents_sha256 does not match the frozen v2 fixture "
+            f"(recorded {campaign.get('intents_sha256')!r}, "
+            f"expected {plan['sha256']})"
+        )
+    harness_sha = _require_hex64(campaign, "harness_sha256", context)
+    binary_sha = _require_hex64(campaign, "binary_sha256", context)
+    cell_plan_sha = _require_hex64(campaign, "cell_plan_sha256", context)
+    provider = campaign.get("provider")
+    if not isinstance(provider, str) or not provider.strip():
+        raise AnalysisError("campaign: provider must be a non-empty string")
+    if campaign.get("run_order") != FROZEN_RUN_ORDER:
+        raise AnalysisError(
+            f"campaign run_order {campaign.get('run_order')!r} is not the "
+            f"frozen {FROZEN_RUN_ORDER!r} order"
+        )
+    _validate_frozen_execution(campaign, provider)
+
+    rows = [row for arm in ARMS for row in dataset.get(arm, [])]
+    if not rows:
+        raise AnalysisError("campaign dataset has no rows")
+    for row in rows:
+        if not isinstance(row.get("model"), str) or not row.get("model"):
+            raise AnalysisError("campaign row is missing model identity")
+        if not isinstance(row.get("intent_id"), str) or not row.get("intent_id"):
+            raise AnalysisError("campaign row is missing intent_id")
+        if (isinstance(row.get("seed"), bool)
+                or not isinstance(row.get("seed"), int)):
+            raise AnalysisError("campaign row is missing integer seed")
+        if row.get("profile") != FROZEN_PROFILE:
+            raise AnalysisError(
+                f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
+                f"profile {row.get('profile')!r} is not the frozen "
+                f"{FROZEN_PROFILE!r}"
+            )
+    seed_values = sorted({row.get("seed") for row in rows})
+    if (campaign.get("seeds_count") != len(FROZEN_SEEDS)
+            or seed_values != list(FROZEN_SEEDS)):
+        raise AnalysisError(
+            "campaign is not the pre-registered seed plan: "
+            f"declared count {campaign.get('seeds_count')!r}, "
+            f"observed seed values {seed_values!r}; expected "
+            f"{len(FROZEN_SEEDS)} seeds {list(FROZEN_SEEDS)}"
+        )
+    models = sorted({row.get("model") for row in rows})
+    multi_model_label = campaign.get("multi_model_label")
+    if len(models) != 1 and not multi_model_label:
+        raise AnalysisError(
+            f"dataset pools models {models} without an explicit "
+            "multi_model_label; the frozen v2 plan is single-model"
+        )
+    # The harness itself is frozen (§3): same cells from a different harness
+    # is not the pre-registered campaign.
+    if harness_sha != FROZEN_HARNESS_SHA256:
+        raise AnalysisError(
+            "campaign harness_sha256 does not match the frozen harness "
+            f"(recorded {harness_sha}, pinned {FROZEN_HARNESS_SHA256})"
+        )
+    # Recompute the cell-plan digest from the frozen fixture and model. A
+    # labeled multi-model dataset has no single frozen plan order to
+    # reconstruct, so verification is explicitly skipped and labeled.
+    if len(models) == 1:
+        recomputed_cell_plan = _expected_cell_plan_sha(plan, models[0])
+        if cell_plan_sha != recomputed_cell_plan:
+            raise AnalysisError(
+                "campaign cell_plan_sha256 does not match the frozen cell "
+                f"plan (recorded {cell_plan_sha}, recomputed "
+                f"{recomputed_cell_plan})"
+            )
+        cell_plan_verification = "verified"
+    else:
+        cell_plan_verification = "skipped (labeled multi-model dataset)"
+
+    expected = {(intent, seed) for intent in plan["all_ids"]
+                for seed in FROZEN_SEEDS}
+    missing: Dict[str, List[Tuple[str, int]]] = {}
+    extra: Dict[str, List[Tuple[str, int]]] = {}
+    for arm in ARMS:
+        present = {(row.get("intent_id"), row.get("seed"))
+                   for row in dataset.get(arm, [])}
+        missing[arm] = sorted(expected - present)
+        extra[arm] = sorted(present - expected)
+    if any(missing.values()) or any(extra.values()):
+        raise AnalysisError(
+            "dataset is not the frozen v2 cell plan: "
+            f"missing={ {k: v for k, v in missing.items() if v} }, "
+            f"extra={ {k: v for k, v in extra.items() if v} }"
+        )
+
+    for row in rows:
+        intent = row.get("intent_id")
+        if row.get("vague") is not plan["vague"][intent]:
+            raise AnalysisError(
+                f"cell {intent!r} seed {row.get('seed')}: vague flag does not "
+                "match the frozen fixture"
+            )
+        if row.get("tier") != plan["tier"][intent]:
+            raise AnalysisError(
+                f"cell {intent!r} seed {row.get('seed')}: tier "
+                f"{row.get('tier')!r} does not match the frozen fixture "
+                f"({plan['tier'][intent]!r})"
+            )
+        if not row.get("method_guard_reported"):
+            raise AnalysisError(
+                f"cell {intent!r} seed {row.get('seed')}: no method-guard "
+                "verdict; the frozen v2 judge always records one"
+            )
+
+    return {
+        "status": "validated",
+        "primary_label": "pre-registered",
+        "intent_fixture": plan["path"],
+        "intents_version": FROZEN_INTENTS_VERSION,
+        "intents_sha256": plan["sha256"],
+        "harness_sha256": harness_sha,
+        "binary_sha256": binary_sha,
+        "cell_plan_sha256": cell_plan_sha,
+        "cell_plan_verification": cell_plan_verification,
+        "specified_intents": len(plan["specified_ids"]),
+        "vague_intents": len(plan["vague_ids"]),
+        "seeds": list(FROZEN_SEEDS),
+        "run_order": campaign.get("run_order"),
+        "provider": provider,
+        "models": models,
+        "multi_model": len(models) > 1,
+        "multi_model_label": multi_model_label,
+        "planned_cells_per_arm": {
+            "primary_specified": len(plan["specified_ids"]) * len(FROZEN_SEEDS),
+            "vague": len(plan["vague_ids"]) * len(FROZEN_SEEDS),
+            "all": len(plan["all_ids"]) * len(FROZEN_SEEDS),
+        },
+        "planned_total_cells": len(plan["all_ids"]) * len(FROZEN_SEEDS) * len(ARMS),
+        "actual_cells_per_arm": len(plan["all_ids"]) * len(FROZEN_SEEDS),
+        "actual_primary_paired_cells": len(plan["specified_ids"]) * len(FROZEN_SEEDS),
+        "missing_cells": missing,
+        "extra_cells": extra,
+    }
 
 
 def _filter_dataset(dataset: Dict[str, Any], *, vague: bool) -> Dict[str, Any]:
@@ -421,6 +1185,7 @@ def _filter_dataset(dataset: Dict[str, Any], *, vague: bool) -> Dict[str, Any]:
         "inferential": dataset["inferential"],
         "source_files": dataset.get("source_files", []),
         "interpretation": dataset.get("interpretation"),
+        "campaign": dataset.get("campaign"),
     }
     for arm in ARMS:
         filtered[arm] = [
@@ -488,6 +1253,19 @@ def _row_method_guard_layer(row: Dict[str, Any]) -> bool:
     )
 
 
+def _row_primary_pass(row: Dict[str, Any]) -> bool:
+    """Primary pass: derive layer (c) from components when they are present.
+
+    Datasets built directly by callers (test fixtures, post-hoc subsets) may
+    carry only a pre-computed ``pass``; loader-produced rows always carry the
+    components, and layer (c) is recomputed from them — the redundant
+    ``success`` field never supplies the primary verdict.
+    """
+    if "gates_pass" in row and "fidelity_pass" in row:
+        return _row_method_guard_layer(row)
+    return bool(row.get("pass", False))
+
+
 def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Per-arm success under the cumulative judge layers (L3b of #1445).
 
@@ -531,42 +1309,322 @@ def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def _judge_consistency(dataset: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare the recorded ``success`` field with the derived layer (c)."""
+    rows = [row for arm in ARMS for row in dataset.get(arm, [])]
+    with_recorded = [row for row in rows if "recorded_success" in row]
+    disagreements = []
+    for arm in ARMS:
+        for row in dataset.get(arm, []):
+            if "recorded_success" not in row:
+                continue
+            derived = _row_primary_pass(row)
+            recorded = bool(row["recorded_success"])
+            if recorded != derived:
+                disagreements.append({
+                    "arm": arm,
+                    "model": row.get("model"),
+                    "intent_id": row.get("intent_id"),
+                    "seed": row.get("seed"),
+                    "recorded_success": recorded,
+                    "layer_c": derived,
+                    "gates_pass": bool(row.get("gates_pass", False)),
+                    "fidelity_pass": bool(row.get("fidelity_pass", False)),
+                    "method_guard_pass": bool(row.get("method_guard_pass", True)),
+                })
+    return {
+        "primary_pass_source": "layer_c",
+        "rows_with_recorded_success": len(with_recorded),
+        "recorded_success_agrees": not disagreements,
+        "disagreement_count": len(disagreements),
+        "disagreements": disagreements,
+    }
+
+
+def is_infrastructure_failure(row: Dict[str, Any]) -> bool:
+    """Pre-registration §6 infrastructure-failure predicate.
+
+    True only when ALL hold: ``generated`` is exactly false, both token
+    counts are zero, and the recorded run/session error matches a
+    transport/timeout/HTTP-status string. Content failures (no extractable
+    TOML, gate/fidelity misses, max-round exhaustion) never match.
+
+    The error match is a deliberately CLOSED, CONSERVATIVE heuristic: it
+    accepts the transport/timeout/HTTP-status families the pre-registration
+    names (timeouts, connection resets/refusals, "remote end closed",
+    "error sending request", HTTP 4xx/5xx statuses, rate-limit/gateway
+    phrases). DNS/TLS wordings outside that set (e.g. "Name or service not
+    known", "certificate verify failed") do NOT match, so such a failure
+    stays in the analysis rather than being excluded — the conservative
+    direction, never a false exclusion.
+    """
+    if row.get("generated") is not False:
+        return False
+    try:
+        input_tokens = int(row.get("input_tokens") or 0)
+        output_tokens = int(row.get("output_tokens") or 0)
+    except (TypeError, ValueError) as exc:
+        raise AnalysisError(
+            f"cell {row.get('intent_id')!r} seed {row.get('seed')}: token "
+            "counts must be integers"
+        ) from exc
+    if input_tokens != 0:
+        return False
+    if output_tokens != 0:
+        return False
+    text = " ".join(
+        str(value) for value in (row.get("error"), row.get("session_error"))
+        if value
+    )
+    return bool(_INFRASTRUCTURE_ERROR_RE.search(text))
+
+
+def _has_generation_metadata(dataset: Dict[str, Any]) -> bool:
+    rows = [row for arm in ARMS for row in dataset.get(arm, [])]
+    return bool(rows) and all(
+        "generated" in row and row.get("generated") is not None for row in rows
+    )
+
+
+def _cell_label(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "model": row.get("model"),
+        "intent_id": row.get("intent_id"),
+        "seed": row.get("seed"),
+        "reason": sanitize_error(row.get("error") or row.get("session_error")),
+    }
+
+
+def per_protocol_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
+    """Per-protocol infrastructure sensitivity over the primary population.
+
+    Pairs are matched on ``(model, intent, seed)``; a pair is dropped when
+    either arm's cell is an infrastructure failure (the recommended rule —
+    the alternative of keeping a half-pair would fabricate a comparison).
+    Content failures stay in. Raw exact p-values are reported with a Holm
+    step-down over the same three-contrast family, labeled as sensitivity.
+    """
+    if not _has_generation_metadata(dataset):
+        return {
+            "status": "unavailable",
+            "reason": "cells carry no generation metadata (generated/tokens); "
+                      "the §6 predicate cannot be evaluated",
+        }
+    pair_keys = validate_paired_dataset(dataset)
+    by_key = {arm: {_pair_key(row): row for row in dataset[arm]} for arm in ARMS}
+
+    infrastructure: Dict[str, Dict[str, Any]] = {}
+    for arm in ARMS:
+        cells = [row for row in dataset[arm] if is_infrastructure_failure(row)]
+        infrastructure[arm] = {
+            "count": len(cells),
+            "cells": [_cell_label(row) for row in cells],
+        }
+
+    comparisons: Dict[str, Dict[str, Any]] = {}
+    for name, first_arm, second_arm in CONTRASTS:
+        usable = []
+        dropped = []
+        for key in pair_keys:
+            first = by_key[first_arm][key]
+            second = by_key[second_arm][key]
+            infra_arms = [
+                arm for arm, row in ((first_arm, first), (second_arm, second))
+                if is_infrastructure_failure(row)
+            ]
+            if infra_arms:
+                dropped.append({
+                    "model": key[0],
+                    "intent_id": key[1],
+                    "seed": key[2],
+                    "infrastructure_arms": infra_arms,
+                })
+                continue
+            usable.append(key)
+        first_passes = [_row_primary_pass(by_key[first_arm][k]) for k in usable]
+        second_passes = [_row_primary_pass(by_key[second_arm][k]) for k in usable]
+        exact = mcnemar_exact(first_passes, second_passes)
+        comparisons[name] = {
+            **exact,
+            "paired_cells": len(usable),
+            "dropped_pairs": len(dropped),
+            "dropped": dropped,
+            "is_primary_contrast": name == PRIMARY_CONTRAST,
+        }
+    holm_adjust_p_values(
+        comparisons,
+        p_key="p_value_exact",
+        out_key="p_value_holm",
+        significance_key="significant_sensitivity",
+    )
+    return {
+        "status": "computed",
+        "population": "specified intents (primary population)",
+        "predicate": (
+            "generated=false AND input_tokens=0 AND output_tokens=0 AND the "
+            "recorded run/session error matches a transport, timeout, or "
+            "HTTP-status string"
+        ),
+        "predicate_scope": (
+            "closed, conservative text heuristic over the recorded error "
+            "strings; unrecognized DNS/TLS wordings stay in the analysis "
+            "rather than being excluded (never a false exclusion)"
+        ),
+        "pairing_rule": (
+            "a (model, intent, seed) pair is dropped when either arm's cell "
+            "is infrastructure-classified; content failures are never excluded"
+        ),
+        "infrastructure_cells": infrastructure,
+        "comparisons": comparisons,
+    }
+
+
+def per_tier_rates(rows_by_arm: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """Per-tier pass counts/rates over the rows supplied (specified only)."""
+    tiers = sorted({
+        row.get("tier") for arm in ARMS for row in rows_by_arm.get(arm, [])
+        if isinstance(row.get("tier"), str) and row.get("tier")
+    })
+    if not tiers:
+        return {
+            "status": "unavailable",
+            "reason": "rows carry no tier metadata",
+        }
+    table: Dict[str, Any] = {"status": "computed", "tiers": tiers, "arms": {}}
+    for arm in ARMS:
+        counts = {}
+        for tier in tiers:
+            rows = [row for row in rows_by_arm.get(arm, [])
+                    if row.get("tier") == tier]
+            passed = sum(1 for row in rows if _row_primary_pass(row))
+            counts[tier] = {
+                "pass_count": passed,
+                "total_samples": len(rows),
+                "pass_rate": round(passed / len(rows), 4) if rows else None,
+            }
+        table["arms"][arm] = counts
+    return table
+
+
+def intent_level_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
+    """Seed-clustered sensitivity analysis at the (model, intent) level.
+
+    The cell-level McNemar treats ``(intent, seed)`` cells as exchangeable,
+    which understates variance when seeds of the same intent are correlated.
+    This collapses each ``(model, intent)`` to one binary outcome under three
+    fixed rules and repeats the exact test with N = number of clusters:
+
+    - ``all``      — passed in every seed (stringent)
+    - ``any``      — passed in at least one seed (lenient)
+    - ``majority`` — passed in more than half of the seeds
+
+    Descriptive sensitivity only; the cell-level exact test remains the
+    pre-registered primary.
+    """
+    grouped: Dict[Tuple[str, str], Dict[str, List[bool]]] = {}
+    for arm in ARMS:
+        for row in dataset[arm]:
+            grouped.setdefault((row["model"], row["intent_id"]), {}) \
+                .setdefault(arm, []).append(_row_primary_pass(row))
+
+    rules = {
+        "all": all,
+        "any": any,
+        "majority": lambda outcomes: sum(outcomes) * 2 > len(outcomes),
+    }
+    out: Dict[str, Any] = {}
+    for rule_name, rule in rules.items():
+        arm_passes = {arm: [] for arm in ARMS}
+        for key in sorted(grouped):
+            for arm in arm_passes:
+                arm_passes[arm].append(bool(rule(grouped[key][arm])))
+        out[rule_name] = {
+            "arm_b_vs_arm_a": mcnemar_exact(arm_passes["arm_a"], arm_passes["arm_b"]),
+            "arm_c_vs_arm_b": mcnemar_exact(arm_passes["arm_b"], arm_passes["arm_c"]),
+            "arm_c_vs_arm_a": mcnemar_exact(arm_passes["arm_a"], arm_passes["arm_c"]),
+        }
+    return out
+
+
+def _build_comparisons(passes: Dict[str, List[bool]]) -> Dict[str, Dict[str, Any]]:
+    """Build the exact-primary + Edwards-sensitivity comparison records."""
+    comparisons: Dict[str, Dict[str, Any]] = {}
+    for name, first_arm, second_arm in CONTRASTS:
+        exact = mcnemar_exact(passes[first_arm], passes[second_arm])
+        edwards = mcnemar_test(passes[first_arm], passes[second_arm])
+        comparisons[name] = {
+            "a": exact["a"],
+            "b": exact["b"],
+            "c": exact["c"],
+            "d": exact["d"],
+            "discordant": exact["discordant"],
+            "p_value_exact": exact["p_value_exact"],
+            "chi2": edwards["chi2"],
+            "odds_ratio": edwards["odds_ratio"],
+            "p_value_chi2": edwards["p_value"],
+            "test": "exact_two_sided_mcnemar",
+            "test_family": "primary",
+            "sensitivity_test": "edwards_chi2_df1",
+            "is_primary_contrast": name == PRIMARY_CONTRAST,
+        }
+    # Exact Holm is the primary family: it writes the ONLY generic
+    # p_value_holm/significant keys. The Edwards family is explicitly named.
+    holm_adjust_p_values(comparisons)
+    holm_adjust_p_values(
+        comparisons,
+        p_key="p_value_chi2",
+        out_key="p_value_holm_chi2",
+        significance_key="significant_chi2_sensitivity",
+    )
+    for result in comparisons.values():
+        # Backward-compatible exact aliases; both name the same exact family.
+        result["p_value_holm_exact"] = result["p_value_holm"]
+        result["significant_exact"] = result["significant"]
+    return comparisons
+
+
 def _population_report(dataset: Dict[str, Any],
                        bootstrap_rounds: int) -> Dict[str, Any]:
     """Full paired analysis over one explicitly selected population."""
     pair_keys = validate_paired_dataset(dataset)
-    arm_names = {
-        "arm_a": "Arm A (Unconstrained Baseline)",
-        "arm_b": "Arm B (Syntax + Structural Feedback Only)",
-        "arm_c": "Arm C (BioTypes + Scientific Preflight + Deep-Check)",
-    }
-
     metrics = {}
     for arm in ARMS:
         data = dataset[arm]
-        passes = [1.0 if x["pass"] else 0.0 for x in data]
+        passes = [1.0 if _row_primary_pass(x) else 0.0 for x in data]
         tokens = [float(x["tokens"]) for x in data]
         costs = [float(x["cost"]) for x in data]
 
-        _p_mean, p_low, p_high = bootstrap_ci(passes, rounds=bootstrap_rounds)
+        p_mean, p_low, p_high = bootstrap_ci(passes, rounds=bootstrap_rounds)
         t_mean, t_low, t_high = bootstrap_ci(tokens, rounds=bootstrap_rounds)
         c_mean, c_low, c_high = bootstrap_ci(costs, rounds=bootstrap_rounds)
+        icl_mean, icl_low, icl_high = intent_cluster_bootstrap_ci(
+            data, rounds=bootstrap_rounds
+        )
 
-        pass_count = sum(1 for x in data if x["pass"])
+        pass_count = sum(1 for x in data if _row_primary_pass(x))
         total = len(data)
 
+        def ci(bounds: Tuple[Optional[float], Optional[float]]
+               ) -> Optional[List[Optional[float]]]:
+            return None if bounds[0] is None else [round(bounds[0], 4),
+                                                   round(bounds[1], 4)]
+
         metrics[arm] = {
-            "name": arm_names[arm],
+            "name": ARM_NAMES[arm],
             "total_samples": total,
             "pass_count": pass_count,
             "pass_rate": round(pass_count / total, 4),
             "pass_at_1": round(pass_at_k(total, pass_count, 1), 4),
-            "pass_rate_95_ci": [round(p_low, 4), round(p_high, 4)],
+            "primary_pass_layer": "gates_fidelity_method_guard",
+            "pass_rate_95_ci": ci((p_low, p_high)),
+            "intent_cluster_pass_rate_95_ci": ci((icl_low, icl_high)),
             "mean_tokens": round(t_mean, 1),
-            "tokens_95_ci": [round(t_low, 1), round(t_high, 1)],
+            "tokens_95_ci": ci((t_low, t_high)),
             "mean_cost_usd": round(c_mean, 5),
-            "cost_95_ci": [round(c_low, 5), round(c_high, 5)],
+            "cost_95_ci": ci((c_low, c_high)),
             "success_decomposition": success_decomposition(data),
+            "bootstrap_unit": "cell",
+            "mean_pass_rate_intent_cluster": round(icl_mean, 4),
         }
 
     guardian_cells = sum(
@@ -581,41 +1639,14 @@ def _population_report(dataset: Dict[str, Any],
         "method_guard_unreported_cells": len(pair_keys) * len(ARMS) - guardian_cells,
     }
 
-    # Statistical hypothesis comparisons
     by_key = {
         arm: {_pair_key(row): row for row in dataset[arm]}
         for arm in ARMS
     }
-    passes_a = [by_key["arm_a"][key]["pass"] for key in pair_keys]
-    passes_b = [by_key["arm_b"][key]["pass"] for key in pair_keys]
-    passes_c = [by_key["arm_c"][key]["pass"] for key in pair_keys]
-
-    comparisons = {
-        "arm_b_vs_arm_a": mcnemar_test(passes_a, passes_b),
-        "arm_c_vs_arm_b": mcnemar_test(passes_b, passes_c),
-        "arm_c_vs_arm_a": mcnemar_test(passes_a, passes_c),
+    passes = {
+        arm: [_row_primary_pass(by_key[arm][key]) for key in pair_keys]
+        for arm in ARMS
     }
-
-    # Exact McNemar is the pre-registered primary (#1395): the discordant
-    # count is small, so the asymptotic approximation is not trustworthy.
-    # Both are reported; only the exact family drives the significance column.
-    exact_passes = {
-        "arm_b_vs_arm_a": (passes_a, passes_b),
-        "arm_c_vs_arm_b": (passes_b, passes_c),
-        "arm_c_vs_arm_a": (passes_a, passes_c),
-    }
-    for name, (first, second) in exact_passes.items():
-        exact = mcnemar_exact(first, second)
-        comparisons[name]["p_value_exact"] = exact["p_value_exact"]
-        comparisons[name]["discordant"] = exact["discordant"]
-
-    # Holm step-down correction over the fixed 3-contrast family: three
-    # correlated McNemar tests at alpha=0.05 inflate the family-wise error
-    # rate up to ~3x without it. Raw p-values are kept alongside.
-    holm_adjust_p_values(comparisons)
-    holm_adjust_p_values(comparisons, p_key="p_value_exact",
-                         out_key="p_value_holm_exact",
-                         significance_key="significant_exact")
 
     return {
         "evidence_mode": dataset["evidence_mode"],
@@ -625,7 +1656,7 @@ def _population_report(dataset: Dict[str, Any],
         "interpretation": dataset.get("interpretation"),
         "judge": judge,
         "metrics": metrics,
-        "comparisons": comparisons,
+        "comparisons": _build_comparisons(passes),
         "intent_level_sensitivity": intent_level_sensitivity(dataset),
     }
 
@@ -643,9 +1674,9 @@ def _vague_descriptives(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "arms": {
             arm: {
                 "total_samples": len(rows),
-                "pass_count": sum(1 for row in rows if row["pass"]),
+                "pass_count": sum(1 for row in rows if _row_primary_pass(row)),
                 "pass_rate": round(
-                    sum(1 for row in rows if row["pass"]) / len(rows), 4
+                    sum(1 for row in rows if _row_primary_pass(row)) / len(rows), 4
                 ) if rows else None,
             }
             for arm, rows in rows_by_arm.items()
@@ -653,8 +1684,86 @@ def _vague_descriptives(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000,
-                 exclude_vague: bool = True) -> Dict[str, Any]:
+def _bootstrap_metadata(rounds: int) -> Dict[str, Any]:
+    if rounds == 0:
+        note = ("--bootstrap-rounds 0: resampling skipped; no CI bounds are "
+                "reported")
+    elif rounds == FROZEN_BOOTSTRAP_ROUNDS:
+        note = "pre-registered 2000 percentile resamples"
+    else:
+        note = (f"{rounds} resamples (NOT the pre-registered 2000; "
+                "exploratory only)")
+    return {
+        "unit": "cell",
+        "unit_description": (
+            "one value per (model, intent, seed) cell; seeds of one intent "
+            "are correlated, so this CI is narrower than a cluster bootstrap"
+        ),
+        "rounds": rounds,
+        "rng_seed": BOOTSTRAP_RNG_SEED,
+        "intent_cluster_unit": "model × intent (all seeds of a sampled intent)",
+        "intent_cluster_rng_seed": INTENT_CLUSTER_BOOTSTRAP_RNG_SEED,
+        "note": note,
+    }
+
+
+def _campaign_for_report(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    campaign = dataset.get("campaign")
+    if not campaign:
+        return None
+    seed_values = sorted({
+        row.get("seed") for arm in ARMS for row in dataset.get(arm, [])
+        if isinstance(row.get("seed"), int) and not isinstance(row.get("seed"), bool)
+    })
+    models = sorted({
+        row.get("model") for arm in ARMS for row in dataset.get(arm, [])
+        if isinstance(row.get("model"), str)
+    })
+    judge = campaign.get("judge")
+    return {
+        "stamp": campaign.get("stamp"),
+        "generated_at": campaign.get("generated_at"),
+        "provider": campaign.get("provider"),
+        "models": models,
+        "model": models[0] if len(models) == 1 else None,
+        "multi_model_label": campaign.get("multi_model_label"),
+        "arm_a_protocol": campaign.get("arm_a_protocol"),
+        "profile": campaign.get("profile"),
+        "attempts": campaign.get("attempts"),
+        "max_retries": campaign.get("max_retries"),
+        "budget_env": campaign.get("budget_env"),
+        "creds_source": campaign.get("creds_source"),
+        "judge_version": judge.get("version") if isinstance(judge, dict) else None,
+        "judge_primary_layer": (
+            judge.get("primary_layer") if isinstance(judge, dict) else None
+        ),
+        "seeds": {
+            "declared_count": campaign.get("seeds_count"),
+            "values": seed_values,
+        },
+        "run_order": campaign.get("run_order"),
+        "intents_version": campaign.get("intents_version"),
+        "intents_sha256": campaign.get("intents_sha256"),
+        "harness_sha256": campaign.get("harness_sha256"),
+        "binary_sha256": campaign.get("binary_sha256"),
+        "binary": campaign.get("binary"),
+        "cell_plan_sha256": campaign.get("cell_plan_sha256"),
+        "campaign_note": campaign.get("campaign_note"),
+    }
+
+
+def _instrument_identity() -> Dict[str, str]:
+    path = Path(__file__).resolve()
+    return {
+        "path": _display_path(path),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+def analyze_arms(dataset: Dict[str, Any],
+                 bootstrap_rounds: int = FROZEN_BOOTSTRAP_ROUNDS,
+                 exclude_vague: bool = True,
+                 require_plan: Optional[bool] = None) -> Dict[str, Any]:
     """Performs full statistical evaluation across arms.
 
     By default the primary analysis covers **specified intents only**:
@@ -666,7 +1775,27 @@ def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000,
     ``exclude_vague=False`` preserves the historical behavior for callers
     that select their own population explicitly (``posthoc_analysis.py``,
     whose ``vague3`` subset would otherwise be empty).
+
+    ``require_plan``: ``None`` validates whenever the dataset declares
+    ``intents_version = v2``; ``True`` also refuses datasets without the
+    frozen campaign metadata (the CLI); ``False`` permits programmatic
+    historical/post-hoc re-analysis (labeled exploratory).
     """
+    if bootstrap_rounds < 0:
+        raise AnalysisError("--bootstrap-rounds must be >= 0")
+    if require_plan is None:
+        require_plan = (
+            (dataset.get("campaign") or {}).get("intents_version")
+            == FROZEN_INTENTS_VERSION
+        )
+    plan = validate_dataset_plan(dataset, strict=bool(require_plan))
+    if plan.get("status") == "validated" and bootstrap_rounds not in (
+            0, FROZEN_BOOTSTRAP_ROUNDS):
+        raise AnalysisError(
+            f"--bootstrap-rounds {bootstrap_rounds} is not the pre-registered "
+            f"{FROZEN_BOOTSTRAP_ROUNDS} (0 means explicitly skip)"
+        )
+
     full_pair_keys = validate_paired_dataset(dataset)
 
     if exclude_vague:
@@ -703,6 +1832,7 @@ def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000,
         else:
             report["with_vague_sensitivity"] = None
     else:
+        primary = dataset
         report = _population_report(dataset, bootstrap_rounds)
         report["exclude_vague"] = False
         report["primary_population"] = {
@@ -718,60 +1848,58 @@ def analyze_arms(dataset: Dict[str, Any], bootstrap_rounds: int = 2000,
     # `full_pair_keys` are distinct (model, intent, seed) cells, so this is
     # already the per-arm cell count for the whole campaign.
     report["all_cells_per_arm"] = len(full_pair_keys)
+    report["primary_test"] = PRIMARY_TEST
+    report["primary_contrast"] = PRIMARY_CONTRAST
+    report["sensitivity_test"] = SENSITIVITY_TEST
+    report["alpha"] = ALPHA
+    report["primary_label"] = plan.get("primary_label", "exploratory")
+    report["plan"] = plan
+    report["campaign"] = _campaign_for_report(dataset)
+    report["instrument"] = _instrument_identity()
+    report["judge_consistency"] = _judge_consistency(dataset)
+    report["exclusions"] = EXCLUSION_POLICY
+    report["limitations"] = list(LIMITATIONS)
+    report["bootstrap"] = _bootstrap_metadata(bootstrap_rounds)
+    report["per_tier_rates"] = per_tier_rates(
+        {arm: primary[arm] for arm in ARMS}
+    ) if any(primary[arm] for arm in ARMS) else {
+        "status": "unavailable", "reason": "no primary-population rows"
+    }
+    report["per_protocol"] = (
+        per_protocol_sensitivity(primary)
+        if any(primary[arm] for arm in ARMS)
+        else {"status": "unavailable", "reason": "no primary-population rows"}
+    )
     return report
 
 
-def intent_level_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
-    """Seed-clustered sensitivity analysis at the intent level.
+# ── Markdown rendering ──────────────────────────────────────────────────────
 
-    The cell-level McNemar treats ``(intent, seed)`` cells as exchangeable,
-    which understates variance when seeds of the same intent are correlated.
-    This collapses each intent to one binary outcome under three fixed rules
-    and repeats the exact test with N = number of intents:
+def _fmt_p(value: Optional[float]) -> str:
+    if value is None:
+        return "—"
+    return f"{value:.4e}" if value < 0.001 else f"{value:.4f}"
 
-    - ``all``      — passed in every seed (stringent)
-    - ``any``      — passed in at least one seed (lenient)
-    - ``majority`` — passed in more than half of the seeds
 
-    Descriptive sensitivity only; the cell-level exact test remains the
-    pre-registered primary.
-    """
-    grouped: Dict[Tuple[str, str], Dict[str, List[bool]]] = {}
-    for arm in ("arm_a", "arm_b", "arm_c"):
-        for row in dataset[arm]:
-            grouped.setdefault((row["model"], row["intent_id"]), {}) \
-                .setdefault(arm, []).append(bool(row["pass"]))
-
-    rules = {
-        "all": all,
-        "any": any,
-        "majority": lambda outcomes: sum(outcomes) * 2 > len(outcomes),
-    }
-    out: Dict[str, Any] = {}
-    for rule_name, rule in rules.items():
-        arm_passes = {arm: [] for arm in ("arm_a", "arm_b", "arm_c")}
-        for key in sorted(grouped):
-            for arm in arm_passes:
-                arm_passes[arm].append(bool(rule(grouped[key][arm])))
-        out[rule_name] = {
-            "arm_b_vs_arm_a": mcnemar_exact(arm_passes["arm_a"], arm_passes["arm_b"]),
-            "arm_c_vs_arm_b": mcnemar_exact(arm_passes["arm_b"], arm_passes["arm_c"]),
-            "arm_c_vs_arm_a": mcnemar_exact(arm_passes["arm_a"], arm_passes["arm_c"]),
-        }
-    return out
+def _fmt_ci(bounds: Optional[List[Optional[float]]]) -> str:
+    if not bounds or bounds[0] is None:
+        return "skipped (0 resamples)"
+    return f"[{bounds[0]:.3f}, {bounds[1]:.3f}]"
 
 
 def _arm_table(md: List[str], metrics: Dict[str, Any]) -> None:
     md.extend([
-        "| Arm | Description | Total Samples | Pass@1 | 95% Bootstrap CI | Mean Tokens | Mean Cost ($) |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |",
+        "| Arm | Description | Cells | Pass@1 | Cell bootstrap 95% CI | "
+        "Intent-cluster bootstrap 95% CI | Mean Tokens (ITT) | Mean Cost $ (ITT) |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for arm_id in ARMS:
         info = metrics[arm_id]
-        ci = f"[{info['pass_rate_95_ci'][0]:.3f}, {info['pass_rate_95_ci'][1]:.3f}]"
         md.append(
             f"| **{arm_id.upper()}** | {info['name']} | {info['total_samples']} | "
-            f"**{info['pass_at_1']*100:.1f}%** | {ci} | "
+            f"**{info['pass_at_1']*100:.1f}%** | "
+            f"{_fmt_ci(info['pass_rate_95_ci'])} | "
+            f"{_fmt_ci(info['intent_cluster_pass_rate_95_ci'])} | "
             f"{info['mean_tokens']:.0f} | ${info['mean_cost_usd']:.4f} |"
         )
 
@@ -804,10 +1932,10 @@ def _decomposition_table(md: List[str], metrics: Dict[str, Any],
     md.extend([
         "",
         "The layers are cumulative: (b) includes (a), (c) includes (b). "
-        "Layer (c) is the primary success outcome. `Guard-only blocks` counts "
-        "cells that reach layer (b) but name a declared forbidden method — "
-        "the only cells the v2 method guard can change relative to the "
-        "historical v1 judge.",
+        "Layer (c) is the primary success outcome, derived from gates ∧ "
+        "fidelity ∧ method guard. `Guard-only blocks` counts cells that reach "
+        "layer (b) but name a declared forbidden method — the only cells the "
+        "v2 method guard can change relative to the historical v1 judge.",
     ])
     if judge.get("method_guard_reported_cells", 0) == 0:
         md.extend([
@@ -815,35 +1943,145 @@ def _decomposition_table(md: List[str], metrics: Dict[str, Any],
             "> No cell carries an explicit method-guard verdict (legacy "
             "judge v1 data: gates + fidelity); layer (c) equals layer (b).",
         ])
+    elif judge.get("method_guard_unreported_cells", 0) > 0:
+        md.extend([
+            "",
+            f"> {judge['method_guard_unreported_cells']} cell verdict(s) carry "
+            "no explicit method-guard verdict (mixed legacy/v2 rows); for "
+            "those cells layer (c) equals layer (b).",
+        ])
 
 
-def _paired_table(md: List[str], comparisons: Dict[str, Any]) -> None:
+def _exact_table(md: List[str], comparisons: Dict[str, Any]) -> None:
     md.extend([
-        "| Contrast | Discordant (b/c) | Exact two-tailed $p$ | Holm exact $p$ | $\\chi^2$ (df=1) | $\\chi^2$ $p$ | Holm $\\chi^2$ $p$ | Significant (exact Holm, $\\alpha=0.05$) |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Contrast | Discordant (b/c) | Exact two-tailed p | Holm exact p | "
+        "Significant (exact Holm, $\\alpha=0.05$) |",
+        "| :--- | :---: | :---: | :---: | :---: |",
     ])
     for pair, res in comparisons.items():
         label = pair.replace("_", " ").upper()
-        p_str = f"{res['p_value']:.4e}" if res["p_value"] < 0.001 else f"{res['p_value']:.4f}"
-        holm_str = (
-            f"{res['p_value_holm']:.4e}"
-            if res["p_value_holm"] < 0.001 else f"{res['p_value_holm']:.4f}"
-        )
-        exact = res["p_value_exact"]
-        exact_str = f"{exact:.4e}" if exact < 0.001 else f"{exact:.4f}"
-        exact_holm = res["p_value_holm_exact"]
-        exact_holm_str = (
-            f"{exact_holm:.4e}" if exact_holm < 0.001 else f"{exact_holm:.4f}"
-        )
-        sig_str = "**YES** (exact Holm p < 0.05)" if res["significant_exact"] else "NO"
+        if res.get("is_primary_contrast"):
+            label += " — PRE-REGISTERED PRIMARY"
+        sig = "**YES** (Holm exact p < 0.05)" if res["significant"] else "NO"
         md.append(
-            f"| **{label}** | {res['b']} / {res['c']} | {exact_str} | "
-            f"{exact_holm_str} | {res['chi2']} | {p_str} | {holm_str} | {sig_str} |"
+            f"| **{label}** | {res['b']} / {res['c']} | "
+            f"{_fmt_p(res['p_value_exact'])} | {_fmt_p(res['p_value_holm'])} | "
+            f"{sig} |"
         )
+
+
+def _edwards_table(md: List[str], comparisons: Dict[str, Any]) -> None:
+    md.extend([
+        "| Contrast | $\\chi^2$ (df=1) | Edwards $p$ | Holm Edwards $p$ | "
+        "Significant (asymptotic sensitivity) |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ])
+    for pair, res in comparisons.items():
+        label = pair.replace("_", " ").upper()
+        if res.get("is_primary_contrast"):
+            label += " (primary contrast)"
+        sig = "yes (sensitivity only)" if res["significant_chi2_sensitivity"] else "no"
+        md.append(
+            f"| {label} | {res['chi2']} | {_fmt_p(res['p_value_chi2'])} | "
+            f"{_fmt_p(res['p_value_holm_chi2'])} | {sig} |"
+        )
+
+
+def _tier_table(md: List[str], tier_rates: Dict[str, Any]) -> None:
+    tiers = tier_rates.get("tiers", [])
+    md.extend([
+        "| Arm | " + " | ".join(tiers) + " |",
+        "| :--- | " + " | ".join(":---:" for _ in tiers) + " |",
+    ])
+    for arm in ARMS:
+        cells = []
+        for tier in tiers:
+            info = tier_rates["arms"][arm][tier]
+            rate = ("—" if info["pass_rate"] is None
+                    else f"{info['pass_rate']*100:.1f}%")
+            cells.append(f"{info['pass_count']}/{info['total_samples']} ({rate})")
+        md.append(f"| **{arm.upper()}** | " + " | ".join(cells) + " |")
+
+
+def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
+    plan = report.get("plan") or {}
+    campaign = report.get("campaign") or {}
+    instrument = report.get("instrument") or {}
+    planned = plan.get("planned_cells_per_arm") or {}
+    if plan.get("status") == "validated":
+        planned_line = (
+            f"{plan.get('specified_intents')} specified intents × "
+            f"{len(plan.get('seeds') or [])} seeds = "
+            f"{planned.get('primary_specified')} primary paired cells/arm; "
+            f"{planned.get('all')} all-cells/arm; "
+            f"{plan.get('planned_total_cells')} campaign cells"
+        )
+    else:
+        planned_line = "not applicable (no frozen v2 plan)"
+    md.extend([
+        "| Item | Value |",
+        "| :--- | :--- |",
+        f"| Plan status | {plan.get('status', 'unknown')} |",
+        f"| Primary label | {report.get('primary_label')} |",
+        f"| Planned N | {planned_line} |",
+        f"| Actual paired N (primary population) | {report.get('paired_cells', 0)} |",
+        f"| Actual cells per arm (all) | {report.get('all_cells_per_arm', '—')} |",
+        f"| Seeds | {(campaign.get('seeds') or {}).get('values', '—')} "
+        f"(declared count {(campaign.get('seeds') or {}).get('declared_count', '—')}) |",
+        f"| Provider | {campaign.get('provider') or '—'} |",
+        f"| Model | {campaign.get('model') or campaign.get('models') or '—'} |",
+        f"| Run order | {campaign.get('run_order') or '—'} |",
+        f"| Execution profile | {campaign.get('profile') or '—'} |",
+        f"| Attempts / max_retries | {campaign.get('attempts', '—')} / "
+        f"{campaign.get('max_retries', '—')} |",
+        f"| Budget env | "
+        f"{'; '.join(f'{k}={v}' for k, v in sorted((campaign.get('budget_env') or {}).items())) or '—'} |",
+        f"| Credentials source | {campaign.get('creds_source') or '—'} |",
+        f"| Judge | {campaign.get('judge_version') or '—'} "
+        f"(primary layer {campaign.get('judge_primary_layer') or '—'}) |",
+        f"| Arm A protocol (resolved) | {campaign.get('arm_a_protocol') or '—'} |",
+        f"| Intent set | {campaign.get('intents_version') or '—'} |",
+        f"| intents_sha256 | `{campaign.get('intents_sha256') or '—'}` |",
+        f"| harness_sha256 | `{campaign.get('harness_sha256') or '—'}` |",
+        f"| binary_sha256 | `{campaign.get('binary_sha256') or '—'}` |",
+        f"| cell_plan_sha256 | `{campaign.get('cell_plan_sha256') or '—'}` |",
+        f"| Cell plan verification | "
+        f"{plan.get('cell_plan_verification', '—')} |",
+        f"| Analysis instrument | `{instrument.get('path', '—')}` sha256 "
+        f"`{instrument.get('sha256', '—')}` |",
+    ])
+    if plan.get("status") != "validated":
+        md.extend([
+            "",
+            f"> Plan not validated ({plan.get('reason', 'no frozen plan record')}): "
+            "this report is **exploratory**, not a pre-registered analysis.",
+        ])
+
+
+def _render_pair_sections(md: List[str], report: Dict[str, Any],
+                          comparisons: Dict[str, Any]) -> None:
+    md.extend([
+        "McNemar's test is applied only after exact cell matching across all arms.",
+        "The exact two-sided McNemar is the **pre-registered primary** test; the",
+        "significance column below judges the Holm step-down adjusted exact",
+        "p-value over the fixed three-contrast family (raw values alongside).",
+        "The pre-registered primary contrast is **Arm C vs Arm B**.",
+        "",
+    ])
+    _exact_table(md, comparisons)
+    md.extend([
+        "",
+        "**Sensitivity — asymptotic Edwards continuity-corrected $\\chi^2$ "
+        "(Holm), explicitly NOT the primary test.** It is reported for "
+        "continuity only and may disagree with the exact primary near the "
+        "0.05 boundary.",
+        "",
+    ])
+    _edwards_table(md, comparisons)
 
 
 def render_markdown_report(report: Dict[str, Any]) -> str:
-    """Render a report whose evidence status is unambiguous."""
+    """Render a report whose evidence status and primary test are unambiguous."""
     metrics = report.get("metrics") or {}
     comparisons = report.get("comparisons") or {}
     synthetic = report["evidence_mode"] == "synthetic_fixture"
@@ -888,10 +2126,26 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "",
         ])
 
+    heading("Analysis provenance and plan validation")
+    _provenance_section(md, report)
+    md.extend(["", "Exclusions:", ""])
+    md.extend([f"- **{key}** — {value}"
+               for key, value in report.get("exclusions", {}).items()])
+
     population_label = primary.get("description", "population")
+    md.append("")
     heading(f"Primary analysis: arms & pass@1 ({population_label})")
     if metrics:
         _arm_table(md, metrics)
+        bootstrap = report.get("bootstrap") or {}
+        md.extend([
+            "",
+            f"> Bootstrap unit: **{bootstrap.get('unit')}** — "
+            f"{bootstrap.get('unit_description')} ({bootstrap.get('note')}; "
+            f"RNG seed {bootstrap.get('rng_seed')}). The intent-cluster "
+            f"sensitivity resamples **{bootstrap.get('intent_cluster_unit')}** "
+            f"(RNG seed {bootstrap.get('intent_cluster_rng_seed')}).",
+        ])
         md.append("")
         heading("Success decomposition (cumulative judge layers)")
         _decomposition_table(md, metrics, report.get("judge") or {})
@@ -908,20 +2162,58 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
         )
 
     md.append("")
-    heading("Primary paired hypothesis testing")
+    heading("Primary paired hypothesis testing (exact McNemar + Holm)")
     if comparisons:
-        md.extend([
-            "McNemar's test is applied only after exact cell matching across all arms.",
-            "The exact two-sided test is the pre-registered primary (#1395); with few",
-            "discordant pairs the asymptotic chi-square is not trustworthy and is kept",
-            "only for continuity. The significance column judges the Holm step-down",
-            "adjusted EXACT p-value over the 3-contrast family (raw values shown",
-            "alongside) so the family-wise error rate stays at alpha=0.05.",
-            "",
-        ])
-        _paired_table(md, comparisons)
+        _render_pair_sections(md, report, comparisons)
     else:
         md.append("> No primary paired test is available.")
+
+    tier_rates = report.get("per_tier_rates") or {}
+    md.append("")
+    tier_label = ("secondary" if report.get("primary_label") == "pre-registered"
+                  else "exploratory secondary")
+    heading(f"Per-tier pass rates (specified intents; {tier_label})")
+    if tier_rates.get("status") == "computed":
+        _tier_table(md, tier_rates)
+        md.append("")
+        md.append("Counts are layer (c) passes over specified cells in each tier.")
+    else:
+        md.append(f"> Unavailable: {tier_rates.get('reason', 'no tier metadata')}")
+
+    per_protocol = report.get("per_protocol") or {}
+    md.append("")
+    heading("Per-protocol infrastructure sensitivity (secondary)")
+    if per_protocol.get("status") == "computed":
+        md.extend([
+            f"> Predicate: {per_protocol['predicate']}.",
+            f"> Scope: {per_protocol['predicate_scope']}.",
+            f"> Pairing rule: {per_protocol['pairing_rule']}.",
+            "",
+        ])
+        md.extend(["| Arm | Infrastructure cells |", "| :--- | :---: |"])
+        for arm in ARMS:
+            md.append(
+                f"| **{arm.upper()}** | "
+                f"{per_protocol['infrastructure_cells'][arm]['count']} |"
+            )
+        md.extend([
+            "",
+            "| Contrast | Paired cells | Dropped pairs | b / c | Exact p | "
+            "Holm exact p (sensitivity) |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: |",
+        ])
+        for name, _, _ in CONTRASTS:
+            res = per_protocol["comparisons"][name]
+            label = name.replace("_", " ").upper()
+            if res.get("is_primary_contrast"):
+                label += " (primary contrast)"
+            md.append(
+                f"| {label} | {res['paired_cells']} | {res['dropped_pairs']} | "
+                f"{res['b']} / {res['c']} | {_fmt_p(res['p_value_exact'])} | "
+                f"{_fmt_p(res['p_value_holm'])} |"
+            )
+    else:
+        md.append(f"> Unavailable: {per_protocol.get('reason', 'not computed')}")
 
     vague = report.get("vague_only")
     if vague:
@@ -947,18 +2239,18 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
         md.extend([f"> {sensitivity['description']}", ""])
         _arm_table(md, sensitivity["metrics"])
         md.extend(["", "Paired tests over all cells:", ""])
-        _paired_table(md, sensitivity["comparisons"])
+        _render_pair_sections(md, report, sensitivity["comparisons"])
 
     intent_sensitivity = report.get("intent_level_sensitivity") or {}
     if intent_sensitivity:
         md.append("")
         heading("Intent-level sensitivity (seed-clustered; primary population)")
         md.extend([
-            "Descriptive sensitivity only: each intent is collapsed to one binary",
-            "outcome across its seeds and the exact test is repeated with N = number",
-            "of intents. `all` = passed every seed, `any` = passed at least one,",
-            "`majority` = passed more than half. The cell-level exact test above",
-            "remains the pre-registered primary.",
+            "Descriptive sensitivity only: each `(model, intent)` cluster is",
+            "collapsed to one binary outcome across its seeds and the exact test",
+            "is repeated at N = number of clusters. `all` = passed every seed,",
+            "`any` = passed at least one, `majority` = passed more than half.",
+            "The cell-level exact test above remains the pre-registered primary.",
             "",
             "| Rule | A vs B (b/c, exact p) | B vs C (b/c, exact p) | A vs C (b/c, exact p) |",
             "| :--- | :---: | :---: | :---: |",
@@ -967,10 +2259,30 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             cells = []
             for pair in ("arm_b_vs_arm_a", "arm_c_vs_arm_b", "arm_c_vs_arm_a"):
                 res = comps[pair]
-                p = res["p_value_exact"]
-                p_str = f"{p:.4e}" if p < 0.001 else f"{p:.4f}"
-                cells.append(f"{res['b']}/{res['c']}, {p_str}")
+                cells.append(f"{res['b']}/{res['c']}, "
+                             f"{_fmt_p(res['p_value_exact'])}")
             md.append(f"| {rule_name} | " + " | ".join(cells) + " |")
+
+    consistency = report.get("judge_consistency") or {}
+    if consistency.get("disagreement_count"):
+        md.append("")
+        heading("Judge consistency warning")
+        md.extend([
+            f"> **{consistency['disagreement_count']} cell verdict(s) disagree "
+            "with the recorded `success` field.** The primary uses layer (c) "
+            "(gates ∧ fidelity ∧ method guard); the recorded field is kept "
+            "visible, never substituted.",
+        ])
+        for item in consistency["disagreements"][:10]:
+            md.append(
+                f"- {item['arm']} / {item['intent_id']} / seed {item['seed']}: "
+                f"recorded success={item['recorded_success']}, "
+                f"layer (c)={item['layer_c']}"
+            )
+
+    md.append("")
+    heading("Limitations")
+    md.extend([f"- {item}" for item in report.get("limitations", [])])
 
     md.append("")
     heading("Interpretation")
@@ -989,53 +2301,60 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     return "\n".join(md)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Statistical evaluation & hypothesis testing harness")
-    parser.add_argument("--results-dir", default=None, help="Directory containing eval results")
-    parser.add_argument("--out-json", default=None, help="Path to export JSON statistical report")
-    parser.add_argument("--out-md", default=None, help="Path to export Markdown publication report")
-    parser.add_argument("--bootstrap-rounds", type=int, default=2000, help="Number of bootstrap resamples")
-    parser.add_argument(
-        "--synthetic-fixture",
-        action="store_true",
-        help="Use deterministic fake data to test this script; never inferential",
-    )
-    args = parser.parse_args()
+# ── Console rendering ───────────────────────────────────────────────────────
 
-    if bool(args.results_dir) == args.synthetic_fixture:
-        parser.error("choose exactly one of --results-dir or --synthetic-fixture")
+def _print_arm_metrics(report: Dict[str, Any]) -> None:
+    for arm_id, info in report["metrics"].items():
+        print(
+            f"{info['name']:<35} | Pass@1: {info['pass_at_1']*100:5.1f}% "
+            f"(cell CI: {_fmt_ci(info['pass_rate_95_ci'])}; "
+            f"intent-cluster CI: "
+            f"{_fmt_ci(info['intent_cluster_pass_rate_95_ci'])}) "
+            f"| Tokens (ITT): {info['mean_tokens']:6.0f} "
+            f"| Cost: ${info['mean_cost_usd']:.4f}"
+        )
 
-    try:
-        if args.results_dir:
-            dataset = load_benchmark_results(Path(args.results_dir))
-            print(f"Loaded measured benchmark results from: {args.results_dir}")
-        else:
-            dataset = generate_synthetic_benchmark_dataset(n_intents=36)
-            print("WARNING: synthetic fixture mode is non-inferential")
-        report = analyze_arms(dataset, bootstrap_rounds=args.bootstrap_rounds)
-    except (AnalysisError, FileNotFoundError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
 
+def print_console_report(report: Dict[str, Any]) -> None:
+    """Print the console surface; the exact Holm verdict is the primary."""
+    synthetic = report["evidence_mode"] == "synthetic_fixture"
     print("=" * 80)
     print(
         "oxo-flow Synthetic Fixture (NON-INFERENTIAL)"
-        if report["evidence_mode"] == "synthetic_fixture"
+        if synthetic
         else "oxo-flow Paired Statistical Benchmark Report"
     )
     print("=" * 80)
     population = report.get("primary_population") or {}
     print(f"Primary population: {population.get('description', 'unspecified')} "
           f"({report.get('paired_cells', 0)} paired cells/arm)")
+    plan = report.get("plan") or {}
+    campaign = report.get("campaign") or {}
+    print(f"Plan: {plan.get('status', 'unknown')} "
+          f"(primary label: {report.get('primary_label')})")
+    if campaign:
+        seeds = campaign.get("seeds") or {}
+        print(f"Seeds: {seeds.get('values', '—')} "
+              f"(declared count {seeds.get('declared_count', '—')}) "
+              f"| Provider: {campaign.get('provider') or '—'} "
+              f"| Model: {campaign.get('model') or campaign.get('models') or '—'} "
+              f"| Order: {campaign.get('run_order') or '—'}")
+        budget = "; ".join(
+            f"{key}={value}"
+            for key, value in sorted((campaign.get("budget_env") or {}).items())
+        ) or "—"
+        print(f"Execution: profile={campaign.get('profile') or '—'} "
+              f"| attempts={campaign.get('attempts', '—')} "
+              f"| max_retries={campaign.get('max_retries', '—')} "
+              f"| creds_source={campaign.get('creds_source') or '—'} "
+              f"| judge={campaign.get('judge_version') or '—'} "
+              f"| arm_a_protocol={campaign.get('arm_a_protocol') or '—'} "
+              f"| budget: {budget}")
+    for key, value in (report.get("exclusions") or {}).items():
+        print(f"Exclusion ({key}): {value}")
     if not report["metrics"]:
         print(f"  primary unavailable: {report.get('primary_unavailable', '—')}")
-    for arm_id, info in report["metrics"].items():
-        ci = info["pass_rate_95_ci"]
-        print(
-            f"{info['name']:<35} | Pass@1: {info['pass_at_1']*100:5.1f}% "
-            f"(95% CI: [{ci[0]*100:.1f}%, {ci[1]*100:.1f}%]) "
-            f"| Tokens: {info['mean_tokens']:6.0f} | Cost: ${info['mean_cost_usd']:.4f}"
-        )
+    _print_arm_metrics(report)
 
     if report["metrics"]:
         print("-" * 80)
@@ -1059,13 +2378,74 @@ def main() -> None:
         if judge.get("method_guard_reported_cells", 0) == 0:
             print("  note: legacy rows carry no method-guard verdict "
                   "(judge v1); layer (c) equals layer (b)")
+        elif judge.get("method_guard_unreported_cells", 0) > 0:
+            print(f"  note: {judge['method_guard_unreported_cells']} cell "
+                  "verdict(s) carry no method-guard verdict (mixed legacy/v2 "
+                  "rows); layer (c) equals layer (b) for those cells")
 
     print("-" * 80)
-    print("Paired McNemar Hypothesis Tests (primary):")
-    for pair, res in report["comparisons"].items():
+    print("Paired McNemar tests — PRIMARY: exact two-sided McNemar, Holm over "
+          "the fixed 3-contrast family (alpha=0.05)")
+    print(f"  Pre-registered primary contrast: {PRIMARY_CONTRAST} "
+          "(Arm C vs Arm B)")
+    comparisons = report.get("comparisons") or {}
+    for pair, res in comparisons.items():
+        marker = " [PRIMARY]" if res.get("is_primary_contrast") else ""
         sig = "SIGNIFICANT" if res["significant"] else "NOT SIGNIFICANT"
-        p_val = res["p_value"]
-        print(f"  {pair:<18}: chi2={res['chi2']:<6.2f} p={p_val:<10.4e} OR={res['odds_ratio']} ({sig})")
+        print(f"  {pair}{marker}: b={res['b']} c={res['c']} "
+              f"exact p={res['p_value_exact']:.4e} "
+              f"holm exact p={res['p_value_holm']:.4e} ({sig})")
+    if comparisons:
+        print("Sensitivity — Edwards continuity-corrected chi-square + Holm "
+              "(asymptotic; NOT the primary test):")
+        for pair, res in comparisons.items():
+            marker = " [primary contrast]" if res.get("is_primary_contrast") else ""
+            sig = ("SIGNIFICANT" if res["significant_chi2_sensitivity"]
+                   else "NOT SIGNIFICANT")
+            print(f"  {pair}{marker}: chi2={res['chi2']:<6.2f} "
+                  f"p={res['p_value_chi2']:.4e} "
+                  f"holm p={res['p_value_holm_chi2']:.4e} "
+                  f"({sig}, sensitivity only)")
+
+    tier_rates = report.get("per_tier_rates") or {}
+    if tier_rates.get("status") == "computed":
+        print("-" * 80)
+        print("Per-tier pass rates (specified intents, layer (c)):")
+        for arm in ARMS:
+            cells = []
+            for tier in tier_rates["tiers"]:
+                info = tier_rates["arms"][arm][tier]
+                rate = ("—" if info["pass_rate"] is None
+                        else f"{info['pass_rate']*100:.1f}%")
+                cells.append(f"{tier} {info['pass_count']}/"
+                             f"{info['total_samples']} ({rate})")
+            print(f"  {arm:<8}: " + " | ".join(cells))
+
+    per_protocol = report.get("per_protocol") or {}
+    print("-" * 80)
+    if per_protocol.get("status") == "computed":
+        print("Per-protocol infrastructure sensitivity (secondary; "
+              "content failures retained):")
+        counts = per_protocol["infrastructure_cells"]
+        print("  infrastructure cells: " + ", ".join(
+            f"{arm} {counts[arm]['count']}" for arm in ARMS))
+        for name, _, _ in CONTRASTS:
+            res = per_protocol["comparisons"][name]
+            marker = " [primary contrast]" if res.get("is_primary_contrast") else ""
+            print(f"  {name}{marker}: N={res['paired_cells']} "
+                  f"dropped={res['dropped_pairs']} b={res['b']} c={res['c']} "
+                  f"exact p={res['p_value_exact']:.4e} "
+                  f"holm p={res['p_value_holm']:.4e}")
+    else:
+        print(f"Per-protocol sensitivity unavailable: "
+              f"{per_protocol.get('reason', 'not computed')}")
+
+    consistency = report.get("judge_consistency") or {}
+    if consistency.get("disagreement_count"):
+        print("-" * 80)
+        print(f"WARNING: {consistency['disagreement_count']} cell verdict(s) "
+              "disagree with the recorded `success` field; the primary uses "
+              "layer (c). See the JSON/Markdown report.")
 
     vague = report.get("vague_only")
     if vague:
@@ -1082,7 +2462,52 @@ def main() -> None:
         for arm_id, info in sensitivity["metrics"].items():
             print(f"  {arm_id:<8}: Pass@1 {info['pass_at_1']*100:5.1f}% "
                   f"({info['pass_count']}/{info['total_samples']})")
+
+    print("-" * 80)
+    print("Limitations:")
+    for item in report.get("limitations", []):
+        print(f"  - {item}")
     print("=" * 80)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Statistical evaluation & hypothesis testing harness")
+    parser.add_argument("--results-dir", default=None, help="Directory containing eval results")
+    parser.add_argument("--out-json", default=None, help="Path to export JSON statistical report")
+    parser.add_argument("--out-md", default=None, help="Path to export Markdown publication report")
+    parser.add_argument(
+        "--bootstrap-rounds", type=int, default=FROZEN_BOOTSTRAP_ROUNDS,
+        help="Number of bootstrap resamples (0 = skip with a note; the "
+             "pre-registered analysis uses 2000)",
+    )
+    parser.add_argument(
+        "--synthetic-fixture",
+        action="store_true",
+        help="Use deterministic fake data to test this script; never inferential",
+    )
+    args = parser.parse_args()
+
+    if bool(args.results_dir) == args.synthetic_fixture:
+        parser.error("choose exactly one of --results-dir or --synthetic-fixture")
+    if args.bootstrap_rounds < 0:
+        parser.error("--bootstrap-rounds must be >= 0")
+
+    try:
+        if args.results_dir:
+            dataset = load_benchmark_results(Path(args.results_dir))
+            print(f"Loaded measured benchmark results from: {args.results_dir}")
+            report = analyze_arms(dataset, bootstrap_rounds=args.bootstrap_rounds,
+                                  require_plan=True)
+        else:
+            dataset = generate_synthetic_benchmark_dataset(n_intents=36)
+            print("WARNING: synthetic fixture mode is non-inferential")
+            report = analyze_arms(dataset, bootstrap_rounds=args.bootstrap_rounds,
+                                  require_plan=False)
+    except (AnalysisError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
+    print_console_report(report)
 
     if args.out_json:
         out_j = Path(args.out_json)

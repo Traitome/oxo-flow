@@ -80,7 +80,9 @@ Frozen invariants:
   - `eval/frontier/run_eval.py`
     `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39`
   - `eval/frontier/statistical_report.py`
-    `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5`
+    `52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4`
+    (L3d analysis-instrument re-freeze, including its delta review; the
+    L3c pin `eb816116…` is superseded pre-analysis — see §14)
   - `eval/frontier/test_intents_contract.py`
     `ad547f382fc06ab4aeb57ec30a3a593ee47fd5f341035a95bba1494d4b59a549`
   - `eval/frontier/test_negative_controls.py`
@@ -317,11 +319,11 @@ reported only as a protocol check.
 
 | Item | Frozen value |
 | :--- | :--- |
-| Freeze date | 2026-11-29 (L3c re-freeze; see §13) |
+| Freeze date | 2026-11-29 (L3d analysis-instrument re-freeze; see §14) |
 | Intent fixture | `eval/frontier/intents-v2.json` |
 | Intent fixture SHA-256 | `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2` |
 | Harness SHA-256 | `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39` |
-| Analysis SHA-256 | `eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` |
+| Analysis SHA-256 | `52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4` |
 | Judge layers | (a) gates; (b) + fidelity; (c) + method guard (primary) |
 | Method guard | Optional `forbids`; only `wgbs-bismark` → `bwa`; documented `bwa-meth` compound exception |
 | Negative controls | `eval/frontier/negative_controls/` (provider-free; per-file hashes in §3) |
@@ -419,3 +421,149 @@ it does not re-score the 2026-11-28 v1 campaign.
   re-freeze. §3 and §11 now carry the L3c harness hash above. This
   re-freeze is pre-data; PR-05 remains pending and nothing here is
   confirmatory or publication-ready.
+
+## 14. Re-freeze record (L3d analysis instrument, 2026-11-29; pre-analysis)
+
+L3d of #1445 corrects the analysis instrument so the code matches the frozen
+text above. This is **pre-analysis**: no v2 cell has been analyzed, no
+outcome was inspected to choose a correction, and the data-collection
+instrument is unchanged. The prior analysis pin
+`eb8161169128744ad78d467177b0ec492facede2fe2b227338e62a0ef5993fa5` is
+superseded. The new final SHA-256 of
+`eval/frontier/statistical_report.py` is
+`52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4`.
+
+What changed, and why it is a correction rather than a redesign:
+
+- **Primary verdict on every surface (§7).** Console, JSON, and Markdown now
+  report the exact two-sided McNemar with Holm step-down as the primary
+  verdict, naming Arm B vs Arm C as the pre-registered primary contrast. The
+  continuity-corrected Edwards chi-square with Holm is reported only under
+  an explicit asymptotic-sensitivity label. The generic JSON keys
+  `significant`/`p_value_holm` name the exact family; the Edwards family is
+  `p_value_chi2`/`p_value_holm_chi2`/`significant_chi2_sensitivity`, and no
+  generic `p_value` key exists. `primary_test` and `primary_contrast` are
+  recorded in the artifacts.
+- **Per-protocol sensitivity implemented in the frozen instrument (§6).**
+  `statistical_report.py` now classifies infrastructure failures as
+  `generated = false`, `input_tokens = 0`, `output_tokens = 0`, and a
+  transport/timeout/HTTP-status error string; content failures are never
+  excluded. Vague cells stay excluded. The paired exact analysis drops a
+  `(model, intent, seed)` pair when either arm's cell is infrastructure,
+  reports the per-arm excluded cells and per-contrast dropped counts, and is
+  labeled a secondary sensitivity. This removes reliance on the unpinned
+  `mechanism_analysis.py`.
+- **Planned-N and provenance guard (§5, §7, §8).** A v2 dataset must match the
+  frozen plan: the recorded `intents_sha256` must equal the `intents-v2.json`
+  fixture hash, seeds must be 1–3, the intent set must be 33 specified + 3
+  vague, order must be `interleaved`, and there must be one provider/model
+  unless a multi-model plan is explicitly labeled. Missing or extra planned
+  cells fail closed (never silently shrink N), and multiple `results.json`
+  files are refused (partial datasets are never combined). The artifacts now
+  carry the campaign stamp, provider, model, seeds, order, intent/harness/
+  binary/cell-plan hashes, planned and actual N, exclusions, and limitations.
+- **Primary pass is layer (c) (§7).** Pass is derived from gates ∧ fidelity ∧
+  method guard for every cell; the recorded `success` field stays visible and
+  any disagreement is flagged, with layer (c) supplying the primary.
+- **Bootstrap unit and sensitivity (§7).** The percentile bootstrap's unit
+  (cells), resample count, and RNG seed are recorded and stated. An
+  intent-cluster bootstrap (resampling `(model, intent)` clusters, keeping
+  all seeds) is a labeled sensitivity. `--bootstrap-rounds 0` skips with a
+  note; a validated campaign refuses any other non-2000 resample count.
+- **Per-tier descriptive pass rates over specified intents** are emitted in
+  the JSON and Markdown artifacts (§7 secondary analyses).
+- **Tests** now pin the corrected wiring: an exact-significant /
+  Edwards-not-significant dataset is asserted on the console, JSON, and
+  Markdown surfaces; the exact-Holm family wired to Edwards p, an
+  Edwards-based Markdown verdict, an all/any/majority collapse bug, a loader
+  that drops zero-token non-generated cells, a cell- rather than cluster-unit
+  bootstrap, missing planned cells, a recorded-`success`-over-layer-(c)
+  primary, and each clause of the §6 predicate all fail the suite.
+
+**Delta-review corrections (same pre-analysis window).** The first L3d
+revision rejected the harness's own recorded hash format: `run_eval.py`
+writes all four provenance hashes as `sha256:<hex>`, while the guard required
+bare 64-hex. The guard now accepts and normalizes an optional `sha256:`
+prefix, and the strict-plan test fixture is built through the harness's own
+`sha256_file` / `cell_plan_digest` helpers. The guard now also fails closed
+unless the recorded execution is the frozen one — `profile = "compact"`,
+`attempts = 1`, `max_retries = null`, `budget_env` exactly
+`{OXO_FLOW_AI_TIMEOUT_SECS: "600", OXO_FLOW_AI_MAX_TOKENS: "16384"}` (no
+context-token entry), `creds_source = "config"`, judge `version = "v2"` with
+primary layer `gates_fidelity_method_guard`, and the resolved
+`arm_a_protocol` equal to the plan's `auto` resolution (`openai` for a
+non-`claude` provider) — and records all of them in the JSON, Markdown, and
+console artifacts. The intent fixture hash is additionally checked against
+the literal `11d4686e…`. The console primary-verdict test now pins the exact
+`(SIGNIFICANT)` verdict and exact-Holm p (the previous substring assertion
+also matched "NOT SIGNIFICANT"); the raw Edwards flag returned by
+`mcnemar_test` is renamed `significant_chi2_raw`; per-protocol tests cover
+either-arm drops, the vague-excluded primary population, and model-aware
+grouping; plan-guard tests cover extra cells, missing vague cells, and a
+missing judge verdict; the closed conservative predicate is documented; and
+`mechanism_analysis.py` carries a deprecation note (docstring only, behavior
+unchanged). These remain pre-analysis corrections: no v2 cell has been
+analyzed and the data-collection instrument is unchanged.
+
+**Delta-2 residual corrections (same pre-analysis window).** The second
+delta review closed the remaining fail-open and test gaps:
+
+- A **missing `max_retries` key** is no longer accepted as the frozen null:
+  key presence is tracked separately from the value, so an absent record
+  fails closed (the harness always writes the key explicitly as null).
+- **Malformed provenance hashes** are pinned by unit and CLI exit-2 tests:
+  `sha256:abc`, a 64-hex string with trailing junk, 63 hex, uppercase,
+  a non-string, a leading space, an empty value, and a double
+  `sha256:sha256:` prefix are all rejected. Normalization strips at most one
+  prefix, at a single point (campaign load); `_require_hex64` accepts bare
+  hex only.
+- **Fixture drift** is tested by pointing the instrument at a one-byte-
+  modified temporary fixture; the literal pin rejects it.
+- The **Claude-provider Arm A resolution** (`auto` → `anthropic`) is tested
+  and an always-`openai` implementation fails the suite.
+- The **harness is pinned** to `de71c53b…`, and the recorded
+  `cell_plan_sha256` is recomputed from the frozen fixture/model through
+  `run_eval.planned_cells`/`cell_plan_digest`. A foreign harness or a mutated
+  cell plan fails closed; the report records `cell_plan_verification`.
+- **R7 (operational):** the guard requires exact budget equality, so any
+  pre-data budget amendment under §4/§10 would require updating
+  `FROZEN_BUDGET_ENV` and re-freezing this analysis hash. The campaign will
+  be launched from a clean environment whose launcher explicitly unsets
+  `OXO_FLOW_AI_CONTEXT_TOKENS` and then exports the frozen §8 values
+  (`OXO_FLOW_AI_TIMEOUT_SECS=600`, `OXO_FLOW_AI_MAX_TOKENS=16384`); the §8
+  command block's two exported values are unchanged. The coordinator is to
+  confirm the pilot manifest records exactly that two-key budget before the
+  first cell. These are still pre-analysis corrections; no v2 cell has been
+  analyzed.
+
+**Delta-3 review (same pre-analysis window).** The third scoped review found
+no implementation defect; its items are test pinning and wording:
+
+- The cell-plan recomputation is now exercised with non-`test-model`
+  operator aliases (`DeepSeek`, `DeepSeek-X`) asserting
+  `cell_plan_verification == "verified"`, plus a mismatched-model rejection;
+  a hardcoded recompute model fails the suite.
+- The Markdown "Cell plan verification" provenance row is asserted (removing
+  it fails the suite).
+- The malformed-hash matrix additionally rejects a non-`sha256:` prefix
+  (`foo:<64hex>`); an any-prefix normalization fails the suite.
+- The R7 wording now states precisely that the campaign launcher starts from
+  a clean environment and explicitly unsets `OXO_FLOW_AI_CONTEXT_TOKENS`
+  before exporting the frozen §8 values (the §8 command block itself is
+  unchanged), and that the pilot manifest is to confirm that two-key budget.
+
+These are test/wording-only: the instrument bytes are unchanged, so the
+final analysis SHA-256 remains
+`52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4`, and the
+§3/§11 pins are unchanged. No v2 cell has been analyzed.
+
+Unchanged: estimands, alpha = 0.05, seeds 1–3, the three arms and the Arm C
+toggle, the judge layers (a)/(b)/(c), the vague-exclusion policy, the
+negative-control corpus, and the data-collection harness. `run_eval.py`
+remains `de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39`
+and `intents-v2.json` remains
+`11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2`; each
+run records the binary hash it used. §3 and §11 now carry the new analysis
+hash; §12 and §13 remain the historical records of the L3b and L3c
+re-freezes. This re-freeze is pre-analysis; PR-05 remains pending and
+nothing here is confirmatory or publication-ready.

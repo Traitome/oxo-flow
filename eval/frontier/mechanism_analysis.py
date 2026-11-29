@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Mechanism evidence for a frontier campaign (issue #1395).
 
+DEPRECATED FOR PRE-REGISTERED ANALYSIS (L3d of #1445). This module is a
+historical mechanism-evidence helper, NOT the pre-registered analysis
+instrument and NOT hash-pinned by the v2 pre-registration. Its per-protocol
+predicate is narrower than pre-registration §6 and its comparison shapes
+predate the exact-primary contract. Use
+``eval/frontier/statistical_report.py`` for any pre-registered estimand;
+numbers from this module are non-pre-registered and must not be quoted as
+such. The implementation is retained unchanged only so historical mechanism
+reports remain reproducible.
+
 Reads a completed ``results.json`` plus its per-cell ``session.json`` and
 ``cli.log`` archives and writes one machine-readable mechanism report:
 
