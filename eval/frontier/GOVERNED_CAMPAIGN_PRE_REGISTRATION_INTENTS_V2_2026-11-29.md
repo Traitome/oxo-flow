@@ -4,8 +4,10 @@
 research-harness pre-registration, not an independent reviewer sign-off,
 not a governed Gate-3 pass, and not a confirmatory or publication claim.
 PR-05 remains pending. No AI/provider call was made while preparing this
-note (the only provider call since is the post-freeze §4 liveness probe
-recorded in §13), and **no campaign has run on intent set v2**. The 2026-11-28
+note; the campaign's provider calls are recorded in §15, and **the v2
+campaign has been executed (attempt 4,
+2026-11-29/30); §15 records all attempts, the outage, and the analyzed
+dataset**. The 2026-11-28
 campaign's results remain a v1 development-set execution. The L3b
 re-freeze (fixture `forbids`, cumulative judging layers, negative-control
 corpus) happened before any v2 cell; §12 records the superseded pins.
@@ -84,7 +86,10 @@ Frozen invariants:
     (L3d analysis-instrument re-freeze, including its delta review; the
     L3c pin `eb816116…` is superseded pre-analysis — see §14)
   - `eval/frontier/test_intents_contract.py`
-    `ad547f382fc06ab4aeb57ec30a3a593ee47fd5f341035a95bba1494d4b59a549`
+    `d691aab16693941021f66297cd460d938b6a93c49c3c433cb61220deee661906`
+    (post-execution update: the pre-campaign status assertion was replaced
+    by the execution-record assertion; the fixture/harness/judge bytes are
+    unchanged — see §15)
   - `eval/frontier/test_negative_controls.py`
     `b6d2de48050d4723422d325cda694997c9a34e74e8fc88620d7181ef7afd976d`
     (provider-free judge controls; pinned because it re-verifies the
@@ -567,3 +572,62 @@ run records the binary hash it used. §3 and §11 now carry the new analysis
 hash; §12 and §13 remain the historical records of the L3b and L3c
 re-freezes. This re-freeze is pre-analysis; PR-05 remains pending and
 nothing here is confirmatory or publication-ready.
+
+## 15. Execution record (2026-11-29/30; not a re-freeze)
+
+The v2 campaign has been executed. This section is a factual record; the
+frozen design (§2–§7, §11) is unchanged.
+
+- **Attempt 1 (macOS, stamp `20261129-091844`)**: aborted at 37/324 cells
+  for a planned host migration; not analyzed, not combined.
+- **Attempt 2 (tx-ubuntu, pilots `20261129-100717` and `20261129-101240`)**:
+  the cloud host's path to the provider was intermittently
+  unreachable/closed (TCP SYN timeouts and random zero-token resets; pilot
+  1 lost Arm C, pilot 2 lost Arms A and B). No full campaign was started;
+  the pilots are excluded from every dataset; the host was rejected. The
+  pilot outputs remained on the rejected host and are not committed;
+  this attempt is operator-recorded.
+- **Attempt 3 (macOS, `20261129-193907`)**: aborted at 2/324 cells after an
+  Arm A transport diagnosis; not analyzed, not combined.
+- **Attempt 4 (macOS, `20261129-194255`)**: completed 324/324 cells
+  (108 per arm), `2026-11-29T11:42:55Z` → `2026-11-30T05:01:02Z`. This is
+  the only analyzed dataset. The frozen §8 command and budget were used;
+  the binary was `9b5d5217…`, the harness `de71c53b…`, the fixture
+  `11d4686e…`, and the analysis instrument `52028fb5…`. The run crossed
+  the Monday 09:00–12:00 peak window by explicit operator authorization
+  for this unattended execution.
+- **Provider incident during attempt 4**: **50 zero-token cells overall**
+  (A 19 / B 16 / C 15). A contiguous burst of **42** zero-token cells
+  (A15/B13/C14) occurred `01:24:51–01:51:34Z` (09:24:51–09:51:34 CST)
+  across five intents (`spatial-visium` 3/2/3, `single-cell-multiome`
+  3/3/3, `metagenome-humann-pathways` 3/3/3,
+  `longread-structural-variants` 3/2/3,
+  `gatk-cohort-joint-genotyping` 3/3/2). The wider 01:00–01:51Z window
+  also contains one `hic-cooler` B timeout at 01:05:33Z (a sixth intent).
+  The five-intent slice contains one C-only pass (`gatk` seed 3) and one
+  B-only pass (`longread` seed 1); they cancel in the paired difference,
+  and the remaining pairs are concordant failures. The provider recovered
+  and the run completed. The outage is handled by the pre-registered ITT
+  and per-protocol treatments plus a clearly labeled post-hoc exclusion of
+  the five affected intents.
+- **Results (specified intents, layer (c))**: A 0/99, B 72/99, C 71/99;
+  exact McNemar B vs C b=7, c=8, p=1.0 (Holm p=1.0). Per-protocol B vs C
+  b=4, c=7, p=0.549. Post-hoc outage-excluded (28 intents): B 71/84,
+  C 70/84, b=6, c=7, p=1.0. Full results and evidence:
+  `docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md`
+  and the committed evidence files under
+  `docs/superpowers/audits/data/`. The analysis instrument validated the
+  frozen plan before analysis (fixture/harness/cell-plan hashes, seeds,
+  order, provider/model, execution parameters, judge).
+- **Post-execution contract-test update**: `eval/frontier/test_intents_contract.py`
+  previously asserted the pre-campaign status ("no campaign has run"); after
+  the execution it asserts the execution record instead. The contract test is
+  not a measurement instrument (it does not touch the harness or the judge);
+  its post-execution SHA-256 is
+  `d691aab16693941021f66297cd460d938b6a93c49c3c433cb61220deee661906`, and
+  §3 carries the current value. The fixture, harness, and analysis-instrument
+  bytes are unchanged.
+- **Status**: a pre-registered execution on the development set; NOT held
+  out, NOT confirmatory, NOT publication-ready. PR-05 remains pending. No
+  POSITIVE/NEGATIVE publication decision is claimed. The held-out
+  multi-model campaign remains outstanding and is the L4 requirement.
