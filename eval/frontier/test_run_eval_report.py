@@ -6,9 +6,30 @@ spelling-tolerant fidelity check, and the deterministic cell planner used
 by the interleaved run order.
 """
 
+import re
 import unittest
 
 import run_eval
+
+# A README alias entry: a chain of backticked spellings separated by `/`,
+# e.g. `cellranger`/`Cell Ranger`. Whitespace around the separator is
+# tolerated so a wrapped line cannot silently hide an entry.
+_ALIAS_CHAIN = re.compile(r"`([^`]+)`(?:\s*/\s*`([^`]+)`)+")
+
+
+def _readme_alias_entries():
+    """Map each README alias chain's first spelling to all its spellings."""
+    readme = " ".join(
+        (run_eval.HERE / "README.md").read_text().split()
+    ).lower()
+    entries: dict[str, set[str]] = {}
+    for match in _ALIAS_CHAIN.finditer(readme):
+        segments = [
+            segment.strip().strip("`")
+            for segment in re.split(r"`\s*/\s*`", match.group(0))
+        ]
+        entries.setdefault(segments[0], set()).update(segments)
+    return entries
 
 
 def _run(intent_id, tier, *, vague=False, success=None, gates=None,
@@ -91,6 +112,11 @@ class FidelityMatchingTests(unittest.TestCase):
         "metaphlan": {"metaphlan4"},
         "spaceranger": {"space ranger"},
         "cellranger-arc": {"cell ranger arc"},
+        # v3 spellings (independent v3 intent audit §4.C8 / §4.D2).
+        "bwameth": {"bwa-meth"},
+        "cellranger": {"cell ranger"},
+        "sicer2": {"sicer"},
+        "maxbin2": {"run_maxbin", "run_maxbin.pl"},
     }
 
     def test_case_and_separator_variants_match_within_a_name(self):
@@ -153,13 +179,20 @@ class FidelityMatchingTests(unittest.TestCase):
     def test_alias_registry_is_closed_and_documented(self):
         registry = {key: set(value) for key, value in run_eval.TOOL_ALIASES.items()}
         self.assertEqual(registry, self.EXPECTED_ALIASES)
-        readme = " ".join(
-            (run_eval.HERE / "README.md").read_text().split()
-        ).lower()
+        entries = _readme_alias_entries()
         for canonical, aliases in self.EXPECTED_ALIASES.items():
-            self.assertIn(canonical, readme)
+            # Per-entry, not a raw substring: the `cellranger` entry cannot
+            # be satisfied by the separate `cellranger-arc` chain, so
+            # deleting an explicit entry fails this test.
+            self.assertIn(canonical, entries,
+                          f"README has no alias entry for {canonical!r}")
+            documented = entries[canonical]
             for alias in aliases:
-                self.assertIn(alias, readme)
+                self.assertTrue(
+                    any(alias in segment for segment in documented),
+                    f"{alias!r} is not documented under the {canonical!r} "
+                    f"README entry: {sorted(documented)}",
+                )
 
     def test_alternates_or_into_one_requirement(self):
         self.assertEqual(

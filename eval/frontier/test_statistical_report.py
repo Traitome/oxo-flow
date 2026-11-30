@@ -132,7 +132,11 @@ def frozen_campaign_metadata(model="test-model"):
         "intents_version": "v2",
         # run_eval's helpers return the recorded `sha256:`-prefixed form.
         "intents_sha256": run_eval.sha256_file(FIXTURE_PATH),
-        "harness_sha256": run_eval.sha256_file(Path(run_eval.__file__)),
+        # The synthetic campaign models the FROZEN v2 execution, so it
+        # records the harness identity that run produced — not the current
+        # worktree file, which gains judge layers for later intent sets
+        # (the instrument's pin stays the v2 campaign's evidence).
+        "harness_sha256": "sha256:" + statistical_report.FROZEN_HARNESS_SHA256,
         "binary_sha256": run_eval.sha256_file(
             Path(statistical_report.__file__)
         ),

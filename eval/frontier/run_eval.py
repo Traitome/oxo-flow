@@ -36,13 +36,21 @@ judge), so the numbers are cheap and the judging is reproducible:
     (b) gates + fidelity  (a) AND every `requires` entry is named in the
                           artifact (normalized, boundary-aware text match)
     (c) gates + fidelity  (b) AND no `forbids` entry is named (the narrow
-        + method guard    per-intent wrong-method guard; v2 only)
+        + method guard    per-intent wrong-method guard; v2)
+    (d) gates + fidelity  (c) AND every declared `method_steps` entry has
+        + method steps    at least one of its `any_of` spellings named in
+        + method guard    the artifact (v3)
 
-Layer (c) is the primary success outcome for intent set v2. These layers
-certify engine-acceptable structure and tool-name presence (plus the
-absence of declared wrong methods); they do NOT certify scientific,
-methodological, or execution correctness. See README.md "Judging
-semantics" and the negative-control corpus under `negative_controls/`.
+Layer (c) is the primary success outcome for intent set v2. Layer (d) is
+the intended primary outcome for intent set v3, whose intents add an
+optional `method_steps` list of `{id, description, any_of, reason}`
+entries; a fixture that declares no method steps (v1/v2) has layer (d)
+equal to layer (c) by construction. Every layer is a deterministic text
+proxy: a comment or an `echo` that names a tool/method satisfies it, so
+the judge certifies named-tool/method presence, NOT that a step is
+executed or that the method is scientifically correct. See README.md
+"Judging semantics" and the negative-control corpus under
+`negative_controls/`.
 
 The unconstrained arm is pinned to temperature 0 where the provider honors
 it but is not fully reproducible across providers/runs (the syntax-only /
@@ -111,20 +119,32 @@ INTENT_SETS = {
 DEFAULT_INTENT_VERSION = "v2"
 TIERS = ("easy", "medium", "hard")
 
-# Canonical `requires` spellings for v2. A contract test pins every v2
+# Canonical `requires` spellings. A contract test pins every v2
 # alternative to this set so package/executable drift cannot re-enter the
-# fixture. `TOOL_ALIASES` maps a canonical requirement to other spellings a
-# correct workflow may use; the fidelity check accepts both directions.
+# fixture. The v3 union (independent v3 intent audit §4.D1, computed from
+# the audited v3 fixture's literal `requires` spellings) is merged in
+# rather than replacing v2's names, so both frozen fixtures validate
+# against one registry. `TOOL_ALIASES` maps a canonical requirement to
+# other spellings a correct workflow may use; the fidelity check accepts
+# both directions.
 CANONICAL_REQUIRED_TOOLS = frozenset({
-    "bcftools", "bismark", "bowtie2", "bracken", "bwa", "bwa-mem2",
-    "cellranger-arc", "clair3", "cnvkit", "cooler", "cutadapt", "dada2",
-    "deeptools", "deseq2", "fastp", "fastqc", "fastq-screen", "featurecounts",
-    "filtlong", "flye", "gatk", "hisat2", "humann", "kraken2", "krona",
-    "macs2", "macs3", "manta", "medaka", "megahit", "metaphlan", "minimap2",
-    "multiqc", "nanoplot", "pairix", "pairtools", "picard", "prodigal",
-    "quast", "rctd", "salmon", "samtools", "seacr", "seurat", "signac",
-    "sniffles2", "snpeff", "spaceranger", "spades", "star", "strelka2",
-    "stringtie",
+    "amrfinder", "batchelor", "baysor", "bbduk", "bcftools", "bedtools",
+    "bismark", "bowtie", "bowtie2", "bracken", "busco", "bwa", "bwa-mem2",
+    "bwameth", "cellranger", "cellranger-arc", "centrifuge", "checkm",
+    "chopper", "clair3", "cnvkit", "cooler", "cutadapt", "dada2",
+    "deeptools", "deepvariant", "deseq2", "diffbind", "fastp",
+    "fastq-screen", "fastqc", "featurecounts", "filtlong", "flye",
+    "freebayes", "gatk", "genrich", "glimpse2", "hifiasm", "hisat2",
+    "humann", "juicer", "kallisto", "kraken2", "krona", "macs2", "macs3",
+    "manta", "maxbin2", "medaka", "megahit", "metaphlan", "methyldackel",
+    "methylkit", "minimap2", "mirdeep2", "mothur", "multiqc", "nanoplot",
+    "nanostat", "pairix", "pairtools", "pbsv", "picard", "prodigal",
+    "purge_dups", "quast", "rctd", "rmats", "rsem", "salmon", "samtools",
+    "scanpy", "scater", "scdblfinder", "scran", "seacr", "seurat",
+    "shapeit5", "sicer2", "signac", "sniffles2", "snpeff", "sortmerna",
+    "spaceranger", "spades", "squidpy", "star", "star-fusion", "strelka2",
+    "stringtie", "tobias", "trim-galore", "trimmomatic", "unicycler",
+    "varscan", "vep", "vsearch", "whatshap",
 })
 TOOL_ALIASES = {
     "featurecounts": ("subread",),
@@ -146,6 +166,19 @@ TOOL_ALIASES = {
     "metaphlan": ("metaphlan4",),
     "spaceranger": ("space ranger",),
     "cellranger-arc": ("cell ranger arc",),
+    # v3 aliases (independent v3 intent audit §4.C8 / §4.D2). These are the
+    # packaged/executable spellings an artifact may legitimately use for a
+    # canonical `requires` name: the bisulfite aligner's conda package
+    # (`bwa-meth`; its executable `bwameth.py` already matches the canonical
+    # spelling), Cell Ranger as two words, SICER2's `sicer` executable, and
+    # MaxBin2's `run_MaxBin.pl` script. The separator-flexible matcher covers
+    # `run_MaxBin.pl` from the `run_maxbin` alias. `bwameth` is NOT satisfied
+    # by plain `bwa` (a distinct token), and the `bwa` forbids guard keeps
+    # its documented `bwa-meth` compound exception (FORBID_COMPOUND_SUFFIXES).
+    "bwameth": ("bwa-meth",),
+    "cellranger": ("cell ranger",),
+    "sicer2": ("sicer",),
+    "maxbin2": ("run_maxbin", "run_maxbin.pl"),
 }
 
 # Documented compound names a forbidden token must NOT match: the legitimate
@@ -155,6 +188,16 @@ TOOL_ALIASES = {
 # so the WGBS guard must not fire on the package/environment spelling.
 FORBID_COMPOUND_SUFFIXES = {
     "bwa": ("meth",),
+}
+
+# Documented compound names a REQUIRED tool must NOT match (the fidelity
+# counterpart of FORBID_COMPOUND_SUFFIXES). Cell Ranger ARC is a distinct
+# multiome product from the scRNA-seq Cell Ranger requirement, so
+# `cellranger`/`cell ranger` must not be satisfied by `cellranger-arc` or
+# `Cell Ranger ARC` text. The exclusion is one-directional: the ARC tool
+# remains its own canonical requirement (v2's scATAC intent requires it).
+REQUIRE_COMPOUND_SUFFIXES = {
+    "cellranger": ("arc",),
 }
 
 # USD per 1M tokens. Defaults mirror the repo's own cost constant
@@ -418,12 +461,23 @@ def missing_required_tools(text: str, requires: list[str]) -> list[str]:
 
     This is the single fidelity implementation used by the live harness
     and by `test_intents_contract.py` (which asserts every v2 requirement
-    is named in its own intent text).
+    is named in its own intent text). Documented compound exclusions
+    (``REQUIRE_COMPOUND_SUFFIXES``) apply per accepted spelling: requiring
+    ``cellranger`` is not satisfied by the distinct Cell Ranger ARC
+    product (``cellranger-arc`` / ``Cell Ranger ARC``), while requiring
+    ``cellranger-arc`` still accepts it.
     """
     haystack = text.lower()
     missing = []
     for group in requires:
-        patterns = _name_patterns(requirement_alternatives(group))
+        patterns: list[str] = []
+        for name in requirement_alternatives(group):
+            patterns.extend(_name_patterns(
+                [name],
+                not_followed_by=REQUIRE_COMPOUND_SUFFIXES.get(
+                    _canonical_requirement_name(name), ()
+                ),
+            ))
         if not any(re.search(pattern, haystack) for pattern in patterns):
             missing.append(group)
     return missing
@@ -462,55 +516,157 @@ def forbidden_methods_present(text: str, forbids: list[str]) -> list[str]:
     return found
 
 
+def method_steps_missing(text: str, steps: list[dict]) -> list[str]:
+    """Return the ids of method steps whose `any_of` spellings are all absent.
+
+    This is layer (d)'s text check (v3): one step passes when at least one
+    of its `any_of` alternatives is named anywhere in the artifact. The
+    per-spelling regex is built by the same `_name_patterns` helper the
+    fidelity check uses, so boundary and separator semantics cannot drift
+    between the two layers: `fastq-screen` matches `fastq_screen` and
+    `FastQ Screen`, `bismark` matches `bismark_genome_preparation`, but
+    `fast processing` does not satisfy `fastp` and `STARsolo` does not
+    satisfy `star`.
+
+    Matching is textual presence over the whole artifact, the same proxy
+    the other layers use: a comment or an `echo` that names the step's
+    keyword satisfies it. Layer (d) certifies that the named method steps
+    appear, not that they are executed (or executed correctly), and not
+    that the method is scientifically valid.
+    """
+    haystack = text.lower()
+    missing = []
+    for step in steps:
+        patterns = _name_patterns(step.get("any_of", []))
+        if not any(re.search(pattern, haystack) for pattern in patterns):
+            missing.append(step["id"])
+    return missing
+
+
 def judge_workflow(text: str, spec: dict, gates: dict) -> dict:
     """Score one artifact under the cumulative judge layers.
 
     (a) ``gates_only_pass`` — every static gate passed.
     (b) ``gates_fidelity_pass`` — (a) AND every ``requires`` entry appears.
-    (c) ``success`` — (b) AND no ``forbids`` entry appears (method guard).
+    (c) ``success`` for v1/v2 — (b) AND no ``forbids`` entry appears
+        (method guard).
+    (d) ``success`` for v3 — (c) AND every declared ``method_steps`` entry
+        has one of its ``any_of`` spellings named (method contract).
 
-    ``fidelity_pass`` and ``method_guard_pass`` are also returned as the
-    independent text verdicts the layers compose, plus the failure detail
-    (``missing_required_tools`` / ``method_forbidden``). This is the single
-    judging implementation used by the live cell loop and by the
-    provider-free negative-control tests, so the reported decomposition
-    cannot drift from the campaign verdict.
+    ``fidelity_pass``, ``method_guard_pass`` and ``method_steps_pass`` are
+    also returned as the independent text verdicts the layers compose,
+    plus the failure detail (``missing_required_tools`` /
+    ``method_forbidden`` / ``method_steps_missing``). A spec without
+    ``method_steps`` has ``method_steps_pass = True`` and an empty
+    ``method_steps_missing``, so layer (d) equals layer (c) for v1/v2
+    fixtures. This is the single judging implementation used by the live
+    cell loop and by the provider-free negative-control tests, so the
+    reported decomposition cannot drift from the campaign verdict.
     """
     gates_only_pass = bool(gates) and all(
         gate.get("pass", False) for gate in gates.values()
     )
     missing = missing_required_tools(text, spec.get("requires", []))
     forbidden = forbidden_methods_present(text, spec.get("forbids", []))
+    steps_missing = method_steps_missing(text, spec.get("method_steps", []))
     fidelity_pass = not missing
     method_guard_pass = not forbidden
+    method_steps_pass = not steps_missing
     return {
         "gates_only_pass": gates_only_pass,
         "fidelity_pass": fidelity_pass,
         "method_guard_pass": method_guard_pass,
         "gates_fidelity_pass": gates_only_pass and fidelity_pass,
-        "success": gates_only_pass and fidelity_pass and method_guard_pass,
+        "success": (gates_only_pass and fidelity_pass and method_guard_pass
+                    and method_steps_pass),
         "missing_required_tools": missing,
         "method_forbidden": forbidden,
+        "method_steps_pass": method_steps_pass,
+        "method_steps_missing": steps_missing,
     }
 
 
-def judge_metadata(intents: list[dict]) -> dict:
+def judge_metadata(intents: list[dict],
+                   method_steps_declared: bool | None = None) -> dict:
     """The judge's declared scope, recorded in the campaign results.json.
 
     `method_guard` lists every intent that declares a forbidden method, so a
     reader can tell which cells the guard applied to (all others are "no
     declaration" and have layer (c) equal to layer (b)).
+
+    A fixture that declares any `method_steps` is judged as **judge v3**:
+    the layer list gains (d) and the primary layer becomes
+    `gates_fidelity_method_steps_method_guard`. `method_steps` maps each
+    intent id to its declared step ids for the same scope-visibility
+    reason. Fixtures without method steps keep the v2 metadata byte for
+    byte (three layers, primary layer (c)).
+
+    ``method_steps_declared`` lets the caller base the version on the full
+    loaded fixture rather than a filtered campaign subset; when omitted the
+    version is derived from ``intents``.
     """
-    return {
-        "version": "v2",
-        "layers": ["gates_only", "gates_fidelity",
-                   "gates_fidelity_method_guard"],
-        "primary_layer": "gates_fidelity_method_guard",
+    if method_steps_declared is None:
+        method_steps_declared = any(row.get("method_steps") for row in intents)
+    metadata = {
+        "version": "v3" if method_steps_declared else "v2",
+        "layers": (
+            ["gates_only", "gates_fidelity", "gates_fidelity_method_guard",
+             "gates_fidelity_method_steps_method_guard"]
+            if method_steps_declared else
+            ["gates_only", "gates_fidelity", "gates_fidelity_method_guard"]
+        ),
+        "primary_layer": (
+            "gates_fidelity_method_steps_method_guard"
+            if method_steps_declared else "gates_fidelity_method_guard"
+        ),
         "method_guard": {
             row["id"]: row["forbids"]
             for row in intents if row.get("forbids")
         },
     }
+    if method_steps_declared:
+        metadata["method_steps"] = {
+            row["id"]: [step["id"] for step in row["method_steps"]]
+            for row in intents if row.get("method_steps")
+        }
+    return metadata
+
+
+def _validate_method_steps(context: str, steps: object) -> None:
+    """Validate an intent's optional v3 `method_steps` method contract.
+
+    Shape only: each entry must carry a non-empty `id` (unique within the
+    intent), a non-empty `description`, a non-empty `any_of` list of
+    non-empty spelling patterns, and a non-empty `reason`. Layer (d)
+    evaluates `any_of` with the fidelity matcher (boundary-aware,
+    case/separator-flexible); an entry whose patterns are all absent fails
+    the step.
+    """
+    if not isinstance(steps, list):
+        raise ValueError(f"{context}: 'method_steps' must be a list")
+    seen_ids: set[str] = set()
+    for index, step in enumerate(steps):
+        step_context = f"{context} method_steps[{index}]"
+        if not isinstance(step, dict):
+            raise ValueError(f"{step_context}: must be a JSON object")
+        step_id = step.get("id")
+        if not isinstance(step_id, str) or not step_id.strip():
+            raise ValueError(f"{step_context}: missing or empty id")
+        if step_id in seen_ids:
+            raise ValueError(f"{step_context}: duplicate step id {step_id!r}")
+        seen_ids.add(step_id)
+        for key in ("description", "reason"):
+            value = step.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{step_context}: missing or empty {key}")
+        any_of = step.get("any_of")
+        if not isinstance(any_of, list) or not any_of:
+            raise ValueError(f"{step_context}: 'any_of' must be a non-empty list")
+        for pattern in any_of:
+            if not isinstance(pattern, str) or not pattern.strip():
+                raise ValueError(
+                    f"{step_context}: invalid any_of entry {pattern!r}"
+                )
 
 
 def validate_intents_payload(payload: object,
@@ -520,13 +676,19 @@ def validate_intents_payload(payload: object,
     Enforced invariants: a JSON object with a non-empty `intents` array;
     every row carries non-empty id/tier/domain/intent; tiers are known;
     ids are unique; `requires` is a list of non-empty `|` groups; the
-    optional `forbids` guard is a list of non-empty spellings; `vague` is
-    a bool; vague intents carry an empty `requires` and `forbids`; and
-    specified intents carry at least one requirement. With
-    ``forbid_duplicate_recipes`` (v2 and later), no two specified intents
-    may share the same normalized tool recipe — the `chipseq-broad`
+    optional `forbids` guard is a list of non-empty spellings; the
+    optional v3 `method_steps` method contract is a list of entries with
+    a non-empty, intent-unique `id`, a non-empty `description`, a
+    non-empty `any_of` list of non-empty strings, and a non-empty
+    `reason`; `vague` is a bool; vague intents carry an empty `requires`,
+    `forbids`, and `method_steps` list; and specified intents carry at
+    least one requirement.
+    With ``forbid_duplicate_recipes`` (v2 and later), no two specified
+    intents may share the same normalized tool recipe — the `chipseq-broad`
     duplicate finding. The historical v1 fixture deliberately keeps its
     duplicate and is loaded without that check.
+    Fixtures without `method_steps` (v1/v2) stay valid and are judged
+    exactly as before.
     Semantic checks (canonical spellings, requires/text alignment) are
     version-specific and live in `validate_requires_alignment`.
     """
@@ -575,6 +737,12 @@ def validate_intents_payload(payload: object,
             if not isinstance(entry, str) or not entry.strip():
                 raise ValueError(f"{context}: invalid forbids entry {entry!r}")
 
+        # Optional v3 method contract (shape only; layer (d) evaluates the
+        # `any_of` patterns with the shared fidelity matcher). Absent on
+        # v1/v2 fixtures, which therefore judge exactly as before.
+        if "method_steps" in row:
+            _validate_method_steps(context, row["method_steps"])
+
         vague = row.get("vague", False)
         if not isinstance(vague, bool):
             raise ValueError(f"{context}: 'vague' must be a boolean")
@@ -586,6 +754,14 @@ def validate_intents_payload(payload: object,
             if forbids:
                 raise ValueError(
                     f"{context}: vague intents must carry an empty forbids list"
+                )
+            # The v3 design contract: a vague cell has no assay to judge, so
+            # a non-empty method-step list is a fixture error (an empty list
+            # is accepted). `_validate_method_steps` already checked shape.
+            if row.get("method_steps"):
+                raise ValueError(
+                    f"{context}: vague intents must carry an empty "
+                    "method_steps list"
                 )
             continue
         if not requires:
@@ -1017,11 +1193,28 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
     Shared by the live campaign and `--report-only` so a re-aggregation can
     never drift from the run-time one. Rows whose generation timed out carry
     `wall_s = None`; they count as 0 s here instead of poisoning the sum.
+
+    v3 campaign rows carry a layer-(d) `method_steps_pass` verdict; v1/v2
+    rows do not, so the v2 report (three-layer decomposition) stays
+    byte-identical. Layer (d) is a named-step text proxy, stated as such
+    in the v3 report.
     """
+    # A row's layer-(d) verdict marks a v3 campaign; absent on v1/v2 rows.
+    has_method_steps = any("method_steps_pass" in r for r in runs)
+    if has_method_steps:
+        judge_summary = (
+            "(a) gates → (b) gates + named-tool fidelity → (c) gates + "
+            "fidelity + method guard → (d) gates + fidelity + method steps "
+            "+ method guard; the primary outcome is layer (d)"
+        )
+    else:
+        judge_summary = (
+            "(a) gates → (b) gates + named-tool fidelity → (c) gates + "
+            "fidelity + method guard; the primary outcome is layer (c)"
+        )
     lines = ["# AI generation benchmark report", "",
-             f"Stamp: `{stamp}` · binary: `{binary}` · judge: (a) gates → "
-             "(b) gates + named-tool fidelity → (c) gates + fidelity + "
-             "method guard; the primary outcome is layer (c)", ""]
+             f"Stamp: `{stamp}` · binary: `{binary}` · judge: {judge_summary}",
+             ""]
     if not any("method_guard_pass" in r for r in runs):
         # Historical rows were judged before the v2 method guard existed.
         # Say so instead of presenting layer (c) as if it had been applied.
@@ -1037,6 +1230,14 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
         lines += [
             "> No intent in this campaign declares a forbidden method; "
             "layer (c) equals layer (b).",
+            "",
+        ]
+    if has_method_steps:
+        lines += [
+            "> Layer (d) certifies that each named method step's keyword "
+            "appears in the artifact (boundary-aware text match); a comment "
+            "or an `echo` can satisfy a step. It is a proxy, not execution "
+            "or scientific proof.",
             "",
         ]
     groups: dict[tuple, list] = {}
@@ -1065,9 +1266,24 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                 "fid": sum(r["fidelity_pass"] for r in subset),
                 "gf": sum(r["all_gates_pass"] and r["fidelity_pass"] for r in subset),
                 "guard": sum(r.get("method_guard_pass", True) for r in subset),
+                "steps": sum(r.get("method_steps_pass", True) for r in subset),
                 "blocked": sum(
                     r["all_gates_pass"] and r["fidelity_pass"]
                     and not r.get("method_guard_pass", True)
+                    for r in subset
+                ),
+                "blocked_steps": sum(
+                    r["all_gates_pass"] and r["fidelity_pass"]
+                    and r.get("method_guard_pass", True)
+                    and not r.get("method_steps_pass", True)
+                    for r in subset
+                ),
+                # Layer (c): for v3 rows this is no longer `success`, which
+                # accumulates layer (d); v1/v2 rows have no steps to fail,
+                # so c == ok there.
+                "c": sum(
+                    r["all_gates_pass"] and r["fidelity_pass"]
+                    and r.get("method_guard_pass", True)
                     for r in subset
                 ),
                 "ok": sum(r["success"] for r in subset),
@@ -1075,6 +1291,10 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
 
         spec = gate_counts(specified)
         total = gate_counts(rs)
+        success_label = ("gates ∧ fidelity ∧ method steps ∧ method guard"
+                         if has_method_steps else
+                         "gates ∧ fidelity ∧ method guard")
+
         def line(label: str, c: dict[str, int]) -> str:
             denom = max(c["n"], 1)
             return (
@@ -1082,12 +1302,30 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                 f"dry-run {c['d']}/{c['n']}, lint {c['l']}/{c['n']}, "
                 f"**all-gates {c['all']}/{c['n']}** ({c['all'] / denom:.0%}); "
                 f"fidelity {c['fid']}/{c['n']}; "
-                f"**success (gates ∧ fidelity ∧ method guard) {c['ok']}/{c['n']}** "
+                f"**success ({success_label}) {c['ok']}/{c['n']}** "
                 f"({c['ok'] / denom:.0%})"
             )
 
         def decomposition(label: str, c: dict[str, int]) -> str:
             denom = max(c["n"], 1)
+            if has_method_steps:
+                return (
+                    f"- success decomposition ({label}): "
+                    f"(a) gates only {c['all']}/{c['n']} "
+                    f"({c['all'] / denom:.0%}); "
+                    f"(b) gates + fidelity {c['gf']}/{c['n']} "
+                    f"({c['gf'] / denom:.0%}); "
+                    f"(c) gates + fidelity + method guard {c['c']}/{c['n']} "
+                    f"({c['c'] / denom:.0%}); "
+                    f"(d) gates + fidelity + method steps + method guard "
+                    f"{c['ok']}/{c['n']} ({c['ok'] / denom:.0%}). "
+                    f"Method guard: {c['guard']}/{c['n']} pass; "
+                    f"{c['blocked']}/{c['n']} cell(s) reach layer (b) and fail "
+                    "the guard (steps not evaluated); "
+                    f"method steps: {c['steps']}/{c['n']} pass; "
+                    f"{c['blocked_steps']}/{c['n']} cell(s) reach layer (c) "
+                    "and fail only the method steps"
+                )
             return (
                 f"- success decomposition ({label}): "
                 f"(a) gates only {c['all']}/{c['n']} "
@@ -1118,7 +1356,7 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
             f"- est. cost: ${cost:.4f} (price table {PRICE_PER_MTOK.get(model, PRICE_PER_MTOK['*'])}/Mtok)",
             f"- wall: mean {sum(wall) / max(n, 1):.0f}s, max {max(wall or [0]):.0f}s",
             "",
-            "| tier (specified only) | success (gates ∧ fidelity ∧ method guard) | runs |",
+            f"| tier (specified only) | success ({success_label}) | runs |",
             "|---|---|---|",
         ]
         for tier in ("easy", "medium", "hard"):
@@ -1132,11 +1370,18 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                 f"| vague (separate; not compared to tiers) | "
                 f"{vp}/{len(vague)} | {len(vague)} |"
             )
-        lines += [
-            "",
-            "| intent | tier | gates | fidelity | method guard | tok in | tok out | wall s | note |",
-            "|---|---|---|---|---|---|---|---|---|",
-        ]
+        if has_method_steps:
+            lines += [
+                "",
+                "| intent | tier | gates | fidelity | method guard | method steps | tok in | tok out | wall s | note |",
+                "|---|---|---|---|---|---|---|---|---|---|",
+            ]
+        else:
+            lines += [
+                "",
+                "| intent | tier | gates | fidelity | method guard | tok in | tok out | wall s | note |",
+                "|---|---|---|---|---|---|---|---|---|",
+            ]
         for r in rs:
             note = r.get("error") or ""
             if r["missing_required_tools"]:
@@ -1144,14 +1389,28 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
             forbidden = r.get("method_forbidden") or []
             if forbidden:
                 note = (note + " forbidden:" + ",".join(forbidden)).strip()
+            if r.get("method_steps_missing"):
+                note = (note + " missing-steps:"
+                        + ",".join(r["method_steps_missing"])).strip()
             guard = ("—" if not r.get("forbids")
                      else "✅" if r.get("method_guard_pass", True) else "❌")
-            lines.append(
-                f"| {r['intent_id']} | {r['tier']} | "
-                f"{'✅' if r['all_gates_pass'] else '❌'} | "
-                f"{'✅' if r['fidelity_pass'] else '❌'} | {guard} | "
-                f"{r['input_tokens']:,} | {r['output_tokens']:,} | "
-                f"{r.get('wall_s', '')} | {note[:60]} |")
+            if has_method_steps:
+                steps = ("—" if not r.get("method_steps")
+                         else "✅" if r.get("method_steps_pass", True) else "❌")
+                lines.append(
+                    f"| {r['intent_id']} | {r['tier']} | "
+                    f"{'✅' if r['all_gates_pass'] else '❌'} | "
+                    f"{'✅' if r['fidelity_pass'] else '❌'} | {guard} | "
+                    f"{steps} | "
+                    f"{r['input_tokens']:,} | {r['output_tokens']:,} | "
+                    f"{r.get('wall_s', '')} | {note[:60]} |")
+            else:
+                lines.append(
+                    f"| {r['intent_id']} | {r['tier']} | "
+                    f"{'✅' if r['all_gates_pass'] else '❌'} | "
+                    f"{'✅' if r['fidelity_pass'] else '❌'} | {guard} | "
+                    f"{r['input_tokens']:,} | {r['output_tokens']:,} | "
+                    f"{r.get('wall_s', '')} | {note[:60]} |")
         lines.append("")
     return "\n".join(lines)
 
@@ -1320,6 +1579,12 @@ def main() -> None:
         method_guard = validate_forbidden_methods(payload["intents"])
         if method_guard:
             sys.exit("invalid v2 method guard:\n  " + "\n  ".join(method_guard))
+    # The judge version is a property of the loaded fixture: any declared
+    # method step makes it judge v3 (layer (d) is then primary), even when a
+    # later --filter drops the step-declaring intents from this campaign.
+    method_steps_declared = any(
+        row.get("method_steps") for row in payload["intents"]
+    )
     intents = payload["intents"]
     if args.filter:
         keep = {x.strip() for x in args.filter.split(",")}
@@ -1364,6 +1629,14 @@ def main() -> None:
             wf.read_text() if wf else "", spec, gates
         )
         missing_tools = judgment["missing_required_tools"]
+        # v3 campaign rows record the declared method steps and their layer
+        # (d) verdict; v2 rows omit these keys so their results.json shape
+        # (and report.md) stays exactly as before.
+        method_fields = ({
+            "method_steps": spec.get("method_steps", []),
+            "method_steps_pass": judgment["method_steps_pass"],
+            "method_steps_missing": judgment["method_steps_missing"],
+        } if method_steps_declared else {})
         result = {
             "intent_id": spec["id"], "tier": spec["tier"],
             "domain": spec["domain"], "model": model, "variant": variant,
@@ -1379,6 +1652,7 @@ def main() -> None:
             "fidelity_pass": judgment["fidelity_pass"],
             "method_forbidden": judgment["method_forbidden"],
             "method_guard_pass": judgment["method_guard_pass"],
+            **method_fields,
             "success": judgment["success"],
             "workflow_file": str(wf) if wf else None,
             "est_cost_usd": round(cost_usd(model, gen["input_tokens"],
@@ -1386,10 +1660,16 @@ def main() -> None:
         }
         (run_dir / "result.json").write_text(json.dumps(result, indent=2))
         runs.append(result)
+        steps_summary = (
+            "steps=" + ("OK" if result["method_steps_pass"] else
+                        "MISSING:" + ",".join(result["method_steps_missing"]))
+            + " " if method_steps_declared else ""
+        )
         print(f"    generated={result['generated']} "
               f"gates={'PASS' if result['all_gates_pass'] else 'FAIL'} "
               f"fidelity={'OK' if result['fidelity_pass'] else 'MISSING:' + ','.join(missing_tools)} "
               f"guard={'OFF' if not result['forbids'] else ('OK' if result['method_guard_pass'] else 'FORBIDDEN:' + ','.join(result['method_forbidden']))} "
+              f"{steps_summary}"
               f"tok(in/out)={result['input_tokens']}/{result['output_tokens']} "
               f"wall={result.get('wall_s')}s", flush=True)
         time.sleep(args.sleep)
@@ -1411,9 +1691,11 @@ def main() -> None:
         "intents_version": intents_version,
         "intents_sha256": sha256_file(intents_path),
         # The judge's declared scope travels with the campaign: layer (c) is
-        # the primary outcome; `method_guard` lists every intent that
-        # declares a forbidden method.
-        "judge": judge_metadata(intents),
+        # the v2 primary outcome, layer (d) (method steps) the v3 one;
+        # `method_guard` lists every intent that declares a forbidden
+        # method, and v3 metadata also maps each intent's declared steps.
+        "judge": judge_metadata(intents,
+                                method_steps_declared=method_steps_declared),
         "run_order": args.order,
         "cell_plan_sha256": cell_plan_digest(cells),
         "budget_env": {key: os.environ[key] for key in BUDGET_ENV_VARS

@@ -51,10 +51,15 @@ and `first array` does not match `star`). The closed semantic alias set is
 `strelka2`/`strelka`/`configureStrelkaSomaticWorkflow`,
 `manta`/`configManta`, `sniffles2`/`sniffles`, `star`/`STARsolo`,
 `humann`/`HUMAnN3`, `metaphlan`/`MetaPhlAn4`,
-`spaceranger`/`Space Ranger`, `cellranger-arc`/`Cell Ranger ARC`;
-`picard|gatk` alternates cover tools GATK4 absorbed. This is a text check
-— it detects a workflow that never names a required tool, not biological
-correctness.
+`spaceranger`/`Space Ranger`, `cellranger`/`Cell Ranger`,
+`cellranger-arc`/`Cell Ranger ARC`, `bwameth`/`bwa-meth`,
+`sicer2`/`sicer`, `maxbin2`/`run_MaxBin.pl`;
+`picard|gatk` alternates cover tools GATK4 absorbed. `cellranger` is
+deliberately not satisfied by the Cell Ranger ARC product
+(`cellranger-arc`/`Cell Ranger ARC`), a distinct multiome assay;
+`cellranger-arc` remains its own canonical requirement. This is a text
+check — it detects a workflow that never names a required tool, not
+biological correctness.
 
 Method guard (v2, layer c): an intent may declare an optional `forbids`
 list naming a tool/method that the independent intent audit identified as
