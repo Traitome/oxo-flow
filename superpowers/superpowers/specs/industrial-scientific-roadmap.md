@@ -200,7 +200,26 @@ outputs = { default = "GVCF[compression=bgzip]" }
 
 **Hypothesis**: compiler feedback and biological contracts improve valid first-run synthesis and reduce silent errors relative to unconstrained generation.
 
-The harness now exposes the pre-registered three-arm taxonomy and can run it: `run_eval.py --variants` accepts `unconstrained` (Arm A), `syntax-only` (Arm B), and `full-contract` (Arm C), where B and C go through the same `template --ai` path and differ by the actual engine feedback toggle `--ai-contract-feedback` (issue #1315). Existing fixtures exercise the plumbing, but the ablation has **not been run** — no matched A/B/C data exists yet, so no effect is established (see §3.2 required evidence below):
+The harness exposes the pre-registered three-arm taxonomy and can run it:
+`run_eval.py --variants` accepts `unconstrained` (Arm A), `syntax-only`
+(Arm B), and `full-contract` (Arm C), where B and C go through the same
+`template --ai` path and differ by the actual engine feedback toggle
+`--ai-contract-feedback` (issue #1315). Matched A/B/C data now exists: the
+2026-11-26 non-governed operational run (#1412; 36 intents, one seed;
+Arm A 0/36, B 28/36, C 18/36), the 2026-11-28 governed v1 campaign
+(all-36 convention; A 0/108, B 92/108, C 49/108, confounded by a
+contiguous provider outage), and the 2026-11-29/30 governed v2 campaign
+(specified-intent primary at layer (c): A 0/99, B 72/99, C 71/99; exact
+Arm C-vs-B b=7/c=8, p=1.0; per-protocol N=80, b=4/c=7, p=0.549). Neither
+v1 nor v2 is held out, and v2's C-vs-B was null (C ≈ B), so no
+contract-feedback superiority is established. The outstanding §3.2
+requirement is a **held-out multi-model campaign**: the v3 held-out fixture
+and its pre-registration exist
+(`eval/frontier/intents-v3.json`,
+`eval/frontier/GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md`),
+but that campaign has **not been run**.
+
+The bounded-synthesis components are:
 
 1. **Structured Task Contract & Curation**: Building on `TeamProfile` (`crates/oxo-flow-ai/src/agent/team.rs`), the deterministic Curator grounds candidate tools and versions against the embedded knowledge base (`bioconda_tools.jsonl`, `biotools_overlay.jsonl`, `nfcore_modules.jsonl`, `edam_terms.jsonl`).
 2. **Compiler-in-the-Loop Checks**: Candidate `.oxoflow` artifacts pass schema validation, DAG analysis, `deep_check`, `scientific_preflight`, and `BioTypes` checks inside the orchestrator loop.
@@ -209,9 +228,15 @@ The harness now exposes the pre-registered three-arm taxonomy and can run it: `r
 **Required evidence**:
 
 - Pre-registered held-out intents across modalities and workflow complexity.
-- Fixed models, prompts, tool availability, budgets, and seeds.
-- Matched Arms A/B/C with per-item raw results. (The harness and analysis now emit/pair exactly these three arms — issue #1315 — but no matched run has been collected; this line is NOT yet satisfied.)
-- McNemar and effect-size analysis only after matched data exists.
+  (The v3 held-out fixture and its pre-registration exist; the campaign has
+  not run.)
+- Fixed models, prompts, tool availability, budgets, and seeds. (Frozen in
+  both governed pre-registrations; the v3 campaign has not run.)
+- Matched Arms A/B/C with per-item raw results. (Satisfied for the
+  development-set v1/v2 governed campaigns; the held-out multi-model v3
+  campaign remains outstanding and is the line that is NOT yet satisfied.)
+- McNemar and effect-size analysis only after matched data exists. (Applied
+  to the v1/v2 governed campaigns; the v3 campaign is pending.)
 - Prompt-injection, tool-poisoning, leakage, and unsupported-claim tests.
 
 ### 3.3 Causal Diagnosis and Bounded Repair
