@@ -629,6 +629,59 @@ shell = "touch {config.sample}.trimmed.fq"
     assert_eq!(persisted, 0, "rejected workflow must not create a run row");
 }
 
+/// Issue #1463 F1 web parity: the CLI plan-time E024 gate (an
+/// engine-reserved placeholder the rule declares nothing for) must reject
+/// the run at admission with the same 400 RUN_ERROR shape — not admit it
+/// and fail inside the spawned CLI. `[engine] strict_placeholders = false`
+/// keeps the documented escape hatch working on this surface too.
+#[tokio::test]
+async fn create_run_rejects_unbound_reserved_placeholder_before_persistence() {
+    ensure_db().await;
+    let app = server::build_router("personal");
+    let toml = r#"
+[workflow]
+name = "web-e024-gate"
+
+[[rules]]
+name = "trim"
+output = ["trimmed.fq"]
+shell = "echo hi > trimmed.fq 2> {log}"
+"#;
+
+    let (status, body) = post(
+        &app,
+        "/api/runs",
+        json!({"toml_content": toml, "dry_run": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "RUN_ERROR", "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("engine-reserved placeholders"), "{body}");
+    assert!(message.contains("{log}"), "{body}");
+
+    let persisted: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE workflow_name = 'web-e024-gate'")
+            .fetch_one(oxo_flow_web::infra::db::sqlite::pool())
+            .await
+            .unwrap();
+    assert_eq!(persisted, 0, "rejected workflow must not create a run row");
+
+    // The migration escape hatch is honored: with the execution gate
+    // disabled the same workflow is admitted (the CLI will warn and run).
+    let toml_escape = toml.replace(
+        "name = \"web-e024-gate\"",
+        "name = \"web-e024-gate\"\n\n[engine]\nstrict_placeholders = false",
+    );
+    let (status, body) = post(
+        &app,
+        "/api/runs",
+        json!({"toml_content": toml_escape, "dry_run": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// RB-04 residual (issue #1289) arm (b): the otherwise-identical workflow is
 /// admitted once the referenced key is supplied — here through
 /// `config_overrides`, the same forward path the spawned CLI receives as

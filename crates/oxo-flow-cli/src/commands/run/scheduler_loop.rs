@@ -520,8 +520,25 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             let mut n = |args: std::fmt::Arguments<'_>| {
                 diagnostic_narrate(args, Some(run_log));
             };
+            let was_hold =
+                disk_monitor.last_level() >= oxo_flow_core::scheduler::DiskPressureLevel::Hold;
             let level = disk_monitor.observe(workdir_actual.as_ref(), &mut n);
             let hold = level >= oxo_flow_core::scheduler::DiskPressureLevel::Hold;
+            let threshold_mb = disk_thresholds.map_or(0, |t| t.0);
+            let free_mb = disk_monitor.last_available_mb().unwrap_or(0);
+            // Issue #1463 F5: a hold that engages while rules are in flight
+            // is a structured event, not just a human line — a JSON monitor
+            // must be able to tell "waiting under disk pressure" from
+            // "stuck". The parked (nothing-in-flight) case emits below; do
+            // not double-emit it here.
+            if hold && !was_hold && sched.running_count() > 0 {
+                emit_execution_event(oxo_flow_core::executor::ExecutionEvent::DispatchHeld {
+                    reason: "disk_pressure".to_string(),
+                    free_mb,
+                    threshold_mb,
+                    in_flight: sched.running_count(),
+                });
+            }
 
             // Reclaim BEFORE the Hold-park decision (review F1): a run that
             // starts below the floor — or falls through to Hold within a
@@ -571,6 +588,18 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 // floor, abort budget-abort style — reclaim has already fired
                 // above, before the park decision; if the disk is still full,
                 // no progress is possible.
+                //
+                // Issue #1463 F5: every parked round is a structured
+                // `dispatch_held` heartbeat (bounded: one per
+                // `OXO_FLOW_DISK_TICK_SECS`), so JSON monitors see the run
+                // is waiting on disk rather than wedged. The first hold
+                // iteration and the abort round emit too.
+                emit_execution_event(oxo_flow_core::executor::ExecutionEvent::DispatchHeld {
+                    reason: "disk_pressure".to_string(),
+                    free_mb,
+                    threshold_mb,
+                    in_flight: sched.running_count(),
+                });
                 if disk_hold_rounds >= disk_hold_abort_rounds {
                     {
                         let ck = checkpoint.lock().await;
@@ -1126,7 +1155,21 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     let mut n = |args: std::fmt::Arguments<'_>| {
                         diagnostic_narrate(args, Some(run_log));
                     };
-                    disk_monitor.observe(workdir_actual.as_ref(), &mut n);
+                    let level = disk_monitor.observe(workdir_actual.as_ref(), &mut n);
+                    // Issue #1463 F5: heartbeat while a Hold lasts with
+                    // rules in flight (the parked case is handled at the
+                    // top of the loop, which is re-entered on every park
+                    // tick).
+                    if level >= oxo_flow_core::scheduler::DiskPressureLevel::Hold {
+                        emit_execution_event(
+                            oxo_flow_core::executor::ExecutionEvent::DispatchHeld {
+                                reason: "disk_pressure".to_string(),
+                                free_mb: disk_monitor.last_available_mb().unwrap_or(0),
+                                threshold_mb: disk_thresholds.map_or(0, |t| t.0),
+                                in_flight: sched.running_count(),
+                            },
+                        );
+                    }
                 }
                 None
             }

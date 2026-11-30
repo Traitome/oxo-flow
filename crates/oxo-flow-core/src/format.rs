@@ -474,6 +474,88 @@ pub fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> {
         .collect()
 }
 
+/// E024 (issue #1463 F1): an engine-reserved placeholder the rule can never
+/// bind. `{log}`/`{log[N]}` resolve only from the rule's own `log` field,
+/// `{memory}` only from `memory`/`resources.memory` (or `[defaults] memory`),
+/// and `{chunks}` exists only inside a transform combine stage.
+///
+/// Unlike W041's sample-domain tokens — whose source may simply not be
+/// mounted at lint time — no data or `--samples` selection can ever bind
+/// these: they are pure authoring facts. The rendered command therefore keeps
+/// literal brace text and the execution-time gate fails the rule before it
+/// spawns. Validate/lint report the authoring defect here instead of letting
+/// three static gates exit 0 and `run` fail later.
+///
+/// Conservative by construction: `{chunks}` is skipped for any rule that
+/// declares a `transform` (the combine stage is where expansion injects it),
+/// so a legitimate transform workflow is never flagged.
+#[must_use]
+pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagnostic> {
+    let has_log = rule.log.is_some();
+    let has_memory = rule.effective_memory().is_some() || config.defaults.memory.is_some();
+    let mut diagnostics = Vec::new();
+    let mut seen: std::collections::BTreeSet<String> = Default::default();
+    for text in rule.lint_text_fields() {
+        let scanned = crate::wildcard::strip_shell_comments(text);
+        for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
+            let token = stale.token.as_str();
+            let Some(fix) = crate::executor::placeholder_gate::reserved_placeholder_fix(token)
+            else {
+                continue;
+            };
+            // A declared value binds the token before the gate sees it.
+            if has_log && (token == "{log}" || token.starts_with("{log[")) {
+                continue;
+            }
+            if has_memory && token == "{memory}" {
+                continue;
+            }
+            if token == "{chunks}" && rule.transform.is_some() {
+                continue;
+            }
+            if !seen.insert(stale.token.clone()) {
+                continue;
+            }
+            diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                message: format!(
+                    "references engine-reserved placeholder `{}` but declares nothing \
+                     that can bind it — the engine never substitutes it, so the rendered command \
+                     keeps literal brace text and the execution-time gate fails the rule before \
+                     it spawns",
+                    stale.token
+                ),
+                rule: Some(rule.name.clone()),
+                code: "E024".to_string(),
+                suggestion: Some(fix.to_string()),
+                coercion_rule: None,
+            });
+        }
+    }
+    diagnostics
+}
+
+/// Human-readable E024 findings for a whole workflow, shaped like
+/// [`undefined_config_findings`] (`rule '<name>': <message> (<fix>)`). Shared
+/// by the CLI `run`/`dry-run` plan-time gate and the web run-admission path
+/// so every surface rejects the same workflow with the same words.
+#[must_use]
+pub fn reserved_placeholder_findings(config: &WorkflowConfig) -> Vec<String> {
+    config
+        .rules
+        .iter()
+        .flat_map(|rule| reserved_placeholder_refs(rule, config))
+        .map(|d| {
+            format!(
+                "rule '{}': {} ({})",
+                d.rule.as_deref().unwrap_or("<unknown>"),
+                d.message,
+                d.suggestion.unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
 /// Deterministic repair for the mechanical E005 class: the draft references
 /// `{config.X}` without declaring X. The model feedback loop CAN fix these,
 /// but a paid generation round is a wasteful way to add a line — this pass
@@ -725,6 +807,12 @@ pub fn validate_format(config: &WorkflowConfig) -> ValidationResult {
         // run/dry-run pre-execution gate (issue #142 H1), so validate and
         // run cannot drift on what counts as defined.
         diagnostics.extend(undefined_config_refs(rule, config));
+
+        // E024 (issue #1463 F1): a reserved engine placeholder the rule
+        // declares no value for — statically decidable, and a guaranteed
+        // execution-time failure (the same detector the run/dry-run
+        // plan-time gate uses, so the surfaces cannot disagree).
+        diagnostics.extend(reserved_placeholder_refs(rule, config));
 
         // E016: shell-unsafe characters in the environment spec. Every
         // environment field is interpolated into a rendered shell line, so
@@ -2477,34 +2565,88 @@ pub fn lint_format(
             // literal `{sample}` there never fans out and renders as a
             // literal path at runtime, which is exactly the failure W024
             // warns about. Scan them too.
-            let text = format!(
-                "{} {} {} {} {} {}",
-                rule.shell.as_deref().unwrap_or(""),
-                rule.script.as_deref().unwrap_or(""),
-                rule.input.to_vec().join(" "),
-                rule.output.to_vec().join(" "),
-                rule.log.as_deref().unwrap_or(""),
-                rule.benchmark.as_deref().unwrap_or("")
-            );
-            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-            for wc in crate::wildcard::extract_wildcards(&text) {
+            //
+            // Surfaces are tracked separately (issue #1463 F4): the old
+            // single joined blob could not tell a shell token from an
+            // output-path token, so the warning promised literal-file
+            // execution even where `run` hard-fails on the output pattern.
+            let surfaces: [(&'static str, String); 6] = [
+                (
+                    "shell command",
+                    rule.shell.as_deref().unwrap_or("").to_string(),
+                ),
+                (
+                    "script path",
+                    rule.script.as_deref().unwrap_or("").to_string(),
+                ),
+                ("input path", rule.input.to_vec().join(" ")),
+                ("output path", rule.output.to_vec().join(" ")),
+                ("log path", rule.log.as_deref().unwrap_or("").to_string()),
+                (
+                    "benchmark path",
+                    rule.benchmark.as_deref().unwrap_or("").to_string(),
+                ),
+            ];
+            let mut order: Vec<String> = Vec::new();
+            let mut by_surface: std::collections::BTreeMap<
+                String,
+                std::collections::BTreeSet<&'static str>,
+            > = Default::default();
+            for (surface, text) in &surfaces {
+                for wc in crate::wildcard::extract_wildcards(text) {
+                    if !by_surface.contains_key(&wc) {
+                        order.push(wc.clone());
+                    }
+                    by_surface.entry(wc).or_default().insert(*surface);
+                }
+            }
+            for wc in order {
                 let declared_here = rule.scatter.as_ref().is_some_and(|s| s.variable == wc)
                     || ENGINE_PLACEHOLDERS.contains(&wc.as_str())
                     || declared_wildcards.contains(&wc)
                     || wc.starts_with('_');
-                if declared_here || !seen.insert(wc.clone()) {
+                if declared_here {
                     continue;
+                }
+                let where_seen = &by_surface[&wc];
+                // Consequence wording follows the SURFACE: an unbound
+                // output wildcard is a pre-spawn hard failure, an input
+                // path stays literal, and a shell token executes literally.
+                let message = if where_seen.contains("output path") {
+                    format!(
+                        "wildcard '{{{wc}}}' has no declared source — it appears in an output \
+                         path, which `run` rejects before spawning (output paths can never keep \
+                         a literal placeholder); declare the source or remove it"
+                    )
+                } else if where_seen.contains("input path") {
+                    format!(
+                        "wildcard '{{{wc}}}' has no declared source — the input path stays \
+                         literal at run time; declare the source or remove the placeholder"
+                    )
+                } else {
+                    format!(
+                        "wildcard '{{{wc}}}' has no declared source — it will stay literal at \
+                         run time and files may be written literally named after the placeholder"
+                    )
+                };
+                let mut suggestion =
+                    "declare a source for the wildcard (sample_pattern in [config], \
+                     [[sample_groups]], [[pairs]], or a [[values]] table), or remove the \
+                     placeholder."
+                        .to_string();
+                // The most common shape is a missing `config.` prefix
+                // (`{outdir}` for `{config.outdir}`) — name the fix.
+                if config.get_config_value(&wc).is_some() {
+                    suggestion.push_str(&format!(
+                        " `{wc}` is declared under [config] — did you mean `{{config.{wc}}}`?"
+                    ));
                 }
                 diagnostics.push(Diagnostic {
                     severity: Severity::Warning,
-                    message: format!(
-                        "wildcard '{{{wc}}}' has no declared source — it will stay literal at run time and files may be written literally named after the placeholder"
-                    ),
+                    message,
                     rule: Some(rule.name.clone()),
                     code: "W024".to_string(),
-                    suggestion: Some(
-                        "declare a source for the wildcard (sample_pattern in [config], [[sample_groups]], [[pairs]], or a [[values]] table), or remove the placeholder".to_string(),
-                    ),
+                    suggestion: Some(suggestion),
                     coercion_rule: None,
                 });
             }
@@ -4335,6 +4477,167 @@ mod tests {
         assert_eq!(w024[0].severity, Severity::Warning);
         assert_eq!(w024[0].rule.as_deref(), Some("gen"));
         assert!(w024[0].suggestion.is_some());
+    }
+
+    #[test]
+    fn w024_output_surface_names_the_hard_failure_and_config_typo_hint() {
+        // Issue #1463 F4: `{outdir}` with no declared wildcard source but a
+        // [config] key of that name is the classic missing-`config.` typo.
+        // The output surface is a pre-spawn hard failure, so the warning
+        // must say that — not promise a literal filename with exit 0.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [config]
+            outdir = "out"
+
+            [[rules]]
+            name = "probe"
+            shell = "echo hi > {outdir}/probe.txt"
+            output = ["{outdir}/probe.txt"]
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        let w024: Vec<&Diagnostic> = diagnostics.iter().filter(|d| d.code == "W024").collect();
+        assert_eq!(w024.len(), 1, "one W024 for {{outdir}}: {diagnostics:?}");
+        assert!(
+            w024[0].message.contains("output path")
+                && w024[0].message.contains("rejects before spawning"),
+            "output-surface wording must name the hard failure: {}",
+            w024[0].message
+        );
+        let suggestion = w024[0].suggestion.as_deref().unwrap_or_default();
+        assert!(
+            suggestion.contains("did you mean `{config.outdir}`"),
+            "a matching [config] key must produce the config-prefix hint: {suggestion}"
+        );
+    }
+
+    #[test]
+    fn w024_shell_surface_keeps_the_literal_execution_wording() {
+        // A shell-only token (like `{outdir}` with no engine meaning) really
+        // does reach the shell literally — the original warning stays.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            shell = "echo {outdir}/probe.txt > probe.txt"
+            output = ["probe.txt"]
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        let hit = diagnostics
+            .iter()
+            .find(|d| d.code == "W024" && d.message.contains("outdir"))
+            .expect("W024 for {outdir}");
+        assert!(
+            hit.message.contains("stay literal at run time"),
+            "shell-surface wording must stay truthful: {}",
+            hit.message
+        );
+        assert!(
+            !hit.suggestion
+                .as_deref()
+                .unwrap_or_default()
+                .contains("did you mean"),
+            "no config key exists, so no config hint may fire"
+        );
+    }
+
+    #[test]
+    fn validate_flags_reserved_placeholders_without_a_declaration() {
+        // Issue #1463 F1: `{log}`/`{memory}`/`{chunks}` are engine-reserved
+        // and only a rule declaration binds them. The three static gates
+        // (validate/lint/dry-run) must catch the authoring error instead of
+        // exiting 0 while `run` fails.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            shell = "echo hi 2> {log} && echo mem={memory} # {chunks}"
+            output = ["probe.txt"]
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let e024: Vec<&Diagnostic> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E024")
+            .collect();
+        let messages = e024
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(messages.contains("{log}"), "{messages}");
+        assert!(messages.contains("{memory}"), "{messages}");
+        assert!(
+            !messages.contains("{chunks}"),
+            "a shell comment is prose, not executed code: {messages}"
+        );
+        // The hint names the real declaration, never the fan-out sources.
+        assert!(
+            e024.iter().any(|d| d
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("`log =") && !s.contains("sample_pattern"))),
+            "{e024:?}"
+        );
+    }
+
+    #[test]
+    fn declared_reserved_placeholders_do_not_trip_e024() {
+        // The declared forms are legitimate: `{log}` with `log =`,
+        // `{memory}` with memory, `{chunks}` inside a transform combine
+        // stage, and `[defaults] memory` supplying the memory binding.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [defaults]
+            memory = "4G"
+
+            [[rules]]
+            name = "declared"
+            shell = "echo hi 2> {log} && echo mem={memory} > out.txt"
+            log = "logs/declared.log"
+            output = ["out.txt"]
+
+            [[rules]]
+            name = "merge"
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a", "b"] }, map = "echo {input} > {output}", combine = { shell = "cat {chunks} > {output}" } }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+
+    #[test]
+    fn reserved_placeholder_findings_name_rule_and_fix() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            shell = "echo hi 2> {log}"
+            output = ["probe.txt"]
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("rule 'probe'"), "{findings:?}");
+        assert!(findings[0].contains("`log ="), "{findings:?}");
     }
 
     #[test]

@@ -150,6 +150,28 @@ With `--json` the same report is machine-readable:
 See [`run`](run.md#incremental-data-arrival-samples-ready) for the matching
 `--samples ready` execution mode.
 
+## Disk Feasibility Preflight
+
+When the workflow declares `[engine] min_free_disk`, dry-run prints the
+SAME disk preflight `run` prints, measured at dry-run's base directory —
+`--workdir`, or the workflow file's directory — and the message names the
+measured path (issue #1463 F2). Pass the same `--workdir` the run will use
+to preview the exact volume:
+
+- `workdir starts below [engine] min_free_disk: …` — the run will enter
+  Hold immediately and (with nothing in flight) abort after the Hold grace
+  rounds (`OXO_FLOW_DISK_HOLD_ROUNDS` × `OXO_FLOW_DISK_TICK_SECS`, default
+  ~2 minutes) unless space frees up.
+- `[engine] min_free_disk … exceeds the total capacity of the workdir
+  volume …` — the threshold can never be satisfied on that volume, no
+  matter what is deleted.
+
+Both are warnings only: dry-run's exit code is unchanged, because a preview
+may run on a different host or a later `--workdir`, and the run-time Hold
+reclaims intermediates before aborting. See
+[`[engine]` in the workflow format reference](../reference/workflow-format.md#engine-runtime-disk-pressure-guard)
+for the response ladder.
+
 ## Checkpoint-Aware Rerun Preview
 
 dry-run loads `.oxo-flow/checkpoint.json` **read-only** and classifies every

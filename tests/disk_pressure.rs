@@ -185,12 +185,66 @@ fn hold_below_min_free_disk_aborts_after_grace() {
         stderr.contains("disk pressure"),
         "abort message must name disk pressure: {stderr}"
     );
+    // Issue #1463 F5: the hold is a structured event, not only a human
+    // line — a JSON monitor sees reason/free/threshold/in_flight. Every
+    // parked round emits one (bounded heartbeat).
+    assert!(
+        stderr.contains("\"event\":\"dispatch_held\""),
+        "the hold must emit a structured event: {stderr}"
+    );
+    assert!(
+        stderr.contains("\"reason\":\"disk_pressure\"")
+            && stderr.contains("\"threshold_mb\":")
+            && stderr.contains("\"in_flight\":0"),
+        "the event must carry the hold details: {stderr}"
+    );
+    assert!(
+        stderr.matches("\"event\":\"dispatch_held\"").count() >= 2,
+        "each parked grace round is a bounded heartbeat: {stderr}"
+    );
+    // Issue #1463 F2: a floor above the volume's TOTAL capacity can never
+    // be satisfied — the preflight says so explicitly.
+    assert!(
+        stderr.contains("exceeds the total capacity of the workdir volume"),
+        "the unreachable-floor preflight must fire: {stderr}"
+    );
     // Grace = 2 parked rounds × 1s tick (env-overridden); the whole run
     // must still terminate promptly, proving the park loop terminates.
     assert!(
         started.elapsed() < std::time::Duration::from_secs(60),
         "abort must happen within the grace window, took {:?}",
         started.elapsed()
+    );
+}
+
+/// Issue #1463 F2: dry-run used to stay completely silent about an
+/// `[engine] min_free_disk` the workdir can never satisfy — the run then
+/// parked and aborted. The preview now prints the SAME feasibility
+/// preflight `run` prints, without changing its exit code (a preview may
+/// run on a different volume; the run-time Hold reclaims before aborting).
+#[test]
+fn dry_run_reports_unreachable_min_free_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_chain_workflow(dir.path(), "[engine]\nmin_free_disk = \"999T\"\n", C_SHELL);
+
+    let output = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .env("OXO_FLOW_DISK_TICK_SECS", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "dry-run keeps exit 0 (feasibility is a warning): {stderr}"
+    );
+    assert!(
+        stderr.contains("min_free_disk") && stderr.contains("hold dispatches"),
+        "dry-run must surface the below-floor preflight: {stderr}"
+    );
+    assert!(
+        stderr.contains("exceeds the total capacity of the workdir volume"),
+        "dry-run must surface the provably-unreachable floor: {stderr}"
     );
 }
 

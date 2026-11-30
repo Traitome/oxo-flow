@@ -6710,6 +6710,104 @@ fn cli_provenance_verify_embedded_checksums() {
         .stderr(predicate::str::contains("mismatched"));
 }
 
+#[test]
+fn cli_provenance_verify_ignore_excludes_non_deterministic_outputs() {
+    // Issue #1463 F3: fastp HTML embeds timestamps, so its sha256 changes
+    // on every run. --ignore excludes it from the verdict (verification
+    // time only) while deterministic outputs keep being verified.
+    let dir = tempfile::tempdir().unwrap();
+    let stable = dir.path().join("stable.txt");
+    fs::write(&stable, "stable\n").unwrap();
+    let html = dir.path().join("qc").join("A.fastp.html");
+    fs::create_dir_all(html.parent().unwrap()).unwrap();
+    fs::write(&html, "<html>timestamp 1</html>").unwrap();
+    let good = oxo_flow_core::executor::checkpoint::compute_file_checksum(&stable).unwrap();
+    let cp = dir.path().join("checkpoint.json");
+    fs::write(
+        &cp,
+        serde_json::to_string(&serde_json::json!({
+            "workdir": dir.path(),
+            "checksums": {
+                "stable.txt": good,
+                "qc/A.fastp.html": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Without --ignore the drifted HTML is a mismatch (exit 1).
+    oxo_flow_cmd()
+        .args(["provenance", "verify", cp.to_str().unwrap()])
+        .current_dir(dir.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("mismatched"));
+
+    // With --ignore the verdict is clean and the exclusion is visible.
+    let assert = oxo_flow_cmd()
+        .args([
+            "provenance",
+            "verify",
+            cp.to_str().unwrap(),
+            "--ignore",
+            "qc/*.html",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("qc/A.fastp.html (ignored by --ignore)"),
+        "the ignored file must be named: {stderr}"
+    );
+    assert!(
+        stderr.contains("1 matched, 0 mismatched, 0 missing, 1 ignored by --ignore"),
+        "the summary must count the ignored output: {stderr}"
+    );
+
+    // --json carries the sorted ignored list only when the flag is given.
+    let assert = oxo_flow_cmd()
+        .args([
+            "provenance",
+            "verify",
+            cp.to_str().unwrap(),
+            "--ignore",
+            "qc/*.html",
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&assert.get_output().stdout).expect("verify JSON");
+    assert_eq!(parsed["verify"]["ignored"], 1);
+    assert_eq!(parsed["verify"]["ignored_files"][0], "qc/A.fastp.html");
+    assert_eq!(parsed["verify"]["mismatched"], 0);
+    assert_eq!(parsed["verify"]["matched"], 1);
+}
+
+#[test]
+fn cli_provenance_verify_rejects_an_invalid_ignore_glob() {
+    // Fail closed: a malformed glob must never silently leave CI red for
+    // the files the caller tried to exclude.
+    let dir = tempfile::tempdir().unwrap();
+    let cp = dir.path().join("checkpoint.json");
+    fs::write(&cp, r#"{"checksums":{"stable.txt":"sha256:aa"}}"#).unwrap();
+    oxo_flow_cmd()
+        .args([
+            "provenance",
+            "verify",
+            cp.to_str().unwrap(),
+            "--ignore",
+            "[",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("invalid --ignore glob pattern"));
+}
+
 // ---------------------------------------------------------------------------
 // provenance diff tests (issue #1320)
 // ---------------------------------------------------------------------------
@@ -12496,6 +12594,204 @@ fn run_unbound_placeholder_warn_emits_once_per_rule() {
         count, 1,
         "one (rule, placeholder) pair must warn exactly once, got {count}: {stderr}"
     );
+}
+
+/// Issue #1463 F1: an undeclared `{log}` passed validate/dry-run/lint with
+/// exit 0 while `run` hard-failed, and the dry-run WARN claimed the rule
+/// "will execute with a literal brace token". Now the static gates report
+/// E024 (validate/lint as errors, run/dry-run as a plan-time gate) with a
+/// hint naming the real fix, and the documented escape hatch still executes.
+#[test]
+fn static_gates_reject_undeclared_reserved_placeholders() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("unbound_log.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"unbound-log\"\n\n[[rules]]\nname = \"probe\"\n\
+         output = [\"probe.txt\"]\nshell = \"echo hi > probe.txt; echo running 2> {log}\"\n",
+    )
+    .unwrap();
+
+    // validate: E024 error with the real declaration named.
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "E024 must fail validate");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E024"), "{stderr}");
+    assert!(stderr.contains("{log}"), "{stderr}");
+    assert!(
+        stderr.contains("`log =") && !stderr.contains("sample_pattern"),
+        "the hint must name the log declaration, not the fan-out sources: {stderr}"
+    );
+
+    // lint: the same error, with the stable summary contract.
+    let out = oxo_flow_cmd()
+        .args(["lint", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "E024 must fail lint");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E024"), "{stderr}");
+    assert!(stderr.contains("Summary: 1 error"), "{stderr}");
+
+    // dry-run: plan-time gate, before any rule is scheduled.
+    let out = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "dry-run must fail E024");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("engine-reserved placeholders with no binding"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("rule_started"), "{stderr}");
+
+    // run: same plan-time gate, before the shell spawns.
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "run must fail E024");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("engine-reserved placeholders with no binding")
+    );
+
+    // The migration escape hatch still wins: the run executes with the
+    // literal token (the historical warn-only behavior).
+    let out = oxo_flow_cmd()
+        .env("OXO_FLOW_STRICT_PLACEHOLDERS", "0")
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "the documented escape hatch must restore warn-and-execute: {stderr}"
+    );
+    assert!(
+        stderr.contains("engine-reserved") && stderr.contains("Fix: declare `log ="),
+        "the warning must name the real fix: {stderr}"
+    );
+}
+
+/// Issue #1463 F4: W024's consequence wording follows the surface — an
+/// unbound output wildcard is a pre-spawn hard failure (not a literal
+/// filename written with exit 0) — and a wildcard name matching a
+/// `[config]` key gets the missing-`config.` hint.
+#[test]
+fn w024_output_surface_and_config_typo_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("config_typo.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"config-typo\"\n\n[config]\noutdir = \"out\"\n\n\
+         [[rules]]\nname = \"probe\"\noutput = [\"{outdir}/probe.txt\"]\n\
+         shell = \"mkdir -p out && echo hi > {outdir}/probe.txt\"\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "W024 stays a warning");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("appears in an output path") && stderr.contains("rejects before spawning"),
+        "output-surface consequence must be truthful: {stderr}"
+    );
+    assert!(
+        stderr.contains("did you mean `{config.outdir}`"),
+        "the config-key typo hint must fire: {stderr}"
+    );
+
+    // The run really does hard-fail on the output pattern (the fact the
+    // old wording contradicted).
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("output pattern '{outdir}/probe.txt' contains unbound wildcard"),
+    );
+}
+
+/// Issue #1463 F1 (secondary): an out-of-range `{input[N]}`/
+/// `{output[N]}` is statically decidable — W034 already detects it, and
+/// validate now surfaces that warning instead of staying silent while
+/// `run` hard-fails at the execution-time placeholder gate.
+#[test]
+fn validate_surfaces_out_of_range_io_placeholder_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("io_range.oxoflow");
+    fs::write(dir.path().join("in.txt"), "data\n").unwrap();
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"io-range\"\n\n[[rules]]\nname = \"probe\"\n\
+         input = [\"in.txt\"]\noutput = [\"probe.txt\"]\n\
+         shell = \"cat {input[9]} > probe.txt\"\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "W034 is a warning, not an error");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("W034") && stderr.contains("out of range"),
+        "validate must surface the statically decidable IO range bug: {stderr}"
+    );
+}
+
+/// Issue #1463 F6: a lint parse failure exited 1 without the `Summary:`
+/// line every success path prints, so summary-scraping CI gates read an
+/// empty result exactly when lint failed.
+#[test]
+fn lint_parse_failure_prints_the_summary_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("parse_error.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"parse-error\"\n\n[[rules]]\nname = \"probe\"\n\
+         command = \"echo hi\"\noutput = [\"probe.txt\"]\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["lint", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "a parse error fails lint");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Summary: 1 error, 0 warnings, 0 info"),
+        "the summary contract must hold on parse failure: {stderr}"
+    );
+    assert!(stderr.contains("E017"), "{stderr}");
+
+    // --json already carries the structured parse finding; the human
+    // Summary line is the missing half this test pins.
+    let out = oxo_flow_cmd()
+        .args(["lint", wf.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("lint JSON on parse failure");
+    assert_eq!(parsed["error_count"], 1);
+    assert_eq!(parsed["diagnostics"][0]["code"], "PARSE");
 }
 
 /// Issue #1078 R7: the detached-run → wait lifecycle across directories.

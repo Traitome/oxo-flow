@@ -127,27 +127,36 @@ the same contract as the literal-path case above. `dry-run --json` reports
 the identical list in its own `missing_inputs` field, so a CI gate can catch
 the unproducible input before `run` hard-fails on it.
 
-### Unbound wildcard (W024 surfaced in validate)
+### Unbound wildcard and out-of-range input/output (W024/W034 surfaced in validate)
 
 A rule that uses a wildcard no rule in the workflow declares a source for
 (`output = ["out/{sample}.txt"]` with no `[[sample_groups]]`, `[[pairs]]`,
 `sample_pattern`, or `[[values]]` entry) keeps the brace token **literal**
-at run time and then fails with a precise hard error. `lint` warns about
-this (`W024`); `validate` — the first gate in the recommended
+at run time in a shell or input path — and in an output path `run` rejects
+the rule before spawning. `lint` warns about this
+(`W024`); `validate` — the first gate in the recommended
 validate → dry-run → run path — now surfaces the same
 [W024](../reference/glossary.md#diagnostic-codes) diagnostic
-so a green validate no longer hides a workflow that cannot run:
+so a green validate no longer hides a workflow that cannot run. The wording
+follows the surface (output path = pre-spawn hard failure; input path or
+shell = literal text), and a wildcard name that matches a `[config]` key
+gets the likely-typo hint:
 
 ```
 ✓ p.oxoflow — 1 rule, 0 dependencies
 
-  warning [W024]: wildcard '{sample}' has no declared source — it will stay literal at run time and files may be written literally named after the placeholder (rule: step1)
-    hint: declare a source for the wildcard (sample_pattern in [config], [[sample_groups]], [[pairs]], or a [[values]] table), or remove the placeholder
+  warning [W024]: wildcard '{outdir}' has no declared source — it appears in an output path, which `run` rejects before spawning (output paths can never keep a literal placeholder); declare the source or remove it (rule: probe)
+    hint: declare a source for the wildcard (sample_pattern in [config], [[sample_groups]], [[pairs]], or a [[values]] table), or remove the placeholder. `outdir` is declared under [config] — did you mean `{config.outdir}`?
 ```
+
+[W034](../reference/glossary.md#diagnostic-codes) is surfaced for the same
+runnability reason: an out-of-range `{input[9]}`/`{output[9]}` or a named
+key the rule does not declare renders as literal brace text and fails at
+the execution-time placeholder gate.
 
 Warnings keep exit code `0` — only errors fail (the shared CLI exit-code
 contract is documented on [`run`](run.md#exit-codes)). `validate` scopes itself
-to `W024` and `SCI-AGG-RACE` (runnability); the full best-practice sweep
+to `W024`, `W034`, and `SCI-AGG-RACE` (runnability); the full best-practice sweep
 remains [`lint`](lint.md)'s job, and the `warnings` array is empty when
 nothing blocks runnability. At run time the corresponding
 unbound-placeholder WARN is emitted once per (instance, placeholder):
@@ -156,6 +165,10 @@ collapse to a single line — the double-print the issue reporter saw —
 while each fan-out instance still logs its own line, because the message
 names the expanded instance (`step1_lane_L1`) rather than the template
 rule.
+
+An engine-reserved placeholder the rule declares nothing for (`{log}`,
+`{memory}`, `{chunks}`) is stronger than these warnings: it is the E024
+**error** described in the Notes below.
 
 ### Metadata contract findings (`META-*`)
 
@@ -228,6 +241,7 @@ runnability-relevant code.
 - input/output patterns carrying Snakemake-style inline wildcard constraints (e.g. `{sample:[A-Z]+}`) surface as error [E021](../reference/glossary.md#diagnostic-codes) — the engine's wildcard grammar is `{name}` only, so the brace group would stay literal text instead of expanding; move the regex into `[wildcard_constraints]`
 - a rule with no runnable command — `shell` missing/empty/whitespace-only and no non-empty `script` — surfaces as error [E022](../reference/glossary.md#diagnostic-codes). `E002` cannot catch `shell = ""` because the field is present, yet the engine skips such a rule at run time; this gate is what makes an `import` that dropped a Nextflow `script:` block fail loudly instead of producing a workflow that validates and then does nothing. `transform` rules are exempt (their command lives in `transform.map`/`transform.combine`)
 - statically degenerate fan-out domains surface as error [E023](../reference/glossary.md#diagnostic-codes) instead of validating green and planning zero instances (or literal placeholders): an empty `[[rules.scatter]]` value domain or empty scatter `variable`, and a `transform` rule with an empty/missing `split.by`, no split source, a `split.values_from` resolving to an empty list, or a `split.n` that is zero, negative, non-integer, or above the 100,000-instance expansion cap (issue #1153, WF-02). Data-dependent emptiness — a `sample_pattern`/`split.glob` matching zero files, or a `config.<key>` that a CLI `--arg` could still supply — stays a plan-time (`run`/`dry-run`) failure by design, so `validate` and `lint` remain usable without the data mounted. An empty `[[sample_groups]]` `samples` list is deliberately a WARNING (W042), not E023: the cohort can be supplied at run time with `--samples @sheet.tsv`, and `validate` takes no samples; `run`/`dry-run` still fail closed when no domain binds
+- an engine-reserved placeholder the rule declares nothing for surfaces as error [E024](../reference/glossary.md#diagnostic-codes): `{log}`/`{log[N]}` without `log =`, `{memory}` without `memory`/`[rules.resources] memory` (or `[defaults] memory`), or `{chunks}` outside a transform combine stage (issue #1463 F1). These are pure authoring facts — no data source or `--samples` selection can bind them — so the workflow would validate green and then fail at execution; `run`/`dry-run` apply the same detector as a plan-time gate before building the DAG. The `strict_placeholders` escape hatch still governs execution: `[engine] strict_placeholders = false` / `OXO_FLOW_STRICT_PLACEHOLDERS=0` downgrades the plan-time gate to a warning and keeps the executor's gate warn-only
 - Relative paths resolve against the workflow file's directory — the same base rules run from — so warnings are accurate even when invoked from another directory. This includes the pixi-manifest preflight: `pixi = "envs/x.toml"` is checked at `<workflow dir>/envs/x.toml`, never against the invoking CWD
 - Environments and tools are not verified here — the pixi-manifest check only confirms the manifest file exists, not that the pixi binary is installed or that the environment solves. Use
   [`oxo-flow test --deep`](test.md#deep-checks-deep) (checks environment

@@ -85,6 +85,42 @@ pub struct StalePlaceholder {
     pub token: String,
 }
 
+/// Reserved engine placeholders the engine substitutes only from a RULE
+/// DECLARATION (`{log}` from `log =`, `{memory}` from `memory =`, and
+/// `{chunks}` only inside a transform combine stage), with the fix that
+/// actually resolves them (issue #1463 F1).
+///
+/// Unlike a fan-out wildcard — whose value source may simply not be mounted
+/// yet — no data, samplesheet, or `--samples` selection can ever bind these:
+/// the rule itself must declare them. One helper feeds the render-time
+/// warning, the static E024 diagnostic, and the execution-time gate's fix
+/// hint, so the three surfaces cannot drift apart.
+#[must_use]
+pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
+    let name = token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))?;
+    if name == "log" || name.starts_with("log[") {
+        return Some(
+            "declare `log = \"logs/<rule>.log\"` on this rule — `{log}` resolves only from \
+             the rule's own `log` field",
+        );
+    }
+    if name == "memory" {
+        return Some(
+            "declare `memory = \"8G\"` (or `[rules.resources] memory`) on this rule, or \
+             remove the placeholder",
+        );
+    }
+    if name == "chunks" {
+        return Some(
+            "`{chunks}` is injected only into a transform combine stage — move the command \
+             into `[rules.transform.combine]`, or remove the placeholder",
+        );
+    }
+    None
+}
+
 /// Scan one rendered command text for surviving engine placeholders.
 ///
 /// The input must already have shell comments stripped
@@ -320,5 +356,42 @@ mod tests {
         let outcome = evaluate(["echo {sample}"], false);
         assert_eq!(outcome.survivors.len(), 1);
         assert!(outcome.fatal.is_empty());
+    }
+
+    #[test]
+    fn reserved_placeholders_name_their_real_fix() {
+        // Issue #1463 F1: the fan-out hint ("declare a value source:
+        // sample_pattern/[[values]]…") is wrong for a reserved token —
+        // only a rule declaration can bind these.
+        assert!(
+            reserved_placeholder_fix("{log}")
+                .unwrap()
+                .contains("`log =")
+        );
+        assert!(
+            reserved_placeholder_fix("{log[0]}")
+                .unwrap()
+                .contains("`log =")
+        );
+        assert!(
+            reserved_placeholder_fix("{memory}")
+                .unwrap()
+                .contains("`memory =")
+        );
+        assert!(
+            reserved_placeholder_fix("{chunks}")
+                .unwrap()
+                .contains("transform combine")
+        );
+        // Fan-out and namespaced tokens keep their class-specific hints.
+        for token in [
+            "{sample}",
+            "{meta.batch}",
+            "{input[0]}",
+            "{config.threads}",
+            "{params.q}",
+        ] {
+            assert_eq!(reserved_placeholder_fix(token), None, "{token}");
+        }
     }
 }

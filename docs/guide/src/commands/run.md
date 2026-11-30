@@ -1703,12 +1703,23 @@ The response ladder:
   with disk comfortable at run end they are kept, not pruned.
 - **Hold** (`free < min`): new rule dispatches are withheld; in-flight
   rules continue. If nothing is in flight and nothing is reclaimable, the
-  run parks and re-measures every 60 s.
+  run parks and re-measures every 60 s. Each parked round is also emitted
+  as a structured `{"event":"dispatch_held","reason":"disk_pressure",
+  "free_mb":…,"threshold_mb":…,"in_flight":…}` log record (and again when
+  the hold engages with rules in flight, plus one heartbeat per
+  measurement tick) — a `--json`-oriented monitor can tell "waiting on
+  disk" apart from a wedged run (issue #1463 F5).
 - **Abort** (Hold persists ~2 parked rounds ≈ 2 min): the run checkpoints
   and fails. Free space manually (delete intermediates or
   [`oxo-flow clean`](./clean.md)), then
   [`oxo-flow resume`](#checkpointing-and-resuming) — or lower
   `min_free_disk`.
+
+`dry-run` prints the same feasibility preflight
+(`workdir starts below …` / `min_free_disk exceeds the volume's total
+capacity …`) before you commit compute; it warns without changing the exit
+code. See
+[`dry-run`](dry-run.md#disk-feasibility-preflight).
 
 Protected outputs (`protected_output`) are never reclaimed, and the final
 (leaf) rule's outputs always survive. See

@@ -36,6 +36,32 @@ pub(crate) fn build_dag_and_targets(
         );
     }
 
+    // E024 (issue #1463 F1): an engine-reserved placeholder the rule
+    // declares no binding for (`{log}` without `log =`, `{memory}` without
+    // memory, `{chunks}` outside a transform) is a guaranteed
+    // execution-time failure. Catch it at plan time like E005 so `run` and
+    // `dry-run` cannot disagree with `validate`/`lint`. The documented
+    // `strict_placeholders` escape hatch still wins: with the gate disabled
+    // the findings are warnings and the executor's own gate is warn-only
+    // too.
+    let reserved = oxo_flow_core::format::reserved_placeholder_findings(config);
+    if !reserved.is_empty() {
+        let gate_on = oxo_flow_core::config::resolve_placeholder_gate(
+            config.engine.as_ref().and_then(|e| e.strict_placeholders),
+        );
+        if gate_on {
+            anyhow::bail!(
+                "workflow references engine-reserved placeholders with no binding — fix \
+                 before running (or set [engine] strict_placeholders = false to execute \
+                 with the literal tokens):\n  {}",
+                reserved.join("\n  ")
+            );
+        }
+        for finding in &reserved {
+            eprintln!("  {} {finding}", "Warning:".bold().yellow());
+        }
+    }
+
     let dag = WorkflowDag::from_rules_with_config(
         &config.rules,
         &config_placeholder_values(&config.config),
@@ -308,16 +334,34 @@ pub(crate) fn warn_disk_preflight(
         }
         #[cfg(unix)]
         {
-            if let Some((min_mb, _reclaim_mb)) = engine.and_then(|e| e.disk_thresholds())
-                && let Some(start_mb) = oxo_flow_core::scheduler::check_available_disk_mb(workdir)
-                && start_mb < min_mb
-            {
-                eprintln!(
-                    "  {} workdir starts below [engine] min_free_disk: {}MB free, threshold {}MB — the run will hold dispatches until space is freed.",
-                    "Warning:".bold().yellow(),
-                    start_mb,
-                    min_mb
-                );
+            if let Some((min_mb, _reclaim_mb)) = engine.and_then(|e| e.disk_thresholds()) {
+                if let Some(start_mb) = oxo_flow_core::scheduler::check_available_disk_mb(workdir)
+                    && start_mb < min_mb
+                {
+                    eprintln!(
+                        "  {} workdir starts below [engine] min_free_disk: {}MB free at {}, threshold {}MB — the run will hold dispatches until space is freed; with nothing in flight it aborts after the Hold grace rounds (`OXO_FLOW_DISK_HOLD_ROUNDS` × `OXO_FLOW_DISK_TICK_SECS`, default ~2 minutes).",
+                        "Warning:".bold().yellow(),
+                        start_mb,
+                        workdir.display(),
+                        min_mb
+                    );
+                }
+                // Issue #1463 F2: a threshold above the volume's TOTAL
+                // capacity can never be satisfied there — no deletion can
+                // free what the volume never had. Warn explicitly (the
+                // existing tests deliberately use such values to simulate a
+                // full disk, so this stays a warning, never a hard error).
+                if let Some(total_mb) = oxo_flow_core::scheduler::check_total_disk_mb(workdir)
+                    && min_mb > total_mb
+                {
+                    eprintln!(
+                        "  {} [engine] min_free_disk ({}MB) exceeds the total capacity of the workdir volume at {} ({}MB) — the threshold can never be satisfied there; lower min_free_disk or point --workdir at a larger volume. The run will park under Hold and abort after the grace rounds unless space accounting changes.",
+                        "Warning:".bold().yellow(),
+                        min_mb,
+                        workdir.display(),
+                        total_mb
+                    );
+                }
             }
         }
     }
