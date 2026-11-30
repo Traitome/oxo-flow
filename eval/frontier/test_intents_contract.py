@@ -701,6 +701,35 @@ class V3PreRegistrationTests(unittest.TestCase):
         ):
             self.assertIn(needle, self.note_flat)
 
+    def test_note_freezes_the_pilot_fixture_and_command(self):
+        # The pilot intent is not in the v3 fixture; the pilot is pinned to
+        # the v2 fixture so it can actually run and does not expose v3.
+        self.assertIn(
+            "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2",
+            self.note,
+        )
+        for needle in (
+            "--intents eval/frontier/intents-v2.json",
+            "--filter qc-fastp-multiqc",
+            '--models "DeepSeek,GLM,Qwen"',
+            "--seeds 1",
+            "governed-v3-pilot-<stamp>",
+            "judge is **v2**",
+            "instrument is NOT applied to the pilot",
+        ):
+            self.assertIn(needle, self.note_flat)
+        self.assertIn("excluded from the primary dataset", self.note_flat)
+
+    def test_note_pins_the_routing_check_conditions(self):
+        for needle in (
+            "(a) **MANDATORY identity evidence:**",
+            "(b) **MANDATORY identity evidence:**",
+            'recorded as **"not available"**',
+            "**NEVER** causes a block",
+            "(GLM→`DeepSeek`)",
+        ):
+            self.assertIn(needle, self.note_flat)
+
     def test_note_states_the_three_provider_family_and_the_response_quirk(self):
         for provider in ("DeepSeek", "GLM", "Qwen"):
             self.assertIn(provider, self.note_flat)

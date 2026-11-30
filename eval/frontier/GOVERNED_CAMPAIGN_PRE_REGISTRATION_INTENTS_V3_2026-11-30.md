@@ -158,14 +158,18 @@ Frozen invariants:
   (`crates/oxo-flow-ai/src/config.rs`), so the env tier overrides the global
   config file, and a campaign run directory carries no project/workflow AI
   config. The pilot (§9) MUST verify, for each provider alias, that (a) Arm
-  A's request used that alias (recorded `requested_model`), (b) each Arm
+  A's request used that alias (recorded `requested_model`) and (b) each Arm
   B/C child env `OXO_FLOW_AI_MODEL` equals the alias (argv.json
-  `env_model`), and (c) the archived session's configured/resolved model
-  equals the alias where available. The endpoint's response `reported_model`
-  is NOT the identity criterion (the GLM→`DeepSeek` quirk). If any check
-  fails, the campaign is **BLOCKED** and the pilot stays excluded from the
-  primary dataset. The routing fix was applied under the pre-data amendment
-  recorded in §14; no v3 cell had run.
+  `env_model`); these are the **MANDATORY identity evidence**. Check (c) —
+  the archived session/config recording the alias in a configured/resolved
+  model field — is satisfied when such a field matches the alias, and is
+  otherwise recorded as **"not available"** (never a block). The endpoint's
+  response `reported_model` (GLM→`DeepSeek`) is recorded but is **NEVER** an
+  identity criterion and **NEVER** causes a block. A failure of (a) or (b),
+  or a configured/resolved field in (c) that contradicts the alias, BLOCKS
+  the campaign; the pilot stays excluded from the primary dataset. The
+  routing fix was applied under the pre-data amendment recorded in §14; no
+  v3 cell had run.
 
 | Requested alias | Role | Endpoint response `model` (probe) | Identity basis |
 | :--- | :--- | :--- | :--- |
@@ -350,26 +354,63 @@ python3 eval/frontier/statistical_report.py \
 - `results.json` must record `intents_version = "custom"`, the frozen
   `intents_sha256`, `binary_sha256`, `harness_sha256`, `run_order`, and
   `cell_plan_sha256`; the instrument fails closed otherwise.
+- **Campaign binary.** Build it from the campaign commit with
+  `cargo build -p oxo-flow-cli` and run the freshly built
+  `target/debug/oxo-flow` (the routing amendment is Python-only and does
+  not change engine behavior). Every run records its own `binary_sha256` in
+  `results.json`, which is the authoritative campaign binary identity; the
+  freeze-record validation build is pinned in §12 but is not substituted
+  for the recorded per-run hash.
 
 ## 9. Pilot (protocol and routing check, not primary data)
 
 After this note is committed, a **1-intent × 3-arm pilot PER PROVIDER
-ALIAS** runs on `qc-fastp-multiqc` (9 cells) into a separate results
-directory. It verifies that Arm A receives content, Arms B/C execute and
+ALIAS** (9 cells) runs into a separate results directory. It uses the **v2
+fixture** (`eval/frontier/intents-v2.json`, SHA-256
+`11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2`)
+because the pilot intent `qc-fastp-multiqc` is not in the held-out v3
+fixture; using v2 also avoids any held-out contamination. The pilot
+fixture's judge is **v2** (it declares no `method_steps`), and the **v3
+instrument is NOT applied to the pilot**; the pilot is excluded from the
+primary dataset.
+
+Frozen pilot command (run from the repository root, after building the
+pinned binary):
+
+```bash
+python3 eval/frontier/run_eval.py \
+  --intents eval/frontier/intents-v2.json \
+  --filter qc-fastp-multiqc \
+  --models "DeepSeek,GLM,Qwen" \
+  --seeds 1 \
+  --order interleaved \
+  --variants unconstrained,syntax-only,full-contract \
+  --creds-from config \
+  --arm-a-protocol auto \
+  --binary "$PWD/target/debug/oxo-flow" \
+  --timeout 900 --sleep 1 \
+  --campaign-note "v3 protocol/routing pilot (excluded)" \
+  --out eval/frontier/results/governed-v3-pilot-<stamp>
+```
+
+The pilot verifies that Arm A receives content, Arms B/C execute and
 archive sessions, Arm C carries `--ai-contract-feedback`, the loaded
-fixture hash equals the freeze value, and — for EACH alias — the §4 routing
+fixture hash equals the v2 pin above, and — for EACH alias — the §4 routing
 check:
 
-- (a) Arm A's request used the alias (`result.json` `requested_model`);
-- (b) each Arm B/C child env `OXO_FLOW_AI_MODEL` equals the alias
-  (`argv.json` `env_model`);
-- (c) the archived session's configured/resolved model equals the alias
-  where available.
+- (a) **MANDATORY identity evidence:** Arm A's request used the alias
+  (`result.json` `requested_model`);
+- (b) **MANDATORY identity evidence:** each Arm B/C child env
+  `OXO_FLOW_AI_MODEL` equals the alias (`argv.json` `env_model`);
+- (c) the archived session/config records the alias in a
+  configured/resolved model field where available. If no such field is
+  recorded, (c) is **"not available"** and does not block.
 
-The response `reported_model` is recorded but is **NOT** the identity
-criterion (the GLM→`DeepSeek` quirk). The pilot is **excluded from the
-primary dataset** and is reported only as a protocol check. Any failed
-check BLOCKS the campaign.
+The endpoint's response `reported_model` (GLM→`DeepSeek`) is recorded but is
+**NEVER** an identity criterion and **NEVER** causes a block. Any failure of
+(a) or (b), or a configured/resolved field in (c) that contradicts the
+alias, BLOCKS the campaign; the pilot stays excluded from the primary
+dataset.
 
 ## 10. Rubric sensitivity appendix (never the primary)
 
@@ -496,6 +537,9 @@ is a descriptive sensitivity appendix, never the primary endpoint.
 | Analysis instrument SHA-256 | `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` |
 | Cell plan SHA-256 | `c270e5810eeb6df1d56cf66bc416a422768f01da4e78a88841aea14dcd3417f6` |
 | Pre-data routing amendment | §14 (2026-11-30): engine arms pin the per-cell requested alias; no v3 cell had run |
+| Pilot fixture | `eval/frontier/intents-v2.json`, SHA-256 `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2`; judge v2 (no `method_steps`); excluded from the primary; the v3 instrument is not applied |
+| Pilot command | §9 frozen command (1 intent × 3 arms × 3 aliases, seeds 1; 9 cells) |
+| Campaign binary | Built from the campaign commit with `cargo build -p oxo-flow-cli`; every run records its `binary_sha256` in `results.json`; the freeze-record validation build (oxo-flow 0.32.0) SHA-256 is `0dbf51ffbec45cb802a8d9f909ceb5f7b961aa5e4f336001e3fd561aecab3797` |
 | Rubric rater protocol | §15 (2026-11-30): cross-alias raters (never the generating alias; the two raters differ); exploratory and not independent |
 | Judge | v3; layers (a) gates, (b) + fidelity, (c) + method guard, (d) + method steps (primary) |
 | Method contract | 33 specified intents, 125 `method_steps`, 2–7 per intent; vague intents carry none |
