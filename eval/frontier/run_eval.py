@@ -1266,7 +1266,7 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                     f"{c['ok']}/{c['n']} ({c['ok'] / denom:.0%}). "
                     f"Method guard: {c['guard']}/{c['n']} pass; "
                     f"{c['blocked']}/{c['n']} cell(s) reach layer (b) and fail "
-                    "only the guard; "
+                    "the guard (steps not evaluated); "
                     f"method steps: {c['steps']}/{c['n']} pass; "
                     f"{c['blocked_steps']}/{c['n']} cell(s) reach layer (c) "
                     "and fail only the method steps"

@@ -12,7 +12,14 @@ the cumulative-layer ones — a cell that passes (c) but misses a declared
 step must fail (d), and a v2 spec must keep layer (d) equal to layer (c).
 """
 
+import contextlib
+import io
+import json
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import run_eval
 
@@ -221,10 +228,12 @@ class MethodStepJudgeTests(unittest.TestCase):
         )
 
     def test_missing_steps_are_reported_in_declaration_order(self):
-        steps = [_step("first", ["alpha tool"]), _step("second", ["beta tool"])]
+        # Ids deliberately NOT in alphabetical order: a sort() would flip
+        # `["zeta", "alpha"]` to `["alpha", "zeta"]`.
+        steps = [_step("zeta", ["gamma tool"]), _step("alpha", ["delta tool"])]
         self.assertEqual(
             run_eval.method_steps_missing("nothing relevant here", steps),
-            ["first", "second"],
+            ["zeta", "alpha"],
         )
 
     def test_text_presence_residual_comment_or_echo_satisfies_a_step(self):
@@ -368,7 +377,8 @@ class AggregateReportMethodStepsTests(unittest.TestCase):
     def test_v3_report_counts_guard_and_step_failures_separately(self):
         runs = [
             # Fails the guard AND a step: it never reaches (c), so it is not
-            # a step-only block.
+            # a step-only block. The guard is evaluated before the steps, so
+            # the v3 wording must say the steps were not evaluated.
             _v3_run("wgbs-bismark", "hard",
                     steps=[_step("bisulfite", ["bismark"])], steps_pass=False,
                     guard=False),
@@ -377,8 +387,9 @@ class AggregateReportMethodStepsTests(unittest.TestCase):
         self.assertIn("(c) gates + fidelity + method guard 0/1", report)
         self.assertIn("(d) gates + fidelity + method steps + method guard 0/1",
                       report)
-        self.assertIn("1/1 cell(s) reach layer (b) and fail only the guard",
-                      report)
+        self.assertIn("1/1 cell(s) reach layer (b) and fail the guard "
+                      "(steps not evaluated)", report)
+        self.assertNotIn("fail only the guard", report)
         self.assertIn("0/1 cell(s) reach layer (c) and fail only the method "
                       "steps", report)
 
@@ -390,6 +401,14 @@ class AggregateReportMethodStepsTests(unittest.TestCase):
         report = self._report(runs)
         self.assertNotIn("(d)", report)
         self.assertNotIn("method steps", report)
+        # Pin the v2 success label and tier header: a mutant that drops the
+        # guard from the label (e.g. "gates ∧ fidelity") must fail here.
+        self.assertIn("**success (gates ∧ fidelity ∧ method guard) 2/2**",
+                      report)
+        self.assertIn(
+            "| tier (specified only) | success (gates ∧ fidelity ∧ "
+            "method guard) | runs |", report,
+        )
         self.assertIn("(c) gates + fidelity + method guard 2/2", report)
         self.assertIn("the primary outcome is layer (c)", report)
         self.assertIn("| intent | tier | gates | fidelity | method guard | "
@@ -403,6 +422,101 @@ class AggregateReportMethodStepsTests(unittest.TestCase):
         self.assertIn("Legacy rows carry no explicit method-guard verdict",
                       report)
         self.assertNotIn("(d)", report)
+
+
+class CampaignJudgeVersionTests(unittest.TestCase):
+    """The judge version is a property of the LOADED fixture, pre-filter."""
+
+    def _run_campaign(self, payload, keep):
+        """Run main() over a synthetic fixture with every provider/engine
+        interaction mocked; return (results.json payload, report.md text)."""
+
+        def fake_generation(variant, intent, model, run_dir, creds, binary,
+                            args):
+            (run_dir / "workflow.oxoflow").write_text(
+                "fastqc reads.fq\ncutadapt -a AGATCGGAAGAGC"
+            )
+            return {
+                "generated": True, "input_tokens": 1, "output_tokens": 1,
+                "tool_calls": None, "rounds": None, "error": None,
+                "provider": "openai", "protocol": "engine",
+                "requested_model": model, "reported_model": None,
+                "generation_path": "engine", "generation_command": None,
+                "contract_feedback": None, "wall_s": 0.0,
+            }
+
+        gates = {gate: {"exit": 0, "pass": True}
+                 for gate in ("validate", "dry-run", "lint")}
+        creds = {
+            "provider": "openai", "api_key": "key",
+            "api_url": "http://localhost/v1", "model": "m",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / "intents-v3-synthetic.json"
+            fixture.write_text(json.dumps(payload))
+            out_dir = root / "results"
+            argv = [
+                "run_eval.py", "--intents", str(fixture), "--filter", keep,
+                "--variants", "syntax-only", "--models", "m",
+                "--binary", sys.executable, "--out", str(out_dir),
+                "--sleep", "0",
+            ]
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(run_eval, "load_credentials",
+                                      return_value=creds), \
+                    mock.patch.object(run_eval, "run_generation",
+                                      side_effect=fake_generation), \
+                    mock.patch.object(run_eval, "run_gates",
+                                      return_value=gates), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                run_eval.main()
+            return (json.loads((out_dir / "results.json").read_text()),
+                    (out_dir / "report.md").read_text())
+
+    def _payload(self):
+        return {
+            "intents": [
+                {"id": "with-step", "tier": "easy", "domain": "qc",
+                 "intent": "qc with fastqc and trimming",
+                 "requires": ["fastqc"], "method_steps": [_step()]},
+                {"id": "no-step", "tier": "easy", "domain": "qc",
+                 "intent": "qc with cutadapt",
+                 "requires": ["cutadapt"]},
+            ]
+        }
+
+    def test_filtered_v3_campaign_still_declares_judge_v3(self):
+        # Filtering to the step-less intent must NOT downgrade the judge:
+        # the version is derived from the loaded fixture before --filter.
+        campaign, report = self._run_campaign(self._payload(), keep="no-step")
+        self.assertEqual([r["intent_id"] for r in campaign["runs"]],
+                         ["no-step"])
+        self.assertEqual(campaign["judge"]["version"], "v3")
+        self.assertEqual(campaign["judge"]["primary_layer"],
+                         "gates_fidelity_method_steps_method_guard")
+        self.assertEqual(len(campaign["judge"]["layers"]), 4)
+        # The surviving row carries the campaign-level (d) bookkeeping even
+        # though its own intent declares no step (layer (d) == layer (c)).
+        row = campaign["runs"][0]
+        self.assertEqual(row["method_steps"], [])
+        self.assertTrue(row["method_steps_pass"])
+        self.assertEqual(row["method_steps_missing"], [])
+        self.assertTrue(row["success"])
+        self.assertIn("the primary outcome is layer (d)", report)
+
+    def test_v2_fixture_campaign_omits_layer_d_bookkeeping(self):
+        payload = {"intents": [{
+            "id": "qc", "tier": "easy", "domain": "qc",
+            "intent": "qc with fastqc", "requires": ["fastqc"],
+        }]}
+        campaign, report = self._run_campaign(payload, keep="qc")
+        self.assertEqual(campaign["judge"]["version"], "v2")
+        self.assertIn("the primary outcome is layer (c)", report)
+        row = campaign["runs"][0]
+        self.assertNotIn("method_steps", row)
+        self.assertNotIn("method_steps_pass", row)
+        self.assertNotIn("method_steps_missing", row)
 
 
 if __name__ == "__main__":
