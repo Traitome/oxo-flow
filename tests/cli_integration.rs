@@ -13206,6 +13206,45 @@ fn e024_scope_matches_the_runtime_gate() {
     );
 }
 
+/// One verdict per CLI surface (validate / lint / dry-run / run) for the
+/// E024 parity tests, with each command's own stderr on failure.
+fn surface_matrix(
+    wf: &std::path::Path,
+    cwd: &std::path::Path,
+) -> Vec<(String, std::process::Output)> {
+    ["validate", "lint", "dry-run", "run"]
+        .iter()
+        .map(|command| {
+            let mut cmd = oxo_flow_cmd();
+            cmd.args([command, wf.to_str().unwrap()]).current_dir(cwd);
+            if *command == "run" {
+                cmd.args(["-j", "1"]);
+            }
+            (command.to_string(), cmd.output().unwrap())
+        })
+        .collect()
+}
+
+/// Assert every surface reached `success` and return the outputs for
+/// per-command message checks.
+fn assert_surface_matrix(
+    wf: &std::path::Path,
+    cwd: &std::path::Path,
+    success: bool,
+    label: &str,
+) -> Vec<(String, std::process::Output)> {
+    let results = surface_matrix(wf, cwd);
+    for (command, out) in &results {
+        assert_eq!(
+            out.status.success(),
+            success,
+            "{label}: {command} verdict (expected success={success}): {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    results
+}
+
 /// Issue #1470: a transform-generated map/combine rule must resolve the
 /// parent fan-out combo. The fan-out pass bakes the authored rule's own
 /// fields but never `transform.map`/`combine.shell`, so a metadata token
@@ -13215,38 +13254,6 @@ fn e024_scope_matches_the_runtime_gate() {
 #[test]
 fn transform_map_combine_carry_fanout_bindings() {
     let dir = tempfile::tempdir().unwrap();
-
-    // One verdict per surface, with the command's own stderr on failure.
-    fn matrix(wf: &std::path::Path, cwd: &std::path::Path) -> Vec<(String, std::process::Output)> {
-        ["validate", "lint", "dry-run", "run"]
-            .iter()
-            .map(|command| {
-                let mut cmd = oxo_flow_cmd();
-                cmd.args([command, wf.to_str().unwrap()]).current_dir(cwd);
-                if *command == "run" {
-                    cmd.args(["-j", "1"]);
-                }
-                (command.to_string(), cmd.output().unwrap())
-            })
-            .collect()
-    }
-    fn assert_matrix(
-        wf: &std::path::Path,
-        cwd: &std::path::Path,
-        success: bool,
-        label: &str,
-    ) -> Vec<(String, std::process::Output)> {
-        let results = matrix(wf, cwd);
-        for (command, out) in &results {
-            assert_eq!(
-                out.status.success(),
-                success,
-                "{label}: {command} verdict (expected success={success}): {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-        results
-    }
 
     // 1. [[sample_groups]] metadata `log` × transform map + combine: both
     //    generated stages render the metadata value.
@@ -13265,7 +13272,7 @@ fn transform_map_combine_carry_fanout_bindings() {
          map = \"echo {log} > {output}\", combine = { shell = \"echo {log} > {output}\" } }\n",
     )
     .unwrap();
-    assert_matrix(&group_wf, &group, true, "group metadata transform");
+    assert_surface_matrix(&group_wf, &group, true, "group metadata transform");
     for file in [".oxo-flow/chunks/part/a.txt", "merged/S1.txt"] {
         let path = group.join(file);
         let content = fs::read_to_string(&path)
@@ -13303,7 +13310,7 @@ fn transform_map_combine_carry_fanout_bindings() {
          map = \"echo {log} > {output}\" }\n",
     )
     .unwrap();
-    assert_matrix(&pair_wf, &pair, true, "pair metadata transform");
+    assert_surface_matrix(&pair_wf, &pair, true, "pair metadata transform");
     let content = fs::read_to_string(pair.join(".oxo-flow/chunks/part/a.txt"))
         .expect("pair map chunk output");
     assert_eq!(
@@ -13328,7 +13335,7 @@ fn transform_map_combine_carry_fanout_bindings() {
          map = \"echo {lane} > {output}\" }\n",
     )
     .unwrap();
-    assert_matrix(&values_wf, &values, true, "values transform");
+    assert_surface_matrix(&values_wf, &values, true, "values transform");
     let content = fs::read_to_string(values.join(".oxo-flow/chunks/part/a.txt"))
         .expect("values map chunk output");
     assert_eq!(
@@ -13351,7 +13358,7 @@ fn transform_map_combine_carry_fanout_bindings() {
          map = \"echo {log} > {output}\" }\n",
     )
     .unwrap();
-    let results = assert_matrix(&unbound_wf, &unbound, false, "transform no-source log");
+    let results = assert_surface_matrix(&unbound_wf, &unbound, false, "transform no-source log");
     for (command, out) in &results {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
@@ -13380,7 +13387,7 @@ fn transform_map_combine_carry_fanout_bindings() {
          map = \"echo {log} > {output}\" }\n",
     )
     .unwrap();
-    let results = assert_matrix(
+    let results = assert_surface_matrix(
         &no_fanout_wf,
         &no_fanout,
         false,
@@ -13394,6 +13401,167 @@ fn transform_map_combine_carry_fanout_bindings() {
             "{command}: {stderr}"
         );
     }
+}
+
+/// Issue #1470 review: the static E024 exemption must not stay green on a
+/// HETEROGENEOUS fan-out. A metadata column declared on only SOME
+/// `[[pairs]]`/`[[sample_groups]]` entries is unbound on the rest, so
+/// validate/lint must reject exactly where dry-run/run reject. Homogeneous
+/// workflows and a per-rule `when` that keeps only the binding combo stay
+/// green everywhere.
+#[test]
+fn e024_heterogeneous_fanout_agrees_across_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let write_case = |name: &str, workflow: &str, inputs: &[&str]| -> (PathBuf, PathBuf) {
+        let case = dir.path().join(name);
+        fs::create_dir_all(case.join("raw")).unwrap();
+        for input in inputs {
+            fs::write(case.join("raw").join(input), "hi\n").unwrap();
+        }
+        let wf = case.join("wf.oxoflow");
+        fs::write(&wf, workflow).unwrap();
+        (case, wf)
+    };
+    let assert_rejected = |results: &[(String, std::process::Output)], label: &str| {
+        for (command, out) in results {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("E024")
+                    || stderr.contains("engine-reserved placeholders with no binding"),
+                "{label}: {command}: {stderr}"
+            );
+        }
+    };
+
+    // 1. Heterogeneous [[pairs]]: only P1 declares `log`; P2's map stage
+    //    has no value for it, so all four surfaces must reject.
+    let hetero_pairs = r#"[workflow]
+name = "hetero-pairs"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "S1"
+control = "S2"
+metadata = { log = "pair-log-1" }
+
+[[pairs]]
+pair_id = "P2"
+experiment = "S3"
+control = "S4"
+
+[[rules]]
+name = "merge"
+input = ["raw/{pair_id}.txt"]
+output = ["merged/{pair_id}.txt"]
+transform = { split = { by = "_part", values = ["a"] }, map = "echo {log} > {output}" }
+"#;
+    let (pairs_case, pairs_wf) = write_case("hetero_pairs", hetero_pairs, &["P1.txt", "P2.txt"]);
+    let results = assert_surface_matrix(
+        &pairs_wf,
+        &pairs_case,
+        false,
+        "heterogeneous pairs metadata",
+    );
+    assert_rejected(&results, "heterogeneous pairs metadata");
+
+    // 2. Heterogeneous [[sample_groups]]: only cohort A declares `log`.
+    let hetero_groups = r#"[workflow]
+name = "hetero-groups"
+
+[[sample_groups]]
+name = "cohort_a"
+samples = ["S1"]
+metadata = { log = "sample-log-1" }
+
+[[sample_groups]]
+name = "cohort_b"
+samples = ["S2"]
+
+[[rules]]
+name = "merge"
+input = ["raw/{sample}.txt"]
+output = ["merged/{sample}.txt"]
+transform = { split = { by = "_part", values = ["a"] }, map = "echo {log} > {output}" }
+"#;
+    let (groups_case, groups_wf) =
+        write_case("hetero_groups", hetero_groups, &["S1.txt", "S2.txt"]);
+    let results = assert_surface_matrix(
+        &groups_wf,
+        &groups_case,
+        false,
+        "heterogeneous groups metadata",
+    );
+    assert_rejected(&results, "heterogeneous groups metadata");
+
+    // 3. Homogeneous [[pairs]]: every pair binds `log`, so every surface
+    //    stays green and each instance renders its own value. The `{part}`
+    //    in the output keeps the map writes per-instance.
+    let homogeneous = r#"[workflow]
+name = "homogeneous"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "S1"
+control = "S2"
+metadata = { log = "pair-log-1" }
+
+[[pairs]]
+pair_id = "P2"
+experiment = "S3"
+control = "S4"
+metadata = { log = "pair-log-2" }
+
+[[rules]]
+name = "merge"
+input = ["raw/{pair_id}.txt"]
+output = ["merged/{pair_id}_{_part}.txt"]
+transform = { split = { by = "_part", values = ["a"] }, map = "echo {log} > {output}" }
+"#;
+    let (homogeneous_case, homogeneous_wf) =
+        write_case("homogeneous", homogeneous, &["P1.txt", "P2.txt"]);
+    assert_surface_matrix(
+        &homogeneous_wf,
+        &homogeneous_case,
+        true,
+        "homogeneous pairs metadata",
+    );
+    for (file, expected) in [
+        ("merged/P1_a.txt", "pair-log-1"),
+        ("merged/P2_a.txt", "pair-log-2"),
+    ] {
+        let content = fs::read_to_string(homogeneous_case.join(file))
+            .unwrap_or_else(|err| panic!("{file} was not produced: {err}"));
+        assert_eq!(content.trim(), expected, "{file}");
+    }
+
+    // 4. The intersection is over the combos that actually materialize: a
+    //    `when` that keeps only P1 (the pair that binds `log`) is fine.
+    let when_filtered = r#"[workflow]
+name = "when-keeps-bound"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "S1"
+control = "S2"
+metadata = { log = "pair-log-1" }
+
+[[pairs]]
+pair_id = "P2"
+experiment = "S3"
+control = "S4"
+
+[[rules]]
+name = "merge"
+input = ["raw/{pair_id}.txt"]
+output = ["merged/{pair_id}_{_part}.txt"]
+when = "wildcard.pair_id == 'P1'"
+transform = { split = { by = "_part", values = ["a"] }, map = "echo {log} > {output}" }
+"#;
+    let (when_case, when_wf) = write_case("when_keeps_bound", when_filtered, &["P1.txt"]);
+    assert_surface_matrix(&when_wf, &when_case, true, "when keeps the binding pair");
+    let content = fs::read_to_string(when_case.join("merged/P1_a.txt"))
+        .expect("the kept instance produced its output");
+    assert_eq!(content.trim(), "pair-log-1");
 }
 
 /// Issue #1463 F6: a lint parse failure exited 1 without the `Summary:`

@@ -906,7 +906,11 @@ a reserved token can never be substituted. `{log[N]}` with N > 0 is always
 rejected because only `{log}`/`{log[0]}` are rendered. A fan-out wildcard
 named like a reserved token (scatter variable, `[[sample_groups]]`
 metadata column, `[[pairs]]` key, `[[values]]` table, pattern capture)
-binds it during expansion and suppresses the finding. `validate`/`lint`
+binds it during expansion and suppresses the finding — but only when
+EVERY combo the rule fans out over binds it, so a metadata column
+declared on just some `[[sample_groups]]`/`[[pairs]]` entries is not
+exempt for the instances that lack it (the model follows the combos that
+actually materialize, including a per-rule `when` filter). `validate`/`lint`
 report the same predicate as the static E024 error, and web admission
 rejects it with the same `400 RUN_ERROR`.
 

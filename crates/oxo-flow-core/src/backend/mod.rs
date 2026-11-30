@@ -844,9 +844,20 @@ fn build_rule(
     let rule = config.get_rule(name).ok_or_else(|| OxoFlowError::Config {
         message: format!("rule '{name}' not found in workflow"),
     })?;
+    // Merge this instance's own fan-out bindings exactly as the local
+    // executor's `execute_rule_with_bindings` does (issue #1470 review):
+    // a transform-generated map/combine stage keeps the authored text, so
+    // its `{log}`-style tokens resolve from the carried combo — the same
+    // scope the new dry-run preview and the runtime gate see. Without it
+    // the cluster pre-submit placeholder gate rejected jobs the local path
+    // executes successfully.
+    let mut rendering_values = wildcard_values.clone();
+    for (key, value) in config.instance_bindings(name) {
+        rendering_values.insert(key, value);
+    }
     let Some(cmd) = build_execution_command(
         rule,
-        wildcard_values,
+        &rendering_values,
         &config.workflow.interpreter_map,
         crate::scheduler::detect_system_limits(),
     )?
@@ -911,7 +922,7 @@ fn build_rule(
         container_image,
         workdir: workdir.to_path_buf(),
         dependencies,
-        wildcard_values: wildcard_values.clone(),
+        wildcard_values: rendering_values,
     }))
 }
 

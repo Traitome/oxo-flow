@@ -5415,6 +5415,134 @@ mod tests {
         assert!(findings[0].contains("rule 'merge_a'"), "{findings:?}");
     }
 
+    /// Issue #1470 review: the static E024 exemption must not out-approximate
+    /// the runtime binding on a HETEROGENEOUS fan-out. `[[pairs]]` /
+    /// `[[sample_groups]]` entries carry their own metadata, so a column
+    /// declared on only some of them is unbound on the rest — validate/lint
+    /// used to stay green (the union of every declared key) while dry-run/
+    /// run rejected the instances that never receive it. A name is exempt
+    /// only when EVERY combo the rule fans out over binds it.
+    #[test]
+    fn e024_heterogeneous_fanout_requires_every_combo_binding() {
+        // (validate E024 count, expanded plan-gate finding count).
+        let counts = |toml: &str| -> (usize, usize) {
+            let mut config = WorkflowConfig::parse(toml).unwrap();
+            let validate_count = validate_format(&config)
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == "E024")
+                .count();
+            config.expand_wildcards().unwrap();
+            let plan_count = reserved_placeholder_findings(&config).len();
+            (validate_count, plan_count)
+        };
+
+        // Heterogeneous [[pairs]]: only P1 declares `log`.
+        let hetero_pairs = r#"
+            [workflow]
+            name = "hetero-pairs"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { log = "pair-log-1" }
+
+            [[pairs]]
+            pair_id = "P2"
+            experiment = "S3"
+            control = "S4"
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{pair_id}.txt"]
+            output = ["merged/{pair_id}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}" }
+        "#;
+        assert_eq!(counts(hetero_pairs), (1, 1), "heterogeneous pairs");
+
+        // Heterogeneous [[sample_groups]]: only cohort A declares `log`.
+        let hetero_groups = r#"
+            [workflow]
+            name = "hetero-groups"
+
+            [[sample_groups]]
+            name = "cohort_a"
+            samples = ["S1"]
+            metadata = { log = "sample-log-1" }
+
+            [[sample_groups]]
+            name = "cohort_b"
+            samples = ["S2"]
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{sample}.txt"]
+            output = ["merged/{sample}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}" }
+        "#;
+        assert_eq!(counts(hetero_groups), (1, 1), "heterogeneous groups");
+
+        // Homogeneous stays exempt: every combo binds `log`.
+        let homogeneous = r#"
+            [workflow]
+            name = "homogeneous"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { log = "pair-log-1" }
+
+            [[pairs]]
+            pair_id = "P2"
+            experiment = "S3"
+            control = "S4"
+            metadata = { log = "pair-log-2" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{pair_id}.txt"]
+            output = ["merged/{pair_id}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}" }
+        "#;
+        assert_eq!(counts(homogeneous), (0, 0), "homogeneous pairs");
+
+        // The intersection is taken over the combos that actually
+        // materialize: a per-rule `when` that keeps only P1 (the pair that
+        // binds `log`) must not be reported, and one that keeps only P2
+        // (the pair that does not) must be.
+        let when_keeps_bound = r#"
+            [workflow]
+            name = "when-keeps-bound"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { log = "pair-log-1" }
+
+            [[pairs]]
+            pair_id = "P2"
+            experiment = "S3"
+            control = "S4"
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{pair_id}.txt"]
+            output = ["merged/{pair_id}.txt"]
+            when = "wildcard.pair_id == 'P1'"
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}" }
+        "#;
+        assert_eq!(counts(when_keeps_bound), (0, 0), "when keeps bound pair");
+        let when_keeps_unbound = when_keeps_bound.replace("== 'P1'", "== 'P2'");
+        assert_eq!(
+            counts(&when_keeps_unbound),
+            (1, 1),
+            "when keeps the unbound pair"
+        );
+    }
+
     /// Issue #1463 review F2: a transform map shell becomes the executing
     /// instance shell, so the static gates must scan it (validate used to
     /// exit 0 while run/dry-run failed after expansion). `{chunks}` stays

@@ -2720,6 +2720,16 @@ pub struct WorkflowConfig {
     #[serde(skip)]
     pub rule_templates: Vec<Rule>,
 
+    /// Engine-internal: set by a successful [`WorkflowConfig::expand_wildcards`]
+    /// (issue #1470 review). The static E024 binding model reads it to tell
+    /// authored rules (fan-out ahead: the declared-source branch model
+    /// predicts the bindings) from expanded instances (fan-out done: the
+    /// recorded per-instance bindings are the executor's truth). A dedicated
+    /// flag instead of inferring it from `rule_templates.is_empty()`, which
+    /// is an implementation detail of re-entry. Never serialized.
+    #[serde(skip)]
+    pub(crate) expanded: bool,
+
     /// Engine-internal: the directory `input_groups` patterns resolve
     /// against — the workflow file's parent, the same root
     /// `sample_pattern` discovery scans (issue #227 item 3). Set by

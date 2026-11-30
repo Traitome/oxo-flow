@@ -225,6 +225,125 @@ impl WorkflowConfig {
         result
     }
 
+    /// The pairs that survive the pair-level `when` gate (config-only
+    /// evaluation) — the combo source for the pair fan-out and for the
+    /// static binding model, so the two cannot disagree on which pairs
+    /// exist at plan time.
+    pub(crate) fn active_pairs_with(
+        &self,
+        config_values: &HashMap<String, toml::Value>,
+    ) -> Vec<crate::config::ExperimentControlPair> {
+        self.pairs
+            .iter()
+            .filter(|pair| {
+                pair.when.as_deref().is_none_or(|when| {
+                    crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+                        when,
+                        config_values,
+                        &HashMap::new(),
+                        self.base_dir.as_deref(),
+                    )
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Whether one fan-out instance survives the rule-level `when` gate
+    /// (`snakemake`-style DAG morphing). Both namespaces are baked before
+    /// evaluation — a raw `{meta.<col>}` token hits the evaluator's
+    /// default-true fallback otherwise. Shared by `expand_wildcards` (the
+    /// instance set it materializes) and [`Self::common_fanout_bindings`]
+    /// (the static model of that set), so the two cannot drift.
+    pub(crate) fn instance_when_survives(
+        &self,
+        rule: &Rule,
+        combo: &crate::wildcard::WildcardValues,
+        config_values: &HashMap<String, toml::Value>,
+    ) -> bool {
+        let Some(when) = rule.when.as_deref() else {
+            return true;
+        };
+        if !(when.contains("wildcard.") || when.contains("{meta.")) {
+            return true;
+        }
+        let combo_values = Self::expansion_when_context(combo);
+        let baked = Self::bake_wildcard_when(when, combo);
+        let baked = Self::bake_meta_when(&baked, &self.metadata, combo);
+        crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            &baked,
+            config_values,
+            &combo_values,
+            self.base_dir.as_deref(),
+        )
+    }
+
+    /// The wildcard names bound on EVERY instance this rule materializes
+    /// in its pair/group fan-out: the intersection of the per-combo key
+    /// sets over the (value-combo × fan-out-combo) grid `expand_wildcards`
+    /// creates, after the pair-level `when`, the wildcard constraints, and
+    /// the per-instance `when` filter.
+    ///
+    /// The static E024 exemption must not out-approximate the runtime
+    /// binding: a metadata column declared on only SOME [[sample_groups]]
+    /// entries or [[pairs]] leaves the other instances without it, so a
+    /// token naming it is a real defect for those instances — validate/
+    /// lint may not stay green while the plan/runtime gate rejects the
+    /// workflow (issue #1470 review).
+    ///
+    /// `None` when the instance set cannot be computed (an invalid value
+    /// table or constraint regex, reported by its own diagnostic) or is
+    /// empty (no instance materializes, so nothing can fail). Callers
+    /// then fall back to the historical declared vocabulary.
+    pub(crate) fn common_fanout_bindings(
+        &self,
+        rule: &Rule,
+        branch: super::RuleFanoutBranch,
+    ) -> Option<std::collections::HashSet<String>> {
+        let config_values: HashMap<String, toml::Value> = self
+            .config
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let active_tables = self.active_value_tables_for_rule(rule);
+        let active_tables: Vec<&ValueGroup> = active_tables.iter().collect();
+        let value_combos = self.cartesian_value_combos(&active_tables).ok()?;
+        let compiled_constraints = self.compiled_wildcard_constraints().ok()?;
+        let combos: Vec<crate::wildcard::WildcardValues> = match branch {
+            super::RuleFanoutBranch::Pair => crate::wildcard::wildcard_combinations_from_pairs(
+                &self.active_pairs_with(&config_values),
+            ),
+            super::RuleFanoutBranch::Group => {
+                crate::wildcard::wildcard_combinations_from_groups(&self.sample_groups)
+            }
+            _ => return None,
+        };
+        let mut common: Option<std::collections::HashSet<String>> = None;
+        for value_combo in &value_combos {
+            for fanout_combo in &combos {
+                let mut merged = fanout_combo.clone();
+                merged.extend(value_combo.clone());
+                if crate::wildcard::validate_wildcard_constraints_compiled(
+                    &merged,
+                    &compiled_constraints,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                if !self.instance_when_survives(rule, &merged, &config_values) {
+                    continue;
+                }
+                let keys: std::collections::HashSet<String> = merged.into_keys().collect();
+                common = Some(match common {
+                    None => keys,
+                    Some(previous) => previous.intersection(&keys).cloned().collect(),
+                });
+            }
+        }
+        common
+    }
+
     pub fn expand_wildcards(&mut self) -> Result<()> {
         // Preserve the unexpanded templates on first expansion — checkpoint
         // re-entry (issue #78 P3) re-expands from them with merged values.
@@ -266,21 +385,7 @@ impl WorkflowConfig {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let active_pairs: Vec<crate::config::ExperimentControlPair> = self
-            .pairs
-            .iter()
-            .filter(|pair| {
-                pair.when.as_deref().is_none_or(|when| {
-                    crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                        when,
-                        &config_values,
-                        &HashMap::new(),
-                        self.base_dir.as_deref(),
-                    )
-                })
-            })
-            .cloned()
-            .collect();
+        let active_pairs = self.active_pairs_with(&config_values);
         let pair_combos = wildcard_combinations_from_pairs(&active_pairs);
         let group_combos = wildcard_combinations_from_groups(&self.sample_groups);
 
@@ -679,32 +784,16 @@ impl WorkflowConfig {
                         // or `{meta.<col>}` resolve against this combo and
                         // non-matching instances never enter the DAG.
                         // Conditions without per-instance references keep
-                        // the execution-time flow.
-                        if let Some(ref when) = rule.when
-                            && (when.contains("wildcard.") || when.contains("{meta."))
-                        {
-                            let combo_values = Self::expansion_when_context(&combo);
-                            // Bake BOTH per-instance namespaces before
-                            // evaluation: a raw `{meta.<col>}` token hits
-                            // the evaluator's default-true fallback and
-                            // phantom instances survive planning. Baking
-                            // makes the plan-time instance set match the
-                            // execution-time verdict exactly.
-                            let baked = Self::bake_wildcard_when(when, &combo);
-                            let baked = Self::bake_meta_when(&baked, &self.metadata, &combo);
-                            if !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                                &baked,
-                                &config_values,
-                                &combo_values,
-                                self.base_dir.as_deref(),
-                            ) {
-                                // The instance never enters the DAG (#882):
-                                // record its would-be outputs so a consumer's
-                                // `expand_inputs` does not bake dead literals.
-                                let skipped = expand_rule_patterns(&rule.output, &combo);
-                                self.when_skipped_outputs.extend(skipped.to_vec());
-                                continue;
-                            }
+                        // the execution-time flow. The predicate is shared
+                        // with the static binding model, so the two cannot
+                        // disagree on which instances exist.
+                        if !self.instance_when_survives(rule, &combo, &config_values) {
+                            // The instance never enters the DAG (#882):
+                            // record its would-be outputs so a consumer's
+                            // `expand_inputs` does not bake dead literals.
+                            let skipped = expand_rule_patterns(&rule.output, &combo);
+                            self.when_skipped_outputs.extend(skipped.to_vec());
+                            continue;
                         }
 
                         let suffix = pair_combo.get("pair_id").cloned().unwrap_or_else(|| {
@@ -812,36 +901,24 @@ impl WorkflowConfig {
                         }
 
                         // Per-instance `when` filtering (snakemake-style DAG
-                        // morphing) — see the pair branch above: both
-                        // namespaces baked before evaluation so the
-                        // plan-time instance set matches the execution-time
-                        // verdict.
-                        if let Some(ref when) = rule.when
-                            && (when.contains("wildcard.") || when.contains("{meta."))
-                        {
-                            let combo_values = Self::expansion_when_context(&merged);
-                            let baked = Self::bake_wildcard_when(when, &merged);
-                            let baked = Self::bake_meta_when(&baked, &self.metadata, &merged);
-                            if !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                                &baked,
-                                &config_values,
-                                &combo_values,
-                                self.base_dir.as_deref(),
-                            ) {
-                                // Instance skipped (#882) — record its
-                                // would-be outputs for expand_inputs
-                                // filtering (mirrors the pair branch, via
-                                // the same shared helper).
-                                let expanded_out =
-                                    super::model::expand_rule_patterns(&rule.output, &merged);
-                                let skipped: Vec<String> = match expanded_out {
-                                    crate::rule::FilePatterns::List(v) => v,
-                                    crate::rule::FilePatterns::Map(m) => m.into_values().collect(),
-                                    crate::rule::FilePatterns::Dir { path, .. } => vec![path],
-                                };
-                                self.when_skipped_outputs.extend(skipped);
-                                continue;
-                            }
+                        // morphing) — see the pair branch above; the shared
+                        // predicate bakes both namespaces before evaluation
+                        // so the plan-time instance set matches the
+                        // execution-time verdict.
+                        if !self.instance_when_survives(rule, &merged, &config_values) {
+                            // Instance skipped (#882) — record its
+                            // would-be outputs for expand_inputs
+                            // filtering (mirrors the pair branch, via
+                            // the same shared helper).
+                            let expanded_out =
+                                super::model::expand_rule_patterns(&rule.output, &merged);
+                            let skipped: Vec<String> = match expanded_out {
+                                crate::rule::FilePatterns::List(v) => v,
+                                crate::rule::FilePatterns::Map(m) => m.into_values().collect(),
+                                crate::rule::FilePatterns::Dir { path, .. } => vec![path],
+                            };
+                            self.when_skipped_outputs.extend(skipped);
+                            continue;
                         }
 
                         let group = combo.get("group").map(String::as_str).unwrap_or("group");
@@ -943,30 +1020,17 @@ impl WorkflowConfig {
                     }
 
                     // Per-instance `when` filtering (snakemake-style DAG
-                    // morphing) — see the pair branch above. Gate on BOTH
-                    // namespaces and bake both before evaluation: a raw
-                    // `{meta.<col>}` token hits the evaluator's
-                    // default-true fallback and phantom instances survive
-                    // planning (plan/execution mismatch).
-                    if let Some(ref when) = rule.when
-                        && (when.contains("wildcard.") || when.contains("{meta."))
-                    {
-                        let combo_values = Self::expansion_when_context(combo);
-                        let baked = Self::bake_wildcard_when(when, combo);
-                        let baked = Self::bake_meta_when(&baked, &self.metadata, combo);
-                        if !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                            &baked,
-                            &config_values,
-                            &combo_values,
-                            self.base_dir.as_deref(),
-                        ) {
-                            // Instance skipped (#882) — record its would-be
-                            // outputs for expand_inputs filtering (mirrors
-                            // the pair branch).
-                            let skipped = expand_rule_patterns(&rule.output, combo);
-                            self.when_skipped_outputs.extend(skipped.to_vec());
-                            continue;
-                        }
+                    // morphing) — see the pair branch above; the shared
+                    // predicate bakes both namespaces before evaluation, so
+                    // a raw `{meta.<col>}` token cannot leave phantom
+                    // instances behind (plan/execution mismatch).
+                    if !self.instance_when_survives(rule, combo, &config_values) {
+                        // Instance skipped (#882) — record its would-be
+                        // outputs for expand_inputs filtering (mirrors
+                        // the pair branch).
+                        let skipped = expand_rule_patterns(&rule.output, combo);
+                        self.when_skipped_outputs.extend(skipped.to_vec());
+                        continue;
                     }
 
                     let new_name = format!(
@@ -1694,6 +1758,10 @@ impl WorkflowConfig {
         }
 
         self.rules = final_rules;
+        // Expansion completed: from here on the recorded per-instance
+        // bindings — not the declared-source prediction — are the binding
+        // truth the E024 shadow model must read (issue #1470 review).
+        self.expanded = true;
         Ok(())
     }
 

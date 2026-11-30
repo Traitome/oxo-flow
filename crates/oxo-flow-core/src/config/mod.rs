@@ -777,8 +777,25 @@ impl WorkflowConfig {
 
         let mut bound: std::collections::HashSet<String> = std::collections::HashSet::new();
         match branch {
-            RuleFanoutBranch::Pair => bound.extend(self.pair_fanout_wildcards()),
-            RuleFanoutBranch::Group => bound.extend(self.group_fanout_wildcards()),
+            // A pair/group rule's exemption must hold for EVERY combo it
+            // fans out over, not just one declared source: `[[pairs]]` and
+            // `[[sample_groups]]` entries carry their OWN metadata, so a
+            // column declared on only some of them is unbound on the rest
+            // — the expansion does not bake it there and the execution
+            // gate rejects those instances (issue #1470 review). The
+            // intersection is computed from the same combo grid
+            // `expand_wildcards` materializes (see
+            // [`Self::common_fanout_bindings`]); `None` (invalid value
+            // table/constraint, or zero surviving instances) falls back
+            // to the historical declared vocabulary.
+            RuleFanoutBranch::Pair => match self.common_fanout_bindings(rule, branch) {
+                Some(common) => bound.extend(common),
+                None => bound.extend(self.pair_fanout_wildcards()),
+            },
+            RuleFanoutBranch::Group => match self.common_fanout_bindings(rule, branch) {
+                Some(common) => bound.extend(common),
+                None => bound.extend(self.group_fanout_wildcards()),
+            },
             RuleFanoutBranch::Values => {
                 bound.extend(
                     self.active_value_tables_for_rule(rule)
@@ -820,25 +837,24 @@ impl WorkflowConfig {
     ///
     /// Before expansion (validate/lint scan the authored rules) the
     /// declared-source branch model predicts which names the fan-out WILL
-    /// bind. Once the config has been expanded (`rule_templates` retains
-    /// the pre-expansion rules), the fan-out already happened: the
-    /// per-instance bindings the expansion recorded are the executor's
-    /// binding truth, and re-deriving the branch model from residual
-    /// instance text would over-approximate. The map rule of a group
-    /// fan-out, for example, keeps the authored `transform.map` text —
-    /// the fan-out never expanded that field — so a literal `{log}` there
-    /// mentions the workflow-wide group vocabulary but no value was ever
-    /// baked for it; the runtime gate rejects it, and the plan gate must
-    /// agree (issue #1470). [`Self::instance_bindings`] is the same model
-    /// the executor's substitution floor uses, covering a scatter
-    /// variable, a `[[values]]` combo, and a
+    /// bind. Once the config has been expanded (`WorkflowConfig::expanded`),
+    /// the fan-out already happened: the per-instance bindings the
+    /// expansion recorded are the executor's binding truth, and re-deriving
+    /// the branch model from residual instance text would over-approximate.
+    /// The map rule of a group fan-out, for example, keeps the authored
+    /// `transform.map` text — the fan-out never expanded that field — so a
+    /// literal `{log}` there mentions the workflow-wide group vocabulary
+    /// but no value was ever baked for it; the runtime gate rejects it, and
+    /// the plan gate must agree (issue #1470). [`Self::instance_bindings`]
+    /// is the same model the executor's substitution floor uses, covering a
+    /// scatter variable, a `[[values]]` combo, and a
     /// `[[pairs]]`/`[[sample_groups]]` combo (metadata columns included,
     /// recorded in `expansion_pairs`).
     pub(crate) fn fanout_bound_names(&self, rule: &Rule) -> std::collections::HashSet<String> {
-        let mut bound = if self.rule_templates.is_empty() {
-            self.rule_fanout_bindings(rule, true).0
-        } else {
+        let mut bound = if self.expanded {
             std::collections::HashSet::new()
+        } else {
+            self.rule_fanout_bindings(rule, true).0
         };
         bound.extend(self.instance_bindings(&rule.name).into_keys());
         bound
