@@ -634,8 +634,9 @@ def validate_intents_payload(payload: object,
     optional v3 `method_steps` method contract is a list of entries with
     a non-empty, intent-unique `id`, a non-empty `description`, a
     non-empty `any_of` list of non-empty strings, and a non-empty
-    `reason`; `vague` is a bool; vague intents carry an empty `requires`
-    and `forbids`; and specified intents carry at least one requirement.
+    `reason`; `vague` is a bool; vague intents carry an empty `requires`,
+    `forbids`, and `method_steps` list; and specified intents carry at
+    least one requirement.
     With ``forbid_duplicate_recipes`` (v2 and later), no two specified
     intents may share the same normalized tool recipe — the `chipseq-broad`
     duplicate finding. The historical v1 fixture deliberately keeps its
@@ -707,6 +708,14 @@ def validate_intents_payload(payload: object,
             if forbids:
                 raise ValueError(
                     f"{context}: vague intents must carry an empty forbids list"
+                )
+            # The v3 design contract: a vague cell has no assay to judge, so
+            # a non-empty method-step list is a fixture error (an empty list
+            # is accepted). `_validate_method_steps` already checked shape.
+            if row.get("method_steps"):
+                raise ValueError(
+                    f"{context}: vague intents must carry an empty "
+                    "method_steps list"
                 )
             continue
         if not requires:

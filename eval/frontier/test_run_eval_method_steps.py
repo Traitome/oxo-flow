@@ -49,6 +49,16 @@ def _payload(steps=None):
     return {"intents": [row]}
 
 
+def _vague_payload(steps=None):
+    row = {
+        "id": "qc-vague", "tier": "easy", "domain": "qc", "vague": True,
+        "intent": "do something useful", "requires": [],
+    }
+    if steps is not None:
+        row["method_steps"] = steps
+    return {"intents": [row]}
+
+
 def _v2_run(intent_id, tier, *, gates=True, fidelity=True, guard=True,
             vague=False):
     success = gates and fidelity and guard
@@ -158,6 +168,16 @@ class MethodStepValidationTests(unittest.TestCase):
             run_eval.validate_intents_payload(
                 _payload([_step(any_of="trim galore")])
             )
+
+    def test_rejects_method_steps_on_a_vague_intent(self):
+        # A vague cell has no assay to judge, so a non-empty step list is a
+        # fixture error — the same contract as non-empty requires/forbids.
+        with self.assertRaisesRegex(ValueError, "empty method_steps list"):
+            run_eval.validate_intents_payload(_vague_payload([_step()]))
+
+    def test_accepts_an_empty_method_steps_list_on_a_vague_intent(self):
+        rows = run_eval.validate_intents_payload(_vague_payload([]))
+        self.assertEqual(rows[0]["method_steps"], [])
 
     def test_rejects_an_empty_any_of_entry(self):
         with self.assertRaisesRegex(ValueError, "invalid any_of entry"):
