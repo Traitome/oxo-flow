@@ -91,6 +91,11 @@ class FidelityMatchingTests(unittest.TestCase):
         "metaphlan": {"metaphlan4"},
         "spaceranger": {"space ranger"},
         "cellranger-arc": {"cell ranger arc"},
+        # v3 spellings (independent v3 intent audit §4.C8 / §4.D2).
+        "bwameth": {"bwa-meth"},
+        "cellranger": {"cell ranger"},
+        "sicer2": {"sicer"},
+        "maxbin2": {"run_maxbin", "run_maxbin.pl"},
     }
 
     def test_case_and_separator_variants_match_within_a_name(self):

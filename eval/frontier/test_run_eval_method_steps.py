@@ -26,6 +26,28 @@ import run_eval
 GATES = {gate: {"pass": True} for gate in ("validate", "dry-run", "lint")}
 FAILED_GATES = {"validate": {"pass": False}}
 
+# The audited v3 fixture's `requires` union (independent v3 intent audit
+# §4.D1/C3), derived read-only from intents-v3.json at the audited SHA-256
+# b46218fd3b4e8320cce28e2c50b0b2657a8f86a6f303aeeb8745e5079a9b81d5 and
+# re-verified unchanged (61 names, 33 unique recipes) against the author's
+# in-progress edits. The fixture is owned by the v3 authoring task and is
+# not part of this branch; pinning the derived union here keeps the
+# canonical registry honest until the v3 contract test reads the fixture
+# directly (audit D4).
+V3_REQUIRED_TOOLS = frozenset({
+    "amrfinder", "batchelor", "baysor", "bbduk", "bcftools", "bedtools",
+    "bowtie", "bowtie2", "busco", "bwa", "bwameth", "cellranger",
+    "centrifuge", "checkm", "chopper", "deeptools", "deepvariant",
+    "diffbind", "fastp", "fastqc", "freebayes", "gatk", "genrich",
+    "glimpse2", "hifiasm", "juicer", "kallisto", "macs3", "maxbin2",
+    "megahit", "methyldackel", "methylkit", "minimap2", "mirdeep2",
+    "mothur", "multiqc", "nanostat",
+    "pbsv", "purge_dups", "quast", "rmats", "rsem", "samtools", "scanpy",
+    "scater", "scdblfinder", "scran", "shapeit5", "sicer2", "sortmerna",
+    "squidpy", "star", "star-fusion", "tobias", "trim-galore",
+    "trimmomatic", "unicycler", "varscan", "vep", "vsearch", "whatshap",
+})
+
 
 def _step(step_id="trim-adapters", any_of=None,
           description="trim sequencing adapters",
@@ -304,6 +326,96 @@ class MethodStepJudgeTests(unittest.TestCase):
         self.assertTrue(judgment["method_steps_pass"])
         self.assertFalse(judgment["gates_fidelity_pass"])
         self.assertFalse(judgment["success"])
+
+
+class V3AliasAndCanonicalTests(unittest.TestCase):
+    """Independent v3 intent audit §4.C8 / §4.D1-D2.
+
+    Four documented spelling aliases and the canonical `requires` union.
+    Each alias has a positive control (the canonical spelling and every
+    documented alternative satisfy the entry) and a negative control (the
+    plain `bwa` aligner or a superstring token does not).
+    """
+
+    def test_the_audited_v3_requires_union_is_canonical(self):
+        self.assertEqual(len(V3_REQUIRED_TOOLS), 61)
+        self.assertEqual(
+            V3_REQUIRED_TOOLS - run_eval.CANONICAL_REQUIRED_TOOLS, set()
+        )
+
+    def test_correct_spellings_satisfy_each_alias(self):
+        cases = {
+            "bwameth": ("bwameth", "bwameth.py --reference genome.fa",
+                        "bwa-meth --reference genome.fa",
+                        "bwa meth --reference genome.fa",
+                        "bwa_meth.py --reference genome.fa"),
+            "cellranger": ("cellranger count", "Cell Ranger count",
+                           "cell_ranger count"),
+            "sicer2": ("sicer2 -w 200 -g 600", "sicer -w 200 -g 600",
+                       "SICER -w 200 -g 600"),
+            "maxbin2": ("maxbin2 -contig contigs.fa",
+                        "run_MaxBin.pl -contig contigs.fa",
+                        "run_maxbin -contig contigs.fa",
+                        "run-maxbin -contig contigs.fa"),
+        }
+        for requirement, texts in cases.items():
+            for text in texts:
+                self.assertEqual(
+                    run_eval.missing_required_tools(text, [requirement]), [],
+                    f"{text!r} should satisfy {requirement!r}",
+                )
+
+    def test_wrong_or_compound_tokens_do_not_satisfy_an_alias(self):
+        cases = (
+            # The plain BWA aligner is NOT the bisulfite-aware package.
+            ("bwameth", "bwa mem ref.fa reads.fq"),
+            ("bwameth", "bwa index ref.fa"),
+            ("bwameth", "bwamethx --reference genome.fa"),
+            ("cellranger", "cellarc count"),
+            ("cellranger", "cellrangerx count"),
+            ("sicer2", "sicerx -w 200"),
+            ("sicer2", "sicer2x -w 200"),
+            ("maxbin2", "run_maxbinx -contig contigs.fa"),
+            ("maxbin2", "maxbin3 -contig contigs.fa"),
+        )
+        for requirement, text in cases:
+            self.assertEqual(
+                run_eval.missing_required_tools(text, [requirement]),
+                [requirement],
+                f"{text!r} must not satisfy {requirement!r}",
+            )
+
+    def test_bwa_guard_keeps_the_bwameth_compound_exception(self):
+        # The documented bisulfite spellings are not the `bwa` aligner; a
+        # real bwa use (alone or beside bwa-meth) still trips the guard.
+        for text in ("bwameth", "bwameth.py --reference genome.fa",
+                     "bwa-meth", "bwa meth", "bwa_meth.py"):
+            self.assertEqual(
+                run_eval.forbidden_methods_present(text, ["bwa"]), [], text
+            )
+        self.assertEqual(
+            run_eval.forbidden_methods_present("bwa mem ref.fa", ["bwa"]),
+            ["bwa"],
+        )
+        self.assertEqual(
+            run_eval.forbidden_methods_present(
+                "bwa-meth --reference genome.fa\nbwa mem ref.fa", ["bwa"]
+            ),
+            ["bwa"],
+        )
+
+    def test_aliases_canonicalize_to_the_v3_tool(self):
+        cases = (
+            ("bwa-meth", "bwameth"),
+            ("cell ranger", "cellranger"),
+            ("sicer", "sicer2"),
+            ("run_maxbin", "maxbin2"),
+            ("run_maxbin.pl", "maxbin2"),
+        )
+        for spelling, canonical in cases:
+            self.assertEqual(
+                run_eval.requirement_group_key(spelling), canonical, spelling
+            )
 
 
 class JudgeMetadataTests(unittest.TestCase):

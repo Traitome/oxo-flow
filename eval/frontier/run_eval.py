@@ -119,20 +119,32 @@ INTENT_SETS = {
 DEFAULT_INTENT_VERSION = "v2"
 TIERS = ("easy", "medium", "hard")
 
-# Canonical `requires` spellings for v2. A contract test pins every v2
+# Canonical `requires` spellings. A contract test pins every v2
 # alternative to this set so package/executable drift cannot re-enter the
-# fixture. `TOOL_ALIASES` maps a canonical requirement to other spellings a
-# correct workflow may use; the fidelity check accepts both directions.
+# fixture. The v3 union (independent v3 intent audit §4.D1, computed from
+# the audited v3 fixture's literal `requires` spellings) is merged in
+# rather than replacing v2's names, so both frozen fixtures validate
+# against one registry. `TOOL_ALIASES` maps a canonical requirement to
+# other spellings a correct workflow may use; the fidelity check accepts
+# both directions.
 CANONICAL_REQUIRED_TOOLS = frozenset({
-    "bcftools", "bismark", "bowtie2", "bracken", "bwa", "bwa-mem2",
-    "cellranger-arc", "clair3", "cnvkit", "cooler", "cutadapt", "dada2",
-    "deeptools", "deseq2", "fastp", "fastqc", "fastq-screen", "featurecounts",
-    "filtlong", "flye", "gatk", "hisat2", "humann", "kraken2", "krona",
-    "macs2", "macs3", "manta", "medaka", "megahit", "metaphlan", "minimap2",
-    "multiqc", "nanoplot", "pairix", "pairtools", "picard", "prodigal",
-    "quast", "rctd", "salmon", "samtools", "seacr", "seurat", "signac",
-    "sniffles2", "snpeff", "spaceranger", "spades", "star", "strelka2",
-    "stringtie",
+    "amrfinder", "batchelor", "baysor", "bbduk", "bcftools", "bedtools",
+    "bismark", "bowtie", "bowtie2", "bracken", "busco", "bwa", "bwa-mem2",
+    "bwameth", "cellranger", "cellranger-arc", "centrifuge", "checkm",
+    "chopper", "clair3", "cnvkit", "cooler", "cutadapt", "dada2",
+    "deeptools", "deepvariant", "deseq2", "diffbind", "fastp",
+    "fastq-screen", "fastqc", "featurecounts", "filtlong", "flye",
+    "freebayes", "gatk", "genrich", "glimpse2", "hifiasm", "hisat2",
+    "humann", "juicer", "kallisto", "kraken2", "krona", "macs2", "macs3",
+    "manta", "maxbin2", "medaka", "megahit", "metaphlan", "methyldackel",
+    "methylkit", "minimap2", "mirdeep2", "mothur", "multiqc", "nanoplot",
+    "nanostat", "pairix", "pairtools", "pbsv", "picard", "prodigal",
+    "purge_dups", "quast", "rctd", "rmats", "rsem", "salmon", "samtools",
+    "scanpy", "scater", "scdblfinder", "scran", "seacr", "seurat",
+    "shapeit5", "sicer2", "signac", "sniffles2", "snpeff", "sortmerna",
+    "spaceranger", "spades", "squidpy", "star", "star-fusion", "strelka2",
+    "stringtie", "tobias", "trim-galore", "trimmomatic", "unicycler",
+    "varscan", "vep", "vsearch", "whatshap",
 })
 TOOL_ALIASES = {
     "featurecounts": ("subread",),
@@ -154,6 +166,19 @@ TOOL_ALIASES = {
     "metaphlan": ("metaphlan4",),
     "spaceranger": ("space ranger",),
     "cellranger-arc": ("cell ranger arc",),
+    # v3 aliases (independent v3 intent audit §4.C8 / §4.D2). These are the
+    # packaged/executable spellings an artifact may legitimately use for a
+    # canonical `requires` name: the bisulfite aligner's conda package
+    # (`bwa-meth`; its executable `bwameth.py` already matches the canonical
+    # spelling), Cell Ranger as two words, SICER2's `sicer` executable, and
+    # MaxBin2's `run_MaxBin.pl` script. The separator-flexible matcher covers
+    # `run_MaxBin.pl` from the `run_maxbin` alias. `bwameth` is NOT satisfied
+    # by plain `bwa` (a distinct token), and the `bwa` forbids guard keeps
+    # its documented `bwa-meth` compound exception (FORBID_COMPOUND_SUFFIXES).
+    "bwameth": ("bwa-meth",),
+    "cellranger": ("cell ranger",),
+    "sicer2": ("sicer",),
+    "maxbin2": ("run_maxbin", "run_maxbin.pl"),
 }
 
 # Documented compound names a forbidden token must NOT match: the legitimate
