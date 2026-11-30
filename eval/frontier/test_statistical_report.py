@@ -1799,6 +1799,26 @@ class CliWiringTests(unittest.TestCase):
             self.assertIn("campaign metadata", stderr.getvalue())
 
 
+def _canonicalize_floats(value):
+    """Round every float to 12 significant digits, recursively.
+
+    JSON floats can differ in the last bit across platforms: the Edwards
+    sensitivity p-value goes through ``math.exp`` (the ``erfc``
+    approximation), whose libm implementation is not bit-identical on macOS
+    and Linux (e.g. 2.856032007695817e-18 vs 2.8560320076958175e-18). The
+    analysis and the committed evidence are unchanged; the snapshot hash
+    canonicalizes floats so last-bit libm noise cannot fail a cross-platform
+    gate, while structure and 12 significant digits remain pinned.
+    """
+    if isinstance(value, float):
+        return float(f"{value:.12g}")
+    if isinstance(value, dict):
+        return {key: _canonicalize_floats(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonicalize_floats(item) for item in value]
+    return value
+
+
 class V2ByteIdenticalSnapshotTests(unittest.TestCase):
     """The v2/v1 analysis output must not drift when v3 support is added.
 
@@ -1807,6 +1827,13 @@ class V2ByteIdenticalSnapshotTests(unittest.TestCase):
     (its SHA-256 is by definition the file's hash and necessarily changes
     when the file changes). The synthetic fixture is deterministic; the
     committed v2 campaign is the executed 2026-11-29/30 dataset.
+
+    Raw JSON floats can differ in the last bit across libm/platform
+    implementations (the Edwards ``exp`` path); ``_json_sha`` therefore
+    rounds each float to 12 significant digits before hashing. The Markdown
+    and console hashes stay raw because those surfaces render p-values
+    rounded. The committed evidence bytes and the v2 instrument identity are
+    not changed.
     """
 
     INSTRUMENT_LINE = re.compile(r"^\| Analysis instrument \|.*$", re.MULTILINE)
@@ -1838,8 +1865,9 @@ class V2ByteIdenticalSnapshotTests(unittest.TestCase):
     def _json_sha(report):
         payload = json.loads(json.dumps(report, indent=2))
         payload.pop("instrument", None)
+        canonical = _canonicalize_floats(payload)
         return hashlib.sha256(
-            json.dumps(payload, indent=2).encode()
+            json.dumps(canonical, indent=2).encode()
         ).hexdigest()
 
     @classmethod
@@ -1862,7 +1890,7 @@ class V2ByteIdenticalSnapshotTests(unittest.TestCase):
         # analysis change fails this test.
         self.assertEqual(
             self._json_sha(self.synthetic_rounds0),
-            "2e0d22e2b55aa653dc7f425631c61233550f7a786a5b2976b44c2a4232512f7d",
+            "a2b64855d4a484fed29fdb2d68fd070c0ef8f49be6d39e8a5d5787044d7f919d",
         )
         self.assertEqual(
             self._md_sha(self.synthetic_rounds0),
@@ -1876,7 +1904,7 @@ class V2ByteIdenticalSnapshotTests(unittest.TestCase):
     def test_synthetic_rounds2000_artifacts_are_frozen(self):
         self.assertEqual(
             self._json_sha(self.synthetic_rounds2000),
-            "a9c191960b446858ea6f2423d26a230f7981cd99ba172494f272a0caa611fcdd",
+            "040254d446f3fc48e89c66d337c45dc775366233a0223c77a7f8b60203d8c766",
         )
         self.assertEqual(
             self._md_sha(self.synthetic_rounds2000),
@@ -1892,7 +1920,7 @@ class V2ByteIdenticalSnapshotTests(unittest.TestCase):
         # instrument; pins the full measured v2 surface.
         self.assertEqual(
             self._json_sha(self.v2_campaign),
-            "310b5f98ded9da83249fdf9f39a716a106557b11b8f92ec98bdb03e3b51c2cbe",
+            "e3b3c35c80f3ffabd483d9d000f863a3285506f069c98ff2ebd709a00e2428e9",
         )
         self.assertEqual(
             self._md_sha(self.v2_campaign),
