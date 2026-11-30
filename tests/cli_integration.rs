@@ -13206,6 +13206,196 @@ fn e024_scope_matches_the_runtime_gate() {
     );
 }
 
+/// Issue #1470: a transform-generated map/combine rule must resolve the
+/// parent fan-out combo. The fan-out pass bakes the authored rule's own
+/// fields but never `transform.map`/`combine.shell`, so a metadata token
+/// such as `{log}` stays literal in the generated shell; carrying the
+/// combo under the generated instance names makes validate/lint/dry-run
+/// agree with run, and the produced files carry the metadata value.
+#[test]
+fn transform_map_combine_carry_fanout_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // One verdict per surface, with the command's own stderr on failure.
+    fn matrix(wf: &std::path::Path, cwd: &std::path::Path) -> Vec<(String, std::process::Output)> {
+        ["validate", "lint", "dry-run", "run"]
+            .iter()
+            .map(|command| {
+                let mut cmd = oxo_flow_cmd();
+                cmd.args([command, wf.to_str().unwrap()]).current_dir(cwd);
+                if *command == "run" {
+                    cmd.args(["-j", "1"]);
+                }
+                (command.to_string(), cmd.output().unwrap())
+            })
+            .collect()
+    }
+    fn assert_matrix(
+        wf: &std::path::Path,
+        cwd: &std::path::Path,
+        success: bool,
+        label: &str,
+    ) -> Vec<(String, std::process::Output)> {
+        let results = matrix(wf, cwd);
+        for (command, out) in &results {
+            assert_eq!(
+                out.status.success(),
+                success,
+                "{label}: {command} verdict (expected success={success}): {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        results
+    }
+
+    // 1. [[sample_groups]] metadata `log` × transform map + combine: both
+    //    generated stages render the metadata value.
+    let group = dir.path().join("group");
+    fs::create_dir_all(group.join("raw")).unwrap();
+    fs::write(group.join("raw/S1.txt"), "hi\n").unwrap();
+    let group_wf = group.join("wf.oxoflow");
+    fs::write(
+        &group_wf,
+        "[workflow]\nname = \"group-transform\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"merge_cohort\"\ninput = [\"raw/{sample}.txt\"]\n\
+         output = [\"merged/{sample}.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\"] }, \
+         map = \"echo {log} > {output}\", combine = { shell = \"echo {log} > {output}\" } }\n",
+    )
+    .unwrap();
+    assert_matrix(&group_wf, &group, true, "group metadata transform");
+    for file in [".oxo-flow/chunks/part/a.txt", "merged/S1.txt"] {
+        let path = group.join(file);
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{} was not produced: {err}", path.display()));
+        assert_eq!(
+            content.trim(),
+            "sample-log",
+            "{file} must render the metadata value, got {content:?}"
+        );
+    }
+    // The dry-run preview renders the SAME command the executor runs —
+    // not the residual `{log}` token.
+    let out = oxo_flow_cmd()
+        .args(["dry-run", group_wf.to_str().unwrap()])
+        .current_dir(&group)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("command: echo sample-log"), "{stderr}");
+    assert!(!stderr.contains("command: echo {log}"), "{stderr}");
+
+    // 2. [[pairs]] metadata `log` × transform: the pair branch carries too.
+    let pair = dir.path().join("pair");
+    fs::create_dir_all(pair.join("raw")).unwrap();
+    fs::write(pair.join("raw/P1.txt"), "hi\n").unwrap();
+    let pair_wf = pair.join("wf.oxoflow");
+    fs::write(
+        &pair_wf,
+        "[workflow]\nname = \"pair-transform\"\n\n\
+         [[pairs]]\npair_id = \"P1\"\nexperiment = \"S1\"\ncontrol = \"S2\"\n\
+         metadata = { log = \"pair-log\" }\n\n\
+         [[rules]]\nname = \"merge_pair\"\ninput = [\"raw/{pair_id}.txt\"]\n\
+         output = [\"merged/{pair_id}.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\"] }, \
+         map = \"echo {log} > {output}\" }\n",
+    )
+    .unwrap();
+    assert_matrix(&pair_wf, &pair, true, "pair metadata transform");
+    let content = fs::read_to_string(pair.join(".oxo-flow/chunks/part/a.txt"))
+        .expect("pair map chunk output");
+    assert_eq!(
+        content.trim(),
+        "pair-log",
+        "the pair metadata value must be rendered, got {content:?}"
+    );
+
+    // 3. [[values]] combo × transform: the values binding survives the
+    //    generated rename and renders in the map stage.
+    let values = dir.path().join("values");
+    fs::create_dir_all(values.join("raw")).unwrap();
+    fs::write(values.join("raw/L1.txt"), "hi\n").unwrap();
+    let values_wf = values.join("wf.oxoflow");
+    fs::write(
+        &values_wf,
+        "[workflow]\nname = \"values-transform\"\n\n\
+         [[values]]\nname = \"lane\"\nvalues = [\"L1\"]\n\n\
+         [[rules]]\nname = \"merge_lane\"\ninput = [\"raw/{lane}.txt\"]\n\
+         output = [\"merged/{lane}.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\"] }, \
+         map = \"echo {lane} > {output}\" }\n",
+    )
+    .unwrap();
+    assert_matrix(&values_wf, &values, true, "values transform");
+    let content = fs::read_to_string(values.join(".oxo-flow/chunks/part/a.txt"))
+        .expect("values map chunk output");
+    assert_eq!(
+        content.trim(),
+        "L1",
+        "the [[values]] binding must be rendered, got {content:?}"
+    );
+
+    // 4. Negative (no source at all): a transform map token with no
+    //    fan-out source fails every surface with E024 / the plan gate.
+    let unbound = dir.path().join("unbound");
+    fs::create_dir_all(unbound.join("raw")).unwrap();
+    fs::write(unbound.join("raw/in.txt"), "hi\n").unwrap();
+    let unbound_wf = unbound.join("wf.oxoflow");
+    fs::write(
+        &unbound_wf,
+        "[workflow]\nname = \"transform-unbound\"\n\n[[rules]]\nname = \"merge\"\n\
+         input = [\"raw/in.txt\"]\noutput = [\"merged.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\"] }, \
+         map = \"echo {log} > {output}\" }\n",
+    )
+    .unwrap();
+    let results = assert_matrix(&unbound_wf, &unbound, false, "transform no-source log");
+    for (command, out) in &results {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024")
+                || stderr.contains("engine-reserved placeholders with no binding"),
+            "{command}: {stderr}"
+        );
+    }
+
+    // 5. Negative (over-approximation): a metadata column named `log`
+    //    exists workflow-wide, but this transform rule never fans out (no
+    //    trigger text names the group vocabulary) — the token is a true
+    //    defect on all four surfaces, including the plan-time model.
+    let no_fanout = dir.path().join("no_fanout");
+    fs::create_dir_all(no_fanout.join("raw")).unwrap();
+    fs::write(no_fanout.join("raw/in.txt"), "hi\n").unwrap();
+    let no_fanout_wf = no_fanout.join("wf.oxoflow");
+    fs::write(
+        &no_fanout_wf,
+        "[workflow]\nname = \"metadata-not-a-source\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"merge\"\ninput = [\"raw/in.txt\"]\n\
+         output = [\"merged.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\"] }, \
+         map = \"echo {log} > {output}\" }\n",
+    )
+    .unwrap();
+    let results = assert_matrix(
+        &no_fanout_wf,
+        &no_fanout,
+        false,
+        "metadata column without a transform fan-out binding",
+    );
+    for (command, out) in &results {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024")
+                || stderr.contains("engine-reserved placeholders with no binding"),
+            "{command}: {stderr}"
+        );
+    }
+}
+
 /// Issue #1463 F6: a lint parse failure exited 1 without the `Summary:`
 /// line every success path prints, so summary-scraping CI gates read an
 /// empty result exactly when lint failed.

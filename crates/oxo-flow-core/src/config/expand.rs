@@ -1483,6 +1483,12 @@ impl WorkflowConfig {
                     map_rule.scatter = None;
                     map_rule.output_pattern = None;
                     map_rule.cleanup_chunks = false;
+                    // The fan-out pass baked the authored rule's own fields
+                    // but never `transform.map`, so a metadata token such as
+                    // `{log}` stays literal in the map shell; carry the
+                    // parent combo so the executor's substitution and the
+                    // E024 shadow model bind it (issue #1470).
+                    self.carry_instance_bindings(&rule.name, &map_rule.name);
 
                     final_rules.push(map_rule);
                 }
@@ -1583,6 +1589,11 @@ impl WorkflowConfig {
                     if let Some(ref mut types) = combine_rule.types {
                         types.inputs = types.outputs.clone();
                     }
+                    // Same carry as the map stage (issue #1470): the
+                    // combine shell is built from the authored text, so a
+                    // residual metadata token must resolve from the parent
+                    // combo at execution.
+                    self.carry_instance_bindings(&rule.name, &combine_rule.name);
 
                     final_rules.push(combine_rule);
                 }
@@ -1906,6 +1917,26 @@ impl WorkflowConfig {
             }
         }
         variables
+    }
+
+    /// Carry a rule's recorded per-instance fan-out bindings to an
+    /// instance generated from it by the transform operator (its map and
+    /// combine clones — issue #1470).
+    ///
+    /// [`Self::instance_bindings`] — the `expansion_values` ∪
+    /// `expansion_pairs` union the executor's substitution floor and the
+    /// E024 shadow check share — is keyed by instance name, so a rename
+    /// that drops the entries silently loses the values baked by the
+    /// pre-rename fan-out (`[[values]]` combos,
+    /// `[[sample_groups]]`/`[[pairs]]` metadata columns). The maps are
+    /// cloned, never shared or mutated in place.
+    fn carry_instance_bindings(&mut self, source: &str, instance: &str) {
+        if let Some(bindings) = self.expansion_values.get(source).cloned() {
+            self.expansion_values.insert(instance.to_string(), bindings);
+        }
+        if let Some(bindings) = self.expansion_pairs.get(source).cloned() {
+            self.expansion_pairs.insert(instance.to_string(), bindings);
+        }
     }
 
     /// Guarded `{meta.*}` substitution for branches that have no

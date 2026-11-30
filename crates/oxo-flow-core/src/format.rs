@@ -5261,6 +5261,160 @@ mod tests {
         assert!(findings[0].contains("envvars value"), "{findings:?}");
     }
 
+    /// Issue #1470: a transform-generated map/combine instance must carry
+    /// the parent fan-out combo. The fan-out pass bakes the authored
+    /// rule's own fields but never `transform.map`/`combine.shell`, so a
+    /// metadata token such as `{log}` stays literal in the generated
+    /// shell; without the carried binding the static/plan gates believed
+    /// the token was bound while the executor had no value for it.
+    #[test]
+    fn e024_transform_map_combine_carry_fanout_bindings() {
+        // [[sample_groups]] metadata `log` × transform.
+        let toml = r#"
+            [workflow]
+            name = "group-transform"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{sample}.txt"]
+            output = ["merged/{sample}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}", combine = { shell = "echo {log} > {output}" } }
+        "#;
+        let mut config = WorkflowConfig::parse(toml).unwrap();
+        // validate/lint surface: the authored rule fans out over the group,
+        // and the branch model predicts the metadata binding.
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "the authored rule's fan-out binds {{log}}: {:?}",
+            result.diagnostics
+        );
+        config.expand_wildcards().unwrap();
+        // Plan-time surface: the generated instances really carry the
+        // metadata value — the model the executor's substitution reads.
+        let findings = reserved_placeholder_findings(&config);
+        assert!(findings.is_empty(), "group metadata: {findings:?}");
+        for generated in ["merge_cohort_S1_a", "merge_cohort_S1_combine"] {
+            let rule = config
+                .get_rule(generated)
+                .unwrap_or_else(|| panic!("{generated} was generated"));
+            let bindings = config.instance_bindings(&rule.name);
+            assert_eq!(
+                bindings.get("log").map(String::as_str),
+                Some("sample-log"),
+                "{generated} must carry the group metadata binding: {bindings:?}"
+            );
+            assert_eq!(
+                bindings.get("sample").map(String::as_str),
+                Some("S1"),
+                "{generated} keeps the rest of the parent combo: {bindings:?}"
+            );
+        }
+
+        // [[pairs]] metadata `log` × transform: the same carry through the
+        // pair branch.
+        let toml = r#"
+            [workflow]
+            name = "pair-transform"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { log = "pair-log" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{pair_id}.txt"]
+            output = ["merged/{pair_id}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}" }
+        "#;
+        let mut config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "the authored pair rule's fan-out binds {{log}}: {:?}",
+            result.diagnostics
+        );
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert!(findings.is_empty(), "pair metadata: {findings:?}");
+        let map = config.get_rule("merge_P1_a").expect("pair map rule");
+        let bindings = config.instance_bindings(&map.name);
+        assert_eq!(
+            bindings.get("log").map(String::as_str),
+            Some("pair-log"),
+            "the pair metadata binding must reach the map rule: {bindings:?}"
+        );
+
+        // [[values]] combo × transform: the values binding is recorded in
+        // `expansion_values`, which must survive the generated rename too.
+        let toml = r#"
+            [workflow]
+            name = "values-transform"
+
+            [[values]]
+            name = "lane"
+            values = ["L1"]
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{lane}.txt"]
+            output = ["merged/{lane}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {lane} > {output}" }
+        "#;
+        let mut config = WorkflowConfig::parse(toml).unwrap();
+        config.expand_wildcards().unwrap();
+        let map = config.get_rule("merge_lane_L1_a").expect("values map rule");
+        let bindings = config.instance_bindings(&map.name);
+        assert_eq!(
+            bindings.get("lane").map(String::as_str),
+            Some("L1"),
+            "the [[values]] binding must reach the map rule: {bindings:?}"
+        );
+
+        // Negative (over-approximation): the metadata column exists
+        // workflow-wide, but the transform rule never fans out (no trigger
+        // text names the group vocabulary), so `{log}` stays a true
+        // defect — the static gates AND the plan-time model must reject it.
+        let toml = r#"
+            [workflow]
+            name = "metadata-not-a-source"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/in.txt"]
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}" }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().any(|d| d.code == "E024"),
+            "an unbound {{log}} in a transform map shell is static E024: {:?}",
+            result.diagnostics
+        );
+        let mut config = config;
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert_eq!(
+            findings.len(),
+            1,
+            "the expanded plan gate must agree with validate: {findings:?}"
+        );
+        assert!(findings[0].contains("rule 'merge_a'"), "{findings:?}");
+    }
+
     /// Issue #1463 review F2: a transform map shell becomes the executing
     /// instance shell, so the static gates must scan it (validate used to
     /// exit 0 while run/dry-run failed after expansion). `{chunks}` stays

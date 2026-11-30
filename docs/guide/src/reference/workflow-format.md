@@ -3619,6 +3619,14 @@ Only these fields are replaced on generated rules:
 generated rule; the expanded literals are appended after the transformed
 inputs.
 
+When the transform rule itself fans out (`[[sample_groups]]`, `[[pairs]]`,
+or a `[[values]]` table), the generated map and combine rules keep that
+per-instance combo, so `transform.map` and `transform.combine.shell` may
+reference the same wildcards and metadata columns (e.g. `{sample}`,
+`{log}`) the authored rule binds (issue #1470). The fan-out pass does not
+expand those stage texts itself — the carried binding is what resolves
+them at execution.
+
 The exhaustive contract is pinned by `config::transform_semantics_tests`
 (`crates/oxo-flow-core/src/config/transform_semantics_tests.rs`): the test
 factory fills every `Rule` field, and the assertion helper destructures the

@@ -815,19 +815,31 @@ impl WorkflowConfig {
         (bound, meta_bound)
     }
 
-    /// The fan-out wildcard names bound for `rule` under the workflow's
-    /// DECLARED sources (the lint model). Used by E024's shadow check.
+    /// The fan-out wildcard names bound for `rule` — the E024 shadow check's
+    /// binding model.
     ///
-    /// The plan-time caller scans EXPANDED rules, where `scatter` and the
-    /// fan-out triggers have been cleared and the instance is renamed. The
-    /// per-instance bindings the expansion actually recorded are unioned
-    /// back in so the shadow model survives expansion (issue #1463 delta
-    /// review item 3): [`Self::instance_bindings`] is the same model the
-    /// executor's substitution floor uses, covering a scatter variable, a
-    /// `[[values]]` combo, and a `[[pairs]]`/`[[sample_groups]]` combo
-    /// (metadata columns included, recorded in `expansion_pairs`).
+    /// Before expansion (validate/lint scan the authored rules) the
+    /// declared-source branch model predicts which names the fan-out WILL
+    /// bind. Once the config has been expanded (`rule_templates` retains
+    /// the pre-expansion rules), the fan-out already happened: the
+    /// per-instance bindings the expansion recorded are the executor's
+    /// binding truth, and re-deriving the branch model from residual
+    /// instance text would over-approximate. The map rule of a group
+    /// fan-out, for example, keeps the authored `transform.map` text —
+    /// the fan-out never expanded that field — so a literal `{log}` there
+    /// mentions the workflow-wide group vocabulary but no value was ever
+    /// baked for it; the runtime gate rejects it, and the plan gate must
+    /// agree (issue #1470). [`Self::instance_bindings`] is the same model
+    /// the executor's substitution floor uses, covering a scatter
+    /// variable, a `[[values]]` combo, and a
+    /// `[[pairs]]`/`[[sample_groups]]` combo (metadata columns included,
+    /// recorded in `expansion_pairs`).
     pub(crate) fn fanout_bound_names(&self, rule: &Rule) -> std::collections::HashSet<String> {
-        let (mut bound, _) = self.rule_fanout_bindings(rule, true);
+        let mut bound = if self.rule_templates.is_empty() {
+            self.rule_fanout_bindings(rule, true).0
+        } else {
+            std::collections::HashSet::new()
+        };
         bound.extend(self.instance_bindings(&rule.name).into_keys());
         bound
     }
