@@ -2,7 +2,7 @@
   "version": 3,
   "intent_set": "v3",
   "supersedes": "intents-v2.json",
-  "description": "AI generation benchmark intent set v3: a held-out 36-intent set authored before any v3 campaign. Same 12-domain breadth, tier split (5 easy / 14 medium / 17 hard), and three deliberately vague intents as v2, but no v2 intent id and no v2 tool chain is reused. Every specified intent carries a deterministic `method_steps` contract: each step names a method requirement that the static gates and the named-tool fidelity check cannot see (tool flags, required intermediate steps, or required parameter intent), with literal case/separator-flexible `any_of` spellings, so a correct pipeline is determinate from the intent text. The three vague intents carry an empty `method_steps` list (zero steps); a non-empty, shape-valid step list on a vague cell is a fixture error and must be rejected by the judge, consistent with vague intents being unable to carry `requires` or `forbids`. The method contract is a text-presence check, not a scientific or execution judge; see intents-v3-design.md. This set has NOT been independently audited or frozen.",
+  "description": "AI generation benchmark intent set v3: a held-out 36-intent set authored before any v3 campaign. Same 12-domain breadth, tier split (5 easy / 14 medium / 17 hard), and three deliberately vague intents as v2, but no v2 intent id is reused and no normalized v3 `requires` recipe matches a v2 recipe (individual utilities such as samtools, STAR, fastp, MultiQC, bowtie2 and bwa recur; a shared utility is not a reused tool chain). Every specified intent carries a deterministic `method_steps` contract: each step names a method requirement that the static gates and the named-tool fidelity check cannot see (tool flags, required intermediate steps, or required parameter intent), with literal case/separator-flexible `any_of` spellings, so a correct pipeline is determinate from the intent text. The three vague intents carry an empty `method_steps` list (zero steps); a non-empty, shape-valid step list on a vague cell is a fixture error and must be rejected by the judge, consistent with vague intents being unable to carry `requires` or `forbids`. The method contract is a text-presence check, not a scientific or execution judge; see intents-v3-design.md. This set has been independently audited once (v3-intent-audit, 2026-11-30) and had its must-fix corrections applied; the audit's delta re-check is outstanding and the set has NOT been frozen.",
   "judging": {
     "layers": [
       "gates (validate, dry-run, lint exit 0)",
@@ -73,11 +73,19 @@
         },
         {
           "id": "bbduk-quality-trim",
-          "description": "Low-quality bases are trimmed from both read ends at the Q10 threshold",
+          "description": "Quality trimming is applied to both read ends",
           "any_of": [
             "qtrim=rl"
           ],
-          "reason": "qtrim=rl scans both ends, where BBDuk applies the quality threshold; trimq=10 sets the cutoff."
+          "reason": "qtrim=rl selects both read ends for quality scanning."
+        },
+        {
+          "id": "bbduk-quality-threshold",
+          "description": "The quality-trim threshold is Q10",
+          "any_of": [
+            "trimq=10"
+          ],
+          "reason": "trimq=10 sets the declared Q10 cutoff; qtrim alone only selects which ends are scanned."
         },
         {
           "id": "bbduk-min-length",
@@ -138,7 +146,8 @@
           "id": "trim-galore-error-rate",
           "description": "Adapter matching allows a maximum error rate of 0.1",
           "any_of": [
-            "-e 0.1"
+            "-e 0.1",
+            "--error_rate 0.1"
           ],
           "reason": "The error rate controls adapter-match stringency: 0.1 tolerates sequencing errors without clipping non-adapter sequence."
         }
@@ -168,7 +177,7 @@
           "description": "Reads shorter than 1000 bp are filtered",
           "any_of": [
             "-l 1000",
-            "--min_length 1000"
+            "--minlength 1000"
           ],
           "reason": "Short ONT reads carry little assembly or variant information and are removed before downstream analysis."
         }
@@ -189,7 +198,13 @@
           "description": "The rRNA database is the SILVA 138 reference",
           "any_of": [
             "silva-138",
-            "silva_138"
+            "silva_138",
+            "silva-bac-16s-id90",
+            "silva-arc-16s-id95",
+            "silva-euk-18s-id95",
+            "silva-euk-28s-id98",
+            "silva-bac-23s-id98",
+            "silva-arc-23s-id98"
           ],
           "reason": "The reference database determines which reads are classified as rRNA; the SILVA 138 release is the declared database and a different release changes the depletion set."
         },
@@ -381,7 +396,7 @@
       "id": "rnaseq-smallrna-mirdeep2",
       "tier": "hard",
       "domain": "rna-seq",
-      "intent": "Small RNA-seq miRNA discovery: collapse and map reads to the genome with the miRDeep2 mapper.pl using the 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG (-k) and a Bowtie genome index, then run miRDeep2.pl against the human genome and mature/precursor miRNA references to score known and novel miRNAs",
+      "intent": "Small RNA-seq miRNA discovery: collapse and map reads to the genome with the miRDeep2 mapper.pl using the 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG (-k) and a Bowtie genome index, discarding collapsed reads shorter than 18 nt (-l 18); then run miRDeep2.pl against the human genome and mature/precursor miRNA references to score known and novel miRNAs",
       "requires": [
         "mirdeep2",
         "bowtie"
@@ -454,19 +469,17 @@
           "id": "scanpy-mito-qc",
           "description": "Per-cell mitochondrial QC metrics are computed before filtering",
           "any_of": [
-            "calculate_qc_metrics",
             "qc_vars"
           ],
-          "reason": "Per-cell mitochondrial fractions come from calculate_qc_metrics(qc_vars=['mt']); read-level FastQC does not produce per-cell metrics and cannot substitute."
+          "reason": "Per-cell mitochondrial fractions require the qc_vars parameter (e.g. qc_vars=['mt']); calculate_qc_metrics without it computes no mitochondrial metric. Read-level FastQC cannot substitute."
         },
         {
           "id": "scanpy-hvg-selection",
           "description": "Highly variable genes are selected with a 2,000-gene cutoff",
           "any_of": [
-            "highly_variable_genes",
             "n_top_genes=2000"
           ],
-          "reason": "Feature selection restricts PCA and clustering to informative genes; using all genes lets technical noise dominate the embedding."
+          "reason": "The 2,000-gene cutoff is the declared feature-selection parameter; selecting highly variable genes without the cutoff does not implement the prompt's choice."
         },
         {
           "id": "scanpy-target-sum",
@@ -501,21 +514,37 @@
       "method_steps": [
         {
           "id": "scater-per-cell-qc",
-          "description": "Per-cell QC metrics including mitochondrial fractions are computed with scater",
+          "description": "Per-cell QC metrics are computed with scater",
           "any_of": [
             "addPerCellQC",
             "perCellQCMetrics"
           ],
-          "reason": "Library size, detected features, and mitochondrial fraction are per-cell metrics; sample-level QC cannot detect low-quality cells."
+          "reason": "Library size and detected features are per-cell metrics; sample-level QC cannot detect low-quality cells."
         },
         {
-          "id": "scran-pooling-normalization",
-          "description": "Size factors are estimated by scran's pooling method after clustering cells",
+          "id": "scater-mito-fraction",
+          "description": "The mitochondrial gene set is declared so per-cell mitochondrial fractions are computed",
           "any_of": [
-            "computeSumFactors",
+            "MT-",
+            "mito"
+          ],
+          "reason": "scater's addPerCellQC reports mitochondrial fractions only when the mitochondrial gene subset is supplied; an MT- prefix or an explicitly named mito set declares it."
+        },
+        {
+          "id": "scran-quick-cluster",
+          "description": "Cells are clustered with quickCluster before size-factor estimation",
+          "any_of": [
             "quickCluster"
           ],
-          "reason": "scran pools cells by cluster before size-factor estimation, avoiding the bias of naive library-size normalization on heterogeneous populations."
+          "reason": "scran's pooling strategy first clusters cells so size factors are estimated within homogeneous groups."
+        },
+        {
+          "id": "scran-sum-factors",
+          "description": "Size factors are estimated with scran's pooling method",
+          "any_of": [
+            "computeSumFactors"
+          ],
+          "reason": "computeSumFactors estimates size factors by pooling cells, avoiding the bias of naive library-size normalization on heterogeneous populations."
         },
         {
           "id": "batchelor-fastmnn",
@@ -607,7 +636,8 @@
           "id": "freebayes-min-alt-count",
           "description": "Calls require at least two alternate observations",
           "any_of": [
-            "--min-alternate-count 2"
+            "--min-alternate-count 2",
+            "-C 2"
           ],
           "reason": "Requiring two independent alternate observations suppresses singleton sequencing errors."
         },
@@ -615,7 +645,9 @@
           "id": "freebayes-min-alt-fraction",
           "description": "Calls require an alternate fraction of at least 0.2",
           "any_of": [
-            "--min-alternate-fraction 0.2"
+            "--min-alternate-fraction 0.2",
+            "-F 0.2",
+            "-F 0.20"
           ],
           "reason": "The 20% alternate-fraction floor filters low-VAF artifacts and contamination while retaining heterozygous germline calls."
         },
@@ -646,7 +678,8 @@
           "id": "mpileup-no-baq",
           "description": "samtools mpileup runs with BAQ disabled",
           "any_of": [
-            "--no-BAQ"
+            "--no-BAQ",
+            "-B"
           ],
           "reason": "VarScan2's model expects raw base qualities; mpileup's BAQ realignment distorts the quality values the somatic test consumes."
         },
@@ -715,7 +748,6 @@
           "id": "vep-filter-high-impact",
           "description": "The annotated VCF is filtered to HIGH-impact variants",
           "any_of": [
-            "filter_vep",
             "IMPACT is HIGH"
           ],
           "reason": "The clinical filter keeps only HIGH-impact consequences; without filter_vep the annotated VCF still contains every impact class."
@@ -780,11 +812,20 @@
         },
         {
           "id": "shapeit5-genetic-map",
-          "description": "Phasing uses the GRCh38 genetic map",
+          "description": "A recombination map is supplied with --map",
           "any_of": [
             "--map"
           ],
-          "reason": "Phasing requires a recombination map matched to the assembly; an absent or wrong map increases switch errors."
+          "reason": "Phasing requires a recombination map; an absent map increases switch errors."
+        },
+        {
+          "id": "shapeit5-map-grch38",
+          "description": "The genetic map is the GRCh38 build",
+          "any_of": [
+            "GRCh38",
+            "hg38"
+          ],
+          "reason": "The map must match the assembly; a map from a different build misplaces recombination hotspots."
         },
         {
           "id": "whatshap-hp-tag",
@@ -823,12 +864,22 @@
         },
         {
           "id": "glimpse2-reference-panel",
-          "description": "Imputation uses the 1000 Genomes reference panel",
+          "description": "A reference panel is supplied with --reference",
           "any_of": [
-            "--reference",
-            "1000 Genomes"
+            "--reference"
           ],
-          "reason": "Imputation accuracy depends on a reference panel whose ancestry matches the target cohort."
+          "reason": "GLIMPSE2 phasing requires a reference panel; the flag alone does not identify which panel."
+        },
+        {
+          "id": "glimpse2-panel-1000g",
+          "description": "The reference panel is the 1000 Genomes panel",
+          "any_of": [
+            "1000 genomes",
+            "1000g",
+            "1000gp",
+            "1kg"
+          ],
+          "reason": "Imputation accuracy depends on a reference panel whose ancestry matches the target cohort; the declared panel is 1000 Genomes."
         },
         {
           "id": "glimpse2-ligate",
@@ -874,7 +925,8 @@
           "id": "sicer2-window-size",
           "description": "SICER2 uses a 200 bp window",
           "any_of": [
-            "-w 200"
+            "-w 200",
+            "--window_size 200"
           ],
           "reason": "SICER's window is the smoothing unit for broad domains; narrow windowing fragments H3K27me3 domains."
         },
@@ -882,7 +934,8 @@
           "id": "sicer2-gap-size",
           "description": "SICER2 allows up to a 600 bp gap within a domain",
           "any_of": [
-            "-g 600"
+            "-g 600",
+            "--gap_size 600"
           ],
           "reason": "The gap allowance joins weak-signal stretches into one broad domain; too small a gap splits real domains."
         },
@@ -890,7 +943,8 @@
           "id": "sicer2-fdr",
           "description": "SICER2 applies a 0.01 FDR threshold",
           "any_of": [
-            "-fdr 0.01"
+            "-fdr 0.01",
+            "--false_discovery_rate 0.01"
           ],
           "reason": "Per-window FDR controls domain-level false positives across the large test space."
         },
@@ -991,7 +1045,8 @@
           "description": "A TSS enrichment profile is built with deepTools reference-point aggregation",
           "any_of": [
             "reference-point TSS",
-            "--referencePoint TSS"
+            "--referencePoint TSS",
+            "reference-point"
           ],
           "reason": "TSS enrichment is the standard ATAC quality metric and requires reference-point aggregation, not a generic coverage track."
         }
@@ -1046,13 +1101,20 @@
           "reason": "The logistic-regression test with overdispersion models replicate variability; a simple ratio comparison is not equivalent."
         },
         {
-          "id": "methylkit-significance-filter",
-          "description": "Significant cytosines are extracted at a 25 percentage-point difference and q-value 0.01",
+          "id": "methylkit-difference",
+          "description": "Significant cytosines require a 25 percentage-point methylation difference",
           "any_of": [
-            "getMethylDiff",
             "difference=25"
           ],
-          "reason": "calculateDiffMeth returns all tested sites with p-values; getMethylDiff applies the declared difference and q-value thresholds to the reported set."
+          "reason": "calculateDiffMeth returns all tested sites; the declared difference threshold is applied when selecting significant cytosines."
+        },
+        {
+          "id": "methylkit-qvalue",
+          "description": "Significant cytosines require a q-value of 0.01",
+          "any_of": [
+            "qvalue=0.01"
+          ],
+          "reason": "The declared q-value controls the false-discovery rate of the reported cytosines."
         }
       ]
     },
@@ -1075,8 +1137,16 @@
           "reason": "Overlapping paired reads must be assembled before amplicon length screening and alignment."
         },
         {
+          "id": "mothur-silva-reference",
+          "description": "The reference alignment is SILVA",
+          "any_of": [
+            "silva"
+          ],
+          "reason": "The MiSeq SOP aligns against the SILVA reference; a different reference alignment changes the column space and the chimera/classification results."
+        },
+        {
           "id": "mothur-silva-alignment",
-          "description": "Reads are aligned to the SILVA reference alignment",
+          "description": "Reads are aligned with align.seqs",
           "any_of": [
             "align.seqs"
           ],
@@ -1091,12 +1161,21 @@
           "reason": "PCR chimeras inflate diversity; de novo vsearch detection is the MiSeq SOP chimera step."
         },
         {
+          "id": "mothur-rdp-taxonomy",
+          "description": "Taxonomy is assigned against the RDP training set",
+          "any_of": [
+            "rdp",
+            "trainset"
+          ],
+          "reason": "The declared taxonomy reference is the RDP training set; a SILVA taxonomy is a different assignment."
+        },
+        {
           "id": "mothur-rdp-classification",
-          "description": "Sequences are classified against the RDP training set",
+          "description": "Sequences are classified with classify.seqs",
           "any_of": [
             "classify.seqs"
           ],
-          "reason": "Taxonomic assignment uses the RDP training set; classification without it leaves reads unassigned."
+          "reason": "classify.seqs performs the taxonomic assignment step."
         }
       ]
     },
@@ -1250,13 +1329,20 @@
       ],
       "method_steps": [
         {
-          "id": "hifiasm-hic-phasing",
-          "description": "hifiasm phases haplotypes with both Hi-C read files",
+          "id": "hifiasm-hic-r1",
+          "description": "hifiasm receives the Hi-C read 1 file with --h1",
           "any_of": [
-            "--h1",
+            "--h1"
+          ],
+          "reason": "Hi-C phasing needs both mates; --h1 supplies the first Hi-C read file."
+        },
+        {
+          "id": "hifiasm-hic-r2",
+          "description": "hifiasm receives the Hi-C read 2 file with --h2",
+          "any_of": [
             "--h2"
           ],
-          "reason": "Hi-C phasing requires both Hi-C read files; without them hifiasm produces unphased primary/alternate assemblies."
+          "reason": "Hi-C phasing needs both mates; --h2 supplies the second Hi-C read file, and one file alone is not valid phasing input."
         },
         {
           "id": "purgedups-calcuts",

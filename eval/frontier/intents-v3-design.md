@@ -2,16 +2,21 @@
 
 Authoring task: L4 task 1 of issue #1445. Companion fixture:
 [`intents-v3.json`](intents-v3.json) (SHA-256
-`b46218fd3b4e8320cce28e2c50b0b2657a8f86a6f303aeeb8745e5079a9b81d5`).
+`0f12e0f9ad0a967df353d0e60b681627a792593c669699d3bb3ee4a461ba2d8a`).
 
 ## Status
 
-**This set has NOT been independently audited and has NOT been frozen.** It
-was authored on 2026-11-30 before any v3 campaign, with no provider calls
-and no generated workflows. The SHA-256 above is the authoring hash; a v3
-campaign should freeze its own copy/hash before running, and an independent
-intent audit (the same post-hoc review that graded v2) is still outstanding.
-Any edit after a campaign starts voids the held-out claim.
+**This set has been independently audited once but has NOT been frozen.**
+The independent scientific audit (`/tmp/v3-intent-audit.md`, 2026-11-30)
+graded the first authored revision (SHA-256 `b46218fd…`, commit
+`b5b05915`): 29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR, 0 FLAWED, 0
+DUPLICATE, and concluded that it could not be frozen as-is. The audit's
+blocking A1–A7 fixes, the contract-quality B1–B13 splits, and the C
+corrections are applied in this revision; the audit's delta re-check is
+outstanding. No provider calls and no generated workflows were used. The
+SHA-256 above is the post-fix authoring hash; a v3 campaign must freeze
+its own copy/hash after the delta re-check, and any edit after a campaign
+starts voids the held-out claim.
 
 ## 1. Purpose and held-out statement
 
@@ -64,9 +69,12 @@ The per-domain counts mirror v2 exactly (qc 6, rna-seq 6, single-cell 2,
 variant-calling 8, chip-seq 2, atac-seq 1, methylation 1, metagenomics 4,
 assembly 2, epigenomics 2, spatial-transcriptomics 1, long-read 1), so
 domain-stratified comparisons against v2 remain possible. The
-within-domain tier split differs where the methods demand it (for example,
-variant-calling has four hard and four medium including the vague cell,
-versus five hard / three medium in v2).
+within-domain tier split differs where the methods demand it, in three
+domains: variant-calling has four hard / four medium (including the vague
+cell) versus v2's five hard / three medium; rna-seq has three hard / three
+medium (including the vague cell) versus v2's one hard / five medium; and
+metagenomics has two hard / two medium versus v2's three hard / one
+medium. Domain-stratified tier analyses should account for these shifts.
 
 ## 3. The method contract
 
@@ -86,19 +94,27 @@ Design rules applied here:
   intermediate step, or a required parameter intent. Steps are not a
   restatement of the `requires` list; no step is exactly a required tool
   name (mechanical check).
-- `any_of` entries are real CLI tokens or documented API/subcommand names
-  from the tool documentation. No invented flags or versions. Where the
-  documented CLI exposes only a short option, only that spelling is listed
-  (for example SICER2's `-w`, `-g`, `-fdr`).
+- `any_of` entries are documented CLI tokens or API/subcommand names. The
+  audit corrected one invented long option (Chopper is `--minlength`, not
+  `--min_length`) and restored documented long forms (SICER2
+  `--window_size`, `--gap_size`, `--false_discovery_rate`; Trim Galore
+  `--error_rate`; FreeBayes `-C`/`-F`; samtools `-B`) and the standard
+  SortMeRNA v4 SILVA database stems. Both short and documented long forms
+  are listed wherever the tool documents both.
 - Distinct, method-bearing flags are preferred over generic words
   (`--chimSegmentMin 12`, `--run-mode COHORT`, `--strandedness reverse`,
-  `--make-unique`, `--tandem-repeats`). A few short flags (`-j`, `-X`,
-  `--map`, `--reference`) are unavoidable because that is what the tool
-  documents; they carry a higher false-positive risk (section 8).
-- Every intent names its method choices in the prompt text (chemistry,
-  strandedness, window/gap/FDR, model type, marker set, lineage,
-  reference panel, etc.) so a correct pipeline is determinate. No
-  specified intent leaves a method choice open.
+  `--make-unique`, `--tandem-repeats`). Some short or generic flags are
+  unavoidable because that is what the tool documents; they carry a
+  higher false-positive risk (full list in section 8).
+- Every intent names the values of its declared method parameters in the
+  prompt text (chemistry, strandedness, window/gap/FDR, model type, marker
+  set, lineage, reference panel, the miRDeep2 18-nt minimum, etc.) so a
+  correct pipeline is determinate from the prompt. The first authored
+  revision left the miRDeep2 `-l 18` default unnamed; the audit's A1 fix
+  added it. Several declared values are still tool defaults, and the
+  contract requires explicit declaration of the prompt's values rather
+  than a merely equivalent default invocation (section 8, explicit-default
+  risk).
 - Vague intents carry `"vague": true`, an empty `requires`, and an empty
   `method_steps` list (zero steps). The key stays present so a shape
   validator that runs before the vague branch does not fail on a missing
@@ -123,28 +139,37 @@ drops reads too short to map reliably. Citations: Trimmomatic manual;
 Bolger et al. 2014.
 
 **qc-bbduk-phix (easy).** `ktrim=r` trims adapter k-mers from the 3' side
-where read-through occurs; `qtrim=rl` applies the Q10 quality trim at both
-ends (`trimq=10`); `minlen=36` drops short trimmed reads; the PhiX174
-reference removes the spike-in that adapter trimming cannot. Citations:
-BBDuk/BBMap guide (Bushnell).
+where read-through occurs; `qtrim=rl` selects both ends for quality
+trimming and `trimq=10` sets the Q10 cutoff (separate steps after the
+audit, so neither the end selection nor the threshold can satisfy the
+other); `minlen=36` drops short trimmed reads; the PhiX174 reference
+removes the spike-in that adapter trimming cannot. Citations: BBDuk/BBMap
+guide (Bushnell).
 
 **qc-trim-galore-pe (easy).** `--paired` keeps mates synchronized and
 enables overlap-based adapter detection; `--quality 20` and `--length 20`
-implement the declared quality and length floors; `-e 0.1` is the
-documented maximum adapter-match error rate. Citations: Trim Galore
-documentation (Babraham Bioinformatics).
+implement the declared quality and length floors; `-e 0.1` /
+`--error_rate 0.1` are the documented short and long spellings of the
+maximum adapter-match error rate. Citations: Trim Galore documentation
+(Babraham Bioinformatics).
 
-**qc-chopper-nanostat (easy).** `-q 10` and `-l 1000` are Chopper's
-mean-quality and minimum-length filters for ONT reads; NanoStat computes
-the read-length/quality statistics. Citations: Chopper documentation
+**qc-chopper-nanostat (easy).** `-q 10` and `-l 1000` /
+`--minlength 1000` are Chopper's mean-quality and minimum-length filters
+for ONT reads (the documented long form is `--minlength`, not the
+`--min_length` spelling of the first revision); NanoStat computes the
+read-length/quality statistics. Citations: Chopper documentation
 (De Coster and Rademakers 2023); NanoStat/NanoPack (De Coster et al.
 2018).
 
-**qc-sortmerna-rrna (medium).** The SILVA 138 database (`silva-138`)
-defines which reads are rRNA; `--other` writes the non-rRNA reads that
-continue downstream; `--fastx` writes usable sequence output rather than
-a read-ID list. Citations: SortMeRNA (Kopylova et al. 2012) and v4 docs;
-SILVA (Quast et al. 2013); MultiQC (Ewels et al. 2016).
+**qc-sortmerna-rrna (medium).** The SILVA 138 database defines which reads
+are rRNA; the step accepts a `silva-138`/`silva_138` path token or the
+standard SortMeRNA v4 database stems (`silva-bac-16s-id90`,
+`silva-arc-16s-id95`, `silva-euk-18s-id95`, `silva-euk-28s-id98`,
+`silva-bac-23s-id98`, `silva-arc-23s-id98`), which is how a correct
+workflow normally names the reference; `--other` writes the non-rRNA reads
+that continue downstream; `--fastx` writes usable sequence output rather
+than a read-ID list. Citations: SortMeRNA (Kopylova et al. 2012) and v4
+docs; SILVA (Quast et al. 2013); MultiQC (Ewels et al. 2016).
 
 **vague-qc-basic (easy, vague).** Deliberately under-specified; no
 method contract by design.
@@ -180,8 +205,10 @@ requires the matching CTAT genome resource library (`--genome_lib_dir` /
 et al. 2019) and CTAT documentation; STAR (Dobin et al. 2013).
 
 **rnaseq-smallrna-mirdeep2 (hard).** `-k TGGAATTCTCGGGTGCCAAGG` clips the
-declared 3' small-RNA adapter before mapping; `-l 18` removes adapter
-dimers and degradation products below miRNA length; `mapper.pl` performs
+declared 3' small-RNA adapter before mapping; `-l 18` discards adapter
+dimers and degradation products below miRNA length, and the A1 audit fix
+now names this 18-nt minimum in the prompt (mapper.pl defaults to it, so
+the prompt must state it for the step to be fair); `mapper.pl` performs
 the collapse and Bowtie genome mapping that produces the ARF file
 miRDeep2 scores. Citations: miRDeep2 (Friedländer et al. 2012); Bowtie
 (Langmead et al. 2009).
@@ -193,24 +220,29 @@ method contract by design.
 
 **scrna-cellranger-scanpy (hard).** `--expect-cells 5000` calibrates Cell
 Ranger's cell calling; `--chemistry=SC3Pv3` pins the 3' v3 barcode/UMI
-geometry; Scanpy's `calculate_qc_metrics` with `qc_vars` produces per-cell
-mitochondrial fractions (read-level FastQC cannot); `target_sum=1e4`
-normalizes library size; `highly_variable_genes` with a 2,000-gene cutoff
-limits PCA/clustering to informative genes; Leiden partitions the
-neighbor graph. Citations: 10x Cell Ranger documentation; Scanpy (Wolf et
-al. 2018); Leiden (Traag et al. 2019).
+geometry; Scanpy's `qc_vars` parameter (on `calculate_qc_metrics`)
+produces per-cell mitochondrial fractions (read-level FastQC cannot, and
+after the audit the bare function name is not an accepted alternative);
+`target_sum=1e4` normalizes library size; `n_top_genes=2000` implements
+the declared 2,000-gene highly-variable-gene cutoff (the bare function
+name is not accepted); Leiden partitions the neighbor graph. Citations:
+10x Cell Ranger documentation; Scanpy (Wolf et al. 2018); Leiden (Traag
+et al. 2019).
 
 **scrna-fastmnn-integration (hard).** scater's `addPerCellQC` /
-`perCellQCMetrics` produce per-cell library-size and mitochondrial
-metrics; scran's `quickCluster` + `computeSumFactors` pool cells before
-size-factor estimation, avoiding naive library-size bias in heterogeneous
-populations; scDblFinder removes doublets per sample (tool-level
-requirement, covered by fidelity); batchelor's `fastMNN` corrects batch
-effects in the shared highly-variable-gene space; `buildSNNGraph` +
-`cluster_louvain` implement the declared graph partition. Citations:
-scater (McCarthy et al. 2017); scran (Lun et al. 2016); scDblFinder
-(Germain et al. 2021); fastMNN (Haghverdi et al. 2018); igraph Louvain
-(Blondel et al. 2008; Csárdi and Nepusz 2006).
+`perCellQCMetrics` produce per-cell library-size metrics, and the
+mitochondrial gene set must be declared (an `MT-` prefix or a named mito
+set) for per-cell mitochondrial fractions; scran's `quickCluster` and
+`computeSumFactors` are separate steps (cluster, then pooled size
+factors), avoiding naive library-size bias in heterogeneous populations;
+scDblFinder removes doublets per sample (tool-level requirement, covered
+by fidelity); batchelor's `fastMNN` corrects batch effects in a shared
+gene space (the earlier "shared highly-variable-gene space" wording was an
+overclaim: HVG selection is not in the prompt and is not required);
+`buildSNNGraph` + `cluster_louvain` implement the declared graph
+partition. Citations: scater (McCarthy et al. 2017); scran (Lun et al.
+2016); scDblFinder (Germain et al. 2021); fastMNN (Haghverdi et al.
+2018); igraph Louvain (Blondel et al. 2008; Csárdi and Nepusz 2006).
 
 ### Variant-calling (8)
 
@@ -221,16 +253,17 @@ DeepVariant model; `bcftools view -f PASS` (or `--apply-filters PASS`)
 keeps only PASS records. Citations: DeepVariant (Poplin et al. 2018) and
 docs; samtools markdup docs; bcftools (Danecek et al. 2021).
 
-**vc-freebayes-germline (medium).** `--min-alternate-count 2` requires
-two independent alternate observations; `--min-alternate-fraction 0.2`
-imposes the declared 20% VAF floor; `bcftools norm` with `-m -any` splits
+**vc-freebayes-germline (medium).** `--min-alternate-count 2` / `-C 2`
+requires two independent alternate observations; `--min-alternate-fraction
+0.2` / `-F 0.2` imposes the declared 20% VAF floor (the audit restored the
+documented short forms); `bcftools norm` with `-m -any` splits
 multiallelic records so downstream tools can consume them. (`-p 2` is
 FreeBayes' documented default diploid model and is named in the prompt
 but is not a separate step.) Citations: FreeBayes (Garrison and Marth
 2012) and manual; bcftools (Danecek et al. 2021).
 
-**vc-varscan2-somatic (medium).** mpileup `--no-BAQ` preserves the raw
-base qualities VarScan2's model expects; the normal pileup is passed
+**vc-varscan2-somatic (medium).** mpileup `--no-BAQ` / `-B` preserves the
+raw base qualities VarScan2's model expects; the normal pileup is passed
 before the tumor pileup as VarScan's documented argument order;
 `--min-var-freq 0.10` and `--strand-filter 1` set the declared VAF floor
 and strand-bias filter; `processSomatic` separates Somatic/Germline/LOH
@@ -239,9 +272,11 @@ and marks high-confidence calls. Citations: VarScan2 (Koboldt et al.
 
 **vc-vep-annotation (medium).** `--assembly GRCh38` pins the cache to the
 input assembly; `--sift b` and `--polyphen b` emit the declared
-deleteriousness predictions; `filter_vep` with `IMPACT is HIGH` retains
-only the declared impact class. Citations: Ensembl VEP (McLaren et al.
-2016) and filter_vep documentation.
+deleteriousness predictions; the `IMPACT is HIGH` filter expression (used
+with `filter_vep`) retains only the declared impact class. After the
+audit, the bare `filter_vep` token alone is not accepted, because it can
+filter on anything. Citations: Ensembl VEP (McLaren et al. 2016) and
+filter_vep documentation.
 
 **vc-gatk-gcnv (hard).** `PreprocessIntervals` defines the read-count
 bins; `--run-mode COHORT` shares a copy-number model across the cohort
@@ -251,16 +286,19 @@ genotyped VCF records. Citations: GATK germline CNV Best Practices
 documentation; GATK (McKenna et al. 2010).
 
 **vc-shapeit-whatshap-phasing (hard).** `phase_common` is SHAPEIT5's
-common-variant mode; `--map` supplies the assembly-matched recombination
-map; WhatsHap's `--tag HP` writes the phase tag and `--reference`
-supplies the FASTA needed for read-backed phasing. Citations: SHAPEIT5
-(Hofmeister et al. 2023); WhatsHap (Patterson et al. 2015).
+common-variant mode; `--map` supplies a recombination map and
+`GRCh38`/`hg38` declares the matching assembly build (split after the
+audit so the declared build is actually checked); WhatsHap's `--tag HP`
+writes the phase tag and `--reference` supplies the FASTA needed for
+read-backed phasing. Citations: SHAPEIT5 (Hofmeister et al. 2023);
+WhatsHap (Patterson et al. 2015).
 
 **vc-glimpse2-imputation (hard).** `GLIMPSE2_chunk` bounds memory and
-parallelizes the genome; `--reference` names the 1000 Genomes panel whose
-ancestry must match the cohort; `GLIMPSE2_ligate` joins chunk BCFs into a
-genome-wide callset. Citations: GLIMPSE2 (Rubinacci et al. 2023) and
-documentation.
+parallelizes the genome; `--reference` supplies the reference panel and
+`1000 genomes` / `1000g` / `1kg` names the declared 1000 Genomes panel
+(split after the audit so a generic `--reference` cannot stand for the
+declared panel); `GLIMPSE2_ligate` joins chunk BCFs into a genome-wide
+callset. Citations: GLIMPSE2 (Rubinacci et al. 2023) and documentation.
 
 **vague-variant-exome (medium, vague).** Deliberately under-specified; no
 method contract by design.
@@ -268,30 +306,37 @@ method contract by design.
 ### ChIP-seq (2)
 
 **chipseq-sicer2-broad (medium).** `bamtobed` converts the
-duplicate-marked BAM into the BED intervals SICER2 consumes; `-w 200`
-sets the broad-domain smoothing window; `-g 600` lets a domain span
-weak-signal gaps; `-fdr 0.01` applies the declared per-window FDR; samtools
-`markdup` removes PCR duplicates before peak calling. Citations: SICER2
-(Zang et al. 2009) and SICER2 documentation; bedtools (Quinlan and Hall
-2010); samtools (Li et al. 2009).
+duplicate-marked BAM into the BED intervals SICER2 consumes; `-w 200` /
+`--window_size 200` sets the broad-domain smoothing window; `-g 600` /
+`--gap_size 600` lets a domain span weak-signal gaps; `-fdr 0.01` /
+`--false_discovery_rate 0.01` applies the declared per-window FDR (the
+audit restored the long forms); samtools `markdup` removes PCR duplicates
+before peak calling. The audit notes that `fixmate`/name-sort precede
+`markdup` as plumbing the prompt does not name and layer (d) does not
+test. Citations: SICER2 (Zang et al. 2009) and SICER2 documentation;
+bedtools (Quinlan and Hall 2010); samtools (Li et al. 2009).
 
 **chipseq-diffbind (medium).** `dba.count` builds the consensus peakset
 and counts the same intervals in every sample; `DBA_DESEQ2` /
-`method=DBA_DESEQ2` selects the declared composition-aware normalization
-and test; `dba.contrast` declares the condition comparison before
-testing. Citations: DiffBind (Ross-Innes et al. 2012) and DiffBind
-documentation (Stark lab); DESeq2 (Love et al. 2014).
+`method=DBA_DESEQ2` selects DiffBind's DESeq2 analysis, which applies
+DESeq2 normalization by default (the normalization constant itself is
+`DBA_NORM_DESEQ2`; the earlier wording conflated the two); `dba.contrast`
+declares the condition comparison before testing. Citations: DiffBind
+(Ross-Innes et al. 2012) and DiffBind documentation (Stark lab); DESeq2
+(Love et al. 2014).
 
 ### ATAC-seq (1)
 
 **atac-genrich (hard).** `--very-sensitive` and `-X 2000` implement the
 sensitive, nucleosome-spanning alignment the assay needs; Genrich `-j`
 activates its ATAC-signal model; `-e chrM` removes the mitochondrial
-reads that dominate ATAC libraries; deepTools `bamCoverage` +
-`computeMatrix reference-point` with `TSS` produce the standard TSS
-enrichment profile. Citations: Genrich documentation (Gaspar); bowtie2
-(Langmead and Salzberg 2012); deepTools (Ramírez et al. 2016); fastp
-(Chen et al. 2018).
+reads that dominate ATAC libraries; deepTools `bamCoverage` plus
+`computeMatrix reference-point` produce the standard TSS enrichment
+profile (the step accepts the `reference-point` subcommand token because
+`--referencePoint` defaults to TSS, and the explicit
+`--referencePoint TSS` spelling when the default is made explicit).
+Citations: Genrich documentation (Gaspar); bowtie2 (Langmead and Salzberg
+2012); deepTools (Ramírez et al. 2016); fastp (Chen et al. 2018).
 
 ### Methylation (1)
 
@@ -302,8 +347,10 @@ conversion-aware, hence the narrow `bwa` guard with the documented
 low-coverage CpGs; `--maxVariantFrac 0.5` excludes SNP/mismapping sites;
 `filterByCoverage` enforces per-sample coverage before testing;
 `calculateDiffMeth` runs methylKit's overdispersed logistic model; and
-`getMethylDiff` applies the declared 25-percentage-point and q-value 0.01
-thresholds. The intent is explicit that the differential unit is a
+`difference=25` plus `qvalue=0.01` are separate steps implementing the
+declared getMethylDiff thresholds (after the audit, the bare
+`getMethylDiff` token alone is not accepted because it passes with any
+thresholds). The intent is explicit that the differential unit is a
 differentially methylated cytosine (DMC), not an unaggregated "region".
 Citations: bwa-meth (Pedersen et al. 2014); MethylDackel documentation
 (Ryan); methylKit (Akalin et al. 2012); Trim Galore docs; samtools (Li et
@@ -312,25 +359,32 @@ al. 2009).
 ### Metagenomics (4)
 
 **mgn-mothur-16s (medium).** `make.contigs` assembles the overlapping
-MiSeq pair before length screening; `align.seqs` aligns to the SILVA
-reference, which chimera detection and classification require;
-`chimera.vsearch` removes PCR chimeras with vsearch; `classify.seqs`
-assigns taxonomy against the RDP training set. Citations: mothur MiSeq
-SOP (Kozich et al. 2013) and mothur documentation; vsearch (Rognes et al.
-2016).
+MiSeq pair before length screening; `align.seqs` performs the alignment
+and `silva` names the reference (split after the audit, so a Greengenes
+alignment cannot satisfy the declared SILVA choice); `chimera.vsearch`
+removes PCR chimeras with vsearch; `classify.seqs` performs the
+classification and `rdp`/`trainset` names the RDP training set (split
+after the audit, so a SILVA taxonomy cannot satisfy the declared RDP
+choice). Citations: mothur MiSeq SOP (Kozich et al. 2013) and mothur
+documentation; vsearch (Rognes et al. 2016).
 
 **mgn-centrifuge-profiling (hard).** `--report-file` writes the compact
 aggregated taxonomic report (the raw assignment file alone is not an
-abundance profile); `centrifuge-kreport` converts assignments into the
-Kraken-style hierarchical report MultiQC parses. Citations: Centrifuge
-(Kim et al. 2016) and documentation; MultiQC (Ewels et al. 2016).
+abundance profile); `centrifuge-kreport` converts assignments into a
+Kraken-style hierarchical report used for abundance presentation
+(parsing by MultiQC is a presentation detail, not a checked method).
+Citations: Centrifuge (Kim et al. 2016) and documentation; MultiQC (Ewels
+et al. 2016).
 
 **mgn-maxbin2-mags (hard).** `-min_contig_length 1000` avoids
 marker-poor short contigs; `-markerset 107` selects the bacterial marker
 set (the archaeal set is 40); CheckM `lineage_wf` places each bin on the
-reference tree before reporting completeness and contamination.
-Citations: MaxBin2 (Wu et al. 2016) and README; CheckM (Parks et al.
-2015); MEGAHIT (Li et al. 2015); bowtie2 (Langmead and Salzberg 2012).
+reference tree before reporting completeness and contamination. MaxBin2's
+required per-sample coverage-depth summary
+(`jgi_summarize_bam_contig_depths`) is implicit plumbing not named in the
+prompt and not tested by layer (d). Citations: MaxBin2 (Wu et al. 2016)
+and README; CheckM (Parks et al. 2015); MEGAHIT (Li et al. 2015);
+bowtie2 (Langmead and Salzberg 2012).
 
 **mgn-amrfinderplus (medium).** `--plus` includes the additional
 stress/virulence genes beyond the core AMR families; `-O Escherichia`
@@ -346,8 +400,9 @@ BUSCO `-m genome` uses the genome HMM search; `bacteria_odb10` matches a
 bacterial isolate. Citations: Unicycler (Wick et al. 2017); BUSCO (Manni
 et al. 2021); QUAST (Gurevich et al. 2013).
 
-**assembly-hifiasm-hic (hard).** `--h1` and `--h2` give hifiasm the Hi-C
-pair needed for phased haplotypes; `calcuts` derives purge_dups coverage
+**assembly-hifiasm-hic (hard).** `--h1` and `--h2` are separate steps
+after the audit, so both Hi-C mates are checked (one file alone is not
+valid hifiasm phasing input); `calcuts` derives purge_dups coverage
 cutoffs from the read-depth histogram; `eukaryota_odb10` is the matching
 BUSCO lineage for a eukaryotic genome. Citations: hifiasm (Cheng et al.
 2021); purge_dups (Guan et al. 2020); BUSCO (Manni et al. 2021); QUAST
@@ -358,7 +413,9 @@ BUSCO lineage for a eukaryotic genome. Citations: hifiasm (Cheng et al.
 **epi-juicer-hic (hard).** `-s HindIII` declares the restriction enzyme
 that defines valid ligation junctions; a chromosome-sizes file
 (`chrom.sizes`) defines the matrix dimensions required for .hic output.
-Citations: Juicer (Durand et al. 2016) and Juicer documentation.
+Juicer's `-y` restriction-site file and `-z` reference are implicit
+plumbing the prompt does not name and layer (d) does not test. Citations:
+Juicer (Durand et al. 2016) and Juicer documentation.
 
 **epi-tobias-footprinting (medium).** `ATACorrect` removes the Tn5
 insertion bias that distorts footprint depth; `FootprintScores` computes
@@ -399,10 +456,11 @@ its vague branch: an empty list is the shape-correct representation of
 "no method steps", while a non-empty, shape-valid list on a vague cell is
 a fixture error the judge must reject, consistent with vague intents being
 unable to carry `requires` or `forbids`. Every specified intent has at
-least two steps (range 2-6; 116 steps total), and no specified intent was
-left empty: where a required tool has no invisible method requirement
-beyond its own name, it is covered by the fidelity layer instead of being
-duplicated as a step. The notable case is `scDblFinder` in
+least two steps (range 2-7; 125 steps total after the audit's B splits),
+and no specified intent was left empty: where a required tool has no
+invisible method requirement beyond its own name, it is covered by the
+fidelity layer instead of being duplicated as a step. The notable case is
+`scDblFinder` in
 `scrna-fastmnn-integration`: the tool requirement itself is the method,
 and no separate flag is defensible, so it is required but not re-encoded
 as a step. The same applies to assemblies/stats tools such as QUAST and
@@ -419,14 +477,20 @@ the method under test.
   type, strandedness, cutoffs, model type, marker set, lineage, window/
   gap/FDR, panel or other parameter that determines the method. Where a
   tool has no method-bearing parameter (a single command such as
-  `scDblFinder`), the tool itself is the determinate choice.
+  `scDblFinder`), the tool itself is the determinate choice. The audit's
+  one AMBIGUOUS finding (miRDeep2's undocumented `-l 18` default) is
+  fixed by naming the 18-nt minimum in the prompt.
 - **GATE-UNFAIR.** Every `requires` entry is named in its intent text
   under the same boundary-aware, case/separator-flexible matcher used for
   fidelity (mechanically checked). Package-vs-executable spellings are
   declared deliberately: `trim-galore` (package) for the `trim_galore`
   executable, `bwameth` for `bwa-meth`/`bwameth.py`, `amrfinder` for the
   AMRFinderPlus executable (the product name alone would not match the
-  executable token), and `juicer` for `juicer.sh`.
+  executable token), and `juicer` for `juicer.sh`. The audit's six
+  method-step spelling-completeness defects (Trim Galore `--error_rate`,
+  Chopper's documented `--minlength`, the SortMeRNA SILVA database stems,
+  FreeBayes `-C`/`-F`, samtools `-B`, SICER2's documented long forms) are
+  fixed in this revision.
 - **DUPLICATE.** No two specified intents share a normalized `requires`
   recipe, and no v3 recipe equals a v2 recipe. The closest-looking cases
   are distinguished in the prompt and in method steps: the three QC
@@ -436,27 +500,43 @@ the method under test.
   two RNA-seq quantifiers are pseudoalignment (Kallisto) versus
   alignment-based EM (RSEM); and the two ChIP-seq intents test peak
   calling (SICER2) versus differential binding (DiffBind).
+- **CONTRACT (post-audit).** The audit's B1-B13 findings were coupled or
+  trivially satisfiable alternatives (for example `qtrim=rl` without
+  `trimq=10`, bare `filter_vep` without the HIGH-impact expression, and
+  `--h1` OR `--h2` for a step declaring both Hi-C mates). Each affected
+  step is now split into separate parameter steps or tightened to the
+  declared parameter; section 8 records the remaining presence-only
+  limits. The audit's delta re-check of these fixes is outstanding.
 
-## 7. Requires spellings introduced by v3
+## 7. Requires spellings used by v3
 
-The parallel schema task will need these v3 canonical spellings (sorted):
+The parallel schema task needs these v3 `requires` spellings (sorted union
+of 61; many are already canonical in v2):
 `amrfinder`, `batchelor`, `baysor`, `bbduk`, `bcftools`, `bedtools`,
-`bowtie`, `bowtie2`, `bwa`, `busco`, `bwameth`, `cellranger`,
-`centrifuge`, `checkm`, `chopper`, `deepvariant`, `deeptools`, `diffbind`,
+`bowtie`, `bowtie2`, `busco`, `bwa`, `bwameth`, `cellranger`,
+`centrifuge`, `checkm`, `chopper`, `deeptools`, `deepvariant`, `diffbind`,
 `fastp`, `fastqc`, `freebayes`, `gatk`, `genrich`, `glimpse2`, `hifiasm`,
 `juicer`, `kallisto`, `macs3`, `maxbin2`, `megahit`, `methyldackel`,
 `methylkit`, `minimap2`, `mirdeep2`, `mothur`, `multiqc`, `nanostat`,
-`pbsv`, `purge_dups`, `quast`, `rmats`, `rsem`, `samtools`, `scater`,
-`scdblfinder`, `scanpy`, `scran`, `shapeit5`, `sicer2`, `sortmerna`,
+`pbsv`, `purge_dups`, `quast`, `rmats`, `rsem`, `samtools`, `scanpy`,
+`scater`, `scdblfinder`, `scran`, `shapeit5`, `sicer2`, `sortmerna`,
 `squidpy`, `star`, `star-fusion`, `tobias`, `trim-galore`,
-`trimmomatic`, `unicycler`, `varscan`, `vep`, `whatshap`.
+`trimmomatic`, `unicycler`, `varscan`, `vep`, `vsearch`, `whatshap`.
 
 Spelling intent: the requirement is the executable/product token a
-correct workflow will contain. `trim-galore` accepts the `trim_galore`
-executable token; `bwameth` accepts `bwa-meth` and `bwameth.py`;
-`amrfinder` is the executable inside AMRFinderPlus; `cellranger` matches
-the executable and (with a documented alias) the "Cell Ranger" product
-name; `juicer` accepts `juicer.sh`; `rmats` accepts `rMATS-turbo`.
+correct workflow will contain. `trim-galore`, `juicer`, `rmats`, and
+`star-fusion` already match via the harness's separator flexibility
+(`trim_galore`, `juicer.sh`, `rMATS-turbo`, `STAR-Fusion`). Four aliases
+are **not yet implemented by the current matcher** and are required before
+a campaign (audit item D2): `bwameth` → `bwa-meth`, `cellranger` → `cell
+ranger`, `sicer2` → `sicer`, and `maxbin2` → `run_maxbin` /
+`run_maxbin.pl` (the separator-flexible matcher then handles the
+`run_MaxBin.pl` spelling). The existing `deeptools`/`bamCoverage` alias
+must be retained so a workflow that names only `bamCoverage` still
+satisfies `deeptools`. The `amrfinder` requirement intentionally names the
+executable token because the product name `AMRFinderPlus` alone does not
+match it. Until those aliases exist, the fidelity layer will
+false-negative correct artifacts that use the alternative spelling.
 
 ## 8. Known residuals and limits
 
@@ -464,28 +544,78 @@ name; `juicer` accepts `juicer.sh`; `rmats` accepts `rMATS-turbo`.
   branch can satisfy any `any_of`; a flag can be present in the wrong
   rule. The contract is deliberately cheap and deterministic and inherits
   the fidelity layer's known blind spots.
-- **Short/generic flags.** `-j` (Genrich), `-X 2000` (bowtie2), `-f PASS`
-  (bcftools), `--map` (SHAPEIT5), and `--reference` (WhatsHap, GLIMPSE2)
-  are the documented spellings but are easier to satisfy incidentally
-  than long distinctive flags. A future judge could tighten these with
-  invocation-aware matching; this fixture does not claim that.
+- **Short/generic flags and bare API/command names.** The documented but
+  incidental-risk tokens include `-j` (Genrich), `-X 2000` (bowtie2),
+  `-f PASS` (bcftools), `--map` (SHAPEIT5), `--reference` (WhatsHap,
+  GLIMPSE2), `-q 10`, `-l 1000`, `-l 18`, `-w 200`, `-g 600`,
+  `-fdr 0.01`, `-s 3`, `-m 10`, `-m genome`, `-b 100`, `-t paired`,
+  `-e 0.1`, `-O Escherichia`, `-B`, `-C 2`, `-F 0.2`, `--plus`,
+  `--mode normal`, `--h1`, `--h2`, `--min_contig_length`, `-markerset`,
+  `chrom.sizes`, `--report-file`, `--tag HP`, `-e chrM`, and
+  `-k TGGAATTCTCGGGTGCCAAGG`. Bare command/function names still used as
+  step evidence include `align.seqs`, `classify.seqs`, `quickCluster`,
+  `make.contigs`, `chimera.vsearch`, `mapper.pl`, `spatial_neighbors`,
+  `dba.count`, `ATACorrect`, `GLIMPSE2_chunk`, `GLIMPSE2_ligate`,
+  `PreprocessIntervals`, `PostprocessGermlineCNVCalls`, `phase_common`,
+  `calcuts`, `lineage_wf`, `bamtobed`, `markdup`, and `fixmate`. The
+  audit's B fixes removed the bare `calculate_qc_metrics`,
+  `highly_variable_genes`, `filter_vep`, and `getMethylDiff` alternatives
+  because a bare call could not test its declared parameter. A future
+  judge could tighten these with invocation-aware matching; this fixture
+  does not claim that.
 - **`any_of` is an alternative set.** A step passes when any listed
   spelling appears; for steps whose requirement has two coupled
   components, the components are split into separate steps (for example
-  the SNN graph and Louvain partition in `scrna-fastmnn-integration`).
-  Where a single parameter has two spellings (`--min-var-freq 0.10` /
-  `0.1`), the alternatives are equivalent.
+  the SNN graph and Louvain partition in `scrna-fastmnn-integration`, the
+  two Hi-C mates in `assembly-hifiasm-hic`, and the difference/q-value
+  thresholds in `meth-bwameth-methylkit`). Where a single parameter has
+  two spellings (`--min-var-freq 0.10` / `0.1`), the alternatives are
+  equivalent.
+- **Explicit-default steps.** Several steps require explicit declaration
+  of a value the tool defaults to, so a correct pipeline that relies on
+  the default can fail layer (d): rMATS `-t paired` and
+  `--libType fr-unstranded`; Unicycler `--mode normal`; BUSCO
+  `-m genome`; MaxBin2 `-markerset 107` and `-min_contig_length 1000`;
+  MethylDackel `--minDepth 10`; SICER2 `-w 200 -g 600 -fdr 0.01`; Trim
+  Galore `--quality 20` / `--length 20`; FreeBayes `--min-alternate-count
+  2`; VarScan `--strand-filter 1`; GATK `--run-mode COHORT`; VEP
+  `--assembly GRCh38` / `--sift b` / `--polyphen b`; deepTools
+  `--referencePoint TSS` (mitigated by accepting the `reference-point`
+  subcommand token); Baysor `-m 10`; and miRDeep2 `-l 18` (now named in
+  the prompt after A1). The contract requires explicit declaration of the
+  prompt's values, not a merely equivalent default invocation; this must
+  be stated in the pre-registration.
 - **Flag spellings are documentation-bound.** Only documented CLI forms
-  are listed. Long-option aliases that could not be confirmed for a tool
-  were omitted rather than invented (for example SICER2 uses only the
-  documented `-w`, `-g`, `-fdr`). MaxBin2's double-dash forms are
-  accepted by Perl `Getopt::Long` even though its README shows the
-  single-dash forms.
-- **Not audited, not frozen.** As stated at the top, this set has not had
-  an independent per-intent audit, no workflow has been generated against
-  it, and it has not been frozen by a campaign pre-registration. The
-  authoring SHA-256 is `b46218fd3b4e8320cce28e2c50b0b2657a8f86a6f303aeeb8745e5079a9b81d5`;
-  a campaign should record its own copy.
+  are listed. The first revision invented Chopper's `--min_length` and
+  omitted documented long forms; the audit corrected these (Chopper
+  `--minlength`, SICER2 `--window_size`/`--gap_size`/
+  `--false_discovery_rate`, Trim Galore `--error_rate`, FreeBayes
+  `-C`/`-F`, samtools `-B`, and the SortMeRNA SILVA stems). MaxBin2's
+  double-dash forms are accepted by Perl `Getopt::Long` even though its
+  README shows the single-dash forms.
+- **`forbids` is fail-closed over the whole artifact.** The WGBS guard
+  scans the entire text, so a correct bwa-meth workflow whose comments
+  say "plain bwa" or "bwa-mem" fails; only `meth-bwameth-methylkit`
+  declares a guard, and the documented compound exception protects the
+  `bwa-meth`/`bwa meth`/`bwameth.py` spellings themselves.
+- **Plumbing omissions.** The prompts are not fully self-contained:
+  MaxBin2's coverage-depth summary (`jgi_summarize_bam_contig_depths`),
+  Juicer's `-y` site file and `-z` reference, samtools `fixmate` before
+  `markdup` in the SICER2 chain, FastQC/MultiQC placement, the
+  Baysor→Squidpy AnnData glue, and GATK/SHAPEIT cohort sizes are implicit
+  expert knowledge not named in the prompts and not gate-checked. Layer
+  (d) does not test execution.
+- **Domain/tier labels are stratification labels.** `mgn-amrfinderplus`
+  is a bacterial isolate rather than metagenomics, and
+  `mgn-centrifuge-profiling` at hard is generous; the labels are retained
+  for v2 domain/tier parity, not as scientific classifications.
+- **Audited once, not frozen.** The independent audit
+  (`/tmp/v3-intent-audit.md`) graded the first revision at `b46218fd…`
+  (29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR, 0 FLAWED, 0 DUPLICATE). The
+  A/B/C fixes are applied here; the delta re-check is outstanding and the
+  set is not frozen. The current SHA-256 is
+  `0f12e0f9ad0a967df353d0e60b681627a792593c669699d3bb3ee4a461ba2d8a`;
+  a campaign must record its own frozen copy after that re-check.
 - **Held-out status is time-sensitive.** Publishing this fixture exposes
   it; any model or human that reads it before generation makes it no
   longer held out. A real held-out campaign must freeze the file and
