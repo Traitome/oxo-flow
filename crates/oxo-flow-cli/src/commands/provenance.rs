@@ -518,13 +518,68 @@ pub fn provenance_diff_command(left: PathBuf, right: PathBuf, json: bool) -> Res
     Ok(())
 }
 
+/// One output path excluded by a `--ignore` glob (issue #1463 F3).
+///
+/// Exclusion is VERIFICATION-TIME ONLY: the recorded checksum stays in the
+/// checkpoint (and every other consumer keeps seeing it); verify simply
+/// classifies the path as `ignored` instead of matched/mismatched/missing.
+/// Shell-style matching: `*` does not cross `/`, `**` matches recursively.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IgnoredOutput {
+    file: String,
+}
+
+/// Partition recorded checksums into (verified, ignored) by the caller's
+/// `--ignore` globs. Deterministic: the caller sorts keys before calling, and
+/// patterns are matched in the order given.
+fn partition_ignored(
+    stored: &HashMap<String, String>,
+    patterns: &[glob::Pattern],
+) -> (HashMap<String, String>, Vec<IgnoredOutput>) {
+    let options = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let mut kept = HashMap::new();
+    let mut ignored = Vec::new();
+    let mut files: Vec<&String> = stored.keys().collect();
+    files.sort_unstable();
+    for file in files {
+        if patterns
+            .iter()
+            .any(|pattern| pattern.matches_with(file, options))
+        {
+            ignored.push(IgnoredOutput { file: file.clone() });
+        } else {
+            kept.insert(file.clone(), stored[file].clone());
+        }
+    }
+    (kept, ignored)
+}
+
 /// Verify output file checksums stored in a checkpoint file.
 ///
 /// Reads the checkpoint JSON, looks for stored checksums (either embedded
 /// in the checkpoint under a `"checksums"` key or in a companion file),
 /// re-hashes the referenced output files, and reports match/mismatch per
-/// file.
-pub fn provenance_verify_command(checkpoint_path: PathBuf, json: bool) -> Result<()> {
+/// file. `ignore` globs (verification-time only) exclude non-deterministic
+/// outputs from the verdict and are reported as ignored.
+pub fn provenance_verify_command(
+    checkpoint_path: PathBuf,
+    json: bool,
+    ignore: &[String],
+) -> Result<()> {
+    // Compile the globs before any IO: a malformed pattern is a usage
+    // error, and silently ignoring it would leave CI red for the very
+    // files the caller tried to exclude.
+    let ignore_patterns: Vec<glob::Pattern> = ignore
+        .iter()
+        .map(|pattern| {
+            glob::Pattern::new(pattern)
+                .with_context(|| format!("invalid --ignore glob pattern '{pattern}'"))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let checkpoint_path =
         std::path::absolute(&checkpoint_path).context("failed to resolve checkpoint path")?;
 
@@ -879,6 +934,15 @@ pub fn provenance_verify_command(checkpoint_path: PathBuf, json: bool) -> Result
         return Ok(());
     }
 
+    // Issue #1463 F3: exclude caller-declared non-deterministic outputs
+    // (fastp HTML embeds timestamps, …) from the verdict. Verification-time
+    // only — the checkpoint keeps the recorded digests untouched.
+    let (stored_checksums, ignored_outputs) =
+        partition_ignored(&stored_checksums, &ignore_patterns);
+    for ignored in &ignored_outputs {
+        eprintln!("  {} {} (ignored by --ignore)", "-".dimmed(), ignored.file);
+    }
+
     let (matched, mismatched, missing, cleaned, entries) =
         verify_files(&stored_checksums, &cleaned_checksums, &workdir);
 
@@ -919,29 +983,36 @@ pub fn provenance_verify_command(checkpoint_path: PathBuf, json: bool) -> Result
     }
 
     eprintln!();
+    let ignored_suffix = if ignored_outputs.is_empty() {
+        String::new()
+    } else {
+        format!(", {} ignored by --ignore", ignored_outputs.len())
+    };
     if cleaned > 0 {
         eprintln!(
-            "{} {} matched, {} mismatched, {} missing, {} cleaned (by design)",
+            "{} {} matched, {} mismatched, {} missing, {} cleaned (by design){}",
             "Summary:".bold(),
             matched,
             mismatched,
             missing,
-            cleaned
+            cleaned,
+            ignored_suffix
         );
     } else {
         eprintln!(
-            "{} {} matched, {} mismatched, {} missing",
+            "{} {} matched, {} mismatched, {} missing{}",
             "Summary:".bold(),
             matched,
             mismatched,
-            missing
+            missing,
+            ignored_suffix
         );
     }
 
     // Machine-readable verify result — stdout carries ONLY this document
     // in --json mode (the human report above stays on stderr).
     if json {
-        let output = serde_json::json!({
+        let mut output = serde_json::json!({
             "command": "provenance",
             "verify": {
                 "checkpoint": checkpoint_path.display().to_string(),
@@ -960,6 +1031,26 @@ pub fn provenance_verify_command(checkpoint_path: PathBuf, json: bool) -> Result
                 "workflow_git_dirty": checkpoint.get("workflow_git_dirty").cloned(),
             },
         });
+        // Schema-additive, only when the caller supplied --ignore (same
+        // convention as the cost-budget block): a verify without the flag
+        // keeps its exact prior bytes.
+        if !ignore.is_empty()
+            && let Some(verify) = output.get_mut("verify").and_then(|v| v.as_object_mut())
+        {
+            verify.insert(
+                "ignored".to_string(),
+                serde_json::json!(ignored_outputs.len()),
+            );
+            verify.insert(
+                "ignored_files".to_string(),
+                serde_json::json!(
+                    ignored_outputs
+                        .iter()
+                        .map(|ignored| ignored.file.clone())
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
         let output = with_lock_digest(output, &checkpoint);
         println!("{}", serde_json::to_string_pretty(&output)?);
     }
@@ -1013,6 +1104,63 @@ mod tests {
         assert!(statuses.contains(&"cleaned"));
         assert!(statuses.contains(&"matched"));
         assert!(statuses.contains(&"missing"));
+    }
+
+    #[test]
+    fn ignore_globs_partition_outputs_deterministically() {
+        // Issue #1463 F3: non-deterministic outputs (fastp HTML embeds
+        // timestamps) can be excluded at verification time; everything
+        // else keeps being verified, and the ignored paths are reported.
+        let stored: HashMap<String, String> = [
+            ("qc/A.fastp.html", "sha256:aa"),
+            ("qc/B.fastp.html", "sha256:bb"),
+            ("qc/docs/report.html", "sha256:cc"),
+            ("P1/matrix.tsv", "sha256:dd"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let patterns = vec![
+            glob::Pattern::new("qc/*.fastp.html").unwrap(),
+            glob::Pattern::new("P1/*.tsv").unwrap(),
+        ];
+        let (kept, ignored) = partition_ignored(&stored, &patterns);
+
+        // `*` does not cross `/` (shell-style), so the nested report is
+        // still verified.
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept.contains_key("qc/docs/report.html"));
+        let files: Vec<&str> = ignored.iter().map(|i| i.file.as_str()).collect();
+        assert_eq!(
+            files,
+            vec!["P1/matrix.tsv", "qc/A.fastp.html", "qc/B.fastp.html"],
+            "ignored paths are sorted for byte-stable output"
+        );
+
+        // No patterns → nothing is excluded.
+        let (kept, ignored) = partition_ignored(&stored, &[]);
+        assert_eq!(kept.len(), stored.len());
+        assert!(ignored.is_empty());
+    }
+
+    #[test]
+    fn ignore_glob_matching_is_literal_separator_aware() {
+        let stored: HashMap<String, String> =
+            [("qc/sub/A.fastp.html".to_string(), "sha256:aa".to_string())]
+                .into_iter()
+                .collect();
+        // `qc/*.fastp.html` must NOT match a nested path ...
+        let (kept, ignored) =
+            partition_ignored(&stored, &[glob::Pattern::new("qc/*.fastp.html").unwrap()]);
+        assert_eq!(kept.len(), 1);
+        assert!(ignored.is_empty());
+        // ... while `**` is explicitly recursive.
+        let (kept, ignored) = partition_ignored(
+            &stored,
+            &[glob::Pattern::new("qc/**/*.fastp.html").unwrap()],
+        );
+        assert!(kept.is_empty());
+        assert_eq!(ignored.len(), 1);
     }
 
     #[test]
@@ -1295,6 +1443,6 @@ mod tests {
         // against the checkpoint's parent (this tempdir). The companion entry
         // matches the file on disk, so verify must return Ok — reaching it at
         // all proves the non-object embedded key did not abort the command.
-        provenance_verify_command(cp, false).unwrap();
+        provenance_verify_command(cp, false, &[]).unwrap();
     }
 }

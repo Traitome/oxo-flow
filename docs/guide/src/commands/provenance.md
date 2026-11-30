@@ -83,6 +83,7 @@ This is essential for reproducible, auditable analysis.
 | `--quiet` | Suppress informational output — the version banner is omitted; the verification report, errors, and warnings are unaffected (verified: output is byte-identical with `--quiet`) |
 | `--no-color` | Disable colored output |
 | `--json` | Output machine-readable JSON to stdout |
+| `--ignore <GLOB>` | Repeatable. Exclude outputs whose checkpoint-relative path matches this shell-style glob from the verdict (issue #1463 F3). `*` does not cross `/`; `**` matches recursively. Matched files are reported as ignored and never count as matched/mismatched/missing — the recorded checksum itself is untouched |
 
 ## Examples
 
@@ -92,6 +93,9 @@ oxo-flow run workflow.oxoflow --provenance
 
 # Verify output integrity
 oxo-flow provenance verify .oxo-flow/checkpoint.json
+
+# Exclude non-deterministic reports (e.g. fastp HTML carrying timestamps)
+oxo-flow provenance verify .oxo-flow/checkpoint.json --ignore 'qc/*.fastp.html'
 ```
 
 ## Output
@@ -118,6 +122,28 @@ Summary: 2 matched, 1 mismatched, 0 missing, 1 cleaned (by design)
 
 The `cluster images` block appears only on checkpoints written by a
 Kubernetes cluster run (see [Cluster image identity](#cluster-image-identity)).
+
+### Excluding non-deterministic outputs
+
+Some tools write the run time into their reports (`fastp` embeds a
+timestamp and duration in its HTML JSON), so the same input and parameters
+produce a different `sha256` on every run. `--ignore <GLOB>` (repeatable)
+excludes matching outputs at VERIFICATION time:
+
+```
+  - qc/CTR1-1.fastp.html (ignored by --ignore)
+  ✓ P1/matrix.tsv sha256:…
+
+Summary: 23 matched, 0 mismatched, 0 missing, 6 ignored by --ignore
+```
+
+Exclusion is verification-time only — the checkpoint keeps the recorded
+digests and `provenance attest`/`diff` keep seeing every entry. A malformed
+glob is a usage error (non-zero exit) before any file is read, never a
+silent no-op. With `--json`, the `verify` document gains `"ignored"` (the
+count) and `"ignored_files"` (sorted) **only when `--ignore` was supplied**,
+so a verify without the flag keeps its exact prior bytes. Glob semantics are
+shell-style: `*` does not cross `/`; use `**` for recursive matches.
 
 ### Cluster image identity
 

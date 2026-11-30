@@ -3961,7 +3961,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 | `min_free_disk` | String | — | Floor for free disk space at the working directory. A bare number means MiB. Sizes accept `T`/`G`/`M`/`K` suffixes (binary units: `1G` = 1024 MiB). Note `"50GB"` is **not** valid — the unit is a single letter |
 | `reclaim_free_disk` | String | `min_free_disk` | Reclaim trigger level; must be ≥ `min_free_disk` (validation error otherwise) |
 | `tmp_dir` | String | — | Global scratch directory. Injected as `TMPDIR`/`TMP`/`TEMP` into every rule shell and into rule-level (`pre_exec`, `on_success`, `on_failure`) and workflow-level (`on_complete`, `on_error`) hooks, so tools that spill caches into the system temp directory (aligners, variant callers, assemblies) write to a volume with room instead. Relative paths resolve against the workflow file's directory; the directory is created on demand at run start. The environment variable `OXO_FLOW_TMPDIR` overrides this value per invocation (set it to redirect temp traffic without editing the workflow) |
-| `strict_placeholders` | Boolean | `true` | Execution-time placeholder gate (issue #1078 F2). A rendered command that still carries an engine placeholder (`{sample}`, `{meta.<column>}`, `{config.<key>}`, `{input…}`, `{output…}`) fails the rule **before the shell spawns**, because it would otherwise receive the literal brace token. Set `false` to restore the historical warning-only behavior while a workflow migrates; the environment variable `OXO_FLOW_STRICT_PLACEHOLDERS=0` overrides it per invocation. The gate applies to every class, including `{meta.*}` on a `singleton` rule (a one-row metadata table resolves before the gate). Shell `${...}` parameter expansion is never treated as a placeholder |
+| `strict_placeholders` | Boolean | `true` | Execution-time placeholder gate (issue #1078 F2). A rendered command that still carries an engine placeholder (`{sample}`, `{meta.<column>}`, `{config.<key>}`, `{input…}`, `{output…}`) fails the rule **before the shell spawns**, because it would otherwise receive the literal brace token. Set `false` to restore the historical warning-only behavior while a workflow migrates; the environment variable `OXO_FLOW_STRICT_PLACEHOLDERS=0` overrides it per invocation. The gate applies to every class, including `{meta.*}` on a `singleton` rule (a one-row metadata table resolves before the gate). Shell `${...}` parameter expansion is never treated as a placeholder. An engine-reserved token that can never be substituted on its surface is additionally a static **E024** error in `validate`/`lint` and a plan-time gate in `run`/`dry-run`: `{log}`/`{log[0]}` without `log =`, `{log[N]}` with N > 0 (only `{log}`/`{log[0]}` are rendered), `{memory}` without memory, and `{chunks}` outside a transform combine shell. The scan mirrors what the execution-time gate actually inspects — shell, script path, hooks, `log`/`benchmark`, transform map/combine shells — plus `envvars` values, string parameters interpolated through `{params.<key>}`, input patterns interpolated through `{input}`/`{input[i]}`/`{input.<key>}`, and output paths; a fan-out wildcard (scatter variable, `[[sample_groups]]` metadata column, `[[pairs]]` key, `[[values]]` table, sample/pairs-pattern capture) named like a reserved token binds it and suppresses E024. This switch softens the plan-time gate for command/envvars/parameter/input findings; a **bare reserved token in an output path is unconditional** (the output-path gate rejects it regardless of the switch), so the plan gate fails closed on those |
 | `protected_data_trees` | Array of String | — | Workdir-relative data trees whose content must not change behind the engine's back — e.g. `["raw/", "reference/"]`. At first observation a baseline manifest (per-file size + mtime + sha256 for files ≤ 64 MiB) is recorded in the checkpoint; every later plan/dry-run/run diffs the tree and prints a loud `PROTECTED TREE DRIFT:` section when a file changed, was removed, or appeared. `run` **refuses to execute** on drift unless `--allow-protected-drift` is passed. Trees that do not exist yet are adopted only once populated (populating is not drift). This is a detection surface, not an access control: out-of-band writes are noticed, not prevented |
 | `numa_aware` | Bool | `false` | Discover hardware NUMA topology at run start and enable per-rule `numactl` wrapping. Implied automatically when any rule sets `numa_pin` or `numa_node` — see [NUMA pinning](#numa-pinning) |
 | `staging_mode` | String | `"eager"` | Global default for how remote storage inputs (S3/GCS) reach a rule's shell. `eager` downloads the full object to local scratch before the rule runs; `stream` (aliases `stream_fifo`/`fifo`) streams on demand through a FIFO without buffering to disk; `passthrough` (alias `pass_through`) leaves the raw URI untouched for tools with native cloud I/O. Also accepted per-rule and in `[defaults]`; resolution is rule ← `[defaults]` ← `[engine]`. See [Remote staging and upload](cloud-storage.md#remote-staging-and-upload) |
@@ -4042,6 +4042,13 @@ Under Hold with rules in flight, in-flight rules run to completion (their
 outputs may themselves trigger Reclaim), but no new rule starts until free
 space recovers above the floor.
 
+Every Hold is also emitted as a structured execution event
+(`{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,
+"threshold_mb":…,"in_flight":…}`) when it engages, once per parked grace
+round, and as a heartbeat on each measurement tick while it persists — so
+a JSON monitor can distinguish a disk-stalled run from a wedged one
+(issue #1463 F5).
+
 The abort message explains recovery: free space manually (delete
 intermediates or run `oxo-flow clean`), then `oxo-flow resume` from the
 checkpoint — or lower `min_free_disk`.
@@ -4067,7 +4074,12 @@ Notes:
   startup when `[engine]` thresholds are set).
 - A run that starts already below `min_free_disk` prints a warning before
   executing (it does not refuse to start; the Hold/Abort ladder governs
-  from there).
+  from there). A threshold above the volume's **total** capacity can never
+  be satisfied and is called out explicitly — still as a warning, because
+  the same configured thresholds are the documented way to simulate a full
+  disk in tests. `dry-run` prints the same feasibility preflight at its
+  base directory (named in the message) without changing its exit code
+  (issue #1463 F2).
 - The park/abort window is tunable via environment:
   `OXO_FLOW_DISK_TICK_SECS` (seconds between measurements while parked,
   default 60) and `OXO_FLOW_DISK_HOLD_ROUNDS` (grace park rounds before

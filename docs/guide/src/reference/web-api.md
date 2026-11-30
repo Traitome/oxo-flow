@@ -737,6 +737,33 @@ after the web had already persisted it. Like every other admission gate it
 fails closed: no ghost `queued` row and no orphan `runs/<uuid>/` directory
 (see the fail-closed note below).
 
+The same admission pass applies the CLI's plan-time **E024** gate (issue
+#1463): an engine-reserved placeholder the rule cannot bind on its surface
+is rejected with
+`400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}`
+before any run row is written. The predicate is the SAME core detector the
+CLI `run`/`dry-run` preflight uses (`oxo_flow_core::format::reserved_placeholder_findings`),
+evaluated on the resolved config exactly as the CLI evaluates it. The
+diagnosed classes are `{log}`/`{log[0]}` without `log =` (every `{log[N]}`
+with N > 0 is rejected even when `log =` is declared), `{memory}` without a
+memory declaration, and `{chunks}` outside a transform combine shell. The
+scanned surfaces are the ones the execution-time gate reaches: shell /
+script path / lifecycle hooks / `log` / `benchmark`, a transform map shell
+and combine shell, an input pattern only when a map-routed command
+interpolates it (`{input}`, `{input[i]}`, `{input.key}`), a string
+parameter only when a rendered command uses `{params.<key>}`, every
+`envvars` value, and every output path. A reserved-looking name that the
+fan-out actually binds (`scatter = { variable = "log", … }`, a
+`[[sample_groups]]` metadata column named `log`, a `[[values]]` table) is
+not flagged — the per-instance bindings recorded by expansion are part of
+the model. The documented `[engine] strict_placeholders = false` escape
+hatch is honored exactly as the CLI honors it (the workflow is admitted and
+the spawned CLI executes with the literal tokens). The exception is a bare
+`{log}`/`{memory}`/`{chunks}`/`{threads}`/`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}`
+in an output path: the output-path gate is unconditional, so admission
+rejects those even with the escape hatch and the run never starts. See
+[`validate`](../commands/validate.md) for the diagnostic's full scope.
+
 The effective workflow (includes merged, `extends` resolved) is also persisted
 in the run's working directory as `.oxo-flow/resolved-workflow.oxoflow`.
 Retry, checkpoint resume (quota budgeting), `/dag-status`, `/status`,

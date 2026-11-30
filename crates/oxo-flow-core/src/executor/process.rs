@@ -170,6 +170,21 @@ pub enum ExecutionEvent {
         rule: String,
         reason: String,
     },
+    /// New rule dispatches are withheld (issue #1463 F5). Emitted by the
+    /// scheduler loop when a hold engages or changes state (currently the
+    /// #843 disk-pressure Hold) and as a bounded heartbeat on every grace
+    /// round while the run is parked — so a `--json`-oriented monitor can
+    /// tell "waiting under disk pressure" apart from "really stuck".
+    DispatchHeld {
+        /// Stable machine reason (`"disk_pressure"`).
+        reason: String,
+        /// Free space measured at the workdir when the hold was decided.
+        free_mb: u64,
+        /// The configured floor (`min_free_disk`).
+        threshold_mb: u64,
+        /// Rules still running; `0` means the hold has nothing in flight.
+        in_flight: usize,
+    },
     WorkflowCompleted {
         total_duration_ms: u64,
         succeeded: usize,
@@ -239,6 +254,21 @@ impl ExecutionEvent {
             })
             .to_string(),
 
+            ExecutionEvent::DispatchHeld {
+                reason,
+                free_mb,
+                threshold_mb,
+                in_flight,
+            } => serde_json::json!({
+                "timestamp": timestamp,
+                "event": "dispatch_held",
+                "reason": reason,
+                "free_mb": free_mb,
+                "threshold_mb": threshold_mb,
+                "in_flight": in_flight
+            })
+            .to_string(),
+
             ExecutionEvent::WorkflowCompleted {
                 total_duration_ms,
                 succeeded,
@@ -263,6 +293,7 @@ impl ExecutionEvent {
             ExecutionEvent::RuleCompleted { .. } => "rule_completed",
             ExecutionEvent::RuleFailed { .. } => "rule_failed",
             ExecutionEvent::RuleSkipped { .. } => "rule_skipped",
+            ExecutionEvent::DispatchHeld { .. } => "dispatch_held",
             ExecutionEvent::WorkflowCompleted { .. } => "workflow_completed",
         }
     }
@@ -2857,9 +2888,18 @@ impl LocalExecutor {
             let fatal = gate.tokens(&gate.fatal);
             // Class-specific fixes: telling the user to set `singleton`
             // for an undeclared `{config.x}` would send them in the
-            // wrong direction (issue #1078 F2 usability).
+            // wrong direction (issue #1078 F2 usability). Reserved tokens
+            // (`{log}`, `{memory}`, `{chunks}`) are bound by a RULE
+            // DECLARATION, never by a data source, so they get their own
+            // fix (issue #1463 F1) instead of the fan-out advice.
             let mut hints: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
             for survivor in &gate.fatal {
+                if let Some(fix) =
+                    super::placeholder_gate::reserved_placeholder_fix(&survivor.token)
+                {
+                    hints.insert(fix);
+                    continue;
+                }
                 hints.insert(match survivor.class {
                     super::placeholder_gate::PlaceholderClass::FanOut => {
                         "declare the value source (sample_pattern, [[sample_groups]], \
@@ -2889,8 +2929,9 @@ impl LocalExecutor {
                 message: format!(
                     "unresolved placeholder(s) {fatal} reached the rendered command — the \
                          engine bound no value for them in this run, so the shell would receive \
-                         the literal token (engine placeholders are filled for every executing \
-                         rule; a survivor means the rule never expanded). Fix: {hint_text}. \
+                         the literal token (engine placeholders are filled from the rule's \
+                         declarations and expansion; a survivor means neither supplied a \
+                         value). Fix: {hint_text}. \
                          Shell `${{...}}` parameter expansion is never treated as a placeholder. \
                          `OXO_FLOW_STRICT_PLACEHOLDERS=0` downgrades this gate to a warning for \
                          migrating workflows."
@@ -5465,12 +5506,42 @@ fn render_shell_command_inner(
         // the key is the expanded instance name, and that is
         // deliberate: the message names the instance, so N instances
         // mean N lines pointing at their own command.
+        //
+        // Issue #1463 F1/review F7: the consequence wording must be TRUE in
+        // every mode. With `strict_placeholders` enabled (the default) the
+        // gate fails the rule before it spawns; with it disabled the rule
+        // executes with the literal brace token. Reserved tokens (`{log}`,
+        // `{memory}`, `{chunks}`) get their real fix named; there is no
+        // data source that could bind them.
+        let consequence = match super::placeholder_gate::reserved_placeholder_fix(&stale.token) {
+            Some(fix) => format!(
+                "with `strict_placeholders` enabled (the default) the execution-time gate \
+                 fails the rule before it spawns; with the gate disabled \
+                 (`OXO_FLOW_STRICT_PLACEHOLDERS=0` / `[engine] strict_placeholders = false`) \
+                 the rule executes with the literal brace token. This placeholder is \
+                 engine-reserved: {fix}."
+            ),
+            None if stale.class == super::placeholder_gate::PlaceholderClass::Io => format!(
+                "`{}` does not match the rule's declared input/output. With \
+                 `strict_placeholders` enabled (the default) the execution-time gate fails the \
+                 rule before it spawns; with the gate disabled it executes with the literal \
+                 brace token. Check the `{{input…}}`/`{{output…}}` index or named key against \
+                 the rule's declarations.",
+                stale.token
+            ),
+            None => "with `strict_placeholders` enabled (the default) the execution-time gate \
+                     fails the rule before it spawns; with the gate disabled the rule executes \
+                     with a literal brace token. Check the workflow's \
+                     sample_groups/pairs/sample_pattern/metadata declarations and the \
+                     --samples selection."
+                .to_string(),
+        };
         emit_once_per_rule(&rule.name, &stale.token, |_| {
             tracing::warn!(
                 rule = %rule.name,
                 placeholder = %stale.token,
                 class = stale.class.as_str(),
-                "unresolved placeholder remained in the rendered command — no value bound to it in this run (the rule will execute with a literal brace token); check the workflow's sample_groups/pairs/sample_pattern/metadata declarations and the --samples selection"
+                "unresolved placeholder remained in the rendered command — no value is bound to it in this run. {consequence}"
             );
         });
     }
@@ -7868,6 +7939,84 @@ mod tests {
             .expect_err("an unresolved placeholder in an output path must fail the rule");
         let message = err.to_string();
         assert!(message.contains("{meta.case_id}"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn placeholder_gate_reserved_token_hint_names_the_declaration() {
+        // Issue #1463 F1: `{log}` is engine-reserved; the gate's fix hint
+        // must name the rule's `log =` declaration, not the fan-out data
+        // sources (which can never bind it).
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            strict_placeholders: Some(true),
+            ..Default::default()
+        });
+        let rule = Rule {
+            name: "probe".to_string(),
+            output: vec!["out.txt".to_string()].into(),
+            shell: Some("echo hi 2> {log} > out.txt".to_string()),
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&rule, &HashMap::new())
+            .await
+            .expect_err("an undeclared {log} must fail the rule");
+        let message = err.to_string();
+        assert!(message.contains("`log ="), "{message}");
+        assert!(
+            !message.contains("declare the value source"),
+            "the fan-out advice is wrong for a reserved token: {message}"
+        );
+        assert!(
+            !dir.path().join("out.txt").exists(),
+            "the gate must run before the shell can create outputs"
+        );
+    }
+
+    #[tokio::test]
+    async fn placeholder_gate_reaches_envvars_and_parameter_surfaces() {
+        // Issue #1463 review F1: envvars values are exported into the gated
+        // command line AFTER rendering (so `{log}` is never substituted
+        // there), and parameter values are interpolated after placeholder
+        // resolution. E024 claims these fail at execution; this pins the
+        // claim at the executor.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            strict_placeholders: Some(true),
+            ..Default::default()
+        });
+        let env_rule = Rule {
+            name: "env".to_string(),
+            output: vec!["env.txt".to_string()].into(),
+            log: Some("logs/env.log".to_string()),
+            envvars: HashMap::from([("EXTRA".to_string(), "{log}".to_string())]),
+            shell: Some("echo hi > env.txt".to_string()),
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&env_rule, &HashMap::new())
+            .await
+            .expect_err("an envvars value is never placeholder-rendered");
+        assert!(err.to_string().contains("{log}"), "{err}");
+
+        let param_rule = Rule {
+            name: "param".to_string(),
+            output: vec!["param.txt".to_string()].into(),
+            log: Some("logs/param.log".to_string()),
+            params: HashMap::from([(
+                "label".to_string(),
+                toml::Value::String("{log}".to_string()),
+            )]),
+            shell: Some("echo {params.label} > param.txt".to_string()),
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&param_rule, &HashMap::new())
+            .await
+            .expect_err("a parameter value is interpolated after resolution");
+        assert!(err.to_string().contains("{log}"), "{err}");
     }
 
     #[tokio::test]

@@ -36,6 +36,42 @@ pub(crate) fn build_dag_and_targets(
         );
     }
 
+    // E024 (issue #1463 F1): an engine-reserved placeholder that can never
+    // be bound on its surface is a guaranteed execution-time failure. Catch
+    // it at plan time like E005 so `run` and `dry-run` cannot disagree with
+    // `validate`/`lint`. The documented `strict_placeholders` escape hatch
+    // softens the gate for command/envvars/parameter tokens (the executor's
+    // own gate is warn-only too), but a bare reserved token in an OUTPUT
+    // PATH is rejected unconditionally by the output-path gate — the escape
+    // hatch cannot make that run succeed, so the plan gate fails closed.
+    let reserved = oxo_flow_core::format::reserved_placeholder_findings(config);
+    if !reserved.is_empty() {
+        let unconditional =
+            oxo_flow_core::format::unconditional_reserved_placeholder_findings(config);
+        let gate_on = oxo_flow_core::config::resolve_placeholder_gate(
+            config.engine.as_ref().and_then(|e| e.strict_placeholders),
+        );
+        if !unconditional.is_empty() {
+            anyhow::bail!(
+                "workflow references engine-reserved placeholders that can never be executed — \
+                 output paths are never placeholder-rendered, so the strict_placeholders escape \
+                 hatch cannot make this run succeed; fix before running:\n  {}",
+                unconditional.join("\n  ")
+            );
+        }
+        if gate_on {
+            anyhow::bail!(
+                "workflow references engine-reserved placeholders with no binding — fix \
+                 before running (or set [engine] strict_placeholders = false to execute \
+                 with the literal tokens):\n  {}",
+                reserved.join("\n  ")
+            );
+        }
+        for finding in &reserved {
+            eprintln!("  {} {finding}", "Warning:".bold().yellow());
+        }
+    }
+
     let dag = WorkflowDag::from_rules_with_config(
         &config.rules,
         &config_placeholder_values(&config.config),
@@ -288,6 +324,13 @@ pub(crate) fn validate_cost_budget(
 /// Disk pre-flight (issue #75): warn when a rule's declared `resources.disk`
 /// exceeds available free space in the workdir, or when the workdir starts below
 /// the configured `[engine] min_free_disk` threshold (issue #843).
+///
+/// Issue #1463 review F6: a dry-run may point `--workdir` at a directory
+/// that does not exist yet (dry-run must never create it), and statvfs on a
+/// missing path fails open — the preflight used to stay silent there while
+/// `run` (which creates the directory first) warned. The measurement
+/// therefore anchors at the nearest EXISTING ancestor, and the message says
+/// so.
 pub(crate) fn warn_disk_preflight(
     scheduled: &[&Rule],
     workdir: &Path,
@@ -308,17 +351,63 @@ pub(crate) fn warn_disk_preflight(
         }
         #[cfg(unix)]
         {
-            if let Some((min_mb, _reclaim_mb)) = engine.and_then(|e| e.disk_thresholds())
-                && let Some(start_mb) = oxo_flow_core::scheduler::check_available_disk_mb(workdir)
-                && start_mb < min_mb
-            {
-                eprintln!(
-                    "  {} workdir starts below [engine] min_free_disk: {}MB free, threshold {}MB — the run will hold dispatches until space is freed.",
-                    "Warning:".bold().yellow(),
-                    start_mb,
-                    min_mb
-                );
+            if let Some((min_mb, _reclaim_mb)) = engine.and_then(|e| e.disk_thresholds()) {
+                let measure_root = nearest_existing_ancestor(workdir);
+                let measured_note = if measure_root == workdir {
+                    String::new()
+                } else {
+                    format!(
+                        " (workdir does not exist yet; measured its nearest existing ancestor {})",
+                        measure_root.display()
+                    )
+                };
+                if let Some(start_mb) =
+                    oxo_flow_core::scheduler::check_available_disk_mb(measure_root)
+                    && start_mb < min_mb
+                {
+                    eprintln!(
+                        "  {} workdir starts below [engine] min_free_disk: {}MB free at {}, threshold {}MB{} — the run will hold dispatches until space is freed; with nothing in flight it aborts after the Hold grace rounds (`OXO_FLOW_DISK_HOLD_ROUNDS` × `OXO_FLOW_DISK_TICK_SECS`, default ~2 minutes).",
+                        "Warning:".bold().yellow(),
+                        start_mb,
+                        workdir.display(),
+                        min_mb,
+                        measured_note
+                    );
+                }
+                // Issue #1463 F2: a threshold above the volume's TOTAL
+                // capacity can never be satisfied there — no deletion can
+                // free what the volume never had. Warn explicitly (the
+                // existing tests deliberately use such values to simulate a
+                // full disk, so this stays a warning, never a hard error).
+                if let Some(total_mb) = oxo_flow_core::scheduler::check_total_disk_mb(measure_root)
+                    && min_mb > total_mb
+                {
+                    eprintln!(
+                        "  {} [engine] min_free_disk ({}MB) exceeds the total capacity of the workdir volume at {} ({}MB){} — the threshold can never be satisfied there; lower min_free_disk or point --workdir at a larger volume. The run will park under Hold and abort after the grace rounds unless space accounting changes.",
+                        "Warning:".bold().yellow(),
+                        min_mb,
+                        workdir.display(),
+                        total_mb,
+                        measured_note
+                    );
+                }
             }
+        }
+    }
+}
+
+/// Nearest existing ancestor of `path` (or `path` itself when it exists).
+/// Read-only: used to measure a dry-run `--workdir` that `run` has not
+/// created yet, without creating anything (issue #1463 review F6).
+fn nearest_existing_ancestor(path: &Path) -> &Path {
+    let mut candidate = path;
+    loop {
+        if candidate.exists() {
+            return candidate;
+        }
+        match candidate.parent() {
+            Some(parent) if parent != candidate => candidate = parent,
+            _ => return path,
         }
     }
 }
@@ -347,6 +436,24 @@ pub(crate) fn warn_low_free_space(workdir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #1463 review F6: a dry-run --workdir that does not exist yet
+    /// must still be measurable via its nearest existing ancestor (and
+    /// nothing may be created).
+    #[test]
+    fn nearest_existing_ancestor_finds_the_parent_without_creating_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("not").join("created").join("yet");
+        assert!(!missing.exists());
+        let measured = nearest_existing_ancestor(&missing);
+        assert_eq!(measured, dir.path());
+        assert!(
+            !dir.path().join("not").exists(),
+            "the measurement helper must stay read-only"
+        );
+        // An existing path is its own anchor.
+        assert_eq!(nearest_existing_ancestor(dir.path()), dir.path());
+    }
 
     #[test]
     fn dag_preflight_rejects_declared_type_contract_violations() {

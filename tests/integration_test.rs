@@ -1404,6 +1404,30 @@ fn execution_event_json_log_format() {
     assert!(log2.contains("success"));
 }
 
+/// Issue #1463 F5: the disk-pressure hold is a structured event so a JSON
+/// monitor can see a stalled run. The shape carries the measured free space,
+/// the configured floor, and the in-flight count.
+#[test]
+fn dispatch_held_event_json_log_format() {
+    use oxo_flow_core::executor::ExecutionEvent;
+
+    let event = ExecutionEvent::DispatchHeld {
+        reason: "disk_pressure".to_string(),
+        free_mb: 230_353,
+        threshold_mb: 512_000,
+        in_flight: 0,
+    };
+    assert_eq!(event.event_type(), "dispatch_held");
+    let log = event.to_json_log();
+    let parsed: serde_json::Value = serde_json::from_str(&log).unwrap();
+    assert_eq!(parsed["event"], "dispatch_held");
+    assert_eq!(parsed["reason"], "disk_pressure");
+    assert_eq!(parsed["free_mb"], 230_353);
+    assert_eq!(parsed["threshold_mb"], 512_000);
+    assert_eq!(parsed["in_flight"], 0);
+    assert!(parsed["timestamp"].as_str().is_some());
+}
+
 /// Test that event_type returns the correct name.
 #[test]
 fn execution_event_type_names() {

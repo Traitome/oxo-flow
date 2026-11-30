@@ -150,6 +150,30 @@ With `--json` the same report is machine-readable:
 See [`run`](run.md#incremental-data-arrival-samples-ready) for the matching
 `--samples ready` execution mode.
 
+## Disk Feasibility Preflight
+
+When the workflow declares `[engine] min_free_disk`, dry-run prints the
+SAME disk preflight `run` prints, measured at dry-run's base directory —
+`--workdir`, or the workflow file's directory — and the message names the
+measured path (issue #1463 F2). If that directory does not exist yet,
+dry-run measures its nearest existing ancestor (read-only; dry-run never
+creates the workdir) and says so in the message. Pass the same `--workdir`
+the run will use to preview the exact volume:
+
+- `workdir starts below [engine] min_free_disk: …` — the run will enter
+  Hold immediately and (with nothing in flight) abort after the Hold grace
+  rounds (`OXO_FLOW_DISK_HOLD_ROUNDS` × `OXO_FLOW_DISK_TICK_SECS`, default
+  ~2 minutes) unless space frees up.
+- `[engine] min_free_disk … exceeds the total capacity of the workdir
+  volume …` — the threshold can never be satisfied on that volume, no
+  matter what is deleted.
+
+Both are warnings only: dry-run's exit code is unchanged, because a preview
+may run on a different host or a later `--workdir`, and the run-time Hold
+reclaims intermediates before aborting. See
+[`[engine]` in the workflow format reference](../reference/workflow-format.md#engine-runtime-disk-pressure-guard)
+for the response ladder.
+
 ## Checkpoint-Aware Rerun Preview
 
 dry-run loads `.oxo-flow/checkpoint.json` **read-only** and classifies every
@@ -327,6 +351,19 @@ failures. A failure detected **after** the plan document is printed (declared
 pixi manifests that do not exist) keeps the single-document contract: the
 plan is printed once and the command exits non-zero — no second document is
 emitted.
+
+Pre-plan failures include the two shared plan-time gates, so dry-run and
+`run` refuse the same workflows with the same words: an undefined
+`{config.<key>}` (E005, never softened) and an engine-reserved placeholder
+the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
+`{memory}` without memory, `{chunks}` outside a transform combine shell, or
+`{log[N]}` with N > 0 (E024, issue #1463). E024 honors the migration escape
+hatch: with `[engine] strict_placeholders = false` (or
+`OXO_FLOW_STRICT_PLACEHOLDERS=0`) dry-run prints warnings and plans the run
+as before — except for a bare `{log}`/`{memory}`/`{chunks}`/`{threads}`/
+`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}` in an
+output path, which the unconditional output-path gate rejects, so the plan
+gate still fails closed on those.
 
 ## Examples
 

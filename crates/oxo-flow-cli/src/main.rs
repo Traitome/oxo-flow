@@ -1478,6 +1478,15 @@ pub enum ProvenanceAction {
     Verify {
         #[arg(value_name = "CHECKPOINT_PATH", help = "Path to the checkpoint file")]
         checkpoint: PathBuf,
+        #[arg(
+            long = "ignore",
+            value_name = "GLOB",
+            help = "Exclude outputs matching this shell-style glob from verification (repeatable). \
+                    Matched files are reported as ignored, not matched/mismatched; the recorded \
+                    provenance itself is unchanged. `*` does not cross `/`; use `**` for \
+                    recursive matches (e.g. --ignore 'qc/*.fastp.html')"
+        )]
+        ignore: Vec<String>,
     },
     /// Compare the recorded output checksums of two checkpoints.
     Diff {
@@ -2489,8 +2498,8 @@ async fn main() -> Result<()> {
             .await?
         }
         Commands::Provenance { action } => match action {
-            ProvenanceAction::Verify { checkpoint } => {
-                provenance_verify_command(checkpoint, cli.json)?
+            ProvenanceAction::Verify { checkpoint, ignore } => {
+                provenance_verify_command(checkpoint, cli.json, &ignore)?
             }
             ProvenanceAction::Diff { left, right } => {
                 provenance_diff_command(left, right, cli.json)?

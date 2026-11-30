@@ -170,10 +170,13 @@ pub async fn validate_command(
             // documented validate → dry-run → run path — stayed silent and
             // waved the workflow through with exit 0. Surface W024 here too
             // (warnings keep exit 0; only errors fail), so a green validate
-            // no longer hides a workflow that cannot run. Scoped to W024 and
-            // SCI-AGG-RACE — validate's contract is runnability; the full
-            // best-practice sweep remains `lint`/`dry-run`'s job and
-            // re-printing it here drowned every validate in style noise.
+            // no longer hides a workflow that cannot run. W034 joins the same
+            // runnability class (issue #1463 F1): an out-of-range `{input[N]}`/
+            // `{output[N]}` or an unknown named key renders as literal brace
+            // text and the execution-time gate fails the rule. Scoped to these
+            // runnability codes and SCI-AGG-RACE — the full best-practice
+            // sweep remains `lint`/`dry-run`'s job and re-printing it here
+            // drowned every validate in style noise.
             let lint_diags = if !as_include {
                 oxo_flow_core::format::lint_format(&cfg, None)
             } else {
@@ -181,7 +184,7 @@ pub async fn validate_command(
             };
             let mut warnings: Vec<oxo_flow_core::format::Diagnostic> = lint_diags
                 .iter()
-                .filter(|d| d.code == "W024")
+                .filter(|d| d.code == "W024" || d.code == "W034")
                 .cloned()
                 .collect();
             // SCI-AGG-RACE (issue #1040 P3-2): an aggregation rule whose
@@ -508,6 +511,18 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
                     "passed": false,
                 });
                 println!("{}", serde_json::to_string_pretty(&output)?);
+            } else {
+                // Issue #1463 F6: the parse-failure path exited 1 but
+                // printed no `Summary:` line, so every CI parser that reads
+                // the summary got an empty value exactly when lint failed.
+                // Keep the output contract stable: a parse error is 1 error.
+                eprintln!(
+                    "\n{} {}, {}, {}",
+                    "Summary:".bold(),
+                    plural(1, "error", "errors"),
+                    plural(0, "warning", "warnings"),
+                    plural(0, "info", "info")
+                );
             }
             return Err(e).with_context(|| format!("failed to parse {}", workflow.display()));
         }

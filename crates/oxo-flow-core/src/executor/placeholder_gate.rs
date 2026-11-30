@@ -85,20 +85,209 @@ pub struct StalePlaceholder {
     pub token: String,
 }
 
-/// Scan one rendered command text for surviving engine placeholders.
+/// Reserved engine placeholders the engine substitutes only from a RULE
+/// DECLARATION (`{log}` from `log =`, `{memory}` from `memory =`, and
+/// `{chunks}` only inside a transform combine stage), with the fix that
+/// actually resolves them (issue #1463 F1).
 ///
-/// The input must already have shell comments stripped
-/// ([`crate::wildcard::strip_shell_comments`]). First-appearance order is
-/// preserved and duplicate tokens are reported once.
+/// This generic form is for surfaces that only know the surviving token —
+/// the execution-time gate's fix hint and the render-time warning. The
+/// static E024 check uses [`reserved_placeholder_check`], which also knows
+/// WHERE the token appeared (a declaration only helps on rendered command
+/// text; `envvars`/parameter/output values are never substituted).
 #[must_use]
-pub fn stale_placeholders(text: &str) -> Vec<StalePlaceholder> {
-    let mut found: Vec<StalePlaceholder> = Vec::new();
+pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
+    let name = token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))?;
+    if name == "log" || name.starts_with("log[") {
+        return Some(
+            "`{log}` and `{log[0]}` resolve from the rule's `log` field, and only in rendered \
+             command text — use `{log}` with `log = \"logs/<rule>.log\"` declared, and keep the \
+             token out of environment-variable values, input paths, parameter values, and \
+             output paths (which are never placeholder-rendered)",
+        );
+    }
+    if name == "memory" {
+        return Some(
+            "`{memory}` resolves from the rule's `memory = \"8G\"` (or \
+             `[rules.resources] memory` / `[defaults] memory`) declaration, and only in \
+             rendered command text — declare it there and keep the token out of \
+             environment-variable values, input paths, parameter values, and output paths",
+        );
+    }
+    if name == "chunks" {
+        return Some(
+            "`{chunks}` is injected only into a transform combine shell — move the command \
+             into `[rules.transform.combine]`, or remove the placeholder",
+        );
+    }
+    None
+}
+
+/// Where a reserved placeholder was found. Whether a rule declaration can
+/// bind the token depends on the surface (issue #1463 review F1): rendered
+/// command text substitutes `{log}`/`{memory}`, while `envvars` values,
+/// string parameter values, and output paths never receive those
+/// substitutions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReservedSurface {
+    /// Text rendered by `render_shell_command` and scanned by the
+    /// execution-time gate: the shell, a script path, lifecycle hooks,
+    /// `log`/`benchmark` paths, and a transform map shell.
+    Rendered,
+    /// The `log` field itself. The renderer deliberately keeps a
+    /// self-referential `log` path literal (recursion guard), so `{log}`
+    /// there survives into the gated command.
+    LogPath,
+    /// A transform combine shell — the ONE place `{chunks}` is injected.
+    CombineShell,
+    /// An `envvars` value: wildcard-expanded, then exported into the gated
+    /// command line without the rendered-command substitutions.
+    EnvValue,
+    /// An output pattern: the output-path gate rejects any surviving token
+    /// unconditionally, so no declaration can bind one here.
+    OutputPath,
+    /// An input pattern interpolated by `{input}`/`{input[N]}`/`{input.key}`
+    /// in a rendered command. Input substitution happens AFTER the
+    /// `{log}`/`{memory}` replacements, so a reserved token inside the
+    /// pattern always survives into the gated command.
+    InputPath,
+    /// A string parameter value interpolated through `{params.<key>}`
+    /// AFTER placeholder resolution, so a reserved token in it always
+    /// survives.
+    ParameterValue,
+}
+
+/// The static verdict for one (token, surface) pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReservedCheck {
+    /// Not an engine-reserved token; not this check's concern.
+    NotReserved,
+    /// The token is resolved on this surface (declaration present, or the
+    /// token is the surface's own mechanism).
+    Bound,
+    /// The engine never substitutes the token here; `&str` is the fix.
+    Unbound(&'static str),
+}
+
+/// Decide whether a reserved token can be bound on a given surface, and the
+/// fix when it cannot (issue #1463 review F1/F3).
+///
+/// `has_log`/`has_memory` must reflect the effective declarations (including
+/// `[defaults] memory`); they only matter on rendered surfaces.
+#[must_use]
+pub fn reserved_placeholder_check(
+    token: &str,
+    surface: ReservedSurface,
+    has_log: bool,
+    has_memory: bool,
+) -> ReservedCheck {
+    let Some(name) = token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return ReservedCheck::NotReserved;
+    };
+    let is_log = name == "log" || name.starts_with("log[");
+    let is_memory = name == "memory";
+    let is_chunks = name == "chunks";
+    if !(is_log || is_memory || is_chunks) {
+        return ReservedCheck::NotReserved;
+    }
+    // Surfaces that never receive the rendered-command substitutions: no
+    // declaration can bind a reserved token there.
+    match surface {
+        ReservedSurface::EnvValue => {
+            return ReservedCheck::Unbound(
+                "environment-variable values are wildcard-expanded but not placeholder-rendered \
+                 — move the token into the rule's shell, or remove it",
+            );
+        }
+        ReservedSurface::OutputPath => {
+            return ReservedCheck::Unbound(
+                "reserved placeholders are never substituted in output paths — use a concrete \
+                 path (or a declared wildcard such as `{sample}`)",
+            );
+        }
+        ReservedSurface::ParameterValue => {
+            return ReservedCheck::Unbound(
+                "parameter values are interpolated after placeholder resolution, so a reserved \
+                 token always survives — reference it from the command directly instead",
+            );
+        }
+        ReservedSurface::InputPath => {
+            return ReservedCheck::Unbound(
+                "input paths are interpolated after placeholder resolution, so a reserved token \
+                 always survives — remove it from the input pattern",
+            );
+        }
+        ReservedSurface::Rendered | ReservedSurface::LogPath | ReservedSurface::CombineShell => {}
+    }
+    if is_log {
+        // The renderer substitutes `{log}` and `{log[0]}` only.
+        let is_indexed_ok = name == "log" || name == "log[0]";
+        if surface == ReservedSurface::LogPath {
+            return ReservedCheck::Unbound(
+                "the `log` path cannot reference `{log}` itself — give it a literal or \
+                 wildcard path",
+            );
+        }
+        if !is_indexed_ok {
+            return ReservedCheck::Unbound(if has_log {
+                "the renderer substitutes `{log}` and `{log[0]}` only — use `{log}`"
+            } else {
+                "the renderer substitutes `{log}` and `{log[0]}` only — use `{log}`, and \
+                 declare `log = \"logs/<rule>.log\"` (no `log` is declared)"
+            });
+        }
+        return if has_log {
+            ReservedCheck::Bound
+        } else {
+            ReservedCheck::Unbound(
+                "declare `log = \"logs/<rule>.log\"` on this rule — `{log}` resolves only from \
+                 the rule's own `log` field",
+            )
+        };
+    }
+    if is_memory {
+        return if has_memory {
+            ReservedCheck::Bound
+        } else {
+            ReservedCheck::Unbound(
+                "declare `memory = \"8G\"` (or `[rules.resources] memory`, or `[defaults] \
+                 memory`) on this rule, or remove the placeholder",
+            )
+        };
+    }
+    // `{chunks}`: injected only into a transform combine shell.
+    if surface == ReservedSurface::CombineShell {
+        ReservedCheck::Bound
+    } else {
+        ReservedCheck::Unbound(
+            "`{chunks}` is injected only into a transform combine shell — move the command \
+             into `[rules.transform.combine]`, or remove the placeholder",
+        )
+    }
+}
+
+/// Brace bodies that are candidates for engine placeholder syntax, using
+/// the shared traversal for [`stale_placeholders`] and
+/// [`contains_placeholder_token`]:
+///
+/// - `${...}` is shell parameter syntax; `\{...}` is an escaped literal.
+///   Skip the whole brace group so its interior is not scanned as engine
+///   syntax.
+/// - A literal/outer brace with another opening brace before the next `}`
+///   (a quoted `'{'`, a nested group) must not swallow the nested token —
+///   advance one char and keep scanning (issue #1078 R6).
+/// - A doubled `{{...}}` is the host-language escape (Python f-string
+///   `{{sample}}`), so it stays untouched.
+fn engine_brace_bodies(text: &str) -> Vec<&str> {
+    let mut bodies = Vec::new();
     let mut cursor = 0usize;
     while let Some(offset) = text[cursor..].find('{') {
         let start = cursor + offset;
-        // `${...}` is shell parameter syntax; `\{...}` is an escaped
-        // literal. Skip the whole brace group so its interior is not
-        // scanned as engine syntax.
         if let Some(prev) = text[..start].chars().next_back()
             && matches!(prev, '$' | '\\')
         {
@@ -112,23 +301,52 @@ pub fn stale_placeholders(text: &str) -> Vec<StalePlaceholder> {
             break;
         };
         let inner = &text[start + 1..start + 1 + end];
+        if classify(inner).is_none() && inner.contains('{') && !inner.starts_with('{') {
+            cursor = start + 1;
+            continue;
+        }
+        bodies.push(inner);
+        cursor = start + 1 + end + 1;
+    }
+    bodies
+}
+
+/// Scan one rendered command text for surviving engine placeholders.
+///
+/// The input must already have shell comments stripped
+/// ([`crate::wildcard::strip_shell_comments`]). First-appearance order is
+/// preserved and duplicate tokens are reported once.
+#[must_use]
+pub fn stale_placeholders(text: &str) -> Vec<StalePlaceholder> {
+    let mut found: Vec<StalePlaceholder> = Vec::new();
+    for inner in engine_brace_bodies(text) {
         if let Some(class) = classify(inner) {
             let token = format!("{{{inner}}}");
             if !found.iter().any(|p| p.token == token) {
                 found.push(StalePlaceholder { class, token });
             }
-        } else if inner.contains('{') && !inner.starts_with('{') {
-            // A literal/outer brace with another opening brace before the
-            // next `}` (a quoted `'{'`, a nested group): do not swallow the
-            // nested token — advance one char and keep scanning (issue
-            // #1078 R6). A doubled `{{...}}` is the host-language escape
-            // (Python f-string `{{sample}}`), so it stays untouched.
-            cursor = start + 1;
-            continue;
         }
-        cursor = start + 1 + end + 1;
     }
     found
+}
+
+/// Whether `text` contains the exact engine placeholder `token` (braces
+/// included), under the same syntax rules as [`stale_placeholders`].
+///
+/// [`stale_placeholders`] only reports tokens of the engine's closed
+/// vocabulary; a bare `{input}`/`{output}` is not one of them (the I/O
+/// namespace requires a selector). The output-path gate nevertheless
+/// rejects those two, so the static output-surface check must be able to
+/// see them (issue #1463 delta review item 2).
+#[must_use]
+pub fn contains_placeholder_token(text: &str, token: &str) -> bool {
+    let Some(name) = token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return false;
+    };
+    engine_brace_bodies(text).contains(&name)
 }
 
 /// Classify one brace body, or `None` when it is not engine syntax.
@@ -320,5 +538,153 @@ mod tests {
         let outcome = evaluate(["echo {sample}"], false);
         assert_eq!(outcome.survivors.len(), 1);
         assert!(outcome.fatal.is_empty());
+    }
+
+    #[test]
+    fn reserved_placeholders_name_their_real_fix() {
+        // Issue #1463 F1: the fan-out hint ("declare a value source:
+        // sample_pattern/[[values]]…") is wrong for a reserved token —
+        // only a rule declaration (on a rendered surface) can bind these.
+        assert!(
+            reserved_placeholder_fix("{log}")
+                .unwrap()
+                .contains("`log =")
+        );
+        assert!(
+            reserved_placeholder_fix("{log[0]}")
+                .unwrap()
+                .contains("`log =")
+        );
+        assert!(
+            reserved_placeholder_fix("{memory}")
+                .unwrap()
+                .contains("`memory =")
+        );
+        assert!(
+            reserved_placeholder_fix("{chunks}")
+                .unwrap()
+                .contains("transform combine")
+        );
+        // The keep-out list names every surface that never receives the
+        // substitution — input paths included (second delta review item 5).
+        for token in ["{log}", "{memory}"] {
+            let fix = reserved_placeholder_fix(token).unwrap();
+            assert!(
+                fix.contains("environment-variable values")
+                    && fix.contains("input paths")
+                    && fix.contains("parameter values")
+                    && fix.contains("output paths"),
+                "{token}: {fix}"
+            );
+        }
+        // Fan-out and namespaced tokens keep their class-specific hints.
+        for token in [
+            "{sample}",
+            "{meta.batch}",
+            "{input[0]}",
+            "{config.threads}",
+            "{params.q}",
+        ] {
+            assert_eq!(reserved_placeholder_fix(token), None, "{token}");
+        }
+    }
+
+    /// Bare `{input}`/`{output}` are outside the classifier's namespaced
+    /// vocabulary, so the output-surface check uses this exact-token
+    /// matcher (issue #1463 second delta review item 2). It must follow
+    /// the same syntax rules as `stale_placeholders`.
+    #[test]
+    fn contains_placeholder_token_matches_the_scanner_rules() {
+        assert!(contains_placeholder_token("cat {input} > out", "{input}"));
+        assert!(contains_placeholder_token(
+            "cat {output}.txt > x",
+            "{output}"
+        ));
+        // Shell parameter syntax and escaped literals are not engine syntax.
+        assert!(!contains_placeholder_token("echo ${input}", "{input}"));
+        assert!(!contains_placeholder_token(r"echo \{input\}", "{input}"));
+        // A doubled host-language escape is untouched.
+        assert!(!contains_placeholder_token("echo {{input}}", "{input}"));
+        // A literal brace does not swallow the following token.
+        assert!(contains_placeholder_token("echo '{' {output}", "{output}"));
+        // Selector forms are a different token, not the bare one.
+        assert!(!contains_placeholder_token("cat {input[0]}", "{input}"));
+    }
+
+    #[test]
+    fn reserved_check_is_surface_aware() {
+        // Issue #1463 review F1/F3: a declaration only binds the token on
+        // rendered command text. Envvars/parameter/output surfaces never
+        // receive the substitution, so declaring `log` cannot fix them.
+        use ReservedCheck::{Bound, NotReserved, Unbound};
+        use ReservedSurface::{
+            CombineShell, EnvValue, LogPath, OutputPath, ParameterValue, Rendered,
+        };
+
+        // Declared on rendered surfaces → bound.
+        assert_eq!(
+            reserved_placeholder_check("{log}", Rendered, true, false),
+            Bound
+        );
+        assert_eq!(
+            reserved_placeholder_check("{log[0]}", Rendered, true, false),
+            Bound
+        );
+        assert_eq!(
+            reserved_placeholder_check("{memory}", Rendered, false, true),
+            Bound
+        );
+        assert_eq!(
+            reserved_placeholder_check("{chunks}", CombineShell, false, false),
+            Bound
+        );
+
+        // Undeclared on rendered surfaces → the declaration fix.
+        assert!(matches!(
+            reserved_placeholder_check("{log}", Rendered, false, false),
+            Unbound(fix) if fix.contains("declare `log =")
+        ));
+        assert!(matches!(
+            reserved_placeholder_check("{memory}", Rendered, false, false),
+            Unbound(fix) if fix.contains("declare `memory =")
+        ));
+        // `{chunks}` outside the combine shell is never injected, even in a
+        // transform map shell.
+        assert!(matches!(
+            reserved_placeholder_check("{chunks}", Rendered, false, false),
+            Unbound(fix) if fix.contains("transform combine")
+        ));
+
+        // No declaration can bind a token on a never-rendered surface.
+        for surface in [EnvValue, OutputPath, ParameterValue] {
+            assert!(matches!(
+                reserved_placeholder_check("{log}", surface, true, true),
+                Unbound(_)
+            ));
+        }
+
+        // `{log[N]}` for N > 0 is never substituted, even with `log =` set;
+        // the fix must not tell the user to declare what exists.
+        assert!(matches!(
+            reserved_placeholder_check("{log[1]}", Rendered, true, false),
+            Unbound(fix) if fix.contains("use `{log}`") && !fix.contains("declare `log =")
+        ));
+        // Without `log =`, the indexed-out-of-range fix also names the
+        // declaration (delta review item 4).
+        assert!(matches!(
+            reserved_placeholder_check("{log[1]}", Rendered, false, false),
+            Unbound(fix) if fix.contains("use `{log}`") && fix.contains("declare `log =")
+        ));
+        // A log path referencing its own placeholder is a self-reference.
+        assert!(matches!(
+            reserved_placeholder_check("{log}", LogPath, true, false),
+            Unbound(fix) if fix.contains("cannot reference")
+        ));
+
+        // Non-reserved tokens are untouched.
+        assert_eq!(
+            reserved_placeholder_check("{sample}", Rendered, false, false),
+            NotReserved
+        );
     }
 }

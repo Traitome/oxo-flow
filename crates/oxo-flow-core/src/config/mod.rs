@@ -696,6 +696,56 @@ impl WorkflowConfig {
             return unbound;
         }
 
+        let (bound, meta_bound) = self.rule_fanout_bindings(rule, declared_sources_bound);
+
+        for text in rule.lint_text_fields() {
+            let scanned = crate::wildcard::strip_shell_comments(text);
+            for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
+                let token = stale.token.as_str();
+                if token.starts_with("{meta.") {
+                    if !meta_bound && !rule.singleton {
+                        unbound.insert(stale.token);
+                    }
+                    continue;
+                }
+                let name = match token {
+                    "{sample}" | "{wildcard.sample}" => "sample",
+                    "{group}" | "{wildcard.group}" => "group",
+                    // Pair domains ([[pairs]] / pairs_pattern) are the same
+                    // empty-domain hole as samples (review of #1153, D3).
+                    "{pair_id}" | "{wildcard.pair_id}" => "pair_id",
+                    "{experiment}" | "{wildcard.experiment}" => "experiment",
+                    "{control}" | "{wildcard.control}" => "control",
+                    "{tumor}" | "{wildcard.tumor}" => "tumor",
+                    "{normal}" | "{wildcard.normal}" => "normal",
+                    "{experiment_type}" | "{wildcard.experiment_type}" => "experiment_type",
+                    "{tumor_type}" | "{wildcard.tumor_type}" => "tumor_type",
+                    _ => continue,
+                };
+                if !bound.contains(name) {
+                    unbound.insert(stale.token);
+                }
+            }
+        }
+        unbound
+    }
+
+    /// The wildcard names a rule's fan-out branch actually binds, plus
+    /// whether `{meta.*}` is bound for it. Single source of truth shared by
+    /// W041's unbound-domain check and E024's reserved-name shadow check
+    /// (issue #1463 delta review item 2), so a reserved-looking `{log}`
+    /// bound by a scatter variable or a `[[sample_groups]]` metadata column
+    /// is not reported as unbound.
+    ///
+    /// `input_groups` rules discover their own domain at plan time; callers
+    /// that need the exempt behavior must check that first (W041 returns
+    /// early). `declared_sources_bound` mirrors W041: lint counts a declared
+    /// `sample_pattern`/`pairs_pattern` even when no data is mounted.
+    pub(crate) fn rule_fanout_bindings(
+        &self,
+        rule: &Rule,
+        declared_sources_bound: bool,
+    ) -> (std::collections::HashSet<String>, bool) {
         let has_pairs = !self.pairs.is_empty()
             || (declared_sources_bound && self.workflow.pairs_pattern.is_some());
         // Plan time sees the data: a `[[sample_groups]]` table whose
@@ -762,37 +812,24 @@ impl WorkflowConfig {
                     && self.active_value_tables_for_rule(rule).iter().any(|table| {
                         crate::wildcard::METADATA_LOOKUP_KEYS.contains(&table.name.as_str())
                     })));
+        (bound, meta_bound)
+    }
 
-        for text in rule.lint_text_fields() {
-            let scanned = crate::wildcard::strip_shell_comments(text);
-            for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
-                let token = stale.token.as_str();
-                if token.starts_with("{meta.") {
-                    if !meta_bound && !rule.singleton {
-                        unbound.insert(stale.token);
-                    }
-                    continue;
-                }
-                let name = match token {
-                    "{sample}" | "{wildcard.sample}" => "sample",
-                    "{group}" | "{wildcard.group}" => "group",
-                    // Pair domains ([[pairs]] / pairs_pattern) are the same
-                    // empty-domain hole as samples (review of #1153, D3).
-                    "{pair_id}" | "{wildcard.pair_id}" => "pair_id",
-                    "{experiment}" | "{wildcard.experiment}" => "experiment",
-                    "{control}" | "{wildcard.control}" => "control",
-                    "{tumor}" | "{wildcard.tumor}" => "tumor",
-                    "{normal}" | "{wildcard.normal}" => "normal",
-                    "{experiment_type}" | "{wildcard.experiment_type}" => "experiment_type",
-                    "{tumor_type}" | "{wildcard.tumor_type}" => "tumor_type",
-                    _ => continue,
-                };
-                if !bound.contains(name) {
-                    unbound.insert(stale.token);
-                }
-            }
-        }
-        unbound
+    /// The fan-out wildcard names bound for `rule` under the workflow's
+    /// DECLARED sources (the lint model). Used by E024's shadow check.
+    ///
+    /// The plan-time caller scans EXPANDED rules, where `scatter` and the
+    /// fan-out triggers have been cleared and the instance is renamed. The
+    /// per-instance bindings the expansion actually recorded are unioned
+    /// back in so the shadow model survives expansion (issue #1463 delta
+    /// review item 3): [`Self::instance_bindings`] is the same model the
+    /// executor's substitution floor uses, covering a scatter variable, a
+    /// `[[values]]` combo, and a `[[pairs]]`/`[[sample_groups]]` combo
+    /// (metadata columns included, recorded in `expansion_pairs`).
+    pub(crate) fn fanout_bound_names(&self, rule: &Rule) -> std::collections::HashSet<String> {
+        let (mut bound, _) = self.rule_fanout_bindings(rule, true);
+        bound.extend(self.instance_bindings(&rule.name).into_keys());
+        bound
     }
 
     /// Validate the group-level metadata vocabulary (issue #283).
@@ -839,15 +876,21 @@ impl WorkflowConfig {
         self.rules.iter().find(|r| r.name == name)
     }
 
-    /// Per-instance wildcard bindings: the union of the `[[values]]`
-    /// table bindings and the `[[pairs]]` bindings for this instance
-    /// name (runtime-discovered fan-out reconstruction, issue #227 item 5).
+    /// Per-instance wildcard bindings: the union of `expansion_values`
+    /// (the `[[values]]` combo, plus the scatter variable on a scattered
+    /// instance) and `expansion_pairs` (the full combo of the `[[pairs]]`
+    /// OR `[[sample_groups]]` branch — `pair_id`/`experiment`/`control`,
+    /// `group`/`sample`, and every metadata column; carried across a
+    /// subsequent scatter rename) for this instance name
+    /// (runtime-discovered fan-out reconstruction, issue #227 item 5).
     ///
-    /// Public so the CLI/web run loop can hand each expanded instance's
-    /// bindings to the executor's substitution-floor check (issue #276):
-    /// these are exactly the values a samplesheet or discovered filename
-    /// can carry, and they are baked into the instance's shell text at
-    /// expansion time rather than travelling in the `config.*` map.
+    /// This is the ONE model the CLI/web run loop hands the executor's
+    /// substitution-floor check (issue #276) and the model the static E024
+    /// shadow check reads (`fanout_bound_names`), so a samplesheet or
+    /// discovered filename value and the placeholder gate can never
+    /// disagree: these are exactly the values baked into the instance's
+    /// shell text at expansion time rather than travelling in the
+    /// `config.*` map.
     pub fn instance_bindings(&self, name: &str) -> crate::wildcard::WildcardValues {
         let mut bindings = crate::wildcard::WildcardValues::new();
         if let Some(values) = self.expansion_values.get(name) {

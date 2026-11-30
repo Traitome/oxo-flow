@@ -892,6 +892,35 @@ to warn about, so the run aborts before the DAG is built. `validate` and
 `lint` surface the same problem as the static E005 diagnostic, so the
 documented validate → dry-run → run path catches it first.
 
+### Unbound reserved placeholders fail at plan time
+
+`run` and `dry-run` also reject, **before the DAG is built**, a rule that
+references an engine-reserved placeholder it declares nothing for
+(issue #1463): `{log}`/`{log[0]}` without `log =`, `{memory}` without
+memory, or `{chunks}` outside a transform combine shell. The scan covers
+the surfaces the execution-time gate really inspects (shell, script path,
+hooks, `log`/`benchmark`, transform map/combine shells), plus `envvars`
+values, referenced string parameters, input patterns interpolated by
+`{input}`/`{input[i]}`/`{input.<key>}`, and output paths — surfaces where
+a reserved token can never be substituted. `{log[N]}` with N > 0 is always
+rejected because only `{log}`/`{log[0]}` are rendered. A fan-out wildcard
+named like a reserved token (scatter variable, `[[sample_groups]]`
+metadata column, `[[pairs]]` key, `[[values]]` table, pattern capture)
+binds it during expansion and suppresses the finding. `validate`/`lint`
+report the same predicate as the static E024 error, and web admission
+rejects it with the same `400 RUN_ERROR`.
+
+Unlike the E005 gate above, this one **honors the migration escape
+hatch**: with `[engine] strict_placeholders = false` (or
+`OXO_FLOW_STRICT_PLACEHOLDERS=0`) the plan-time gate prints warnings and
+command/envvars/parameter/input tokens execute with the literal text,
+matching the execution-time gate's warn-only mode. The exception is a bare
+engine-reserved token in an **output path** (`{log}`, `{memory}`,
+`{chunks}`, `{threads}`, `{effective_threads}`, `{effective_memory_mb}`,
+`{input}`, `{output}`): the output-path gate rejects those
+unconditionally, so the plan-time gate fails closed on them regardless of
+the switch (no setting can make that run succeed).
+
 ### Execute a published bundle
 
 ```bash
@@ -1703,12 +1732,23 @@ The response ladder:
   with disk comfortable at run end they are kept, not pruned.
 - **Hold** (`free < min`): new rule dispatches are withheld; in-flight
   rules continue. If nothing is in flight and nothing is reclaimable, the
-  run parks and re-measures every 60 s.
+  run parks and re-measures every 60 s. Each parked round is also emitted
+  as a structured `{"event":"dispatch_held","reason":"disk_pressure",
+  "free_mb":…,"threshold_mb":…,"in_flight":…}` log record (and again when
+  the hold engages with rules in flight, plus one heartbeat per
+  measurement tick) — a `--json`-oriented monitor can tell "waiting on
+  disk" apart from a wedged run (issue #1463 F5).
 - **Abort** (Hold persists ~2 parked rounds ≈ 2 min): the run checkpoints
   and fails. Free space manually (delete intermediates or
   [`oxo-flow clean`](./clean.md)), then
   [`oxo-flow resume`](#checkpointing-and-resuming) — or lower
   `min_free_disk`.
+
+`dry-run` prints the same feasibility preflight
+(`workdir starts below …` / `min_free_disk exceeds the volume's total
+capacity …`) before you commit compute; it warns without changing the exit
+code. See
+[`dry-run`](dry-run.md#disk-feasibility-preflight).
 
 Protected outputs (`protected_output`) are never reclaimed, and the final
 (leaf) rule's outputs always survive. See

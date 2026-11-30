@@ -6710,6 +6710,104 @@ fn cli_provenance_verify_embedded_checksums() {
         .stderr(predicate::str::contains("mismatched"));
 }
 
+#[test]
+fn cli_provenance_verify_ignore_excludes_non_deterministic_outputs() {
+    // Issue #1463 F3: fastp HTML embeds timestamps, so its sha256 changes
+    // on every run. --ignore excludes it from the verdict (verification
+    // time only) while deterministic outputs keep being verified.
+    let dir = tempfile::tempdir().unwrap();
+    let stable = dir.path().join("stable.txt");
+    fs::write(&stable, "stable\n").unwrap();
+    let html = dir.path().join("qc").join("A.fastp.html");
+    fs::create_dir_all(html.parent().unwrap()).unwrap();
+    fs::write(&html, "<html>timestamp 1</html>").unwrap();
+    let good = oxo_flow_core::executor::checkpoint::compute_file_checksum(&stable).unwrap();
+    let cp = dir.path().join("checkpoint.json");
+    fs::write(
+        &cp,
+        serde_json::to_string(&serde_json::json!({
+            "workdir": dir.path(),
+            "checksums": {
+                "stable.txt": good,
+                "qc/A.fastp.html": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Without --ignore the drifted HTML is a mismatch (exit 1).
+    oxo_flow_cmd()
+        .args(["provenance", "verify", cp.to_str().unwrap()])
+        .current_dir(dir.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("mismatched"));
+
+    // With --ignore the verdict is clean and the exclusion is visible.
+    let assert = oxo_flow_cmd()
+        .args([
+            "provenance",
+            "verify",
+            cp.to_str().unwrap(),
+            "--ignore",
+            "qc/*.html",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("qc/A.fastp.html (ignored by --ignore)"),
+        "the ignored file must be named: {stderr}"
+    );
+    assert!(
+        stderr.contains("1 matched, 0 mismatched, 0 missing, 1 ignored by --ignore"),
+        "the summary must count the ignored output: {stderr}"
+    );
+
+    // --json carries the sorted ignored list only when the flag is given.
+    let assert = oxo_flow_cmd()
+        .args([
+            "provenance",
+            "verify",
+            cp.to_str().unwrap(),
+            "--ignore",
+            "qc/*.html",
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&assert.get_output().stdout).expect("verify JSON");
+    assert_eq!(parsed["verify"]["ignored"], 1);
+    assert_eq!(parsed["verify"]["ignored_files"][0], "qc/A.fastp.html");
+    assert_eq!(parsed["verify"]["mismatched"], 0);
+    assert_eq!(parsed["verify"]["matched"], 1);
+}
+
+#[test]
+fn cli_provenance_verify_rejects_an_invalid_ignore_glob() {
+    // Fail closed: a malformed glob must never silently leave CI red for
+    // the files the caller tried to exclude.
+    let dir = tempfile::tempdir().unwrap();
+    let cp = dir.path().join("checkpoint.json");
+    fs::write(&cp, r#"{"checksums":{"stable.txt":"sha256:aa"}}"#).unwrap();
+    oxo_flow_cmd()
+        .args([
+            "provenance",
+            "verify",
+            cp.to_str().unwrap(),
+            "--ignore",
+            "[",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("invalid --ignore glob pattern"));
+}
+
 // ---------------------------------------------------------------------------
 // provenance diff tests (issue #1320)
 // ---------------------------------------------------------------------------
@@ -12496,6 +12594,655 @@ fn run_unbound_placeholder_warn_emits_once_per_rule() {
         count, 1,
         "one (rule, placeholder) pair must warn exactly once, got {count}: {stderr}"
     );
+}
+
+/// Issue #1463 F1: an undeclared `{log}` passed validate/dry-run/lint with
+/// exit 0 while `run` hard-failed, and the dry-run WARN claimed the rule
+/// "will execute with a literal brace token". Now the static gates report
+/// E024 (validate/lint as errors, run/dry-run as a plan-time gate) with a
+/// hint naming the real fix, and the documented escape hatch still executes.
+#[test]
+fn static_gates_reject_undeclared_reserved_placeholders() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("unbound_log.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"unbound-log\"\n\n[[rules]]\nname = \"probe\"\n\
+         output = [\"probe.txt\"]\nshell = \"echo hi > probe.txt; echo running 2> {log}\"\n",
+    )
+    .unwrap();
+
+    // validate: E024 error with the real declaration named.
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "E024 must fail validate");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E024"), "{stderr}");
+    assert!(stderr.contains("{log}"), "{stderr}");
+    assert!(
+        stderr.contains("`log =") && !stderr.contains("sample_pattern"),
+        "the hint must name the log declaration, not the fan-out sources: {stderr}"
+    );
+
+    // lint: the same error, with the stable summary contract.
+    let out = oxo_flow_cmd()
+        .args(["lint", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "E024 must fail lint");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E024"), "{stderr}");
+    assert!(stderr.contains("Summary: 1 error"), "{stderr}");
+
+    // dry-run: plan-time gate, before any rule is scheduled.
+    let out = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "dry-run must fail E024");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("engine-reserved placeholders with no binding"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("rule_started"), "{stderr}");
+
+    // run: same plan-time gate, before the shell spawns.
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "run must fail E024");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("engine-reserved placeholders with no binding")
+    );
+
+    // The migration escape hatch still wins: the run executes with the
+    // literal token (the historical warn-only behavior).
+    let out = oxo_flow_cmd()
+        .env("OXO_FLOW_STRICT_PLACEHOLDERS", "0")
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "the documented escape hatch must restore warn-and-execute: {stderr}"
+    );
+    assert!(
+        stderr.contains("engine-reserved")
+            && stderr.contains("log = \"logs/<rule>.log\"")
+            && stderr.contains("with the gate disabled"),
+        "the warning must state the conditional consequence and name the real fix: {stderr}"
+    );
+}
+
+/// Issue #1463 F4: W024's consequence wording follows the surface — an
+/// unbound output wildcard is a pre-spawn hard failure (not a literal
+/// filename written with exit 0) — and a wildcard name matching a
+/// `[config]` key gets the missing-`config.` hint.
+#[test]
+fn w024_output_surface_and_config_typo_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("config_typo.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"config-typo\"\n\n[config]\noutdir = \"out\"\n\n\
+         [[rules]]\nname = \"probe\"\noutput = [\"{outdir}/probe.txt\"]\n\
+         shell = \"mkdir -p out && echo hi > {outdir}/probe.txt\"\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "W024 stays a warning");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("appears in an output path") && stderr.contains("rejects before spawning"),
+        "output-surface consequence must be truthful: {stderr}"
+    );
+    assert!(
+        stderr.contains("did you mean `{config.outdir}`"),
+        "the config-key typo hint must fire: {stderr}"
+    );
+
+    // The run really does hard-fail on the output pattern (the fact the
+    // old wording contradicted).
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("output pattern '{outdir}/probe.txt' contains unbound wildcard"),
+    );
+}
+
+/// Issue #1463 F1 (secondary): an out-of-range `{input[N]}`/
+/// `{output[N]}` is statically decidable — W034 already detects it, and
+/// validate now surfaces that warning instead of staying silent while
+/// `run` hard-fails at the execution-time placeholder gate.
+#[test]
+fn validate_surfaces_out_of_range_io_placeholder_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("io_range.oxoflow");
+    fs::write(dir.path().join("in.txt"), "data\n").unwrap();
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"io-range\"\n\n[[rules]]\nname = \"probe\"\n\
+         input = [\"in.txt\"]\noutput = [\"probe.txt\"]\n\
+         shell = \"cat {input[9]} > probe.txt\"\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["validate", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "W034 is a warning, not an error");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("W034") && stderr.contains("out of range"),
+        "validate must surface the statically decidable IO range bug: {stderr}"
+    );
+}
+
+/// Issue #1463 review F1/F2/F3: the static E024 scan must match the
+/// execution gate's actual scope. A reserved token confined to an input
+/// (never interpolated by the command) must NOT fail validate/run; a
+/// transform map shell (which becomes the executing instance shell) MUST be
+/// flagged by validate/dry-run; and `{log[1]}` must be rejected even with
+/// `log =` declared, with a fix that does not say "declare log".
+#[test]
+fn e024_scope_matches_the_runtime_gate() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Input-only token: both gates stay green (the reviewer's F1 repro).
+    let input_only = dir.path().join("input_only.oxoflow");
+    fs::write(
+        &input_only,
+        "[workflow]\nname = \"input-only\"\n\n[[rules]]\nname = \"probe\"\n\
+         input = [\"{log}.txt\"]\noutput = [\"probe.txt\"]\nshell = \"echo hi > probe.txt\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", input_only.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "an input-only reserved token is not a runtime failure: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("E024"));
+    let out = oxo_flow_cmd()
+        .args(["run", input_only.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run agrees with validate (exit 0): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // The same token is a REAL failure once the command interpolates the
+    // input (delta review item 1): validate/lint/dry-run must fail E024,
+    // not stay green while run fails.
+    let input_interpolated = dir.path().join("input_interpolated.oxoflow");
+    fs::write(
+        &input_interpolated,
+        "[workflow]\nname = \"input-interpolated\"\n\n[[rules]]\nname = \"probe\"\n\
+         input = [\"{log}.txt\"]\noutput = [\"probe.txt\"]\nshell = \"cat {input} > probe.txt\"\n",
+    )
+    .unwrap();
+    for command in ["validate", "lint"] {
+        let out = oxo_flow_cmd()
+            .args([command, input_interpolated.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{command} must fail an interpolated input {{log}}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024") && stderr.contains("input path"),
+            "{command}: {stderr}"
+        );
+    }
+    let out = oxo_flow_cmd()
+        .args(["dry-run", input_interpolated.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "dry-run must fail the same interpolated input"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("engine-reserved placeholders with no binding")
+    );
+    let out = oxo_flow_cmd()
+        .args(["run", input_interpolated.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "run fails the same workflow at the plan gate"
+    );
+
+    // A fan-out wildcard named `log` binds the token during expansion
+    // (delta review item 2): validate and run both succeed.
+    let scatter_log = dir.path().join("scatter_log.oxoflow");
+    fs::write(
+        &scatter_log,
+        "[workflow]\nname = \"scatter-log\"\n\n[[rules]]\nname = \"probe\"\n\
+         output = [\"out_{log}.txt\"]\nshell = \"echo {log} > {output}\"\n\
+         scatter = { variable = \"log\", values = [\"a\", \"b\"] }\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", scatter_log.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "a scatter variable named log binds the token: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = oxo_flow_cmd()
+        .args(["run", scatter_log.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run agrees (the scatter binds 'log'): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // A transform rule's authored input is kept by every generated map
+    // rule, so a map shell's `{input}` interpolates it (second delta
+    // review item 1): validate/lint/dry-run must agree with run instead of
+    // exempting the authored pattern.
+    let transform_input = dir.path().join("transform_input.oxoflow");
+    fs::write(
+        &transform_input,
+        "[workflow]\nname = \"transform-input\"\n\n[[rules]]\nname = \"merge\"\n\
+         input = [\"{log}.txt\"]\noutput = [\"merged.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\", \"b\"] }, \
+         map = \"cat {input} > {output}\" }\n",
+    )
+    .unwrap();
+    for command in ["validate", "lint"] {
+        let out = oxo_flow_cmd()
+            .args([command, transform_input.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{command} must fail a transform map's interpolated {{log}} input"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024") && stderr.contains("input path"),
+            "{command}: {stderr}"
+        );
+    }
+    for command in ["dry-run", "run"] {
+        let out = oxo_flow_cmd()
+            .args([command, transform_input.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{command} must agree with validate on the transform input"
+        );
+    }
+
+    // Shadowed reserved names must survive expansion for the plan gate:
+    // the generated scatter instances carry their binding in
+    // `expansion_values`, so envvars/parameter uses are not false
+    // positives (second delta review item 3).
+    let scatter_surfaces = dir.path().join("scatter_surfaces.oxoflow");
+    fs::write(
+        &scatter_surfaces,
+        "[workflow]\nname = \"scatter-surfaces\"\n\n[[rules]]\nname = \"env_rule\"\n\
+         output = [\"env_{log}.txt\"]\nshell = \"echo $EXTRA > env_{log}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\
+         scatter = { variable = \"log\", values = [\"a\", \"b\"] }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"param_{log}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > param_{log}.txt\"\n\
+         scatter = { variable = \"log\", values = [\"a\", \"b\"] }\n",
+    )
+    .unwrap();
+    for command in ["validate", "lint", "dry-run"] {
+        let out = oxo_flow_cmd()
+            .args([command, scatter_surfaces.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{command} must accept a scatter-bound {{log}} on envvars/params: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let out = oxo_flow_cmd()
+        .args(["run", scatter_surfaces.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run agrees (the scatter binds 'log' on envvars/params): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // A `[[sample_groups]]` / `[[pairs]]` metadata column named `log` binds
+    // at runtime too; expansion records the full combo in
+    // `expansion_pairs`, which the shadow model must consult (final delta
+    // review). Every command must give the same verdict.
+    let check_all_commands = |wf: &std::path::Path, success: bool, label: &str| {
+        for command in ["validate", "lint", "dry-run", "run"] {
+            let mut cmd = oxo_flow_cmd();
+            cmd.args([command, wf.to_str().unwrap()])
+                .current_dir(dir.path());
+            if command == "run" {
+                cmd.args(["-j", "1"]);
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(
+                out.status.success(),
+                success,
+                "{label}: {command} verdict (expected success={success}): {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+
+    let group_metadata = dir.path().join("group_metadata.oxoflow");
+    fs::write(
+        &group_metadata,
+        "[workflow]\nname = \"group-metadata\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"env_rule\"\noutput = [\"genv_{sample}.txt\"]\n\
+         shell = \"echo $EXTRA > genv_{sample}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"gparam_{sample}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > gparam_{sample}.txt\"\n",
+    )
+    .unwrap();
+    check_all_commands(&group_metadata, true, "sample_groups metadata log");
+
+    let pair_metadata = dir.path().join("pair_metadata.oxoflow");
+    fs::write(
+        &pair_metadata,
+        "[workflow]\nname = \"pair-metadata\"\n\n\
+         [[pairs]]\npair_id = \"P1\"\nexperiment = \"S1\"\ncontrol = \"S2\"\n\
+         metadata = { log = \"pair-log\" }\n\n\
+         [[rules]]\nname = \"env_rule\"\noutput = [\"penv_{pair_id}.txt\"]\n\
+         shell = \"echo $EXTRA > penv_{pair_id}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"pparam_{pair_id}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > pparam_{pair_id}.txt\"\n",
+    )
+    .unwrap();
+    check_all_commands(&pair_metadata, true, "pairs metadata log");
+
+    // Metadata × scatter over a DIFFERENT variable: the pre-scatter
+    // pair/group combo must survive the scatter rename, or both the plan
+    // gate and the runtime substitution lose the metadata value (final
+    // delta review). The produced files prove the RENDERED value, not
+    // just the exit status.
+    let group_scatter = dir.path().join("group_scatter.oxoflow");
+    fs::write(
+        &group_scatter,
+        "[workflow]\nname = \"group-scatter\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"env_rule\"\noutput = [\"scenv_{sample}_{chunk}.txt\"]\n\
+         shell = \"echo $EXTRA > scenv_{sample}_{chunk}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\
+         scatter = { variable = \"chunk\", values = [\"a\", \"b\"] }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"scparam_{sample}_{chunk}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > scparam_{sample}_{chunk}.txt\"\n\
+         scatter = { variable = \"chunk\", values = [\"a\", \"b\"] }\n",
+    )
+    .unwrap();
+    check_all_commands(&group_scatter, true, "sample_groups metadata x scatter");
+    for file in ["scenv_S1_a.txt", "scparam_S1_a.txt"] {
+        let path = dir.path().join(file);
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{} was not produced: {err}", path.display()));
+        assert_eq!(
+            content.trim(),
+            "sample-log",
+            "{file} must render the metadata value, got {content:?}"
+        );
+    }
+
+    // Negative (over-approximation): a metadata column named like a
+    // reserved token exists WORKFLOW-WIDE, but the rule never fans out
+    // (no trigger text names it) — the token stays a true defect and all
+    // four commands reject it.
+    let metadata_no_fanout = dir.path().join("metadata_no_fanout.oxoflow");
+    fs::write(
+        &metadata_no_fanout,
+        "[workflow]\nname = \"metadata-no-fanout\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"plain\"\noutput = [\"plain.txt\"]\n\
+         shell = \"echo $EXTRA > plain.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n",
+    )
+    .unwrap();
+    check_all_commands(
+        &metadata_no_fanout,
+        false,
+        "metadata column without fan-out",
+    );
+
+    // A token with NO binding source still fails all four commands.
+    let no_source = dir.path().join("no_source_env.oxoflow");
+    fs::write(
+        &no_source,
+        "[workflow]\nname = \"no-source-env\"\n\n[[rules]]\nname = \"plain\"\n\
+         output = [\"plain.txt\"]\nshell = \"echo $EXTRA > plain.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n",
+    )
+    .unwrap();
+    check_all_commands(&no_source, false, "no-source log");
+
+    // Bare `{input}`/`{output}` in an output path are not in the scanner's
+    // namespaced vocabulary but are rejected by the output-path gate at
+    // execution — the static gates and the plan gate must see them
+    // (second delta review item 2).
+    for (token, name) in [
+        ("{input}", "bare_input_out"),
+        ("{output}", "bare_output_out"),
+    ] {
+        let wf = dir.path().join(format!("{name}.oxoflow"));
+        fs::write(
+            &wf,
+            format!(
+                "[workflow]\nname = \"{name}\"\n\n[[rules]]\nname = \"probe\"\n\
+                 input = [\"a.txt\"]\noutput = [\"{token}.txt\"]\nshell = \"true\"\n"
+            ),
+        )
+        .unwrap();
+        for command in ["validate", "lint"] {
+            let out = oxo_flow_cmd()
+                .args([command, wf.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success(),
+                "{command} must flag a bare {token} in an output path"
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("E024") && stderr.contains("output paths are never"),
+                "{command} {token}: {stderr}"
+            );
+        }
+        // The output-path gate is unconditional: the escape hatch cannot
+        // make the run succeed, so neither dry-run nor run may downgrade.
+        for command in ["dry-run", "run"] {
+            let out = oxo_flow_cmd()
+                .env("OXO_FLOW_STRICT_PLACEHOLDERS", "0")
+                .args([command, wf.to_str().unwrap()])
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success(),
+                "{command} must reject a bare {token} output path even under the escape hatch"
+            );
+        }
+    }
+
+    // Transform map shell: validate and dry-run agree with run (the
+    // reviewer's F2 repro).
+    let transform = dir.path().join("transform.oxoflow");
+    fs::write(
+        &transform,
+        "[workflow]\nname = \"transform\"\n\n[[rules]]\nname = \"merge\"\n\
+         output = [\"merged.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\", \"b\"] }, \
+         map = \"echo {input} > {output} 2> {log}\", \
+         combine = { shell = \"cat {chunks} > {output}\" } }\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", transform.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "a transform map {{log}} must fail validate"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("E024") && stderr.contains("transform map shell"),
+        "{stderr}"
+    );
+    let out = oxo_flow_cmd()
+        .args(["dry-run", transform.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "dry-run must fail the same transform map token"
+    );
+
+    // `{log[N]}` with N > 0: never substituted, even with log declared.
+    let log_index = dir.path().join("log_index.oxoflow");
+    fs::write(
+        &log_index,
+        "[workflow]\nname = \"log-index\"\n\n[[rules]]\nname = \"probe\"\n\
+         log = \"logs/probe.log\"\noutput = [\"probe.txt\"]\n\
+         shell = \"echo hi > probe.txt 2> {log[1]}\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", log_index.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{{log[1]}} must fail validate");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("use `{log}`"), "{stderr}");
+    assert!(
+        !stderr.contains("declare `log ="),
+        "the hint must not tell the user to declare an existing log: {stderr}"
+    );
+
+    // A bare reserved token in an OUTPUT path is unconditional: the
+    // output-path gate rejects it even under the escape hatch, so the
+    // plan-time gate must not downgrade it to a warning.
+    let output_reserved = dir.path().join("output_reserved.oxoflow");
+    fs::write(
+        &output_reserved,
+        "[workflow]\nname = \"output-reserved\"\n\n[[rules]]\nname = \"probe\"\n\
+         log = \"logs/probe.log\"\noutput = [\"{log}.txt\"]\n\
+         shell = \"echo hi > probe.txt\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .env("OXO_FLOW_STRICT_PLACEHOLDERS", "0")
+        .args(["dry-run", output_reserved.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "an output-path reserved token cannot be softened by the escape hatch"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("can never be executed"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Issue #1463 F6: a lint parse failure exited 1 without the `Summary:`
+/// line every success path prints, so summary-scraping CI gates read an
+/// empty result exactly when lint failed.
+#[test]
+fn lint_parse_failure_prints_the_summary_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("parse_error.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"parse-error\"\n\n[[rules]]\nname = \"probe\"\n\
+         command = \"echo hi\"\noutput = [\"probe.txt\"]\n",
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["lint", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "a parse error fails lint");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Summary: 1 error, 0 warnings, 0 info"),
+        "the summary contract must hold on parse failure: {stderr}"
+    );
+    assert!(stderr.contains("E017"), "{stderr}");
+
+    // --json already carries the structured parse finding; the human
+    // Summary line is the missing half this test pins.
+    let out = oxo_flow_cmd()
+        .args(["lint", wf.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("lint JSON on parse failure");
+    assert_eq!(parsed["error_count"], 1);
+    assert_eq!(parsed["diagnostics"][0]["code"], "PARSE");
 }
 
 /// Issue #1078 R7: the detached-run → wait lifecycle across directories.

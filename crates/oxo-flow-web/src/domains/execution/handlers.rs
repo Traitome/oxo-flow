@@ -1056,6 +1056,47 @@ pub async fn create_run(
             ));
         }
 
+        // E024 parity with the CLI plan-time gate (issue #1463 F1): an
+        // engine-reserved placeholder that can never be bound on its
+        // surface fails the spawned run anyway; reject it at admission with
+        // the same words. The `strict_placeholders` escape hatch is honored
+        // exactly as the CLI honors it, except for bare reserved tokens in
+        // output paths (the output-path gate is unconditional).
+        let gate_on = oxo_flow_core::config::resolve_placeholder_gate(
+            effective_config
+                .engine
+                .as_ref()
+                .and_then(|engine| engine.strict_placeholders),
+        );
+        let reserved = oxo_flow_core::format::reserved_placeholder_findings(&effective_config);
+        let unconditional =
+            oxo_flow_core::format::unconditional_reserved_placeholder_findings(&effective_config);
+        if !unconditional.is_empty() {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "RUN_ERROR",
+                format!(
+                    "workflow references engine-reserved placeholders that can never be \
+                     executed — output paths are never placeholder-rendered, so the \
+                     strict_placeholders escape hatch cannot make this run succeed; fix \
+                     before running:\n  {}",
+                    unconditional.join("\n  ")
+                ),
+            ));
+        }
+        if gate_on && !reserved.is_empty() {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "RUN_ERROR",
+                format!(
+                    "workflow references engine-reserved placeholders with no binding — fix \
+                     before running (or set [engine] strict_placeholders = false to execute \
+                     with the literal tokens):\n  {}",
+                    reserved.join("\n  ")
+                ),
+            ));
+        }
+
         let resolved_dag = oxo_flow_core::dag::WorkflowDag::from_rules_with_config(
             &effective_config.rules,
             &effective_config.config_placeholder_values(),

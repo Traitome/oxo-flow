@@ -290,6 +290,22 @@ async fn dry_run_command_inner(
     // the same way `run` rejects it before executing anything.
     super::preflight::validate_cost_budget(config.resource_budget.as_ref())?;
 
+    // Disk feasibility pre-flight (issue #1463 F2): the preview must not
+    // stay silent when `[engine] min_free_disk` makes the plan unstartable.
+    // This is the SAME preflight `run` prints, measured at dry-run's base
+    // directory (--workdir, or the workflow file's directory) and NAMED in
+    // the message — a preview may legitimately target a different volume
+    // than a later run, so the measurement point is explicit. It only warns
+    // (never changes the exit code): a dry-run on a different host or a
+    // later `--workdir` can legitimately face a different volume, and the
+    // existing disk-pressure tests deliberately use unreachable thresholds
+    // to simulate a full disk. Local-execution advice only — a profile that
+    // routes to a scheduler runs on cluster nodes, whose disks the submit
+    // host cannot measure (the same guard `warn_host_resource_fit` uses).
+    if cluster_path::routed_cluster_profile(profile.as_deref(), config.cluster.as_ref()).is_none() {
+        super::preflight::warn_disk_preflight(&scheduled, base_dir, config.engine.as_ref());
+    }
+
     // All config values (including CLI --arg overrides) become {config.key} in templates.
     let wildcard_values = config_placeholder_values(&config.config);
 

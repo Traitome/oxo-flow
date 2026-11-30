@@ -67,6 +67,30 @@ Summary: 0 errors, 1 warning, 3 info
 
 Each diagnostic prints a `hint:` line (when a suggestion exists) showing
 the fix, matching the style of `validate` and `run` output.
+
+The `Summary: N errors, M warnings, K info` line is part of the output
+contract and is printed on EVERY human-readable run — including a parse
+failure, where lint prints `Summary: 1 error, 0 warnings, 0 info` (the
+parse error counts as one error) before the error block and the exit-1
+result. Scripts that scrape the summary can therefore rely on it exactly
+when lint fails.
+
+`lint` includes every `validate` error, including
+[E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved
+placeholder that can never be substituted where it appears (`{log}`/
+`{log[0]}` without `log =`, `{log[N]}` with N > 0, `{memory}` without
+memory, `{chunks}` outside a transform combine shell). See
+[`validate`](validate.md) for the full surface list.
+
+`W034` (an `{input[N]}`/`{output[N]}` reference out of range or a named
+key the rule does not declare) and
+`W024` (a wildcard with no declared source) are warnings; the wording now
+distinguishes the surfaces: an unbound wildcard in an `output` path is
+rejected by `run` before the rule spawns, an unbound wildcard in an
+`input` path stays literal, and a shell-only token executes literally.
+When the wildcard name matches a `[config]` key, W024's hint names the
+likely typo (`{outdir}` → `{config.outdir}`).
+
 [W007](../reference/glossary.md#diagnostic-codes)
 suggests `target = true`: a rule marked as a target is built by default
 when `oxo-flow run` is invoked without an explicit `-t`, so marking the

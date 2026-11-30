@@ -745,6 +745,9 @@ mod disk_pressure_tests {
         let level = monitor.observe(tmp.path(), &mut narrate);
         assert_eq!(level, DiskPressureLevel::Hold);
         assert_eq!(monitor.last_level(), DiskPressureLevel::Hold);
+        // Issue #1463 F5: the structured event reads the SAME measurement
+        // that classified the level.
+        assert!(monitor.last_available_mb().is_some());
 
         let level = monitor.observe(std::path::Path::new("/nonexistent-843"), &mut narrate);
         assert_eq!(level, DiskPressureLevel::Normal);
@@ -752,6 +755,11 @@ mod disk_pressure_tests {
             monitor.last_level(),
             DiskPressureLevel::Normal,
             "fail-open must reset the remembered level"
+        );
+        assert_eq!(
+            monitor.last_available_mb(),
+            None,
+            "a failed measurement must not leave a stale free-space value"
         );
     }
 
@@ -1116,6 +1124,21 @@ pub fn check_available_disk_mb(_path: &std::path::Path) -> Option<u64> {
     None
 }
 
+/// Total capacity of the volume containing `path`, in MB. `None` when the
+/// measurement fails (or off Unix). Used by the pre-flight feasibility
+/// warning: a `min_free_disk` above the volume's TOTAL capacity can never be
+/// satisfied there, no matter what is deleted (issue #1463 F2).
+#[cfg(unix)]
+pub fn check_total_disk_mb(path: &std::path::Path) -> Option<u64> {
+    fs2::total_space(path).ok().map(|bytes| bytes / 1024 / 1024)
+}
+
+/// Stub for non-Unix platforms - always returns None.
+#[cfg(not(unix))]
+pub fn check_total_disk_mb(_path: &std::path::Path) -> Option<u64> {
+    None
+}
+
 /// Disk-pressure severity for the #843 runtime monitor, ordered
 /// `Normal < Reclaim < Hold` so levels compare (used for crossing dedup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1156,6 +1179,11 @@ pub fn disk_pressure_level(available_mb: u64, min_mb: u64, reclaim_mb: u64) -> D
 pub struct DiskPressureMonitor {
     thresholds: (u64, u64), // (min_free_disk, reclaim_free_disk), both MB
     last: DiskPressureLevel,
+    /// The most recent successful measurement, in MB. `None` until the
+    /// first measurement or after one fails (fail-open). Read by the
+    /// structured `dispatch_held` event so it reports the SAME measurement
+    /// that classified the level — never a second, drifting statvfs call.
+    last_available_mb: Option<u64>,
 }
 
 impl DiskPressureMonitor {
@@ -1165,10 +1193,16 @@ impl DiskPressureMonitor {
         self.last
     }
 
+    /// The most recent successful free-space measurement, in MB.
+    pub fn last_available_mb(&self) -> Option<u64> {
+        self.last_available_mb
+    }
+
     pub fn new(min_mb: u64, reclaim_mb: u64) -> Self {
         Self {
             thresholds: (min_mb, reclaim_mb),
             last: DiskPressureLevel::Normal,
+            last_available_mb: None,
         }
     }
 
@@ -1188,8 +1222,10 @@ impl DiskPressureMonitor {
             // already been cleared — that would wedge the run: neither
             // progressing (cap = 0) nor aborting.
             self.last = DiskPressureLevel::Normal;
+            self.last_available_mb = None;
             return DiskPressureLevel::Normal;
         };
+        self.last_available_mb = Some(available_mb);
         let (min_mb, reclaim_mb) = self.thresholds;
         let level = disk_pressure_level(available_mb, min_mb, reclaim_mb);
         if level != self.last {
@@ -1205,7 +1241,8 @@ impl DiskPressureMonitor {
                 DiskPressureLevel::Hold => format!(
                     "disk pressure CRITICAL: only {}MB free (min {}MB) — holding new rule dispatches; \
                      in-flight rules continue. Free space (delete intermediates, `oxo-flow clean`) \
-                     or the run will abort when nothing is in flight.",
+                     or the run will abort after the Hold grace rounds when nothing is in flight \
+                     (`OXO_FLOW_DISK_HOLD_ROUNDS` × `OXO_FLOW_DISK_TICK_SECS`, default ~2 minutes).",
                     available_mb, min_mb
                 ),
             };
