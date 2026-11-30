@@ -1003,6 +1003,13 @@ fn cli_info_reports_groups_config_and_singularity_tools() {
         meta["tools"],
         serde_json::json!(["alignment", "fastp", "gatk", "qc"])
     );
+    // Gallery 13 declares the singularity spec on each GATK rule; the
+    // counts come from the effective environment per rule (the env_group
+    // and defaults paths are covered by the two tests below).
+    assert_eq!(
+        meta["environments"],
+        serde_json::json!({"conda": 3, "singularity": 4})
+    );
     // samples_list / pairs_list / samples_* are engine-injected, not catalog.
     assert_eq!(
         meta["config_keys"],
@@ -1015,6 +1022,59 @@ fn cli_info_reports_groups_config_and_singularity_tools() {
     );
     assert_eq!(meta["pairs"], serde_json::json!([]));
     assert_eq!(meta["references"], serde_json::json!([]));
+}
+
+/// `[defaults] environment` is the effective environment for a rule with
+/// neither a per-rule spec nor an env_group; the catalog reports its backend
+/// and tools (`info` uses the same resolver the executor does).
+#[test]
+fn cli_info_resolves_default_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("defaults_env.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"defaults-env\"\nversion = \"1.0.0\"\n\n[defaults]\nenvironment = { singularity = \"docker://example/img:1.2\" }\n\n[[rules]]\nname = \"a\"\noutput = [\"a.txt\"]\nshell = \"echo a > {output}\"\n",
+    )
+    .unwrap();
+    let output = oxo_flow_cmd()
+        .args(["info", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "info failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let meta: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("info must emit JSON");
+    assert_eq!(meta["tools"], serde_json::json!(["img"]));
+    assert_eq!(meta["environments"], serde_json::json!({"singularity": 1}));
+}
+
+/// A rule selecting `[env_groups.<name>]` is cataloged with the group's
+/// backend and tools; `info` uses the executor's resolver.
+#[test]
+fn cli_info_resolves_env_group_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("env_group.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"env-group\"\nversion = \"1.0.0\"\n\n[env_groups.gatk]\nsingularity = \"docker://broadinstitute/gatk:4.5\"\n\n[[rules]]\nname = \"a\"\noutput = [\"a.txt\"]\nshell = \"echo a > {output}\"\nenv_group = \"gatk\"\n",
+    )
+    .unwrap();
+    let output = oxo_flow_cmd()
+        .args(["info", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "info failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let meta: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("info must emit JSON");
+    assert_eq!(meta["tools"], serde_json::json!(["gatk"]));
+    assert_eq!(meta["environments"], serde_json::json!({"singularity": 1}));
 }
 
 /// `--format text` prints a human-readable summary; unknown formats and
