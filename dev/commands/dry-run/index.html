@@ -2279,6 +2279,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#disk-feasibility-preflight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk Feasibility Preflight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checkpoint-aware-rerun-preview" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4359,6 +4370,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#disk-feasibility-preflight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk Feasibility Preflight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checkpoint-aware-rerun-preview" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4726,6 +4748,28 @@ batches:</p>
 </span></code></pre></div>
 <p>See <a href="../run/#incremental-data-arrival-samples-ready"><code>run</code></a> for the matching
 <code>--samples ready</code> execution mode.</p>
+<h2 id="disk-feasibility-preflight">Disk Feasibility Preflight<a class="headerlink" href="#disk-feasibility-preflight" title="Permanent link">#</a></h2>
+<p>When the workflow declares <code>[engine] min_free_disk</code>, dry-run prints the
+SAME disk preflight <code>run</code> prints, measured at dry-run's base directory —
+<code>--workdir</code>, or the workflow file's directory — and the message names the
+measured path (issue #1463 F2). If that directory does not exist yet,
+dry-run measures its nearest existing ancestor (read-only; dry-run never
+creates the workdir) and says so in the message. Pass the same <code>--workdir</code>
+the run will use to preview the exact volume:</p>
+<ul>
+<li><code>workdir starts below [engine] min_free_disk: …</code> — the run will enter
+  Hold immediately and (with nothing in flight) abort after the Hold grace
+  rounds (<code>OXO_FLOW_DISK_HOLD_ROUNDS</code> × <code>OXO_FLOW_DISK_TICK_SECS</code>, default
+  ~2 minutes) unless space frees up.</li>
+<li><code>[engine] min_free_disk … exceeds the total capacity of the workdir
+  volume …</code> — the threshold can never be satisfied on that volume, no
+  matter what is deleted.</li>
+</ul>
+<p>Both are warnings only: dry-run's exit code is unchanged, because a preview
+may run on a different host or a later <code>--workdir</code>, and the run-time Hold
+reclaims intermediates before aborting. See
+<a href="../../reference/workflow-format/#engine-runtime-disk-pressure-guard"><code>[engine]</code> in the workflow format reference</a>
+for the response ladder.</p>
 <h2 id="checkpoint-aware-rerun-preview">Checkpoint-Aware Rerun Preview<a class="headerlink" href="#checkpoint-aware-rerun-preview" title="Permanent link">#</a></h2>
 <p>dry-run loads <code>.oxo-flow/checkpoint.json</code> <strong>read-only</strong> and classifies every
 rule in the execution set exactly the way <code>run</code> would — same config-impact
@@ -4905,6 +4949,18 @@ failures. A failure detected <strong>after</strong> the plan document is printed
 pixi manifests that do not exist) keeps the single-document contract: the
 plan is printed once and the command exits non-zero — no second document is
 emitted.</p>
+<p>Pre-plan failures include the two shared plan-time gates, so dry-run and
+<code>run</code> refuse the same workflows with the same words: an undefined
+<code>{config.&lt;key&gt;}</code> (E005, never softened) and an engine-reserved placeholder
+the rule declares nothing for — <code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>,
+<code>{memory}</code> without memory, <code>{chunks}</code> outside a transform combine shell, or
+<code>{log[N]}</code> with N &gt; 0 (E024, issue #1463). E024 honors the migration escape
+hatch: with <code>[engine] strict_placeholders = false</code> (or
+<code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code>) dry-run prints warnings and plans the run
+as before — except for a bare <code>{log}</code>/<code>{memory}</code>/<code>{chunks}</code>/<code>{threads}</code>/
+<code>{effective_threads}</code>/<code>{effective_memory_mb}</code>/<code>{input}</code>/<code>{output}</code> in an
+output path, which the unconditional output-path gate rejects, so the plan
+gate still fails closed on those.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <h3 id="preview-with-auto-discovery">Preview with auto-discovery<a class="headerlink" href="#preview-with-auto-discovery" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Auto-discover workflow in current directory</span>

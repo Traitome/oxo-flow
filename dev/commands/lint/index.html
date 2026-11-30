@@ -4423,8 +4423,28 @@
 </span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>Summary: 0 errors, 1 warning, 3 info
 </span></code></pre></div>
 <p>Each diagnostic prints a <code>hint:</code> line (when a suggestion exists) showing
-the fix, matching the style of <code>validate</code> and <code>run</code> output.
-<a href="../../reference/glossary/#diagnostic-codes">W007</a>
+the fix, matching the style of <code>validate</code> and <code>run</code> output.</p>
+<p>The <code>Summary: N errors, M warnings, K info</code> line is part of the output
+contract and is printed on EVERY human-readable run — including a parse
+failure, where lint prints <code>Summary: 1 error, 0 warnings, 0 info</code> (the
+parse error counts as one error) before the error block and the exit-1
+result. Scripts that scrape the summary can therefore rely on it exactly
+when lint fails.</p>
+<p><code>lint</code> includes every <code>validate</code> error, including
+<a href="../../reference/glossary/#diagnostic-codes">E024</a> for an engine-reserved
+placeholder that can never be substituted where it appears (<code>{log}</code>/
+<code>{log[0]}</code> without <code>log =</code>, <code>{log[N]}</code> with N &gt; 0, <code>{memory}</code> without
+memory, <code>{chunks}</code> outside a transform combine shell). See
+<a href="../validate/"><code>validate</code></a> for the full surface list.</p>
+<p><code>W034</code> (an <code>{input[N]}</code>/<code>{output[N]}</code> reference out of range or a named
+key the rule does not declare) and
+<code>W024</code> (a wildcard with no declared source) are warnings; the wording now
+distinguishes the surfaces: an unbound wildcard in an <code>output</code> path is
+rejected by <code>run</code> before the rule spawns, an unbound wildcard in an
+<code>input</code> path stays literal, and a shell-only token executes literally.
+When the wildcard name matches a <code>[config]</code> key, W024's hint names the
+likely typo (<code>{outdir}</code> → <code>{config.outdir}</code>).</p>
+<p><a href="../../reference/glossary/#diagnostic-codes">W007</a>
 suggests <code>target = true</code>: a rule marked as a target is built by default
 when <code>oxo-flow run</code> is invoked without an explicit <code>-t</code>, so marking the
 final leaf rules (like <code>fastqc</code> above) makes them part of the default

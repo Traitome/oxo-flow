@@ -10164,7 +10164,7 @@ never measures free space mid-run and behavior is unchanged.</p>
 <td><code>strict_placeholders</code></td>
 <td>Boolean</td>
 <td><code>true</code></td>
-<td>Execution-time placeholder gate (issue #1078 F2). A rendered command that still carries an engine placeholder (<code>{sample}</code>, <code>{meta.&lt;column&gt;}</code>, <code>{config.&lt;key&gt;}</code>, <code>{input…}</code>, <code>{output…}</code>) fails the rule <strong>before the shell spawns</strong>, because it would otherwise receive the literal brace token. Set <code>false</code> to restore the historical warning-only behavior while a workflow migrates; the environment variable <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code> overrides it per invocation. The gate applies to every class, including <code>{meta.*}</code> on a <code>singleton</code> rule (a one-row metadata table resolves before the gate). Shell <code>${...}</code> parameter expansion is never treated as a placeholder</td>
+<td>Execution-time placeholder gate (issue #1078 F2). A rendered command that still carries an engine placeholder (<code>{sample}</code>, <code>{meta.&lt;column&gt;}</code>, <code>{config.&lt;key&gt;}</code>, <code>{input…}</code>, <code>{output…}</code>) fails the rule <strong>before the shell spawns</strong>, because it would otherwise receive the literal brace token. Set <code>false</code> to restore the historical warning-only behavior while a workflow migrates; the environment variable <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code> overrides it per invocation. The gate applies to every class, including <code>{meta.*}</code> on a <code>singleton</code> rule (a one-row metadata table resolves before the gate). Shell <code>${...}</code> parameter expansion is never treated as a placeholder. An engine-reserved token that can never be substituted on its surface is additionally a static <strong>E024</strong> error in <code>validate</code>/<code>lint</code> and a plan-time gate in <code>run</code>/<code>dry-run</code>: <code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>, <code>{log[N]}</code> with N &gt; 0 (only <code>{log}</code>/<code>{log[0]}</code> are rendered), <code>{memory}</code> without memory, and <code>{chunks}</code> outside a transform combine shell. The scan mirrors what the execution-time gate actually inspects — shell, script path, hooks, <code>log</code>/<code>benchmark</code>, transform map/combine shells — plus <code>envvars</code> values, string parameters interpolated through <code>{params.&lt;key&gt;}</code>, input patterns interpolated through <code>{input}</code>/<code>{input[i]}</code>/<code>{input.&lt;key&gt;}</code>, and output paths; a fan-out wildcard (scatter variable, <code>[[sample_groups]]</code> metadata column, <code>[[pairs]]</code> key, <code>[[values]]</code> table, sample/pairs-pattern capture) named like a reserved token binds it and suppresses E024. This switch softens the plan-time gate for command/envvars/parameter/input findings; a <strong>bare reserved token in an output path is unconditional</strong> (the output-path gate rejects it regardless of the switch), so the plan gate fails closed on those</td>
 </tr>
 <tr>
 <td><code>protected_data_trees</code></td>
@@ -10296,6 +10296,12 @@ space and reacts:</p>
 <p>Under Hold with rules in flight, in-flight rules run to completion (their
 outputs may themselves trigger Reclaim), but no new rule starts until free
 space recovers above the floor.</p>
+<p>Every Hold is also emitted as a structured execution event
+(<code>{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,
+"threshold_mb":…,"in_flight":…}</code>) when it engages, once per parked grace
+round, and as a heartbeat on each measurement tick while it persists — so
+a JSON monitor can distinguish a disk-stalled run from a wedged one
+(issue #1463 F5).</p>
 <p>The abort message explains recovery: free space manually (delete
 intermediates or run <code>oxo-flow clean</code>), then <code>oxo-flow resume</code> from the
 checkpoint — or lower <code>min_free_disk</code>.</p>
@@ -10318,7 +10324,12 @@ that needs the outputs regenerates them first (lazy cascade-up). See
   startup when <code>[engine]</code> thresholds are set).</li>
 <li>A run that starts already below <code>min_free_disk</code> prints a warning before
   executing (it does not refuse to start; the Hold/Abort ladder governs
-  from there).</li>
+  from there). A threshold above the volume's <strong>total</strong> capacity can never
+  be satisfied and is called out explicitly — still as a warning, because
+  the same configured thresholds are the documented way to simulate a full
+  disk in tests. <code>dry-run</code> prints the same feasibility preflight at its
+  base directory (named in the message) without changing its exit code
+  (issue #1463 F2).</li>
 <li>The park/abort window is tunable via environment:
   <code>OXO_FLOW_DISK_TICK_SECS</code> (seconds between measurements while parked,
   default 60) and <code>OXO_FLOW_DISK_HOLD_ROUNDS</code> (grace park rounds before
