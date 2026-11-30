@@ -74,9 +74,13 @@ failure, where lint prints `Summary: 1 error, 0 warnings, 0 info` (the
 parse error counts as one error) before the error block and the exit-1
 result. Scripts that scrape the summary can therefore rely on it exactly
 when lint fails.
+
 `lint` includes every `validate` error, including
 [E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved
-placeholder (`{log}`, `{memory}`, `{chunks}`) the rule declares nothing for.
+placeholder that can never be substituted where it appears (`{log}`/
+`{log[0]}` without `log =`, `{log[N]}` with N > 0, `{memory}` without
+memory, `{chunks}` outside a transform combine shell). See
+[`validate`](validate.md) for the full surface list.
 
 `W034` (an `{input[N]}`/`{output[N]}` reference out of range or a named
 key the rule does not declare) and
