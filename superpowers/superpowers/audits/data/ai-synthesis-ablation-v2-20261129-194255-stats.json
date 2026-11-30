@@ -1,0 +1,1730 @@
+{
+  "evidence_mode": "measured_results",
+  "inferential": true,
+  "source_files": [
+    "eval/frontier/results/governed-v2-20261129-194255/results.json"
+  ],
+  "paired_cells": 99,
+  "interpretation": null,
+  "judge": {
+    "layers": [
+      "gates_only",
+      "gates_fidelity",
+      "gates_fidelity_method_guard"
+    ],
+    "descriptions": {
+      "gates_only": "(a) gates only: validate, dry-run, and lint all exit 0. Certifies engine-acceptable structure; not tool choice or method.",
+      "gates_fidelity": "(b) gates + fidelity: (a) AND every `requires` entry is named in the artifact. Certifies the requested tool names appear; not that they are invoked correctly.",
+      "gates_fidelity_method_guard": "(c) gates + fidelity + method guard: (b) AND no declared `forbids` method is named. Certifies the specific audit-identified wrong methods are absent; not general scientific or execution correctness."
+    },
+    "primary_layer": "gates_fidelity_method_guard",
+    "method_guard_reported_cells": 297,
+    "method_guard_unreported_cells": 0
+  },
+  "metrics": {
+    "arm_a": {
+      "name": "Arm A (Unconstrained Baseline)",
+      "total_samples": 99,
+      "pass_count": 0,
+      "pass_rate": 0.0,
+      "pass_at_1": 0.0,
+      "primary_pass_layer": "gates_fidelity_method_guard",
+      "pass_rate_95_ci": [
+        0.0,
+        0.0
+      ],
+      "intent_cluster_pass_rate_95_ci": [
+        0.0,
+        0.0
+      ],
+      "mean_tokens": 3869.3,
+      "tokens_95_ci": [
+        3261.8687,
+        4494.8788
+      ],
+      "mean_cost_usd": 0.00407,
+      "cost_95_ci": [
+        0.0034,
+        0.0047
+      ],
+      "success_decomposition": {
+        "layers": {
+          "gates_only": {
+            "pass_count": 0,
+            "total_samples": 99,
+            "pass_rate": 0.0
+          },
+          "gates_fidelity": {
+            "pass_count": 0,
+            "total_samples": 99,
+            "pass_rate": 0.0
+          },
+          "gates_fidelity_method_guard": {
+            "pass_count": 0,
+            "total_samples": 99,
+            "pass_rate": 0.0
+          }
+        },
+        "method_guard_blocked": 0,
+        "method_guard_reported": 99,
+        "forbidden_tools": []
+      },
+      "bootstrap_unit": "cell",
+      "mean_pass_rate_intent_cluster": 0.0
+    },
+    "arm_b": {
+      "name": "Arm B (Syntax + Structural Feedback Only)",
+      "total_samples": 99,
+      "pass_count": 72,
+      "pass_rate": 0.7273,
+      "pass_at_1": 0.7273,
+      "primary_pass_layer": "gates_fidelity_method_guard",
+      "pass_rate_95_ci": [
+        0.6364,
+        0.8182
+      ],
+      "intent_cluster_pass_rate_95_ci": [
+        0.596,
+        0.8485
+      ],
+      "mean_tokens": 60741.1,
+      "tokens_95_ci": [
+        53883.7778,
+        67437.9293
+      ],
+      "mean_cost_usd": 0.02555,
+      "cost_95_ci": [
+        0.0224,
+        0.0286
+      ],
+      "success_decomposition": {
+        "layers": {
+          "gates_only": {
+            "pass_count": 72,
+            "total_samples": 99,
+            "pass_rate": 0.7273
+          },
+          "gates_fidelity": {
+            "pass_count": 72,
+            "total_samples": 99,
+            "pass_rate": 0.7273
+          },
+          "gates_fidelity_method_guard": {
+            "pass_count": 72,
+            "total_samples": 99,
+            "pass_rate": 0.7273
+          }
+        },
+        "method_guard_blocked": 0,
+        "method_guard_reported": 99,
+        "forbidden_tools": []
+      },
+      "bootstrap_unit": "cell",
+      "mean_pass_rate_intent_cluster": 0.7273
+    },
+    "arm_c": {
+      "name": "Arm C (BioTypes + Scientific Preflight + Deep-Check)",
+      "total_samples": 99,
+      "pass_count": 71,
+      "pass_rate": 0.7172,
+      "pass_at_1": 0.7172,
+      "primary_pass_layer": "gates_fidelity_method_guard",
+      "pass_rate_95_ci": [
+        0.6263,
+        0.8081
+      ],
+      "intent_cluster_pass_rate_95_ci": [
+        0.5758,
+        0.8485
+      ],
+      "mean_tokens": 70175.8,
+      "tokens_95_ci": [
+        61617.1818,
+        78948.8889
+      ],
+      "mean_cost_usd": 0.02947,
+      "cost_95_ci": [
+        0.0256,
+        0.0335
+      ],
+      "success_decomposition": {
+        "layers": {
+          "gates_only": {
+            "pass_count": 71,
+            "total_samples": 99,
+            "pass_rate": 0.7172
+          },
+          "gates_fidelity": {
+            "pass_count": 71,
+            "total_samples": 99,
+            "pass_rate": 0.7172
+          },
+          "gates_fidelity_method_guard": {
+            "pass_count": 71,
+            "total_samples": 99,
+            "pass_rate": 0.7172
+          }
+        },
+        "method_guard_blocked": 0,
+        "method_guard_reported": 99,
+        "forbidden_tools": []
+      },
+      "bootstrap_unit": "cell",
+      "mean_pass_rate_intent_cluster": 0.7172
+    }
+  },
+  "comparisons": {
+    "arm_b_vs_arm_a": {
+      "a": 0,
+      "b": 72,
+      "c": 0,
+      "d": 27,
+      "discordant": 72,
+      "p_value_exact": 4.235164736271502e-22,
+      "chi2": 70.0139,
+      "odds_ratio": "inf",
+      "p_value_chi2": 5.958401053053371e-17,
+      "test": "exact_two_sided_mcnemar",
+      "test_family": "primary",
+      "sensitivity_test": "edwards_chi2_df1",
+      "is_primary_contrast": false,
+      "p_value_holm": 1.2705494208814505e-21,
+      "significant": true,
+      "p_value_holm_chi2": 1.7875203159160115e-16,
+      "significant_chi2_sensitivity": true,
+      "p_value_holm_exact": 1.2705494208814505e-21,
+      "significant_exact": true
+    },
+    "arm_c_vs_arm_b": {
+      "a": 64,
+      "b": 7,
+      "c": 8,
+      "d": 20,
+      "discordant": 15,
+      "p_value_exact": 1.0,
+      "chi2": 0.0,
+      "odds_ratio": 0.875,
+      "p_value_chi2": 1.0,
+      "test": "exact_two_sided_mcnemar",
+      "test_family": "primary",
+      "sensitivity_test": "edwards_chi2_df1",
+      "is_primary_contrast": true,
+      "p_value_holm": 1.0,
+      "significant": false,
+      "p_value_holm_chi2": 1.0,
+      "significant_chi2_sensitivity": false,
+      "p_value_holm_exact": 1.0,
+      "significant_exact": false
+    },
+    "arm_c_vs_arm_a": {
+      "a": 0,
+      "b": 71,
+      "c": 0,
+      "d": 28,
+      "discordant": 71,
+      "p_value_exact": 8.470329472543003e-22,
+      "chi2": 69.0141,
+      "odds_ratio": "inf",
+      "p_value_chi2": 9.889205681831984e-17,
+      "test": "exact_two_sided_mcnemar",
+      "test_family": "primary",
+      "sensitivity_test": "edwards_chi2_df1",
+      "is_primary_contrast": false,
+      "p_value_holm": 1.6940658945086007e-21,
+      "significant": true,
+      "p_value_holm_chi2": 1.9778411363663968e-16,
+      "significant_chi2_sensitivity": true,
+      "p_value_holm_exact": 1.6940658945086007e-21,
+      "significant_exact": true
+    }
+  },
+  "intent_level_sensitivity": {
+    "all": {
+      "arm_b_vs_arm_a": {
+        "a": 0,
+        "b": 18,
+        "c": 0,
+        "d": 15,
+        "discordant": 18,
+        "p_value_exact": 7.62939453125e-06
+      },
+      "arm_c_vs_arm_b": {
+        "a": 14,
+        "b": 6,
+        "c": 4,
+        "d": 9,
+        "discordant": 10,
+        "p_value_exact": 0.75390625
+      },
+      "arm_c_vs_arm_a": {
+        "a": 0,
+        "b": 20,
+        "c": 0,
+        "d": 13,
+        "discordant": 20,
+        "p_value_exact": 1.9073486328125e-06
+      }
+    },
+    "any": {
+      "arm_b_vs_arm_a": {
+        "a": 0,
+        "b": 28,
+        "c": 0,
+        "d": 5,
+        "discordant": 28,
+        "p_value_exact": 7.450580596923828e-09
+      },
+      "arm_c_vs_arm_b": {
+        "a": 25,
+        "b": 1,
+        "c": 3,
+        "d": 4,
+        "discordant": 4,
+        "p_value_exact": 0.625
+      },
+      "arm_c_vs_arm_a": {
+        "a": 0,
+        "b": 26,
+        "c": 0,
+        "d": 7,
+        "discordant": 26,
+        "p_value_exact": 2.9802322387695312e-08
+      }
+    },
+    "majority": {
+      "arm_b_vs_arm_a": {
+        "a": 0,
+        "b": 26,
+        "c": 0,
+        "d": 7,
+        "discordant": 26,
+        "p_value_exact": 2.9802322387695312e-08
+      },
+      "arm_c_vs_arm_b": {
+        "a": 25,
+        "b": 0,
+        "c": 1,
+        "d": 7,
+        "discordant": 1,
+        "p_value_exact": 1.0
+      },
+      "arm_c_vs_arm_a": {
+        "a": 0,
+        "b": 25,
+        "c": 0,
+        "d": 8,
+        "discordant": 25,
+        "p_value_exact": 5.960464477539063e-08
+      }
+    }
+  },
+  "exclude_vague": true,
+  "primary_population": {
+    "description": "specified intents; vague excluded",
+    "paired_cells": 99,
+    "vague_cells_per_arm": 9
+  },
+  "vague_only": {
+    "description": "Deliberately vague intents; reported separately and never compared against the specified tiers.",
+    "arms": {
+      "arm_a": {
+        "total_samples": 9,
+        "pass_count": 0,
+        "pass_rate": 0.0
+      },
+      "arm_b": {
+        "total_samples": 9,
+        "pass_count": 6,
+        "pass_rate": 0.6667
+      },
+      "arm_c": {
+        "total_samples": 9,
+        "pass_count": 4,
+        "pass_rate": 0.4444
+      }
+    }
+  },
+  "with_vague_sensitivity": {
+    "description": "SENSITIVITY ONLY: all cells including the vague intents; not the primary analysis",
+    "paired_cells": 108,
+    "metrics": {
+      "arm_a": {
+        "name": "Arm A (Unconstrained Baseline)",
+        "total_samples": 108,
+        "pass_count": 0,
+        "pass_rate": 0.0,
+        "pass_at_1": 0.0,
+        "primary_pass_layer": "gates_fidelity_method_guard",
+        "pass_rate_95_ci": [
+          0.0,
+          0.0
+        ],
+        "intent_cluster_pass_rate_95_ci": [
+          0.0,
+          0.0
+        ],
+        "mean_tokens": 3732.1,
+        "tokens_95_ci": [
+          3197.1389,
+          4282.4259
+        ],
+        "mean_cost_usd": 0.00393,
+        "cost_95_ci": [
+          0.0033,
+          0.0045
+        ],
+        "success_decomposition": {
+          "layers": {
+            "gates_only": {
+              "pass_count": 0,
+              "total_samples": 108,
+              "pass_rate": 0.0
+            },
+            "gates_fidelity": {
+              "pass_count": 0,
+              "total_samples": 108,
+              "pass_rate": 0.0
+            },
+            "gates_fidelity_method_guard": {
+              "pass_count": 0,
+              "total_samples": 108,
+              "pass_rate": 0.0
+            }
+          },
+          "method_guard_blocked": 0,
+          "method_guard_reported": 108,
+          "forbidden_tools": []
+        },
+        "bootstrap_unit": "cell",
+        "mean_pass_rate_intent_cluster": 0.0
+      },
+      "arm_b": {
+        "name": "Arm B (Syntax + Structural Feedback Only)",
+        "total_samples": 108,
+        "pass_count": 78,
+        "pass_rate": 0.7222,
+        "pass_at_1": 0.7222,
+        "primary_pass_layer": "gates_fidelity_method_guard",
+        "pass_rate_95_ci": [
+          0.6389,
+          0.8056
+        ],
+        "intent_cluster_pass_rate_95_ci": [
+          0.5926,
+          0.8333
+        ],
+        "mean_tokens": 60801.2,
+        "tokens_95_ci": [
+          54122.3611,
+          67120.2037
+        ],
+        "mean_cost_usd": 0.02533,
+        "cost_95_ci": [
+          0.0223,
+          0.0283
+        ],
+        "success_decomposition": {
+          "layers": {
+            "gates_only": {
+              "pass_count": 78,
+              "total_samples": 108,
+              "pass_rate": 0.7222
+            },
+            "gates_fidelity": {
+              "pass_count": 78,
+              "total_samples": 108,
+              "pass_rate": 0.7222
+            },
+            "gates_fidelity_method_guard": {
+              "pass_count": 78,
+              "total_samples": 108,
+              "pass_rate": 0.7222
+            }
+          },
+          "method_guard_blocked": 0,
+          "method_guard_reported": 108,
+          "forbidden_tools": []
+        },
+        "bootstrap_unit": "cell",
+        "mean_pass_rate_intent_cluster": 0.7222
+      },
+      "arm_c": {
+        "name": "Arm C (BioTypes + Scientific Preflight + Deep-Check)",
+        "total_samples": 108,
+        "pass_count": 75,
+        "pass_rate": 0.6944,
+        "pass_at_1": 0.6944,
+        "primary_pass_layer": "gates_fidelity_method_guard",
+        "pass_rate_95_ci": [
+          0.6111,
+          0.7778
+        ],
+        "intent_cluster_pass_rate_95_ci": [
+          0.5556,
+          0.8148
+        ],
+        "mean_tokens": 69263.1,
+        "tokens_95_ci": [
+          60977.9815,
+          77814.5278
+        ],
+        "mean_cost_usd": 0.02881,
+        "cost_95_ci": [
+          0.025,
+          0.0326
+        ],
+        "success_decomposition": {
+          "layers": {
+            "gates_only": {
+              "pass_count": 75,
+              "total_samples": 108,
+              "pass_rate": 0.6944
+            },
+            "gates_fidelity": {
+              "pass_count": 75,
+              "total_samples": 108,
+              "pass_rate": 0.6944
+            },
+            "gates_fidelity_method_guard": {
+              "pass_count": 75,
+              "total_samples": 108,
+              "pass_rate": 0.6944
+            }
+          },
+          "method_guard_blocked": 0,
+          "method_guard_reported": 108,
+          "forbidden_tools": []
+        },
+        "bootstrap_unit": "cell",
+        "mean_pass_rate_intent_cluster": 0.6944
+      }
+    },
+    "comparisons": {
+      "arm_b_vs_arm_a": {
+        "a": 0,
+        "b": 78,
+        "c": 0,
+        "d": 30,
+        "discordant": 78,
+        "p_value_exact": 6.617444900424222e-24,
+        "chi2": 76.0128,
+        "odds_ratio": "inf",
+        "p_value_chi2": 2.856032007695817e-18,
+        "test": "exact_two_sided_mcnemar",
+        "test_family": "primary",
+        "sensitivity_test": "edwards_chi2_df1",
+        "is_primary_contrast": false,
+        "p_value_holm": 1.9852334701272664e-23,
+        "significant": true,
+        "p_value_holm_chi2": 8.568096023087452e-18,
+        "significant_chi2_sensitivity": true,
+        "p_value_holm_exact": 1.9852334701272664e-23,
+        "significant_exact": true
+      },
+      "arm_c_vs_arm_b": {
+        "a": 68,
+        "b": 7,
+        "c": 10,
+        "d": 23,
+        "discordant": 17,
+        "p_value_exact": 0.629058837890625,
+        "chi2": 0.2353,
+        "odds_ratio": 0.7,
+        "p_value_chi2": 0.6276258182501607,
+        "test": "exact_two_sided_mcnemar",
+        "test_family": "primary",
+        "sensitivity_test": "edwards_chi2_df1",
+        "is_primary_contrast": true,
+        "p_value_holm": 0.629058837890625,
+        "significant": false,
+        "p_value_holm_chi2": 0.6276258182501607,
+        "significant_chi2_sensitivity": false,
+        "p_value_holm_exact": 0.629058837890625,
+        "significant_exact": false
+      },
+      "arm_c_vs_arm_a": {
+        "a": 0,
+        "b": 75,
+        "c": 0,
+        "d": 33,
+        "discordant": 75,
+        "p_value_exact": 5.293955920339377e-23,
+        "chi2": 73.0133,
+        "odds_ratio": "inf",
+        "p_value_chi2": 1.3039959980202253e-17,
+        "test": "exact_two_sided_mcnemar",
+        "test_family": "primary",
+        "sensitivity_test": "edwards_chi2_df1",
+        "is_primary_contrast": false,
+        "p_value_holm": 1.0587911840678754e-22,
+        "significant": true,
+        "p_value_holm_chi2": 2.6079919960404506e-17,
+        "significant_chi2_sensitivity": true,
+        "p_value_holm_exact": 1.0587911840678754e-22,
+        "significant_exact": true
+      }
+    },
+    "intent_level_sensitivity": {
+      "all": {
+        "arm_b_vs_arm_a": {
+          "a": 0,
+          "b": 20,
+          "c": 0,
+          "d": 16,
+          "discordant": 20,
+          "p_value_exact": 1.9073486328125e-06
+        },
+        "arm_c_vs_arm_b": {
+          "a": 15,
+          "b": 6,
+          "c": 5,
+          "d": 10,
+          "discordant": 11,
+          "p_value_exact": 1.0
+        },
+        "arm_c_vs_arm_a": {
+          "a": 0,
+          "b": 21,
+          "c": 0,
+          "d": 15,
+          "discordant": 21,
+          "p_value_exact": 9.5367431640625e-07
+        }
+      },
+      "any": {
+        "arm_b_vs_arm_a": {
+          "a": 0,
+          "b": 30,
+          "c": 0,
+          "d": 6,
+          "discordant": 30,
+          "p_value_exact": 1.862645149230957e-09
+        },
+        "arm_c_vs_arm_b": {
+          "a": 27,
+          "b": 1,
+          "c": 3,
+          "d": 5,
+          "discordant": 4,
+          "p_value_exact": 0.625
+        },
+        "arm_c_vs_arm_a": {
+          "a": 0,
+          "b": 28,
+          "c": 0,
+          "d": 8,
+          "discordant": 28,
+          "p_value_exact": 7.450580596923828e-09
+        }
+      },
+      "majority": {
+        "arm_b_vs_arm_a": {
+          "a": 0,
+          "b": 28,
+          "c": 0,
+          "d": 8,
+          "discordant": 28,
+          "p_value_exact": 7.450580596923828e-09
+        },
+        "arm_c_vs_arm_b": {
+          "a": 26,
+          "b": 0,
+          "c": 2,
+          "d": 8,
+          "discordant": 2,
+          "p_value_exact": 0.5
+        },
+        "arm_c_vs_arm_a": {
+          "a": 0,
+          "b": 26,
+          "c": 0,
+          "d": 10,
+          "discordant": 26,
+          "p_value_exact": 2.9802322387695312e-08
+        }
+      }
+    }
+  },
+  "all_cells_per_arm": 108,
+  "primary_test": "exact_two_sided_mcnemar_holm",
+  "primary_contrast": "arm_c_vs_arm_b",
+  "sensitivity_test": "edwards_chi2_df1_holm_asymptotic_sensitivity",
+  "alpha": 0.05,
+  "primary_label": "pre-registered",
+  "plan": {
+    "status": "validated",
+    "primary_label": "pre-registered",
+    "intent_fixture": "eval/frontier/intents-v2.json",
+    "intents_version": "v2",
+    "intents_sha256": "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2",
+    "harness_sha256": "de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39",
+    "binary_sha256": "9b5d521795e8d7f4bbe54a11dc86924985a943b6857c6a6b78b9098d4e2598d9",
+    "cell_plan_sha256": "7ec5eb09c95b3aad64d15bef60682afeb9265765dc85b3052df1aa0b24514a00",
+    "cell_plan_verification": "verified",
+    "specified_intents": 33,
+    "vague_intents": 3,
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "run_order": "interleaved",
+    "provider": "openai",
+    "models": [
+      "DeepSeek"
+    ],
+    "multi_model": false,
+    "multi_model_label": null,
+    "planned_cells_per_arm": {
+      "primary_specified": 99,
+      "vague": 9,
+      "all": 108
+    },
+    "planned_total_cells": 324,
+    "actual_cells_per_arm": 108,
+    "actual_primary_paired_cells": 99,
+    "missing_cells": {
+      "arm_a": [],
+      "arm_b": [],
+      "arm_c": []
+    },
+    "extra_cells": {
+      "arm_a": [],
+      "arm_b": [],
+      "arm_c": []
+    }
+  },
+  "campaign": {
+    "stamp": "20261129-194255",
+    "generated_at": "2026-11-30T05:01:02.587419+00:00",
+    "provider": "openai",
+    "models": [
+      "DeepSeek"
+    ],
+    "model": "DeepSeek",
+    "multi_model_label": null,
+    "arm_a_protocol": "openai",
+    "profile": "compact",
+    "attempts": 1,
+    "max_retries": null,
+    "budget_env": {
+      "OXO_FLOW_AI_TIMEOUT_SECS": "600",
+      "OXO_FLOW_AI_MAX_TOKENS": "16384"
+    },
+    "creds_source": "config",
+    "judge_version": "v2",
+    "judge_primary_layer": "gates_fidelity_method_guard",
+    "seeds": {
+      "declared_count": 3,
+      "values": [
+        1,
+        2,
+        3
+      ]
+    },
+    "run_order": "interleaved",
+    "intents_version": "v2",
+    "intents_sha256": "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2",
+    "harness_sha256": "de71c53bef73e2a83ab59d0d73efd9efe33f229cef94069ef03a22759eae7a39",
+    "binary_sha256": "9b5d521795e8d7f4bbe54a11dc86924985a943b6857c6a6b78b9098d4e2598d9",
+    "binary": "oxo-flow",
+    "cell_plan_sha256": "7ec5eb09c95b3aad64d15bef60682afeb9265765dc85b3052df1aa0b24514a00",
+    "campaign_note": "intent v2 pre-registered execution #1445; specified-intent primary; not held out; R=3; interleaved"
+  },
+  "instrument": {
+    "path": "eval/frontier/statistical_report.py",
+    "sha256": "52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4"
+  },
+  "judge_consistency": {
+    "primary_pass_source": "layer_c",
+    "rows_with_recorded_success": 324,
+    "recorded_success_agrees": true,
+    "disagreement_count": 0,
+    "disagreements": []
+  },
+  "exclusions": {
+    "primary": "intention-to-treat over every attempted specified cell: a zero-token transport/timeout/HTTP failure stays in N and counts as a failure; nothing is imputed or re-run",
+    "vague": "vague intents never enter the primary metrics, tier aggregates, or paired tests; they are reported descriptively and in the labeled all-cells sensitivity only",
+    "per_protocol": "secondary sensitivity only: a cell is excluded when generated=false, input_tokens=0, output_tokens=0, and its recorded error is a transport/timeout/HTTP-status string; content failures are never excluded, and a pair is dropped when either arm's cell is infrastructure",
+    "partial_datasets": "partial datasets are never combined: this instrument refuses multiple results.json files and any v2 dataset that does not match the frozen cell plan (missing/extra cells fail closed, never silently shrink N)"
+  },
+  "limitations": [
+    "The 36 v2 intents are a corrected development set, not held out; no out-of-sample, confirmatory, or publication claim is made.",
+    "Cells are (intent, seed) pairs. Repeated seeds of one intent are not independent units (PR-01 rule 2); the pre-registered primary is the cell-level exact test, with an intent-level collapse and an intent-cluster bootstrap as labeled sensitivities.",
+    "The default percentile bootstrap resamples CELLS, so correlated seeds of one intent make it narrower than a cluster bootstrap; the intent-cluster CI is reported alongside as a sensitivity.",
+    "Temperature is asymmetric by design: Arm A is pinned to 0.0 (where honored); Arms B/C inherit the provider default and are unpinned.",
+    "The model alias and backend version are opaque; a change in the endpoint-reported identity is recorded, never normalized away.",
+    "One host, one process, one provider: no parallel campaign processes, and provider-side routing or quantization may change without notice.",
+    "Success layer (c) certifies gate-passing structure, named-tool presence, and absence of declared forbidden methods. It does not certify scientific, methodological, or execution correctness.",
+    "The per-protocol exclusion is a closed, conservative text classification of recorded error strings; unrecognized DNS/TLS wordings stay in the analysis (never a false exclusion), and cells without generation metadata are not classified.",
+    "No POSITIVE/NEGATIVE publication decision, peer review, or independent sign-off is claimed."
+  ],
+  "bootstrap": {
+    "unit": "cell",
+    "unit_description": "one value per (model, intent, seed) cell; seeds of one intent are correlated, so this CI is narrower than a cluster bootstrap",
+    "rounds": 2000,
+    "rng_seed": 42,
+    "intent_cluster_unit": "model \u00d7 intent (all seeds of a sampled intent)",
+    "intent_cluster_rng_seed": 43,
+    "note": "pre-registered 2000 percentile resamples"
+  },
+  "per_tier_rates": {
+    "status": "computed",
+    "tiers": [
+      "easy",
+      "hard",
+      "medium"
+    ],
+    "arms": {
+      "arm_a": {
+        "easy": {
+          "pass_count": 0,
+          "total_samples": 12,
+          "pass_rate": 0.0
+        },
+        "hard": {
+          "pass_count": 0,
+          "total_samples": 51,
+          "pass_rate": 0.0
+        },
+        "medium": {
+          "pass_count": 0,
+          "total_samples": 36,
+          "pass_rate": 0.0
+        }
+      },
+      "arm_b": {
+        "easy": {
+          "pass_count": 11,
+          "total_samples": 12,
+          "pass_rate": 0.9167
+        },
+        "hard": {
+          "pass_count": 30,
+          "total_samples": 51,
+          "pass_rate": 0.5882
+        },
+        "medium": {
+          "pass_count": 31,
+          "total_samples": 36,
+          "pass_rate": 0.8611
+        }
+      },
+      "arm_c": {
+        "easy": {
+          "pass_count": 12,
+          "total_samples": 12,
+          "pass_rate": 1.0
+        },
+        "hard": {
+          "pass_count": 31,
+          "total_samples": 51,
+          "pass_rate": 0.6078
+        },
+        "medium": {
+          "pass_count": 28,
+          "total_samples": 36,
+          "pass_rate": 0.7778
+        }
+      }
+    }
+  },
+  "per_protocol": {
+    "status": "computed",
+    "population": "specified intents (primary population)",
+    "predicate": "generated=false AND input_tokens=0 AND output_tokens=0 AND the recorded run/session error matches a transport, timeout, or HTTP-status string",
+    "predicate_scope": "closed, conservative text heuristic over the recorded error strings; unrecognized DNS/TLS wordings stay in the analysis rather than being excluded (never a false exclusion)",
+    "pairing_rule": "a (model, intent, seed) pair is dropped when either arm's cell is infrastructure-classified; content failures are never excluded",
+    "infrastructure_cells": {
+      "arm_a": {
+        "count": 19,
+        "cells": [
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-fastq-screen",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-fastq-screen",
+            "seed": 3,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "germline-variant",
+            "seed": 1,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenomics-kraken2",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 1,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 3,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 1,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 3,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 1,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 3,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 1,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 3,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 1,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 2,
+            "reason": "Remote end closed connection without response"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 3,
+            "reason": "Remote end closed connection without response"
+          }
+        ]
+      },
+      "arm_b": {
+        "count": 16,
+        "cells": [
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-nanoq",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "scrna-starsolo",
+            "seed": 3,
+            "reason": "generation timed out"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "hic-cooler",
+            "seed": 3,
+            "reason": "generation timed out"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 3,
+            "reason": "template exited 1"
+          }
+        ]
+      },
+      "arm_c": {
+        "count": 15,
+        "cells": [
+          {
+            "model": "DeepSeek",
+            "intent_id": "scrna-starsolo",
+            "seed": 1,
+            "reason": "generation timed out"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 2,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 3,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 1,
+            "reason": "template exited 1"
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 2,
+            "reason": "template exited 1"
+          }
+        ]
+      }
+    },
+    "comparisons": {
+      "arm_b_vs_arm_a": {
+        "a": 0,
+        "b": 67,
+        "c": 0,
+        "d": 10,
+        "discordant": 67,
+        "p_value_exact": 1.3552527156068805e-20,
+        "paired_cells": 77,
+        "dropped_pairs": 22,
+        "dropped": [
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "germline-variant",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "hic-cooler",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenomics-kraken2",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-fastq-screen",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-fastq-screen",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-nanoq",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "scrna-starsolo",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_b"
+            ]
+          }
+        ],
+        "is_primary_contrast": false,
+        "p_value_holm": 4.0657581468206416e-20,
+        "significant_sensitivity": true
+      },
+      "arm_c_vs_arm_b": {
+        "a": 64,
+        "b": 4,
+        "c": 7,
+        "d": 5,
+        "discordant": 11,
+        "p_value_exact": 0.548828125,
+        "paired_cells": 80,
+        "dropped_pairs": 19,
+        "dropped": [
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "hic-cooler",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-nanoq",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "scrna-starsolo",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "scrna-starsolo",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_b",
+              "arm_c"
+            ]
+          }
+        ],
+        "is_primary_contrast": true,
+        "p_value_holm": 0.548828125,
+        "significant_sensitivity": false
+      },
+      "arm_c_vs_arm_a": {
+        "a": 0,
+        "b": 66,
+        "c": 0,
+        "d": 13,
+        "discordant": 66,
+        "p_value_exact": 2.710505431213761e-20,
+        "paired_cells": 79,
+        "dropped_pairs": 20,
+        "dropped": [
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "gatk-cohort-joint-genotyping",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "germline-variant",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "longread-structural-variants",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenome-humann-pathways",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "metagenomics-kraken2",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-fastq-screen",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "qc-fastq-screen",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "scrna-starsolo",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "single-cell-multiome",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 1,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 2,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          },
+          {
+            "model": "DeepSeek",
+            "intent_id": "spatial-visium",
+            "seed": 3,
+            "infrastructure_arms": [
+              "arm_a",
+              "arm_c"
+            ]
+          }
+        ],
+        "is_primary_contrast": false,
+        "p_value_holm": 5.421010862427522e-20,
+        "significant_sensitivity": true
+      }
+    }
+  }
+}
