@@ -1080,7 +1080,7 @@ pub async fn create_run(
                      executed — output paths are never placeholder-rendered, so the \
                      strict_placeholders escape hatch cannot make this run succeed; fix \
                      before running:\n  {}",
-                    reserved.join("\n  ")
+                    unconditional.join("\n  ")
                 ),
             ));
         }

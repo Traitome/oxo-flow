@@ -155,8 +155,10 @@ See [`run`](run.md#incremental-data-arrival-samples-ready) for the matching
 When the workflow declares `[engine] min_free_disk`, dry-run prints the
 SAME disk preflight `run` prints, measured at dry-run's base directory —
 `--workdir`, or the workflow file's directory — and the message names the
-measured path (issue #1463 F2). Pass the same `--workdir` the run will use
-to preview the exact volume:
+measured path (issue #1463 F2). If that directory does not exist yet,
+dry-run measures its nearest existing ancestor (read-only; dry-run never
+creates the workdir) and says so in the message. Pass the same `--workdir`
+the run will use to preview the exact volume:
 
 - `workdir starts below [engine] min_free_disk: …` — the run will enter
   Hold immediately and (with nothing in flight) abort after the Hold grace

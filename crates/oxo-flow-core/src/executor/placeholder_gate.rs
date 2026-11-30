@@ -148,6 +148,11 @@ pub enum ReservedSurface {
     /// An output pattern: the output-path gate rejects any surviving token
     /// unconditionally, so no declaration can bind one here.
     OutputPath,
+    /// An input pattern interpolated by `{input}`/`{input[N]}`/`{input.key}`
+    /// in a rendered command. Input substitution happens AFTER the
+    /// `{log}`/`{memory}` replacements, so a reserved token inside the
+    /// pattern always survives into the gated command.
+    InputPath,
     /// A string parameter value interpolated through `{params.<key>}`
     /// AFTER placeholder resolution, so a reserved token in it always
     /// survives.
@@ -211,6 +216,12 @@ pub fn reserved_placeholder_check(
                  token always survives — reference it from the command directly instead",
             );
         }
+        ReservedSurface::InputPath => {
+            return ReservedCheck::Unbound(
+                "input paths are interpolated after placeholder resolution, so a reserved token \
+                 always survives — remove it from the input pattern",
+            );
+        }
         ReservedSurface::Rendered | ReservedSurface::LogPath | ReservedSurface::CombineShell => {}
     }
     if is_log {
@@ -223,9 +234,12 @@ pub fn reserved_placeholder_check(
             );
         }
         if !is_indexed_ok {
-            return ReservedCheck::Unbound(
-                "the renderer substitutes `{log}` and `{log[0]}` only — use `{log}`",
-            );
+            return ReservedCheck::Unbound(if has_log {
+                "the renderer substitutes `{log}` and `{log[0]}` only — use `{log}`"
+            } else {
+                "the renderer substitutes `{log}` and `{log[0]}` only — use `{log}`, and \
+                 declare `log = \"logs/<rule>.log\"` (no `log` is declared)"
+            });
         }
         return if has_log {
             ReservedCheck::Bound
@@ -588,6 +602,12 @@ mod tests {
         assert!(matches!(
             reserved_placeholder_check("{log[1]}", Rendered, true, false),
             Unbound(fix) if fix.contains("use `{log}`") && !fix.contains("declare `log =")
+        ));
+        // Without `log =`, the indexed-out-of-range fix also names the
+        // declaration (delta review item 4).
+        assert!(matches!(
+            reserved_placeholder_check("{log[1]}", Rendered, false, false),
+            Unbound(fix) if fix.contains("use `{log}`") && fix.contains("declare `log =")
         ));
         // A log path referencing its own placeholder is a self-reference.
         assert!(matches!(

@@ -12796,6 +12796,85 @@ fn e024_scope_matches_the_runtime_gate() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // The same token is a REAL failure once the command interpolates the
+    // input (delta review item 1): validate/lint/dry-run must fail E024,
+    // not stay green while run fails.
+    let input_interpolated = dir.path().join("input_interpolated.oxoflow");
+    fs::write(
+        &input_interpolated,
+        "[workflow]\nname = \"input-interpolated\"\n\n[[rules]]\nname = \"probe\"\n\
+         input = [\"{log}.txt\"]\noutput = [\"probe.txt\"]\nshell = \"cat {input} > probe.txt\"\n",
+    )
+    .unwrap();
+    for command in ["validate", "lint"] {
+        let out = oxo_flow_cmd()
+            .args([command, input_interpolated.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{command} must fail an interpolated input {{log}}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024") && stderr.contains("input path"),
+            "{command}: {stderr}"
+        );
+    }
+    let out = oxo_flow_cmd()
+        .args(["dry-run", input_interpolated.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "dry-run must fail the same interpolated input"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("engine-reserved placeholders with no binding")
+    );
+    let out = oxo_flow_cmd()
+        .args(["run", input_interpolated.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "run fails the same workflow at the plan gate"
+    );
+
+    // A fan-out wildcard named `log` binds the token during expansion
+    // (delta review item 2): validate and run both succeed.
+    let scatter_log = dir.path().join("scatter_log.oxoflow");
+    fs::write(
+        &scatter_log,
+        "[workflow]\nname = \"scatter-log\"\n\n[[rules]]\nname = \"probe\"\n\
+         output = [\"out_{log}.txt\"]\nshell = \"echo {log} > {output}\"\n\
+         scatter = { variable = \"log\", values = [\"a\", \"b\"] }\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", scatter_log.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "a scatter variable named log binds the token: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = oxo_flow_cmd()
+        .args(["run", scatter_log.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run agrees (the scatter binds 'log'): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
     // Transform map shell: validate and dry-run agree with run (the
     // reviewer's F2 repro).
     let transform = dir.path().join("transform.oxoflow");

@@ -56,7 +56,7 @@ pub(crate) fn build_dag_and_targets(
                 "workflow references engine-reserved placeholders that can never be executed — \
                  output paths are never placeholder-rendered, so the strict_placeholders escape \
                  hatch cannot make this run succeed; fix before running:\n  {}",
-                reserved.join("\n  ")
+                unconditional.join("\n  ")
             );
         }
         if gate_on {

@@ -696,6 +696,56 @@ impl WorkflowConfig {
             return unbound;
         }
 
+        let (bound, meta_bound) = self.rule_fanout_bindings(rule, declared_sources_bound);
+
+        for text in rule.lint_text_fields() {
+            let scanned = crate::wildcard::strip_shell_comments(text);
+            for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
+                let token = stale.token.as_str();
+                if token.starts_with("{meta.") {
+                    if !meta_bound && !rule.singleton {
+                        unbound.insert(stale.token);
+                    }
+                    continue;
+                }
+                let name = match token {
+                    "{sample}" | "{wildcard.sample}" => "sample",
+                    "{group}" | "{wildcard.group}" => "group",
+                    // Pair domains ([[pairs]] / pairs_pattern) are the same
+                    // empty-domain hole as samples (review of #1153, D3).
+                    "{pair_id}" | "{wildcard.pair_id}" => "pair_id",
+                    "{experiment}" | "{wildcard.experiment}" => "experiment",
+                    "{control}" | "{wildcard.control}" => "control",
+                    "{tumor}" | "{wildcard.tumor}" => "tumor",
+                    "{normal}" | "{wildcard.normal}" => "normal",
+                    "{experiment_type}" | "{wildcard.experiment_type}" => "experiment_type",
+                    "{tumor_type}" | "{wildcard.tumor_type}" => "tumor_type",
+                    _ => continue,
+                };
+                if !bound.contains(name) {
+                    unbound.insert(stale.token);
+                }
+            }
+        }
+        unbound
+    }
+
+    /// The wildcard names a rule's fan-out branch actually binds, plus
+    /// whether `{meta.*}` is bound for it. Single source of truth shared by
+    /// W041's unbound-domain check and E024's reserved-name shadow check
+    /// (issue #1463 delta review item 2), so a reserved-looking `{log}`
+    /// bound by a scatter variable or a `[[sample_groups]]` metadata column
+    /// is not reported as unbound.
+    ///
+    /// `input_groups` rules discover their own domain at plan time; callers
+    /// that need the exempt behavior must check that first (W041 returns
+    /// early). `declared_sources_bound` mirrors W041: lint counts a declared
+    /// `sample_pattern`/`pairs_pattern` even when no data is mounted.
+    pub(crate) fn rule_fanout_bindings(
+        &self,
+        rule: &Rule,
+        declared_sources_bound: bool,
+    ) -> (std::collections::HashSet<String>, bool) {
         let has_pairs = !self.pairs.is_empty()
             || (declared_sources_bound && self.workflow.pairs_pattern.is_some());
         // Plan time sees the data: a `[[sample_groups]]` table whose
@@ -762,37 +812,13 @@ impl WorkflowConfig {
                     && self.active_value_tables_for_rule(rule).iter().any(|table| {
                         crate::wildcard::METADATA_LOOKUP_KEYS.contains(&table.name.as_str())
                     })));
+        (bound, meta_bound)
+    }
 
-        for text in rule.lint_text_fields() {
-            let scanned = crate::wildcard::strip_shell_comments(text);
-            for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
-                let token = stale.token.as_str();
-                if token.starts_with("{meta.") {
-                    if !meta_bound && !rule.singleton {
-                        unbound.insert(stale.token);
-                    }
-                    continue;
-                }
-                let name = match token {
-                    "{sample}" | "{wildcard.sample}" => "sample",
-                    "{group}" | "{wildcard.group}" => "group",
-                    // Pair domains ([[pairs]] / pairs_pattern) are the same
-                    // empty-domain hole as samples (review of #1153, D3).
-                    "{pair_id}" | "{wildcard.pair_id}" => "pair_id",
-                    "{experiment}" | "{wildcard.experiment}" => "experiment",
-                    "{control}" | "{wildcard.control}" => "control",
-                    "{tumor}" | "{wildcard.tumor}" => "tumor",
-                    "{normal}" | "{wildcard.normal}" => "normal",
-                    "{experiment_type}" | "{wildcard.experiment_type}" => "experiment_type",
-                    "{tumor_type}" | "{wildcard.tumor_type}" => "tumor_type",
-                    _ => continue,
-                };
-                if !bound.contains(name) {
-                    unbound.insert(stale.token);
-                }
-            }
-        }
-        unbound
+    /// The fan-out wildcard names bound for `rule` under the workflow's
+    /// DECLARED sources (the lint model). Used by E024's shadow check.
+    pub(crate) fn fanout_bound_names(&self, rule: &Rule) -> std::collections::HashSet<String> {
+        self.rule_fanout_bindings(rule, true).0
     }
 
     /// Validate the group-level metadata vocabulary (issue #283).

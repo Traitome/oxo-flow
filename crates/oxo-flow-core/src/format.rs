@@ -504,9 +504,9 @@ pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Di
 }
 
 /// The static scan behind [`reserved_placeholder_refs`], tagging findings
-/// that are UNCONDITIONAL: a bare `{log}`/`{memory}`/`{chunks}` in an output
-/// path is rejected by the output-path gate even when `strict_placeholders`
-/// is disabled (the bare-token residual check is not switchable), so the
+/// that are UNCONDITIONAL: a bare reserved token in an output path is
+/// rejected by the output-path gate even when `strict_placeholders` is
+/// disabled (the bare-token residual check is not switchable), so the
 /// plan-time gate must fail on it regardless of the escape hatch.
 fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagnostic, bool)> {
     use crate::executor::placeholder_gate::{ReservedCheck, ReservedSurface};
@@ -514,9 +514,26 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
     let has_log = rule.log.is_some();
     let has_memory = rule.effective_memory().is_some() || config.defaults.memory.is_some();
 
+    // Names this rule's fan-out actually binds during expansion — the same
+    // declaration model W041 uses (`rule_fanout_bindings`), plus the
+    // arbitrary wildcard names a sample/pairs pattern can capture. A
+    // reserved-looking token named after one of these IS bound at run time,
+    // so E024 must stay silent (issue #1463 delta review item 2).
+    let mut fanout_bound = config.fanout_bound_names(rule);
+    for pattern in [
+        config.workflow.sample_pattern.as_deref(),
+        config.workflow.pairs_pattern.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        fanout_bound.extend(crate::wildcard::extract_wildcards(pattern));
+    }
+
     let mut texts: Vec<(&'static str, ReservedSurface, &str)> = Vec::new();
     // Texts that go through `render_shell_command` — the set a string
-    // parameter must be referenced from to reach the gated command.
+    // parameter or input pattern must be interpolated from to reach the
+    // gated command.
     let mut rendered_refs: Vec<&str> = Vec::new();
     if let Some(transform) = &rule.transform {
         // The authored top-level `shell` is replaced by the transform
@@ -585,29 +602,79 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
             texts.push(("parameter value", ReservedSurface::ParameterValue, text));
         }
     }
+    // An input pattern reaches the gated command only when a rendered text
+    // interpolates it — `{input}` (all patterns), `{input[i]}`, or the
+    // map-form `{input.<key>}`. Input substitution happens AFTER the
+    // `{log}`/`{memory}` replacements, so a reserved token inside the
+    // pattern always survives. The authored `input` of a transform rule is
+    // consumed by the split machinery (the generated map rule's input is
+    // the chunk path), so it is exempt (issue #1463 delta review item 1).
+    if rule.transform.is_none() {
+        let uses_all_inputs = rendered_refs.iter().any(|text| text.contains("{input}"));
+        for index in 0..rule.input.len() {
+            let indexed = format!("{{input[{index}]}}");
+            let used = uses_all_inputs
+                || rendered_refs
+                    .iter()
+                    .any(|text| text.contains(indexed.as_str()));
+            if used && let Some(pattern) = rule.input.get_index(index) {
+                texts.push(("input path", ReservedSurface::InputPath, pattern.as_str()));
+            }
+        }
+        if let crate::rule::FilePatterns::Map(map) = &rule.input {
+            for (key, pattern) in map {
+                let marker = format!("{{input.{key}}}");
+                if rendered_refs.iter().any(|text| text.contains(&marker)) {
+                    texts.push(("input path", ReservedSurface::InputPath, pattern.as_str()));
+                }
+            }
+        }
+    }
 
     let mut diagnostics = Vec::new();
     let mut seen: std::collections::BTreeSet<(String, String)> = Default::default();
     for (description, surface, text) in texts {
         let scanned = crate::wildcard::strip_shell_comments(text);
         for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
-            let ReservedCheck::Unbound(fix) =
-                crate::executor::placeholder_gate::reserved_placeholder_check(
+            // A fan-out-bound name is substituted at expansion, so the token
+            // is not unbound — W041's binding model (review item 2).
+            if let Some(name) = bare_engine_token_name(&stale.token)
+                && fanout_bound.contains(name)
+            {
+                continue;
+            }
+            let (fix, unconditional) = if surface == ReservedSurface::OutputPath {
+                // Bare output-path tokens are rejected unconditionally by
+                // the residual-wildcard gate; a namespaced form (e.g.
+                // `{log[1]}`) is handled by the switchable survivor gate.
+                match output_path_reserved_fix(&stale.token) {
+                    Some(fix) => (fix, true),
+                    None => match crate::executor::placeholder_gate::reserved_placeholder_check(
+                        &stale.token,
+                        surface,
+                        has_log,
+                        has_memory,
+                    ) {
+                        ReservedCheck::Unbound(fix) => (fix, false),
+                        ReservedCheck::Bound | ReservedCheck::NotReserved => continue,
+                    },
+                }
+            } else {
+                match crate::executor::placeholder_gate::reserved_placeholder_check(
                     &stale.token,
                     surface,
                     has_log,
                     has_memory,
-                )
-            else {
-                continue;
+                ) {
+                    ReservedCheck::Unbound(fix) => (fix, false),
+                    ReservedCheck::Bound | ReservedCheck::NotReserved => continue,
+                }
             };
             // One diagnostic per (token, fix): the same token on two
             // surfaces with the same remedy is one authoring defect.
             if !seen.insert((stale.token.clone(), fix.to_string())) {
                 continue;
             }
-            let unconditional = surface == ReservedSurface::OutputPath
-                && matches!(stale.token.as_str(), "{log}" | "{memory}" | "{chunks}");
             let message = if unconditional {
                 format!(
                     "references engine-reserved placeholder `{}` in {} where the engine never \
@@ -637,6 +704,37 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
         }
     }
     diagnostics
+}
+
+/// The bare token name when `token` is a plain `{name}` (no `.`/`[`): only
+/// those can be shadowed by a fan-out wildcard of the same name.
+fn bare_engine_token_name(token: &str) -> Option<&str> {
+    token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+        .filter(|name| !name.contains(['[', '.']))
+}
+
+/// Bare engine placeholders the output-path gate rejects unconditionally.
+/// The residual-wildcard check matches any bare identifier, so these are
+/// never substituted in an output path and no `strict_placeholders` setting
+/// can make the rule run (issue #1463 delta review item 4).
+fn output_path_reserved_fix(token: &str) -> Option<&'static str> {
+    matches!(
+        token,
+        "{log}"
+            | "{memory}"
+            | "{chunks}"
+            | "{threads}"
+            | "{effective_threads}"
+            | "{effective_memory_mb}"
+            | "{input}"
+            | "{output}"
+    )
+    .then_some(
+        "reserved placeholders are never substituted in output paths — use a concrete path \
+         (or a declared wildcard such as `{sample}`)",
+    )
 }
 
 /// Render an E024/E005-style diagnostic as `rule '<name>': <message> (<fix>)`.
@@ -4788,6 +4886,137 @@ mod tests {
         );
     }
 
+    /// Issue #1463 delta review item 1: once a rendered command interpolates
+    /// the input, the pattern's reserved token survives into the gated
+    /// command — the static gates must flag it (validate/lint/dry-run used
+    /// to stay green while run failed). The index/named forms are matched
+    /// precisely so an unused input is not falsely flagged.
+    #[test]
+    fn e024_flags_reserved_tokens_in_an_interpolated_input() {
+        // Bare `{input}` interpolates every pattern.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            input = ["{log}.txt"]
+            output = ["probe.txt"]
+            shell = "cat {input} > probe.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let hit = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "E024")
+            .expect("an interpolated input must be flagged");
+        assert!(hit.message.contains("input path"), "{hit:?}");
+        assert!(
+            hit.suggestion
+                .as_deref()
+                .unwrap_or_default()
+                .contains("input paths"),
+            "{hit:?}"
+        );
+
+        // `{input[1]}` interpolates only input #1; input #0 with the token
+        // stays unused and must not be flagged.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            input = ["{log}.txt", "ok.txt"]
+            output = ["probe.txt"]
+            shell = "cat {input[1]} > probe.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "an un-interpolated input is not a runtime failure: {:?}",
+            result.diagnostics
+        );
+
+        // A transform rule's authored input feeds the split machinery, not
+        // the generated map command — no finding even with `{input}` in the
+        // map shell.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "merge"
+            input = ["{log}.txt"]
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a", "b"] }, map = "cat {input} > {output}" }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "the authored input of a transform rule is not interpolated into the map shell: {:?}",
+            result.diagnostics
+        );
+    }
+
+    /// Issue #1463 delta review item 2: a fan-out-bound wildcard named like a
+    /// reserved token is substituted at expansion — validate/lint must not
+    /// fail E024 while run succeeds. A workflow with NO such source still
+    /// reports the true unbound `{log}`.
+    #[test]
+    fn e024_ignores_fanout_bound_reserved_names_but_flags_a_true_unbound_one() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
+
+            [[rules]]
+            name = "meta_bound"
+            output = ["meta_{sample}.txt"]
+            shell = "echo {log} > {output}"
+
+            [[rules]]
+            name = "scatter_bound"
+            output = ["scatter_{log}.txt"]
+            shell = "echo {log} > {output}"
+            scatter = { variable = "log", values = ["a", "b"] }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "a metadata-column/scatter-bound {{log}} is not an error: {:?}",
+            result.diagnostics
+        );
+
+        // No fan-out source anywhere: the same token is a true defect.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "plain"
+            output = ["plain.txt"]
+            shell = "echo {log} > plain.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let e024: Vec<&Diagnostic> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E024")
+            .collect();
+        assert_eq!(e024.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(e024[0].rule.as_deref(), Some("plain"));
+    }
+
     /// Issue #1463 review F2: a transform map shell becomes the executing
     /// instance shell, so the static gates must scan it (validate used to
     /// exit 0 while run/dry-run failed after expansion). `{chunks}` stays
@@ -5009,6 +5238,33 @@ mod tests {
         assert!(
             unconditional_reserved_placeholder_findings(&config).is_empty(),
             "a namespaced log token is softened by the escape hatch"
+        );
+
+        // Always-substituted command tokens (`{threads}`, `{input}`, …) are
+        // engine-reserved too: in an output path the residual gate rejects
+        // them unconditionally (delta review item 4), while their use in a
+        // command remains legitimate.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "threads_out"
+            output = ["{threads}.txt"]
+            shell = "echo hi > out.txt"
+
+            [[rules]]
+            name = "threads_cmd"
+            output = ["cmd.txt"]
+            shell = "echo {threads} {effective_threads} > cmd.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let unconditional = unconditional_reserved_placeholder_findings(&config);
+        assert_eq!(unconditional.len(), 1, "{unconditional:?}");
+        assert!(
+            unconditional[0].contains("rule 'threads_out'")
+                && unconditional[0].contains("{threads}"),
+            "only the output-path command token is unconditional: {unconditional:?}"
         );
     }
 

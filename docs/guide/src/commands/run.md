@@ -900,20 +900,26 @@ references an engine-reserved placeholder it declares nothing for
 memory, or `{chunks}` outside a transform combine shell. The scan covers
 the surfaces the execution-time gate really inspects (shell, script path,
 hooks, `log`/`benchmark`, transform map/combine shells), plus `envvars`
-values, referenced string parameters, and output paths — surfaces where a
-reserved token can never be substituted. `{log[N]}` with N > 0 is always
-rejected because only `{log}`/`{log[0]}` are rendered. `validate`/`lint`
+values, referenced string parameters, input patterns interpolated by
+`{input}`/`{input[i]}`/`{input.<key>}`, and output paths — surfaces where
+a reserved token can never be substituted. `{log[N]}` with N > 0 is always
+rejected because only `{log}`/`{log[0]}` are rendered. A fan-out wildcard
+named like a reserved token (scatter variable, `[[sample_groups]]`
+metadata column, `[[pairs]]` key, `[[values]]` table, pattern capture)
+binds it during expansion and suppresses the finding. `validate`/`lint`
 report the same predicate as the static E024 error, and web admission
 rejects it with the same `400 RUN_ERROR`.
 
 Unlike the E005 gate above, this one **honors the migration escape
 hatch**: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) the plan-time gate prints warnings and
-command/envvars/parameter tokens execute with the literal text, matching
-the execution-time gate's warn-only mode. The exception is a bare
-`{log}`/`{memory}`/`{chunks}` in an **output path**: the output-path gate
-rejects those unconditionally, so the plan-time gate fails closed on them
-regardless of the switch (no setting can make that run succeed).
+command/envvars/parameter/input tokens execute with the literal text,
+matching the execution-time gate's warn-only mode. The exception is a bare
+engine-reserved token in an **output path** (`{log}`, `{memory}`,
+`{chunks}`, `{threads}`, `{effective_threads}`, `{effective_memory_mb}`,
+`{input}`, `{output}`): the output-path gate rejects those
+unconditionally, so the plan-time gate fails closed on them regardless of
+the switch (no setting can make that run succeed).
 
 ### Execute a published bundle
 
