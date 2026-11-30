@@ -24,7 +24,7 @@ bench = false
 [dependencies]
 oxo-flow-core = { workspace = true }
 oxo-flow-ai = { workspace = true }
-oxo-license = "0.1.1"
+oxo-license = "0.1.2"
 axum = { workspace = true, features = ["multipart"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true }
