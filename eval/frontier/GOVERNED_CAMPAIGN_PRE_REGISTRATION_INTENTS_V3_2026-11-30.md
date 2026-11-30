@@ -11,7 +11,8 @@ generation models are the operator service's **DeepSeek, GLM, and Qwen**
 aliases; the author model differs and the fixture was published before any
 model saw it. No intent was generated for this note. The controller's
 pre-freeze probe of the operator endpoint is recorded in §4; it is not a
-campaign cell.
+campaign cell. A **pre-data engine-arm routing amendment** was applied
+before any v3 cell (§14).
 
 - **Freeze date:** 2026-11-30 (Asia/Shanghai)
 - **Epic:** [#1445](https://github.com/Traitome/oxo-flow/issues/1445) L4
@@ -79,11 +80,12 @@ Frozen invariants:
   campaign `results.json` must record the same hash. A mismatch aborts the
   campaign (do not silently use a different fixture).
 - **Harness hash at this freeze:** `eval/frontier/run_eval.py`
-  `2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1`
-  (the v3 method-contract judge, layer (d)). The instrument independently
+  `abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb`
+  (the v3 method-contract judge, layer (d), plus the L4 engine-arm routing
+  amendment in §14). The instrument independently
   pins this literal and refuses a dataset produced by another harness.
 - **Analysis instrument hash at this freeze:** `eval/frontier/statistical_report.py`
-  `05619b38fa2a6ab19ed2f647bbc78e56a2d1475b85a46e3a91e0eca779521b7f` (v3 support: plan guard, layer-(d)
+  `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` (v3 support: plan guard, layer-(d)
   decomposition, provider-family primary, pooled stratified secondary,
   exploratory interaction, resource basis). The instrument pins the fixture
   and harness literals above and refuses any deviation.
@@ -145,20 +147,23 @@ Frozen invariants:
   fully ruled out from the response alone; the operator's service contract
   and the `/models` list define the three providers. A substitution would
   be reported as a limitation, never silently normalized or relabeled.
-- **Routing check (mandatory before the first campaign cell).** The pinned
-  harness passes each cell's requested alias into Arm A directly, while
-  Arms B/C receive their provider/model through the child environment
-  (`build_child_env` maps the resolved credentials' model to
-  `OXO_FLOW_AI_MODEL`). The pilot (§9) MUST verify that each Arm B/C cell
-  actually used the requested alias for that provider stratum (via the
-  archived `argv.json`, the session's provider/model, and the
-  engine-reported identity), not merely that the row is labeled with it. If
-  the pinned harness cannot route the per-cell alias for Arms B/C, the
-  campaign is **BLOCKED**: it must not run and cannot be analyzed as this
-  pre-registration. The remedy is a **pre-data harness amendment** that
-  routes the per-cell alias, followed by a re-freeze of the harness pin and
-  the analysis-instrument pin (§11), because the instrument pins the
-  harness literal.
+- **Routing check (mandatory before the first campaign cell).** The harness
+  pins each engine-arm child to the PER-CELL requested alias:
+  `build_child_env({**creds, "model": model})` sets `OXO_FLOW_AI_MODEL` to
+  the alias, and `argv.json` records both `requested_model` and `env_model`
+  (no credentials). The engine resolves
+  `[global, env, project, workflow, rule, cli_overrides]` in that order
+  (`crates/oxo-flow-ai/src/config.rs`), so the env tier overrides the global
+  config file, and a campaign run directory carries no project/workflow AI
+  config. The pilot (§9) MUST verify, for each provider alias, that (a) Arm
+  A's request used that alias (recorded `requested_model`), (b) each Arm
+  B/C child env `OXO_FLOW_AI_MODEL` equals the alias (argv.json
+  `env_model`), and (c) the archived session's configured/resolved model
+  equals the alias where available. The endpoint's response `reported_model`
+  is NOT the identity criterion (the GLM→`DeepSeek` quirk). If any check
+  fails, the campaign is **BLOCKED** and the pilot stays excluded from the
+  primary dataset. The routing fix was applied under the pre-data amendment
+  recorded in §14; no v3 cell had run.
 
 | Requested alias | Role | Endpoint response `model` (probe) | Identity basis |
 | :--- | :--- | :--- | :--- |
@@ -346,14 +351,23 @@ python3 eval/frontier/statistical_report.py \
 
 ## 9. Pilot (protocol and routing check, not primary data)
 
-After this note is committed, a **1-intent × 3-arm × 3-alias pilot** runs
-on `qc-fastp-multiqc` into a separate results directory. It verifies that
-Arm A receives content, Arms B/C execute and archive sessions, Arm C
-carries `--ai-contract-feedback`, the loaded fixture hash equals the freeze
-value, and — the §4 routing check — each Arm B/C cell actually used the
-requested provider alias for its stratum. The pilot is **excluded from the
-primary dataset** and is reported only as a protocol check. A failed
-routing check BLOCKS the campaign (§4).
+After this note is committed, a **1-intent × 3-arm pilot PER PROVIDER
+ALIAS** runs on `qc-fastp-multiqc` (9 cells) into a separate results
+directory. It verifies that Arm A receives content, Arms B/C execute and
+archive sessions, Arm C carries `--ai-contract-feedback`, the loaded
+fixture hash equals the freeze value, and — for EACH alias — the §4 routing
+check:
+
+- (a) Arm A's request used the alias (`result.json` `requested_model`);
+- (b) each Arm B/C child env `OXO_FLOW_AI_MODEL` equals the alias
+  (`argv.json` `env_model`);
+- (c) the archived session's configured/resolved model equals the alias
+  where available.
+
+The response `reported_model` is recorded but is **NOT** the identity
+criterion (the GLM→`DeepSeek` quirk). The pilot is **excluded from the
+primary dataset** and is reported only as a protocol check. Any failed
+check BLOCKS the campaign.
 
 ## 10. Rubric sensitivity appendix (never the primary)
 
@@ -435,13 +449,15 @@ a powered endpoint.
 
 ## 11. Amendments
 
-- A **pre-data amendment** is permitted only before any primary cell and
-  only for a hard constraint: the §4 routing check failing under the pinned
-  harness, or the protocol pilot revealing that an alias cannot produce
-  content at the frozen budget. The amendment records the exact failure,
-  changes only the affected frozen parameter (and, for routing, the harness
-  and instrument pins), and is made before any primary cell; outcome
-  exposure is none.
+- A **pre-data amendment** was applied for the §4 routing check and is
+  recorded in §14: the pinned harness's engine arms did not route the
+  per-cell requested alias, so the harness and the instrument's harness pin
+  were amended before any primary cell. Apart from that, a pre-data
+  amendment is permitted only before any primary cell and only for a hard
+  constraint (e.g. the protocol pilot revealing that an alias cannot
+  produce content at the frozen budget). The amendment records the exact
+  failure, changes only the affected frozen parameter (and affected
+  hashes), and is made before any primary cell; outcome exposure is none.
 - Any post-data change makes the affected analysis **exploratory**; it
   cannot be presented as pre-registered.
 - No independent sign-off is claimed. This campaign is not the governed
@@ -456,8 +472,10 @@ a powered endpoint.
 | Freeze date | 2026-11-30 (Asia/Shanghai) |
 | Intent fixture | `eval/frontier/intents-v3.json` (held out) |
 | Intent fixture SHA-256 | `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` |
-| Harness SHA-256 | `2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1` |
-| Analysis instrument SHA-256 | `05619b38fa2a6ab19ed2f647bbc78e56a2d1475b85a46e3a91e0eca779521b7f` |
+| Harness SHA-256 | `abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb` |
+| Analysis instrument SHA-256 | `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` |
+| Cell plan SHA-256 | `c270e5810eeb6df1d56cf66bc416a422768f01da4e78a88841aea14dcd3417f6` |
+| Pre-data routing amendment | §14 (2026-11-30): engine arms pin the per-cell requested alias; no v3 cell had run |
 | Judge | v3; layers (a) gates, (b) + fidelity, (c) + method guard, (d) + method steps (primary) |
 | Method contract | 33 specified intents, 125 `method_steps`, 2–7 per intent; vague intents carry none |
 | Method guard | Only `meth-bwameth-methylkit` → `bwa`; documented `bwa-meth` compound exception |
@@ -493,3 +511,41 @@ provider-free. The only pre-freeze provider interaction is the controller's
 `/models`/alias probe recorded in §4 (a response-field observation, not an
 intent generation). The campaign has not been run; this section will record
 every attempt, outage, and the analyzed dataset after execution.
+
+## 14. Pre-data amendment record — engine-arm model routing (2026-11-30)
+
+**Status: pre-data.** No v3 campaign cell has been generated and no intent
+generation was performed, so no outcome was observed. The affected analysis
+remains pre-registered.
+
+- **Failure.** `eval/frontier/run_eval.py` built the Arms B/C child
+  environment with `build_child_env(creds)`, where `creds["model"]` is the
+  resolved config default (e.g. `DeepSeek`), not the per-cell `model`
+  argument. Arm A sent the per-cell alias in its HTTP body, so only Arm A
+  varied by provider; `argv.json` recorded `requested_model: model`, which
+  made the misattribution silent. A multi-model campaign would therefore
+  have compared three B/C strata that all ran one model.
+- **Fix (one line + evidence).** For the engine arms,
+  `env = build_child_env({**creds, "model": model})`, pinning
+  `OXO_FLOW_AI_MODEL` to the per-cell requested alias; `argv.json` now also
+  records `env_model` (direct routing evidence, no credentials). No other
+  harness behavior changes. Provider-free tests cover two aliases on both
+  engine arms, the argv evidence, Arm A's wire model, and the
+  non-mutation of the resolved credentials.
+- **Precedence.** The engine resolves `[global, env, project, workflow,
+  rule, cli_overrides]` in that order
+  (`crates/oxo-flow-ai/src/config.rs:405`), so the env `OXO_FLOW_AI_MODEL`
+  overrides the global config file; the campaign run directory carries no
+  project/workflow AI config, so the env tier wins.
+- **Hash changes.** Harness `2062dccb…` → `abd7b27a…`; the instrument's
+  harness literal and therefore the instrument SHA-256 `05619b38…` →
+  `4de00d2b…`. The fixture (`5c7d882a…`) is unchanged, the judge semantics
+  (layer (d), metadata) are unchanged, and the cell plan is unchanged
+  (`c270e581…`, recomputed from the frozen three aliases × 36 intents ×
+  seeds 1–2 × 3 arms; the plan digest does not include the harness or
+  instrument hashes).
+- **Unaffected.** Arms, toggle, fixture, judge, seeds, order, providers,
+  execution budget, analyses, exclusions, and the rubric appendix are
+  unchanged. The pilot routing check is strengthened to verify, per alias,
+  Arm A's requested model, the B/C `env_model`, and the archived session
+  model (never the response `reported_model`).

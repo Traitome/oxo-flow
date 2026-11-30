@@ -991,13 +991,22 @@ def resolve_arm_a_protocol(requested: str, provider: str) -> str:
 
 
 def build_child_env(creds: dict) -> dict[str, str]:
-    """Environment for ``template --ai``, pinned to the resolved provider.
+    """Environment for ``template --ai``: resolved provider + requested alias.
 
     Every ambient provider credential is scrubbed first: the host may export
     an unrelated coding agent's token, and a campaign must spend only the
     resolved oxo-flow provider (issue #1395). The generic OXO_FLOW_AI_* trio
     is honored by every provider kind, so one mapping covers claude, openai,
     deepseek, and ollama.
+
+    ``creds["model"]`` is the model the child is pinned to. The engine arms
+    pass a copy of the resolved credentials whose ``model`` is the PER-CELL
+    requested alias, so a multi-model campaign really switches the engine's
+    model (the config-file default otherwise wins). The engine resolves
+    ``[global, env, project, workflow, rule, cli_overrides]`` in that order
+    (crates/oxo-flow-ai/src/config.rs), so the env tier ``OXO_FLOW_AI_MODEL``
+    overrides the global config file; a campaign run directory carries no
+    project/workflow AI config.
     """
     env = {key: value for key, value in os.environ.items()
            if key not in AMBIENT_CREDENTIAL_VARS}
@@ -1078,7 +1087,11 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
         meta["generated"] = True
 
     elif variant in ("syntax-only", "full-contract"):
-        env = build_child_env(creds)
+        # Route the PER-CELL requested alias into the engine child. The
+        # resolved config model is the campaign default; passing it unchanged
+        # would silently run every engine arm on one model while the rows are
+        # labeled with the requested alias (L4 pre-data routing amendment).
+        env = build_child_env({**creds, "model": model})
         sessions = Path.home() / ".oxo-flow/ai_sessions"
         before = {p.name: p.stat().st_mtime for p in sessions.glob("*-template-*.json")} \
             if sessions.exists() else {}
@@ -1088,11 +1101,14 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
         meta["generation_command"] = cmd
         meta["contract_feedback"] = variant == "full-contract"
         # The argv is direct evidence that Arm C ran the contract-feedback
-        # path and Arm B did not; it carries no credentials.
+        # path and Arm B did not; `env_model` is direct evidence that the
+        # child was pinned to the per-cell requested alias. Neither carries
+        # credentials.
         (run_dir / "argv.json").write_text(json.dumps({
             "argv": cmd,
             "provider": creds["provider"],
             "requested_model": model,
+            "env_model": env["OXO_FLOW_AI_MODEL"],
             "contract_feedback": meta["contract_feedback"],
         }, indent=2))
         try:

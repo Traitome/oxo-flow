@@ -283,5 +283,104 @@ class ManifestProvenanceTests(unittest.TestCase):
         self.assertIsNone(run_eval.sha256_file(missing))
 
 
+class EngineModelRoutingTests(unittest.TestCase):
+    """The engine arms must run the PER-CELL requested alias (L4 amendment).
+
+    Regression: ``run_generation`` built the child env from the resolved
+    credentials, whose model is the config default, so every B/C cell ran the
+    default model while the row carried the requested alias. The fix pins the
+    child env to ``{**creds, "model": model}`` and records ``env_model`` in
+    ``argv.json`` as direct routing evidence.
+    """
+
+    CREDS = {
+        "provider": "openai",
+        "api_key": "resolved-key",
+        "api_url": "http://proxy.example/v1",
+        # The campaign/config default, deliberately different from the alias.
+        "model": "DeepSeek",
+    }
+
+    class Args:
+        profile = "compact"
+        attempts = 1
+        max_retries = None
+        timeout = 10
+        arm_a_protocol = "auto"
+
+    @staticmethod
+    def _fake_run(captured):
+        class Completed:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def fake_run(cmd, cwd=None, env=None, timeout=None,
+                     capture_output=False, text=False):
+            captured["cmd"] = cmd
+            captured["env"] = env
+            return Completed()
+
+        return fake_run
+
+    def test_engine_arms_pin_the_per_cell_alias_in_the_child_env(self):
+        for variant in ("syntax-only", "full-contract"):
+            for alias in ("GLM", "Qwen"):
+                with self.subTest(variant=variant, alias=alias):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        run_dir = Path(tmp)
+                        captured = {}
+                        with mock.patch.object(
+                                run_eval.subprocess, "run",
+                                self._fake_run(captured)):
+                            meta = run_eval.run_generation(
+                                variant, "an intent", alias, run_dir,
+                                dict(self.CREDS), "oxo-flow", self.Args(),
+                            )
+                        argv_text = (run_dir / "argv.json").read_text()
+                    self.assertEqual(meta["generation_path"], "engine")
+                    self.assertEqual(
+                        captured["env"]["OXO_FLOW_AI_MODEL"], alias
+                    )
+                    routed = json.loads(argv_text)
+                    self.assertEqual(routed["requested_model"], alias)
+                    self.assertEqual(routed["env_model"], alias)
+                    # Routing evidence carries no credentials.
+                    self.assertNotIn("resolved-key", argv_text)
+                    self.assertNotIn("api_key", routed)
+
+    def test_arm_a_wire_model_is_the_per_cell_alias(self):
+        captured = {}
+
+        def fake_openai_chat(creds, model, system, user, max_tokens, timeout):
+            captured["model"] = model
+            captured["max_tokens"] = max_tokens
+            return ("```toml\n[workflow]\nname = \"x\"\n```",
+                    {"input": 1, "output": 2,
+                     "reported_model": "DeepSeek"},
+                    None)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            with mock.patch.object(run_eval, "openai_chat",
+                                   fake_openai_chat):
+                meta = run_eval.run_generation(
+                    "unconstrained", "an intent", "GLM", run_dir,
+                    dict(self.CREDS), "oxo-flow", self.Args(),
+                )
+            self.assertTrue((run_dir / "workflow.oxoflow").is_file())
+        self.assertEqual(captured["model"], "GLM")
+        self.assertEqual(captured["max_tokens"], 8192)
+        self.assertTrue(meta["generated"])
+
+    def test_build_child_env_does_not_mutate_the_resolved_credentials(self):
+        creds = dict(self.CREDS)
+        env = run_eval.build_child_env({**creds, "model": "GLM"})
+        self.assertEqual(env["OXO_FLOW_AI_MODEL"], "GLM")
+        # The campaign's resolved credentials keep the config default; the
+        # per-cell copy is the only thing that changes.
+        self.assertEqual(creds["model"], "DeepSeek")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -171,9 +171,10 @@ FROZEN_V3_INTENTS_FILENAME = "intents-v3.json"
 FROZEN_V3_INTENTS_SHA256 = (
     "5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954"
 )
-# run_eval.py at the v3 method-contract judge (layer (d)).
+# run_eval.py at the v3 method-contract judge (layer (d)) plus the L4
+# pre-data routing amendment (engine arms pin the per-cell requested alias).
 FROZEN_V3_HARNESS_SHA256 = (
-    "2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1"
+    "abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb"
 )
 FROZEN_V3_SPECIFIED_INTENTS = 33
 FROZEN_V3_VAGUE_INTENTS = 3

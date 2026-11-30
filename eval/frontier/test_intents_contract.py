@@ -680,7 +680,7 @@ class V3PreRegistrationTests(unittest.TestCase):
         self.assertTrue(PRE_REGISTRATION_V3.is_file())
         self.assertIn(FROZEN_V3_SHA256, self.note)
         self.assertIn(
-            "2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1",
+            "abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb",
             self.note,
         )
         instrument = HERE / "statistical_report.py"

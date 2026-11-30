@@ -2084,7 +2084,7 @@ class V3PlanGuardTests(unittest.TestCase):
         )
         self.assertEqual(
             statistical_report.FROZEN_V3_HARNESS_SHA256,
-            "2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1",
+            "abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb",
         )
         self.assertEqual(report["paired_cells"], 198)
         self.assertEqual(report["all_cells_per_arm"], 216)
