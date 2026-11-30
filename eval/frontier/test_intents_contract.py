@@ -561,6 +561,7 @@ class V3FixtureTests(unittest.TestCase):
         )
 
     def test_every_specified_intent_declares_at_least_two_method_steps(self):
+        total_steps = 0
         for row in self.rows:
             if row.get("vague"):
                 self.assertEqual(row.get("method_steps"), [], row["id"])
@@ -568,6 +569,7 @@ class V3FixtureTests(unittest.TestCase):
             steps = row.get("method_steps")
             self.assertIsInstance(steps, list, row["id"])
             self.assertGreaterEqual(len(steps), 2, row["id"])
+            total_steps += len(steps)
             ids = [step["id"] for step in steps]
             self.assertEqual(len(ids), len(set(ids)), row["id"])
             for step in steps:
@@ -578,6 +580,8 @@ class V3FixtureTests(unittest.TestCase):
                     isinstance(entry, str) and entry.strip()
                     for entry in step["any_of"]
                 ), row["id"])
+        # The audited fixture's 125 steps (design §5) are part of the freeze.
+        self.assertEqual(total_steps, 125)
 
     def test_no_method_step_is_a_restated_required_tool(self):
         # The method contract encodes how/where a tool is used; a step whose

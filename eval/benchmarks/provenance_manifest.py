@@ -695,7 +695,7 @@ def build_manifest() -> dict:
             # #1305 wave.
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b",
+                "05619b38fa2a6ab19ed2f647bbc78e56a2d1475b85a46e3a91e0eca779521b7f",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},

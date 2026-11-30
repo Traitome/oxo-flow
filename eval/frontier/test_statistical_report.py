@@ -868,6 +868,25 @@ class PlanGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(AnalysisError, "method-guard verdict"):
                 analyze_arms(dataset, bootstrap_rounds=0)
 
+    def test_v2_campaign_with_injected_step_verdicts_fails_closed(self):
+        # Fail-closed regression: a v2-validated campaign carrying v3-only
+        # method-step keys must not be silently re-scored at layer (d) / as
+        # a v3 provider analysis.
+        for require_plan in (False, True):
+            with self.subTest(require_plan=require_plan):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    runs = frozen_campaign_runs(DISAGREEMENT_PATTERNS)
+                    runs[0]["method_steps_pass"] = True
+                    runs[0]["method_steps_missing"] = []
+                    write_results(root, runs, frozen_campaign_metadata())
+                    dataset = load_benchmark_results(root)
+                    self.assertTrue(dataset["arm_a"][0]["method_steps_reported"])
+                    with self.assertRaisesRegex(
+                            AnalysisError, "method-step verdict"):
+                        analyze_arms(dataset, bootstrap_rounds=0,
+                                     require_plan=require_plan)
+
     def test_non_frozen_execution_parameters_fail_closed(self):
         # D3: profile/attempts/retries/budget/credentials/judge/protocol are
         # part of the frozen execution contract, not labels.
@@ -2076,6 +2095,17 @@ class V3PlanGuardTests(unittest.TestCase):
         self.assertEqual(report["primary_layer"],
                          "gates_fidelity_method_steps_method_guard")
         self.assertEqual(report["primary_label"], "pre-registered")
+        provider_analysis = report["provider_analysis"]
+        self.assertEqual(provider_analysis["primary"]["label"],
+                         "pre-registered")
+        for provider in V3_MODELS:
+            entry = provider_analysis["providers"][provider]
+            # The provider primary is the specified-intent population only:
+            # 33 intents × 2 seeds = 66 paired cells (72 all-cells/arm).
+            self.assertEqual(entry["paired_cells"], 66, provider)
+            self.assertEqual(entry["all_cells_per_arm"], 72, provider)
+        markdown = render_markdown_report(report)
+        self.assertIn("Provider analysis — PRE-REGISTERED PRIMARY", markdown)
 
     def _reject(self, mutate, pattern):
         payload = v3_campaign_payload()
@@ -2173,6 +2203,8 @@ class V3PlanGuardTests(unittest.TestCase):
         self._reject(drop_glm, "provider family")
         self._reject(rename_one_row, "pre-registered requested aliases")
         self._reject(mismatch_requested, "requested_model")
+        self._reject(lambda p: p.__setitem__("provider", ""),
+                     "provider must be a non-empty string")
 
     def test_row_deviations_fail_closed(self):
         def mutate_field(predicate, field, value):
@@ -2569,6 +2601,66 @@ class StratifiedExactTestTests(unittest.TestCase):
             statistical_report.stratified_mcnemar_exact([("", 1, 1)])
 
 
+class InteractionBootstrapTests(unittest.TestCase):
+    """The exploratory interaction must resample (model, intent) clusters."""
+
+    @staticmethod
+    def _dataset():
+        dataset = measured_dataset({})
+        patterns = {
+            # DeepSeek: C fails on 2 of 4 intents (both seeds).
+            "DeepSeek": [(False, True, False), (False, True, False),
+                         (False, False, True), (False, True, True)],
+            # GLM: C fails on 2 of 4 intents, all B pass.
+            "GLM": [(False, True, False), (False, True, False),
+                    (False, True, True), (False, True, True)],
+            # Qwen: no difference.
+            "Qwen": [(False, True, True)] * 4,
+        }
+        for model, cells in patterns.items():
+            for index, (a, b, c) in enumerate(cells):
+                for seed in (1, 2):
+                    for arm, passed in (
+                        ("arm_a", a), ("arm_b", b), ("arm_c", c),
+                    ):
+                        dataset[arm].append(v3_measured_row(
+                            model, f"i{index}", seed, passed
+                        ))
+        return dataset
+
+    def test_cluster_bootstrap_known_cis_and_determinism(self):
+        dataset = self._dataset()
+        result = statistical_report.provider_arm_interaction(dataset, rounds=100)
+        self.assertEqual(result["status"], "computed")
+        self.assertEqual(result["rounds"], 100)
+        self.assertIn("cluster", result["bootstrap_unit"])
+        providers = result["providers"]
+        self.assertEqual(providers["DeepSeek"]["b_minus_c"],
+                         {"estimate": -0.25, "ci95": [-1.0, 0.5]})
+        self.assertEqual(providers["GLM"]["b_minus_c"],
+                         {"estimate": -0.5, "ci95": [-1.0, 0.0]})
+        self.assertEqual(providers["Qwen"]["b_minus_c"],
+                         {"estimate": 0.0, "ci95": [0.0, 0.0]})
+        dod = {
+            tuple(item["providers"]): item
+            for item in result["pairwise_difference_in_differences"]
+        }
+        self.assertEqual(dod[("DeepSeek", "GLM")]["ci95"], [-0.5, 1.25])
+        self.assertEqual(dod[("DeepSeek", "Qwen")]["ci95"], [-1.0, 0.5])
+        self.assertEqual(dod[("GLM", "Qwen")]["ci95"], [-1.0, 0.0])
+        # Same call, same CIs (fixed RNG seed; cluster keys sorted).
+        self.assertEqual(
+            statistical_report.provider_arm_interaction(dataset, rounds=100),
+            result,
+        )
+        # A different seed changes the resampled CIs, proving the seed and
+        # the resampling unit are live.
+        other = statistical_report.provider_arm_interaction(
+            dataset, rounds=100, seed=99
+        )
+        self.assertNotEqual(other["providers"], result["providers"])
+
+
 class V3ReportSurfaceTests(unittest.TestCase):
     """JSON, Markdown, and console surfaces name the v3 primary clearly."""
 
@@ -2616,8 +2708,10 @@ class V3ReportSurfaceTests(unittest.TestCase):
                          0.0)
 
     def test_markdown_names_the_provider_primary_and_step_blocks(self):
+        # This dataset is programmatic (no validated frozen plan), so the
+        # provider block is labelled exploratory, not pre-registered.
         for needle in (
-            "Provider analysis — PRE-REGISTERED PRIMARY",
+            "Provider analysis — EXPLORATORY (no validated frozen plan)",
             "Provider family (requested aliases): **DeepSeek, GLM, Qwen**",
             "Secondary — pooled provider-stratified exact sign test",
             "Exploratory — provider × arm interaction",
@@ -2640,7 +2734,7 @@ class V3ReportSurfaceTests(unittest.TestCase):
 
     def test_console_names_the_provider_primary_and_cost_basis(self):
         for needle in (
-            "Provider analysis — PRIMARY",
+            "Provider analysis — EXPLORATORY (no validated frozen plan)",
             "Holm over the 3 provider contrasts",
             "GLM: N=8 b=0 c=8",
             "Pooled provider-stratified exact sign test (secondary)",

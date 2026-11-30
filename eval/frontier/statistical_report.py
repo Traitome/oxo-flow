@@ -1158,9 +1158,33 @@ def load_frozen_v3_plan() -> Dict[str, Any]:
             "frozen v3 intent fixture has drifted from the pre-registered "
             f"pin (local {sha}, pinned {FROZEN_V3_INTENTS_SHA256})"
         )
-    intents = payload.get("intents")
-    if not isinstance(intents, list) or not intents:
-        raise AnalysisError("frozen v3 intent fixture has no 'intents' list")
+    # Reuse the harness's own validators (shape, duplicate recipes,
+    # requires/text alignment, forbid scope): the instrument and the judge
+    # must agree on what the frozen fixture means. Shape validation runs
+    # before any row indexing, so a corrupt payload fails as an
+    # AnalysisError, never a KeyError.
+    try:
+        import run_eval
+    except ImportError as exc:  # pragma: no cover - repo checkout has it
+        raise AnalysisError(
+            "cannot validate the frozen v3 intent fixture: "
+            "eval/frontier/run_eval.py is unavailable"
+        ) from exc
+    try:
+        intents = run_eval.validate_intents_payload(
+            payload, forbid_duplicate_recipes=True
+        )
+    except ValueError as exc:
+        raise AnalysisError(
+            f"frozen v3 intent fixture is not shape-valid: {exc}"
+        ) from exc
+    coherence = (run_eval.validate_requires_alignment(intents)
+                 + run_eval.validate_forbidden_methods(intents))
+    if coherence:
+        raise AnalysisError(
+            "frozen v3 intent fixture is internally incoherent: "
+            + "; ".join(coherence)
+        )
     specified = [i["id"] for i in intents if not i.get("vague", False)]
     vague = [i["id"] for i in intents if i.get("vague", False)]
     if len(specified) != FROZEN_V3_SPECIFIED_INTENTS:
@@ -1172,29 +1196,6 @@ def load_frozen_v3_plan() -> Dict[str, Any]:
         raise AnalysisError(
             f"frozen v3 intent fixture has {len(vague)} vague intents; the "
             f"pre-registration fixes {FROZEN_V3_VAGUE_INTENTS}"
-        )
-    # Reuse the harness's own validators (shape, duplicate recipes,
-    # requires/text alignment, forbid scope): the instrument and the judge
-    # must agree on what the frozen fixture means.
-    try:
-        import run_eval
-    except ImportError as exc:  # pragma: no cover - repo checkout has it
-        raise AnalysisError(
-            "cannot validate the frozen v3 intent fixture: "
-            "eval/frontier/run_eval.py is unavailable"
-        ) from exc
-    try:
-        run_eval.validate_intents_payload(payload, forbid_duplicate_recipes=True)
-    except ValueError as exc:
-        raise AnalysisError(
-            f"frozen v3 intent fixture is not shape-valid: {exc}"
-        ) from exc
-    coherence = (run_eval.validate_requires_alignment(intents)
-                 + run_eval.validate_forbidden_methods(intents))
-    if coherence:
-        raise AnalysisError(
-            "frozen v3 intent fixture is internally incoherent: "
-            + "; ".join(coherence)
         )
     return {
         "path": f"eval/frontier/{FROZEN_V3_INTENTS_FILENAME}",
@@ -1949,6 +1950,16 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
         if (isinstance(row.get("seed"), bool)
                 or not isinstance(row.get("seed"), int)):
             raise AnalysisError("campaign row is missing integer seed")
+        if row.get("method_steps_reported"):
+            # Fail closed: the frozen v2 judge has no layer (d). A v2
+            # campaign carrying step verdicts is not the pre-registered
+            # dataset, and accepting it would silently re-score the cells at
+            # the v3 primary layer.
+            raise AnalysisError(
+                f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
+                "carries a method-step verdict; the frozen v2 plan has no "
+                "layer (d)"
+            )
         if row.get("profile") != FROZEN_PROFILE:
             raise AnalysisError(
                 f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
@@ -2788,7 +2799,8 @@ def _reported_model_evidence(dataset: Dict[str, Any],
 
 def analyze_providers(dataset: Dict[str, Any], specified: Dict[str, Any],
                       bootstrap_rounds: int,
-                      primary_layer: str) -> Dict[str, Any]:
+                      primary_layer: str, *,
+                      pre_registered: bool) -> Dict[str, Any]:
     """v3 provider-family analysis (pre-registered primary + secondaries).
 
     The pre-registered provider family is the three REQUESTED aliases
@@ -2925,6 +2937,7 @@ def analyze_providers(dataset: Dict[str, Any], specified: Dict[str, Any],
         "provider_probe": FROZEN_V3_PROVIDER_PROBE,
         "primary": {
             "test": FROZEN_V3_PRIMARY_TEST,
+            "label": ("pre-registered" if pre_registered else "exploratory"),
             "contrast": PRIMARY_CONTRAST,
             "holm_family_size": len(family),
             "alpha": ALPHA,
@@ -2999,10 +3012,14 @@ def analyze_arms(dataset: Dict[str, Any],
             f"--bootstrap-rounds {bootstrap_rounds} is not the pre-registered "
             f"{FROZEN_BOOTSTRAP_ROUNDS} (0 means explicitly skip)"
         )
-    is_v3 = (
-        plan.get("intents_version") == "v3"
-        or dataset_primary_layer(dataset) == FROZEN_V3_PRIMARY_LAYER
-    )
+    plan_validated = plan.get("status") == "validated"
+    if plan_validated:
+        # A validated frozen plan decides the family, never the row keys: a
+        # v2 campaign with injected step verdicts must not be re-scored as
+        # v3 (the v2 guard also rejects those rows).
+        is_v3 = plan.get("intents_version") == "v3"
+    else:
+        is_v3 = dataset_primary_layer(dataset) == FROZEN_V3_PRIMARY_LAYER
     primary_layer = (FROZEN_V3_PRIMARY_LAYER if is_v3
                      else FROZEN_JUDGE_PRIMARY_LAYER)
     comparison_family = ("descriptive_pooled_across_providers" if is_v3
@@ -3107,6 +3124,7 @@ def analyze_arms(dataset: Dict[str, Any],
         if any(primary[arm] for arm in ARMS):
             report["provider_analysis"] = analyze_providers(
                 dataset, primary, bootstrap_rounds, primary_layer,
+                pre_registered=plan_validated,
             )
         else:
             report["provider_analysis"] = {
@@ -3436,7 +3454,13 @@ def _render_provider_section(md: List[str], report: Dict[str, Any],
         return
     probe = provider_analysis.get("provider_probe") or {}
     family = provider_analysis.get("provider_family") or []
-    heading("Provider analysis — PRE-REGISTERED PRIMARY "
+    primary_block = provider_analysis.get("primary") or {}
+    heading_label = (
+        "PRE-REGISTERED PRIMARY"
+        if primary_block.get("label") == "pre-registered"
+        else "EXPLORATORY (no validated frozen plan)"
+    )
+    heading(f"Provider analysis — {heading_label} "
             "(per-provider Arm B vs Arm C, exact McNemar + Holm)")
     md.extend([
         f"> Provider family (requested aliases): **{', '.join(family)}**. Cells "
@@ -3454,7 +3478,6 @@ def _render_provider_section(md: List[str], report: Dict[str, Any],
         "two-tailed p | Holm p (3-provider family) | Significant |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ])
-    primary_block = provider_analysis.get("primary") or {}
     for provider in family:
         entry = (provider_analysis.get("providers") or {}).get(provider) or {}
         primary = (primary_block.get("by_provider") or {}).get(provider)
@@ -3965,8 +3988,13 @@ def print_console_report(report: Dict[str, Any]) -> None:
         print("-" * 80)
         if provider_analysis.get("status") == "computed":
             primary = provider_analysis.get("primary") or {}
-            print("Provider analysis — PRIMARY: per-provider Arm B vs C exact "
-                  "two-sided McNemar, Holm over the "
+            primary_label = (
+                "PRE-REGISTERED PRIMARY"
+                if primary.get("label") == "pre-registered"
+                else "EXPLORATORY (no validated frozen plan)"
+            )
+            print(f"Provider analysis — {primary_label}: per-provider Arm B "
+                  "vs C exact two-sided McNemar, Holm over the "
                   f"{primary.get('holm_family_size')} provider contrasts "
                   f"(alpha={primary.get('alpha')})")
             family = provider_analysis.get("provider_family") or []

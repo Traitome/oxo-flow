@@ -534,17 +534,31 @@ of 61; many are already canonical in v2):
 Spelling intent: the requirement is the executable/product token a
 correct workflow will contain. `trim-galore`, `juicer`, `rmats`, and
 `star-fusion` already match via the harness's separator flexibility
-(`trim_galore`, `juicer.sh`, `rMATS-turbo`, `STAR-Fusion`). Four aliases
-are **not yet implemented by the current matcher** and are required before
-a campaign (audit item D2): `bwameth` → `bwa-meth`, `cellranger` → `cell
-ranger`, `sicer2` → `sicer`, and `maxbin2` → `run_maxbin` /
-`run_maxbin.pl` (the separator-flexible matcher then handles the
-`run_MaxBin.pl` spelling). The existing `deeptools`/`bamCoverage` alias
-must be retained so a workflow that names only `bamCoverage` still
-satisfies `deeptools`. The `amrfinder` requirement intentionally names the
-executable token because the product name `AMRFinderPlus` alone does not
-match it. Until those aliases exist, the fidelity layer will
-false-negative correct artifacts that use the alternative spelling.
+(`trim_galore`, `juicer.sh`, `rMATS-turbo`, `STAR-Fusion`). The audit's D2
+finding was valid at audit time: the four alias families `bwameth` →
+`bwa-meth`, `cellranger` → `cell ranger`, `sicer2` → `sicer`, and
+`maxbin2` → `run_maxbin` / `run_maxbin.pl` (the separator-flexible matcher
+then handles the `run_MaxBin.pl` spelling) were then unimplemented, so the
+fidelity layer would have false-negatived correct artifacts that use the
+alternative spelling.
+
+**The D2 finding is now closed.** The aliases are implemented in
+`eval/frontier/run_eval.py` `TOOL_ALIASES` (the registry documented in
+[`README.md`](README.md)), together with the one-directional
+`cellranger-arc` exclusion (`REQUIRE_COMPOUND_SUFFIXES`; the ARC product is
+a distinct multiome assay) and the documented `bwa`/`bwa-meth` compound
+exception (`FORBID_COMPOUND_SUFFIXES`; the bisulfite aligner is not the BWA
+aligner the guard forbids). The existing `deeptools`/`bamCoverage` alias is
+retained so a workflow that names only `bamCoverage` still satisfies
+`deeptools`. The `amrfinder` requirement intentionally names the executable
+token because the product name `AMRFinderPlus` alone does not match it.
+Covered by
+`test_run_eval_method_steps.py::test_correct_spellings_satisfy_each_alias`,
+`::test_wrong_or_compound_tokens_do_not_satisfy_an_alias`,
+`::test_cellranger_arc_requirement_still_accepts_the_arc_product`,
+`::test_bwa_guard_keeps_the_bwameth_compound_exception`, and
+`::test_aliases_canonicalize_to_the_v3_tool`, plus the provider-free
+`wgbs_bwameth_methyldackel` negative control.
 
 ## 8. Known residuals and limits
 

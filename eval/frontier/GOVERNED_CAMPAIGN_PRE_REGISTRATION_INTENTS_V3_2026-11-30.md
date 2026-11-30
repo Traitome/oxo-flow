@@ -83,7 +83,7 @@ Frozen invariants:
   (the v3 method-contract judge, layer (d)). The instrument independently
   pins this literal and refuses a dataset produced by another harness.
 - **Analysis instrument hash at this freeze:** `eval/frontier/statistical_report.py`
-  `e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b` (v3 support: plan guard, layer-(d)
+  `05619b38fa2a6ab19ed2f647bbc78e56a2d1475b85a46e3a91e0eca779521b7f` (v3 support: plan guard, layer-(d)
   decomposition, provider-family primary, pooled stratified secondary,
   exploratory interaction, resource basis). The instrument pins the fixture
   and harness literals above and refuses any deviation.
@@ -457,7 +457,7 @@ a powered endpoint.
 | Intent fixture | `eval/frontier/intents-v3.json` (held out) |
 | Intent fixture SHA-256 | `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` |
 | Harness SHA-256 | `2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1` |
-| Analysis instrument SHA-256 | `e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b` |
+| Analysis instrument SHA-256 | `05619b38fa2a6ab19ed2f647bbc78e56a2d1475b85a46e3a91e0eca779521b7f` |
 | Judge | v3; layers (a) gates, (b) + fidelity, (c) + method guard, (d) + method steps (primary) |
 | Method contract | 33 specified intents, 125 `method_steps`, 2–7 per intent; vague intents carry none |
 | Method guard | Only `meth-bwameth-methylkit` → `bwa`; documented `bwa-meth` compound exception |

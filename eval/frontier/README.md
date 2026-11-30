@@ -247,9 +247,23 @@ That campaign used the v1 fixture and the historical all-36 reporting
 convention (vague cells counted in their base tiers and paired tests). Its
 committed `-stats.json`/`-posthoc.json` artifacts are **historical evidence
 and are not regenerated**. The corrected v2 fixture and the vague-exclusion
-reporting contract are frozen for a future re-run in
-[`GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md`](GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md);
-no campaign has run on v2 yet.
+reporting contract were frozen in
+[`GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md`](GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md),
+and the v2 campaign has since been executed and merged (#1462; evidence
+[`ai-synthesis-ablation-v2-20261129-194255.md`](../../docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md),
+raw results under `eval/frontier/results/governed-v2-20261129-194255/`).
+On the pre-registered specified-intent primary at layer (c), Arm A 0/99,
+Arm B 72/99, Arm C 71/99; the Arm C-vs-B exact McNemar was b=7/c=8,
+p=1.0 (per-protocol N=80, b=4/c=7, p=0.549). V2 is **not held out** and
+supports no publication claim; C was **not superior** to B.
+
+The held-out fixture for the next campaign is intent set v3
+([`intents-v3.json`](intents-v3.json), SHA-256 `5c7d882a…`). Its primary
+success layer is layer (d) `gates_fidelity_method_steps_method_guard`
+(named-tool fidelity + the declared method steps + the narrow method
+guard); the v3 freeze is
+[`GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md`](GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md).
+**No v3 campaign has run yet.**
 
 The default for new campaigns is intent set **v2**
 ([`intents-v2.json`](intents-v2.json)); [`intents.json`](intents.json) is
