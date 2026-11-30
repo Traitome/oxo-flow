@@ -48,6 +48,22 @@ V3_REQUIRED_TOOLS = frozenset({
     "trimmomatic", "unicycler", "varscan", "vep", "vsearch", "whatshap",
 })
 
+# The frozen v2 fixture (owned by this branch) is the source of the v2
+# canonical union; the registry test never retypes those spellings.
+V2_FIXTURE = Path(__file__).resolve().parent / "intents-v2.json"
+
+
+def _fixture_requires_union(path):
+    """Every `|` alternative of every intent's `requires`, lowercased."""
+    payload = json.loads(path.read_text())
+    return frozenset(
+        part.strip().lower()
+        for row in payload["intents"]
+        for group in row.get("requires", [])
+        for part in group.split("|")
+        if part.strip()
+    )
+
 
 def _step(step_id="trim-adapters", any_of=None,
           description="trim sequencing adapters",
@@ -337,11 +353,16 @@ class V3AliasAndCanonicalTests(unittest.TestCase):
     plain `bwa` aligner or a superstring token does not).
     """
 
-    def test_the_audited_v3_requires_union_is_canonical(self):
+    def test_the_canonical_registry_is_exactly_the_v2_plus_v3_union(self):
+        # Both directions: every v2 and v3 name is canonical, and no
+        # invented name is admitted. The frozen v2 fixture supplies its
+        # union, so a dropped or extra canonical name fails here.
+        v2_union = _fixture_requires_union(V2_FIXTURE)
         self.assertEqual(len(V3_REQUIRED_TOOLS), 61)
         self.assertEqual(
-            V3_REQUIRED_TOOLS - run_eval.CANONICAL_REQUIRED_TOOLS, set()
+            run_eval.CANONICAL_REQUIRED_TOOLS, v2_union | V3_REQUIRED_TOOLS
         )
+        self.assertEqual(len(run_eval.CANONICAL_REQUIRED_TOOLS), 99)
 
     def test_correct_spellings_satisfy_each_alias(self):
         cases = {
@@ -373,6 +394,9 @@ class V3AliasAndCanonicalTests(unittest.TestCase):
             ("bwameth", "bwamethx --reference genome.fa"),
             ("cellranger", "cellarc count"),
             ("cellranger", "cellrangerx count"),
+            # The multiome ARC product is not the scRNA-seq Cell Ranger.
+            ("cellranger", "cellranger-arc count --id=multiome"),
+            ("cellranger", "Cell Ranger ARC count --id=multiome"),
             ("sicer2", "sicerx -w 200"),
             ("sicer2", "sicer2x -w 200"),
             ("maxbin2", "run_maxbinx -contig contigs.fa"),
@@ -384,6 +408,26 @@ class V3AliasAndCanonicalTests(unittest.TestCase):
                 [requirement],
                 f"{text!r} must not satisfy {requirement!r}",
             )
+
+    def test_cellranger_arc_requirement_still_accepts_the_arc_product(self):
+        # The documented exclusion is one-directional: the ARC tool keeps
+        # its own canonical requirement and is not satisfied by plain
+        # Cell Ranger.
+        for text in ("cellranger-arc count --id=multiome",
+                     "Cell Ranger ARC count --id=multiome"):
+            self.assertEqual(
+                run_eval.missing_required_tools(text, ["cellranger-arc"]), [],
+                text,
+            )
+        self.assertEqual(
+            run_eval.missing_required_tools("cellranger count", ["cellranger"]),
+            [],
+        )
+        self.assertEqual(
+            run_eval.missing_required_tools("cellranger count",
+                                            ["cellranger-arc"]),
+            ["cellranger-arc"],
+        )
 
     def test_bwa_guard_keeps_the_bwameth_compound_exception(self):
         # The documented bisulfite spellings are not the `bwa` aligner; a

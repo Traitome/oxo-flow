@@ -190,6 +190,16 @@ FORBID_COMPOUND_SUFFIXES = {
     "bwa": ("meth",),
 }
 
+# Documented compound names a REQUIRED tool must NOT match (the fidelity
+# counterpart of FORBID_COMPOUND_SUFFIXES). Cell Ranger ARC is a distinct
+# multiome product from the scRNA-seq Cell Ranger requirement, so
+# `cellranger`/`cell ranger` must not be satisfied by `cellranger-arc` or
+# `Cell Ranger ARC` text. The exclusion is one-directional: the ARC tool
+# remains its own canonical requirement (v2's scATAC intent requires it).
+REQUIRE_COMPOUND_SUFFIXES = {
+    "cellranger": ("arc",),
+}
+
 # USD per 1M tokens. Defaults mirror the repo's own cost constant
 # (crates/oxo-flow-ai/src/types.rs: deepseek-v4-pro 0.28 in / 1.10 out,
 # pricing as of 2026-08). Add per-model overrides here as needed.
@@ -451,12 +461,23 @@ def missing_required_tools(text: str, requires: list[str]) -> list[str]:
 
     This is the single fidelity implementation used by the live harness
     and by `test_intents_contract.py` (which asserts every v2 requirement
-    is named in its own intent text).
+    is named in its own intent text). Documented compound exclusions
+    (``REQUIRE_COMPOUND_SUFFIXES``) apply per accepted spelling: requiring
+    ``cellranger`` is not satisfied by the distinct Cell Ranger ARC
+    product (``cellranger-arc`` / ``Cell Ranger ARC``), while requiring
+    ``cellranger-arc`` still accepts it.
     """
     haystack = text.lower()
     missing = []
     for group in requires:
-        patterns = _name_patterns(requirement_alternatives(group))
+        patterns: list[str] = []
+        for name in requirement_alternatives(group):
+            patterns.extend(_name_patterns(
+                [name],
+                not_followed_by=REQUIRE_COMPOUND_SUFFIXES.get(
+                    _canonical_requirement_name(name), ()
+                ),
+            ))
         if not any(re.search(pattern, haystack) for pattern in patterns):
             missing.append(group)
     return missing
