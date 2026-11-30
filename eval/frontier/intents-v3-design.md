@@ -2,21 +2,24 @@
 
 Authoring task: L4 task 1 of issue #1445. Companion fixture:
 [`intents-v3.json`](intents-v3.json) (SHA-256
-`0f12e0f9ad0a967df353d0e60b681627a792593c669699d3bb3ee4a461ba2d8a`).
+`5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954`).
 
 ## Status
 
-**This set has been independently audited once but has NOT been frozen.**
-The independent scientific audit (`/tmp/v3-intent-audit.md`, 2026-11-30)
-graded the first authored revision (SHA-256 `b46218fd…`, commit
-`b5b05915`): 29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR, 0 FLAWED, 0
-DUPLICATE, and concluded that it could not be frozen as-is. The audit's
-blocking A1–A7 fixes, the contract-quality B1–B13 splits, and the C
-corrections are applied in this revision; the audit's delta re-check is
-outstanding. No provider calls and no generated workflows were used. The
-SHA-256 above is the post-fix authoring hash; a v3 campaign must freeze
-its own copy/hash after the delta re-check, and any edit after a campaign
-starts voids the held-out claim.
+**This set has been independently audited, delta re-audited, and is
+proposed for freeze (not yet frozen).** Both audits are archived together
+in `docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md` (Part 1
+first audit, Part 2 delta re-audit). The first audit graded revision
+`b46218fd…` (commit `b5b05915`): 29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR,
+0 FLAWED, 0 DUPLICATE. The blocking A1–A7 fixes, contract-quality B1–B13
+splits, and C corrections were applied at `0f12e0f9…` (commit
+`96161ed6`); the delta re-audit then graded that revision 34 SOUND, 0
+AMBIGUOUS, 2 GATE-UNFAIR (both fixed by the pre-approved one-token
+additions `b38` and `IMPACT=HIGH` / `IMPACT eq HIGH`), 0 FLAWED, 0
+DUPLICATE, and approved freeze after those additions. No provider calls
+and no generated workflows were used. The SHA-256 above is the
+freeze-proposed hash; freeze the file and prevent pre-campaign inspection,
+and any edit after a campaign starts voids the held-out claim.
 
 ## 1. Purpose and held-out statement
 
@@ -273,10 +276,11 @@ and marks high-confidence calls. Citations: VarScan2 (Koboldt et al.
 **vc-vep-annotation (medium).** `--assembly GRCh38` pins the cache to the
 input assembly; `--sift b` and `--polyphen b` emit the declared
 deleteriousness predictions; the `IMPACT is HIGH` filter expression (used
-with `filter_vep`) retains only the declared impact class. After the
-audit, the bare `filter_vep` token alone is not accepted, because it can
-filter on anything. Citations: Ensembl VEP (McLaren et al. 2016) and
-filter_vep documentation.
+with `filter_vep`; the documented equality-operator forms `IMPACT=HIGH`,
+`IMPACT = HIGH`, and `IMPACT eq HIGH` are accepted) retains only the
+declared impact class. After the audit, the bare `filter_vep` token alone
+is not accepted, because it can filter on anything. Citations: Ensembl VEP
+(McLaren et al. 2016) and filter_vep documentation.
 
 **vc-gatk-gcnv (hard).** `PreprocessIntervals` defines the read-count
 bins; `--run-mode COHORT` shares a copy-number model across the cohort
@@ -287,11 +291,13 @@ documentation; GATK (McKenna et al. 2010).
 
 **vc-shapeit-whatshap-phasing (hard).** `phase_common` is SHAPEIT5's
 common-variant mode; `--map` supplies a recombination map and
-`GRCh38`/`hg38` declares the matching assembly build (split after the
-audit so the declared build is actually checked); WhatsHap's `--tag HP`
-writes the phase tag and `--reference` supplies the FASTA needed for
-read-backed phasing. Citations: SHAPEIT5 (Hofmeister et al. 2023);
-WhatsHap (Patterson et al. 2015).
+`GRCh38`/`hg38`/`b38` names the matching assembly build (SHAPEIT5's
+canonical maps are distributed as `*.b38.gmap.gz`; the split makes the
+declared build token present in the artifact — this is text presence, not
+a tie to the `--map` argument); WhatsHap's `--tag HP` writes the phase
+tag and `--reference` supplies the FASTA needed for read-backed phasing.
+Citations: SHAPEIT5 (Hofmeister et al. 2023); WhatsHap (Patterson et al.
+2015).
 
 **vc-glimpse2-imputation (hard).** `GLIMPSE2_chunk` bounds memory and
 parallelizes the genome; `--reference` supplies the reference panel and
@@ -506,7 +512,9 @@ the method under test.
   `--h1` OR `--h2` for a step declaring both Hi-C mates). Each affected
   step is now split into separate parameter steps or tightened to the
   declared parameter; section 8 records the remaining presence-only
-  limits. The audit's delta re-check of these fixes is outstanding.
+  limits. The delta re-audit passed these fixes after two pre-approved
+  one-token additions (`b38` for the SHAPEIT5 build token and the VEP
+  `=`/`eq` operator forms).
 
 ## 7. Requires spellings used by v3
 
@@ -609,13 +617,16 @@ false-negative correct artifacts that use the alternative spelling.
   is a bacterial isolate rather than metagenomics, and
   `mgn-centrifuge-profiling` at hard is generous; the labels are retained
   for v2 domain/tier parity, not as scientific classifications.
-- **Audited once, not frozen.** The independent audit
-  (`/tmp/v3-intent-audit.md`) graded the first revision at `b46218fd…`
-  (29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR, 0 FLAWED, 0 DUPLICATE). The
-  A/B/C fixes are applied here; the delta re-check is outstanding and the
-  set is not frozen. The current SHA-256 is
-  `0f12e0f9ad0a967df353d0e60b681627a792593c669699d3bb3ee4a461ba2d8a`;
-  a campaign must record its own frozen copy after that re-check.
+- **Audited, delta re-audited, freeze proposed.** Both audits are
+  archived at
+  `docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md`
+  (Part 1 first audit, Part 2 delta re-audit). The first audit graded
+  `b46218fd…` (29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR, 0 FLAWED, 0
+  DUPLICATE); the delta re-audit graded `0f12e0f9…` (34 SOUND, 0
+  AMBIGUOUS, 2 GATE-UNFAIR, 0 FLAWED, 0 DUPLICATE) and approved freeze
+  after the two pre-approved one-token additions. The current SHA-256 is
+  `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954`;
+  freeze is proposed but not yet executed.
 - **Held-out status is time-sensitive.** Publishing this fixture exposes
   it; any model or human that reads it before generation makes it no
   longer held out. A real held-out campaign must freeze the file and

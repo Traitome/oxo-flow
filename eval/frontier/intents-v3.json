@@ -2,7 +2,7 @@
   "version": 3,
   "intent_set": "v3",
   "supersedes": "intents-v2.json",
-  "description": "AI generation benchmark intent set v3: a held-out 36-intent set authored before any v3 campaign. Same 12-domain breadth, tier split (5 easy / 14 medium / 17 hard), and three deliberately vague intents as v2, but no v2 intent id is reused and no normalized v3 `requires` recipe matches a v2 recipe (individual utilities such as samtools, STAR, fastp, MultiQC, bowtie2 and bwa recur; a shared utility is not a reused tool chain). Every specified intent carries a deterministic `method_steps` contract: each step names a method requirement that the static gates and the named-tool fidelity check cannot see (tool flags, required intermediate steps, or required parameter intent), with literal case/separator-flexible `any_of` spellings, so a correct pipeline is determinate from the intent text. The three vague intents carry an empty `method_steps` list (zero steps); a non-empty, shape-valid step list on a vague cell is a fixture error and must be rejected by the judge, consistent with vague intents being unable to carry `requires` or `forbids`. The method contract is a text-presence check, not a scientific or execution judge; see intents-v3-design.md. This set has been independently audited once (v3-intent-audit, 2026-11-30) and had its must-fix corrections applied; the audit's delta re-check is outstanding and the set has NOT been frozen.",
+  "description": "AI generation benchmark intent set v3: a held-out 36-intent set authored before any v3 campaign. Same 12-domain breadth, tier split (5 easy / 14 medium / 17 hard), and three deliberately vague intents as v2, but no v2 intent id is reused and no normalized v3 `requires` recipe matches a v2 recipe (individual utilities such as samtools, STAR, fastp, MultiQC, bowtie2 and bwa recur; a shared utility is not a reused tool chain). Every specified intent carries a deterministic `method_steps` contract: each step names a method requirement that the static gates and the named-tool fidelity check cannot see (tool flags, required intermediate steps, or required parameter intent), with literal case/separator-flexible `any_of` spellings, so a correct pipeline is determinate from the intent text. The three vague intents carry an empty `method_steps` list (zero steps); a non-empty, shape-valid step list on a vague cell is a fixture error and must be rejected by the judge, consistent with vague intents being unable to carry `requires` or `forbids`. The method contract is a text-presence check, not a scientific or execution judge; see intents-v3-design.md. This set has been independently audited and delta re-audited (see docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md); the blocking and contract-quality fixes are applied, the delta re-audit passed after two pre-approved one-token additions, and freeze is proposed but not yet executed.",
   "judging": {
     "layers": [
       "gates (validate, dry-run, lint exit 0)",
@@ -748,7 +748,9 @@
           "id": "vep-filter-high-impact",
           "description": "The annotated VCF is filtered to HIGH-impact variants",
           "any_of": [
-            "IMPACT is HIGH"
+            "IMPACT is HIGH",
+            "IMPACT=HIGH",
+            "IMPACT eq HIGH"
           ],
           "reason": "The clinical filter keeps only HIGH-impact consequences; without filter_vep the annotated VCF still contains every impact class."
         }
@@ -823,7 +825,8 @@
           "description": "The genetic map is the GRCh38 build",
           "any_of": [
             "GRCh38",
-            "hg38"
+            "hg38",
+            "b38"
           ],
           "reason": "The map must match the assembly; a map from a different build misplaces recombination hotspots."
         },
