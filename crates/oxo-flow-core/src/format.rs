@@ -5087,30 +5087,32 @@ mod tests {
         assert_eq!(e024[0].rule.as_deref(), Some("plain"));
     }
 
-    /// Issue #1463 second delta review item 3: the plan gate scans the
-    /// EXPANDED workflow, where `scatter` and the fan-out triggers are
-    /// cleared and instances are renamed. A bound `{log}` in `envvars`/a
-    /// referenced parameter is substituted per instance at execution, so
-    /// the plan gate must not fail after expansion — the recorded
-    /// per-instance bindings (`instance_bindings`: scatter, `[[values]]`,
-    /// and the `[[sample_groups]]`/`[[pairs]]` combo including metadata
-    /// columns) carry the model.
+    /// Issue #1463 delta reviews: the plan gate scans the EXPANDED
+    /// workflow, where `scatter` and the fan-out triggers are cleared and
+    /// instances are renamed. A bound `{log}` in `envvars`/a referenced
+    /// parameter is substituted per instance at execution, so the plan
+    /// gate must not fail after expansion — the recorded per-instance
+    /// bindings (`instance_bindings`: scatter, `[[values]]`, and the
+    /// `[[sample_groups]]`/`[[pairs]]` combo including metadata columns)
+    /// carry the model.
+    ///
+    /// Each source is pinned in its OWN workflow so a fixture cannot be
+    /// satisfied through an incidental fan-out over another source (final
+    /// delta review: the earlier combined fixture's "scatter" rules also
+    /// fanned out over the pair metadata `log`).
     #[test]
     fn e024_shadow_model_survives_expansion_for_envvars_and_params() {
-        let toml = r#"
+        let expanded_findings = |toml: &str| {
+            let mut config = WorkflowConfig::parse(toml).unwrap();
+            config.expand_wildcards().unwrap();
+            reserved_placeholder_findings(&config)
+        };
+
+        // 1. Pure scatter, no pairs/groups/values anywhere in the workflow.
+        let findings = expanded_findings(
+            r#"
             [workflow]
-            name = "test"
-
-            [[sample_groups]]
-            name = "cohort"
-            samples = ["S1"]
-            metadata = { log = "sample-log" }
-
-            [[pairs]]
-            pair_id = "P1"
-            experiment = "S1"
-            control = "S2"
-            metadata = { log = "pair-log" }
+            name = "scatter-only"
 
             [[rules]]
             name = "env_rule"
@@ -5125,59 +5127,136 @@ mod tests {
             params = { label = "{log}" }
             shell = "echo {params.label} > param_{log}.txt"
             scatter = { variable = "log", values = ["a", "b"] }
+        "#,
+        );
+        assert!(findings.is_empty(), "pure scatter: {findings:?}");
+
+        // 2. Pure [[sample_groups]] metadata, no scatter.
+        let findings = expanded_findings(
+            r#"
+            [workflow]
+            name = "group-only"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
 
             [[rules]]
-            name = "group_env"
+            name = "env_rule"
             output = ["group_{sample}.txt"]
             shell = "echo $EXTRA > group_{sample}.txt"
             envvars = { EXTRA = "{log}" }
 
             [[rules]]
-            name = "group_param"
+            name = "param_rule"
             output = ["gparam_{sample}.txt"]
             params = { label = "{log}" }
             shell = "echo {params.label} > gparam_{sample}.txt"
+        "#,
+        );
+        assert!(findings.is_empty(), "group metadata: {findings:?}");
+
+        // 3. Pure [[pairs]] metadata, no scatter.
+        let findings = expanded_findings(
+            r#"
+            [workflow]
+            name = "pair-only"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { log = "pair-log" }
 
             [[rules]]
-            name = "pair_env"
+            name = "env_rule"
             output = ["pair_{pair_id}.txt"]
             shell = "echo $EXTRA > pair_{pair_id}.txt"
             envvars = { EXTRA = "{log}" }
 
             [[rules]]
-            name = "pair_param"
+            name = "param_rule"
             output = ["pparam_{pair_id}.txt"]
             params = { label = "{log}" }
             shell = "echo {params.label} > pparam_{pair_id}.txt"
-        "#;
-        let config = WorkflowConfig::parse(toml).unwrap();
-        assert!(
-            reserved_placeholder_findings(&config).is_empty(),
-            "the unexpanded model already binds the fan-out names"
+        "#,
         );
-        let mut expanded = config.clone();
-        expanded.expand_wildcards().unwrap();
-        assert!(
-            reserved_placeholder_findings(&expanded).is_empty(),
-            "the recorded per-instance bindings must survive expansion: {:?}",
-            reserved_placeholder_findings(&expanded)
-        );
+        assert!(findings.is_empty(), "pair metadata: {findings:?}");
 
-        // Control: without a scatter (or any other binding source) the same
-        // envvars value is a true defect after expansion too.
+        // 4. [[sample_groups]] metadata × scatter over a DIFFERENT
+        //    variable: the pre-scatter combo must survive the scatter
+        //    rename, or both the plan gate and the runtime substitution
+        //    lose the metadata value (final delta review).
         let toml = r#"
             [workflow]
-            name = "test"
+            name = "group-scatter"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
+
+            [[rules]]
+            name = "env_rule"
+            output = ["scenv_{sample}_{chunk}.txt"]
+            shell = "echo $EXTRA > scenv_{sample}_{chunk}.txt"
+            envvars = { EXTRA = "{log}" }
+            scatter = { variable = "chunk", values = ["a", "b"] }
+
+            [[rules]]
+            name = "param_rule"
+            output = ["scparam_{sample}_{chunk}.txt"]
+            params = { label = "{log}" }
+            shell = "echo {params.label} > scparam_{sample}_{chunk}.txt"
+            scatter = { variable = "chunk", values = ["a", "b"] }
+        "#;
+        let mut config = WorkflowConfig::parse(toml).unwrap();
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert!(
+            findings.is_empty(),
+            "group metadata + scatter: {findings:?}"
+        );
+        // The scattered instance really carries BOTH bindings — the model
+        // the executor's substitution floor reads.
+        let scattered = config
+            .rules
+            .iter()
+            .find(|rule| rule.name.starts_with("env_rule") && rule.name.ends_with("_a"))
+            .expect("the env_rule scatter instance exists");
+        let bindings = config.instance_bindings(&scattered.name);
+        assert_eq!(
+            bindings.get("log").map(String::as_str),
+            Some("sample-log"),
+            "the metadata binding must survive the scatter rename: {bindings:?}"
+        );
+        assert_eq!(
+            bindings.get("chunk").map(String::as_str),
+            Some("a"),
+            "the scatter variable stays bound: {bindings:?}"
+        );
+
+        // 5. Negative (over-approximation): the metadata column exists
+        //    workflow-wide, but the rule never fans out (no trigger uses
+        //    it) — `{log}` stays a true defect after expansion.
+        let findings = expanded_findings(
+            r#"
+            [workflow]
+            name = "metadata-not-a-source"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
 
             [[rules]]
             name = "plain"
             output = ["plain.txt"]
             shell = "echo $EXTRA > plain.txt"
             envvars = { EXTRA = "{log}" }
-        "#;
-        let mut expanded = WorkflowConfig::parse(toml).unwrap();
-        expanded.expand_wildcards().unwrap();
-        let findings = reserved_placeholder_findings(&expanded);
+        "#,
+        );
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].contains("envvars value"), "{findings:?}");
     }

@@ -1356,6 +1356,18 @@ impl WorkflowConfig {
                     scatter_bindings.insert(scatter.variable.clone(), val.clone());
                     self.expansion_values
                         .insert(scattered_rule.name.clone(), scatter_bindings);
+                    // The pair/group combo the pre-scatter fan-out recorded
+                    // (`expansion_pairs`, metadata columns included) must
+                    // survive the rename too: `instance_bindings` — the
+                    // values ∪ pairs union the executor's substitution and
+                    // the E024 shadow check share — reads it, so dropping it
+                    // left a scattered instance's envvars/parameter values
+                    // with literal `{meta…}`-style tokens (issue #1463 final
+                    // delta review).
+                    if let Some(pair_bindings) = self.expansion_pairs.get(&rule.name).cloned() {
+                        self.expansion_pairs
+                            .insert(scattered_rule.name.clone(), pair_bindings);
+                    }
                     self.expansion_templates
                         .insert(scattered_rule.name.clone(), rule.name.clone());
 

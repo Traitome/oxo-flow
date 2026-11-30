@@ -876,15 +876,21 @@ impl WorkflowConfig {
         self.rules.iter().find(|r| r.name == name)
     }
 
-    /// Per-instance wildcard bindings: the union of the `[[values]]`
-    /// table bindings and the `[[pairs]]` bindings for this instance
-    /// name (runtime-discovered fan-out reconstruction, issue #227 item 5).
+    /// Per-instance wildcard bindings: the union of `expansion_values`
+    /// (the `[[values]]` combo, plus the scatter variable on a scattered
+    /// instance) and `expansion_pairs` (the full combo of the `[[pairs]]`
+    /// OR `[[sample_groups]]` branch — `pair_id`/`experiment`/`control`,
+    /// `group`/`sample`, and every metadata column; carried across a
+    /// subsequent scatter rename) for this instance name
+    /// (runtime-discovered fan-out reconstruction, issue #227 item 5).
     ///
-    /// Public so the CLI/web run loop can hand each expanded instance's
-    /// bindings to the executor's substitution-floor check (issue #276):
-    /// these are exactly the values a samplesheet or discovered filename
-    /// can carry, and they are baked into the instance's shell text at
-    /// expansion time rather than travelling in the `config.*` map.
+    /// This is the ONE model the CLI/web run loop hands the executor's
+    /// substitution-floor check (issue #276) and the model the static E024
+    /// shadow check reads (`fanout_bound_names`), so a samplesheet or
+    /// discovered filename value and the placeholder gate can never
+    /// disagree: these are exactly the values baked into the instance's
+    /// shell text at expansion time rather than travelling in the
+    /// `config.*` map.
     pub fn instance_bindings(&self, name: &str) -> crate::wildcard::WildcardValues {
         let mut bindings = crate::wildcard::WildcardValues::new();
         if let Some(values) = self.expansion_values.get(name) {

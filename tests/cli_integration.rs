@@ -13009,6 +13009,60 @@ fn e024_scope_matches_the_runtime_gate() {
     .unwrap();
     check_all_commands(&pair_metadata, true, "pairs metadata log");
 
+    // Metadata × scatter over a DIFFERENT variable: the pre-scatter
+    // pair/group combo must survive the scatter rename, or both the plan
+    // gate and the runtime substitution lose the metadata value (final
+    // delta review). The produced files prove the RENDERED value, not
+    // just the exit status.
+    let group_scatter = dir.path().join("group_scatter.oxoflow");
+    fs::write(
+        &group_scatter,
+        "[workflow]\nname = \"group-scatter\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"env_rule\"\noutput = [\"scenv_{sample}_{chunk}.txt\"]\n\
+         shell = \"echo $EXTRA > scenv_{sample}_{chunk}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\
+         scatter = { variable = \"chunk\", values = [\"a\", \"b\"] }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"scparam_{sample}_{chunk}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > scparam_{sample}_{chunk}.txt\"\n\
+         scatter = { variable = \"chunk\", values = [\"a\", \"b\"] }\n",
+    )
+    .unwrap();
+    check_all_commands(&group_scatter, true, "sample_groups metadata x scatter");
+    for file in ["scenv_S1_a.txt", "scparam_S1_a.txt"] {
+        let path = dir.path().join(file);
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{} was not produced: {err}", path.display()));
+        assert_eq!(
+            content.trim(),
+            "sample-log",
+            "{file} must render the metadata value, got {content:?}"
+        );
+    }
+
+    // Negative (over-approximation): a metadata column named like a
+    // reserved token exists WORKFLOW-WIDE, but the rule never fans out
+    // (no trigger text names it) — the token stays a true defect and all
+    // four commands reject it.
+    let metadata_no_fanout = dir.path().join("metadata_no_fanout.oxoflow");
+    fs::write(
+        &metadata_no_fanout,
+        "[workflow]\nname = \"metadata-no-fanout\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"plain\"\noutput = [\"plain.txt\"]\n\
+         shell = \"echo $EXTRA > plain.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n",
+    )
+    .unwrap();
+    check_all_commands(
+        &metadata_no_fanout,
+        false,
+        "metadata column without fan-out",
+    );
+
     // A token with NO binding source still fails all four commands.
     let no_source = dir.path().join("no_source_env.oxoflow");
     fs::write(

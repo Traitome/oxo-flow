@@ -2635,10 +2635,15 @@ pub struct WorkflowConfig {
     #[serde(skip)]
     pub expansion_values: HashMap<String, crate::wildcard::WildcardValues>,
 
-    /// Populated by [`WorkflowConfig::expand_wildcards`] (pair fan-out)
-    /// and consumed the same way: `{pair_id}` (and the other pair
-    /// wildcards) inside an `expand_inputs` pattern resolve to the
-    /// instance's own pair. Never serialized — user TOML cannot set it.
+    /// Populated by [`WorkflowConfig::expand_wildcards`] for BOTH fan-out
+    /// branches that carry a combo: `[[pairs]]` and `[[sample_groups]]`
+    /// (the full combo, including `pair_id`/`experiment`/`control`,
+    /// `group`/`sample`, and every metadata column). Consumed when
+    /// resolving `expand_inputs` patterns per instance, carried across a
+    /// subsequent scatter rename, and unioned with `expansion_values` by
+    /// [`WorkflowConfig::instance_bindings`] — the model the executor's
+    /// substitution floor and the static E024 shadow check share. Never
+    /// serialized — user TOML cannot set it.
     #[serde(skip)]
     pub expansion_pairs: HashMap<String, crate::wildcard::WildcardValues>,
 
