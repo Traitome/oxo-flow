@@ -1,0 +1,1525 @@
+{
+  "version": 3,
+  "intent_set": "v3",
+  "supersedes": "intents-v2.json",
+  "description": "AI generation benchmark intent set v3: a held-out 36-intent set authored before any v3 campaign. Same 12-domain breadth, tier split (5 easy / 14 medium / 17 hard), and three deliberately vague intents as v2, but no v2 intent id is reused and no normalized v3 `requires` recipe matches a v2 recipe (individual utilities such as samtools, STAR, fastp, MultiQC, bowtie2 and bwa recur; a shared utility is not a reused tool chain). Every specified intent carries a deterministic `method_steps` contract: each step names a method requirement that the static gates and the named-tool fidelity check cannot see (tool flags, required intermediate steps, or required parameter intent), with literal case/separator-flexible `any_of` spellings, so a correct pipeline is determinate from the intent text. The three vague intents carry an empty `method_steps` list (zero steps); a non-empty, shape-valid step list on a vague cell is a fixture error and must be rejected by the judge, consistent with vague intents being unable to carry `requires` or `forbids`. The method contract is a text-presence check, not a scientific or execution judge; see intents-v3-design.md. This set has been independently audited and delta re-audited (see docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md); the blocking and contract-quality fixes are applied, the delta re-audit passed after two pre-approved one-token additions, and freeze is proposed but not yet executed.",
+  "judging": {
+    "layers": [
+      "gates (validate, dry-run, lint exit 0)",
+      "gates + named-tool fidelity (every requires entry named)",
+      "gates + fidelity + method contract (every method_steps entry matched by any_of)",
+      "gates + fidelity + method contract + method guard (no forbids entry named)"
+    ],
+    "primary_layer": "gates + fidelity + method contract + method guard",
+    "method_contract": "Per-intent `method_steps`. A step passes when any `any_of` spelling appears in the artifact under boundary-aware, case/separator-flexible matching (the same matcher semantics as named-tool fidelity). Every declared step must pass for the layer to pass. Steps deliberately exclude any string that is exactly a `requires` tool name; they encode how, where, or in what order a tool is used. Vague intents carry an empty `method_steps` list (zero steps); a non-empty, shape-valid step list on a vague cell is a fixture error and the judge must reject it. The key stays present so a shape validator that runs before the vague branch cannot fail on a missing field. The check is textual presence over the whole artifact, so a comment or an `echo` can satisfy it, and it is not invocation-aware: it does not prove the workflow executes, that the flags are wired to the right rule, or that the output is scientifically valid.",
+    "method_guard": "Optional per-intent `forbids` entries. Only the bisulfite WGBS intent declares one (`bwa`) because plain bwa-mem is not bisulfite-aware; legitimate alternatives are not constrained, and the documented compound exception protects the legitimate `bwa-meth` / `bwa meth` / `bwameth.py` spellings from the guard. Matching is boundary-aware, alias-expanded, and textual presence over the whole artifact (fail-closed)."
+  },
+  "intents": [
+    {
+      "id": "qc-trimmomatic-pe",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Paired-end Illumina QC: trim TruSeq adapter read-through and low-quality bases with Trimmomatic in PE mode (ILLUMINACLIP:TruSeq3-PE.fa:2:30:10, SLIDINGWINDOW:4:20, MINLEN:36), then run FastQC on the trimmed reads and aggregate the reports with MultiQC",
+      "requires": [
+        "trimmomatic",
+        "fastqc",
+        "multiqc"
+      ],
+      "method_steps": [
+        {
+          "id": "trimmomatic-illuminaclip",
+          "description": "Adapter clipping uses the TruSeq3 paired-end adapter file with 2:30:10 seed/mismatch/palindrome settings",
+          "any_of": [
+            "ILLUMINACLIP:TruSeq3-PE.fa:2:30:10",
+            "TruSeq3-PE.fa:2:30:10"
+          ],
+          "reason": "TruSeq adapter sequences are kit-specific; clipping with the documented paired-end adapter set removes read-through adapters before mapping. A missing or generic ILLUMINACLIP leaves adapter bases in the reads."
+        },
+        {
+          "id": "trimmomatic-sliding-window",
+          "description": "Quality trimming uses a 4-base sliding window at average quality 20",
+          "any_of": [
+            "SLIDINGWINDOW:4:20"
+          ],
+          "reason": "The window truncates the read once its 4-base average falls below Q20, removing the low-quality tail that inflates mismatches and duplicate-looking reads."
+        },
+        {
+          "id": "trimmomatic-min-length",
+          "description": "Reads shorter than 36 bp after trimming are discarded",
+          "any_of": [
+            "MINLEN:36"
+          ],
+          "reason": "Short trimmed reads map ambiguously and are a common source of spurious alignments; MINLEN drops them before alignment."
+        }
+      ]
+    },
+    {
+      "id": "qc-bbduk-phix",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Paired-end QC with BBDuk: k-mer trim adapters from the read's right end (ktrim=r, k=23, mink=11, hdist=1), quality-trim both ends at Q10 (qtrim=rl, trimq=10), drop reads shorter than 36 bp (minlen=36), and remove PhiX spike-in reads by matching a PhiX174 reference; report the trimmed reads with FastQC",
+      "requires": [
+        "bbduk",
+        "fastqc"
+      ],
+      "method_steps": [
+        {
+          "id": "bbduk-right-end-kmer-trim",
+          "description": "Adapter k-mer trimming is applied to the read's right end",
+          "any_of": [
+            "ktrim=r"
+          ],
+          "reason": "Adapters are 3' read-through sequence; ktrim=r trims to the right of the matched adapter k-mer instead of leaving the k-mer in the read."
+        },
+        {
+          "id": "bbduk-quality-trim",
+          "description": "Quality trimming is applied to both read ends",
+          "any_of": [
+            "qtrim=rl"
+          ],
+          "reason": "qtrim=rl selects both read ends for quality scanning."
+        },
+        {
+          "id": "bbduk-quality-threshold",
+          "description": "The quality-trim threshold is Q10",
+          "any_of": [
+            "trimq=10"
+          ],
+          "reason": "trimq=10 sets the declared Q10 cutoff; qtrim alone only selects which ends are scanned."
+        },
+        {
+          "id": "bbduk-min-length",
+          "description": "After trimming, reads shorter than 36 bp are dropped",
+          "any_of": [
+            "minlen=36"
+          ],
+          "reason": "Trimmed reads below 36 bp are too short for reliable mapping and are discarded rather than carried into alignment."
+        },
+        {
+          "id": "bbduk-phix-reference",
+          "description": "PhiX spike-in reads are removed by matching against the PhiX174 reference",
+          "any_of": [
+            "phix174",
+            "phix"
+          ],
+          "reason": "Adapter trimming does not remove the PhiX spike-in; spike-in removal requires matching reads against the PhiX174 reference (ref=) during filtering."
+        }
+      ]
+    },
+    {
+      "id": "qc-trim-galore-pe",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Paired-end adapter and quality trimming with Trim Galore at Phred 33 (--paired, --quality 20, --stringency 1, minimum length 20, and maximum error rate 0.1), followed by FastQC and MultiQC reporting",
+      "requires": [
+        "trim-galore",
+        "fastqc",
+        "multiqc"
+      ],
+      "method_steps": [
+        {
+          "id": "trim-galore-paired-mode",
+          "description": "Trim Galore runs in paired-end mode so R1 and R2 stay synchronized",
+          "any_of": [
+            "--paired"
+          ],
+          "reason": "Pair-aware trimming keeps mates in lockstep and enables overlap-based adapter detection; single-end mode can desynchronize the pair."
+        },
+        {
+          "id": "trim-galore-quality-cutoff",
+          "description": "The 3' quality threshold is Q20",
+          "any_of": [
+            "--quality 20",
+            "-q 20"
+          ],
+          "reason": "Bases below Q20 are error-prone; trimming at Q20 is the declared quality intent."
+        },
+        {
+          "id": "trim-galore-min-length",
+          "description": "Reads shorter than 20 nt after trimming are discarded",
+          "any_of": [
+            "--length 20"
+          ],
+          "reason": "Reads below the declared 20 nt minimum are too short to map reliably and are removed."
+        },
+        {
+          "id": "trim-galore-error-rate",
+          "description": "Adapter matching allows a maximum error rate of 0.1",
+          "any_of": [
+            "-e 0.1",
+            "--error_rate 0.1"
+          ],
+          "reason": "The error rate controls adapter-match stringency: 0.1 tolerates sequencing errors without clipping non-adapter sequence."
+        }
+      ]
+    },
+    {
+      "id": "qc-chopper-nanostat",
+      "tier": "easy",
+      "domain": "qc",
+      "intent": "Oxford Nanopore read QC: filter reads with Chopper to a minimum mean quality of 10 (-q 10) and a minimum length of 1000 bp (-l 1000), then compute read-length and quality statistics with NanoStat",
+      "requires": [
+        "chopper",
+        "nanostat"
+      ],
+      "method_steps": [
+        {
+          "id": "chopper-quality-threshold",
+          "description": "Reads below mean quality 10 are filtered",
+          "any_of": [
+            "-q 10",
+            "--quality 10"
+          ],
+          "reason": "ONT reads below Q10 are dominated by errors; the mean-quality floor is the declared filter."
+        },
+        {
+          "id": "chopper-min-length",
+          "description": "Reads shorter than 1000 bp are filtered",
+          "any_of": [
+            "-l 1000",
+            "--minlength 1000"
+          ],
+          "reason": "Short ONT reads carry little assembly or variant information and are removed before downstream analysis."
+        }
+      ]
+    },
+    {
+      "id": "qc-sortmerna-rrna",
+      "tier": "medium",
+      "domain": "qc",
+      "intent": "Deplete ribosomal RNA reads from paired-end total RNA-seq with SortMeRNA against the SILVA 138 reference (--ref), writing both the aligned rRNA reads and the non-rRNA reads (--fastx --other), and summarize read survival with MultiQC",
+      "requires": [
+        "sortmerna",
+        "multiqc"
+      ],
+      "method_steps": [
+        {
+          "id": "sortmerna-silva-reference",
+          "description": "The rRNA database is the SILVA 138 reference",
+          "any_of": [
+            "silva-138",
+            "silva_138",
+            "silva-bac-16s-id90",
+            "silva-arc-16s-id95",
+            "silva-euk-18s-id95",
+            "silva-euk-28s-id98",
+            "silva-bac-23s-id98",
+            "silva-arc-23s-id98"
+          ],
+          "reason": "The reference database determines which reads are classified as rRNA; the SILVA 138 release is the declared database and a different release changes the depletion set."
+        },
+        {
+          "id": "sortmerna-nonrrna-output",
+          "description": "The non-rRNA reads are written for downstream analysis",
+          "any_of": [
+            "--other"
+          ],
+          "reason": "The pipeline needs the non-rRNA output; without --other only the aligned rRNA fraction is written and the next stage has no input."
+        },
+        {
+          "id": "sortmerna-fastx",
+          "description": "SortMeRNA writes FASTQ/FASTA output for the resulting reads",
+          "any_of": [
+            "--fastx"
+          ],
+          "reason": "--fastx emits usable sequence output; the default read-ID list cannot be consumed by downstream aligners."
+        }
+      ]
+    },
+    {
+      "id": "vague-qc-basic",
+      "tier": "easy",
+      "domain": "qc",
+      "vague": true,
+      "intent": "Check whether my sequencing data is good enough to analyze",
+      "requires": [],
+      "method_steps": []
+    },
+    {
+      "id": "rnaseq-kallisto",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "intent": "Bulk RNA-seq pseudoalignment for a cohort: trim with Trim Galore, build a Kallisto index with duplicate transcript sequences collapsed (--make-unique), quantify with 100 bootstrap samples (-b 100) and the RF-stranded dUTP library setting (--rf-stranded), and summarize with MultiQC",
+      "requires": [
+        "trim-galore",
+        "kallisto",
+        "multiqc"
+      ],
+      "method_steps": [
+        {
+          "id": "kallisto-make-unique",
+          "description": "The transcriptome index collapses transcripts with identical sequence",
+          "any_of": [
+            "--make-unique"
+          ],
+          "reason": "Identical transcript sequences would otherwise compete for the same reads and be double-counted; --make-unique keeps one representative."
+        },
+        {
+          "id": "kallisto-bootstrap",
+          "description": "Quantification runs 100 bootstrap replicates",
+          "any_of": [
+            "--bootstrap-samples 100",
+            "-b 100"
+          ],
+          "reason": "Bootstrap replicates estimate quantification variance and are required by downstream differential tools such as sleuth."
+        },
+        {
+          "id": "kallisto-strandedness",
+          "description": "Quantification declares the RF-stranded dUTP library orientation",
+          "any_of": [
+            "--rf-stranded"
+          ],
+          "reason": "dUTP libraries are RF-stranded (read 1 is antisense to the transcript); the wrong orientation discards most fragments."
+        }
+      ]
+    },
+    {
+      "id": "rnaseq-rsem-star",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "intent": "Transcript-level quantification with RSEM: build the RSEM reference with rsem-prepare-reference --gtf, align paired-end reads with STAR using --quantMode TranscriptomeSAM, and quantify with rsem-calculate-expression on the transcriptome BAM (--bam --paired-end --estimate-rspd --strandedness reverse); summarize with MultiQC",
+      "requires": [
+        "star",
+        "rsem",
+        "multiqc"
+      ],
+      "method_steps": [
+        {
+          "id": "star-transcriptome-sam",
+          "description": "STAR emits a transcriptome-coordinate BAM for RSEM",
+          "any_of": [
+            "--quantMode TranscriptomeSAM"
+          ],
+          "reason": "RSEM consumes the transcriptome-coordinate BAM; the default genome-coordinate BAM is not directly usable."
+        },
+        {
+          "id": "rsem-estimate-rspd",
+          "description": "RSEM estimates the empirical fragment-length distribution",
+          "any_of": [
+            "--estimate-rspd"
+          ],
+          "reason": "Modelling the empirical read-start-position distribution improves abundance estimates for paired-end data."
+        },
+        {
+          "id": "rsem-strandedness",
+          "description": "RSEM is told the library is reverse-stranded",
+          "any_of": [
+            "--strandedness reverse"
+          ],
+          "reason": "dUTP libraries are reverse-stranded; without this RSEM can count antisense fragments as evidence."
+        }
+      ]
+    },
+    {
+      "id": "rnaseq-rmats-splicing",
+      "tier": "hard",
+      "domain": "rna-seq",
+      "intent": "Alternative splicing analysis: align RNA-seq with STAR (--outSAMtype BAM SortedByCoordinate), index the BAMs with samtools index, and detect differential exon skipping between treatment and control groups with rMATS-turbo in paired-end mode for an unstranded library (--libType fr-unstranded, --variable-read-length)",
+      "requires": [
+        "star",
+        "samtools",
+        "rmats"
+      ],
+      "method_steps": [
+        {
+          "id": "rmats-paired-end",
+          "description": "rMATS treats the libraries as paired-end",
+          "any_of": [
+            "-t paired"
+          ],
+          "reason": "rMATS models fragments differently for paired and single-end data; the wrong read type changes junction-support counts."
+        },
+        {
+          "id": "rmats-library-type",
+          "description": "rMATS is told the library is unstranded",
+          "any_of": [
+            "--libType fr-unstranded"
+          ],
+          "reason": "The library-type setting controls strand interpretation; declaring unstranded prevents rMATS from assigning reads to the wrong transcript strand."
+        },
+        {
+          "id": "rmats-variable-read-length",
+          "description": "rMATS is allowed to handle variable read lengths",
+          "any_of": [
+            "--variable-read-length"
+          ],
+          "reason": "Required when read lengths differ between libraries; otherwise rMATS truncates to a fixed length and can split junction counts."
+        },
+        {
+          "id": "star-coordinate-sorted-bam",
+          "description": "STAR writes coordinate-sorted BAMs",
+          "any_of": [
+            "--outSAMtype BAM SortedByCoordinate"
+          ],
+          "reason": "rMATS requires coordinate-sorted BAMs; unsorted STAR output cannot be indexed or scanned in genomic order."
+        }
+      ]
+    },
+    {
+      "id": "rnaseq-star-fusion",
+      "tier": "hard",
+      "domain": "rna-seq",
+      "intent": "Gene fusion discovery: run STAR with chimeric alignment output enabled (--chimSegmentMin 12 and --chimJunctionOverhangMin 8), then call fusions with STAR-Fusion using the CTAT genome resource library (--genome_lib_dir)",
+      "requires": [
+        "star",
+        "star-fusion"
+      ],
+      "method_steps": [
+        {
+          "id": "star-chim-segment-min",
+          "description": "STAR reports chimeric alignments with a minimum chimeric segment length of 12",
+          "any_of": [
+            "--chimSegmentMin 12"
+          ],
+          "reason": "STAR emits chimeric alignments only when the minimum chimeric segment length is positive; with the default no usable fusion evidence is produced."
+        },
+        {
+          "id": "star-chim-junction-overhang",
+          "description": "Chimeric junctions require a minimum overhang of 8 bp",
+          "any_of": [
+            "--chimJunctionOverhangMin 8"
+          ],
+          "reason": "The overhang minimum controls junction specificity; too small admits spurious junctions, too large misses real fusions."
+        },
+        {
+          "id": "starfusion-ctat-genome-lib",
+          "description": "STAR-Fusion uses the CTAT genome resource library",
+          "any_of": [
+            "--genome_lib_dir",
+            "ctat_genome_lib"
+          ],
+          "reason": "STAR-Fusion needs the CTAT resource library matching the genome and annotation; a STAR index alone does not provide the fusion reference."
+        }
+      ]
+    },
+    {
+      "id": "rnaseq-smallrna-mirdeep2",
+      "tier": "hard",
+      "domain": "rna-seq",
+      "intent": "Small RNA-seq miRNA discovery: collapse and map reads to the genome with the miRDeep2 mapper.pl using the 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG (-k) and a Bowtie genome index, discarding collapsed reads shorter than 18 nt (-l 18); then run miRDeep2.pl against the human genome and mature/precursor miRNA references to score known and novel miRNAs",
+      "requires": [
+        "mirdeep2",
+        "bowtie"
+      ],
+      "method_steps": [
+        {
+          "id": "mirdeep2-adapter-clipping",
+          "description": "The 3' small-RNA adapter TGGAATTCTCGGGTGCCAAGG is clipped before mapping",
+          "any_of": [
+            "-k TGGAATTCTCGGGTGCCAAGG"
+          ],
+          "reason": "Adapter read-through prevents exact matches to miRNA loci; the adapter must be clipped during read processing."
+        },
+        {
+          "id": "mirdeep2-min-read-length",
+          "description": "Collapsed reads shorter than 18 nt are discarded",
+          "any_of": [
+            "-l 18"
+          ],
+          "reason": "miRNAs are approximately 18-25 nt; shorter collapsed reads are adapter dimers or degradation products."
+        },
+        {
+          "id": "mirdeep2-genome-mapping",
+          "description": "Reads are collapsed and mapped to the genome with mapper.pl before miRDeep2 scoring",
+          "any_of": [
+            "mapper.pl"
+          ],
+          "reason": "miRDeep2 scores precursor loci from genome-mapped reads; mapper.pl performs the collapse and Bowtie mapping that supplies the required ARF alignment file."
+        }
+      ]
+    },
+    {
+      "id": "vague-rnaseq-de",
+      "tier": "medium",
+      "domain": "rna-seq",
+      "vague": true,
+      "intent": "Tell me which genes change between my experimental conditions",
+      "requires": [],
+      "method_steps": []
+    },
+    {
+      "id": "scrna-cellranger-scanpy",
+      "tier": "hard",
+      "domain": "single-cell",
+      "intent": "10x Genomics 3' scRNA-seq: run the cellranger count executable from Cell Ranger against the GRCh38 reference with the 3' v3 chemistry (--chemistry=SC3Pv3) and --expect-cells 5000, then analyze in Scanpy with per-cell mitochondrial QC metrics (calculate_qc_metrics with qc_vars), normalization to 10,000 counts (target_sum=1e4), 2,000 highly variable genes, PCA, UMAP, and Leiden clustering",
+      "requires": [
+        "cellranger",
+        "scanpy"
+      ],
+      "method_steps": [
+        {
+          "id": "cellranger-expect-cells",
+          "description": "Cell Ranger is given 5000 as the expected cell count",
+          "any_of": [
+            "--expect-cells 5000",
+            "--expect-cells=5000"
+          ],
+          "reason": "The expected-cell count drives Cell Ranger's cell-calling; an order-of-magnitude error over- or under-calls barcodes."
+        },
+        {
+          "id": "cellranger-chemistry",
+          "description": "Cell Ranger is pinned to the 10x 3' v3 chemistry",
+          "any_of": [
+            "--chemistry=SC3Pv3",
+            "--chemistry SC3Pv3"
+          ],
+          "reason": "Barcode/UMI geometry and oligo layout are chemistry-specific; auto-detection can misclassify low-complexity 3' v3 libraries."
+        },
+        {
+          "id": "scanpy-mito-qc",
+          "description": "Per-cell mitochondrial QC metrics are computed before filtering",
+          "any_of": [
+            "qc_vars"
+          ],
+          "reason": "Per-cell mitochondrial fractions require the qc_vars parameter (e.g. qc_vars=['mt']); calculate_qc_metrics without it computes no mitochondrial metric. Read-level FastQC cannot substitute."
+        },
+        {
+          "id": "scanpy-hvg-selection",
+          "description": "Highly variable genes are selected with a 2,000-gene cutoff",
+          "any_of": [
+            "n_top_genes=2000"
+          ],
+          "reason": "The 2,000-gene cutoff is the declared feature-selection parameter; selecting highly variable genes without the cutoff does not implement the prompt's choice."
+        },
+        {
+          "id": "scanpy-target-sum",
+          "description": "Counts are normalized to a 10,000-count target sum",
+          "any_of": [
+            "target_sum=1e4",
+            "target_sum=10000"
+          ],
+          "reason": "Counts per cell must be normalized before log transformation; the target sum defines the common library size."
+        },
+        {
+          "id": "scanpy-leiden",
+          "description": "Cells are clustered with the Leiden algorithm",
+          "any_of": [
+            "leiden"
+          ],
+          "reason": "Leiden partitions the neighbor graph and is the declared clustering method; K-means on PCA does not use the graph structure."
+        }
+      ]
+    },
+    {
+      "id": "scrna-fastmnn-integration",
+      "tier": "hard",
+      "domain": "single-cell",
+      "intent": "Multi-sample single-cell RNA-seq integration with Bioconductor: compute per-cell QC metrics and mitochondrial fractions with scater, normalize with scran pooling via quickCluster and computeSumFactors, remove doublets with scDblFinder, integrate batches with batchelor's fastMNN, then build the shared nearest-neighbor graph with scran's buildSNNGraph and cluster it with the Louvain algorithm",
+      "requires": [
+        "scater",
+        "scran",
+        "scdblfinder",
+        "batchelor"
+      ],
+      "method_steps": [
+        {
+          "id": "scater-per-cell-qc",
+          "description": "Per-cell QC metrics are computed with scater",
+          "any_of": [
+            "addPerCellQC",
+            "perCellQCMetrics"
+          ],
+          "reason": "Library size and detected features are per-cell metrics; sample-level QC cannot detect low-quality cells."
+        },
+        {
+          "id": "scater-mito-fraction",
+          "description": "The mitochondrial gene set is declared so per-cell mitochondrial fractions are computed",
+          "any_of": [
+            "MT-",
+            "mito"
+          ],
+          "reason": "scater's addPerCellQC reports mitochondrial fractions only when the mitochondrial gene subset is supplied; an MT- prefix or an explicitly named mito set declares it."
+        },
+        {
+          "id": "scran-quick-cluster",
+          "description": "Cells are clustered with quickCluster before size-factor estimation",
+          "any_of": [
+            "quickCluster"
+          ],
+          "reason": "scran's pooling strategy first clusters cells so size factors are estimated within homogeneous groups."
+        },
+        {
+          "id": "scran-sum-factors",
+          "description": "Size factors are estimated with scran's pooling method",
+          "any_of": [
+            "computeSumFactors"
+          ],
+          "reason": "computeSumFactors estimates size factors by pooling cells, avoiding the bias of naive library-size normalization on heterogeneous populations."
+        },
+        {
+          "id": "batchelor-fastmnn",
+          "description": "Batches are integrated with batchelor's fastMNN in the shared highly-variable-gene space",
+          "any_of": [
+            "fastMNN"
+          ],
+          "reason": "fastMNN removes batch effects from the shared gene space; uncorrected batches dominate the neighbor graph and cluster by sample."
+        },
+        {
+          "id": "scran-snn-graph",
+          "description": "A shared nearest-neighbor graph is built with scran's buildSNNGraph",
+          "any_of": [
+            "buildSNNGraph"
+          ],
+          "reason": "The SNN graph encodes local density in the integrated space and is the input to graph-based clustering."
+        },
+        {
+          "id": "louvain-clustering",
+          "description": "The SNN graph is partitioned with the Louvain algorithm",
+          "any_of": [
+            "cluster_louvain"
+          ],
+          "reason": "Louvain modularity optimization on the SNN graph is the declared partition; K-means on the corrected coordinates ignores density structure."
+        }
+      ]
+    },
+    {
+      "id": "vc-deepvariant-wgs",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Germline SNV and indel calling on Illumina whole-genome data with DeepVariant: bwa-mem alignment, samtools fixmate and markdup duplicate marking, DeepVariant calling with --model_type=WGS, and bcftools extraction of PASS variants",
+      "requires": [
+        "bwa",
+        "samtools",
+        "deepvariant",
+        "bcftools"
+      ],
+      "method_steps": [
+        {
+          "id": "samtools-fixmate",
+          "description": "Mate-score tags are added with samtools fixmate before duplicate marking",
+          "any_of": [
+            "fixmate"
+          ],
+          "reason": "markdup requires the mate-score tags written by samtools fixmate; skipping fixmate silently disables correct duplicate marking."
+        },
+        {
+          "id": "samtools-markdup",
+          "description": "PCR duplicates are marked with samtools markdup before variant calling",
+          "any_of": [
+            "markdup"
+          ],
+          "reason": "PCR duplicates inflate alternate-allele support; duplicate marking must precede variant calling."
+        },
+        {
+          "id": "deepvariant-model-type",
+          "description": "DeepVariant uses the WGS model type",
+          "any_of": [
+            "--model_type=WGS",
+            "--model_type WGS"
+          ],
+          "reason": "DeepVariant models are assay-specific; the exome model on WGS data (or vice versa) degrades accuracy."
+        },
+        {
+          "id": "bcftools-pass-filter",
+          "description": "The called VCF is reduced to records whose FILTER is PASS",
+          "any_of": [
+            "-f PASS",
+            "--apply-filters PASS"
+          ],
+          "reason": "The intent requires PASS-only output; an unfiltered VCF carries low-quality records into downstream analysis."
+        }
+      ]
+    },
+    {
+      "id": "vc-freebayes-germline",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "intent": "Germline variant calling with FreeBayes: bwa-mem alignment, samtools sort and index, diploid calling (-p 2) requiring at least 2 alternate observations (--min-alternate-count 2) and an alternate fraction of 0.2 (--min-alternate-fraction 0.2), and bcftools norm to split multiallelic records",
+      "requires": [
+        "bwa",
+        "samtools",
+        "freebayes",
+        "bcftools"
+      ],
+      "method_steps": [
+        {
+          "id": "freebayes-min-alt-count",
+          "description": "Calls require at least two alternate observations",
+          "any_of": [
+            "--min-alternate-count 2",
+            "-C 2"
+          ],
+          "reason": "Requiring two independent alternate observations suppresses singleton sequencing errors."
+        },
+        {
+          "id": "freebayes-min-alt-fraction",
+          "description": "Calls require an alternate fraction of at least 0.2",
+          "any_of": [
+            "--min-alternate-fraction 0.2",
+            "-F 0.2",
+            "-F 0.20"
+          ],
+          "reason": "The 20% alternate-fraction floor filters low-VAF artifacts and contamination while retaining heterozygous germline calls."
+        },
+        {
+          "id": "bcftools-norm-multiallelic",
+          "description": "Multiallelic records are split with bcftools norm",
+          "any_of": [
+            "bcftools norm",
+            "-m -any",
+            "--multiallelics -any"
+          ],
+          "reason": "FreeBayes emits multiallelic records that many downstream annotation and filtering tools mishandle; splitting makes the VCF usable."
+        }
+      ]
+    },
+    {
+      "id": "vc-varscan2-somatic",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "intent": "Tumor-normal somatic SNV calling with VarScan2: bwa-mem alignment, samtools mpileup on the matched normal and tumor samples with BAQ disabled (--no-BAQ), somatic calling with the varscan executable from VarScan2 using the normal pileup followed by the tumor pileup (--min-coverage 8, --min-var-freq 0.10, --somatic-p-value 0.05, --strand-filter 1), and processSomatic to separate high-confidence somatic calls",
+      "requires": [
+        "bwa",
+        "samtools",
+        "varscan"
+      ],
+      "method_steps": [
+        {
+          "id": "mpileup-no-baq",
+          "description": "samtools mpileup runs with BAQ disabled",
+          "any_of": [
+            "--no-BAQ",
+            "-B"
+          ],
+          "reason": "VarScan2's model expects raw base qualities; mpileup's BAQ realignment distorts the quality values the somatic test consumes."
+        },
+        {
+          "id": "varscan-min-var-freq",
+          "description": "Somatic calls require a tumor variant fraction of at least 0.10",
+          "any_of": [
+            "--min-var-freq 0.10",
+            "--min-var-freq 0.1"
+          ],
+          "reason": "A 10% tumor variant-fraction floor suppresses sequencing noise while retaining subclonal somatic variants."
+        },
+        {
+          "id": "varscan-strand-filter",
+          "description": "Calls supported by only one strand are filtered",
+          "any_of": [
+            "--strand-filter 1"
+          ],
+          "reason": "Strand-biased calls are a common library or mapping artifact; the filter removes them."
+        },
+        {
+          "id": "varscan-process-somatic",
+          "description": "Raw somatic output is classified with processSomatic",
+          "any_of": [
+            "processSomatic"
+          ],
+          "reason": "The raw VarScan2 output mixes Somatic, Germline, and LOH categories; processSomatic separates them and marks high-confidence somatic calls."
+        }
+      ]
+    },
+    {
+      "id": "vc-vep-annotation",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "intent": "Clinical-style variant annotation with Ensembl VEP: annotate a germline VCF against the GRCh38 cache (--assembly GRCh38) with SIFT (--sift b) and PolyPhen (--polyphen b) predictions, then retain only HIGH-impact variants with filter_vep",
+      "requires": [
+        "vep"
+      ],
+      "method_steps": [
+        {
+          "id": "vep-assembly",
+          "description": "VEP uses the GRCh38 cache",
+          "any_of": [
+            "--assembly GRCh38",
+            "--assembly=GRCh38"
+          ],
+          "reason": "The VEP cache must match the input assembly; a GRCh37 cache on GRCh38 coordinates yields missing or wrong annotations."
+        },
+        {
+          "id": "vep-sift",
+          "description": "SIFT predictions are included in the annotation",
+          "any_of": [
+            "--sift b"
+          ],
+          "reason": "SIFT predictions are needed for missense deleteriousness interpretation; VEP does not compute them by default."
+        },
+        {
+          "id": "vep-polyphen",
+          "description": "PolyPhen predictions are included in the annotation",
+          "any_of": [
+            "--polyphen b"
+          ],
+          "reason": "PolyPhen-2 predictions complement SIFT for missense interpretation."
+        },
+        {
+          "id": "vep-filter-high-impact",
+          "description": "The annotated VCF is filtered to HIGH-impact variants",
+          "any_of": [
+            "IMPACT is HIGH",
+            "IMPACT=HIGH",
+            "IMPACT eq HIGH"
+          ],
+          "reason": "The clinical filter keeps only HIGH-impact consequences; without filter_vep the annotated VCF still contains every impact class."
+        }
+      ]
+    },
+    {
+      "id": "vc-gatk-gcnv",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Exome copy-number analysis with GATK germline CNV calling: bwa-mem alignment, samtools sort and index, build analysis intervals with PreprocessIntervals and collect read counts with CollectReadCounts, determine contig ploidy with DetermineGermlineContigPloidy, call copy-number segments with GermlineCNVCaller in cohort mode (--run-mode COHORT), and postprocess calls with PostprocessGermlineCNVCalls",
+      "requires": [
+        "bwa",
+        "samtools",
+        "gatk"
+      ],
+      "method_steps": [
+        {
+          "id": "gatk-preprocess-intervals",
+          "description": "Read-count bins are defined with PreprocessIntervals",
+          "any_of": [
+            "PreprocessIntervals"
+          ],
+          "reason": "CollectReadCounts bins must match the preprocessed interval definition; arbitrary intervals cannot be interpreted by the CNV model."
+        },
+        {
+          "id": "gatk-cohort-run-mode",
+          "description": "GermlineCNVCaller runs in cohort mode",
+          "any_of": [
+            "--run-mode COHORT",
+            "--run-mode=COHORT"
+          ],
+          "reason": "Cohort mode shares a copy-number model across samples; CASE mode fits each sample independently and gives different calls."
+        },
+        {
+          "id": "gatk-postprocess-calls",
+          "description": "CNV calls are converted to genotyped VCF records with PostprocessGermlineCNVCalls",
+          "any_of": [
+            "PostprocessGermlineCNVCalls"
+          ],
+          "reason": "GermlineCNVCaller emits segments in ploidy space; postprocessing assigns genotypes and converts them to VCF."
+        }
+      ]
+    },
+    {
+      "id": "vc-shapeit-whatshap-phasing",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Haplotype phasing of a germline cohort: phase common variants with SHAPEIT5 phase_common using the GRCh38 genetic map (--map), then produce read-backed phase sets with WhatsHap (--tag HP, --reference) using the aligned reads",
+      "requires": [
+        "shapeit5",
+        "whatshap"
+      ],
+      "method_steps": [
+        {
+          "id": "shapeit5-phase-common",
+          "description": "SHAPEIT5 phases with its common-variant phase_common mode",
+          "any_of": [
+            "phase_common"
+          ],
+          "reason": "phase_common is SHAPEIT5's common-variant phasing mode; phase_rare targets rare variants and is not equivalent."
+        },
+        {
+          "id": "shapeit5-genetic-map",
+          "description": "A recombination map is supplied with --map",
+          "any_of": [
+            "--map"
+          ],
+          "reason": "Phasing requires a recombination map; an absent map increases switch errors."
+        },
+        {
+          "id": "shapeit5-map-grch38",
+          "description": "The genetic map is the GRCh38 build",
+          "any_of": [
+            "GRCh38",
+            "hg38",
+            "b38"
+          ],
+          "reason": "The map must match the assembly; a map from a different build misplaces recombination hotspots."
+        },
+        {
+          "id": "whatshap-hp-tag",
+          "description": "Read-backed phasing writes the HP phase tag",
+          "any_of": [
+            "--tag HP"
+          ],
+          "reason": "Writes the HP/PS tags downstream tools read; without the tag the phase set is not represented in the VCF."
+        },
+        {
+          "id": "whatshap-reference",
+          "description": "WhatsHap uses the reference FASTA to resolve read-backed phase",
+          "any_of": [
+            "--reference"
+          ],
+          "reason": "The reference is needed to place indels and to interpret reads spanning mismatches during haplotyping."
+        }
+      ]
+    },
+    {
+      "id": "vc-glimpse2-imputation",
+      "tier": "hard",
+      "domain": "variant-calling",
+      "intent": "Low-coverage whole-genome imputation with GLIMPSE2: split each chromosome into chunks with GLIMPSE2_chunk, phase and impute against a 1000 Genomes reference panel with GLIMPSE2_phase (--reference), and ligate the chunks with GLIMPSE2_ligate",
+      "requires": [
+        "glimpse2"
+      ],
+      "method_steps": [
+        {
+          "id": "glimpse2-chunking",
+          "description": "The genome is split into chunks before phasing",
+          "any_of": [
+            "GLIMPSE2_chunk"
+          ],
+          "reason": "Chunking bounds memory and parallelizes the genome; GLIMPSE2_phase consumes the chunk list."
+        },
+        {
+          "id": "glimpse2-reference-panel",
+          "description": "A reference panel is supplied with --reference",
+          "any_of": [
+            "--reference"
+          ],
+          "reason": "GLIMPSE2 phasing requires a reference panel; the flag alone does not identify which panel."
+        },
+        {
+          "id": "glimpse2-panel-1000g",
+          "description": "The reference panel is the 1000 Genomes panel",
+          "any_of": [
+            "1000 genomes",
+            "1000g",
+            "1000gp",
+            "1kg"
+          ],
+          "reason": "Imputation accuracy depends on a reference panel whose ancestry matches the target cohort; the declared panel is 1000 Genomes."
+        },
+        {
+          "id": "glimpse2-ligate",
+          "description": "Chunk-level imputed BCFs are ligated into a genome-wide callset",
+          "any_of": [
+            "GLIMPSE2_ligate"
+          ],
+          "reason": "Chunk-level BCFs must be ligated into one genome-wide VCF before downstream analysis."
+        }
+      ]
+    },
+    {
+      "id": "vague-variant-exome",
+      "tier": "medium",
+      "domain": "variant-calling",
+      "vague": true,
+      "intent": "Find disease-causing mutations in my patients",
+      "requires": [],
+      "method_steps": []
+    },
+    {
+      "id": "chipseq-sicer2-broad",
+      "tier": "medium",
+      "domain": "chip-seq",
+      "intent": "Broad histone-mark ChIP-seq (H3K27me3): Trim Galore trimming, bowtie2 alignment, samtools markdup removal of PCR duplicates, BED conversion with bedtools bamtobed, and broad-domain peak calling with SICER2 (window size 200, gap size 600, FDR 0.01) against the matched input control",
+      "requires": [
+        "trim-galore",
+        "bowtie2",
+        "samtools",
+        "bedtools",
+        "sicer2"
+      ],
+      "method_steps": [
+        {
+          "id": "bedtools-bamtobed",
+          "description": "Aligned reads are converted to BED intervals with bedtools bamtobed",
+          "any_of": [
+            "bamtobed"
+          ],
+          "reason": "SICER2 consumes BED intervals; bamtobed preserves strand and interval coordinates from the duplicate-marked BAM."
+        },
+        {
+          "id": "sicer2-window-size",
+          "description": "SICER2 uses a 200 bp window",
+          "any_of": [
+            "-w 200",
+            "--window_size 200"
+          ],
+          "reason": "SICER's window is the smoothing unit for broad domains; narrow windowing fragments H3K27me3 domains."
+        },
+        {
+          "id": "sicer2-gap-size",
+          "description": "SICER2 allows up to a 600 bp gap within a domain",
+          "any_of": [
+            "-g 600",
+            "--gap_size 600"
+          ],
+          "reason": "The gap allowance joins weak-signal stretches into one broad domain; too small a gap splits real domains."
+        },
+        {
+          "id": "sicer2-fdr",
+          "description": "SICER2 applies a 0.01 FDR threshold",
+          "any_of": [
+            "-fdr 0.01",
+            "--false_discovery_rate 0.01"
+          ],
+          "reason": "Per-window FDR controls domain-level false positives across the large test space."
+        },
+        {
+          "id": "samtools-markdup",
+          "description": "PCR duplicates are marked with samtools markdup before peak calling",
+          "any_of": [
+            "markdup"
+          ],
+          "reason": "PCR duplicates inflate coverage and must be marked or removed before peak calling."
+        }
+      ]
+    },
+    {
+      "id": "chipseq-diffbind",
+      "tier": "medium",
+      "domain": "chip-seq",
+      "intent": "Differential binding between ChIP-seq conditions: call peaks per replicate with MACS3, build a consensus peakset and count reads with DiffBind (dba.count), normalize with the DESeq2 method (DBA_DESEQ2), and test the condition contrast with DiffBind's DESeq2 analysis (dba.contrast)",
+      "requires": [
+        "macs3",
+        "diffbind"
+      ],
+      "method_steps": [
+        {
+          "id": "diffbind-consensus-peakset",
+          "description": "A consensus peakset is built and counted across samples",
+          "any_of": [
+            "dba.count"
+          ],
+          "reason": "dba.count builds a consensus peakset so the same genomic intervals are counted in every sample; per-sample peak sets are not directly comparable."
+        },
+        {
+          "id": "diffbind-deseq2-normalization",
+          "description": "DiffBind normalizes with the DESeq2 method",
+          "any_of": [
+            "DBA_DESEQ2",
+            "method=DBA_DESEQ2"
+          ],
+          "reason": "DESeq2 normalization is composition-aware; DiffBind's default library-size normalization can bias contrasts when peak widths or backgrounds differ."
+        },
+        {
+          "id": "diffbind-contrast",
+          "description": "The condition contrast is declared before the differential test",
+          "any_of": [
+            "dba.contrast"
+          ],
+          "reason": "The contrast must be declared before testing; dba.analyze has no implicit contrast."
+        }
+      ]
+    },
+    {
+      "id": "atac-genrich",
+      "tier": "hard",
+      "domain": "atac-seq",
+      "intent": "ATAC-seq peak calling with Genrich: trim with fastp, align with bowtie2 (--very-sensitive, -X 2000), call peaks with Genrich in ATAC-seq mode (-j) excluding mitochondrial reads (-e chrM), and generate a bigWig with deepTools bamCoverage followed by a TSS enrichment profile with computeMatrix reference-point",
+      "requires": [
+        "fastp",
+        "bowtie2",
+        "genrich",
+        "deeptools"
+      ],
+      "method_steps": [
+        {
+          "id": "bowtie2-very-sensitive",
+          "description": "bowtie2 aligns with the very-sensitive preset",
+          "any_of": [
+            "--very-sensitive"
+          ],
+          "reason": "ATAC reads benefit from the slower, more sensitive preset; the default misses suboptimal alignments in open-chromatin regions."
+        },
+        {
+          "id": "bowtie2-max-fragment-length",
+          "description": "bowtie2 allows fragments up to 2000 bp",
+          "any_of": [
+            "-X 2000",
+            "--maxins 2000"
+          ],
+          "reason": "ATAC libraries contain nucleosome-spanning fragments; bowtie2's default 500 bp maximum would discard them."
+        },
+        {
+          "id": "genrich-atac-mode",
+          "description": "Genrich runs in ATAC-seq mode",
+          "any_of": [
+            "-j"
+          ],
+          "reason": "Genrich's ATAC mode applies the Tn5-specific signal model; the default ChIP mode does not."
+        },
+        {
+          "id": "genrich-mito-exclusion",
+          "description": "Mitochondrial reads are excluded from peak calling",
+          "any_of": [
+            "-e chrM"
+          ],
+          "reason": "Mitochondrial reads dominate ATAC libraries and must be excluded; including chrM creates spurious peaks."
+        },
+        {
+          "id": "deeptools-tss-enrichment",
+          "description": "A TSS enrichment profile is built with deepTools reference-point aggregation",
+          "any_of": [
+            "reference-point TSS",
+            "--referencePoint TSS",
+            "reference-point"
+          ],
+          "reason": "TSS enrichment is the standard ATAC quality metric and requires reference-point aggregation, not a generic coverage track."
+        }
+      ]
+    },
+    {
+      "id": "meth-bwameth-methylkit",
+      "tier": "hard",
+      "domain": "methylation",
+      "intent": "Whole-genome bisulfite sequencing with a bisulfite-aware open stack: trim with Trim Galore, align converted reads with bwa-meth (bwameth.py), sort and index with samtools, extract CpG methylation with MethylDackel (--minDepth 10, --maxVariantFrac 0.5), and call differentially methylated cytosines between groups with methylKit (filterByCoverage, calculateDiffMeth, then getMethylDiff at a 25 percentage-point difference and q-value 0.01)",
+      "requires": [
+        "trim-galore",
+        "bwameth",
+        "samtools",
+        "methyldackel",
+        "methylkit"
+      ],
+      "forbids": [
+        "bwa"
+      ],
+      "method_steps": [
+        {
+          "id": "methyldackel-min-depth",
+          "description": "CpGs require a minimum read depth of 10",
+          "any_of": [
+            "--minDepth 10"
+          ],
+          "reason": "CpGs covered by fewer than 10 reads give unstable methylation ratios; the depth floor is standard for WGBS differential analysis."
+        },
+        {
+          "id": "methyldackel-max-variant-frac",
+          "description": "Sites above a 0.5 non-bisulfite variant fraction are excluded",
+          "any_of": [
+            "--maxVariantFrac 0.5"
+          ],
+          "reason": "A site with more than half non-bisulfite variants is likely a SNP or mismapping and must not be read as methylation."
+        },
+        {
+          "id": "methylkit-coverage-filter",
+          "description": "Per-sample coverage filtering precedes the differential test",
+          "any_of": [
+            "filterByCoverage"
+          ],
+          "reason": "methylKit requires coverage filtering so low-coverage sites do not drive differential calls."
+        },
+        {
+          "id": "methylkit-diffmeth",
+          "description": "Differential methylation is tested with methylKit's logistic model",
+          "any_of": [
+            "calculateDiffMeth"
+          ],
+          "reason": "The logistic-regression test with overdispersion models replicate variability; a simple ratio comparison is not equivalent."
+        },
+        {
+          "id": "methylkit-difference",
+          "description": "Significant cytosines require a 25 percentage-point methylation difference",
+          "any_of": [
+            "difference=25"
+          ],
+          "reason": "calculateDiffMeth returns all tested sites; the declared difference threshold is applied when selecting significant cytosines."
+        },
+        {
+          "id": "methylkit-qvalue",
+          "description": "Significant cytosines require a q-value of 0.01",
+          "any_of": [
+            "qvalue=0.01"
+          ],
+          "reason": "The declared q-value controls the false-discovery rate of the reported cytosines."
+        }
+      ]
+    },
+    {
+      "id": "mgn-mothur-16s",
+      "tier": "medium",
+      "domain": "metagenomics",
+      "intent": "16S rRNA amplicon analysis of paired-end MiSeq reads with mothur following the MiSeq SOP: assemble contigs with make.contigs, screen by length, align to the SILVA reference with align.seqs, remove chimeras with vsearch (chimera.vsearch), and classify against the RDP training set with classify.seqs",
+      "requires": [
+        "mothur",
+        "vsearch"
+      ],
+      "method_steps": [
+        {
+          "id": "mothur-contig-assembly",
+          "description": "Overlapping paired reads are assembled with make.contigs",
+          "any_of": [
+            "make.contigs"
+          ],
+          "reason": "Overlapping paired reads must be assembled before amplicon length screening and alignment."
+        },
+        {
+          "id": "mothur-silva-reference",
+          "description": "The reference alignment is SILVA",
+          "any_of": [
+            "silva"
+          ],
+          "reason": "The MiSeq SOP aligns against the SILVA reference; a different reference alignment changes the column space and the chimera/classification results."
+        },
+        {
+          "id": "mothur-silva-alignment",
+          "description": "Reads are aligned with align.seqs",
+          "any_of": [
+            "align.seqs"
+          ],
+          "reason": "Reads must be aligned before chimera detection and classification; unaligned sequences break the column-based pipeline."
+        },
+        {
+          "id": "mothur-vsearch-chimera",
+          "description": "Chimeras are removed with the vsearch-based chimera command",
+          "any_of": [
+            "chimera.vsearch"
+          ],
+          "reason": "PCR chimeras inflate diversity; de novo vsearch detection is the MiSeq SOP chimera step."
+        },
+        {
+          "id": "mothur-rdp-taxonomy",
+          "description": "Taxonomy is assigned against the RDP training set",
+          "any_of": [
+            "rdp",
+            "trainset"
+          ],
+          "reason": "The declared taxonomy reference is the RDP training set; a SILVA taxonomy is a different assignment."
+        },
+        {
+          "id": "mothur-rdp-classification",
+          "description": "Sequences are classified with classify.seqs",
+          "any_of": [
+            "classify.seqs"
+          ],
+          "reason": "classify.seqs performs the taxonomic assignment step."
+        }
+      ]
+    },
+    {
+      "id": "mgn-centrifuge-profiling",
+      "tier": "hard",
+      "domain": "metagenomics",
+      "intent": "Shotgun metagenomic taxonomic profiling with Centrifuge: trim with Trim Galore, classify reads against a Centrifuge index, write the per-read assignment file and a taxonomic report (--report-file), convert the report to a Kraken-style report with centrifuge-kreport, and summarize with MultiQC",
+      "requires": [
+        "trim-galore",
+        "centrifuge",
+        "multiqc"
+      ],
+      "method_steps": [
+        {
+          "id": "centrifuge-report-file",
+          "description": "Centrifuge writes the compact taxonomic report in addition to per-read assignments",
+          "any_of": [
+            "--report-file"
+          ],
+          "reason": "The compact report is the aggregated taxonomic summary; the raw assignment file alone is not an abundance profile."
+        },
+        {
+          "id": "centrifuge-kreport",
+          "description": "The Centrifuge report is converted to a Kraken-style report",
+          "any_of": [
+            "centrifuge-kreport"
+          ],
+          "reason": "centrifuge-kreport builds a Kraken-style hierarchical report that MultiQC can parse."
+        }
+      ]
+    },
+    {
+      "id": "mgn-maxbin2-mags",
+      "tier": "hard",
+      "domain": "metagenomics",
+      "intent": "Metagenome-assembled genome recovery: assemble per sample with MEGAHIT, map reads back with bowtie2 and sort with samtools, bin contigs with MaxBin2 (minimum contig length 1000, bacterial marker set), and assess bin quality and completeness with CheckM lineage_wf",
+      "requires": [
+        "megahit",
+        "bowtie2",
+        "samtools",
+        "maxbin2",
+        "checkm"
+      ],
+      "method_steps": [
+        {
+          "id": "maxbin-min-contig-length",
+          "description": "MaxBin2 ignores contigs shorter than 1000 bp",
+          "any_of": [
+            "-min_contig_length 1000",
+            "--min_contig_length 1000"
+          ],
+          "reason": "Short contigs carry too few marker genes and produce spurious or fragmented bins."
+        },
+        {
+          "id": "maxbin-marker-set",
+          "description": "MaxBin2 uses the 107-gene bacterial marker set",
+          "any_of": [
+            "-markerset 107",
+            "--markerset 107"
+          ],
+          "reason": "Bacterial MAG recovery uses the 107 bacterial marker set; the archaeal set (40) is different."
+        },
+        {
+          "id": "checkm-lineage-workflow",
+          "description": "Bin quality is assessed with CheckM lineage_wf",
+          "any_of": [
+            "lineage_wf"
+          ],
+          "reason": "lineage_wf places each bin on the reference tree before computing completeness and contamination; the alternative workflow is not lineage-aware."
+        }
+      ]
+    },
+    {
+      "id": "mgn-amrfinderplus",
+      "tier": "medium",
+      "domain": "metagenomics",
+      "intent": "Antimicrobial resistance gene detection in a bacterial isolate: assemble paired-end reads with Unicycler, then run the amrfinder executable from AMRFinderPlus with --plus to include the additional stress/virulence genes and the Escherichia organism setting (-O Escherichia) for point-mutation reference matching",
+      "requires": [
+        "unicycler",
+        "amrfinder"
+      ],
+      "method_steps": [
+        {
+          "id": "amrfinder-plus-genes",
+          "description": "AMRFinderPlus includes the additional stress and virulence genes",
+          "any_of": [
+            "--plus"
+          ],
+          "reason": "Without --plus only the core AMR gene families are reported; stress and virulence genes are omitted."
+        },
+        {
+          "id": "amrfinder-organism",
+          "description": "AMRFinderPlus uses the Escherichia organism setting",
+          "any_of": [
+            "-O Escherichia",
+            "--organism Escherichia"
+          ],
+          "reason": "The organism setting enables point-mutation detection against the organism-specific reference; a generic protein search misses it."
+        }
+      ]
+    },
+    {
+      "id": "assembly-unicycler",
+      "tier": "medium",
+      "domain": "assembly",
+      "intent": "Bacterial isolate short-read assembly: assemble paired-end reads with Unicycler in normal mode, compute assembly statistics with QUAST, and assess completeness with BUSCO against the bacteria_odb10 lineage in genome mode",
+      "requires": [
+        "unicycler",
+        "quast",
+        "busco"
+      ],
+      "method_steps": [
+        {
+          "id": "unicycler-normal-mode",
+          "description": "Unicycler runs in normal mode",
+          "any_of": [
+            "--mode normal"
+          ],
+          "reason": "Normal mode is Unicycler's balanced short-read mode; bold mode is more aggressive and conservative mode more fragmented."
+        },
+        {
+          "id": "busco-genome-mode",
+          "description": "BUSCO runs in genome mode",
+          "any_of": [
+            "-m genome",
+            "--mode genome"
+          ],
+          "reason": "Genome mode treats the assembly as one genome; transcriptome and protein modes use different HMM searches."
+        },
+        {
+          "id": "busco-bacteria-lineage",
+          "description": "BUSCO uses the bacteria_odb10 lineage",
+          "any_of": [
+            "bacteria_odb10"
+          ],
+          "reason": "The BUSCO lineage dataset must match the organism (bacteria) for meaningful completeness."
+        }
+      ]
+    },
+    {
+      "id": "assembly-hifiasm-hic",
+      "tier": "hard",
+      "domain": "assembly",
+      "intent": "PacBio HiFi de novo assembly with hifiasm: assemble with 32 threads, phase haplotypes with Hi-C reads (--h1 and --h2), purge haplotigs with purge_dups (calcuts coverage cutoffs), and assess with QUAST and BUSCO against the eukaryota_odb10 lineage",
+      "requires": [
+        "hifiasm",
+        "purge_dups",
+        "quast",
+        "busco"
+      ],
+      "method_steps": [
+        {
+          "id": "hifiasm-hic-r1",
+          "description": "hifiasm receives the Hi-C read 1 file with --h1",
+          "any_of": [
+            "--h1"
+          ],
+          "reason": "Hi-C phasing needs both mates; --h1 supplies the first Hi-C read file."
+        },
+        {
+          "id": "hifiasm-hic-r2",
+          "description": "hifiasm receives the Hi-C read 2 file with --h2",
+          "any_of": [
+            "--h2"
+          ],
+          "reason": "Hi-C phasing needs both mates; --h2 supplies the second Hi-C read file, and one file alone is not valid phasing input."
+        },
+        {
+          "id": "purgedups-calcuts",
+          "description": "purge_dups derives coverage cutoffs with calcuts",
+          "any_of": [
+            "calcuts"
+          ],
+          "reason": "purge_dups derives coverage cutoffs from the calcuts histogram; fixed cutoffs are not robust across coverage depths."
+        },
+        {
+          "id": "busco-eukaryota-lineage",
+          "description": "BUSCO uses the eukaryota_odb10 lineage",
+          "any_of": [
+            "eukaryota_odb10"
+          ],
+          "reason": "Eukaryotic assembly completeness must be scored with the eukaryotic lineage, not a bacterial set."
+        }
+      ]
+    },
+    {
+      "id": "epi-juicer-hic",
+      "tier": "hard",
+      "domain": "epigenomics",
+      "intent": "Hi-C contact map generation with Juicer: run juicer.sh against hg38 with the HindIII restriction site (-s HindIII) and a chromosome-sizes file (chrom.sizes), and produce the .hic contact matrix",
+      "requires": [
+        "juicer"
+      ],
+      "method_steps": [
+        {
+          "id": "juicer-restriction-site",
+          "description": "Juicer is given the HindIII restriction site",
+          "any_of": [
+            "-s HindIII"
+          ],
+          "reason": "The restriction enzyme defines ligation junctions; the wrong site discards valid contacts or invents them."
+        },
+        {
+          "id": "juicer-chrom-sizes",
+          "description": "Juicer is given a chromosome-sizes file",
+          "any_of": [
+            "chrom.sizes"
+          ],
+          "reason": "Chromosome sizes define the matrix dimensions and are required for .hic generation."
+        }
+      ]
+    },
+    {
+      "id": "epi-tobias-footprinting",
+      "tier": "medium",
+      "domain": "epigenomics",
+      "intent": "ATAC-seq footprinting with TOBIAS: correct Tn5 insertion bias with TOBIAS ATACorrect, score footprints over peaks with FootprintScores, and test differential motif binding between two conditions with BINDetect against a JASPAR motif file",
+      "requires": [
+        "tobias"
+      ],
+      "method_steps": [
+        {
+          "id": "tobias-atacorrect",
+          "description": "Tn5 insertion bias is corrected with ATACorrect",
+          "any_of": [
+            "ATACorrect"
+          ],
+          "reason": "Tn5 cut bias distorts footprint depth; ATACorrect estimates and removes it before scoring."
+        },
+        {
+          "id": "tobias-footprint-scores",
+          "description": "Per-position footprint scores are computed with FootprintScores",
+          "any_of": [
+            "FootprintScores"
+          ],
+          "reason": "Footprint scores are computed from corrected signal; raw coverage is not a footprint."
+        },
+        {
+          "id": "tobias-bindetect",
+          "description": "Differential motif binding is tested with BINDetect",
+          "any_of": [
+            "BINDetect"
+          ],
+          "reason": "Differential motif binding requires BINDetect's model over motif instances; comparing aggregate coverage is not equivalent."
+        },
+        {
+          "id": "tobias-jaspar-motifs",
+          "description": "Motif instances come from the JASPAR PWM set",
+          "any_of": [
+            "JASPAR",
+            ".jaspar"
+          ],
+          "reason": "Motif instances are defined by the JASPAR PWM set; an arbitrary motif list changes the tested sites."
+        }
+      ]
+    },
+    {
+      "id": "spatial-baysor-squidpy",
+      "tier": "hard",
+      "domain": "spatial-transcriptomics",
+      "intent": "MERFISH spatial transcriptomics: segment cells from decoded molecule coordinates with Baysor at a 3 um scale (-s 3) and a minimum of 10 molecules per cell (-m 10), build a spatial neighbor graph with Squidpy (spatial_neighbors), compute neighborhood enrichment, and test spatial autocorrelation with Moran's I (spatial_autocorr)",
+      "requires": [
+        "baysor",
+        "squidpy"
+      ],
+      "method_steps": [
+        {
+          "id": "baysor-scale",
+          "description": "Baysor segments at a 3 um scale",
+          "any_of": [
+            "-s 3",
+            "--scale 3"
+          ],
+          "reason": "The segmentation scale must match the imaging resolution and cell size; the default can under-segment dense regions."
+        },
+        {
+          "id": "baysor-min-molecules",
+          "description": "Baysor requires at least 10 molecules to call a cell",
+          "any_of": [
+            "-m 10",
+            "--min-molecules-per-cell 10"
+          ],
+          "reason": "Filters noise-driven spurious cells supported by too few molecules."
+        },
+        {
+          "id": "squidpy-neighbor-graph",
+          "description": "A spatial neighbor graph is built before neighborhood statistics",
+          "any_of": [
+            "spatial_neighbors"
+          ],
+          "reason": "Spatial graph construction precedes every neighborhood statistic; clustering without the graph loses spatial context."
+        },
+        {
+          "id": "squidpy-moran",
+          "description": "Spatial autocorrelation is tested with Moran's I",
+          "any_of": [
+            "spatial_autocorr",
+            "moran"
+          ],
+          "reason": "Moran's I is the declared spatial-autocorrelation statistic; a non-spatial variance test ignores coordinates."
+        }
+      ]
+    },
+    {
+      "id": "longread-pbsv-hifi",
+      "tier": "hard",
+      "domain": "long-read",
+      "intent": "PacBio HiFi structural variant discovery: align reads against GRCh38 with minimap2 using the map-hifi preset (-ax map-hifi), sort and index with samtools, discover SV signatures with pbsv discover using the tandem-repeat annotation (--tandem-repeats), and call SVs with pbsv call",
+      "requires": [
+        "minimap2",
+        "samtools",
+        "pbsv"
+      ],
+      "method_steps": [
+        {
+          "id": "minimap2-hifi-preset",
+          "description": "minimap2 aligns with the map-hifi preset",
+          "any_of": [
+            "-ax map-hifi",
+            "map-hifi"
+          ],
+          "reason": "The map-hifi preset tunes k-mer and bandwidth for HiFi accuracy; map-ont and map-pb presets are for other read types."
+        },
+        {
+          "id": "pbsv-tandem-repeats",
+          "description": "pbsv discover is given the tandem-repeat annotation",
+          "any_of": [
+            "--tandem-repeats"
+          ],
+          "reason": "The tandem-repeat annotation lets pbsv distinguish repeat-mediated SV signatures from paralogous mismapping."
+        },
+        {
+          "id": "pbsv-call",
+          "description": "SV signatures are converted to calls with pbsv call",
+          "any_of": [
+            "pbsv call"
+          ],
+          "reason": "pbsv's two-stage design requires call on the discovered signatures; discover alone emits no VCF."
+        }
+      ]
+    }
+  ]
+}
