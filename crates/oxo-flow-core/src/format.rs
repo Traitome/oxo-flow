@@ -5088,15 +5088,29 @@ mod tests {
     }
 
     /// Issue #1463 second delta review item 3: the plan gate scans the
-    /// EXPANDED workflow, where `scatter` is cleared and instances are
-    /// renamed. A scatter-bound `{log}` in `envvars`/a referenced parameter
-    /// is substituted per instance at execution, so the plan gate must
-    /// not fail after expansion (`expansion_values` carries the binding).
+    /// EXPANDED workflow, where `scatter` and the fan-out triggers are
+    /// cleared and instances are renamed. A bound `{log}` in `envvars`/a
+    /// referenced parameter is substituted per instance at execution, so
+    /// the plan gate must not fail after expansion — the recorded
+    /// per-instance bindings (`instance_bindings`: scatter, `[[values]]`,
+    /// and the `[[sample_groups]]`/`[[pairs]]` combo including metadata
+    /// columns) carry the model.
     #[test]
     fn e024_shadow_model_survives_expansion_for_envvars_and_params() {
         let toml = r#"
             [workflow]
             name = "test"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { log = "sample-log" }
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { log = "pair-log" }
 
             [[rules]]
             name = "env_rule"
@@ -5111,11 +5125,35 @@ mod tests {
             params = { label = "{log}" }
             shell = "echo {params.label} > param_{log}.txt"
             scatter = { variable = "log", values = ["a", "b"] }
+
+            [[rules]]
+            name = "group_env"
+            output = ["group_{sample}.txt"]
+            shell = "echo $EXTRA > group_{sample}.txt"
+            envvars = { EXTRA = "{log}" }
+
+            [[rules]]
+            name = "group_param"
+            output = ["gparam_{sample}.txt"]
+            params = { label = "{log}" }
+            shell = "echo {params.label} > gparam_{sample}.txt"
+
+            [[rules]]
+            name = "pair_env"
+            output = ["pair_{pair_id}.txt"]
+            shell = "echo $EXTRA > pair_{pair_id}.txt"
+            envvars = { EXTRA = "{log}" }
+
+            [[rules]]
+            name = "pair_param"
+            output = ["pparam_{pair_id}.txt"]
+            params = { label = "{log}" }
+            shell = "echo {params.label} > pparam_{pair_id}.txt"
         "#;
         let config = WorkflowConfig::parse(toml).unwrap();
         assert!(
             reserved_placeholder_findings(&config).is_empty(),
-            "the unexpanded model already binds the scatter variable"
+            "the unexpanded model already binds the fan-out names"
         );
         let mut expanded = config.clone();
         expanded.expand_wildcards().unwrap();

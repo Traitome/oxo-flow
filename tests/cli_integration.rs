@@ -12955,6 +12955,71 @@ fn e024_scope_matches_the_runtime_gate() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // A `[[sample_groups]]` / `[[pairs]]` metadata column named `log` binds
+    // at runtime too; expansion records the full combo in
+    // `expansion_pairs`, which the shadow model must consult (final delta
+    // review). Every command must give the same verdict.
+    let check_all_commands = |wf: &std::path::Path, success: bool, label: &str| {
+        for command in ["validate", "lint", "dry-run", "run"] {
+            let mut cmd = oxo_flow_cmd();
+            cmd.args([command, wf.to_str().unwrap()])
+                .current_dir(dir.path());
+            if command == "run" {
+                cmd.args(["-j", "1"]);
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(
+                out.status.success(),
+                success,
+                "{label}: {command} verdict (expected success={success}): {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+
+    let group_metadata = dir.path().join("group_metadata.oxoflow");
+    fs::write(
+        &group_metadata,
+        "[workflow]\nname = \"group-metadata\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"env_rule\"\noutput = [\"genv_{sample}.txt\"]\n\
+         shell = \"echo $EXTRA > genv_{sample}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"gparam_{sample}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > gparam_{sample}.txt\"\n",
+    )
+    .unwrap();
+    check_all_commands(&group_metadata, true, "sample_groups metadata log");
+
+    let pair_metadata = dir.path().join("pair_metadata.oxoflow");
+    fs::write(
+        &pair_metadata,
+        "[workflow]\nname = \"pair-metadata\"\n\n\
+         [[pairs]]\npair_id = \"P1\"\nexperiment = \"S1\"\ncontrol = \"S2\"\n\
+         metadata = { log = \"pair-log\" }\n\n\
+         [[rules]]\nname = \"env_rule\"\noutput = [\"penv_{pair_id}.txt\"]\n\
+         shell = \"echo $EXTRA > penv_{pair_id}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"pparam_{pair_id}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > pparam_{pair_id}.txt\"\n",
+    )
+    .unwrap();
+    check_all_commands(&pair_metadata, true, "pairs metadata log");
+
+    // A token with NO binding source still fails all four commands.
+    let no_source = dir.path().join("no_source_env.oxoflow");
+    fs::write(
+        &no_source,
+        "[workflow]\nname = \"no-source-env\"\n\n[[rules]]\nname = \"plain\"\n\
+         output = [\"plain.txt\"]\nshell = \"echo $EXTRA > plain.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n",
+    )
+    .unwrap();
+    check_all_commands(&no_source, false, "no-source log");
+
     // Bare `{input}`/`{output}` in an output path are not in the scanner's
     // namespaced vocabulary but are rejected by the output-path gate at
     // execution — the static gates and the plan gate must see them
