@@ -57,6 +57,33 @@ Comparison Arms (pre-registered matched ablation, plan:109-111):
 The harness records these as the variants ``unconstrained`` (arm_a), ``syntax-only``
 (arm_b) and ``full-contract`` (arm_c); see ``run_eval.py --variants``.
 
+Frozen plan families
+--------------------
+The instrument recognizes two frozen plan families and fails closed on any
+dataset that does not match the family it declares:
+
+- **v2** (``intents-v2.json``): the corrected development set. The primary
+  success layer is (c) gates + fidelity + method guard, and the primary test
+  is the exact two-sided McNemar with Holm step-down over the fixed
+  three-contrast family. This path is byte-stable: the v2 analysis output is
+  unchanged apart from the instrument's own identity hash.
+- **v3** (``intents-v3.json``): the held-out set (L4 of #1445). The primary
+  success layer is (d) gates + fidelity + method steps + method guard. The
+  pre-registered provider family is the three REQUESTED model aliases
+  ``DeepSeek``, ``GLM``, and ``Qwen``; the primary test is the per-provider
+  Arm B vs C exact two-sided McNemar with Holm step-down over the three
+  provider contrasts. A pooled provider-stratified exact sign test is the
+  secondary analysis and the provider × arm interaction is exploratory.
+  Cells are grouped by the requested alias (the harness ``model`` field).
+  ``reported_model`` is recorded as evidence only: the endpoint's response
+  ``model`` field is NOT a reliable identity discriminator (the GLM alias
+  reports ``DeepSeek`` in that field), so the operator's service contract and
+  the ``/models`` list — not the response field — define the three providers,
+  and a backend substitution cannot be fully ruled out from the response
+  alone. The harness ``est_cost_usd`` is a nominal price-table estimate, not
+  a bill: the CSU model service is free to the operator, so the actual cash
+  cost is $0 and tokens / wall time are the resource measures.
+
 Usage:
   python3 eval/frontier/statistical_report.py --results-dir DIR [--out-json PATH] [--out-md PATH]
   python3 eval/frontier/statistical_report.py --synthetic-fixture  # test-double only
@@ -71,6 +98,7 @@ import math
 import random
 import re
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -135,6 +163,80 @@ CONTRASTS = (
 FROZEN_INTENTS_PATH = Path(__file__).resolve().with_name(FROZEN_INTENTS_FILENAME)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+# ── Frozen v3 plan constants (held-out campaign, L4 of #1445) ───────────────
+# The v3 campaign selects its fixture explicitly with `--intents`, so the
+# harness records `intents_version = "custom"`; identity is carried by the
+# fixture hash, the judge version, and the frozen plan below.
+FROZEN_V3_INTENTS_FILENAME = "intents-v3.json"
+FROZEN_V3_INTENTS_SHA256 = (
+    "5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954"
+)
+# run_eval.py at the v3 method-contract judge (layer (d)) plus the L4
+# pre-data routing amendment (engine arms pin the per-cell requested alias).
+FROZEN_V3_HARNESS_SHA256 = (
+    "abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb"
+)
+FROZEN_V3_SPECIFIED_INTENTS = 33
+FROZEN_V3_VAGUE_INTENTS = 3
+# R = 2 (seeds 1 and 2). The v2 campaign used R = 3; v3 is an independent
+# freeze with its own seed plan (never mixed with v2 cells).
+FROZEN_V3_SEEDS = (1, 2)
+# The three REQUESTED provider aliases, in the pre-registered campaign
+# command's order. This order is part of the frozen cell plan.
+FROZEN_V3_MODELS = ("DeepSeek", "GLM", "Qwen")
+FROZEN_V3_RUN_ORDER = "interleaved"
+FROZEN_V3_JUDGE_VERSION = "v3"
+FROZEN_V3_PRIMARY_LAYER = "gates_fidelity_method_steps_method_guard"
+FROZEN_V3_PRIMARY_TEST = "exact_two_sided_mcnemar_holm_per_provider"
+FROZEN_V3_SECONDARY_TEST = "pooled_provider_stratified_exact_sign_test"
+FROZEN_V3_INTERACTION_LABEL = "exploratory"
+FROZEN_V3_INTENTS_PATH = Path(__file__).resolve().with_name(
+    FROZEN_V3_INTENTS_FILENAME
+)
+# The controller's pre-freeze probe of the operator endpoint (2026-11-30).
+# Recorded as evidence, never used as a fail-closed identity check: the
+# endpoint's response `model` field is not a reliable identity discriminator
+# (the GLM alias reports `DeepSeek` in that field). The `/models` list and the
+# operator's service contract define the three providers; grouping is by the
+# requested alias the harness records in `model`/`requested_model`.
+FROZEN_V3_PROVIDER_PROBE = {
+    "probe_date": "2026-11-30",
+    "listed_models": ["DeepSeek", "GLM", "Qwen"],
+    "reported_model_field": {
+        "DeepSeek": "DeepSeek",
+        "GLM": "DeepSeek",
+        "Qwen": "Qwen",
+    },
+    "provider_family": ["DeepSeek", "GLM", "Qwen"],
+    "grouping_key": "requested model alias (harness `model` field)",
+    "reported_model_note": (
+        "The endpoint's response `model` field is not a reliable identity "
+        "discriminator: the GLM alias reports `DeepSeek` in that field. It is "
+        "recorded as evidence only. The operator's service contract and the "
+        "`/models` list (DeepSeek, GLM, Qwen) define the three providers, and "
+        "a backend substitution cannot be fully ruled out from the response "
+        "alone; a substitution would be a reported limitation, never "
+        "silently normalized."
+    ),
+}
+# The CSU model service is free to the operator. The harness est_cost_usd is
+# a nominal price-table estimate; it is never a bill.
+FROZEN_V3_RESOURCE_BASIS = {
+    "actual_cash_cost_usd": 0.0,
+    "cost_basis": (
+        "The three requested models run on the CSU (school) free model "
+        "service; the actual cash cost of the campaign is $0."
+    ),
+    "nominal_estimate_note": (
+        "`est_cost_usd` (and every mean_cost_usd field) is a nominal "
+        "price-table estimate produced by the harness, not a bill. Tokens "
+        "and wall time are the pre-registered resource measures."
+    ),
+    "resource_measures": ["input_tokens", "output_tokens", "wall_s"],
+}
+INTERACTION_BOOTSTRAP_RNG_SEED = 44
+
+
 # The §6 infrastructure-failure predicate. A content failure (no TOML, a gate
 # failure, max-round exhaustion) must never match; a transport/timeout/
 # HTTP-status string must.
@@ -179,6 +281,17 @@ EXCLUSION_POLICY = {
     ),
 }
 
+# v3-only wording of the same policy (the v2 dict is frozen artifact text).
+V3_EXCLUSION_POLICY = {
+    **EXCLUSION_POLICY,
+    "partial_datasets": (
+        "partial datasets are never combined: this instrument refuses multiple "
+        "results.json files and any v2 or v3 dataset that does not match its "
+        "frozen cell plan (missing/extra cells fail closed, never silently "
+        "shrink N)"
+    ),
+}
+
 LIMITATIONS = (
     "The 36 v2 intents are a corrected development set, not held out; no "
     "out-of-sample, confirmatory, or publication claim is made.",
@@ -204,6 +317,49 @@ LIMITATIONS = (
     "generation metadata are not classified.",
     "No POSITIVE/NEGATIVE publication decision, peer review, or independent "
     "sign-off is claimed.",
+)
+
+# v3 (held-out, three requested provider aliases). Kept separate from the
+# frozen v2 text so the v2 report stays byte-identical.
+V3_LIMITATIONS = (
+    "The 36 v3 intents were authored before any v3 campaign and independently "
+    "audited (docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md); "
+    "held-out status is time-sensitive because publishing the fixture "
+    "exposes it, and no confirmatory or publication claim is made.",
+    "Cells are (model, intent, seed) pairs. Repeated seeds of one intent are "
+    "not independent units (PR-01 rule 2); the pre-registered primary is the "
+    "per-provider cell-level exact test, with an intent-level collapse and an "
+    "intent-cluster bootstrap as labeled sensitivities.",
+    "The default percentile bootstrap resamples CELLS, so correlated seeds of "
+    "one intent make it narrower than a cluster bootstrap; the "
+    "intent-cluster CI is reported alongside as a sensitivity.",
+    "Temperature is asymmetric by design: Arm A is pinned to 0.0 (where "
+    "honored); Arms B/C inherit the provider default and are unpinned.",
+    "Provider identity is the REQUESTED model alias recorded by the harness "
+    "(model/requested_model); the endpoint's response `model` field is not a "
+    "reliable identity discriminator (the GLM alias reports `DeepSeek` in "
+    "that field). The operator's service contract and the `/models` list "
+    "define the three providers; a backend substitution cannot be fully "
+    "ruled out from the response alone and would be a reported limitation.",
+    "One host, one process; the campaign's requests go to the operator's "
+    "single proxy, whose routing or quantization may change without notice.",
+    "Success layer (d) certifies gate-passing structure, named-tool presence, "
+    "absence of declared forbidden methods, and presence of each declared "
+    "method step's keyword. It is a text proxy and does not certify "
+    "scientific, methodological, or execution correctness.",
+    "The per-protocol exclusion is a closed, conservative text "
+    "classification of recorded error strings; unrecognized DNS/TLS wordings "
+    "stay in the analysis (never a false exclusion), and cells without "
+    "generation metadata are not classified.",
+    "The harness `est_cost_usd` is a nominal price-table estimate, not a "
+    "bill: the CSU model service is free to the operator, so the actual cash "
+    "cost is $0 and tokens / wall time are the resource measures. Cost is "
+    "never an exclusion criterion.",
+    "The pooled provider-stratified exact test is a secondary analysis; it "
+    "does not replace the per-provider primary contrasts, and the provider × "
+    "arm interaction is exploratory (no p-value, no directional claim).",
+    "No POSITIVE/NEGATIVE publication decision, peer review, or independent "
+    "sign-off is claimed; PR-05 remains pending.",
 )
 
 
@@ -391,6 +547,21 @@ def mcnemar_test(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, 
     }
 
 
+def exact_two_sided_binomial_p(b: int, c: int) -> float:
+    """Two-sided exact binomial p for ``b`` successes in ``b + c`` fair trials.
+
+    This is the shared tail computation for McNemar's exact test (paired
+    discordant signs) and the stratified sign test: ``2 * P(X <= min(b, c))``
+    capped at 1 (the doubled tail can exceed it when ``b == c``).
+    """
+    discordant = b + c
+    if discordant == 0:
+        return 1.0
+    tail = sum(math.comb(discordant, i)
+               for i in range(min(b, c) + 1)) / (2.0 ** discordant)
+    return min(1.0, 2.0 * tail)
+
+
 def mcnemar_exact(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str, Any]:
     """Exact two-sided McNemar test (binomial sign test, p=0.5).
 
@@ -410,22 +581,13 @@ def mcnemar_exact(arm1_passes: List[bool], arm2_passes: List[bool]) -> Dict[str,
             d += 1
 
     discordant = b + c
-    if discordant == 0:
-        p_value = 1.0
-    else:
-        # Two-sided exact p: 2 * P(X <= min(b, c) | n = b + c, p = 0.5),
-        # capped at 1 (the doubled tail can exceed it when b == c).
-        tail = sum(math.comb(discordant, i)
-                   for i in range(min(b, c) + 1)) / (2.0 ** discordant)
-        p_value = min(1.0, 2.0 * tail)
-
     return {
         "a": a,
         "b": b,
         "c": c,
         "d": d,
         "discordant": discordant,
-        "p_value_exact": p_value,
+        "p_value_exact": exact_two_sided_binomial_p(b, c),
     }
 
 
@@ -450,6 +612,307 @@ def holm_adjust_p_values(comparisons: Dict[str, Dict[str, Any]],
         res[out_key] = running_max
         if significance_key is not None:
             res[significance_key] = running_max < alpha
+
+
+def _validate_stratum(label: Any, b: Any, c: Any,
+                      context: str) -> Tuple[str, int, int]:
+    """Validate one (provider, b, c) stratified sign-test stratum."""
+    if not isinstance(label, str) or not label:
+        raise AnalysisError(f"{context}: stratum label must be a non-empty string")
+    for name, value in (("b", b), ("c", c)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise AnalysisError(
+                f"{context}: stratum {label!r} {name} must be a non-negative "
+                f"integer, got {value!r}"
+            )
+    return label, b, c
+
+
+def stratified_mcnemar_exact(
+    strata: List[Tuple[str, int, int]],
+    alpha: float = ALPHA,
+) -> Dict[str, Any]:
+    """Exact provider-stratified sign test for paired discordant outcomes.
+
+    ``strata`` is a list of ``(provider, b, c)`` entries, where ``b`` counts
+    discordant pairs where the first arm failed and the second passed, and
+    ``c`` the reverse.
+
+    The pre-registered null is marginal homogeneity within each provider:
+    conditional on each provider's discordant total ``n_i = b_i + c_i``,
+    every discordant pair favors either arm with probability 1/2. With an
+    equal weight per discordant pair the pooled statistic is
+    ``B = sum b_i`` and, under the null, ``B ~ Binomial(sum n_i, 1/2)``
+    because the sum of independent ``Binomial(n_i, 1/2)`` variables is
+    binomial. The exact two-sided p-value is the shared McNemar tail
+    computation (``2 * P(X <= min(B, C))``, capped at 1). This is a genuinely
+    stratified test in its conditioning (each provider keeps its own
+    discordance volume); with equal weights it is numerically the pooled
+    exact sign test.
+
+    Two companion quantities are reported, never substituted for the exact
+    p-value:
+
+    - ``asymptotic``: the uncorrected Mantel–Haenszel paired score
+      ``(B - C)^2 / (B + C) ~ chi2_1``; listed as an asymptotic sensitivity.
+    - ``van_elteren_sensitivity``: an exact two-sided test of the
+      stratum-weighted sign statistic ``sum w_i (b_i - c_i)`` with the
+      van Elteren weight ``w_i = 1 / (n_i + 1)``. Its null distribution is
+      the exact convolution of the per-stratum sign-flip distributions
+      (integer counts over ``Fraction`` statistics), so it gives each
+      provider comparable influence instead of each discordant pair. It is
+      labeled a robustness sensitivity, not a pre-registered endpoint.
+    """
+    entries = [_validate_stratum(label, b, c, "stratified test")
+               for label, b, c in strata]
+    if not entries:
+        raise AnalysisError("stratified test: at least one stratum is required")
+    total_b = sum(b for _, b, _ in entries)
+    total_c = sum(c for _, _, c in entries)
+    discordant = total_b + total_c
+
+    # Equal-weight exact stratified sign test: the null distribution of the
+    # pooled number of "second-arm favored" discordant pairs is binomial
+    # over the summed discordant total.
+    p_exact = exact_two_sided_binomial_p(total_b, total_c)
+
+    chi2 = ((total_b - total_c) ** 2 / discordant) if discordant else 0.0
+    asymptotic = {
+        "test": "uncorrected_mantel_haenszel_paired_chi2_df1",
+        "chi2": round(chi2, 4),
+        "p_value": chi2_p_value_df1(chi2),
+        "note": "asymptotic sensitivity only; the exact stratified p-value is primary",
+    }
+
+    # van Elteren-weighted exact robustness sensitivity. The null is the
+    # convolution of independent sign flips within each provider.
+    null: Dict[Fraction, int] = {Fraction(0): 1}
+    observed = Fraction(0)
+    for _label, b, c in entries:
+        n = b + c
+        weight = Fraction(1, n + 1)
+        distribution: Dict[Fraction, int] = {}
+        for x in range(n + 1):
+            statistic = weight * (2 * x - n)
+            distribution[statistic] = (distribution.get(statistic, 0)
+                                       + math.comb(n, x))
+        merged: Dict[Fraction, int] = {}
+        for left, left_count in null.items():
+            for right, right_count in distribution.items():
+                key = left + right
+                merged[key] = merged.get(key, 0) + left_count * right_count
+        null = merged
+        observed += weight * (b - c)
+    total_weight = sum(null.values())
+    weighted_tail = sum(
+        count for statistic, count in null.items()
+        if abs(statistic) >= abs(observed)
+    )
+    p_weighted = (weighted_tail / total_weight) if total_weight else 1.0
+
+    return {
+        "test": "exact_stratified_sign_test",
+        "test_description": (
+            "Provider-stratified exact paired sign test. Conditional on each "
+            "provider's discordant total, every discordant pair favors either "
+            "arm with probability 1/2 under the null; with equal per-pair "
+            "weights the pooled count is Binomial over the summed discordant "
+            "total. Two-sided exact p."
+        ),
+        "strata": [
+            {"provider": label, "b": b, "c": c, "discordant": b + c}
+            for label, b, c in entries
+        ],
+        "b": total_b,
+        "c": total_c,
+        "discordant": discordant,
+        "p_value_exact": p_exact,
+        "alpha": alpha,
+        "significant": p_exact < alpha,
+        "asymptotic": asymptotic,
+        "van_elteren_sensitivity": {
+            "test": "exact_van_elteren_weighted_sign_test",
+            "weights": "1 / (stratum discordant total + 1)",
+            "statistic": float(observed),
+            "p_value_exact": p_weighted,
+            "note": (
+                "robustness sensitivity only: each provider contributes with "
+                "comparable influence instead of each discordant pair; not a "
+                "pre-registered endpoint"
+            ),
+        },
+    }
+
+
+def provider_arm_interaction(
+    dataset: Dict[str, Any],
+    rounds: int = FROZEN_BOOTSTRAP_ROUNDS,
+    alpha: float = ALPHA,
+    seed: int = INTERACTION_BOOTSTRAP_RNG_SEED,
+) -> Dict[str, Any]:
+    """Exploratory provider × arm interaction (difference in differences).
+
+    For every requested provider alias, the Arm B and Arm C pass rates are
+    summarized by their difference ``C - B`` (the primary contrast direction
+    on the pass-rate scale). The interaction contrasts are the pairwise
+    differences of those differences. Because seeds of one intent are
+    correlated, the percentile CI resamples provider-specific
+    ``(model, intent)`` clusters with all seeds of a resampled intent
+    travelling together.
+
+    This is EXPLORATORY: no p-value, no directional claim, and no change to
+    the per-provider primary contrasts.
+    """
+    if rounds < 0:
+        raise AnalysisError("interaction bootstrap rounds must be >= 0")
+    providers = _observed_models(dataset)
+    if len(providers) < 2:
+        return {
+            "status": "unavailable",
+            "reason": "fewer than two providers; an interaction is undefined",
+            "label": FROZEN_V3_INTERACTION_LABEL,
+        }
+
+    # Per-provider, per-arm pass counts at the (model, intent) cluster level.
+    clusters: Dict[str, Dict[str, Dict[str, List[bool]]]] = {}
+    for provider in providers:
+        cluster_map: Dict[str, Dict[str, List[bool]]] = {}
+        for arm in ARMS:
+            for row in dataset[arm]:
+                if row.get("model") != provider:
+                    continue
+                cluster = cluster_map.setdefault(str(row.get("intent_id")), {
+                    "intent_id": row.get("intent_id"),
+                })
+                cluster.setdefault(arm, []).append(_row_primary_pass(row))
+        clusters[provider] = cluster_map
+
+    def rates_from(cluster_map: Dict[str, Dict[str, List[bool]]],
+                   chosen: Optional[List[str]] = None
+                   ) -> Tuple[Dict[str, Optional[float]], Dict[str, Dict[str, int]]]:
+        keys = chosen if chosen is not None else sorted(cluster_map)
+        counts = {arm: {"pass": 0, "total": 0} for arm in ARMS}
+        for key in keys:
+            for arm in ARMS:
+                outcomes = cluster_map[key].get(arm, [])
+                counts[arm]["pass"] += sum(1 for value in outcomes if value)
+                counts[arm]["total"] += len(outcomes)
+        rates: Dict[str, Optional[float]] = {}
+        for arm in ARMS:
+            total = counts[arm]["total"]
+            rates[arm] = (counts[arm]["pass"] / total) if total else None
+        return rates, counts
+
+    point_rates: Dict[str, Dict[str, Optional[float]]] = {}
+    point_counts: Dict[str, Dict[str, Dict[str, int]]] = {}
+    for provider in providers:
+        point_rates[provider], point_counts[provider] = rates_from(
+            clusters[provider]
+        )
+
+    def b_minus_c(rates: Dict[str, Optional[float]]) -> Optional[float]:
+        if rates["arm_b"] is None or rates["arm_c"] is None:
+            return None
+        return rates["arm_c"] - rates["arm_b"]
+
+    point_diff = {provider: b_minus_c(point_rates[provider])
+                  for provider in providers}
+
+    boot: Dict[str, List[float]] = {provider: [] for provider in providers}
+    boot_dod: Dict[Tuple[str, str], List[float]] = {}
+    pairs = [(providers[i], providers[j])
+             for i in range(len(providers))
+             for j in range(i + 1, len(providers))]
+    for pair in pairs:
+        boot_dod[pair] = []
+    if rounds > 0:
+        rng = random.Random(seed)
+        for _ in range(rounds):
+            iteration_rates: Dict[str, Dict[str, Optional[float]]] = {}
+            for provider in providers:
+                keys = sorted(clusters[provider])
+                chosen = [keys[rng.randrange(len(keys))]
+                          for _ in range(len(keys))] if keys else []
+                iteration_rates[provider], _ = rates_from(
+                    clusters[provider], chosen
+                )
+            iteration_diff = {}
+            for provider in providers:
+                value = b_minus_c(iteration_rates[provider])
+                iteration_diff[provider] = value
+                if value is not None:
+                    boot[provider].append(value)
+            for first, second in pairs:
+                if iteration_diff[first] is None or iteration_diff[second] is None:
+                    continue
+                boot_dod[(first, second)].append(
+                    iteration_diff[first] - iteration_diff[second]
+                )
+
+    def bounds(values: List[float]) -> Optional[List[Optional[float]]]:
+        if rounds == 0 or len(values) < 2:
+            return None
+        ordered = sorted(values)
+        low, high = _percentile_bounds(ordered, alpha, len(ordered))
+        return [round(low, 4), round(high, 4)]
+
+    return {
+        "status": "computed",
+        "label": FROZEN_V3_INTERACTION_LABEL,
+        "test": "provider_x_arm_interaction_difference_in_differences",
+        "description": (
+            "Exploratory pairwise difference in the Arm C - Arm B pass-rate "
+            "difference across requested provider aliases. No p-value and no "
+            "directional claim; the per-provider primary contrasts are "
+            "unchanged."
+        ),
+        "bootstrap_unit": (
+            "provider-specific (model, intent) cluster; every seed of a "
+            "resampled intent travels with it"
+        ),
+        "rounds": rounds,
+        "rng_seed": seed,
+        "providers": {
+            provider: {
+                "pass_rates": point_rates[provider],
+                "counts": point_counts[provider],
+                "b_minus_c": {
+                    "estimate": (round(point_diff[provider], 4)
+                                 if point_diff[provider] is not None else None),
+                    "ci95": bounds(boot[provider]),
+                },
+            }
+            for provider in providers
+        },
+        "pairwise_difference_in_differences": [
+            {
+                "providers": [first, second],
+                "difference_in_differences": (
+                    round(point_diff[first] - point_diff[second], 4)
+                    if (point_diff[first] is not None
+                        and point_diff[second] is not None) else None
+                ),
+                "ci95": bounds(boot_dod[(first, second)]),
+            }
+            for first, second in pairs
+        ],
+    }
+
+
+def _observed_models(dataset: Dict[str, Any]) -> List[str]:
+    """Observed requested provider aliases in the frozen plan's order.
+
+    The frozen three-provider order comes first; any unexpected extra alias
+    (only reachable on a non-strict, programmatic dataset) is appended in
+    sorted order so the analysis never drops cells silently.
+    """
+    observed = {
+        row.get("model") for arm in ARMS for row in dataset.get(arm, [])
+        if isinstance(row.get("model"), str) and row.get("model")
+    }
+    ordered = [model for model in FROZEN_V3_MODELS if model in observed]
+    ordered.extend(sorted(observed - set(ordered)))
+    return ordered
 
 
 def generate_synthetic_benchmark_dataset(n_intents: int = 36) -> Dict[str, Any]:
@@ -667,6 +1130,91 @@ def load_frozen_plan() -> Dict[str, Any]:
     }
 
 
+def load_frozen_v3_plan() -> Dict[str, Any]:
+    """Read the frozen held-out v3 intent fixture (L4 of #1445).
+
+    The fixture's literal SHA-256 is pinned; it is additionally re-validated
+    through the harness's own shape / duplicate-recipe / requires-alignment /
+    method-guard validators, so the frozen bytes the judge reads are the
+    audited contract. Returns the intent ids/tiers/vague flags plus the
+    declared method steps and forbids (the source of the recorded judge
+    metadata).
+    """
+    path = FROZEN_V3_INTENTS_PATH
+    if not path.is_file():
+        raise AnalysisError(
+            f"frozen v3 intent fixture not found at {_display_path(path)}; "
+            "the pre-registered v3 plan cannot be verified"
+        )
+    raw = path.read_bytes()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise AnalysisError(
+            f"frozen v3 intent fixture is not valid JSON: {exc}"
+        ) from exc
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != FROZEN_V3_INTENTS_SHA256:
+        raise AnalysisError(
+            "frozen v3 intent fixture has drifted from the pre-registered "
+            f"pin (local {sha}, pinned {FROZEN_V3_INTENTS_SHA256})"
+        )
+    # Reuse the harness's own validators (shape, duplicate recipes,
+    # requires/text alignment, forbid scope): the instrument and the judge
+    # must agree on what the frozen fixture means. Shape validation runs
+    # before any row indexing, so a corrupt payload fails as an
+    # AnalysisError, never a KeyError.
+    try:
+        import run_eval
+    except ImportError as exc:  # pragma: no cover - repo checkout has it
+        raise AnalysisError(
+            "cannot validate the frozen v3 intent fixture: "
+            "eval/frontier/run_eval.py is unavailable"
+        ) from exc
+    try:
+        intents = run_eval.validate_intents_payload(
+            payload, forbid_duplicate_recipes=True
+        )
+    except ValueError as exc:
+        raise AnalysisError(
+            f"frozen v3 intent fixture is not shape-valid: {exc}"
+        ) from exc
+    coherence = (run_eval.validate_requires_alignment(intents)
+                 + run_eval.validate_forbidden_methods(intents))
+    if coherence:
+        raise AnalysisError(
+            "frozen v3 intent fixture is internally incoherent: "
+            + "; ".join(coherence)
+        )
+    specified = [i["id"] for i in intents if not i.get("vague", False)]
+    vague = [i["id"] for i in intents if i.get("vague", False)]
+    if len(specified) != FROZEN_V3_SPECIFIED_INTENTS:
+        raise AnalysisError(
+            f"frozen v3 intent fixture has {len(specified)} specified "
+            f"intents; the pre-registration fixes {FROZEN_V3_SPECIFIED_INTENTS}"
+        )
+    if len(vague) != FROZEN_V3_VAGUE_INTENTS:
+        raise AnalysisError(
+            f"frozen v3 intent fixture has {len(vague)} vague intents; the "
+            f"pre-registration fixes {FROZEN_V3_VAGUE_INTENTS}"
+        )
+    return {
+        "path": f"eval/frontier/{FROZEN_V3_INTENTS_FILENAME}",
+        "sha256": sha,
+        "intents": intents,
+        "all_ids": [i["id"] for i in intents],
+        "specified_ids": specified,
+        "vague_ids": vague,
+        "tier": {i["id"]: i.get("tier") for i in intents},
+        "vague": {i["id"]: bool(i.get("vague", False)) for i in intents},
+        "forbids": {i["id"]: list(i.get("forbids", [])) for i in intents},
+        "method_steps": {
+            i["id"]: [step["id"] for step in i.get("method_steps", [])]
+            for i in intents
+        },
+    }
+
+
 def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Read the campaign-level metadata run_eval writes beside ``runs``.
 
@@ -681,7 +1229,7 @@ def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "intents_sha256", "harness_sha256", "binary_sha256", "binary",
         "cell_plan_sha256", "campaign_note", "multi_model_label",
         "profile", "attempts", "max_retries", "budget_env", "creds_source",
-        "judge",
+        "judge", "intents_file",
     )
     if not any(field in payload for field in fields):
         return None
@@ -707,6 +1255,7 @@ def _extract_campaign(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "binary_sha256": _strip_sha256_prefix(payload.get("binary_sha256")),
         "binary": Path(str(payload.get("binary"))).name
         if payload.get("binary") else None,
+        "intents_file": payload.get("intents_file"),
         "cell_plan_sha256": _strip_sha256_prefix(payload.get("cell_plan_sha256")),
         "campaign_note": payload.get("campaign_note"),
         "multi_model_label": label,
@@ -762,9 +1311,11 @@ def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
     - ``full-contract`` -> arm_c  (BioTypes + scientific preflight + deep-check)
 
     Runs whose variant is not recognised **fail loudly** (``AnalysisError``).
-    The primary outcome is derived as layer (c) = gates AND fidelity AND
-    method guard; the recorded ``success`` field is kept as
-    ``recorded_success`` for a consistency check.
+    The primary outcome is derived from the cumulative layers: layer (c) =
+    gates AND fidelity AND method guard for v2/legacy rows, layer (d) =
+    gates AND fidelity AND method steps AND method guard for v3 rows. The
+    recorded ``success`` field is kept as ``recorded_success`` for a
+    consistency check.
 
     Multiple ``results.json`` files fail closed: the pre-registration forbids
     combining partial datasets.
@@ -839,23 +1390,76 @@ def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
         forbidden = run.get("method_forbidden") or []
         if not isinstance(forbidden, list):
             raise AnalysisError(f"{context}: method_forbidden must be a list")
+        # v3 method-step verdicts (absent on v1/v2 rows). Present rows are
+        # validated; an absent verdict is rendered as "legacy row" by the
+        # layer helpers, never treated as a pass on a v3 campaign (the v3
+        # plan guard requires the keys on every row).
+        method_steps_reported = "method_steps_pass" in run
+        method_steps_pass = _require_bool(
+            run, "method_steps_pass", context, default=None
+        )
+        method_steps_missing = run.get("method_steps_missing")
+        if method_steps_missing is None:
+            method_steps_missing = []
+        if not isinstance(method_steps_missing, list) or not all(
+            isinstance(step, str) and step for step in method_steps_missing
+        ):
+            raise AnalysisError(
+                f"{context}: method_steps_missing must be a list of "
+                "non-empty step ids"
+            )
+        reported_model = run.get("reported_model")
+        if reported_model is not None and not isinstance(reported_model, str):
+            raise AnalysisError(
+                f"{context}: reported_model must be a string or null"
+            )
+        if isinstance(reported_model, str):
+            # A provider response field could contain a URL; no report
+            # surface may leak an endpoint. Bound the length too.
+            reported_model = sanitize_error(reported_model, limit=120)
+        requested_model = run.get("requested_model")
+        if requested_model is not None and not isinstance(requested_model, str):
+            raise AnalysisError(
+                f"{context}: requested_model must be a string or null"
+            )
+        if isinstance(requested_model, str):
+            requested_model = sanitize_error(requested_model, limit=120)
+        wall_s = run.get("wall_s")
+        if wall_s is not None:
+            if (isinstance(wall_s, bool)
+                    or not isinstance(wall_s, (int, float))
+                    or not math.isfinite(float(wall_s))
+                    or wall_s < 0):
+                raise AnalysisError(
+                    f"{context}: wall_s must be a non-negative number or "
+                    f"null, got {wall_s!r}"
+                )
+            wall_s = float(wall_s)
 
         tier = run.get("tier")
-        dataset[arm].append({
+        row: Dict[str, Any] = {
             "intent_id": run.get("intent_id"),
             "seed": seed,
             "model": run.get("model"),
+            "requested_model": requested_model,
+            "reported_model": reported_model,
+            "wall_s": wall_s,
             "tier": tier if isinstance(tier, str) else None,
             "domain": run.get("domain"),
             "profile": run.get("profile"),
-            # Layer (c) is the primary success outcome; the recorded field is
-            # kept beside it so a contradiction can be reported, never hidden.
-            "pass": bool(gates and fidelity and guard),
+            # Primary pass: layer (d) for v3 rows, layer (c) for v2/legacy
+            # rows; the recorded field is kept beside it so a contradiction
+            # can be reported, never hidden.
+            "pass": bool(gates and fidelity and guard
+                         and (method_steps_pass if method_steps_reported
+                              else True)),
             "recorded_success": success,
             "gates_pass": gates,
             "fidelity_pass": fidelity,
             "method_guard_pass": guard,
             "method_guard_reported": guard_reported,
+            "method_steps_reported": method_steps_reported,
+            "method_steps_missing": list(method_steps_missing),
             "method_forbidden": list(forbidden),
             "vague": vague,
             "generated": generated,
@@ -868,7 +1472,12 @@ def load_benchmark_results(results_dir: Path) -> Dict[str, Any]:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cost": cost,
-        })
+        }
+        # Only a row that actually carries a step verdict is judged at layer
+        # (d); an absent verdict must not masquerade as a failing step.
+        if method_steps_reported:
+            row["method_steps_pass"] = method_steps_pass
+        dataset[arm].append(row)
 
     return dataset
 
@@ -911,12 +1520,20 @@ def validate_paired_dataset(dataset: Dict[str, Any]) -> List[Tuple[str, str, int
 
 
 def _expected_cell_plan_sha(plan: Dict[str, Any], model: str) -> str:
-    """Recompute the frozen cell-plan digest through the harness's own helper.
+    """Recompute the frozen v2 cell-plan digest through the harness's helper.
 
     Reusing ``run_eval.planned_cells``/``cell_plan_digest`` keeps the planner
     and its canonicalization single-sourced; a hand-copied digest would drift
     from the harness the pre-registration pins.
     """
+    return _expected_cell_plan_sha_for(
+        plan, [model], len(FROZEN_SEEDS), FROZEN_RUN_ORDER,
+    )
+
+
+def _expected_cell_plan_sha_for(plan: Dict[str, Any], models: List[str],
+                                seeds: int, order: str) -> str:
+    """Recompute a cell-plan digest through the harness's own helpers."""
     try:
         import run_eval
     except ImportError as exc:  # pragma: no cover - repo checkout always has it
@@ -925,19 +1542,26 @@ def _expected_cell_plan_sha(plan: Dict[str, Any], model: str) -> str:
             "unavailable"
         ) from exc
     cells = run_eval.planned_cells(
-        [model], list(run_eval.ARMS), plan["intents"],
-        len(FROZEN_SEEDS), FROZEN_RUN_ORDER,
+        list(models), list(run_eval.ARMS), plan["intents"], seeds, order,
     )
     return _strip_sha256_prefix(run_eval.cell_plan_digest(cells))
 
 
-def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
+def _validate_frozen_execution(
+    campaign: Dict[str, Any],
+    provider: str,
+    *,
+    judge_version: str = FROZEN_JUDGE_VERSION,
+    judge_primary_layer: str = FROZEN_JUDGE_PRIMARY_LAYER,
+) -> None:
     """Fail closed unless the recorded execution parameters are the frozen ones.
 
     A different profile, attempt count, retry override, token/timeout budget,
     credential source, judge version, or resolved Arm A protocol is a
     different estimand (and repeats the historical `--profile full`
     masquerade), so it is never analyzed as the pre-registered campaign.
+    The judge identity defaults to the v2 constants; the v3 plan passes its
+    own (version ``v3``, layer (d) primary).
     """
     profile = campaign.get("profile")
     if profile != FROZEN_PROFILE:
@@ -976,15 +1600,15 @@ def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
     judge = campaign.get("judge")
     if not isinstance(judge, dict):
         raise AnalysisError("campaign judge metadata is missing")
-    if judge.get("version") != FROZEN_JUDGE_VERSION:
+    if judge.get("version") != judge_version:
         raise AnalysisError(
             f"campaign judge version {judge.get('version')!r} is not the "
-            f"frozen {FROZEN_JUDGE_VERSION!r}"
+            f"frozen {judge_version!r}"
         )
-    if judge.get("primary_layer") != FROZEN_JUDGE_PRIMARY_LAYER:
+    if judge.get("primary_layer") != judge_primary_layer:
         raise AnalysisError(
             f"campaign judge primary_layer {judge.get('primary_layer')!r} is "
-            f"not {FROZEN_JUDGE_PRIMARY_LAYER!r}"
+            f"not {judge_primary_layer!r}"
         )
     # run_eval records only the resolved protocol; `auto` resolves to the
     # Anthropic Messages protocol for a Claude provider and OpenAI-compatible
@@ -998,9 +1622,264 @@ def _validate_frozen_execution(campaign: Dict[str, Any], provider: str) -> None:
         )
 
 
+
+def _dataset_plan_family(campaign: Dict[str, Any]) -> str:
+    """Classify a campaign as the v2 or v3 frozen plan.
+
+    The v3 campaign selects its fixture with ``--intents``, so the harness
+    records ``intents_version = "custom"``; v3 identity therefore comes from
+    the judge version (the v3 judge always records one), the v3 fixture
+    filename, or the pinned v3 fixture hash. Any of those routes the dataset
+    to the v3 guard — where a missing/incorrect judge field fails closed with
+    a v3 diagnostic rather than silently falling back to the v2 plan.
+    """
+    judge = campaign.get("judge")
+    if isinstance(judge, dict) and judge.get("version") == FROZEN_V3_JUDGE_VERSION:
+        return "v3"
+    if campaign.get("intents_version") == "v3":
+        return "v3"
+    if campaign.get("intents_file") == FROZEN_V3_INTENTS_FILENAME:
+        return "v3"
+    if campaign.get("intents_sha256") == FROZEN_V3_INTENTS_SHA256:
+        return "v3"
+    return "v2"
+
+
+def _expected_v3_judge_metadata(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Recompute the v3 judge's declared scope through the harness helper."""
+    try:
+        import run_eval
+    except ImportError as exc:  # pragma: no cover - repo checkout has it
+        raise AnalysisError(
+            "cannot recompute v3 judge metadata: eval/frontier/run_eval.py "
+            "is unavailable"
+        ) from exc
+    return run_eval.judge_metadata(plan["intents"], method_steps_declared=True)
+
+
+def _validate_v3_dataset_plan(dataset: Dict[str, Any],
+                              campaign: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate that a measured dataset is the pre-registered v3 cell plan.
+
+    Fail-closed checks: the fixture literal SHA-256, the harness literal
+    SHA-256, the recomputed cell plan (three requested aliases in the frozen
+    order, seeds 1-2, interleaved), the judge identity (version ``v3``,
+    four layers, layer (d) primary, the fixture's method-step/method-guard
+    scope), the frozen execution parameters, and the complete per-arm cell
+    set. Cells are grouped by the requested model alias (``model`` /
+    ``requested_model``); ``reported_model`` is never used as an identity
+    key.
+    """
+    plan = load_frozen_v3_plan()
+    context = "campaign"
+    if campaign.get("intents_sha256") != plan["sha256"]:
+        raise AnalysisError(
+            "campaign intents_sha256 does not match the frozen v3 fixture "
+            f"(recorded {campaign.get('intents_sha256')!r}, "
+            f"expected {plan['sha256']})"
+        )
+    harness_sha = _require_hex64(campaign, "harness_sha256", context)
+    binary_sha = _require_hex64(campaign, "binary_sha256", context)
+    cell_plan_sha = _require_hex64(campaign, "cell_plan_sha256", context)
+    provider = campaign.get("provider")
+    if not isinstance(provider, str) or not provider.strip():
+        raise AnalysisError("campaign: provider must be a non-empty string")
+    if campaign.get("run_order") != FROZEN_V3_RUN_ORDER:
+        raise AnalysisError(
+            f"campaign run_order {campaign.get('run_order')!r} is not the "
+            f"frozen {FROZEN_V3_RUN_ORDER!r} order"
+        )
+    _validate_frozen_execution(
+        campaign, provider,
+        judge_version=FROZEN_V3_JUDGE_VERSION,
+        judge_primary_layer=FROZEN_V3_PRIMARY_LAYER,
+    )
+    # The judge's declared scope is the fixture itself: version, layers,
+    # primary layer, method-guard and method-step maps must equal the
+    # recomputed metadata byte for byte (a different scope is a different
+    # judge contract).
+    expected_judge = _expected_v3_judge_metadata(plan)
+    recorded_judge = campaign.get("judge")
+    if recorded_judge != expected_judge:
+        raise AnalysisError(
+            "campaign judge metadata does not match the frozen v3 fixture "
+            "(version/layers/primary_layer/method_guard/method_steps differ)"
+        )
+    # The harness itself is frozen: the same cells produced by a different
+    # harness are not the pre-registered campaign.
+    if harness_sha != FROZEN_V3_HARNESS_SHA256:
+        raise AnalysisError(
+            "campaign harness_sha256 does not match the frozen v3 harness "
+            f"(recorded {harness_sha}, pinned {FROZEN_V3_HARNESS_SHA256})"
+        )
+    recomputed_cell_plan = _expected_cell_plan_sha_for(
+        plan, list(FROZEN_V3_MODELS), len(FROZEN_V3_SEEDS),
+        FROZEN_V3_RUN_ORDER,
+    )
+    if cell_plan_sha != recomputed_cell_plan:
+        raise AnalysisError(
+            "campaign cell_plan_sha256 does not match the frozen v3 cell "
+            f"plan (recorded {cell_plan_sha}, recomputed "
+            f"{recomputed_cell_plan})"
+        )
+
+    rows = [row for arm in ARMS for row in dataset.get(arm, [])]
+    if not rows:
+        raise AnalysisError("campaign dataset has no rows")
+    family = list(FROZEN_V3_MODELS)
+    for row in rows:
+        model = row.get("model")
+        if not isinstance(model, str) or not model:
+            raise AnalysisError("campaign row is missing model identity")
+        if model not in family:
+            raise AnalysisError(
+                f"campaign row model {model!r} is not one of the "
+                f"pre-registered requested aliases {family}"
+            )
+        requested = row.get("requested_model")
+        if requested != model:
+            raise AnalysisError(
+                f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
+                f"requested_model {requested!r} does not equal the grouping "
+                f"alias model {model!r}"
+            )
+        intent_id = row.get("intent_id")
+        if not isinstance(intent_id, str) or not intent_id:
+            raise AnalysisError("campaign row is missing intent_id")
+        if intent_id not in plan["vague"]:
+            raise AnalysisError(
+                f"campaign row intent {intent_id!r} is not in the frozen v3 "
+                "fixture"
+            )
+        if (isinstance(row.get("seed"), bool)
+                or not isinstance(row.get("seed"), int)):
+            raise AnalysisError("campaign row is missing integer seed")
+        if row.get("profile") != FROZEN_PROFILE:
+            raise AnalysisError(
+                f"cell {intent_id!r} seed {row.get('seed')}: profile "
+                f"{row.get('profile')!r} is not the frozen {FROZEN_PROFILE!r}"
+            )
+        if not row.get("method_guard_reported"):
+            raise AnalysisError(
+                f"cell {intent_id!r} seed {row.get('seed')}: no method-guard "
+                "verdict; the frozen v3 judge always records one"
+            )
+        if not row.get("method_steps_reported"):
+            raise AnalysisError(
+                f"cell {intent_id!r} seed {row.get('seed')}: no method-step "
+                "verdict; the frozen v3 judge always records one"
+            )
+        missing_steps = row.get("method_steps_missing", [])
+        declared_steps = set(plan["method_steps"].get(intent_id, []))
+        unknown_steps = sorted(set(missing_steps) - declared_steps)
+        if unknown_steps:
+            raise AnalysisError(
+                f"cell {intent_id!r} seed {row.get('seed')}: undeclared "
+                f"method step(s) {unknown_steps} in method_steps_missing"
+            )
+        if bool(row.get("method_steps_pass")) != (not missing_steps):
+            raise AnalysisError(
+                f"cell {intent_id!r} seed {row.get('seed')}: "
+                "method_steps_pass disagrees with method_steps_missing"
+            )
+
+    seed_values = sorted({row.get("seed") for row in rows})
+    if (campaign.get("seeds_count") != len(FROZEN_V3_SEEDS)
+            or seed_values != list(FROZEN_V3_SEEDS)):
+        raise AnalysisError(
+            "campaign is not the pre-registered v3 seed plan: "
+            f"declared count {campaign.get('seeds_count')!r}, "
+            f"observed seed values {seed_values!r}; expected "
+            f"{len(FROZEN_V3_SEEDS)} seeds {list(FROZEN_V3_SEEDS)}"
+        )
+    models = sorted({row.get("model") for row in rows})
+    if models != sorted(family):
+        raise AnalysisError(
+            f"dataset models {models} are not the pre-registered v3 "
+            f"provider family {sorted(family)}"
+        )
+
+    expected = {(model, intent, seed)
+                for model in family
+                for intent in plan["all_ids"]
+                for seed in FROZEN_V3_SEEDS}
+    missing: Dict[str, List[Tuple[str, str, int]]] = {}
+    extra: Dict[str, List[Tuple[str, str, int]]] = {}
+    for arm in ARMS:
+        present = {(row.get("model"), row.get("intent_id"), row.get("seed"))
+                   for row in dataset.get(arm, [])}
+        missing[arm] = sorted(expected - present)
+        extra[arm] = sorted(present - expected)
+    if any(missing.values()) or any(extra.values()):
+        raise AnalysisError(
+            "dataset is not the frozen v3 cell plan: "
+            f"missing={ {k: v for k, v in missing.items() if v} }, "
+            f"extra={ {k: v for k, v in extra.items() if v} }"
+        )
+
+    for row in rows:
+        intent = row.get("intent_id")
+        if row.get("vague") is not plan["vague"][intent]:
+            raise AnalysisError(
+                f"cell {intent!r} seed {row.get('seed')}: vague flag does not "
+                "match the frozen fixture"
+            )
+        if row.get("tier") != plan["tier"][intent]:
+            raise AnalysisError(
+                f"cell {intent!r} seed {row.get('seed')}: tier "
+                f"{row.get('tier')!r} does not match the frozen fixture "
+                f"({plan['tier'][intent]!r})"
+            )
+
+    per_provider_primary = (len(plan["specified_ids"])
+                            * len(FROZEN_V3_SEEDS))
+    planned_primary = per_provider_primary * len(family)
+    planned_all = len(plan["all_ids"]) * len(FROZEN_V3_SEEDS) * len(family)
+    return {
+        "status": "validated",
+        "primary_label": "pre-registered",
+        "intent_fixture": plan["path"],
+        "intents_version": "v3",
+        "intents_sha256": plan["sha256"],
+        "harness_sha256": harness_sha,
+        "binary_sha256": binary_sha,
+        "cell_plan_sha256": cell_plan_sha,
+        "cell_plan_verification": "verified",
+        "specified_intents": len(plan["specified_ids"]),
+        "vague_intents": len(plan["vague_ids"]),
+        "seeds": list(FROZEN_V3_SEEDS),
+        "run_order": campaign.get("run_order"),
+        "provider": provider,
+        "models": family,
+        "provider_family": family,
+        "provider_probe": FROZEN_V3_PROVIDER_PROBE,
+        "model_order_verification": "verified",
+        "multi_model": True,
+        "multi_model_label": campaign.get("multi_model_label"),
+        "primary_layer": FROZEN_V3_PRIMARY_LAYER,
+        "primary_test": FROZEN_V3_PRIMARY_TEST,
+        "secondary_test": FROZEN_V3_SECONDARY_TEST,
+        "planned_cells_per_arm": {
+            "primary_specified": planned_primary,
+            "primary_specified_per_provider": per_provider_primary,
+            "vague": len(plan["vague_ids"]) * len(FROZEN_V3_SEEDS) * len(family),
+            "all": planned_all,
+        },
+        "planned_total_cells": planned_all * len(ARMS),
+        "actual_cells_per_arm": planned_all,
+        "actual_primary_paired_cells": planned_primary,
+        "missing_cells": missing,
+        "extra_cells": extra,
+    }
+
+
 def validate_dataset_plan(dataset: Dict[str, Any], *,
                           strict: bool) -> Dict[str, Any]:
-    """Validate that a measured dataset is the pre-registered v2 cell plan.
+    """Validate that a measured dataset is a pre-registered frozen cell plan.
+
+    The v3 plan is detected first (judge version / fixture identity) and
+    validated by ``_validate_v3_dataset_plan``; otherwise the v2 rules below
+    apply unchanged.
 
     ``strict`` decides what happens when the dataset carries no campaign
     metadata or declares a different intent set: fail closed (CLI) or mark the
@@ -1015,7 +1894,9 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
             raise AnalysisError(
                 "dataset carries no campaign metadata; only a pre-registered "
                 "v2 campaign (intents-v2.json, seeds 1..3, interleaved, one "
-                "provider/model) is analyzable by this instrument"
+                "provider/model) or v3 campaign (intents-v3.json, three "
+                "requested aliases, seeds 1..2) is analyzable by this "
+                "instrument"
             )
         return {
             "status": "not_applicable",
@@ -1023,6 +1904,8 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
             "reason": "dataset carries no campaign metadata; caller-selected "
                       "population or historical dataset",
         }
+    if _dataset_plan_family(campaign) == "v3":
+        return _validate_v3_dataset_plan(dataset, campaign)
     if campaign.get("intents_version") != FROZEN_INTENTS_VERSION:
         if strict:
             raise AnalysisError(
@@ -1068,6 +1951,16 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
         if (isinstance(row.get("seed"), bool)
                 or not isinstance(row.get("seed"), int)):
             raise AnalysisError("campaign row is missing integer seed")
+        if row.get("method_steps_reported"):
+            # Fail closed: the frozen v2 judge has no layer (d). A v2
+            # campaign carrying step verdicts is not the pre-registered
+            # dataset, and accepting it would silently re-score the cells at
+            # the v3 primary layer.
+            raise AnalysisError(
+                f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
+                "carries a method-step verdict; the frozen v2 plan has no "
+                "layer (d)"
+            )
         if row.get("profile") != FROZEN_PROFILE:
             raise AnalysisError(
                 f"cell {row.get('intent_id')!r} seed {row.get('seed')}: "
@@ -1178,8 +2071,14 @@ def validate_dataset_plan(dataset: Dict[str, Any], *,
     }
 
 
-def _filter_dataset(dataset: Dict[str, Any], *, vague: bool) -> Dict[str, Any]:
-    """Return a dataset copy carrying only specified (or only vague) rows."""
+def _filter_dataset(dataset: Dict[str, Any], *, vague: Optional[bool],
+                    model: Optional[str] = None) -> Dict[str, Any]:
+    """Return a dataset copy carrying only the selected rows.
+
+    ``vague=False`` keeps specified cells, ``vague=True`` keeps only the
+    deliberately vague ones, and ``vague=None`` keeps both (the all-cells
+    view). ``model`` additionally restricts to one requested provider alias.
+    """
     filtered: Dict[str, Any] = {
         "evidence_mode": dataset["evidence_mode"],
         "inferential": dataset["inferential"],
@@ -1188,11 +2087,17 @@ def _filter_dataset(dataset: Dict[str, Any], *, vague: bool) -> Dict[str, Any]:
         "campaign": dataset.get("campaign"),
     }
     for arm in ARMS:
-        filtered[arm] = [
-            row for row in dataset[arm]
-            if bool(row.get("vague", False)) is vague
-        ]
+        rows = dataset[arm]
+        if vague is not None:
+            rows = [
+                row for row in rows
+                if bool(row.get("vague", False)) is vague
+            ]
+        if model is not None:
+            rows = [row for row in rows if row.get("model") == model]
+        filtered[arm] = rows
     return filtered
+
 
 
 def _empty_population(dataset: Dict[str, Any], reason: str) -> Dict[str, Any]:
@@ -1225,7 +2130,21 @@ JUDGE_LAYER_DESCRIPTIONS = {
         "method is named. Certifies the specific audit-identified wrong "
         "methods are absent; not general scientific or execution correctness."
     ),
+    "gates_fidelity_method_steps_method_guard": (
+        "(d) gates + fidelity + method steps + method guard: (c) AND every "
+        "declared `method_steps` entry has one of its `any_of` spellings "
+        "named in the artifact. Certifies the declared method keywords appear; "
+        "it is a text proxy, not execution or scientific proof."
+    ),
 }
+
+# Frozen ordered layer lists (a v2 report never mentions layer (d)).
+V2_JUDGE_LAYERS = (
+    "gates_only", "gates_fidelity", "gates_fidelity_method_guard",
+)
+V3_JUDGE_LAYERS = V2_JUDGE_LAYERS + (
+    "gates_fidelity_method_steps_method_guard",
+)
 
 
 def _row_gates_pass(row: Dict[str, Any]) -> bool:
@@ -1253,29 +2172,54 @@ def _row_method_guard_layer(row: Dict[str, Any]) -> bool:
     )
 
 
+def _row_method_steps_layer(row: Dict[str, Any]) -> bool:
+    """Layer (d): (c) AND every declared method step's keyword is present.
+
+    A row without ``method_steps_pass`` (v1/v2 data) counts as a pass, so
+    layer (d) equals layer (c) for fixtures that declare no method steps.
+    """
+    return _row_method_guard_layer(row) and bool(
+        row.get("method_steps_pass", True)
+    )
+
+
 def _row_primary_pass(row: Dict[str, Any]) -> bool:
-    """Primary pass: derive layer (c) from components when they are present.
+    """Primary pass: derive the dataset's primary layer from the components.
 
     Datasets built directly by callers (test fixtures, post-hoc subsets) may
     carry only a pre-computed ``pass``; loader-produced rows always carry the
-    components, and layer (c) is recomputed from them — the redundant
-    ``success`` field never supplies the primary verdict.
+    components, and the primary layer is recomputed from them — the redundant
+    ``success`` field never supplies the primary verdict. A row carrying an
+    explicit ``method_steps_pass`` verdict is judged at layer (d); otherwise
+    the row is judged at layer (c) (v2 and older data).
     """
     if "gates_pass" in row and "fidelity_pass" in row:
+        if "method_steps_pass" in row:
+            return _row_method_steps_layer(row)
         return _row_method_guard_layer(row)
     return bool(row.get("pass", False))
 
 
-def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Per-arm success under the cumulative judge layers (L3b of #1445).
+def dataset_primary_layer(dataset: Dict[str, Any]) -> str:
+    """The primary layer for a dataset: (d) if any row declares method steps."""
+    for arm in ARMS:
+        for row in dataset.get(arm, []):
+            if "method_steps_pass" in row:
+                return "gates_fidelity_method_steps_method_guard"
+    return "gates_fidelity_method_guard"
 
-    The three layers are nested: (b) includes (a), and (c) includes (b).
-    Layer (c) is the primary success outcome for intent v2. The
+
+def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Per-arm success under the cumulative judge layers (L3b/L4 of #1445).
+
+    The layers are nested: (b) includes (a), (c) includes (b), and (d)
+    includes (c). Layer (c) is the primary success outcome for intent v2;
+    layer (d) (method steps) is the primary outcome for intent v3. The
     ``method_guard_blocked`` count isolates cells that reach layer (b) but
-    fail only the guard — the cases the guard is meant to catch and the
-    only difference between the v1 and v2 judges. ``method_guard_reported``
-    states how many rows carry an explicit guard verdict, so a report over
-    legacy rows can say "no guard applied" rather than implying one was.
+    fail only the guard; ``method_steps_blocked`` isolates cells that reach
+    layer (c) but fail only the method steps. The (d)/step keys appear only
+    when at least one row carries a step verdict, so a v2 report is
+    unchanged.
     """
     total = len(rows)
     gates = sum(_row_gates_pass(row) for row in rows)
@@ -1285,6 +2229,12 @@ def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         _row_gates_fidelity_pass(row) and not bool(row.get("method_guard_pass", True))
         for row in rows
     )
+    steps_reported = any("method_steps_pass" in row for row in rows)
+    steps = sum(_row_method_steps_layer(row) for row in rows) if steps_reported else 0
+    steps_blocked = sum(
+        _row_method_guard_layer(row) and not bool(row.get("method_steps_pass", True))
+        for row in rows
+    ) if steps_reported else 0
 
     def layer(pass_count: int) -> Dict[str, Any]:
         return {
@@ -1293,12 +2243,13 @@ def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             "pass_rate": round(pass_count / total, 4) if total else None,
         }
 
-    return {
-        "layers": {
-            "gates_only": layer(gates),
-            "gates_fidelity": layer(fidelity),
-            "gates_fidelity_method_guard": layer(guard),
-        },
+    layers = {
+        "gates_only": layer(gates),
+        "gates_fidelity": layer(fidelity),
+        "gates_fidelity_method_guard": layer(guard),
+    }
+    decomposition: Dict[str, Any] = {
+        "layers": layers,
         "method_guard_blocked": blocked,
         "method_guard_reported": sum(
             1 for row in rows if row.get("method_guard_reported", False)
@@ -1307,12 +2258,25 @@ def success_decomposition(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             tool for row in rows for tool in row.get("method_forbidden", [])
         }),
     }
+    if steps_reported:
+        layers["gates_fidelity_method_steps_method_guard"] = layer(steps)
+        decomposition["method_steps_blocked"] = steps_blocked
+        decomposition["method_steps_reported"] = sum(
+            1 for row in rows if "method_steps_pass" in row
+        )
+        decomposition["method_steps_missing"] = sorted({
+            step_id
+            for row in rows for step_id in row.get("method_steps_missing", [])
+        })
+    return decomposition
+
 
 
 def _judge_consistency(dataset: Dict[str, Any]) -> Dict[str, Any]:
-    """Compare the recorded ``success`` field with the derived layer (c)."""
+    """Compare the recorded ``success`` field with the derived primary layer."""
     rows = [row for arm in ARMS for row in dataset.get(arm, [])]
     with_recorded = [row for row in rows if "recorded_success" in row]
+    steps_reported = any("method_steps_pass" in row for row in rows)
     disagreements = []
     for arm in ARMS:
         for row in dataset.get(arm, []):
@@ -1321,19 +2285,25 @@ def _judge_consistency(dataset: Dict[str, Any]) -> Dict[str, Any]:
             derived = _row_primary_pass(row)
             recorded = bool(row["recorded_success"])
             if recorded != derived:
-                disagreements.append({
+                entry = {
                     "arm": arm,
                     "model": row.get("model"),
                     "intent_id": row.get("intent_id"),
                     "seed": row.get("seed"),
                     "recorded_success": recorded,
-                    "layer_c": derived,
+                    "layer_c": _row_method_guard_layer(row),
                     "gates_pass": bool(row.get("gates_pass", False)),
                     "fidelity_pass": bool(row.get("fidelity_pass", False)),
                     "method_guard_pass": bool(row.get("method_guard_pass", True)),
-                })
+                }
+                if steps_reported:
+                    entry["layer_d"] = derived
+                    entry["method_steps_pass"] = bool(
+                        row.get("method_steps_pass", True)
+                    )
+                disagreements.append(entry)
     return {
-        "primary_pass_source": "layer_c",
+        "primary_pass_source": "layer_d" if steps_reported else "layer_c",
         "rows_with_recorded_success": len(with_recorded),
         "recorded_success_agrees": not disagreements,
         "disagreement_count": len(disagreements),
@@ -1546,8 +2516,17 @@ def intent_level_sensitivity(dataset: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _build_comparisons(passes: Dict[str, List[bool]]) -> Dict[str, Dict[str, Any]]:
-    """Build the exact-primary + Edwards-sensitivity comparison records."""
+def _build_comparisons(passes: Dict[str, List[bool]],
+                       test_family: str = "primary") -> Dict[str, Dict[str, Any]]:
+    """Build the exact-primary + Edwards-sensitivity comparison records.
+
+    ``test_family`` labels the role of this comparison block: ``primary`` for
+    the v2 exact Holm family, ``descriptive_pooled_across_providers`` for the
+    v3 pooled (non-primary) view, and ``secondary_within_provider`` for the
+    per-provider A/B/C contrasts. The label is recorded so a JSON consumer
+    cannot mistake a pooled or within-provider block for the pre-registered
+    v3 primary family.
+    """
     comparisons: Dict[str, Dict[str, Any]] = {}
     for name, first_arm, second_arm in CONTRASTS:
         exact = mcnemar_exact(passes[first_arm], passes[second_arm])
@@ -1563,7 +2542,7 @@ def _build_comparisons(passes: Dict[str, List[bool]]) -> Dict[str, Dict[str, Any
             "odds_ratio": edwards["odds_ratio"],
             "p_value_chi2": edwards["p_value"],
             "test": "exact_two_sided_mcnemar",
-            "test_family": "primary",
+            "test_family": test_family,
             "sensitivity_test": "edwards_chi2_df1",
             "is_primary_contrast": name == PRIMARY_CONTRAST,
         }
@@ -1584,8 +2563,20 @@ def _build_comparisons(passes: Dict[str, List[bool]]) -> Dict[str, Dict[str, Any
 
 
 def _population_report(dataset: Dict[str, Any],
-                       bootstrap_rounds: int) -> Dict[str, Any]:
-    """Full paired analysis over one explicitly selected population."""
+                       bootstrap_rounds: int, *,
+                       primary_layer: str = FROZEN_JUDGE_PRIMARY_LAYER,
+                       include_wall_time: bool = False,
+                       comparison_family: str = "primary") -> Dict[str, Any]:
+    """Full paired analysis over one explicitly selected population.
+
+    ``primary_layer`` is the judge layer the pre-registered plan scores
+    (layer (c) for v2, layer (d) for v3); it is recorded on every metric and
+    in the judge block, and the judge block lists only the layers the plan
+    uses, so a v2 report is unchanged. ``include_wall_time`` adds
+    ``mean_wall_s`` (v3 resource measure) without touching v2 metrics.
+    ``comparison_family`` labels the A/B/C comparison block's role (see
+    ``_build_comparisons``); the default keeps the v2 primary label.
+    """
     pair_keys = validate_paired_dataset(dataset)
     metrics = {}
     for arm in ARMS:
@@ -1593,6 +2584,8 @@ def _population_report(dataset: Dict[str, Any],
         passes = [1.0 if _row_primary_pass(x) else 0.0 for x in data]
         tokens = [float(x["tokens"]) for x in data]
         costs = [float(x["cost"]) for x in data]
+        wall_values = [float(x["wall_s"]) for x in data
+                       if x.get("wall_s") is not None]
 
         p_mean, p_low, p_high = bootstrap_ci(passes, rounds=bootstrap_rounds)
         t_mean, t_low, t_high = bootstrap_ci(tokens, rounds=bootstrap_rounds)
@@ -1615,7 +2608,7 @@ def _population_report(dataset: Dict[str, Any],
             "pass_count": pass_count,
             "pass_rate": round(pass_count / total, 4),
             "pass_at_1": round(pass_at_k(total, pass_count, 1), 4),
-            "primary_pass_layer": "gates_fidelity_method_guard",
+            "primary_pass_layer": primary_layer,
             "pass_rate_95_ci": ci((p_low, p_high)),
             "intent_cluster_pass_rate_95_ci": ci((icl_low, icl_high)),
             "mean_tokens": round(t_mean, 1),
@@ -1626,18 +2619,36 @@ def _population_report(dataset: Dict[str, Any],
             "bootstrap_unit": "cell",
             "mean_pass_rate_intent_cluster": round(icl_mean, 4),
         }
+        if include_wall_time:
+            metrics[arm]["mean_wall_s"] = (
+                round(sum(wall_values) / len(wall_values), 1)
+                if wall_values else None
+            )
+            metrics[arm]["wall_samples"] = len(wall_values)
 
     guardian_cells = sum(
         metrics[arm]["success_decomposition"]["method_guard_reported"]
         for arm in ARMS
     )
+    steps_cells = sum(
+        metrics[arm]["success_decomposition"].get("method_steps_reported", 0)
+        for arm in ARMS
+    )
+    layer_keys = (V3_JUDGE_LAYERS if primary_layer
+                  == FROZEN_V3_PRIMARY_LAYER else V2_JUDGE_LAYERS)
     judge = {
-        "layers": list(JUDGE_LAYER_DESCRIPTIONS),
-        "descriptions": JUDGE_LAYER_DESCRIPTIONS,
-        "primary_layer": "gates_fidelity_method_guard",
+        "layers": list(layer_keys),
+        "descriptions": {key: JUDGE_LAYER_DESCRIPTIONS[key]
+                         for key in layer_keys},
+        "primary_layer": primary_layer,
         "method_guard_reported_cells": guardian_cells,
         "method_guard_unreported_cells": len(pair_keys) * len(ARMS) - guardian_cells,
     }
+    if primary_layer == FROZEN_V3_PRIMARY_LAYER:
+        judge["method_steps_reported_cells"] = steps_cells
+        judge["method_steps_unreported_cells"] = (
+            len(pair_keys) * len(ARMS) - steps_cells
+        )
 
     by_key = {
         arm: {_pair_key(row): row for row in dataset[arm]}
@@ -1656,9 +2667,12 @@ def _population_report(dataset: Dict[str, Any],
         "interpretation": dataset.get("interpretation"),
         "judge": judge,
         "metrics": metrics,
-        "comparisons": _build_comparisons(passes),
+        "comparisons": _build_comparisons(
+            passes, test_family=comparison_family
+        ),
         "intent_level_sensitivity": intent_level_sensitivity(dataset),
     }
+
 
 
 def _vague_descriptives(dataset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1760,6 +2774,203 @@ def _instrument_identity() -> Dict[str, str]:
     }
 
 
+def _reported_model_evidence(dataset: Dict[str, Any],
+                             provider: str) -> Dict[str, Any]:
+    """Record the endpoint-reported model values for one requested alias.
+
+    Evidence only: the provider is grouped by the requested alias, never by
+    this field (the GLM alias reports ``DeepSeek`` in the endpoint's response
+    ``model`` field). A heterogeneity here is a stated limitation, not a
+    reason to relabel cells.
+    """
+    counts: Dict[str, int] = {}
+    for arm in ARMS:
+        for row in dataset.get(arm, []):
+            if row.get("model") != provider:
+                continue
+            value = row.get("reported_model")
+            key = value if isinstance(value, str) and value else "(unreported)"
+            counts[key] = counts.get(key, 0) + 1
+    return {
+        "grouped_by": "requested model alias (harness `model` field)",
+        "reported_models": dict(sorted(counts.items())),
+        "note": FROZEN_V3_PROVIDER_PROBE["reported_model_note"],
+    }
+
+
+def analyze_providers(dataset: Dict[str, Any], specified: Dict[str, Any],
+                      bootstrap_rounds: int,
+                      primary_layer: str, *,
+                      pre_registered: bool) -> Dict[str, Any]:
+    """v3 provider-family analysis (pre-registered primary + secondaries).
+
+    The pre-registered provider family is the three REQUESTED aliases
+    ``DeepSeek``, ``GLM``, and ``Qwen``. Within each provider the primary
+    outcome is layer (d) over the specified-intent population, and the
+    primary contrast is Arm C vs Arm B; the raw exact two-sided McNemar
+    p-values are Holm-adjusted across the fixed three-provider family. A
+    pooled provider-stratified exact sign test is the secondary analysis,
+    the provider × arm interaction is exploratory, and the within-provider
+    A/B/C contrasts (Holm over three) are secondary descriptions.
+    """
+    providers = _observed_models(dataset)
+    entries: Dict[str, Any] = {}
+    family: Dict[str, Dict[str, Any]] = {}
+
+    for provider in providers:
+        provider_specified = _filter_dataset(
+            specified, vague=False, model=provider
+        )
+        provider_all = _filter_dataset(dataset, vague=None, model=provider)
+        provider_vague = _filter_dataset(dataset, vague=True, model=provider)
+        entry: Dict[str, Any] = {
+            "requested_alias": provider,
+            "reported_model_evidence": _reported_model_evidence(
+                dataset, provider
+            ),
+        }
+        if not any(provider_specified[arm] for arm in ARMS):
+            entry.update({
+                "status": "unavailable",
+                "reason": "no specified cells for this provider",
+            })
+            entries[provider] = entry
+            continue
+        report = _population_report(
+            provider_specified, bootstrap_rounds,
+            primary_layer=primary_layer, include_wall_time=True,
+            comparison_family="secondary_within_provider",
+        )
+        all_report = (
+            _population_report(
+                provider_all, bootstrap_rounds,
+                primary_layer=primary_layer, include_wall_time=True,
+                comparison_family="secondary_within_provider",
+            )
+            if any(provider_all[arm] for arm in ARMS) else None
+        )
+        comparison = report["comparisons"][PRIMARY_CONTRAST]
+        family[provider] = {"p_value_exact": comparison["p_value_exact"]}
+        entry.update({
+            "status": "computed",
+            "paired_cells": report["paired_cells"],
+            "all_cells_per_arm": (
+                all_report["paired_cells"] if all_report else None
+            ),
+            "judge": report["judge"],
+            "metrics": report["metrics"],
+            "comparisons": report["comparisons"],
+            "comparisons_note": (
+                "within-provider A/B/C contrasts with Holm over three are "
+                "secondary; the pre-registered primary is the per-provider "
+                "Arm C vs Arm B contrast with Holm over the three PROVIDERS"
+            ),
+            "intent_level_sensitivity": report["intent_level_sensitivity"],
+            "per_tier_rates": per_tier_rates(
+                {arm: provider_specified[arm] for arm in ARMS}
+            ),
+            "per_protocol": per_protocol_sensitivity(provider_specified),
+            "vague_only": _vague_descriptives(provider_vague),
+            "all_cells_sensitivity": ({
+                "description": (
+                    "SENSITIVITY ONLY: all cells of this provider including "
+                    "the vague intents; not the primary analysis"
+                ),
+                "paired_cells": all_report["paired_cells"],
+                "metrics": all_report["metrics"],
+                "comparisons": all_report["comparisons"],
+                "intent_level_sensitivity":
+                    all_report["intent_level_sensitivity"],
+            } if all_report else None),
+        })
+        entries[provider] = entry
+
+    if family:
+        holm_adjust_p_values(
+            family,
+            p_key="p_value_exact",
+            out_key="p_value_holm",
+            significance_key="significant",
+        )
+        for provider in providers:
+            if provider not in family:
+                continue
+            comparison = entries[provider]["comparisons"][PRIMARY_CONTRAST]
+            entries[provider]["primary"] = {
+                "contrast": PRIMARY_CONTRAST,
+                "test": "exact_two_sided_mcnemar",
+                "b": comparison["b"],
+                "c": comparison["c"],
+                "discordant": comparison["discordant"],
+                "p_value_exact": comparison["p_value_exact"],
+                "p_value_holm": family[provider]["p_value_holm"],
+                "significant": family[provider]["significant"],
+                "holm_family_size": len(family),
+                "alpha": ALPHA,
+            }
+
+    primary_providers = [provider for provider in providers
+                         if "primary" in entries.get(provider, {})]
+    strata = [
+        (provider,
+         entries[provider]["primary"]["b"],
+         entries[provider]["primary"]["c"])
+        for provider in primary_providers
+    ]
+    if strata:
+        pooled = stratified_mcnemar_exact(strata)
+        pooled["role"] = "secondary"
+    else:
+        pooled = {
+            "status": "unavailable",
+            "reason": "no provider yielded a primary contrast",
+        }
+
+    interaction = provider_arm_interaction(
+        specified, rounds=bootstrap_rounds
+    ) if any(specified[arm] for arm in ARMS) else {
+        "status": "unavailable", "reason": "no specified cells"
+    }
+
+    return {
+        "status": "computed" if primary_providers else "unavailable",
+        "provider_family": providers,
+        "provider_probe": FROZEN_V3_PROVIDER_PROBE,
+        "primary": {
+            "test": FROZEN_V3_PRIMARY_TEST,
+            "label": ("pre-registered" if pre_registered else "exploratory"),
+            "contrast": PRIMARY_CONTRAST,
+            "holm_family_size": len(family),
+            "alpha": ALPHA,
+            "by_provider": {
+                provider: entries[provider]["primary"]
+                for provider in primary_providers
+            },
+            "significant_providers": [
+                provider for provider in primary_providers
+                if entries[provider]["primary"]["significant"]
+            ],
+            "any_significant": any(
+                entries[provider]["primary"]["significant"]
+                for provider in primary_providers
+            ),
+            "all_significant": (
+                bool(primary_providers)
+                and all(entries[provider]["primary"]["significant"]
+                        for provider in primary_providers)
+            ),
+            "note": (
+                "Per-provider exact two-sided McNemar on the specified-intent "
+                "layer-(d) outcome; Holm step-down across the fixed "
+                "three-provider family. The pooled row below is secondary."
+            ),
+        },
+        "pooled_provider_stratified": pooled,
+        "interaction": interaction,
+        "providers": entries,
+    }
+
+
 def analyze_arms(dataset: Dict[str, Any],
                  bootstrap_rounds: int = FROZEN_BOOTSTRAP_ROUNDS,
                  exclude_vague: bool = True,
@@ -1772,21 +2983,28 @@ def analyze_arms(dataset: Dict[str, Any],
     README states. They are reported descriptively in ``vague_only`` and
     included only in the clearly labeled ``with_vague_sensitivity``.
 
+    For a v3 dataset the primary success layer is (d) and the report gains
+    a ``provider_analysis`` block whose pre-registered primary is the
+    per-provider Arm C vs Arm B exact McNemar with Holm over the fixed
+    three-provider family; the pooled comparisons in this report are then
+    descriptive. v2 datasets are unchanged (no provider block, layer (c)).
+
     ``exclude_vague=False`` preserves the historical behavior for callers
     that select their own population explicitly (``posthoc_analysis.py``,
     whose ``vague3`` subset would otherwise be empty).
 
-    ``require_plan``: ``None`` validates whenever the dataset declares
-    ``intents_version = v2``; ``True`` also refuses datasets without the
-    frozen campaign metadata (the CLI); ``False`` permits programmatic
-    historical/post-hoc re-analysis (labeled exploratory).
+    ``require_plan``: ``None`` validates whenever the dataset declares the
+    frozen v2 plan or a v3 plan identity; ``True`` also refuses datasets
+    without the frozen campaign metadata (the CLI); ``False`` permits
+    programmatic historical/post-hoc re-analysis (labeled exploratory).
     """
     if bootstrap_rounds < 0:
         raise AnalysisError("--bootstrap-rounds must be >= 0")
     if require_plan is None:
+        campaign = dataset.get("campaign") or {}
         require_plan = (
-            (dataset.get("campaign") or {}).get("intents_version")
-            == FROZEN_INTENTS_VERSION
+            campaign.get("intents_version") == FROZEN_INTENTS_VERSION
+            or _dataset_plan_family(campaign) == "v3"
         )
     plan = validate_dataset_plan(dataset, strict=bool(require_plan))
     if plan.get("status") == "validated" and bootstrap_rounds not in (
@@ -1795,6 +3013,18 @@ def analyze_arms(dataset: Dict[str, Any],
             f"--bootstrap-rounds {bootstrap_rounds} is not the pre-registered "
             f"{FROZEN_BOOTSTRAP_ROUNDS} (0 means explicitly skip)"
         )
+    plan_validated = plan.get("status") == "validated"
+    if plan_validated:
+        # A validated frozen plan decides the family, never the row keys: a
+        # v2 campaign with injected step verdicts must not be re-scored as
+        # v3 (the v2 guard also rejects those rows).
+        is_v3 = plan.get("intents_version") == "v3"
+    else:
+        is_v3 = dataset_primary_layer(dataset) == FROZEN_V3_PRIMARY_LAYER
+    primary_layer = (FROZEN_V3_PRIMARY_LAYER if is_v3
+                     else FROZEN_JUDGE_PRIMARY_LAYER)
+    comparison_family = ("descriptive_pooled_across_providers" if is_v3
+                         else "primary")
 
     full_pair_keys = validate_paired_dataset(dataset)
 
@@ -1802,7 +3032,11 @@ def analyze_arms(dataset: Dict[str, Any],
         primary = _filter_dataset(dataset, vague=False)
         vague = _filter_dataset(dataset, vague=True)
         if any(primary[arm] for arm in ARMS):
-            report = _population_report(primary, bootstrap_rounds)
+            report = _population_report(
+                primary, bootstrap_rounds, primary_layer=primary_layer,
+                include_wall_time=is_v3,
+                comparison_family=comparison_family,
+            )
         else:
             report = _empty_population(
                 dataset,
@@ -1817,7 +3051,11 @@ def analyze_arms(dataset: Dict[str, Any],
         }
         report["vague_only"] = _vague_descriptives(vague)
         if any(vague[arm] for arm in ARMS):
-            sensitivity = _population_report(dataset, bootstrap_rounds)
+            sensitivity = _population_report(
+                dataset, bootstrap_rounds, primary_layer=primary_layer,
+                include_wall_time=is_v3,
+                comparison_family=comparison_family,
+            )
             report["with_vague_sensitivity"] = {
                 "description": (
                     "SENSITIVITY ONLY: all cells including the vague intents; "
@@ -1833,7 +3071,11 @@ def analyze_arms(dataset: Dict[str, Any],
             report["with_vague_sensitivity"] = None
     else:
         primary = dataset
-        report = _population_report(dataset, bootstrap_rounds)
+        report = _population_report(
+            dataset, bootstrap_rounds, primary_layer=primary_layer,
+            include_wall_time=is_v3,
+            comparison_family=comparison_family,
+        )
         report["exclude_vague"] = False
         report["primary_population"] = {
             "description": "caller-selected population; no vague filtering",
@@ -1848,7 +3090,9 @@ def analyze_arms(dataset: Dict[str, Any],
     # `full_pair_keys` are distinct (model, intent, seed) cells, so this is
     # already the per-arm cell count for the whole campaign.
     report["all_cells_per_arm"] = len(full_pair_keys)
-    report["primary_test"] = PRIMARY_TEST
+    report["primary_test"] = (
+        FROZEN_V3_PRIMARY_TEST if is_v3 else PRIMARY_TEST
+    )
     report["primary_contrast"] = PRIMARY_CONTRAST
     report["sensitivity_test"] = SENSITIVITY_TEST
     report["alpha"] = ALPHA
@@ -1857,8 +3101,10 @@ def analyze_arms(dataset: Dict[str, Any],
     report["campaign"] = _campaign_for_report(dataset)
     report["instrument"] = _instrument_identity()
     report["judge_consistency"] = _judge_consistency(dataset)
-    report["exclusions"] = EXCLUSION_POLICY
-    report["limitations"] = list(LIMITATIONS)
+    report["exclusions"] = (
+        dict(V3_EXCLUSION_POLICY) if is_v3 else EXCLUSION_POLICY
+    )
+    report["limitations"] = list(V3_LIMITATIONS if is_v3 else LIMITATIONS)
     report["bootstrap"] = _bootstrap_metadata(bootstrap_rounds)
     report["per_tier_rates"] = per_tier_rates(
         {arm: primary[arm] for arm in ARMS}
@@ -1870,6 +3116,28 @@ def analyze_arms(dataset: Dict[str, Any],
         if any(primary[arm] for arm in ARMS)
         else {"status": "unavailable", "reason": "no primary-population rows"}
     )
+    if is_v3:
+        # v3-only surfaces: the pre-registered primary is per provider, the
+        # pooled tests above are descriptive, and the nominal cost estimate
+        # is flagged as not a bill.
+        report["primary_layer"] = primary_layer
+        report["secondary_test"] = FROZEN_V3_SECONDARY_TEST
+        if any(primary[arm] for arm in ARMS):
+            report["provider_analysis"] = analyze_providers(
+                dataset, primary, bootstrap_rounds, primary_layer,
+                pre_registered=plan_validated,
+            )
+        else:
+            report["provider_analysis"] = {
+                "status": "unavailable",
+                "reason": "no specified cells: the provider analysis "
+                          "requires the primary population",
+            }
+        report["resource_basis"] = dict(FROZEN_V3_RESOURCE_BASIS)
+        if report.get("campaign") is not None:
+            campaign = dataset.get("campaign") or {}
+            report["campaign"]["intents_plan"] = "v3"
+            report["campaign"]["intents_file"] = campaign.get("intents_file")
     return report
 
 
@@ -1888,29 +3156,52 @@ def _fmt_ci(bounds: Optional[List[Optional[float]]]) -> str:
 
 
 def _arm_table(md: List[str], metrics: Dict[str, Any]) -> None:
-    md.extend([
-        "| Arm | Description | Cells | Pass@1 | Cell bootstrap 95% CI | "
-        "Intent-cluster bootstrap 95% CI | Mean Tokens (ITT) | Mean Cost $ (ITT) |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
-    ])
+    has_wall = any("mean_wall_s" in info for info in metrics.values())
+    header = ("| Arm | Description | Cells | Pass@1 | Cell bootstrap 95% CI | "
+              "Intent-cluster bootstrap 95% CI | Mean Tokens (ITT) | "
+              "Mean Cost $ (ITT) |")
+    separator = ("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | "
+                 ":---: |")
+    if has_wall:
+        header += " Mean Wall s (completed) |"
+        separator += " :---: |"
+    md.extend([header, separator])
     for arm_id in ARMS:
         info = metrics[arm_id]
-        md.append(
+        row = (
             f"| **{arm_id.upper()}** | {info['name']} | {info['total_samples']} | "
             f"**{info['pass_at_1']*100:.1f}%** | "
             f"{_fmt_ci(info['pass_rate_95_ci'])} | "
             f"{_fmt_ci(info['intent_cluster_pass_rate_95_ci'])} | "
             f"{info['mean_tokens']:.0f} | ${info['mean_cost_usd']:.4f} |"
         )
+        if has_wall:
+            wall = info.get("mean_wall_s")
+            row += f" {'—' if wall is None else f'{wall:.0f}'} |"
+        md.append(row)
 
 
 def _decomposition_table(md: List[str], metrics: Dict[str, Any],
                          judge: Dict[str, Any]) -> None:
-    """Cumulative judge-layer table; layer (c) is the primary outcome."""
-    md.extend([
-        "| Arm | (a) gates only | (b) gates + fidelity | (c) gates + fidelity + method guard | Guard-only blocks |",
-        "| :--- | :---: | :---: | :---: | :---: |",
-    ])
+    """Cumulative judge-layer table; (c) is the v2 primary, (d) the v3 one."""
+    has_steps = any(
+        "gates_fidelity_method_steps_method_guard"
+        in ((metrics[arm].get("success_decomposition") or {}).get("layers") or {})
+        for arm in ARMS
+    )
+    if has_steps:
+        md.extend([
+            "| Arm | (a) gates only | (b) gates + fidelity | (c) gates + "
+            "fidelity + method guard | (d) gates + fidelity + method steps + "
+            "method guard | Guard-only blocks | Step-only blocks |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ])
+    else:
+        md.extend([
+            "| Arm | (a) gates only | (b) gates + fidelity | (c) gates + "
+            "fidelity + method guard | Guard-only blocks |",
+            "| :--- | :---: | :---: | :---: | :---: |",
+        ])
 
     def cell(layers: Dict[str, Any], key: str) -> str:
         info = layers.get(key) or {}
@@ -1922,21 +3213,43 @@ def _decomposition_table(md: List[str], metrics: Dict[str, Any],
     for arm_id in ARMS:
         decomposition = metrics[arm_id].get("success_decomposition") or {}
         layers = decomposition.get("layers") or {}
-        md.append(
-            f"| **{arm_id.upper()}** | {cell(layers, 'gates_only')} | "
-            f"{cell(layers, 'gates_fidelity')} | "
-            f"{cell(layers, 'gates_fidelity_method_guard')} | "
-            f"{decomposition.get('method_guard_blocked', 0)} |"
-        )
+        if has_steps:
+            md.append(
+                f"| **{arm_id.upper()}** | {cell(layers, 'gates_only')} | "
+                f"{cell(layers, 'gates_fidelity')} | "
+                f"{cell(layers, 'gates_fidelity_method_guard')} | "
+                f"{cell(layers, 'gates_fidelity_method_steps_method_guard')} | "
+                f"{decomposition.get('method_guard_blocked', 0)} | "
+                f"{decomposition.get('method_steps_blocked', 0)} |"
+            )
+        else:
+            md.append(
+                f"| **{arm_id.upper()}** | {cell(layers, 'gates_only')} | "
+                f"{cell(layers, 'gates_fidelity')} | "
+                f"{cell(layers, 'gates_fidelity_method_guard')} | "
+                f"{decomposition.get('method_guard_blocked', 0)} |"
+            )
 
-    md.extend([
-        "",
-        "The layers are cumulative: (b) includes (a), (c) includes (b). "
-        "Layer (c) is the primary success outcome, derived from gates ∧ "
-        "fidelity ∧ method guard. `Guard-only blocks` counts cells that reach "
-        "layer (b) but name a declared forbidden method — the only cells the "
-        "v2 method guard can change relative to the historical v1 judge.",
-    ])
+    if has_steps:
+        md.extend([
+            "",
+            "The layers are cumulative: (b) includes (a), (c) includes (b), "
+            "and (d) includes (c). Layer (d) is the primary success outcome "
+            "for intent set v3, derived from gates ∧ fidelity ∧ method steps "
+            "∧ method guard. `Guard-only blocks` counts cells that reach "
+            "layer (b) but name a declared forbidden method; `Step-only "
+            "blocks` counts cells that reach layer (c) but miss a declared "
+            "method step. Neither layer is a scientific judge.",
+        ])
+    else:
+        md.extend([
+            "",
+            "The layers are cumulative: (b) includes (a), (c) includes (b). "
+            "Layer (c) is the primary success outcome, derived from gates ∧ "
+            "fidelity ∧ method guard. `Guard-only blocks` counts cells that reach "
+            "layer (b) but name a declared forbidden method — the only cells the "
+            "v2 method guard can change relative to the historical v1 judge.",
+        ])
     if judge.get("method_guard_reported_cells", 0) == 0:
         md.extend([
             "",
@@ -1950,9 +3263,24 @@ def _decomposition_table(md: List[str], metrics: Dict[str, Any],
             "no explicit method-guard verdict (mixed legacy/v2 rows); for "
             "those cells layer (c) equals layer (b).",
         ])
+    if has_steps:
+        if judge.get("method_steps_reported_cells", 0) == 0:
+            md.extend([
+                "",
+                "> No cell carries an explicit method-step verdict; layer (d) "
+                "equals layer (c) for every cell.",
+            ])
+        elif judge.get("method_steps_unreported_cells", 0) > 0:
+            md.extend([
+                "",
+                f"> {judge['method_steps_unreported_cells']} cell verdict(s) "
+                "carry no explicit method-step verdict (legacy rows); for those "
+                "cells layer (d) equals layer (c).",
+            ])
 
 
-def _exact_table(md: List[str], comparisons: Dict[str, Any]) -> None:
+def _exact_table(md: List[str], comparisons: Dict[str, Any],
+                 primary_note: str = "— PRE-REGISTERED PRIMARY") -> None:
     md.extend([
         "| Contrast | Discordant (b/c) | Exact two-tailed p | Holm exact p | "
         "Significant (exact Holm, $\\alpha=0.05$) |",
@@ -1961,7 +3289,7 @@ def _exact_table(md: List[str], comparisons: Dict[str, Any]) -> None:
     for pair, res in comparisons.items():
         label = pair.replace("_", " ").upper()
         if res.get("is_primary_contrast"):
-            label += " — PRE-REGISTERED PRIMARY"
+            label += f" {primary_note}"
         sig = "**YES** (Holm exact p < 0.05)" if res["significant"] else "NO"
         md.append(
             f"| **{label}** | {res['b']} / {res['c']} | "
@@ -1970,7 +3298,8 @@ def _exact_table(md: List[str], comparisons: Dict[str, Any]) -> None:
         )
 
 
-def _edwards_table(md: List[str], comparisons: Dict[str, Any]) -> None:
+def _edwards_table(md: List[str], comparisons: Dict[str, Any],
+                   primary_note: str = " (primary contrast)") -> None:
     md.extend([
         "| Contrast | $\\chi^2$ (df=1) | Edwards $p$ | Holm Edwards $p$ | "
         "Significant (asymptotic sensitivity) |",
@@ -1979,7 +3308,7 @@ def _edwards_table(md: List[str], comparisons: Dict[str, Any]) -> None:
     for pair, res in comparisons.items():
         label = pair.replace("_", " ").upper()
         if res.get("is_primary_contrast"):
-            label += " (primary contrast)"
+            label += primary_note
         sig = "yes (sensitivity only)" if res["significant_chi2_sensitivity"] else "no"
         md.append(
             f"| {label} | {res['chi2']} | {_fmt_p(res['p_value_chi2'])} | "
@@ -2008,7 +3337,19 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
     campaign = report.get("campaign") or {}
     instrument = report.get("instrument") or {}
     planned = plan.get("planned_cells_per_arm") or {}
-    if plan.get("status") == "validated":
+    is_v3 = (plan.get("intents_version") == "v3"
+             or report.get("primary_layer") == FROZEN_V3_PRIMARY_LAYER)
+    if plan.get("status") == "validated" and is_v3:
+        planned_line = (
+            f"{plan.get('specified_intents')} specified intents × "
+            f"{len(plan.get('seeds') or [])} seeds × "
+            f"{len(plan.get('provider_family') or [])} requested aliases = "
+            f"{planned.get('primary_specified')} primary paired cells/arm "
+            f"({planned.get('primary_specified_per_provider')} per provider); "
+            f"{planned.get('all')} all-cells/arm; "
+            f"{plan.get('planned_total_cells')} campaign cells"
+        )
+    elif plan.get("status") == "validated":
         planned_line = (
             f"{plan.get('specified_intents')} specified intents × "
             f"{len(plan.get('seeds') or [])} seeds = "
@@ -2017,7 +3358,8 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
             f"{plan.get('planned_total_cells')} campaign cells"
         )
     else:
-        planned_line = "not applicable (no frozen v2 plan)"
+        planned_line = ("not applicable (no frozen plan)" if is_v3
+                        else "not applicable (no frozen v2 plan)")
     md.extend([
         "| Item | Value |",
         "| :--- | :--- |",
@@ -2050,6 +3392,25 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
         f"| Analysis instrument | `{instrument.get('path', '—')}` sha256 "
         f"`{instrument.get('sha256', '—')}` |",
     ])
+    if is_v3:
+        provider_analysis = report.get("provider_analysis") or {}
+        family = (provider_analysis.get("provider_family")
+                  or plan.get("provider_family") or [])
+        probe = (plan.get("provider_probe")
+                 or provider_analysis.get("provider_probe") or {})
+        resource_basis = report.get("resource_basis") or {}
+        md.extend([
+            f"| Provider family | "
+            f"{', '.join(family)} (requested aliases) |",
+            f"| Provider grouping | "
+            f"{probe.get('grouping_key', 'requested model alias')} |",
+            f"| Primary layer | {report.get('primary_layer') or '—'} |",
+            f"| Primary test | {report.get('primary_test') or '—'} |",
+            f"| Secondary test | {report.get('secondary_test') or '—'} |",
+            f"| Resource basis | "
+            f"actual cash cost ${resource_basis.get('actual_cash_cost_usd', 0):.2f}"
+            f" — {resource_basis.get('cost_basis', '—')} |",
+        ])
     if plan.get("status") != "validated":
         md.extend([
             "",
@@ -2059,16 +3420,20 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
 
 
 def _render_pair_sections(md: List[str], report: Dict[str, Any],
-                          comparisons: Dict[str, Any]) -> None:
-    md.extend([
-        "McNemar's test is applied only after exact cell matching across all arms.",
-        "The exact two-sided McNemar is the **pre-registered primary** test; the",
-        "significance column below judges the Holm step-down adjusted exact",
-        "p-value over the fixed three-contrast family (raw values alongside).",
-        "The pre-registered primary contrast is **Arm C vs Arm B**.",
-        "",
-    ])
-    _exact_table(md, comparisons)
+                          comparisons: Dict[str, Any],
+                          primary_note: str = "— PRE-REGISTERED PRIMARY",
+                          edwards_note: str = " (primary contrast)",
+                          intro: Optional[List[str]] = None) -> None:
+    if intro is None:
+        intro = [
+            "McNemar's test is applied only after exact cell matching across all arms.",
+            "The exact two-sided McNemar is the **pre-registered primary** test; the",
+            "significance column below judges the Holm step-down adjusted exact",
+            "p-value over the fixed three-contrast family (raw values alongside).",
+            "The pre-registered primary contrast is **Arm C vs Arm B**.",
+        ]
+    md.extend(intro + [""])
+    _exact_table(md, comparisons, primary_note=primary_note)
     md.extend([
         "",
         "**Sensitivity — asymptotic Edwards continuity-corrected $\\chi^2$ "
@@ -2077,7 +3442,199 @@ def _render_pair_sections(md: List[str], report: Dict[str, Any],
         "0.05 boundary.",
         "",
     ])
-    _edwards_table(md, comparisons)
+    _edwards_table(md, comparisons, primary_note=edwards_note)
+
+
+def _render_provider_section(md: List[str], report: Dict[str, Any],
+                             heading) -> None:
+    """v3 provider-family section: primary, pooled secondary, exploratory."""
+    provider_analysis = report.get("provider_analysis") or {}
+    if provider_analysis.get("status") != "computed":
+        heading("Provider analysis (unavailable)")
+        md.append(f"> {provider_analysis.get('reason', 'not computed')}")
+        return
+    probe = provider_analysis.get("provider_probe") or {}
+    family = provider_analysis.get("provider_family") or []
+    primary_block = provider_analysis.get("primary") or {}
+    heading_label = (
+        "PRE-REGISTERED PRIMARY"
+        if primary_block.get("label") == "pre-registered"
+        else "EXPLORATORY (no validated frozen plan)"
+    )
+    heading(f"Provider analysis — {heading_label} "
+            "(per-provider Arm B vs Arm C, exact McNemar + Holm)")
+    md.extend([
+        f"> Provider family (requested aliases): **{', '.join(family)}**. Cells "
+        "are grouped by the requested alias the harness records (`model` / "
+        "`requested_model`). The endpoint's response `model` field is evidence "
+        "only, never an identity key.",
+        "",
+        f"> Pre-freeze probe ({probe.get('probe_date', '—')}): the service's "
+        f"`/models` list names {', '.join(probe.get('listed_models') or [])}; "
+        f"the response `model` field reported "
+        f"{probe.get('reported_model_field')}. "
+        f"{probe.get('reported_model_note', '')}",
+        "",
+        "| Provider (requested alias) | Specified cells | b / c | Exact "
+        "two-tailed p | Holm p (3-provider family) | Significant |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+    ])
+    for provider in family:
+        entry = (provider_analysis.get("providers") or {}).get(provider) or {}
+        primary = (primary_block.get("by_provider") or {}).get(provider)
+        if not primary:
+            md.append(f"| **{provider}** | — | — | — | — | unavailable |")
+            continue
+        sig = "**YES**" if primary["significant"] else "NO"
+        md.append(
+            f"| **{provider}** | {entry.get('paired_cells', '—')} | "
+            f"{primary['b']} / {primary['c']} | "
+            f"{_fmt_p(primary['p_value_exact'])} | "
+            f"{_fmt_p(primary['p_value_holm'])} | {sig} |"
+        )
+    md.extend([
+        "",
+        f"> {primary_block.get('note', '')} "
+        f"alpha = {primary_block.get('alpha', ALPHA)}; Holm family size = "
+        f"{primary_block.get('holm_family_size', '—')}.",
+    ])
+
+    pooled = provider_analysis.get("pooled_provider_stratified") or {}
+    md.extend(["", "**Secondary — pooled provider-stratified exact sign test.**"])
+    if pooled.get("test"):
+        van_elteren = pooled.get("van_elteren_sensitivity") or {}
+        asymptotic = pooled.get("asymptotic") or {}
+        md.extend([
+            f"> {pooled.get('test_description', '')}",
+            "",
+            "| Stratum | b | c | Discordant |",
+            "| :--- | :---: | :---: | :---: |",
+        ])
+        for stratum in pooled.get("strata", []):
+            md.append(
+                f"| {stratum['provider']} | {stratum['b']} | {stratum['c']} | "
+                f"{stratum['discordant']} |"
+            )
+        md.extend([
+            "",
+            "| Pooled result | Value |",
+            "| :--- | :--- |",
+            f"| Pooled b / c | {pooled['b']} / {pooled['c']} "
+            f"({pooled['discordant']} discordant) |",
+            f"| Exact two-sided p (equal per-pair weight) | "
+            f"{_fmt_p(pooled['p_value_exact'])} |",
+            f"| van Elteren weighted exact p (sensitivity) | "
+            f"{_fmt_p(van_elteren.get('p_value_exact'))} |",
+            f"| Asymptotic paired chi-square p (sensitivity) | "
+            f"{_fmt_p(asymptotic.get('p_value'))} |",
+        ])
+    else:
+        md.append(f"> Unavailable: {pooled.get('reason', 'not computed')}")
+
+    interaction = provider_analysis.get("interaction") or {}
+    md.extend(["", "**Exploratory — provider × arm interaction "
+                   "(difference in differences).**"])
+    if interaction.get("status") == "computed":
+        md.extend([
+            f"> {interaction.get('description', '')} The percentile CI "
+            f"resamples {interaction.get('bootstrap_unit', 'clusters')} "
+            f"({interaction.get('rounds')} resamples, RNG seed "
+            f"{interaction.get('rng_seed')}).",
+            "",
+            "| Provider pair | Difference in differences (C−B) | 95% CI |",
+            "| :--- | :---: | :---: |",
+        ])
+        for pair in interaction.get("pairwise_difference_in_differences", []):
+            estimate = pair.get("difference_in_differences")
+            md.append(
+                f"| {' vs '.join(pair['providers'])} | "
+                f"{'—' if estimate is None else f'{estimate:+.3f}'} | "
+                f"{_fmt_ci(pair.get('ci95'))} |"
+            )
+        rates = []
+        for provider in family:
+            info = (interaction.get("providers") or {}).get(provider) or {}
+            b_minus_c = info.get("b_minus_c") or {}
+            estimate = b_minus_c.get("estimate")
+            rates.append(
+                f"{provider}: C−B "
+                f"{'—' if estimate is None else f'{estimate:+.3f}'} "
+                f"(CI {_fmt_ci(b_minus_c.get('ci95'))})"
+            )
+        if rates:
+            md.extend(["", "> Per-provider C−B: " + "; ".join(rates) + "."])
+    else:
+        md.append(f"> Unavailable: {interaction.get('reason', 'not computed')}")
+
+    for provider in family:
+        entry = (provider_analysis.get("providers") or {}).get(provider) or {}
+        md.extend(["", f"### Provider {provider}", ""])
+        if entry.get("status") != "computed":
+            md.append(f"> Unavailable: {entry.get('reason', 'not computed')}")
+            continue
+        evidence = entry.get("reported_model_evidence") or {}
+        md.extend([
+            f"> Requested alias **{provider}**; endpoint-reported `model` "
+            f"values: {evidence.get('reported_models', {})}. "
+            f"Grouping is by the requested alias: {evidence.get('note', '')}",
+            "",
+        ])
+        _arm_table(md, entry["metrics"])
+        md.extend(["", "Within-provider A/B/C contrasts (secondary; Holm over "
+                       "the three contrasts):", ""])
+        _render_pair_sections(
+            md, report, entry["comparisons"],
+            primary_note="(secondary within-provider)",
+            edwards_note=" (secondary within-provider)",
+            intro=[
+                "These within-provider contrasts are secondary descriptions.",
+                "The pre-registered primary is the per-provider Arm C vs Arm B",
+                "contrast in the provider table above; this table's Holm",
+                "adjustment is over the three within-provider contrasts.",
+            ],
+        )
+        md.extend(["", "Success decomposition (cumulative judge layers):", ""])
+        _decomposition_table(md, entry["metrics"], entry.get("judge") or {})
+        tier_rates = entry.get("per_tier_rates") or {}
+        if tier_rates.get("status") == "computed":
+            md.extend(["", "Per-tier pass rates (specified intents, layer (d)):", ""])
+            _tier_table(md, tier_rates)
+        per_protocol = entry.get("per_protocol") or {}
+        if per_protocol.get("status") == "computed":
+            counts = per_protocol["infrastructure_cells"]
+            comparison = per_protocol["comparisons"][PRIMARY_CONTRAST]
+            md.extend([
+                "",
+                "Per-protocol infrastructure sensitivity: "
+                + ", ".join(f"{arm} {counts[arm]['count']}" for arm in ARMS)
+                + f"; B vs C N={comparison['paired_cells']} "
+                f"dropped={comparison['dropped_pairs']} "
+                f"b/c={comparison['b']}/{comparison['c']} "
+                f"p={_fmt_p(comparison['p_value_exact'])}.",
+            ])
+        vague = entry.get("vague_only")
+        if vague:
+            md.extend([
+                "",
+                "Vague intents (descriptive only): "
+                + ", ".join(
+                    f"{arm} {vague['arms'][arm]['pass_count']}/"
+                    f"{vague['arms'][arm]['total_samples']}"
+                    for arm in ARMS
+                ) + ".",
+            ])
+        all_cells = entry.get("all_cells_sensitivity")
+        if all_cells:
+            rates = ", ".join(
+                f"{arm} {all_cells['metrics'][arm]['pass_count']}/"
+                f"{all_cells['metrics'][arm]['total_samples']}"
+                for arm in ARMS
+            )
+            md.extend([
+                "",
+                f"All-cells sensitivity (vague included; "
+                f"{all_cells['paired_cells']} paired cells/arm): {rates}.",
+            ])
 
 
 def render_markdown_report(report: Dict[str, Any]) -> str:
@@ -2086,7 +3643,9 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     comparisons = report.get("comparisons") or {}
     synthetic = report["evidence_mode"] == "synthetic_fixture"
     primary = report.get("primary_population") or {}
+    is_v3 = "provider_analysis" in report
     section = 1
+
 
     md = [
         (
@@ -2125,6 +3684,24 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "> specified tiers.",
             "",
         ])
+    if is_v3:
+        provider_analysis = report.get("provider_analysis") or {}
+        family = provider_analysis.get("provider_family") or []
+        resource_basis = report.get("resource_basis") or {}
+        md.extend([
+            f"> **v3 held-out campaign.** Pre-registered provider family: "
+            f"{', '.join(family)} (requested aliases, grouped by the harness "
+            "`model` field). Primary outcome: layer (d); primary test: "
+            "per-provider Arm B vs Arm C exact McNemar, Holm over the provider "
+            "family. The endpoint's response `model` field is evidence only "
+            "(the GLM alias reports `DeepSeek` in it).",
+            "",
+            f"> **Resource basis.** Actual cash cost: "
+            f"${resource_basis.get('actual_cash_cost_usd', 0):.2f} — "
+            f"{resource_basis.get('cost_basis', '')} "
+            f"{resource_basis.get('nominal_estimate_note', '')}",
+            "",
+        ])
 
     heading("Analysis provenance and plan validation")
     _provenance_section(md, report)
@@ -2132,9 +3709,17 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     md.extend([f"- **{key}** — {value}"
                for key, value in report.get("exclusions", {}).items()])
 
+    if is_v3:
+        md.append("")
+        _render_provider_section(md, report, heading)
+
     population_label = primary.get("description", "population")
     md.append("")
-    heading(f"Primary analysis: arms & pass@1 ({population_label})")
+    if is_v3:
+        heading("Pooled analysis across requested aliases (descriptive; NOT "
+                "the pre-registered primary)")
+    else:
+        heading(f"Primary analysis: arms & pass@1 ({population_label})")
     if metrics:
         _arm_table(md, metrics)
         bootstrap = report.get("bootstrap") or {}
@@ -2162,9 +3747,27 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
         )
 
     md.append("")
-    heading("Primary paired hypothesis testing (exact McNemar + Holm)")
+    if is_v3:
+        heading("Pooled paired McNemar tests (descriptive; NOT the "
+                "pre-registered primary)")
+    else:
+        heading("Primary paired hypothesis testing (exact McNemar + Holm)")
     if comparisons:
-        _render_pair_sections(md, report, comparisons)
+        if is_v3:
+            _render_pair_sections(
+                md, report, comparisons,
+                primary_note="(pooled descriptive; per-provider is primary)",
+                edwards_note=" (pre-registered contrast; pooled)",
+                intro=[
+                    "These paired tests pool all requested aliases; they are",
+                    "descriptive, not the pre-registered primary analysis. The",
+                    "pre-registered primary is the per-provider Arm C vs Arm B",
+                    "exact McNemar with Holm over the provider family (above).",
+                    "A pooled estimate can mask opposite within-provider effects.",
+                ],
+            )
+        else:
+            _render_pair_sections(md, report, comparisons)
     else:
         md.append("> No primary paired test is available.")
 
@@ -2176,7 +3779,11 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     if tier_rates.get("status") == "computed":
         _tier_table(md, tier_rates)
         md.append("")
-        md.append("Counts are layer (c) passes over specified cells in each tier.")
+        md.append(
+            "Counts are layer (d) passes over specified cells in each tier."
+            if is_v3 else
+            "Counts are layer (c) passes over specified cells in each tier."
+        )
     else:
         md.append(f"> Unavailable: {tier_rates.get('reason', 'no tier metadata')}")
 
@@ -2267,11 +3874,14 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     if consistency.get("disagreement_count"):
         md.append("")
         heading("Judge consistency warning")
+        layer_label = ("(d) (gates ∧ fidelity ∧ method steps ∧ method guard)"
+                       if is_v3 else
+                       "(c) (gates ∧ fidelity ∧ method guard)")
         md.extend([
             f"> **{consistency['disagreement_count']} cell verdict(s) disagree "
-            "with the recorded `success` field.** The primary uses layer (c) "
-            "(gates ∧ fidelity ∧ method guard); the recorded field is kept "
-            "visible, never substituted.",
+            "with the recorded `success` field.** The primary uses layer "
+            f"{layer_label}; the recorded field is kept visible, never "
+            "substituted.",
         ])
         for item in consistency["disagreements"][:10]:
             md.append(
@@ -2293,10 +3903,25 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
             "- Results are descriptive for the matched cells listed in the source files.",
             "- Significance does not establish generalization beyond the sampled intents, models, seeds, and execution environment.",
             "- Repair capability must be reported separately from static detection.",
-            "- Success layer (c) certifies gate-passing structure, named-tool "
-            "presence, and absence of declared wrong methods. It does not "
-            "certify scientific, methodological, or execution correctness.",
         ])
+        if is_v3:
+            md.extend([
+                "- Success layer (d) certifies gate-passing structure, "
+                "named-tool presence, absence of declared wrong methods, and "
+                "presence of each declared method-step keyword. It is a text "
+                "proxy and does not certify scientific, methodological, or "
+                "execution correctness.",
+                "- Provider identity is the requested model alias; the endpoint "
+                "response field is not a reliable discriminator, and a backend "
+                "substitution cannot be fully ruled out from the response alone.",
+            ])
+        else:
+            md.extend([
+                "- Success layer (c) certifies gate-passing structure, "
+                "named-tool presence, and absence of declared wrong methods. "
+                "It does not certify scientific, methodological, or execution "
+                "correctness.",
+            ])
 
     return "\n".join(md)
 
@@ -2305,19 +3930,22 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
 
 def _print_arm_metrics(report: Dict[str, Any]) -> None:
     for arm_id, info in report["metrics"].items():
+        wall = (f" | Wall: {info['mean_wall_s']:.0f}s"
+                if info.get("mean_wall_s") is not None else "")
         print(
             f"{info['name']:<35} | Pass@1: {info['pass_at_1']*100:5.1f}% "
             f"(cell CI: {_fmt_ci(info['pass_rate_95_ci'])}; "
             f"intent-cluster CI: "
             f"{_fmt_ci(info['intent_cluster_pass_rate_95_ci'])}) "
             f"| Tokens (ITT): {info['mean_tokens']:6.0f} "
-            f"| Cost: ${info['mean_cost_usd']:.4f}"
+            f"| Cost: ${info['mean_cost_usd']:.4f}{wall}"
         )
 
 
 def print_console_report(report: Dict[str, Any]) -> None:
     """Print the console surface; the exact Holm verdict is the primary."""
     synthetic = report["evidence_mode"] == "synthetic_fixture"
+    is_v3 = "provider_analysis" in report
     print("=" * 80)
     print(
         "oxo-flow Synthetic Fixture (NON-INFERENTIAL)"
@@ -2356,9 +3984,70 @@ def print_console_report(report: Dict[str, Any]) -> None:
         print(f"  primary unavailable: {report.get('primary_unavailable', '—')}")
     _print_arm_metrics(report)
 
+    if is_v3:
+        provider_analysis = report.get("provider_analysis") or {}
+        print("-" * 80)
+        if provider_analysis.get("status") == "computed":
+            primary = provider_analysis.get("primary") or {}
+            primary_label = (
+                "PRE-REGISTERED PRIMARY"
+                if primary.get("label") == "pre-registered"
+                else "EXPLORATORY (no validated frozen plan)"
+            )
+            print(f"Provider analysis — {primary_label}: per-provider Arm B "
+                  "vs C exact two-sided McNemar, Holm over the "
+                  f"{primary.get('holm_family_size')} provider contrasts "
+                  f"(alpha={primary.get('alpha')})")
+            family = provider_analysis.get("provider_family") or []
+            entries = provider_analysis.get("providers") or {}
+            for provider in family:
+                entry = entries.get(provider) or {}
+                result = (primary.get("by_provider") or {}).get(provider)
+                if not result:
+                    print(f"  {provider}: unavailable")
+                    continue
+                sig = ("SIGNIFICANT" if result["significant"]
+                       else "NOT SIGNIFICANT")
+                print(f"  {provider}: N={entry.get('paired_cells')} "
+                      f"b={result['b']} c={result['c']} "
+                      f"exact p={result['p_value_exact']:.4e} "
+                      f"holm p={result['p_value_holm']:.4e} ({sig})")
+            pooled = provider_analysis.get("pooled_provider_stratified") or {}
+            if pooled.get("test"):
+                van_elteren = pooled.get("van_elteren_sensitivity") or {}
+                asymptotic = pooled.get("asymptotic") or {}
+                print("Pooled provider-stratified exact sign test (secondary): "
+                      f"b={pooled['b']} c={pooled['c']} "
+                      f"exact p={pooled['p_value_exact']:.4e}; "
+                      "van Elteren p="
+                      f"{van_elteren.get('p_value_exact', float('nan')):.4e}; "
+                      "asymptotic chi2 p="
+                      f"{asymptotic.get('p_value', float('nan')):.4e}")
+            interaction = provider_analysis.get("interaction") or {}
+            if interaction.get("status") == "computed":
+                pairs = interaction.get("pairwise_difference_in_differences") or []
+                summary = ", ".join(
+                    f"{'/'.join(pair['providers'])}: "
+                    f"{pair['difference_in_differences']:+.3f}"
+                    for pair in pairs
+                    if pair.get("difference_in_differences") is not None
+                ) or "—"
+                print("Provider x arm interaction (EXPLORATORY; difference in "
+                      f"differences C−B): {summary}")
+        else:
+            print(f"Provider analysis unavailable: "
+                  f"{provider_analysis.get('reason', 'not computed')}")
+        resource_basis = report.get("resource_basis") or {}
+        print("Resource basis: actual cash cost "
+              f"${resource_basis.get('actual_cash_cost_usd', 0):.2f} "
+              "(CSU free model service); est_cost_usd is a nominal "
+              "price-table estimate, not a bill; tokens and wall time are the "
+              "resource measures.")
+
     if report["metrics"]:
         print("-" * 80)
-        print("Success decomposition (cumulative judge layers; (c) is primary):")
+        print("Success decomposition (cumulative judge layers; "
+              f"({'d' if is_v3 else 'c'}) is primary):")
         for arm_id, info in report["metrics"].items():
             decomposition = info.get("success_decomposition") or {}
             layers = decomposition.get("layers") or {}
@@ -2367,13 +4056,23 @@ def print_console_report(report: Dict[str, Any]) -> None:
                 layer = layers.get(key) or {}
                 return f"{layer.get('pass_count', 0)}/{layer.get('total_samples', 0)}"
 
-            print(
+            line = (
                 f"  {arm_id:<8}: (a) gates {layer_text('gates_only')} | "
                 f"(b) gates+fidelity {layer_text('gates_fidelity')} | "
                 f"(c) gates+fidelity+guard "
-                f"{layer_text('gates_fidelity_method_guard')} | "
-                f"guard-only blocks {decomposition.get('method_guard_blocked', 0)}"
+                f"{layer_text('gates_fidelity_method_guard')}"
             )
+            if is_v3:
+                line += (
+                    " | (d) gates+fidelity+steps+guard "
+                    f"{layer_text('gates_fidelity_method_steps_method_guard')}"
+                )
+            line += (f" | guard-only blocks "
+                     f"{decomposition.get('method_guard_blocked', 0)}")
+            if is_v3:
+                line += (f" | step-only blocks "
+                         f"{decomposition.get('method_steps_blocked', 0)}")
+            print(line)
         judge = report.get("judge") or {}
         if judge.get("method_guard_reported_cells", 0) == 0:
             print("  note: legacy rows carry no method-guard verdict "
@@ -2382,15 +4081,27 @@ def print_console_report(report: Dict[str, Any]) -> None:
             print(f"  note: {judge['method_guard_unreported_cells']} cell "
                   "verdict(s) carry no method-guard verdict (mixed legacy/v2 "
                   "rows); layer (c) equals layer (b) for those cells")
+        if is_v3 and judge.get("method_steps_unreported_cells", 0) > 0:
+            print(f"  note: {judge['method_steps_unreported_cells']} cell "
+                  "verdict(s) carry no method-step verdict; layer (d) equals "
+                  "layer (c) for those cells")
 
     print("-" * 80)
-    print("Paired McNemar tests — PRIMARY: exact two-sided McNemar, Holm over "
-          "the fixed 3-contrast family (alpha=0.05)")
+    if is_v3:
+        print("Pooled paired McNemar tests (descriptive across requested "
+              "aliases; NOT the pre-registered primary)")
+    else:
+        print("Paired McNemar tests — PRIMARY: exact two-sided McNemar, Holm over "
+              "the fixed 3-contrast family (alpha=0.05)")
     print(f"  Pre-registered primary contrast: {PRIMARY_CONTRAST} "
           "(Arm C vs Arm B)")
     comparisons = report.get("comparisons") or {}
     for pair, res in comparisons.items():
-        marker = " [PRIMARY]" if res.get("is_primary_contrast") else ""
+        if res.get("is_primary_contrast"):
+            marker = (" [primary contrast; pooled descriptive]" if is_v3
+                      else " [PRIMARY]")
+        else:
+            marker = ""
         sig = "SIGNIFICANT" if res["significant"] else "NOT SIGNIFICANT"
         print(f"  {pair}{marker}: b={res['b']} c={res['c']} "
               f"exact p={res['p_value_exact']:.4e} "
@@ -2410,7 +4121,8 @@ def print_console_report(report: Dict[str, Any]) -> None:
     tier_rates = report.get("per_tier_rates") or {}
     if tier_rates.get("status") == "computed":
         print("-" * 80)
-        print("Per-tier pass rates (specified intents, layer (c)):")
+        print("Per-tier pass rates (specified intents, "
+              f"layer ({'d' if is_v3 else 'c'})):")
         for arm in ARMS:
             cells = []
             for tier in tier_rates["tiers"]:
@@ -2445,7 +4157,7 @@ def print_console_report(report: Dict[str, Any]) -> None:
         print("-" * 80)
         print(f"WARNING: {consistency['disagreement_count']} cell verdict(s) "
               "disagree with the recorded `success` field; the primary uses "
-              "layer (c). See the JSON/Markdown report.")
+              f"layer ({'d' if is_v3 else 'c'}). See the JSON/Markdown report.")
 
     vague = report.get("vague_only")
     if vague:

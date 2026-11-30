@@ -29,7 +29,7 @@
 | binary_sha256 | `—` |
 | cell_plan_sha256 | `—` |
 | Cell plan verification | — |
-| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4` |
+| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` |
 
 > Plan not validated (dataset carries no campaign metadata; caller-selected population or historical dataset): this report is **exploratory**, not a pre-registered analysis.
 
