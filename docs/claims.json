@@ -32,8 +32,8 @@
         },
         {
           "path": "docs/index.html",
-          "contains": "{value} subcommands",
-          "not_contains": ["38 subcommands", "37 subcommands"]
+          "contains": ["{value} subcommands", "{value} CLI &amp; Web API", "{value} CLI Commands"],
+          "not_contains": ["38 subcommands", "37 subcommands", "37 CLI", "38 CLI", "39 CLI", "41 CLI"]
         }
       ]
     },
@@ -580,6 +580,30 @@
         {
           "path": "docs/guide/src/reference/architecture.md",
           "contains": "{value} domains"
+        }
+      ]
+    },
+    {
+      "id": "docs.landing_gallery_count",
+      "description": "Gallery cards linked from the landing page. The nav/footer labels and the section copy must match the cards the page actually shows; the landing page follows the released gallery (16) and gains the dev guide's 17th page with the next release.",
+      "source": {
+        "kind": "file_regex_count",
+        "path": "docs/index.html",
+        "regex": "href=\"latest/gallery/[a-z0-9-]+/\"",
+        "unique": true
+      },
+      "checks": [
+        {
+          "path": "docs/index.html",
+          "contains": [
+            "{value} Curated Gallery Workflows",
+            "({value} PIPELINES)",
+            "全部 {value} 个内置画廊"
+          ],
+          "regex": [
+            "<span class=\"lang-en\">Gallery \\({value}\\)</span>",
+            "<a href=\"latest/gallery/\">Workflow Gallery \\({value}\\)</a>"
+          ]
         }
       ]
     },

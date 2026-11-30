@@ -171,6 +171,22 @@ def source_directory_count(spec: dict) -> dict[str, int]:
     return {"value": count}
 
 
+def source_file_regex_count(spec: dict) -> dict[str, int]:
+    """Count matches of ``regex`` in ``path`` (unique matches when asked).
+
+    Used to bind a hand-written page label to the entries the same page
+    actually presents — e.g. the landing page's gallery count must equal
+    the number of gallery cards it links, so the two cannot drift apart.
+    """
+    text = read_text(spec["path"])
+    matches = re.findall(spec["regex"], text, re.MULTILINE)
+    if spec.get("unique"):
+        matches = list(dict.fromkeys(matches))
+    if not matches:
+        raise ClaimError(f"{spec['path']}: regex {spec['regex']!r} matched nothing")
+    return {"value": len(matches)}
+
+
 def lookup_json_key(payload: object, dotted_key: str, path: str):
     node = payload
     for part in dotted_key.split("."):
@@ -316,6 +332,7 @@ SOURCES = {
     "json_number": source_json_number,
     "openapi_counts": source_openapi_counts,
     "directory_count": source_directory_count,
+    "file_regex_count": source_file_regex_count,
     "json_fields": source_json_fields,
 }
 
