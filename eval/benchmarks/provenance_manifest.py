@@ -687,14 +687,15 @@ def build_manifest() -> dict:
             _implementation_plan_entry()
         ),
         "docs/superpowers/plans/statistical-benchmark-report.md": (
-            # Regenerated at L3d of #1445 for the pre-analysis
-            # analysis-instrument re-freeze (exact-primary surfaces, planned-N
-            # guard, per-protocol, tier rates); the source commit is the one
-            # whose tree produced the current snapshot, not the original #1305
-            # wave.
+            # Regenerated at L4 of #1445 for the v3 analysis-instrument
+            # extension (v3 plan guard, layer-(d) reporting, provider-family
+            # primary); the snapshot content is byte-identical except the
+            # instrument's own identity row. The source commit is the one
+            # whose tree produced the current snapshot, not the original
+            # #1305 wave.
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4",
+                "e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},
@@ -711,10 +712,11 @@ def build_manifest() -> dict:
                     "this entry pins the generator RUN behind the committed "
                     "snapshot "
                     "(eval/benchmarks/snapshots/statistical_synthetic_fixture.md), "
-                    "not a measurement. The snapshot was regenerated at L3d of "
-                    "#1445 (including its delta and delta-2 reviews) for the "
-                    "pre-analysis analysis-instrument re-freeze and is "
-                    "non-inferential; `make reports-regen` byte-diffs it "
+                    "not a measurement. The snapshot was regenerated at L4 of "
+                    "#1445 for the v3 analysis-instrument extension; its body "
+                    "is byte-identical to the L3d snapshot except the "
+                    "analysis instrument's own identity row, and it is "
+                    "non-inferential. `make reports-regen` byte-diffs it "
                     "(host-dependent fields excluded by name in "
                     "eval/benchmarks/reports_regen.py)."
                 ),

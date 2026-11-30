@@ -104,14 +104,14 @@
       "inputs": [
         {
           "path": "eval/frontier/statistical_report.py",
-          "sha256": "52028fb59dc1cdd7c8cc4c4209782b2d5928330c82b5a4758bd910126ed077b4"
+          "sha256": "e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b"
         },
         {
           "path": "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-          "sha256": "f2c2a02fe8c30e9012d229806cffcc4189cb7840aafd306fefd63d7f7f026e6d"
+          "sha256": "29f1231e933b6c7c48cb32ad9f5ebecd2e6c1a94508861839d3bb83caa92ca0a"
         }
       ],
-      "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot was regenerated at L3d of #1445 (including its delta and delta-2 reviews) for the pre-analysis analysis-instrument re-freeze and is non-inferential; `make reports-regen` byte-diffs it (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",
+      "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot was regenerated at L4 of #1445 for the v3 analysis-instrument extension; its body is byte-identical to the L3d snapshot except the analysis instrument's own identity row, and it is non-inferential. `make reports-regen` byte-diffs it (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",
       "seeds": {
         "bootstrap_rng": 42,
         "synthetic_dataset_rng": 12345

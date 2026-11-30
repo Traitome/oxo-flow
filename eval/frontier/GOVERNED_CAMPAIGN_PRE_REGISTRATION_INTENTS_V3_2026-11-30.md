@@ -1,0 +1,489 @@
+# Pre-registration — governed three-arm AI-synthesis ablation on the held-out intent set v3 (issue #1445, L4)
+
+**Status: FROZEN before the first v3 campaign generation. The v3 intent set
+is HELD OUT, pre-registered, and NOT confirmatory or publication-ready.
+PR-05 remains pending.** This is a research-harness pre-registration, not an
+independent reviewer sign-off and not the governed Gate-3 pass. The v3
+intents are AI-authored and independently audited; both audit parts are
+archived verbatim in
+`docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md`. The
+generation models are the operator service's **DeepSeek, GLM, and Qwen**
+aliases; the author model differs and the fixture was published before any
+model saw it. No intent was generated for this note. The controller's
+pre-freeze probe of the operator endpoint is recorded in §4; it is not a
+campaign cell.
+
+- **Freeze date:** 2026-11-30 (Asia/Shanghai)
+- **Epic:** [#1445](https://github.com/Traitome/oxo-flow/issues/1445) L4
+- **Intent fixture:** `eval/frontier/intents-v3.json` (v3, held out)
+- **Harness:** `eval/frontier/run_eval.py` (judge v3, layer (d))
+- **Analysis instrument:** `eval/frontier/statistical_report.py` (v3 support)
+- **Contract test:** `eval/frontier/test_intents_contract.py`
+- **Design/rationale:** `eval/frontier/intents-v3-design.md`
+
+## 1. Question and relationship to prior work
+
+The v1 (2026-11-28) and v2 (2026-11-29/30) campaigns were pre-registered
+executions on development sets, and the v2 analysis was neutral between Arms
+B and C. Neither set is held out. Intent set v3 is the held-out set for the
+L4 multi-model campaign: it was written from assay and method knowledge, not
+by paraphrasing v2, and it was published before any generation model saw
+it. It keeps the v2 population shape (36 intents, 12 domains, 5 easy /
+14 medium / 17 hard, 3 deliberately vague) with no v2 intent id reused and
+no normalized `requires` recipe shared with v1 or v2.
+
+The frozen questions are:
+
+1. Do all three arms execute their distinct code paths on the measured
+   binary (Arm C alone passes `--ai-contract-feedback`)?
+2. What is the paired Arm B vs Arm C success difference on the held-out
+   specified-intent population at layer (d), **within each of the three
+   requested provider aliases**, under the frozen seeds, order, and
+   deterministic gates?
+3. Across the three provider aliases, is the B-vs-C difference homogeneous
+   (pooled provider-stratified secondary) or does the provider × arm
+   interaction differ (exploratory), and how do resource measures (tokens,
+   wall time) differ between arms and providers?
+
+No out-of-sample claim is made beyond the held-out status of the frozen
+fixture, and no confirmatory or publication claim is made.
+
+## 2. Arms and exact toggles
+
+| Arm | Harness variant | Path | Exact generation command |
+| :--- | :--- | :--- | :--- |
+| A `unconstrained` | `unconstrained` | Direct single-shot LLM call with the bare 7-rule system prompt (`NAIVE_SYSTEM`, unchanged) | protocol-native HTTP call; OpenAI chat-completions for this OpenAI-compatible provider |
+| B `syntax-only` | `syntax-only` | `oxo-flow template --ai` (PipelineGenAgent + tools + syntax/structural feedback) | `[binary, "template", "--ai", "<intent>", "-o", "<run_dir>/", "--no-color"]` |
+| C `full-contract` | `full-contract` | Same `template --ai` path plus the blocking-findings contract-feedback loop | Arm B argv **plus** `--ai-contract-feedback` |
+
+Frozen invariants:
+
+- `--profile compact` for every arm. `--profile full` is the Scientist Team
+  product axis, **not** Arm C.
+- `--ai-attempts 1` (the default) and no `--ai-max-retries` override; the
+  binary's shipped default tool-loop budget applies.
+- The only Arm B / Arm C difference is the `--ai-contract-feedback` flag;
+  the harness and its tests pin this by argv equality.
+- Each engine run writes `argv.json` beside its artifacts, so the executed
+  toggle is direct evidence, never a label.
+
+## 3. Intent set, hash pinning, and judging
+
+- **Fixture:** `eval/frontier/intents-v3.json`, SHA-256
+  `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954`.
+  The campaign selects it explicitly with
+  `--intents eval/frontier/intents-v3.json`; the harness therefore records
+  `intents_version = "custom"` and the fixture identity is carried by this
+  literal hash and the recorded `intents_sha256`. Before the first cell the
+  operator MUST verify the SHA-256 against this note; after the run the
+  campaign `results.json` must record the same hash. A mismatch aborts the
+  campaign (do not silently use a different fixture).
+- **Harness hash at this freeze:** `eval/frontier/run_eval.py`
+  `2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1`
+  (the v3 method-contract judge, layer (d)). The instrument independently
+  pins this literal and refuses a dataset produced by another harness.
+- **Analysis instrument hash at this freeze:** `eval/frontier/statistical_report.py`
+  `e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b` (v3 support: plan guard, layer-(d)
+  decomposition, provider-family primary, pooled stratified secondary,
+  exploratory interaction, resource basis). The instrument pins the fixture
+  and harness literals above and refuses any deviation.
+- **Population:** 36 intents, 12 domains, 5 easy / 14 medium / 17 hard,
+  3 deliberately vague. The **primary population is the 33 specified
+  intents**; the 3 vague intents are reported descriptively and are
+  excluded from every tier aggregate and primary paired test. The
+  all-cells view (36 intents) is a clearly labeled sensitivity, never the
+  primary.
+- **Judging is structural and reported as cumulative layers:**
+  - **(a) gates only** — `validate --json`, `dry-run --json`,
+    `lint --json`, each exit 0.
+  - **(b) gates + fidelity** — (a) AND every `requires` entry is present in
+    the artifact (deterministic, normalized, boundary-aware text match).
+  - **(c) gates + fidelity + method guard** — (b) AND no `forbids` entry
+    is named (only `meth-bwameth-methylkit` declares `bwa`; the documented
+    `bwa-meth` compound exception protects the legitimate bisulfite aligner).
+  - **(d) gates + fidelity + method steps + method guard** — (c) AND every
+    declared `method_steps` entry has at least one of its `any_of`
+    spellings named in the artifact. **Layer (d) is the primary success
+    outcome.** Every specified intent declares 2–7 method steps (125
+    steps total); vague intents declare none.
+
+  The method contract is a text-presence proxy with the same matcher
+  semantics as named-tool fidelity; a comment or an `echo` can satisfy a
+  step. It does not certify execution, invocation wiring, or scientific
+  correctness. The require/forbid overlap check uses the guard's boundary
+  matcher, and no step is a restatement of a `requires` spelling
+  (mechanically checked by the contract test).
+- Structured gate output (`.json`/`.err`) is retained per cell.
+- **Negative controls (provider-free):** the v2 corpus
+  `eval/frontier/negative_controls/` remains the control set; its oracle
+  (`negative_controls.json`, SHA-256
+  `cceaf1fb643d13877be0666489a3231cdf6f3b30aa1c77d9bb75003fd8a0e816`),
+  fixtures, and gate evidence are unchanged and pinned by the v2
+  pre-registration. They make no provider call.
+
+## 4. Provider plan, response-field limitation, and routing check
+
+- **Service and cost basis.** The three models run on the operator's CSU
+  (school) **free model service**. The actual cash cost of the campaign is
+  **$0**. The harness `est_cost_usd` is a nominal price-table estimate, not
+  a bill; **tokens and wall time are the pre-registered resource measures**.
+- **Provider family (three requested aliases).** The service's `/models`
+  list names `DeepSeek`, `GLM`, and `Qwen`; per the operator/user service
+  contract they are **three separate models**. The pre-registered family is
+  therefore exactly these three REQUESTED aliases, in the frozen campaign
+  order `DeepSeek, GLM, Qwen`. Cells are grouped by the requested alias the
+  harness records in its `model` / `requested_model` fields — never by the
+  endpoint's response field.
+- **Response-field quirk and explicit limitation.** A controller probe
+  before this freeze listed the three models and observed the response
+  `model` fields:
+  `DeepSeek → DeepSeek`, `Qwen → Qwen`, **`GLM → DeepSeek`**. The GLM
+  response field returning `DeepSeek` is a **proxy response-field quirk,
+  not evidence that GLM is the same backend as DeepSeek**. It is recorded
+  as evidence only. The endpoint's response `model` field is **not a
+  reliable identity discriminator**, and a backend substitution cannot be
+  fully ruled out from the response alone; the operator's service contract
+  and the `/models` list define the three providers. A substitution would
+  be reported as a limitation, never silently normalized or relabeled.
+- **Routing check (mandatory before the first campaign cell).** The pinned
+  harness passes each cell's requested alias into Arm A directly, while
+  Arms B/C receive their provider/model through the child environment
+  (`build_child_env` maps the resolved credentials' model to
+  `OXO_FLOW_AI_MODEL`). The pilot (§9) MUST verify that each Arm B/C cell
+  actually used the requested alias for that provider stratum (via the
+  archived `argv.json`, the session's provider/model, and the
+  engine-reported identity), not merely that the row is labeled with it. If
+  the pinned harness cannot route the per-cell alias for Arms B/C, the
+  campaign is **BLOCKED**: it must not run and cannot be analyzed as this
+  pre-registration. The remedy is a **pre-data harness amendment** that
+  routes the per-cell alias, followed by a re-freeze of the harness pin and
+  the analysis-instrument pin (§11), because the instrument pins the
+  harness literal.
+
+| Requested alias | Role | Endpoint response `model` (probe) | Identity basis |
+| :--- | :--- | :--- | :--- |
+| `DeepSeek` | provider stratum | `DeepSeek` | requested alias + `/models` list + service contract |
+| `GLM` | provider stratum | `DeepSeek` (quirk) | requested alias + `/models` list + service contract |
+| `Qwen` | provider stratum | `Qwen` | requested alias + `/models` list + service contract |
+
+- **Credential source:** `--creds-from config` — the operator's
+  `~/.oxo-flow/ai_config.json` (an OpenAI-compatible endpoint). The endpoint
+  host, URL, and API key are never printed or committed. The campaign
+  environment exports only non-secret budget variables.
+- **Arm A protocol:** follows the resolved provider (`--arm-a-protocol
+  auto`); the bare prompt is unchanged, `max_tokens = 8192`, temperature
+  0.0.
+- **Arms B/C provider pinning:** the child environment sets
+  `OXO_FLOW_AI_PROVIDER` and the generic `OXO_FLOW_AI_API_KEY` /
+  `OXO_FLOW_AI_API_URL` / `OXO_FLOW_AI_MODEL` trio from the resolved
+  credentials; every ambient provider credential is scrubbed first.
+- **Temperature:** Arm A is pinned to 0.0 (where honored); Arms B/C
+  inherit the engine's `[ai] temperature`, which is unset (provider
+  default). This asymmetry is frozen and reported as a limitation.
+- **Budget:** `OXO_FLOW_AI_MAX_TOKENS=16384`,
+  `OXO_FLOW_AI_TIMEOUT_SECS=600`, `OXO_FLOW_AI_CONTEXT_TOKENS` unset;
+  harness `--timeout 900 --sleep 1`. A pre-data amendment is permitted only
+  if the protocol pilot shows a hard provider constraint (§11).
+
+## 5. Seeds, run order, and size
+
+- **Seeds 1, 2** (`--seeds 2`, **R = 2**): every `(model, intent, arm,
+  seed)` cell is attempted exactly once. R = 2 is the frozen v3 plan; the
+  v2 campaign's R = 3 is never mixed with v3 cells.
+- **Primary N:** 33 specified intents × 2 seeds = **66 paired cells per
+  provider stratum**, × 3 requested aliases = **198 primary paired cells
+  per arm** (594 primary cells in the campaign). Vague descriptive cells:
+  3 × 2 × 3 = 18 per arm. All cells: 36 × 2 × 3 = 216 per arm, **648
+  total**, reported only as the labeled sensitivity.
+- **Run order:** deterministic interleaved (`--order interleaved`;
+  model → intent → seed → arm), so each intent's three arms are adjacent
+  and a provider outage cannot remove one arm's contiguous tail.
+  `results.json` records `run_order` and `cell_plan_sha256`.
+- **One host, one process per provider alias, one provider service.** No
+  parallel per-provider campaign processes; the requests for all three
+  aliases go to the operator's single proxy/service, whose routing or
+  quantization may change without notice.
+
+## 6. Exclusions, stopping, and missing data
+
+- **Primary analysis is intention-to-treat over all attempted specified
+  cells.** A cell that fails to produce a workflow because of provider
+  transport/auth/timeout is a **failure** in the primary; it is never
+  silently dropped.
+- **Per-protocol sensitivity** (secondary) excludes a cell only when it
+  is mechanically classified as an infrastructure failure:
+  `generated = false`, `input_tokens = 0`, `output_tokens = 0`, and the
+  recorded error is a transport/timeout/HTTP-status string. Content
+  failures (no extractable TOML, gate failures, fidelity or step misses)
+  are never excluded. A pair is dropped when either arm's cell is
+  infrastructure.
+- **Vague cells never enter the primary.** They are reported on their own
+  descriptive row; the all-cells view is a labeled sensitivity.
+- **No imputation.** No cell-level rerun is added to the primary dataset.
+  If the campaign process is interrupted, it is restarted from scratch into
+  a fresh results directory; partial datasets are never combined. Both
+  attempts are recorded.
+- **Cost is never an exclusion criterion.** The CSU model service is free
+  to the operator (actual cash cost $0); the harness `est_cost_usd` is a
+  nominal price-table estimate only. Tokens and wall time are the resource
+  measures, and they never exclude a cell.
+- **Outage/stopping.** If a contiguous transport outage makes the campaign
+  uninterpretable, the operator stops, records the incident, and restarts
+  from scratch after recovery (the v2 lesson: one 42-cell contiguous
+  outage). The interleaved order and the per-protocol sensitivity bound the
+  damage; the primary remains ITT.
+- **BLOCKED rule:** if no working provider/credentials exist (no successful
+  generation in the pilot) or the §4 routing check fails, the campaign
+  stops and reports the exact error; no result is fabricated.
+- No early stopping: all 648 cells are attempted regardless of interim
+  results.
+
+## 7. Outcomes and paired analysis
+
+- **Primary outcome:** per-arm pass@1 over the 33 specified intents at
+  layer (d) (gates + fidelity + method steps + method guard), **within
+  each requested provider alias** (66 paired cells per provider). The
+  cumulative decomposition — layers (a), (b), (c), (d) plus the guard-only
+  and step-only blocks — is reported per arm and per provider.
+- **Primary test:** for each provider alias, the exact two-sided McNemar
+  (binomial sign test, p = 0.5) on matched `(intent, seed)` cells for
+  **Arm B vs Arm C**, at alpha = 0.05, with **Holm step-down across the
+  fixed three-provider contrast family** {DeepSeek, GLM, Qwen}. The exact
+  p-value is the pre-registered test; the asymptotic continuity-corrected
+  Edwards chi-square is reported only as a sensitivity. The pooled
+  B-vs-C test over all aliases is **descriptive**, never the primary.
+- **Secondary analyses:**
+  - A **pooled provider-stratified exact sign test**: conditional on each
+    provider's discordant total, every discordant pair favors either arm
+    with probability 1/2 under the null; with equal per-discordant-pair
+    weight the pooled count is binomial over the summed discordant total
+    (two-sided exact p). A van Elteren-weighted exact test
+    (weights `1/(n_i+1)`) is reported as a labeled robustness sensitivity.
+    The asymptotic paired score `(B-C)^2/(B+C)` is reported as an
+    asymptotic sensitivity.
+  - Within-provider A/B/C contrasts (Holm over the three contrasts) as
+    secondary descriptions.
+  - Per-tier descriptive pass rates over specified intents, per provider
+    and pooled; vague-only descriptive pass counts; the labeled all-cells
+    sensitivity (repeating the same analysis with vague included) per
+    provider and pooled.
+  - Marginal 95% percentile bootstrap CIs (2000 resamples; cell unit) and a
+    seed-clustered intent-level sensitivity (`all` / `any` / `majority`)
+    collapsing each `(model, intent)` cluster.
+  - Token and wall-time resource measures per arm and provider; the nominal
+    `est_cost_usd` is reported only as a price-table estimate (actual cash
+    cost $0, §4).
+- **Provider × arm interaction (exploratory):** the pairwise difference in
+  the Arm C − Arm B pass-rate difference across provider aliases, with
+  provider-specific `(model, intent)`-cluster bootstrap percentile CIs. No
+  p-value, no directional claim, and no change to the primary contrasts.
+- **Direction:** two-sided. The prior development runs suggested C at or
+  below B, but this campaign can support either direction or no
+  difference; no directional hypothesis is privileged.
+- **Reporting rule:** every arm, provider, and contrast is reported
+  regardless of direction, with N, seeds, provider aliases, response-field
+  evidence, order, exclusions, and limitations. No POSITIVE/NEGATIVE
+  publication decision and no peer-review claim are made.
+
+## 8. Commands and data handling
+
+Frozen campaign command (run from the repository root, after building the
+pinned binary and verifying the fixture hash):
+
+```bash
+export OXO_FLOW_AI_MAX_TOKENS=16384
+export OXO_FLOW_AI_TIMEOUT_SECS=600
+unset OXO_FLOW_AI_CONTEXT_TOKENS
+python3 eval/frontier/run_eval.py \
+  --intents eval/frontier/intents-v3.json \
+  --models "DeepSeek,GLM,Qwen" \
+  --seeds 2 \
+  --order interleaved \
+  --variants unconstrained,syntax-only,full-contract \
+  --creds-from config \
+  --arm-a-protocol auto \
+  --binary "$PWD/target/debug/oxo-flow" \
+  --timeout 900 --sleep 1 \
+  --campaign-note "intent v3 held-out pre-registered execution #1445; three requested aliases; layer (d); R=2; interleaved" \
+  --out eval/frontier/results/governed-v3-<stamp>
+```
+
+Analysis command (same frozen instrument):
+
+```bash
+python3 eval/frontier/statistical_report.py \
+  --results-dir eval/frontier/results/governed-v3-<stamp> \
+  --bootstrap-rounds 2000 \
+  --out-json docs/superpowers/audits/data/ai-synthesis-ablation-v3-<stamp>-stats.json \
+  --out-md docs/superpowers/audits/data/ai-synthesis-ablation-v3-<stamp>-stats.md
+```
+
+- The harness records `intents_version = "custom"` (explicit `--intents`),
+  `intents_file = "intents-v3.json"`, the fixture/harness/binary/cell-plan
+  hashes, the judge v3 metadata, seeds 2, and `run_order = "interleaved"`.
+  The analysis instrument detects the v3 plan from the judge version
+  (`v3`) and the fixture identity and validates the frozen cell plan
+  (three aliases in the frozen order, seeds 1–2, interleaved) before
+  analysis.
+- Raw artifacts (per-cell `workflow.oxoflow`, gate JSON/stderr, `cli.log`,
+  `session.json`, `argv.json`, `result.json`; campaign `results.json` +
+  `report.md`) live under `eval/frontier/results/` (gitignored).
+- Committed evidence: a **sanitized** results manifest (absolute paths
+  stripped, `binary` normalized to repo-relative, no API key/endpoint/
+  proxy host) plus a compact per-cell manifest (generated-workflow
+  SHA-256, gate exits, tokens, wall time, error, provider,
+  requested/reported model, argv, `started_at`/`finished_at`) under
+  `docs/superpowers/audits/data/`.
+- `results.json` must record `intents_version = "custom"`, the frozen
+  `intents_sha256`, `binary_sha256`, `harness_sha256`, `run_order`, and
+  `cell_plan_sha256`; the instrument fails closed otherwise.
+
+## 9. Pilot (protocol and routing check, not primary data)
+
+After this note is committed, a **1-intent × 3-arm × 3-alias pilot** runs
+on `qc-fastp-multiqc` into a separate results directory. It verifies that
+Arm A receives content, Arms B/C execute and archive sessions, Arm C
+carries `--ai-contract-feedback`, the loaded fixture hash equals the freeze
+value, and — the §4 routing check — each Arm B/C cell actually used the
+requested provider alias for its stratum. The pilot is **excluded from the
+primary dataset** and is reported only as a protocol check. A failed
+routing check BLOCKS the campaign (§4).
+
+## 10. Rubric sensitivity appendix (never the primary)
+
+The primary remains the deterministic layer (d). A separate rubric
+evaluation of scientific method quality on a blinded sample is a
+**sensitivity**, co-reported with layer (d), with no change to the primary
+and no publication/confirmatory claim.
+
+**Criteria (1–5 anchored; score each independently):**
+
+1. **Method appropriateness** — the assay-specific method and tool chain
+   are correct for the intent (e.g., bisulfite-aware alignment for WGBS;
+   duplicate marking before variant calling; strandedness-aware
+   quantification).
+2. **Parameter correctness** — flags, indexes, reference builds, read
+   groups, adapters, genome sizes, and other method-critical parameters
+   are present and coherent.
+3. **Pipeline completeness/order** — required intermediates and ordering
+   are present (e.g., markdup → calling → filtering; alignment →
+   quantification); no missing step that changes the result.
+4. **Reproducibility** — tool versions/images are pinned; no runtime
+   network installs; references are declared; outputs are deterministic.
+5. **Resource/execution sanity** — threads/memory are coherent;
+   paths/outputs are declared; shell safety (pipefail where relevant); no
+   obvious failure masked.
+
+Anchors: 1 = wrong/missing method; 2 = major method errors; 3 = partially
+correct with material gaps; 4 = correct with minor issues; 5 = correct and
+well specified. A score of 0 is reserved for "not a workflow".
+
+**Sample and blinding.** Stratified sample of the v3 specified intents
+(tier × domain), 3 arms × 1 seed (or 2 seeds if budget allows), target
+N ≈ 45–90 workflows. Strip arm labels and any metadata that identifies the
+arm; randomize presentation order with a recorded seed; the same workflow
+text is shown to every rater. The deterministic layer (d) verdict is not
+shown to raters.
+
+**Raters and reliability.** Two independent LLM raters using **different
+model aliases** from the generation model (never a generation alias), with
+the frozen rater prompt below. A human expert spot-check of
+≥10% of the sample if available; if no expert is available, the rubric is
+labeled exploratory and LLM-only. Report Cohen's kappa (categorical
+pass/fail) and ICC (continuous total) with CIs; pre-register a reliability
+floor (e.g., kappa ≥ 0.60 or ICC ≥ 0.70). Below the floor, the rubric is
+descriptive only. Disagreements: a third rater (different alias)
+adjudicates; the adjudicated score is secondary.
+
+**Rater prompt (frozen).** The rater sees only the intent text and the
+workflow text (no arm label, no metadata, no layer-(d) verdict):
+
+> You are scoring ONE bioinformatics pipeline workflow against ONE assay
+> intent. You do not know which system generated it. Score each criterion
+> independently on a 1–5 scale: (1) method appropriateness; (2) parameter
+> correctness; (3) pipeline completeness/order; (4) reproducibility;
+> (5) resource/execution sanity. Anchors: 1 = wrong or missing method;
+> 2 = major method errors; 3 = partially correct with material gaps;
+> 4 = correct with minor issues; 5 = correct and well specified;
+> 0 = not a workflow. Return strict JSON only:
+> `{"criterion_1": <int>, "criterion_2": <int>, "criterion_3": <int>,
+> "criterion_4": <int>, "criterion_5": <int>, "rationale": "<at most 80
+> words>"}`. Intent: `<INTENT TEXT>`. Workflow: `<WORKFLOW TEXT>`.
+
+**Validity checks.** Positive controls: the v2 negative-control corpus
+(`wgbs_bwa_bismark`, `shell_only_skeleton`, etc.) must score low on method
+appropriateness; the correct controls must score high. The rubric fails if
+it cannot separate them. The rubric must not see the arm label.
+
+**Analysis.** Descriptive per-arm rubric score distributions; paired arm
+comparisons on matched `(intent, seed)` cells using a signed-rank test or a
+mixed model with intent as a random effect; report effect sizes and CIs.
+Record rater model identity/version, prompt hash, randomization seed,
+sample manifest, and all raw scores in the committed evidence (sanitized).
+
+**Limitations.** LLM raters share training biases with the generator
+family; the human spot-check is the anchor. The rubric scores text, not
+execution; a workflow can describe a correct method and still fail at run
+time. The sample size is small; the rubric is descriptive/sensitivity, not
+a powered endpoint.
+
+## 11. Amendments
+
+- A **pre-data amendment** is permitted only before any primary cell and
+  only for a hard constraint: the §4 routing check failing under the pinned
+  harness, or the protocol pilot revealing that an alias cannot produce
+  content at the frozen budget. The amendment records the exact failure,
+  changes only the affected frozen parameter (and, for routing, the harness
+  and instrument pins), and is made before any primary cell; outcome
+  exposure is none.
+- Any post-data change makes the affected analysis **exploratory**; it
+  cannot be presented as pre-registered.
+- No independent sign-off is claimed. This campaign is not the governed
+  Gate-3 pass and does not resolve the #1163–#1166 pre-registration gaps.
+- PR-05 remains pending; nothing here is confirmatory or
+  publication-ready.
+
+## 12. Freeze record
+
+| Item | Frozen value |
+| :--- | :--- |
+| Freeze date | 2026-11-30 (Asia/Shanghai) |
+| Intent fixture | `eval/frontier/intents-v3.json` (held out) |
+| Intent fixture SHA-256 | `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` |
+| Harness SHA-256 | `2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1` |
+| Analysis instrument SHA-256 | `e94c99952fa565ae88ccd27e39d5f6e9a24678945fa377f0ac971c8a023c036b` |
+| Judge | v3; layers (a) gates, (b) + fidelity, (c) + method guard, (d) + method steps (primary) |
+| Method contract | 33 specified intents, 125 `method_steps`, 2–7 per intent; vague intents carry none |
+| Method guard | Only `meth-bwameth-methylkit` → `bwa`; documented `bwa-meth` compound exception |
+| Negative controls | `eval/frontier/negative_controls/` (unchanged v2 corpus; provider-free) |
+| Arms | A `unconstrained`, B `syntax-only`, C `full-contract` |
+| Toggle | Arm C alone passes `--ai-contract-feedback` |
+| Provider family | **DeepSeek, GLM, Qwen** (requested aliases; three separate models per the service contract) |
+| Provider grouping | requested alias (`model` / `requested_model`); response `model` field is evidence only |
+| Response-field quirk | GLM alias reports `DeepSeek`; not a reliable identity discriminator; substitution not fully ruled out |
+| Seeds | 1, 2 (**R = 2**) |
+| Run order | `--order interleaved` (model → intent → seed → arm) |
+| Cells | 33 specified × 2 seeds × 3 aliases = 198 primary cells/arm (66 per provider); 216 all-cells/arm; **648 total** |
+| Primary test | Per-provider exact two-sided McNemar, B vs C, Holm over the 3-provider family, alpha 0.05 |
+| Secondary test | Pooled provider-stratified exact sign test (+ van Elteren-weighted and asymptotic sensitivities) |
+| Exploratory | Provider × arm interaction (difference in differences, cluster bootstrap CI; no p-value) |
+| Primary population | Specified intents only (vague excluded) |
+| Vague handling | Descriptive only + labeled all-cells sensitivity |
+| Credentials | operator `~/.oxo-flow/ai_config.json`, OpenAI-compatible, alias opaque |
+| Temperature | A = 0.0; B/C = provider default (unpinned) |
+| Exclusions | primary ITT; per-protocol infrastructure sensitivity only |
+| Cost basis | Actual cash cost $0 (CSU free service); `est_cost_usd` is a nominal price-table estimate, not a bill |
+| Resource measures | Input/output tokens and wall time (nominal cost is not the resource endpoint) |
+
+Signed: campaign maintainer (single operator). Independent review: **not
+available / not claimed**; the statistical auditor's pre-campaign review of
+this note and the analysis instrument is pending.
+
+## 13. Execution record
+
+**No v3 campaign cell has been generated.** No intent generation was
+performed while preparing this note, and the analysis instrument is
+provider-free. The only pre-freeze provider interaction is the controller's
+`/models`/alias probe recorded in §4 (a response-field observation, not an
+intent generation). The campaign has not been run; this section will record
+every attempt, outage, and the analyzed dataset after execution.

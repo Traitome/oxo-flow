@@ -1,4 +1,4 @@
-"""Contract checks for the frontier intent fixtures (v1 historical, v2 current).
+"""Contract checks for the frontier intent fixtures (v1/v2/v3).
 
 The intent set is the fixture the frontier benchmark scores against; the
 README states its size, domain coverage, and tier split so readers can size
@@ -8,9 +8,12 @@ not commentary: they must be derived from the fixture, never hand-copied
 
 `intents.json` is the **frozen v1 fixture** used by the 2026-11-28 campaign;
 its bytes and SHA-256 are historical evidence and must not change.
-`intents-v2.json` is the corrected default for new campaigns: it fixes the
-independent post-hoc audit's FLAWED / AMBIGUOUS / GATE-UNFAIR / DUPLICATE
-findings and keeps the 36-intent / 12-domain / 5-14-17 tier structure.
+`intents-v2.json` is the corrected development set the 2026-11-29/30 campaign
+ran on. `intents-v3.json` is the **held-out** set for the L4 multi-model
+campaign; its fixture hash, the v3 judge metadata, the v3 pre-registration
+note, and the held-out properties (no reused id or normalized recipe) are
+pinned here. The v3 campaign is selected with `--intents`, so no harness
+registry change is involved.
 """
 
 import hashlib
@@ -24,9 +27,13 @@ import run_eval
 HERE = Path(__file__).resolve().parent
 V1 = HERE / "intents.json"
 V2 = HERE / "intents-v2.json"
+V3 = HERE / "intents-v3.json"
 README = HERE / "README.md"
 PRE_REGISTRATION_V2 = (
     HERE / "GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V2_2026-11-29.md"
+)
+PRE_REGISTRATION_V3 = (
+    HERE / "GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md"
 )
 
 # The v1 fixture is evidence: the 2026-11-28 pre-registration and the
@@ -40,6 +47,12 @@ FROZEN_V1_SHA256 = (
 # guard and re-froze the fixture before any campaign cell (pre-data).
 FROZEN_V2_SHA256 = (
     "11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2"
+)
+
+# V3 is the held-out set (L4 of #1445); the fixture hash, the design note,
+# and the v3 pre-registration pin these bytes.
+FROZEN_V3_SHA256 = (
+    "5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954"
 )
 
 # Every intent the independent audit flagged, by verdict.
@@ -487,6 +500,234 @@ class NegativeIntentTests(unittest.TestCase):
         self.assertFalse(
             any("is also required" in error for error in errors), errors
         )
+
+
+class V3FixtureTests(unittest.TestCase):
+    """The held-out v3 fixture (L4 of #1445) and its deterministic contract."""
+
+    def setUp(self):
+        self.payload = _load(V3)
+        self.rows = _rows(self.payload)
+
+    def test_v3_fixture_bytes_are_frozen(self):
+        digest = hashlib.sha256(V3.read_bytes()).hexdigest()
+        self.assertEqual(
+            digest, FROZEN_V3_SHA256,
+            "intents-v3.json is the held-out fixture; any edit voids the "
+            "held-out claim and requires a pre-data amendment + re-freeze",
+        )
+
+    def test_v3_identity_fields_and_counts(self):
+        self.assertEqual(self.payload["version"], 3)
+        self.assertEqual(self.payload["intent_set"], "v3")
+        self.assertEqual(self.payload["supersedes"], "intents-v2.json")
+        self.assertEqual(len(self.rows), 36)
+        self.assertEqual(len({row["domain"] for row in self.rows}), 12)
+        tiers = Counter(row["tier"] for row in self.rows)
+        self.assertEqual(dict(tiers), {"easy": 5, "medium": 14, "hard": 17})
+        vague = [row for row in self.rows if row.get("vague")]
+        self.assertEqual(
+            {row["id"] for row in vague},
+            {"vague-qc-basic", "vague-rnaseq-de", "vague-variant-exome"},
+        )
+
+    def test_v3_is_held_out_against_v1_and_v2(self):
+        v1 = _rows(_load(V1))
+        v2 = _rows(_load(V2))
+        v3_ids = {row["id"] for row in self.rows}
+        self.assertFalse(v3_ids & {row["id"] for row in v1})
+        self.assertFalse(v3_ids & {row["id"] for row in v2})
+
+        def recipes(rows):
+            return {
+                tuple(sorted(run_eval.requirement_group_key(group)
+                              for group in row["requires"]))
+                for row in rows if not row.get("vague")
+            }
+
+        self.assertEqual(recipes(v2) & recipes(self.rows), set())
+        self.assertEqual(recipes(v1) & recipes(self.rows), set())
+
+    def test_v3_passes_shape_recipe_alignment_and_guard_validation(self):
+        validated = run_eval.validate_intents_payload(
+            self.payload, forbid_duplicate_recipes=True
+        )
+        self.assertEqual(len(validated), 36)
+        self.assertEqual(
+            run_eval.validate_requires_alignment(self.rows), []
+        )
+        self.assertEqual(
+            run_eval.validate_forbidden_methods(self.rows), []
+        )
+
+    def test_every_specified_intent_declares_at_least_two_method_steps(self):
+        for row in self.rows:
+            if row.get("vague"):
+                self.assertEqual(row.get("method_steps"), [], row["id"])
+                continue
+            steps = row.get("method_steps")
+            self.assertIsInstance(steps, list, row["id"])
+            self.assertGreaterEqual(len(steps), 2, row["id"])
+            ids = [step["id"] for step in steps]
+            self.assertEqual(len(ids), len(set(ids)), row["id"])
+            for step in steps:
+                self.assertTrue(step["description"].strip(), row["id"])
+                self.assertTrue(step["reason"].strip(), row["id"])
+                self.assertTrue(step["any_of"], row["id"])
+                self.assertTrue(all(
+                    isinstance(entry, str) and entry.strip()
+                    for entry in step["any_of"]
+                ), row["id"])
+
+    def test_no_method_step_is_a_restated_required_tool(self):
+        # The method contract encodes how/where a tool is used; a step whose
+        # any_of is exactly a `requires` spelling would duplicate fidelity.
+        for row in self.rows:
+            if row.get("vague"):
+                continue
+            keys = {run_eval.requirement_group_key(group)
+                    for group in row["requires"]}
+            alternatives = set()
+            for group in row["requires"]:
+                alternatives |= run_eval.requirement_alternatives(group)
+            for step in row["method_steps"]:
+                for entry in step["any_of"]:
+                    self.assertNotIn(
+                        run_eval.requirement_group_key(entry), keys,
+                        f"{row['id']}/{step['id']}: {entry!r} restates requires",
+                    )
+                    self.assertNotIn(
+                        entry.lower(), alternatives,
+                        f"{row['id']}/{step['id']}: {entry!r} restates requires",
+                    )
+
+    def test_only_the_bisulfite_intent_declares_a_forbidden_method(self):
+        declaring = {
+            row["id"]: row["forbids"]
+            for row in self.rows if row.get("forbids")
+        }
+        self.assertEqual(declaring, {"meth-bwameth-methylkit": ["bwa"]})
+
+    def test_vague_intents_carry_no_requirements_or_forbids(self):
+        for row in self.rows:
+            if not row.get("vague"):
+                continue
+            self.assertEqual(row["requires"], [], row["id"])
+            self.assertFalse(row.get("forbids"), row["id"])
+            self.assertEqual(row.get("method_steps"), [], row["id"])
+
+    def test_judge_metadata_is_v3_with_layer_d_primary(self):
+        metadata = run_eval.judge_metadata(
+            self.rows, method_steps_declared=True
+        )
+        self.assertEqual(metadata["version"], "v3")
+        self.assertEqual(
+            metadata["primary_layer"],
+            "gates_fidelity_method_steps_method_guard",
+        )
+        self.assertEqual(metadata["layers"], [
+            "gates_only", "gates_fidelity", "gates_fidelity_method_guard",
+            "gates_fidelity_method_steps_method_guard",
+        ])
+        self.assertEqual(
+            set(metadata["method_steps"]),
+            {row["id"] for row in self.rows if not row.get("vague")},
+        )
+        self.assertEqual(
+            metadata["method_guard"], {"meth-bwameth-methylkit": ["bwa"]}
+        )
+
+    def test_layer_d_flips_on_a_missing_declared_step(self):
+        row = next(row for row in self.rows
+                   if row["id"] == "qc-trimmomatic-pe")
+        # An artifact naming every requirement and every step passes (d).
+        steps = [entry for step in row["method_steps"]
+                 for entry in step["any_of"]]
+        text = "\n".join(
+            list(row["requires"]) + steps
+        )
+        gates = {"validate": {"pass": True}, "dry-run": {"pass": True},
+                 "lint": {"pass": True}}
+        passed = run_eval.judge_workflow(text, row, gates)
+        self.assertTrue(passed["method_steps_pass"])
+        self.assertTrue(passed["success"])
+        # Dropping one step's alternative set alone fails layer (d) only.
+        missing_step = row["method_steps"][0]
+        trimmed = "\n".join(
+            [entry for entry in list(row["requires"]) + steps
+             if entry not in missing_step["any_of"]]
+        )
+        failed = run_eval.judge_workflow(trimmed, row, gates)
+        self.assertFalse(failed["method_steps_pass"])
+        self.assertIn(missing_step["id"], failed["method_steps_missing"])
+        self.assertTrue(failed["method_guard_pass"])
+        self.assertTrue(failed["gates_fidelity_pass"])
+        self.assertFalse(failed["success"])
+
+
+class V3PreRegistrationTests(unittest.TestCase):
+    """The v3 pre-registration note is the frozen campaign contract."""
+
+    def setUp(self):
+        self.note = PRE_REGISTRATION_V3.read_text()
+        self.note_flat = " ".join(self.note.split())
+
+    def test_note_exists_and_pins_the_fixture_harness_and_instrument(self):
+        self.assertTrue(PRE_REGISTRATION_V3.is_file())
+        self.assertIn(FROZEN_V3_SHA256, self.note)
+        self.assertIn(
+            "2062dccb5b612eb68bcadb50ec8266684c4106bbf14b54458f99b27f3d1663a1",
+            self.note,
+        )
+        instrument = HERE / "statistical_report.py"
+        instrument_sha = hashlib.sha256(instrument.read_bytes()).hexdigest()
+        self.assertIn(instrument_sha, self.note,
+                      "the note's analysis-instrument pin drifted from the "
+                      "instrument bytes; re-freeze the note")
+        self.assertIn("intents-v3.json", self.note)
+
+    def test_note_freezes_the_campaign_command(self):
+        for needle in (
+            "--intents eval/frontier/intents-v3.json",
+            '--models "DeepSeek,GLM,Qwen"',
+            "--seeds 2",
+            "--order interleaved",
+            "--variants unconstrained,syntax-only,full-contract",
+            "--creds-from config",
+        ):
+            self.assertIn(needle, self.note_flat)
+
+    def test_note_states_the_three_provider_family_and_the_response_quirk(self):
+        for provider in ("DeepSeek", "GLM", "Qwen"):
+            self.assertIn(provider, self.note_flat)
+        self.assertIn("not a reliable identity discriminator", self.note_flat)
+        self.assertIn("GLM", self.note_flat)
+        self.assertIn("requested alias", self.note_flat)
+        self.assertIn("648", self.note_flat)
+        self.assertIn("R = 2", self.note_flat)
+
+    def test_note_states_the_free_cost_basis_and_resource_measures(self):
+        self.assertIn("actual cash cost", self.note_flat.lower())
+        self.assertIn("$0", self.note_flat)
+        self.assertIn("free", self.note_flat.lower())
+        self.assertIn("nominal", self.note_flat.lower())
+        self.assertIn("wall time", self.note_flat.lower())
+
+    def test_note_labels_the_campaign_held_out_and_not_confirmatory(self):
+        lowered = self.note_flat.lower()
+        self.assertIn("held-out", lowered)
+        self.assertIn("not confirmatory", lowered)
+        self.assertIn("pr-05", lowered)
+        self.assertIn("pre-registered", lowered)
+        self.assertIn("rubric", lowered)
+        self.assertIn("sensitivity", lowered)
+
+    def test_campaign_is_selected_through_the_explicit_intents_path(self):
+        # The frozen command passes --intents, so the harness registry is
+        # unchanged; adding v3 to INTENT_SETS would change the recorded
+        # intents_version and require an instrument/pre-reg re-freeze.
+        self.assertEqual(sorted(run_eval.INTENT_SETS), ["v1", "v2"])
+        self.assertIn("intents_version = \"custom\"", self.note_flat)
 
 
 if __name__ == "__main__":
