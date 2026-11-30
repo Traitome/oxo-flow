@@ -113,7 +113,7 @@ class V2StructureTests(unittest.TestCase):
         self.payload = _load(V2)
         self.rows = _rows(self.payload)
 
-    def test_v2_fixture_bytes_are_frozen_before_the_campaign(self):
+    def test_v2_fixture_bytes_are_frozen_and_the_execution_is_recorded(self):
         digest = hashlib.sha256(V2.read_bytes()).hexdigest()
         self.assertEqual(
             digest, FROZEN_V2_SHA256,
@@ -122,7 +122,8 @@ class V2StructureTests(unittest.TestCase):
         )
         note = PRE_REGISTRATION_V2.read_text()
         self.assertIn(digest, note)
-        self.assertIn("no campaign has run on intent set v2", note.lower())
+        self.assertIn("the v2 campaign has been executed", note.lower())
+        self.assertIn("§15 records all attempts", note)
         self.assertIn("PR-05 remains pending", note)
 
     def test_v2_passes_shape_and_duplicate_recipe_validation(self):

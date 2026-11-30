@@ -409,6 +409,58 @@
       ]
     },
     {
+      "id": "ai.ablation_v2",
+      "description": "Pre-registered v2 development-set execution (324 cells, 2026-11-29/30): Arm A 0/99, Arm B 72/99, Arm C 71/99 on the 33 specified intents at layer (c); exact McNemar B vs C b=7/c=8 p=1.0 (Holm 1.0); per-protocol b=4/c=7 p=0.549. The docs must keep the development-set (not held out) qualifier, the no-publication qualifier, and the outage disclosure. This is not a confirmatory or publication result.",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {"name": "a_pass", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "metrics.arm_a.pass_count"},
+          {"name": "b_pass", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "metrics.arm_b.pass_count"},
+          {"name": "c_pass", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "metrics.arm_c.pass_count"},
+          {"name": "total", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "metrics.arm_b.total_samples"},
+          {"name": "bc_b", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "comparisons.arm_c_vs_arm_b.b"},
+          {"name": "bc_c", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "comparisons.arm_c_vs_arm_b.c"},
+          {"name": "bc_p", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact"},
+          {"name": "bc_p4", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "comparisons.arm_c_vs_arm_b.p_value_exact", "format": "fixed4"},
+          {"name": "bc_pp_b", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "per_protocol.comparisons.arm_c_vs_arm_b.b"},
+          {"name": "bc_pp_c", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "per_protocol.comparisons.arm_c_vs_arm_b.c"},
+          {"name": "bc_pp_p3", "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v2-20261129-194255-stats.json", "key": "per_protocol.comparisons.arm_c_vs_arm_b.p_value_exact", "format": "fixed3"}
+        ]
+      },
+      "checks": [
+        {
+          "path": "docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md",
+          "contains": [
+            "| A `unconstrained` | {a_pass}/{total}",
+            "| B `syntax-only` | {b_pass}/{total}",
+            "| C `full-contract` | {c_pass}/{total}",
+            "| **C vs B (primary)** | **{bc_b}** | **{bc_c}** | **{bc_p4}**",
+            "| C vs B (primary) | 80 | 19 | {bc_pp_b} | {bc_pp_c} | {bc_pp_p3}",
+            "C 71/99 vs B 72/99, exact p = {bc_p}",
+            "not held out",
+            "not a publication"
+          ]
+        },
+        {
+          "path": "AGENTS.md",
+          "contains": [
+            "Arm B {b_pass}/{total}",
+            "Arm C {c_pass}/{total}",
+            "B vs C b={bc_b}/c={bc_c}, p={bc_p}",
+            "per-protocol p={bc_pp_p3}"
+          ]
+        },
+        {
+          "path": "ROADMAP.md",
+          "contains": [
+            "A {a_pass}/{total}, B {b_pass}/{total}, C {c_pass}/{total}",
+            "b={bc_b}/c={bc_c}, p={bc_p}",
+            "per-protocol p={bc_pp_p3}"
+          ]
+        }
+      ]
+    },
+    {
       "id": "import.declared_equivalence",
       "description": "Declared-artifact import equivalence over the whole fixture corpus (current snapshot: every accepted workflow matched, zero drift, every other fixture importer-rejected). Derived from the committed summary written by scripts/import-equivalence.sh, which records the real --strict flag, commit, binary SHA-256/version, and git dirty/untracked markers; eval/scripts/test_import_declared_summary.py binds the snapshot to the on-disk corpus and the hand-derived expectations table.",
       "source": {
