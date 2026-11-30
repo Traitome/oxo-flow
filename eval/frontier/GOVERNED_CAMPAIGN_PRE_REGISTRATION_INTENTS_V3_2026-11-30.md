@@ -203,6 +203,12 @@ Frozen invariants:
   parallel per-provider campaign processes; the requests for all three
   aliases go to the operator's single proxy/service, whose routing or
   quantization may change without notice.
+- **Power and precision.** With 66 paired cells per provider (198 per arm),
+  the exact McNemar test's power is driven by the number of discordant
+  pairs, not by N alone; no power target or minimum detectable effect is
+  claimed. The campaign reports exact p-values, raw discordant counts, and
+  bootstrap CIs, so a non-significant result is reported as "no detected
+  difference", never as equivalence.
 
 ## 6. Exclusions, stopping, and missing data
 
