@@ -497,6 +497,18 @@ pub fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> {
 /// `{log}`/`{log[0]}` (review F3).
 #[must_use]
 pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagnostic> {
+    reserved_placeholder_scan(rule, config)
+        .into_iter()
+        .map(|(diagnostic, _)| diagnostic)
+        .collect()
+}
+
+/// The static scan behind [`reserved_placeholder_refs`], tagging findings
+/// that are UNCONDITIONAL: a bare `{log}`/`{memory}`/`{chunks}` in an output
+/// path is rejected by the output-path gate even when `strict_placeholders`
+/// is disabled (the bare-token residual check is not switchable), so the
+/// plan-time gate must fail on it regardless of the escape hatch.
+fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagnostic, bool)> {
     use crate::executor::placeholder_gate::{ReservedCheck, ReservedSurface};
 
     let has_log = rule.log.is_some();
@@ -594,22 +606,47 @@ pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Di
             if !seen.insert((stale.token.clone(), fix.to_string())) {
                 continue;
             }
-            diagnostics.push(Diagnostic {
-                severity: Severity::Error,
-                message: format!(
+            let unconditional = surface == ReservedSurface::OutputPath
+                && matches!(stale.token.as_str(), "{log}" | "{memory}" | "{chunks}");
+            let message = if unconditional {
+                format!(
                     "references engine-reserved placeholder `{}` in {} where the engine never \
-                     substitutes it — the execution-time placeholder gate (default on) fails \
-                     the rule before it spawns",
+                     substitutes it — `run` rejects the rule before it spawns (output paths are \
+                     never placeholder-rendered)",
                     stale.token, description
-                ),
-                rule: Some(rule.name.clone()),
-                code: "E024".to_string(),
-                suggestion: Some(fix.to_string()),
-                coercion_rule: None,
-            });
+                )
+            } else {
+                format!(
+                    "references engine-reserved placeholder `{}` in {} where the engine never \
+                     substitutes it — the execution-time placeholder gate fails the rule before \
+                     it spawns unless `strict_placeholders` is disabled",
+                    stale.token, description
+                )
+            };
+            diagnostics.push((
+                Diagnostic {
+                    severity: Severity::Error,
+                    message,
+                    rule: Some(rule.name.clone()),
+                    code: "E024".to_string(),
+                    suggestion: Some(fix.to_string()),
+                    coercion_rule: None,
+                },
+                unconditional,
+            ));
         }
     }
     diagnostics
+}
+
+/// Render an E024/E005-style diagnostic as `rule '<name>': <message> (<fix>)`.
+fn diagnostic_finding(diagnostic: &Diagnostic) -> String {
+    format!(
+        "rule '{}': {} ({})",
+        diagnostic.rule.as_deref().unwrap_or("<unknown>"),
+        diagnostic.message,
+        diagnostic.suggestion.as_deref().unwrap_or_default()
+    )
 }
 
 /// Human-readable E024 findings for a whole workflow, shaped like
@@ -622,13 +659,21 @@ pub fn reserved_placeholder_findings(config: &WorkflowConfig) -> Vec<String> {
         .rules
         .iter()
         .flat_map(|rule| reserved_placeholder_refs(rule, config))
-        .map(|d| {
-            format!(
-                "rule '{}': {} ({})",
-                d.rule.as_deref().unwrap_or("<unknown>"),
-                d.message,
-                d.suggestion.unwrap_or_default()
-            )
+        .map(|diagnostic| diagnostic_finding(&diagnostic))
+        .collect()
+}
+
+/// The subset of [`reserved_placeholder_findings`] that no execution switch
+/// can soften (bare reserved tokens in output paths). The plan-time gate
+/// fails on these even when `strict_placeholders` is disabled.
+#[must_use]
+pub fn unconditional_reserved_placeholder_findings(config: &WorkflowConfig) -> Vec<String> {
+    config
+        .rules
+        .iter()
+        .flat_map(|rule| reserved_placeholder_scan(rule, config))
+        .filter_map(|(diagnostic, unconditional)| {
+            unconditional.then_some(diagnostic_finding(&diagnostic))
         })
         .collect()
 }
@@ -4909,6 +4954,62 @@ mod tests {
         assert_eq!(hits.len(), 1, "{:?}", result.diagnostics);
         assert_eq!(hits[0].rule.as_deref(), Some("referenced"));
         assert!(hits[0].message.contains("parameter value"), "{hits:?}");
+    }
+
+    /// A bare reserved token in an output path is UNCONDITIONAL: the
+    /// output-path gate rejects it even when `strict_placeholders` is
+    /// disabled, so the plan-time gate must fail closed on it (unlike a
+    /// command/envvars/parameter token, which the switch can soften).
+    #[test]
+    fn unconditional_e024_covers_output_paths_only() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "out"
+            log = "logs/out.log"
+            output = ["{log}.txt"]
+            shell = "echo hi > out.txt"
+
+            [[rules]]
+            name = "cmd"
+            log = "logs/cmd.log"
+            output = ["cmd.txt"]
+            shell = "echo hi > cmd.txt 2> {log}"
+
+            [[rules]]
+            name = "env"
+            log = "logs/env.log"
+            envvars = { X = "{log}" }
+            output = ["env.txt"]
+            shell = "echo hi > env.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let unconditional = unconditional_reserved_placeholder_findings(&config);
+        assert_eq!(unconditional.len(), 1, "{unconditional:?}");
+        assert!(
+            unconditional[0].contains("rule 'out'"),
+            "only the output-path token is unconditional: {unconditional:?}"
+        );
+
+        // `{log[1]}` is namespaced, so the output-path residual check is
+        // gated by `strict_placeholders` — not unconditional.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "out"
+            log = "logs/out.log"
+            output = ["{log[1]}.txt"]
+            shell = "echo hi > out.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        assert!(
+            unconditional_reserved_placeholder_findings(&config).is_empty(),
+            "a namespaced log token is softened by the escape hatch"
+        );
     }
 
     /// A log path referencing its own placeholder is a self-reference the

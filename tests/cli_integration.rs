@@ -12851,6 +12851,33 @@ fn e024_scope_matches_the_runtime_gate() {
         !stderr.contains("declare `log ="),
         "the hint must not tell the user to declare an existing log: {stderr}"
     );
+
+    // A bare reserved token in an OUTPUT path is unconditional: the
+    // output-path gate rejects it even under the escape hatch, so the
+    // plan-time gate must not downgrade it to a warning.
+    let output_reserved = dir.path().join("output_reserved.oxoflow");
+    fs::write(
+        &output_reserved,
+        "[workflow]\nname = \"output-reserved\"\n\n[[rules]]\nname = \"probe\"\n\
+         log = \"logs/probe.log\"\noutput = [\"{log}.txt\"]\n\
+         shell = \"echo hi > probe.txt\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .env("OXO_FLOW_STRICT_PLACEHOLDERS", "0")
+        .args(["dry-run", output_reserved.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "an output-path reserved token cannot be softened by the escape hatch"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("can never be executed"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// Issue #1463 F6: a lint parse failure exited 1 without the `Summary:`

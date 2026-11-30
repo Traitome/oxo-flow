@@ -909,8 +909,11 @@ rejects it with the same `400 RUN_ERROR`.
 Unlike the E005 gate above, this one **honors the migration escape
 hatch**: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) the plan-time gate prints warnings and
-the run executes with the literal tokens, matching the execution-time
-gate's warn-only mode.
+command/envvars/parameter tokens execute with the literal text, matching
+the execution-time gate's warn-only mode. The exception is a bare
+`{log}`/`{memory}`/`{chunks}` in an **output path**: the output-path gate
+rejects those unconditionally, so the plan-time gate fails closed on them
+regardless of the switch (no setting can make that run succeed).
 
 ### Execute a published bundle
 

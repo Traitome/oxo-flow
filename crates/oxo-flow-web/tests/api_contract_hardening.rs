@@ -680,6 +680,37 @@ shell = "echo hi > trimmed.fq 2> {log}"
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A bare reserved token in an OUTPUT path is unconditional: the
+    // output-path gate rejects it even with the escape hatch, so admission
+    // must reject it too instead of admitting a run that cannot succeed.
+    let toml_output = r#"
+[workflow]
+name = "web-e024-output"
+
+[engine]
+strict_placeholders = false
+
+[[rules]]
+name = "trim"
+output = ["{log}.fq"]
+shell = "echo hi > trimmed.fq"
+"#;
+    let (status, body) = post(
+        &app,
+        "/api/runs",
+        json!({"toml_content": toml_output, "dry_run": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "RUN_ERROR", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("can never be executed"),
+        "{body}"
+    );
 }
 
 /// RB-04 residual (issue #1289) arm (b): the otherwise-identical workflow is

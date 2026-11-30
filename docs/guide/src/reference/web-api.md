@@ -746,7 +746,10 @@ before any run row is written. The predicate is the SAME core detector the
 CLI `run`/`dry-run` preflight uses (`oxo_flow_core::format::reserved_placeholder_findings`),
 and the documented `[engine] strict_placeholders = false` escape hatch is
 honored exactly as the CLI honors it (the workflow is admitted and the
-spawned CLI executes with the literal tokens). See
+spawned CLI executes with the literal tokens). The exception is a bare
+`{log}`/`{memory}`/`{chunks}` in an output path: the output-path gate is
+unconditional, so admission rejects those even with the escape hatch and
+the run never starts. See
 [`validate`](../commands/validate.md) for the diagnostic's full scope.
 
 The effective workflow (includes merged, `extends` resolved) is also persisted

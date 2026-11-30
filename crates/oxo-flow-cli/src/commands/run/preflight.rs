@@ -36,19 +36,29 @@ pub(crate) fn build_dag_and_targets(
         );
     }
 
-    // E024 (issue #1463 F1): an engine-reserved placeholder the rule
-    // declares no binding for (`{log}` without `log =`, `{memory}` without
-    // memory, `{chunks}` outside a transform) is a guaranteed
-    // execution-time failure. Catch it at plan time like E005 so `run` and
-    // `dry-run` cannot disagree with `validate`/`lint`. The documented
-    // `strict_placeholders` escape hatch still wins: with the gate disabled
-    // the findings are warnings and the executor's own gate is warn-only
-    // too.
+    // E024 (issue #1463 F1): an engine-reserved placeholder that can never
+    // be bound on its surface is a guaranteed execution-time failure. Catch
+    // it at plan time like E005 so `run` and `dry-run` cannot disagree with
+    // `validate`/`lint`. The documented `strict_placeholders` escape hatch
+    // softens the gate for command/envvars/parameter tokens (the executor's
+    // own gate is warn-only too), but a bare reserved token in an OUTPUT
+    // PATH is rejected unconditionally by the output-path gate — the escape
+    // hatch cannot make that run succeed, so the plan gate fails closed.
     let reserved = oxo_flow_core::format::reserved_placeholder_findings(config);
     if !reserved.is_empty() {
+        let unconditional =
+            oxo_flow_core::format::unconditional_reserved_placeholder_findings(config);
         let gate_on = oxo_flow_core::config::resolve_placeholder_gate(
             config.engine.as_ref().and_then(|e| e.strict_placeholders),
         );
+        if !unconditional.is_empty() {
+            anyhow::bail!(
+                "workflow references engine-reserved placeholders that can never be executed — \
+                 output paths are never placeholder-rendered, so the strict_placeholders escape \
+                 hatch cannot make this run succeed; fix before running:\n  {}",
+                reserved.join("\n  ")
+            );
+        }
         if gate_on {
             anyhow::bail!(
                 "workflow references engine-reserved placeholders with no binding — fix \
