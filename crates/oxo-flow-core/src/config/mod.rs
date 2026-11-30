@@ -817,8 +817,20 @@ impl WorkflowConfig {
 
     /// The fan-out wildcard names bound for `rule` under the workflow's
     /// DECLARED sources (the lint model). Used by E024's shadow check.
+    ///
+    /// The plan-time caller scans EXPANDED rules, where `scatter` has been
+    /// cleared and the instance is renamed. The per-instance bindings the
+    /// expansion actually recorded (`expansion_values`, which carries the
+    /// scatter variable and any `[[values]]` combo) are unioned back in so
+    /// the shadow model survives expansion (issue #1463 delta review item
+    /// 3): `scatter = { variable = "log", … }` still binds `{log}` in an
+    /// instance's `envvars`/parameter values.
     pub(crate) fn fanout_bound_names(&self, rule: &Rule) -> std::collections::HashSet<String> {
-        self.rule_fanout_bindings(rule, true).0
+        let (mut bound, _) = self.rule_fanout_bindings(rule, true);
+        if let Some(bindings) = self.expansion_values.get(&rule.name) {
+            bound.extend(bindings.keys().cloned());
+        }
+        bound
     }
 
     /// Validate the group-level metadata vocabulary (issue #283).

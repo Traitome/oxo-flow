@@ -12875,6 +12875,134 @@ fn e024_scope_matches_the_runtime_gate() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // A transform rule's authored input is kept by every generated map
+    // rule, so a map shell's `{input}` interpolates it (second delta
+    // review item 1): validate/lint/dry-run must agree with run instead of
+    // exempting the authored pattern.
+    let transform_input = dir.path().join("transform_input.oxoflow");
+    fs::write(
+        &transform_input,
+        "[workflow]\nname = \"transform-input\"\n\n[[rules]]\nname = \"merge\"\n\
+         input = [\"{log}.txt\"]\noutput = [\"merged.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\", \"b\"] }, \
+         map = \"cat {input} > {output}\" }\n",
+    )
+    .unwrap();
+    for command in ["validate", "lint"] {
+        let out = oxo_flow_cmd()
+            .args([command, transform_input.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{command} must fail a transform map's interpolated {{log}} input"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024") && stderr.contains("input path"),
+            "{command}: {stderr}"
+        );
+    }
+    for command in ["dry-run", "run"] {
+        let out = oxo_flow_cmd()
+            .args([command, transform_input.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{command} must agree with validate on the transform input"
+        );
+    }
+
+    // Shadowed reserved names must survive expansion for the plan gate:
+    // the generated scatter instances carry their binding in
+    // `expansion_values`, so envvars/parameter uses are not false
+    // positives (second delta review item 3).
+    let scatter_surfaces = dir.path().join("scatter_surfaces.oxoflow");
+    fs::write(
+        &scatter_surfaces,
+        "[workflow]\nname = \"scatter-surfaces\"\n\n[[rules]]\nname = \"env_rule\"\n\
+         output = [\"env_{log}.txt\"]\nshell = \"echo $EXTRA > env_{log}.txt\"\n\
+         envvars = { EXTRA = \"{log}\" }\n\
+         scatter = { variable = \"log\", values = [\"a\", \"b\"] }\n\n\
+         [[rules]]\nname = \"param_rule\"\noutput = [\"param_{log}.txt\"]\n\
+         params = { label = \"{log}\" }\n\
+         shell = \"echo {params.label} > param_{log}.txt\"\n\
+         scatter = { variable = \"log\", values = [\"a\", \"b\"] }\n",
+    )
+    .unwrap();
+    for command in ["validate", "lint", "dry-run"] {
+        let out = oxo_flow_cmd()
+            .args([command, scatter_surfaces.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{command} must accept a scatter-bound {{log}} on envvars/params: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let out = oxo_flow_cmd()
+        .args(["run", scatter_surfaces.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run agrees (the scatter binds 'log' on envvars/params): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Bare `{input}`/`{output}` in an output path are not in the scanner's
+    // namespaced vocabulary but are rejected by the output-path gate at
+    // execution — the static gates and the plan gate must see them
+    // (second delta review item 2).
+    for (token, name) in [
+        ("{input}", "bare_input_out"),
+        ("{output}", "bare_output_out"),
+    ] {
+        let wf = dir.path().join(format!("{name}.oxoflow"));
+        fs::write(
+            &wf,
+            format!(
+                "[workflow]\nname = \"{name}\"\n\n[[rules]]\nname = \"probe\"\n\
+                 input = [\"a.txt\"]\noutput = [\"{token}.txt\"]\nshell = \"true\"\n"
+            ),
+        )
+        .unwrap();
+        for command in ["validate", "lint"] {
+            let out = oxo_flow_cmd()
+                .args([command, wf.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success(),
+                "{command} must flag a bare {token} in an output path"
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("E024") && stderr.contains("output paths are never"),
+                "{command} {token}: {stderr}"
+            );
+        }
+        // The output-path gate is unconditional: the escape hatch cannot
+        // make the run succeed, so neither dry-run nor run may downgrade.
+        for command in ["dry-run", "run"] {
+            let out = oxo_flow_cmd()
+                .env("OXO_FLOW_STRICT_PLACEHOLDERS", "0")
+                .args([command, wf.to_str().unwrap()])
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success(),
+                "{command} must reject a bare {token} output path even under the escape hatch"
+            );
+        }
+    }
+
     // Transform map shell: validate and dry-run agree with run (the
     // reviewer's F2 repro).
     let transform = dir.path().join("transform.oxoflow");

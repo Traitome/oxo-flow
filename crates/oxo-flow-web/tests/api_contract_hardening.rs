@@ -711,6 +711,37 @@ shell = "echo hi > trimmed.fq"
             .contains("can never be executed"),
         "{body}"
     );
+
+    // Bare `{input}`/`{output}` are outside the scanner's namespaced I/O
+    // vocabulary but the output-path gate rejects them too, so admission
+    // must not admit a run the CLI would refuse (second delta review
+    // item 2).
+    let toml_bare_io = r#"
+[workflow]
+name = "web-e024-bare-io"
+
+[engine]
+strict_placeholders = false
+
+[[rules]]
+name = "trim"
+input = ["trimmed.fq"]
+output = ["{output}.fq"]
+shell = "echo hi > trimmed.fq"
+"#;
+    let (status, body) = post(
+        &app,
+        "/api/runs",
+        json!({"toml_content": toml_bare_io, "dry_run": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "RUN_ERROR", "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("can never be executed") && message.contains("{output}"),
+        "{body}"
+    );
 }
 
 /// RB-04 residual (issue #1289) arm (b): the otherwise-identical workflow is

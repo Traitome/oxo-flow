@@ -104,8 +104,8 @@ pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
         return Some(
             "`{log}` and `{log[0]}` resolve from the rule's `log` field, and only in rendered \
              command text — use `{log}` with `log = \"logs/<rule>.log\"` declared, and keep the \
-             token out of environment-variable values, parameter values, and output paths \
-             (which are never placeholder-rendered)",
+             token out of environment-variable values, input paths, parameter values, and \
+             output paths (which are never placeholder-rendered)",
         );
     }
     if name == "memory" {
@@ -113,7 +113,7 @@ pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
             "`{memory}` resolves from the rule's `memory = \"8G\"` (or \
              `[rules.resources] memory` / `[defaults] memory`) declaration, and only in \
              rendered command text — declare it there and keep the token out of \
-             environment-variable values, parameter values, and output paths",
+             environment-variable values, input paths, parameter values, and output paths",
         );
     }
     if name == "chunks" {
@@ -271,20 +271,23 @@ pub fn reserved_placeholder_check(
     }
 }
 
-/// Scan one rendered command text for surviving engine placeholders.
+/// Brace bodies that are candidates for engine placeholder syntax, using
+/// the shared traversal for [`stale_placeholders`] and
+/// [`contains_placeholder_token`]:
 ///
-/// The input must already have shell comments stripped
-/// ([`crate::wildcard::strip_shell_comments`]). First-appearance order is
-/// preserved and duplicate tokens are reported once.
-#[must_use]
-pub fn stale_placeholders(text: &str) -> Vec<StalePlaceholder> {
-    let mut found: Vec<StalePlaceholder> = Vec::new();
+/// - `${...}` is shell parameter syntax; `\{...}` is an escaped literal.
+///   Skip the whole brace group so its interior is not scanned as engine
+///   syntax.
+/// - A literal/outer brace with another opening brace before the next `}`
+///   (a quoted `'{'`, a nested group) must not swallow the nested token —
+///   advance one char and keep scanning (issue #1078 R6).
+/// - A doubled `{{...}}` is the host-language escape (Python f-string
+///   `{{sample}}`), so it stays untouched.
+fn engine_brace_bodies(text: &str) -> Vec<&str> {
+    let mut bodies = Vec::new();
     let mut cursor = 0usize;
     while let Some(offset) = text[cursor..].find('{') {
         let start = cursor + offset;
-        // `${...}` is shell parameter syntax; `\{...}` is an escaped
-        // literal. Skip the whole brace group so its interior is not
-        // scanned as engine syntax.
         if let Some(prev) = text[..start].chars().next_back()
             && matches!(prev, '$' | '\\')
         {
@@ -298,23 +301,52 @@ pub fn stale_placeholders(text: &str) -> Vec<StalePlaceholder> {
             break;
         };
         let inner = &text[start + 1..start + 1 + end];
+        if classify(inner).is_none() && inner.contains('{') && !inner.starts_with('{') {
+            cursor = start + 1;
+            continue;
+        }
+        bodies.push(inner);
+        cursor = start + 1 + end + 1;
+    }
+    bodies
+}
+
+/// Scan one rendered command text for surviving engine placeholders.
+///
+/// The input must already have shell comments stripped
+/// ([`crate::wildcard::strip_shell_comments`]). First-appearance order is
+/// preserved and duplicate tokens are reported once.
+#[must_use]
+pub fn stale_placeholders(text: &str) -> Vec<StalePlaceholder> {
+    let mut found: Vec<StalePlaceholder> = Vec::new();
+    for inner in engine_brace_bodies(text) {
         if let Some(class) = classify(inner) {
             let token = format!("{{{inner}}}");
             if !found.iter().any(|p| p.token == token) {
                 found.push(StalePlaceholder { class, token });
             }
-        } else if inner.contains('{') && !inner.starts_with('{') {
-            // A literal/outer brace with another opening brace before the
-            // next `}` (a quoted `'{'`, a nested group): do not swallow the
-            // nested token — advance one char and keep scanning (issue
-            // #1078 R6). A doubled `{{...}}` is the host-language escape
-            // (Python f-string `{{sample}}`), so it stays untouched.
-            cursor = start + 1;
-            continue;
         }
-        cursor = start + 1 + end + 1;
     }
     found
+}
+
+/// Whether `text` contains the exact engine placeholder `token` (braces
+/// included), under the same syntax rules as [`stale_placeholders`].
+///
+/// [`stale_placeholders`] only reports tokens of the engine's closed
+/// vocabulary; a bare `{input}`/`{output}` is not one of them (the I/O
+/// namespace requires a selector). The output-path gate nevertheless
+/// rejects those two, so the static output-surface check must be able to
+/// see them (issue #1463 delta review item 2).
+#[must_use]
+pub fn contains_placeholder_token(text: &str, token: &str) -> bool {
+    let Some(name) = token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return false;
+    };
+    engine_brace_bodies(text).contains(&name)
 }
 
 /// Classify one brace body, or `None` when it is not engine syntax.
@@ -533,6 +565,18 @@ mod tests {
                 .unwrap()
                 .contains("transform combine")
         );
+        // The keep-out list names every surface that never receives the
+        // substitution — input paths included (second delta review item 5).
+        for token in ["{log}", "{memory}"] {
+            let fix = reserved_placeholder_fix(token).unwrap();
+            assert!(
+                fix.contains("environment-variable values")
+                    && fix.contains("input paths")
+                    && fix.contains("parameter values")
+                    && fix.contains("output paths"),
+                "{token}: {fix}"
+            );
+        }
         // Fan-out and namespaced tokens keep their class-specific hints.
         for token in [
             "{sample}",
@@ -543,6 +587,28 @@ mod tests {
         ] {
             assert_eq!(reserved_placeholder_fix(token), None, "{token}");
         }
+    }
+
+    /// Bare `{input}`/`{output}` are outside the classifier's namespaced
+    /// vocabulary, so the output-surface check uses this exact-token
+    /// matcher (issue #1463 second delta review item 2). It must follow
+    /// the same syntax rules as `stale_placeholders`.
+    #[test]
+    fn contains_placeholder_token_matches_the_scanner_rules() {
+        assert!(contains_placeholder_token("cat {input} > out", "{input}"));
+        assert!(contains_placeholder_token(
+            "cat {output}.txt > x",
+            "{output}"
+        ));
+        // Shell parameter syntax and escaped literals are not engine syntax.
+        assert!(!contains_placeholder_token("echo ${input}", "{input}"));
+        assert!(!contains_placeholder_token(r"echo \{input\}", "{input}"));
+        // A doubled host-language escape is untouched.
+        assert!(!contains_placeholder_token("echo {{input}}", "{input}"));
+        // A literal brace does not swallow the following token.
+        assert!(contains_placeholder_token("echo '{' {output}", "{output}"));
+        // Selector forms are a different token, not the bare one.
+        assert!(!contains_placeholder_token("cat {input[0]}", "{input}"));
     }
 
     #[test]

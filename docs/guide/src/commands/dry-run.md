@@ -360,9 +360,10 @@ the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
 `{log[N]}` with N > 0 (E024, issue #1463). E024 honors the migration escape
 hatch: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) dry-run prints warnings and plans the run
-as before — except for a bare `{log}`/`{memory}`/`{chunks}` in an output
-path, which the unconditional output-path gate rejects, so the plan gate
-still fails closed on those.
+as before — except for a bare `{log}`/`{memory}`/`{chunks}`/`{threads}`/
+`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}` in an
+output path, which the unconditional output-path gate rejects, so the plan
+gate still fails closed on those.
 
 ## Examples
 
