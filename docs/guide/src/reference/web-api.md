@@ -737,6 +737,18 @@ after the web had already persisted it. Like every other admission gate it
 fails closed: no ghost `queued` row and no orphan `runs/<uuid>/` directory
 (see the fail-closed note below).
 
+The same admission pass applies the CLI's plan-time **E024** gate (issue
+#1463): an engine-reserved placeholder the rule declares nothing for —
+`{log}`/`{log[0]}` without `log =`, `{memory}` without memory, or
+`{chunks}` outside a transform combine shell — is rejected with
+`400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}`
+before any run row is written. The predicate is the SAME core detector the
+CLI `run`/`dry-run` preflight uses (`oxo_flow_core::format::reserved_placeholder_findings`),
+and the documented `[engine] strict_placeholders = false` escape hatch is
+honored exactly as the CLI honors it (the workflow is admitted and the
+spawned CLI executes with the literal tokens). See
+[`validate`](../commands/validate.md) for the diagnostic's full scope.
+
 The effective workflow (includes merged, `extends` resolved) is also persisted
 in the run's working directory as `.oxo-flow/resolved-workflow.oxoflow`.
 Retry, checkpoint resume (quota budgeting), `/dag-status`, `/status`,

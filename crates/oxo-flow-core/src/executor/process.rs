@@ -5507,29 +5507,31 @@ fn render_shell_command_inner(
         // deliberate: the message names the instance, so N instances
         // mean N lines pointing at their own command.
         //
-        // Issue #1463 F1: the consequence wording must be TRUE. Under the
-        // default `strict_placeholders = true` the gate fails the rule
-        // before it spawns — the rule never executes with a literal brace
-        // token. Reserved tokens (`{log}`, `{memory}`, `{chunks}`) get
-        // their real fix named; there is no data source that could bind
-        // them.
+        // Issue #1463 F1/review F7: the consequence wording must be TRUE in
+        // every mode. With `strict_placeholders` enabled (the default) the
+        // gate fails the rule before it spawns; with it disabled the rule
+        // executes with the literal brace token. Reserved tokens (`{log}`,
+        // `{memory}`, `{chunks}`) get their real fix named; there is no
+        // data source that could bind them.
         let consequence = match super::placeholder_gate::reserved_placeholder_fix(&stale.token) {
             Some(fix) => format!(
-                "this placeholder is engine-reserved and the rule declares nothing that binds \
-                 it, so the execution-time gate fails the rule before it spawns (default \
-                 `strict_placeholders = true`; `OXO_FLOW_STRICT_PLACEHOLDERS=0` downgrades the \
-                 gate and executes with the literal brace token). Fix: {fix}."
+                "with `strict_placeholders` enabled (the default) the execution-time gate \
+                 fails the rule before it spawns; with the gate disabled \
+                 (`OXO_FLOW_STRICT_PLACEHOLDERS=0` / `[engine] strict_placeholders = false`) \
+                 the rule executes with the literal brace token. This placeholder is \
+                 engine-reserved: {fix}."
             ),
             None if stale.class == super::placeholder_gate::PlaceholderClass::Io => format!(
-                "`{}` does not match the rule's declared input/output, so the execution-time \
-                 gate fails the rule before it spawns (unless `strict_placeholders` is \
-                 disabled, which executes with the literal brace token). Check the \
-                 `{{input…}}`/`{{output…}}` index or named key against the rule's declarations.",
+                "`{}` does not match the rule's declared input/output. With \
+                 `strict_placeholders` enabled (the default) the execution-time gate fails the \
+                 rule before it spawns; with the gate disabled it executes with the literal \
+                 brace token. Check the `{{input…}}`/`{{output…}}` index or named key against \
+                 the rule's declarations.",
                 stale.token
             ),
-            None => "the execution-time gate fails the rule before it spawns unless \
-                     `strict_placeholders` is disabled; with the gate disabled the rule \
-                     executes with a literal brace token. Check the workflow's \
+            None => "with `strict_placeholders` enabled (the default) the execution-time gate \
+                     fails the rule before it spawns; with the gate disabled the rule executes \
+                     with a literal brace token. Check the workflow's \
                      sample_groups/pairs/sample_pattern/metadata declarations and the \
                      --samples selection."
                 .to_string(),
@@ -7970,6 +7972,51 @@ mod tests {
             !dir.path().join("out.txt").exists(),
             "the gate must run before the shell can create outputs"
         );
+    }
+
+    #[tokio::test]
+    async fn placeholder_gate_reaches_envvars_and_parameter_surfaces() {
+        // Issue #1463 review F1: envvars values are exported into the gated
+        // command line AFTER rendering (so `{log}` is never substituted
+        // there), and parameter values are interpolated after placeholder
+        // resolution. E024 claims these fail at execution; this pins the
+        // claim at the executor.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            strict_placeholders: Some(true),
+            ..Default::default()
+        });
+        let env_rule = Rule {
+            name: "env".to_string(),
+            output: vec!["env.txt".to_string()].into(),
+            log: Some("logs/env.log".to_string()),
+            envvars: HashMap::from([("EXTRA".to_string(), "{log}".to_string())]),
+            shell: Some("echo hi > env.txt".to_string()),
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&env_rule, &HashMap::new())
+            .await
+            .expect_err("an envvars value is never placeholder-rendered");
+        assert!(err.to_string().contains("{log}"), "{err}");
+
+        let param_rule = Rule {
+            name: "param".to_string(),
+            output: vec!["param.txt".to_string()].into(),
+            log: Some("logs/param.log".to_string()),
+            params: HashMap::from([(
+                "label".to_string(),
+                toml::Value::String("{log}".to_string()),
+            )]),
+            shell: Some("echo {params.label} > param.txt".to_string()),
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&param_rule, &HashMap::new())
+            .await
+            .expect_err("a parameter value is interpolated after resolution");
+        assert!(err.to_string().contains("{log}"), "{err}");
     }
 
     #[tokio::test]

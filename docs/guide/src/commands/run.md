@@ -892,6 +892,26 @@ to warn about, so the run aborts before the DAG is built. `validate` and
 `lint` surface the same problem as the static E005 diagnostic, so the
 documented validate → dry-run → run path catches it first.
 
+### Unbound reserved placeholders fail at plan time
+
+`run` and `dry-run` also reject, **before the DAG is built**, a rule that
+references an engine-reserved placeholder it declares nothing for
+(issue #1463): `{log}`/`{log[0]}` without `log =`, `{memory}` without
+memory, or `{chunks}` outside a transform combine shell. The scan covers
+the surfaces the execution-time gate really inspects (shell, script path,
+hooks, `log`/`benchmark`, transform map/combine shells), plus `envvars`
+values, referenced string parameters, and output paths — surfaces where a
+reserved token can never be substituted. `{log[N]}` with N > 0 is always
+rejected because only `{log}`/`{log[0]}` are rendered. `validate`/`lint`
+report the same predicate as the static E024 error, and web admission
+rejects it with the same `400 RUN_ERROR`.
+
+Unlike the E005 gate above, this one **honors the migration escape
+hatch**: with `[engine] strict_placeholders = false` (or
+`OXO_FLOW_STRICT_PLACEHOLDERS=0`) the plan-time gate prints warnings and
+the run executes with the literal tokens, matching the execution-time
+gate's warn-only mode.
+
 ### Execute a published bundle
 
 ```bash

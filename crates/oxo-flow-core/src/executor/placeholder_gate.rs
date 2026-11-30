@@ -90,11 +90,11 @@ pub struct StalePlaceholder {
 /// `{chunks}` only inside a transform combine stage), with the fix that
 /// actually resolves them (issue #1463 F1).
 ///
-/// Unlike a fan-out wildcard — whose value source may simply not be mounted
-/// yet — no data, samplesheet, or `--samples` selection can ever bind these:
-/// the rule itself must declare them. One helper feeds the render-time
-/// warning, the static E024 diagnostic, and the execution-time gate's fix
-/// hint, so the three surfaces cannot drift apart.
+/// This generic form is for surfaces that only know the surviving token —
+/// the execution-time gate's fix hint and the render-time warning. The
+/// static E024 check uses [`reserved_placeholder_check`], which also knows
+/// WHERE the token appeared (a declaration only helps on rendered command
+/// text; `envvars`/parameter/output values are never substituted).
 #[must_use]
 pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
     let name = token
@@ -102,23 +102,159 @@ pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
         .and_then(|rest| rest.strip_suffix('}'))?;
     if name == "log" || name.starts_with("log[") {
         return Some(
-            "declare `log = \"logs/<rule>.log\"` on this rule — `{log}` resolves only from \
-             the rule's own `log` field",
+            "`{log}` and `{log[0]}` resolve from the rule's `log` field, and only in rendered \
+             command text — use `{log}` with `log = \"logs/<rule>.log\"` declared, and keep the \
+             token out of environment-variable values, parameter values, and output paths \
+             (which are never placeholder-rendered)",
         );
     }
     if name == "memory" {
         return Some(
-            "declare `memory = \"8G\"` (or `[rules.resources] memory`) on this rule, or \
-             remove the placeholder",
+            "`{memory}` resolves from the rule's `memory = \"8G\"` (or \
+             `[rules.resources] memory` / `[defaults] memory`) declaration, and only in \
+             rendered command text — declare it there and keep the token out of \
+             environment-variable values, parameter values, and output paths",
         );
     }
     if name == "chunks" {
         return Some(
-            "`{chunks}` is injected only into a transform combine stage — move the command \
+            "`{chunks}` is injected only into a transform combine shell — move the command \
              into `[rules.transform.combine]`, or remove the placeholder",
         );
     }
     None
+}
+
+/// Where a reserved placeholder was found. Whether a rule declaration can
+/// bind the token depends on the surface (issue #1463 review F1): rendered
+/// command text substitutes `{log}`/`{memory}`, while `envvars` values,
+/// string parameter values, and output paths never receive those
+/// substitutions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReservedSurface {
+    /// Text rendered by `render_shell_command` and scanned by the
+    /// execution-time gate: the shell, a script path, lifecycle hooks,
+    /// `log`/`benchmark` paths, and a transform map shell.
+    Rendered,
+    /// The `log` field itself. The renderer deliberately keeps a
+    /// self-referential `log` path literal (recursion guard), so `{log}`
+    /// there survives into the gated command.
+    LogPath,
+    /// A transform combine shell — the ONE place `{chunks}` is injected.
+    CombineShell,
+    /// An `envvars` value: wildcard-expanded, then exported into the gated
+    /// command line without the rendered-command substitutions.
+    EnvValue,
+    /// An output pattern: the output-path gate rejects any surviving token
+    /// unconditionally, so no declaration can bind one here.
+    OutputPath,
+    /// A string parameter value interpolated through `{params.<key>}`
+    /// AFTER placeholder resolution, so a reserved token in it always
+    /// survives.
+    ParameterValue,
+}
+
+/// The static verdict for one (token, surface) pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReservedCheck {
+    /// Not an engine-reserved token; not this check's concern.
+    NotReserved,
+    /// The token is resolved on this surface (declaration present, or the
+    /// token is the surface's own mechanism).
+    Bound,
+    /// The engine never substitutes the token here; `&str` is the fix.
+    Unbound(&'static str),
+}
+
+/// Decide whether a reserved token can be bound on a given surface, and the
+/// fix when it cannot (issue #1463 review F1/F3).
+///
+/// `has_log`/`has_memory` must reflect the effective declarations (including
+/// `[defaults] memory`); they only matter on rendered surfaces.
+#[must_use]
+pub fn reserved_placeholder_check(
+    token: &str,
+    surface: ReservedSurface,
+    has_log: bool,
+    has_memory: bool,
+) -> ReservedCheck {
+    let Some(name) = token
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return ReservedCheck::NotReserved;
+    };
+    let is_log = name == "log" || name.starts_with("log[");
+    let is_memory = name == "memory";
+    let is_chunks = name == "chunks";
+    if !(is_log || is_memory || is_chunks) {
+        return ReservedCheck::NotReserved;
+    }
+    // Surfaces that never receive the rendered-command substitutions: no
+    // declaration can bind a reserved token there.
+    match surface {
+        ReservedSurface::EnvValue => {
+            return ReservedCheck::Unbound(
+                "environment-variable values are wildcard-expanded but not placeholder-rendered \
+                 — move the token into the rule's shell, or remove it",
+            );
+        }
+        ReservedSurface::OutputPath => {
+            return ReservedCheck::Unbound(
+                "reserved placeholders are never substituted in output paths — use a concrete \
+                 path (or a declared wildcard such as `{sample}`)",
+            );
+        }
+        ReservedSurface::ParameterValue => {
+            return ReservedCheck::Unbound(
+                "parameter values are interpolated after placeholder resolution, so a reserved \
+                 token always survives — reference it from the command directly instead",
+            );
+        }
+        ReservedSurface::Rendered | ReservedSurface::LogPath | ReservedSurface::CombineShell => {}
+    }
+    if is_log {
+        // The renderer substitutes `{log}` and `{log[0]}` only.
+        let is_indexed_ok = name == "log" || name == "log[0]";
+        if surface == ReservedSurface::LogPath {
+            return ReservedCheck::Unbound(
+                "the `log` path cannot reference `{log}` itself — give it a literal or \
+                 wildcard path",
+            );
+        }
+        if !is_indexed_ok {
+            return ReservedCheck::Unbound(
+                "the renderer substitutes `{log}` and `{log[0]}` only — use `{log}`",
+            );
+        }
+        return if has_log {
+            ReservedCheck::Bound
+        } else {
+            ReservedCheck::Unbound(
+                "declare `log = \"logs/<rule>.log\"` on this rule — `{log}` resolves only from \
+                 the rule's own `log` field",
+            )
+        };
+    }
+    if is_memory {
+        return if has_memory {
+            ReservedCheck::Bound
+        } else {
+            ReservedCheck::Unbound(
+                "declare `memory = \"8G\"` (or `[rules.resources] memory`, or `[defaults] \
+                 memory`) on this rule, or remove the placeholder",
+            )
+        };
+    }
+    // `{chunks}`: injected only into a transform combine shell.
+    if surface == ReservedSurface::CombineShell {
+        ReservedCheck::Bound
+    } else {
+        ReservedCheck::Unbound(
+            "`{chunks}` is injected only into a transform combine shell — move the command \
+             into `[rules.transform.combine]`, or remove the placeholder",
+        )
+    }
 }
 
 /// Scan one rendered command text for surviving engine placeholders.
@@ -362,7 +498,7 @@ mod tests {
     fn reserved_placeholders_name_their_real_fix() {
         // Issue #1463 F1: the fan-out hint ("declare a value source:
         // sample_pattern/[[values]]…") is wrong for a reserved token —
-        // only a rule declaration can bind these.
+        // only a rule declaration (on a rendered surface) can bind these.
         assert!(
             reserved_placeholder_fix("{log}")
                 .unwrap()
@@ -393,5 +529,76 @@ mod tests {
         ] {
             assert_eq!(reserved_placeholder_fix(token), None, "{token}");
         }
+    }
+
+    #[test]
+    fn reserved_check_is_surface_aware() {
+        // Issue #1463 review F1/F3: a declaration only binds the token on
+        // rendered command text. Envvars/parameter/output surfaces never
+        // receive the substitution, so declaring `log` cannot fix them.
+        use ReservedCheck::{Bound, NotReserved, Unbound};
+        use ReservedSurface::{
+            CombineShell, EnvValue, LogPath, OutputPath, ParameterValue, Rendered,
+        };
+
+        // Declared on rendered surfaces → bound.
+        assert_eq!(
+            reserved_placeholder_check("{log}", Rendered, true, false),
+            Bound
+        );
+        assert_eq!(
+            reserved_placeholder_check("{log[0]}", Rendered, true, false),
+            Bound
+        );
+        assert_eq!(
+            reserved_placeholder_check("{memory}", Rendered, false, true),
+            Bound
+        );
+        assert_eq!(
+            reserved_placeholder_check("{chunks}", CombineShell, false, false),
+            Bound
+        );
+
+        // Undeclared on rendered surfaces → the declaration fix.
+        assert!(matches!(
+            reserved_placeholder_check("{log}", Rendered, false, false),
+            Unbound(fix) if fix.contains("declare `log =")
+        ));
+        assert!(matches!(
+            reserved_placeholder_check("{memory}", Rendered, false, false),
+            Unbound(fix) if fix.contains("declare `memory =")
+        ));
+        // `{chunks}` outside the combine shell is never injected, even in a
+        // transform map shell.
+        assert!(matches!(
+            reserved_placeholder_check("{chunks}", Rendered, false, false),
+            Unbound(fix) if fix.contains("transform combine")
+        ));
+
+        // No declaration can bind a token on a never-rendered surface.
+        for surface in [EnvValue, OutputPath, ParameterValue] {
+            assert!(matches!(
+                reserved_placeholder_check("{log}", surface, true, true),
+                Unbound(_)
+            ));
+        }
+
+        // `{log[N]}` for N > 0 is never substituted, even with `log =` set;
+        // the fix must not tell the user to declare what exists.
+        assert!(matches!(
+            reserved_placeholder_check("{log[1]}", Rendered, true, false),
+            Unbound(fix) if fix.contains("use `{log}`") && !fix.contains("declare `log =")
+        ));
+        // A log path referencing its own placeholder is a self-reference.
+        assert!(matches!(
+            reserved_placeholder_check("{log}", LogPath, true, false),
+            Unbound(fix) if fix.contains("cannot reference")
+        ));
+
+        // Non-reserved tokens are untouched.
+        assert_eq!(
+            reserved_placeholder_check("{sample}", Rendered, false, false),
+            NotReserved
+        );
     }
 }

@@ -12676,8 +12676,10 @@ fn static_gates_reject_undeclared_reserved_placeholders() {
         "the documented escape hatch must restore warn-and-execute: {stderr}"
     );
     assert!(
-        stderr.contains("engine-reserved") && stderr.contains("Fix: declare `log ="),
-        "the warning must name the real fix: {stderr}"
+        stderr.contains("engine-reserved")
+            && stderr.contains("log = \"logs/<rule>.log\"")
+            && stderr.contains("with the gate disabled"),
+        "the warning must state the conditional consequence and name the real fix: {stderr}"
     );
 }
 
@@ -12752,6 +12754,102 @@ fn validate_surfaces_out_of_range_io_placeholder_warning() {
     assert!(
         stderr.contains("W034") && stderr.contains("out of range"),
         "validate must surface the statically decidable IO range bug: {stderr}"
+    );
+}
+
+/// Issue #1463 review F1/F2/F3: the static E024 scan must match the
+/// execution gate's actual scope. A reserved token confined to an input
+/// (never interpolated by the command) must NOT fail validate/run; a
+/// transform map shell (which becomes the executing instance shell) MUST be
+/// flagged by validate/dry-run; and `{log[1]}` must be rejected even with
+/// `log =` declared, with a fix that does not say "declare log".
+#[test]
+fn e024_scope_matches_the_runtime_gate() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Input-only token: both gates stay green (the reviewer's F1 repro).
+    let input_only = dir.path().join("input_only.oxoflow");
+    fs::write(
+        &input_only,
+        "[workflow]\nname = \"input-only\"\n\n[[rules]]\nname = \"probe\"\n\
+         input = [\"{log}.txt\"]\noutput = [\"probe.txt\"]\nshell = \"echo hi > probe.txt\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", input_only.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "an input-only reserved token is not a runtime failure: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("E024"));
+    let out = oxo_flow_cmd()
+        .args(["run", input_only.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run agrees with validate (exit 0): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Transform map shell: validate and dry-run agree with run (the
+    // reviewer's F2 repro).
+    let transform = dir.path().join("transform.oxoflow");
+    fs::write(
+        &transform,
+        "[workflow]\nname = \"transform\"\n\n[[rules]]\nname = \"merge\"\n\
+         output = [\"merged.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\", \"b\"] }, \
+         map = \"echo {input} > {output} 2> {log}\", \
+         combine = { shell = \"cat {chunks} > {output}\" } }\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", transform.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "a transform map {{log}} must fail validate"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("E024") && stderr.contains("transform map shell"),
+        "{stderr}"
+    );
+    let out = oxo_flow_cmd()
+        .args(["dry-run", transform.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "dry-run must fail the same transform map token"
+    );
+
+    // `{log[N]}` with N > 0: never substituted, even with log declared.
+    let log_index = dir.path().join("log_index.oxoflow");
+    fs::write(
+        &log_index,
+        "[workflow]\nname = \"log-index\"\n\n[[rules]]\nname = \"probe\"\n\
+         log = \"logs/probe.log\"\noutput = [\"probe.txt\"]\n\
+         shell = \"echo hi > probe.txt 2> {log[1]}\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args(["validate", log_index.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{{log[1]}} must fail validate");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("use `{log}`"), "{stderr}");
+    assert!(
+        !stderr.contains("declare `log ="),
+        "the hint must not tell the user to declare an existing log: {stderr}"
     );
 }
 

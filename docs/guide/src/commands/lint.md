@@ -70,9 +70,10 @@ the fix, matching the style of `validate` and `run` output.
 
 The `Summary: N errors, M warnings, K info` line is part of the output
 contract and is printed on EVERY human-readable run — including a parse
-failure, where the output ends with `Summary: 1 error, 0 warnings, 0 info`
-(the parse error counts as one error) before the process exits 1. Scripts
-that scrape the summary can therefore rely on it exactly when lint fails.
+failure, where lint prints `Summary: 1 error, 0 warnings, 0 info` (the
+parse error counts as one error) before the error block and the exit-1
+result. Scripts that scrape the summary can therefore rely on it exactly
+when lint fails.
 `lint` includes every `validate` error, including
 [E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved
 placeholder (`{log}`, `{memory}`, `{chunks}`) the rule declares nothing for.

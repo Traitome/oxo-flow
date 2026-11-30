@@ -474,56 +474,133 @@ pub fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> {
         .collect()
 }
 
-/// E024 (issue #1463 F1): an engine-reserved placeholder the rule can never
-/// bind. `{log}`/`{log[N]}` resolve only from the rule's own `log` field,
-/// `{memory}` only from `memory`/`resources.memory` (or `[defaults] memory`),
-/// and `{chunks}` exists only inside a transform combine stage.
+/// E024 (issue #1463 F1; narrowed by review F1/F2/F3): an engine-reserved
+/// placeholder that can never be bound on the surface it appears on.
 ///
-/// Unlike W041's sample-domain tokens — whose source may simply not be
-/// mounted at lint time — no data or `--samples` selection can ever bind
-/// these: they are pure authoring facts. The rendered command therefore keeps
-/// literal brace text and the execution-time gate fails the rule before it
-/// spawns. Validate/lint report the authoring defect here instead of letting
-/// three static gates exit 0 and `run` fail later.
+/// The scan set mirrors what the execution-time gate actually inspects
+/// (`process.rs` `gate_texts`) plus the output-pattern gate and the authored
+/// transform stages that become those texts after expansion:
 ///
-/// Conservative by construction: `{chunks}` is skipped for any rule that
-/// declares a `transform` (the combine stage is where expansion injects it),
-/// so a legitimate transform workflow is never flagged.
+/// - rendered command text — shell, script path, lifecycle hooks,
+///   `log`/`benchmark` paths, transform map shell, transform combine shell
+///   (the only place `{chunks}` is injected);
+/// - `envvars` values (wildcard-expanded, then exported into the gated
+///   command line without the rendered-command substitutions);
+/// - string parameter values interpolated through `{params.<key>}` (after
+///   placeholder resolution, so a reserved token always survives);
+/// - output patterns (the output-path gate rejects any survivor).
+///
+/// Inputs and `when` conditions are deliberately NOT scanned (review F1):
+/// a reserved token there only reaches the gate when a command interpolates
+/// it, so claiming a runtime failure would be false. `{log[N]}` for N > 0 is
+/// flagged even with `log =` declared, because the renderer substitutes only
+/// `{log}`/`{log[0]}` (review F3).
 #[must_use]
 pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagnostic> {
+    use crate::executor::placeholder_gate::{ReservedCheck, ReservedSurface};
+
     let has_log = rule.log.is_some();
     let has_memory = rule.effective_memory().is_some() || config.defaults.memory.is_some();
+
+    let mut texts: Vec<(&'static str, ReservedSurface, &str)> = Vec::new();
+    // Texts that go through `render_shell_command` — the set a string
+    // parameter must be referenced from to reach the gated command.
+    let mut rendered_refs: Vec<&str> = Vec::new();
+    if let Some(transform) = &rule.transform {
+        // The authored top-level `shell` is replaced by the transform
+        // expansion; map and combine are what actually execute.
+        texts.push((
+            "transform map shell",
+            ReservedSurface::Rendered,
+            transform.map.as_str(),
+        ));
+        rendered_refs.push(transform.map.as_str());
+        if let Some(shell) = transform
+            .combine
+            .as_ref()
+            .and_then(|combine| combine.shell.as_deref())
+        {
+            texts.push((
+                "transform combine shell",
+                ReservedSurface::CombineShell,
+                shell,
+            ));
+            rendered_refs.push(shell);
+        }
+    } else if let Some(shell) = rule.shell.as_deref() {
+        texts.push(("shell command", ReservedSurface::Rendered, shell));
+        rendered_refs.push(shell);
+    }
+    // A script path is rendered (and its command gated) even when a
+    // transform rule also declares a map shell — the executor concatenates
+    // both commands.
+    if let Some(script) = rule.script.as_deref() {
+        texts.push(("script path", ReservedSurface::Rendered, script));
+        rendered_refs.push(script);
+    }
+    for (field, hook) in rule.lifecycle_hooks() {
+        if let Some(hook) = hook {
+            texts.push((field, ReservedSurface::Rendered, hook));
+            rendered_refs.push(hook);
+        }
+    }
+    if let Some(log) = rule.log.as_deref() {
+        texts.push(("log path", ReservedSurface::LogPath, log));
+        rendered_refs.push(log);
+    }
+    if let Some(benchmark) = rule.benchmark.as_deref() {
+        texts.push(("benchmark path", ReservedSurface::Rendered, benchmark));
+        rendered_refs.push(benchmark);
+    }
+    for value in rule.envvars.values() {
+        texts.push(("envvars value", ReservedSurface::EnvValue, value));
+    }
+    for output in rule.output.iter() {
+        texts.push(("output path", ReservedSurface::OutputPath, output));
+    }
+    // A string parameter reaches the gated command only when a rendered
+    // text interpolates `{params.<key>}`; its value is substituted AFTER
+    // placeholder resolution, so a reserved token there always survives.
+    for (key, value) in &rule.params {
+        let toml::Value::String(text) = value else {
+            continue;
+        };
+        let marker = format!("{{params.{key}}}");
+        if rendered_refs
+            .iter()
+            .any(|rendered| rendered.contains(&marker))
+        {
+            texts.push(("parameter value", ReservedSurface::ParameterValue, text));
+        }
+    }
+
     let mut diagnostics = Vec::new();
-    let mut seen: std::collections::BTreeSet<String> = Default::default();
-    for text in rule.lint_text_fields() {
+    let mut seen: std::collections::BTreeSet<(String, String)> = Default::default();
+    for (description, surface, text) in texts {
         let scanned = crate::wildcard::strip_shell_comments(text);
         for stale in crate::executor::placeholder_gate::stale_placeholders(&scanned) {
-            let token = stale.token.as_str();
-            let Some(fix) = crate::executor::placeholder_gate::reserved_placeholder_fix(token)
+            let ReservedCheck::Unbound(fix) =
+                crate::executor::placeholder_gate::reserved_placeholder_check(
+                    &stale.token,
+                    surface,
+                    has_log,
+                    has_memory,
+                )
             else {
                 continue;
             };
-            // A declared value binds the token before the gate sees it.
-            if has_log && (token == "{log}" || token.starts_with("{log[")) {
-                continue;
-            }
-            if has_memory && token == "{memory}" {
-                continue;
-            }
-            if token == "{chunks}" && rule.transform.is_some() {
-                continue;
-            }
-            if !seen.insert(stale.token.clone()) {
+            // One diagnostic per (token, fix): the same token on two
+            // surfaces with the same remedy is one authoring defect.
+            if !seen.insert((stale.token.clone(), fix.to_string())) {
                 continue;
             }
             diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 message: format!(
-                    "references engine-reserved placeholder `{}` but declares nothing \
-                     that can bind it — the engine never substitutes it, so the rendered command \
-                     keeps literal brace text and the execution-time gate fails the rule before \
-                     it spawns",
-                    stale.token
+                    "references engine-reserved placeholder `{}` in {} where the engine never \
+                     substitutes it — the execution-time placeholder gate (default on) fails \
+                     the rule before it spawns",
+                    stale.token, description
                 ),
                 rule: Some(rule.name.clone()),
                 code: "E024".to_string(),
@@ -4638,6 +4715,231 @@ mod tests {
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].contains("rule 'probe'"), "{findings:?}");
         assert!(findings[0].contains("`log ="), "{findings:?}");
+    }
+
+    /// Issue #1463 review F1: inputs and `when` conditions are NOT scanned
+    /// statically — a reserved token there only reaches the execution gate
+    /// when a command interpolates it, so E024 must not claim a runtime
+    /// failure that does not happen.
+    #[test]
+    fn e024_ignores_reserved_tokens_confined_to_inputs_and_when() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            input = ["{log}.txt"]
+            output = ["probe.txt"]
+            when = "config.mode == 'x'"
+            shell = "echo hi > probe.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().all(|d| d.code != "E024"),
+            "an input/when-only reserved token is not a runtime failure: {:?}",
+            result.diagnostics
+        );
+    }
+
+    /// Issue #1463 review F2: a transform map shell becomes the executing
+    /// instance shell, so the static gates must scan it (validate used to
+    /// exit 0 while run/dry-run failed after expansion). `{chunks}` stays
+    /// valid ONLY in the combine shell.
+    #[test]
+    fn e024_scans_transform_map_shell_but_allows_combine_chunks() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "merge"
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a", "b"] }, map = "echo {input} 2> {log} > {output}", combine = { shell = "cat {chunks} > {output}" } }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let e024: Vec<&Diagnostic> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E024")
+            .collect();
+        assert_eq!(e024.len(), 1, "{:?}", result.diagnostics);
+        assert!(e024[0].message.contains("transform map shell"), "{e024:?}");
+        assert!(e024[0].message.contains("{log}"), "{e024:?}");
+        assert!(
+            !e024[0].message.contains("chunks"),
+            "the combine shell's `{{chunks}}` is legitimate: {e024:?}"
+        );
+
+        // `{chunks}` in the MAP shell is never injected.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "merge"
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a", "b"] }, map = "cat {chunks} > {output}" }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().any(|d| {
+                d.code == "E024"
+                    && d.message.contains("transform map shell")
+                    && d.message.contains("{chunks}")
+            }),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+
+    /// Issue #1463 review F3: `{log[N]}` for N > 0 is never substituted even
+    /// when `log =` is declared; the hint must not tell the user to declare
+    /// what already exists.
+    #[test]
+    fn e024_flags_log_index_out_of_range_even_when_declared() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            log = "logs/probe.log"
+            output = ["probe.txt"]
+            shell = "echo hi > probe.txt 2> {log[1]}"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let hit = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "E024")
+            .expect("out-of-range {log[1]} must be flagged");
+        let suggestion = hit.suggestion.as_deref().unwrap_or_default();
+        assert!(suggestion.contains("use `{log}`"), "{suggestion}");
+        assert!(
+            !suggestion.contains("declare `log ="),
+            "log is already declared: {suggestion}"
+        );
+    }
+
+    /// Issue #1463 review F1: surfaces that are never placeholder-rendered
+    /// (envvars values, referenced string parameters, output paths) cannot
+    /// be fixed by declaring `log =`; they are flagged with a surface fix.
+    #[test]
+    fn e024_flags_reserved_tokens_on_never_rendered_surfaces() {
+        // envvars value, even with log declared.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            log = "logs/probe.log"
+            envvars = { PATH_EXTRA = "{log}" }
+            output = ["probe.txt"]
+            shell = "echo hi > probe.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let hit = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "E024")
+            .expect("an envvars value is never placeholder-rendered");
+        assert!(hit.message.contains("envvars value"), "{hit:?}");
+        assert!(
+            !hit.suggestion
+                .as_deref()
+                .unwrap_or_default()
+                .contains("declare `log ="),
+            "declaring log cannot fix an envvars value: {hit:?}"
+        );
+
+        // Output path, even with log declared.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            log = "logs/probe.log"
+            output = ["{log}.txt"]
+            shell = "echo hi > out.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let hit = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "E024")
+            .expect("output paths never receive placeholder values");
+        assert!(hit.message.contains("output path"), "{hit:?}");
+
+        // A string parameter is flagged only when a rendered command
+        // interpolates it.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "unreferenced"
+            log = "logs/unreferenced.log"
+            params = { label = "{log}" }
+            output = ["out1.txt"]
+            shell = "echo hi > out1.txt"
+
+            [[rules]]
+            name = "referenced"
+            log = "logs/referenced.log"
+            params = { label = "{log}" }
+            output = ["out2.txt"]
+            shell = "echo {params.label} > out2.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let hits: Vec<&Diagnostic> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E024")
+            .collect();
+        assert_eq!(hits.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(hits[0].rule.as_deref(), Some("referenced"));
+        assert!(hits[0].message.contains("parameter value"), "{hits:?}");
+    }
+
+    /// A log path referencing its own placeholder is a self-reference the
+    /// renderer deliberately keeps literal — the static gate must flag it
+    /// with the self-reference fix, not "declare log".
+    #[test]
+    fn e024_flags_a_self_referential_log_path() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "probe"
+            log = "{log}.txt"
+            output = ["probe.txt"]
+            shell = "echo hi > probe.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let result = validate_format(&config);
+        let hit = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "E024")
+            .expect("a self-referential log path must be flagged");
+        assert!(
+            hit.suggestion
+                .as_deref()
+                .unwrap_or_default()
+                .contains("cannot reference"),
+            "{hit:?}"
+        );
     }
 
     #[test]

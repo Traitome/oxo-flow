@@ -350,6 +350,16 @@ pixi manifests that do not exist) keeps the single-document contract: the
 plan is printed once and the command exits non-zero — no second document is
 emitted.
 
+Pre-plan failures include the two shared plan-time gates, so dry-run and
+`run` refuse the same workflows with the same words: an undefined
+`{config.<key>}` (E005, never softened) and an engine-reserved placeholder
+the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
+`{memory}` without memory, `{chunks}` outside a transform combine shell, or
+`{log[N]}` with N > 0 (E024, issue #1463). E024 honors the migration escape
+hatch: with `[engine] strict_placeholders = false` (or
+`OXO_FLOW_STRICT_PLACEHOLDERS=0`) dry-run prints warnings and plans the run
+as before.
+
 ## Examples
 
 ### Preview with auto-discovery

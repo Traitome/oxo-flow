@@ -2,10 +2,11 @@
 //!
 //! Integration tests drive the real CLI binary against a tiny A→B→C
 //! pipeline with free-space thresholds expressed in MiB. The disk-level
-//! paths (Reclaim, Hold, abort) are exercised with thresholds far beyond
-//! any real filesystem (`999T` = "treat the disk as always below the
+//! paths (Reclaim, Hold, abort) are exercised with a threshold ABOVE the
+//! test volume's total capacity ("treat the disk as always below the
 //! floor"), which deterministically triggers the same code paths a full
-//! disk would — without needing to fill one.
+//! disk would — without needing to fill one, and without assuming the
+//! volume is smaller than any fixed constant (issue #1463 review F8).
 //!
 //! Tests that park under Hold set `OXO_FLOW_DISK_TICK_SECS` /
 //! `OXO_FLOW_DISK_HOLD_ROUNDS` (same env knobs the run loop honors) to
@@ -19,6 +20,16 @@ use std::process::Command;
 
 fn oxo_flow_cmd() -> Command {
     Command::new(workspace_bin("oxo-flow"))
+}
+
+/// A `min_free_disk`/`reclaim_free_disk` value (in MB) that is strictly
+/// above the volume's total capacity, so the floor can never be satisfied
+/// on any filesystem. Volume-aware so the tests do not assume the test
+/// volume is smaller than a fixed constant (review F8).
+fn above_volume_mb(dir: &std::path::Path) -> u64 {
+    oxo_flow_core::scheduler::check_total_disk_mb(dir)
+        .expect("the test volume must be measurable")
+        .saturating_add(1024)
 }
 
 /// Default C shell for the chain workflow. The F1 sentinel scenario
@@ -52,16 +63,19 @@ fn write_chain_workflow(
     wf
 }
 
-/// With `reclaim_free_disk = "999T"`, every measurement is below the
-/// reclaim floor, so completed temporary-rule outputs must be reclaimed
-/// (tombstoned + unlinked) as soon as all dependents finish — while the
-/// run itself still succeeds end to end.
+/// With a reclaim floor above the volume's total capacity, every
+/// measurement is below the reclaim floor, so completed temporary-rule
+/// outputs must be reclaimed (tombstoned + unlinked) as soon as all
+/// dependents finish — while the run itself still succeeds end to end.
 #[test]
 fn reclaim_tombstones_completed_temporary_outputs_midrun() {
     let dir = tempfile::tempdir().unwrap();
     let wf = write_chain_workflow(
         dir.path(),
-        "[engine]\nmin_free_disk = \"1M\"\nreclaim_free_disk = \"999T\"\n",
+        &format!(
+            "[engine]\nmin_free_disk = \"1M\"\nreclaim_free_disk = \"{}M\"\n",
+            above_volume_mb(dir.path())
+        ),
         C_SHELL,
     );
 
@@ -102,7 +116,10 @@ fn resume_regenerates_reclaimed_outputs() {
     let dir = tempfile::tempdir().unwrap();
     let wf = write_chain_workflow(
         dir.path(),
-        "[engine]\nmin_free_disk = \"1M\"\nreclaim_free_disk = \"999T\"\n",
+        &format!(
+            "[engine]\nmin_free_disk = \"1M\"\nreclaim_free_disk = \"{}M\"\n",
+            above_volume_mb(dir.path())
+        ),
         C_SHELL,
     );
 
@@ -160,15 +177,23 @@ fn resume_regenerates_reclaimed_outputs() {
     );
 }
 
-/// With `min_free_disk = "999T"` (no reclaim floor), nothing is in flight
-/// after the final rule completes-but-below-floor... in practice the hold
-/// path engages while rules are pending: dispatches are withheld and the
-/// run parks, then aborts after the grace rounds (~2 parked ticks). The
-/// run must fail with the disk-pressure abort message, not hang forever.
+/// With a `min_free_disk` above the volume's total capacity (no reclaim
+/// floor), nothing is in flight after the final rule completes-but-below-
+/// floor... in practice the hold path engages while rules are pending:
+/// dispatches are withheld and the run parks, then aborts after the grace
+/// rounds (~2 parked ticks). The run must fail with the disk-pressure abort
+/// message, not hang forever.
 #[test]
 fn hold_below_min_free_disk_aborts_after_grace() {
     let dir = tempfile::tempdir().unwrap();
-    let wf = write_chain_workflow(dir.path(), "[engine]\nmin_free_disk = \"999T\"\n", C_SHELL);
+    let wf = write_chain_workflow(
+        dir.path(),
+        &format!(
+            "[engine]\nmin_free_disk = \"{}M\"\n",
+            above_volume_mb(dir.path())
+        ),
+        C_SHELL,
+    );
 
     let started = std::time::Instant::now();
     let output = Command::new(workspace_bin("oxo-flow"))
@@ -225,7 +250,14 @@ fn hold_below_min_free_disk_aborts_after_grace() {
 #[test]
 fn dry_run_reports_unreachable_min_free_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let wf = write_chain_workflow(dir.path(), "[engine]\nmin_free_disk = \"999T\"\n", C_SHELL);
+    let wf = write_chain_workflow(
+        dir.path(),
+        &format!(
+            "[engine]\nmin_free_disk = \"{}M\"\n",
+            above_volume_mb(dir.path())
+        ),
+        C_SHELL,
+    );
 
     let output = oxo_flow_cmd()
         .args(["dry-run", wf.to_str().unwrap()])
@@ -245,6 +277,48 @@ fn dry_run_reports_unreachable_min_free_disk() {
     assert!(
         stderr.contains("exceeds the total capacity of the workdir volume"),
         "dry-run must surface the provably-unreachable floor: {stderr}"
+    );
+}
+
+/// Issue #1463 review F6: dry-run must not stay silent when `--workdir`
+/// does not exist yet — it measures the nearest existing ancestor (read-only;
+/// dry-run never creates the directory) and says so.
+#[test]
+fn dry_run_measures_a_nonexistent_workdir_via_its_ancestor() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_chain_workflow(
+        dir.path(),
+        &format!(
+            "[engine]\nmin_free_disk = \"{}M\"\n",
+            above_volume_mb(dir.path())
+        ),
+        C_SHELL,
+    );
+    let missing = dir.path().join("runs").join("not-created-yet");
+
+    let output = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            missing.to_str().unwrap(),
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "dry-run keeps exit 0: {stderr}");
+    assert!(
+        stderr.contains("nearest existing ancestor"),
+        "the preflight must say where it measured: {stderr}"
+    );
+    assert!(
+        stderr.contains("min_free_disk") && stderr.contains("hold dispatches"),
+        "the below-floor preflight must still fire: {stderr}"
+    );
+    assert!(
+        !missing.exists(),
+        "dry-run must never create the requested workdir"
     );
 }
 
@@ -288,7 +362,10 @@ fn hold_park_still_reclaims_before_aborting() {
     fs::remove_file(&wf).unwrap();
     let wf = write_chain_workflow(
         dir.path(),
-        "[engine]\nmin_free_disk = \"999T\"\nreclaim_free_disk = \"999T\"\n",
+        &format!(
+            "[engine]\nmin_free_disk = \"{mb}M\"\nreclaim_free_disk = \"{mb}M\"\n",
+            mb = above_volume_mb(dir.path())
+        ),
         C_SHELL,
     );
     assert_eq!(wf, wf_path, "workflow path must be stable for resume");
@@ -410,8 +487,9 @@ shell = "cat {input} > {output}"
 /// excluded from template matching by design), so the pre-#846 gate
 /// misclassified it as a leaf and never reclaimed it. Now the consumer is
 /// detected structurally and the recorded instance combos expand to concrete
-/// paths: under `reclaim_free_disk = "999T"` every completed instance of
-/// `chunks/{i}.txt` is tombstoned and unlinked WHILE the run is still going
+/// paths: under a reclaim floor above the volume's total capacity every
+/// completed instance of `chunks/{i}.txt` is tombstoned and unlinked WHILE
+/// the run is still going
 /// (the gate requires collect to be completed with its outputs present
 /// before split is touched, while summarize still runs afterwards), not only
 /// by the post-run sweep.
@@ -427,14 +505,12 @@ shell = "cat {input} > {output}"
 fn midrun_reclaim_unlinks_fanout_instances_while_run_continues() {
     let dir = tempfile::tempdir().unwrap();
     let wf = dir.path().join("fanout-reclaim.oxoflow");
-    fs::write(
-        &wf,
-        r#"[workflow]
+    let workflow = r#"[workflow]
 name = "wildcard-reclaim"
 
 [engine]
 min_free_disk = "1M"
-reclaim_free_disk = "999T"
+reclaim_free_disk = "<ABOVE_VOLUME>M"
 
 [[rules]]
 name = "split"
@@ -453,7 +529,10 @@ name = "summarize"
 input = ["merged/{i}.txt"]
 output = ["summary_{i}.txt"]
 shell = "cat {input} > {output}"
-"#,
+"#;
+    fs::write(
+        &wf,
+        workflow.replace("<ABOVE_VOLUME>", &above_volume_mb(dir.path()).to_string()),
     )
     .unwrap();
 
