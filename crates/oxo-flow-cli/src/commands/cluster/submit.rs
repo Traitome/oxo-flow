@@ -1,0 +1,482 @@
+//! `cluster submit`: render one job script per rule instance and (unless
+//! `--dry-run`) a dependency-aware submit wrapper. Pure relocation of the
+//! former match arm (issue #1490); behavior and output are unchanged.
+
+use anyhow::{Context, Result};
+use colored::Colorize;
+use oxo_flow_core::backend::ExecutorBackend;
+use oxo_flow_core::cluster::ClusterBackend;
+use oxo_flow_core::config::WorkflowConfig;
+use oxo_flow_core::dag::WorkflowDag;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+#[allow(clippy::too_many_arguments)] // forwards every `cluster submit` CLI field once
+pub(super) fn submit_command(
+    workflow: PathBuf,
+    backend: Option<String>,
+    queue: Option<String>,
+    account: Option<String>,
+    walltime: Option<String>,
+    extra_args: Vec<String>,
+    output: PathBuf,
+    target: Vec<String>,
+    module: Vec<String>,
+    dry_run: bool,
+    with_dependencies: bool,
+) -> Result<()> {
+    // The backend is validated before any workflow is read: a typo
+    // must not cost a parse, let alone reach a queue.
+    let cluster_backend = resolve_backend(backend.as_deref())?;
+
+    let mut config = WorkflowConfig::from_file(&workflow)
+        .with_context(|| format!("failed to parse {}", workflow.display()))?;
+
+    // Expand wildcards before the DAG is built, exactly as `run`
+    // does (issue #74 phase 1). Without this a scatter rule stays a
+    // single template and the generated script submits a literal
+    // `{sample}` to the scheduler.
+    config.apply_defaults();
+    config
+        .expand_wildcards()
+        .context("failed to expand wildcard rules")?;
+
+    // Same config-aware DAG construction `run` uses (audit finding:
+    // the plain constructor left `{config.x}` unexpanded, so edges
+    // between a producer's declared output and a consumer's concrete
+    // input were lost and the generated scripts had no dependencies).
+    // One map serves the whole command (DAG edges, when-gating, and
+    // script rendering below) — computing it once keeps the three
+    // consumers in sync by construction.
+    let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
+    let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values)
+        .context("failed to build workflow DAG")?;
+
+    // --module partial runs (issue #112 elasticity) — the same
+    // resolution `run` and `dry-run` use: each module name resolves
+    // to its rules plus the host producers of its declared concrete
+    // inputs, unioned into --target for the ordering machinery below.
+    let mut target = target;
+    for m in &module {
+        match config.module_closure(m) {
+            Some(names) => target.extend(names),
+            None => {
+                let known: Vec<&String> = config.module_rules.keys().collect();
+                return Err(anyhow::anyhow!(
+                    "unknown module '{m}' — known modules: {}",
+                    if known.is_empty() {
+                        "(none — no [[include]] modules)".to_string()
+                    } else {
+                        known
+                            .iter()
+                            .map(|k| k.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                ));
+            }
+        }
+    }
+
+    // Targeted cluster runs close over the INSTANTIATED DAG
+    // (issue #247): when-gated instances never enter the set.
+    let when_false_rules: std::collections::HashSet<String> = if target.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        config
+            .rules
+            .iter()
+            .filter(|rule| {
+                crate::commands::run_preview::when_condition_false(rule, &config, &wildcard_values)
+            })
+            .map(|rule| rule.name.clone())
+            .collect()
+    };
+    let order = if target.is_empty() {
+        // When-aware closure (#882/#883), same as the `run` command:
+        // raw `execution_order` would send consumers of when-gated
+        // producers to the cluster and fail them on absent files.
+        let (filtered, pruned) = dag
+            .execution_order_for_targets_skipping_with_source_check(
+                &[],
+                &when_false_rules,
+                // Pre-built inputs (atacseq bwa_mem finding): the
+                // generated scripts run in the workflow's own
+                // directory, so existence anchors there.
+                &|path| {
+                    let p = Path::new(path);
+                    if p.is_absolute() {
+                        p.exists()
+                    } else {
+                        workflow.parent().unwrap_or(Path::new(".")).join(p).exists()
+                    }
+                },
+            )
+            .with_context(|| "failed to compute full-run execution order")?;
+        for rule_name in &pruned {
+            eprintln!(
+                "{} rule '{rule_name}' is unreachable — its upstream is when-gated false; removed from the full-run execution set",
+                "Note:".yellow()
+            );
+        }
+        filtered
+    } else {
+        let target_refs: Vec<&str> = target.iter().map(String::as_str).collect();
+        let (filtered, skipped_targets) = dag
+            .execution_order_for_targets_skipping_with_source_check(
+                &target_refs,
+                &when_false_rules,
+                // Pre-built inputs (atacseq bwa_mem finding): the
+                // generated scripts run in the workflow's own
+                // directory, so existence anchors there.
+                &|path| {
+                    let p = Path::new(path);
+                    if p.is_absolute() {
+                        p.exists()
+                    } else {
+                        workflow.parent().unwrap_or(Path::new(".")).join(p).exists()
+                    }
+                },
+            )
+            .with_context(|| "failed to resolve target rules")?;
+        for skipped in &skipped_targets {
+            eprintln!(
+                "{} target '{skipped}' is when-gated false — it never runs; removed from the execution set (its upstream was pruned too)",
+                "Note:".yellow()
+            );
+        }
+        filtered
+    };
+
+    let cluster_config = oxo_flow_core::cluster::ClusterJobConfig {
+        backend: cluster_backend,
+        queue: queue.clone(),
+        account: account.clone(),
+        walltime: walltime.clone(),
+        extra_args: extra_args.clone(),
+        // Scope Job names to this submission directory so re-rendering
+        // into the same directory stays idempotent while a different
+        // directory never collides (issue #1158).
+        name_scope: Some(output.to_string_lossy().into_owned()),
+        volume: None,
+    };
+
+    // A dry run writes the very scripts a real submit would: an HPC
+    // user asks for one to read the #SBATCH headers before the queue
+    // sees them. Nothing is submitted — the wrapper is left out and
+    // the summary says so (the old dry run generated nothing at all,
+    // so there was nothing to review).
+    std::fs::create_dir_all(&output)?;
+
+    // The rendered scripts declare `#SBATCH --output=logs/<rule>.out`
+    // and slurmd opens that file at job launch — before the script
+    // body's `mkdir -p logs` runs. Create the directory now (issue #74
+    // phase-1 note 2).
+    if let Some(wf_dir) = workflow.parent() {
+        std::fs::create_dir_all(wf_dir.join("logs"))?;
+    }
+
+    if dry_run {
+        eprintln!(
+            "{} (dry-run) generating {} job scripts for {} rule instances — nothing is submitted",
+            "Cluster:".bold().yellow(),
+            cluster_backend,
+            order.len()
+        );
+    } else {
+        eprintln!(
+            "{} Generating {} job scripts for {} rule instances",
+            "Cluster:".bold().cyan(),
+            cluster_backend,
+            order.len()
+        );
+    }
+
+    // Create environment resolver for command wrapping
+    let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new();
+
+    // The scripts run in the workflow's own directory: that is where
+    // their `logs/` directory is created below, and a relative `cd`
+    // would otherwise make the job run in whatever directory the
+    // submitter happened to use (audit finding).
+    let cluster_workdir = workflow
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    // issue #1013 C2: the run driver exports the run's scratch
+    // directory into every job shell; this standalone path must
+    // honor `[engine] tmp_dir` / OXO_FLOW_TMPDIR the same way or
+    // the two paths silently disagree (tx-ubuntu user-sim finding).
+    // Resolved once here — the mkdir fail-fast matches the run path.
+    let tmp_dir = crate::commands::run::tmp_dir_resolved(
+        config.engine.as_ref().and_then(|e| e.tmp_dir.clone()),
+        &cluster_workdir,
+    )?;
+
+    // Sensitive config values (issue #1120, audit RB-12): every
+    // backend renders a job artifact from each rule's expanded
+    // command, so `cluster submit` routes the same
+    // `OXO_FLOW_SENSITIVE_<n>` references the live run path does —
+    // before the environment wrapper is built, so docker/singularity
+    // forward by name. One binding table for the whole command keeps
+    // the names consistent across every rule. HPC scripts then source
+    // a private (0o600) env file beside the script; cloud bodies
+    // carry the reference into their own secret channel.
+    let sensitive_bindings = oxo_flow_core::executor::process::sensitive_bindings(
+        &crate::commands::run::findings::sensitive_values_of(&config),
+    );
+    // Script-based schedulers copy the script into scheduler-visible
+    // storage, so the value can only travel in the sidecar env file.
+    let hpc_scripts = matches!(
+        cluster_backend,
+        ClusterBackend::Slurm | ClusterBackend::Pbs | ClusterBackend::Sge | ClusterBackend::Lsf
+    );
+    let mut secret_env_files: Vec<std::path::PathBuf> = Vec::new();
+    let executor = oxo_flow_core::backend::cluster::ClusterExecutor::new(
+        cluster_backend,
+        cluster_config.clone(),
+    )
+    .with_secret_refs(oxo_flow_core::backend::secret_refs_from_env());
+
+    // Workflow-level terminal hooks (on_complete/on_error) are owned by
+    // the CLI run loop, which `cluster submit` never enters, so they
+    // would be silently dropped (issue #1340). Reject before rendering
+    // any script. The hook fields come from the shared
+    // `WorkflowMeta::lifecycle_hooks` definition.
+    for (field, hook) in config.workflow.lifecycle_hooks() {
+        if hook.is_some() {
+            return Err(anyhow::anyhow!(
+                "workflow-level lifecycle hook `{field}` is not supported by \
+                 `cluster submit` — the CLI run loop that fires it is not entered on the \
+                 cluster path, so the hook would be silently dropped; remove it or run \
+                 the workflow on the local path (`oxo-flow run`) instead"
+            ));
+        }
+    }
+
+    for rule_name in &order {
+        let rule = config
+            .get_rule(rule_name)
+            .ok_or_else(|| anyhow::anyhow!("rule '{}' not found in workflow", rule_name))?;
+
+        // `localrule = true` promises the rule never leaves this
+        // machine. A generated cluster script breaks that promise the
+        // moment it is submitted — refuse to render one, naming the
+        // rule, instead of letting the promise fail silently (issue
+        // #1013 E2).
+        if rule.localrule {
+            return Err(anyhow::anyhow!(
+                "`localrule = true` cannot be honored by `cluster submit` — rule '{rule_name}' \
+                 would leave this machine the moment its script is submitted; remove \
+                 `localrule = true` or run the workflow on the local path (`oxo-flow run`) instead"
+            ));
+        }
+
+        // Lifecycle hooks are run by the local executor only. `cluster
+        // submit` renders just the command, so a declared rule hook
+        // would be silently dropped (issue #1340). Refuse to render a
+        // script, naming the rule and the hook field, rather than
+        // no-op it. The hook fields come from the shared
+        // `Rule::lifecycle_hooks` definition (reuse, never retype).
+        for (field, hook) in rule.lifecycle_hooks() {
+            if hook.is_some() {
+                return Err(anyhow::anyhow!(
+                    "lifecycle hook `{field}` on rule '{rule_name}' is not supported by \
+                     `cluster submit` — the job script renders only the command, so the \
+                     hook would be silently dropped on the scheduler; remove it or run \
+                     the workflow on the local path (`oxo-flow run`) instead"
+                ));
+            }
+        }
+
+        let shell_cmd = match oxo_flow_core::executor::process::build_execution_command(
+            rule,
+            &wildcard_values,
+            &config.workflow.interpreter_map,
+            oxo_flow_core::scheduler::detect_system_limits(),
+        ) {
+            Ok(Some(cmd)) => cmd,
+            Ok(None) => {
+                eprintln!(
+                    "  {} {} — no shell command or script, skipping",
+                    "⊘".yellow(),
+                    rule_name
+                );
+                continue;
+            }
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("rule '{rule_name}' command construction failed"));
+            }
+        };
+
+        // Replace sensitive literals with their shared references
+        // BEFORE the environment wrapper is built, so the wrapper
+        // itself (and the manifest it feeds) never sees the value.
+        let shell_cmd = if sensitive_bindings.is_empty() {
+            shell_cmd
+        } else {
+            oxo_flow_core::executor::process::route_sensitive_values_with_bindings(
+                &shell_cmd,
+                &sensitive_bindings,
+            )
+            .0
+        };
+
+        // Render through the ExecutorBackend trait (issue #78): the
+        // command stays a thin render layer over the same directive
+        // generator the live submit path uses.
+        let wrapped_cmd = env_resolver
+            .wrap_command(
+                &shell_cmd,
+                &rule.environment,
+                Some(&rule.resources),
+                &cluster_workdir,
+            )
+            .map_err(|e| anyhow::anyhow!("environment wrapping failed: {}", e))?;
+        let mut wrapped_cmd = match tmp_dir.as_deref() {
+            Some(tmp) => oxo_flow_core::backend::with_tmp_dir_exports(&wrapped_cmd, tmp),
+            None => wrapped_cmd,
+        };
+        // HPC: the value rides a private env file beside the script,
+        // which the job shell sources before the wrapped command. The
+        // script itself carries only the reference. A dry run renders
+        // the very script a submit would but never writes the secret
+        // file (a preview must not persist values).
+        if hpc_scripts {
+            let refs = oxo_flow_core::executor::process::sensitive_env_refs(&wrapped_cmd);
+            if !refs.is_empty() {
+                let env_path = output.join(format!("{rule_name}.secrets.env"));
+                if !dry_run {
+                    oxo_flow_core::backend::write_sensitive_env_file(
+                        &env_path,
+                        &sensitive_bindings,
+                        &refs,
+                        rule.environment.kind(),
+                    )
+                    .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", env_path.display()))?;
+                    secret_env_files.push(env_path.clone());
+                }
+                wrapped_cmd = format!(
+                    "{} && {}",
+                    oxo_flow_core::backend::source_sensitive_env_file(&env_path),
+                    wrapped_cmd
+                );
+            }
+        }
+        let scheduled = oxo_flow_core::backend::ScheduledRule {
+            rule: rule.clone(),
+            // The standalone `cluster submit` command has no
+            // expansion templates to consult — an instance maps to
+            // itself.
+            template: rule_name.clone(),
+            // Issue #1388: pair the rendered environment with the
+            // wrapper-free command, so `cluster submit -b kubernetes`
+            // renders an image-renderable environment exactly like
+            // `run --profile` does. The scratch exports ride both
+            // forms.
+            container_image: oxo_flow_core::backend::container_image_render(
+                rule,
+                &match tmp_dir.as_deref() {
+                    Some(tmp) => oxo_flow_core::backend::with_tmp_dir_exports(&shell_cmd, tmp),
+                    None => shell_cmd.clone(),
+                },
+            ),
+            shell_cmd: wrapped_cmd,
+            workdir: cluster_workdir.clone(),
+            dependencies: dag.dependencies(rule_name).unwrap_or_default(),
+            wildcard_values: wildcard_values.clone(),
+        };
+        let script = executor.render_script(&scheduled)?;
+
+        let script_path = output.join(format!("{rule_name}.sh"));
+        std::fs::write(&script_path, &script)?;
+        eprintln!("  {} {}", "✓".green(), script_path.display());
+    }
+
+    // The sidecar files hold the routed values until the operator
+    // removes them: this path has no driver to notice job completion.
+    // The `run --profile` path deletes its own copy as each job
+    // settles (issue #1120 / RB-12).
+    if !secret_env_files.is_empty() {
+        eprintln!(
+            "\n{} {} secret env file(s) written with mode 0600: {}",
+            "Warning:".bold().yellow(),
+            secret_env_files.len(),
+            secret_env_files
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        eprintln!(
+            "  The job shells source them; remove them after the run finishes \
+             (nothing deletes them automatically on this path)."
+        );
+    }
+
+    // Generate dependency-aware submit script if requested
+    if with_dependencies && !dry_run {
+        let submit_script = generate_submit_wrapper(
+            &cluster_backend,
+            &order,
+            &dag,
+            &output,
+            cluster_config.queue.as_deref(),
+        )?;
+        let submit_path = output.join("submit.sh");
+        std::fs::write(&submit_path, submit_script)?;
+        eprintln!(
+            "  {} {} (dependency-aware submit script)",
+            "✓".green(),
+            submit_path.display()
+        );
+
+        eprintln!(
+            "\n{} {} scripts written to {}",
+            "Done:".bold(),
+            order.len() + 1,
+            output.display()
+        );
+        eprintln!("  Submit with: bash {}", submit_path.display());
+        eprintln!(
+            "  Or manually: {}",
+            oxo_flow_core::cluster::submit_invocation_hint(
+                &cluster_backend,
+                &output.display().to_string(),
+                cluster_config.queue.as_deref(),
+            )
+        );
+    } else {
+        eprintln!(
+            "\n{} {} scripts written to {}",
+            "Done:".bold(),
+            order.len(),
+            output.display()
+        );
+        if dry_run {
+            eprintln!("  DRY-RUN: review the scripts, then submit with:");
+            eprintln!(
+                "    {}",
+                oxo_flow_core::cluster::submit_invocation_hint(
+                    &cluster_backend,
+                    &output.display().to_string(),
+                    cluster_config.queue.as_deref(),
+                )
+            );
+        } else {
+            eprintln!(
+                "  Submit with: {}",
+                oxo_flow_core::cluster::submit_invocation_hint(
+                    &cluster_backend,
+                    &output.display().to_string(),
+                    cluster_config.queue.as_deref(),
+                )
+            );
+        }
+    }
+    Ok(())
+}
