@@ -4415,7 +4415,14 @@ Parameters table).</p>
   key itself. Include files contribute descriptions too (first definition
   wins; include failures are silently skipped).</li>
 <li><strong><code>tools</code></strong> — conda/mamba environment YAML stems and container image names
-  (registry path and tag stripped), deduped and sorted.</li>
+  (registry path and tag stripped), deduped and sorted. Derived from each
+  rule's <strong>effective</strong> environment — its own <code>[rules.environment]</code>, the
+  <code>[env_groups.&lt;name&gt;]</code> selected by <code>env_group</code>, or <code>[defaults] environment</code>
+  — through the same resolver the executor uses, so a grouped or defaulted
+  backend is never misreported as <code>system</code>.</li>
+<li><strong><code>environments</code></strong> — rule counts per environment backend, over the same
+  effective environments: a rule selecting <code>[env_groups.&lt;name&gt;]</code> counts as
+  the group's backend, not <code>system</code>.</li>
 <li><strong><code>resources</code></strong> — max threads/memory across rules on the defaults-applied
   view (the same value the engine uses at run time), in the winning rule's
   original string format.</li>
