@@ -552,34 +552,23 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
     }
 
     // The `values.` prefix is unambiguous engine syntax (unlike a bare
-    // `{name}`, which may be a shell literal), so an undeclared
-    // `{values.<name>}` can never be bound — the same guaranteed
+    // `{name}`, which may be a shell literal), so an unbound
+    // `{values.<name>}` can never be resolved — the same guaranteed
     // execution-time failure class E024 reports for reserved tokens (issue
-    // #1477). "Undeclared" is the fan-out binding model, NOT only the
-    // `[[values]]` table list: `expand_values_namespace` substitutes
-    // `{values.<name>}` from ANY combo binding (pair/group metadata
-    // columns, `sample`/`group`, scatter variables, input_groups keys,
-    // discovered output_pattern wildcards).
+    // #1477). "Unbound" is the fan-out combos `expand_values_namespace`
+    // actually resolves: declared `[[values]]` tables, pair/group metadata
+    // columns, `sample`/`group`, input_groups keys, and producer-discovered
+    // wildcards on the producer's actual consumers — NOT scatter variables
+    // (the scatter pass is wildcard-only; both reviews of #1477).
     let value_table_names: std::collections::BTreeSet<&str> = config
         .values
         .iter()
         .map(|value| value.name.as_str())
         .collect();
-    // Every name `{values.<name>}` can bind from this rule. `fanout_bound`
-    // is W041's model (the same `rule_fanout_bindings` /
-    // `instance_bindings` union) and already carries the sample/pairs
-    // pattern captures added above. A discovered `output_pattern`
-    // wildcard joins it: a consumer instance is projected with the
-    // producer's pattern wildcards in its combo, and the projection's
-    // `expand_rule_shell` resolves `{values.<wildcard>}` from it.
-    let mut values_namespace_bound = fanout_bound.clone();
-    if !config.expanded {
-        for producer in &config.rules {
-            if let Some(pattern) = producer.output_pattern.as_deref() {
-                values_namespace_bound.extend(crate::wildcard::extract_wildcards(pattern));
-            }
-        }
-    }
+    // Every name `{values.<name>}` can bind from this rule, including the
+    // scatter- and consumer-precision the raw bound set over-approximates
+    // (issue #1477 re-review).
+    let values_namespace_bound = config.values_namespace_bound_names(rule);
     // An UNEXPANDED `input_groups` rule discovers its binding keys at plan
     // time, so validate/lint cannot judge them (W041 returns early for the
     // same reason). The expanded instances carry `instance_bindings`, so
@@ -735,8 +724,9 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
             // namespaced form is engine syntax, not a shell literal (issue
             // #1477). Only names NO binding source can supply are flagged —
             // a declared table, a pair/group metadata column, `sample`/
-            // `group`, a scatter variable, an input_groups key, or a
-            // producer-discovered wildcard all bind this spelling. The
+            // `group`, an input_groups key, or a producer-discovered
+            // wildcard on a real consumer all bind this spelling; a scatter
+            // variable does NOT (the scatter pass is wildcard-only). The
             // strict_placeholders escape hatch keeps its usual meaning
             // (output paths are no more unconditional here than any other
             // namespaced survivor — the runtime output gate is switchable).
@@ -5896,6 +5886,166 @@ mod tests {
         )
         .unwrap();
         no_e024(&pattern, "discovered wildcard");
+    }
+
+    /// Issue #1477 re-review: the scatter pass expands wildcard
+    /// placeholders only (`expand_pattern`), never
+    /// `expand_values_namespace`, so a scatter variable binds the bare
+    /// `{variable}` form but NOT `{values.variable}`. E024 must flag the
+    /// namespaced spelling at validate AND on the expanded plan (the
+    /// generated scattered instance clears its `scatter` field, so the
+    /// variable is recovered from the template chain).
+    #[test]
+    fn e024_values_namespace_scatter_variable_is_not_a_binding() {
+        let namespaced = r#"
+            [workflow]
+            name = "scatter-values-namespace"
+
+            [[rules]]
+            name = "split"
+            output = ["chunks/{chunk}.txt"]
+            shell = "echo {values.chunk} > {output}"
+
+            [rules.scatter]
+            variable = "chunk"
+            values = ["a", "b"]
+        "#;
+        let mut config = WorkflowConfig::parse(namespaced).unwrap();
+        let diagnostics = validate_format(&config).diagnostics;
+        let e024: Vec<_> = diagnostics.iter().filter(|d| d.code == "E024").collect();
+        assert_eq!(e024.len(), 1, "{diagnostics:?}");
+        assert!(e024[0].message.contains("{values.chunk}"), "{:?}", e024[0]);
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert_eq!(
+            findings.len(),
+            2,
+            "one per scattered instance: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.contains("{values.chunk}")),
+            "{findings:?}"
+        );
+
+        // A pre-scatter fan-out renames the rule before the scatter pass,
+        // so the expanded instance's template chain is two hops deep — the
+        // scatter variable must still be recovered and subtracted.
+        let chained = r#"
+            [workflow]
+            name = "scatter-chain"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+
+            [[rules]]
+            name = "split"
+            input = ["raw/{sample}.txt"]
+            output = ["chunks/{sample}/{chunk}.txt"]
+            shell = "echo {values.chunk} > {output}"
+
+            [rules.scatter]
+            variable = "chunk"
+            values = ["a"]
+        "#;
+        let mut config = WorkflowConfig::parse(chained).unwrap();
+        assert!(
+            validate_format(&config)
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "E024")
+        );
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert!(
+            !findings.is_empty() && findings.iter().all(|f| f.contains("{values.chunk}")),
+            "the chained scattered instance must still be flagged: {findings:?}"
+        );
+
+        // The bare form is the supported spelling and bakes per instance.
+        let bare = r#"
+            [workflow]
+            name = "scatter-bare-variable"
+
+            [[rules]]
+            name = "split"
+            output = ["chunks/{chunk}.txt"]
+            shell = "echo {chunk} > {output}"
+
+            [rules.scatter]
+            variable = "chunk"
+            values = ["a", "b"]
+        "#;
+        let mut config = WorkflowConfig::parse(bare).unwrap();
+        assert!(
+            validate_format(&config)
+                .diagnostics
+                .iter()
+                .all(|d| d.code != "E024")
+        );
+        config.expand_wildcards().unwrap();
+        assert!(reserved_placeholder_findings(&config).is_empty());
+        assert_eq!(
+            config.get_rule("split_a").unwrap().shell.as_deref(),
+            Some("echo a > {output}")
+        );
+    }
+
+    /// Issue #1477 re-review: a producer's `output_pattern` wildcard is
+    /// bound only on that producer's actual consumers (the deferral model
+    /// keys on a bare `{wildcard}` in the rule's consumer fields). A rule
+    /// referencing only `{values.<wildcard>}` is never deferred, so the
+    /// token is unbound and E024 fires; a real consumer stays green.
+    #[test]
+    fn e024_values_namespace_requires_a_real_output_pattern_consumer() {
+        let non_consumer = r#"
+            [workflow]
+            name = "not-a-consumer"
+
+            [[rules]]
+            name = "discover"
+            output_pattern = "asm/{assembler}/contigs.fa"
+            shell = "echo discovering"
+
+            [[rules]]
+            name = "report"
+            output = ["report.txt"]
+            shell = "echo {values.assembler} > report.txt"
+        "#;
+        let config = WorkflowConfig::parse(non_consumer).unwrap();
+        let diagnostics = validate_format(&config).diagnostics;
+        let e024: Vec<_> = diagnostics.iter().filter(|d| d.code == "E024").collect();
+        assert_eq!(e024.len(), 1, "{diagnostics:?}");
+        assert_eq!(e024[0].rule.as_deref(), Some("report"));
+        assert!(
+            e024[0].message.contains("{values.assembler}"),
+            "{:?}",
+            e024[0]
+        );
+
+        let consumer = r#"
+            [workflow]
+            name = "real-consumer"
+
+            [[rules]]
+            name = "discover"
+            output_pattern = "asm/{assembler}/contigs.fa"
+            shell = "echo discovering"
+
+            [[rules]]
+            name = "annotate"
+            input = ["asm/{assembler}/contigs.fa"]
+            output = ["asm/{assembler}/annotated.fa"]
+            shell = "echo {values.assembler} > {output}"
+        "#;
+        let config = WorkflowConfig::parse(consumer).unwrap();
+        let diagnostics = validate_format(&config).diagnostics;
+        assert!(
+            diagnostics.iter().all(|d| d.code != "E024"),
+            "a real consumer binds the producer's wildcard: {diagnostics:?}"
+        );
     }
 
     /// Issue #1477 review: the combine shell is scanned too, so a typo

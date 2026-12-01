@@ -744,10 +744,11 @@ diagnosed classes are `{log}`/`{log[0]}` without `log =` (every `{log[N]}`
 with N > 0 is rejected even when `log =` is declared), `{memory}` without a
 memory declaration, `{chunks}` outside a transform combine shell, and a
 `{values.<name>}` reference no source can supply (no declared `[[values]]`
-table, pair/group metadata column or `sample`/`group`, scatter variable,
-`input_groups` key, or discovered `output_pattern` wildcard — the
-unambiguous namespaced form; a bare `{name}` with no declared table stays
-literal because it may be a legitimate shell brace program). The
+table, pair/group metadata column or `sample`/`group`, `input_groups` key,
+or discovered `output_pattern` wildcard on a real consumer; a scatter
+variable binds only its bare form — the unambiguous namespaced form; a
+bare `{name}` with no declared table stays literal because it may be a
+legitimate shell brace program). The
 scanned surfaces are the ones the execution-time gate reaches: shell /
 script path / lifecycle hooks / `log` / `benchmark`, a transform map shell
 and combine shell, an input pattern only when a map-routed command

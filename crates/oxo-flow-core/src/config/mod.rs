@@ -866,6 +866,85 @@ impl WorkflowConfig {
         bound
     }
 
+    /// Names `{values.<name>}` can actually resolve from on this rule
+    /// (reviews of issue #1477): [`Self::fanout_bound_names`] plus the
+    /// sample/pairs-pattern captures, with the two spellings that model
+    /// over-approximates removed:
+    ///
+    /// - The rule's **scatter variable**. The scatter pass expands text
+    ///   with the wildcard-only helper (`expand_pattern`), never
+    ///   `expand_values_namespace`, so a scatter variable binds the bare
+    ///   `{variable}` form but NOT `{values.variable}` — the token would
+    ///   survive to the execution-time gate. Where a pre-scatter fan-out
+    ///   expanded a field the namespaced token was already baked away;
+    ///   where one survives (`benchmark`, `envvars`, …) no runtime pass
+    ///   resolves it, so flagging is correct.
+    /// - **Producer `output_pattern` wildcards** are bound only on the
+    ///   producer's actual consumers — the deferral model keys on the bare
+    ///   `{wildcard}` appearing in the rule's consumer fields
+    ///   ([`model::consumer_scan_text`]). A rule that references only
+    ///   `{values.<wildcard>}` is never deferred, so the name is unbound.
+    pub(crate) fn values_namespace_bound_names(
+        &self,
+        rule: &Rule,
+    ) -> std::collections::HashSet<String> {
+        let mut bound = self.fanout_bound_names(rule);
+        for pattern in [
+            self.workflow.sample_pattern.as_deref(),
+            self.workflow.pairs_pattern.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            bound.extend(crate::wildcard::extract_wildcards(pattern));
+        }
+        if let Some(variable) = self.scatter_variable_of(rule) {
+            bound.remove(&variable);
+        }
+        if !self.expanded {
+            let consumer_texts = model::consumer_scan_text(rule);
+            for producer in &self.rules {
+                let Some(pattern) = producer.output_pattern.as_deref() else {
+                    continue;
+                };
+                for wildcard in crate::wildcard::extract_wildcards(pattern) {
+                    if consumer_texts
+                        .iter()
+                        .any(|text| text.contains(&format!("{{{wildcard}}}")))
+                    {
+                        bound.insert(wildcard);
+                    }
+                }
+            }
+        }
+        bound
+    }
+
+    /// The scatter variable that owns `rule`, following the
+    /// `expansion_templates` chain to the authored template: an expanded
+    /// scattered instance clears its own `scatter` field, and a
+    /// pair/group-then-scatter instance points at its pre-scatter clone.
+    /// Bounded hops guard against a malformed template cycle.
+    fn scatter_variable_of(&self, rule: &Rule) -> Option<String> {
+        if let Some(scatter) = rule.scatter.as_ref() {
+            return Some(scatter.variable.clone());
+        }
+        let mut current = rule.name.as_str();
+        for _ in 0..8 {
+            let template = self.template_of(current)?;
+            if let Some(template_rule) = self
+                .rule_templates
+                .iter()
+                .find(|candidate| candidate.name == template)
+                && let Some(scatter) = template_rule.scatter.as_ref()
+            {
+                return Some(scatter.variable.clone());
+            }
+            current = template;
+        }
+        None
+    }
+
     /// Validate the group-level metadata vocabulary (issue #283).
     ///
     /// `reads_layout` is the documented second read dimension: sheet rows

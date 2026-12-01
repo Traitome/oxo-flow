@@ -735,12 +735,14 @@ impl WorkflowConfig {
             // Unbound `{values.name}` namespace references have no fan-out
             // source: warn (never error — same stance as unbound `{sample}`)
             // so the author notices before runtime. The binding model is
-            // shared with W041/E024 (review of issue #1477): a declared
-            // `[[values]]` table, a pair/group metadata column,
-            // `sample`/`group`, and a scatter variable all bind the
-            // namespaced form (`expand_values_namespace` resolves ANY combo
-            // key), so only a name no source supplies warns. Bare `{name}`
-            // is indistinguishable from engine placeholders (`{input}`,
+            // the SAME one E024 uses (`values_namespace_bound_names`): a
+            // declared `[[values]]` table, a pair/group metadata column,
+            // `sample`/`group`, an input_groups key, and a
+            // producer-discovered wildcard on a real consumer bind the
+            // namespaced form (`expand_values_namespace` resolves the
+            // combo keys) — a scatter variable does NOT, because the
+            // scatter pass is wildcard-only. Bare `{name}` is
+            // indistinguishable from engine placeholders (`{input}`,
             // `{threads}`) and stays silent.
             let mut namespace_bound: Option<std::collections::HashSet<String>> = None;
             let mut warned_value_ns: Vec<String> = Vec::new();
@@ -754,22 +756,8 @@ impl WorkflowConfig {
                     if has_table {
                         continue;
                     }
-                    let bound = namespace_bound.get_or_insert_with(|| {
-                        // The same vocabulary the E024 scan exempts: the
-                        // fan-out branch model plus the arbitrary wildcard
-                        // names a sample/pairs pattern can capture.
-                        let mut bound = self.fanout_bound_names(rule);
-                        for pattern in [
-                            self.workflow.sample_pattern.as_deref(),
-                            self.workflow.pairs_pattern.as_deref(),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        {
-                            bound.extend(crate::wildcard::extract_wildcards(pattern));
-                        }
-                        bound
-                    });
+                    let bound = namespace_bound
+                        .get_or_insert_with(|| self.values_namespace_bound_names(rule));
                     if bound.contains(&name) {
                         continue;
                     }

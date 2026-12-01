@@ -3785,11 +3785,15 @@ Everything else binds exactly like `shell`:
   operator generates the map/combine rules, and the generated rules also
   carry that combo, so bound names resolve on both the local and cluster
   paths.
-- `{values.<name>}` is the namespaced spelling of ANY fan-out binding,
-  not only `[[values]]` tables: a pair/group metadata column (e.g.
-  `{values.lane}` for `metadata = { lane = "L1" }`), `sample`/`group`, a
-  scatter variable, an `input_groups` key, or a discovered
-  `output_pattern` wildcard all resolve through it.
+- `{values.<name>}` is the namespaced spelling of a fan-out binding, not
+  only `[[values]]` tables: a pair/group metadata column (e.g.
+  `{values.lane}` for `metadata = { lane = "L1" }`), `sample`/`group`, an
+  `input_groups` key, or a discovered `output_pattern` wildcard on a real
+  consumer of that producer all resolve through it.
+- A **scatter variable binds only the bare `{variable}` form.** The
+  scatter pass expands wildcard placeholders only, so
+  `{values.<scatter_variable>}` is E024 while the bare
+  `{scatter_variable}` works.
 - A bare `{name}` that matches neither a declared `[[values]]` table nor
   a fan-out binding stays literal: it is indistinguishable from a
   legitimate shell brace program (e.g. `awk '{print $1}'`), so there is
@@ -3798,8 +3802,8 @@ Everything else binds exactly like `shell`:
   [E024](../reference/glossary.md#diagnostic-codes) in `validate`/`lint`
   and at the `run`/`dry-run` plan-time gate only when NO source can
   supply it: no declared `[[values]]` table, no fan-out binding of the
-  rule (metadata column, `sample`/`group`, scatter variable,
-  `input_groups` key, discovered producer wildcard), and not already
+  rule (metadata column, `sample`/`group`, `input_groups` key,
+  discovered producer wildcard on a real consumer), and not already
   bound by the generated instance combo. `validate --as-include` skips
   this E024: a fragment may reference a table or binding declared by the
   host workflow.

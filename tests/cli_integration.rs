@@ -13771,7 +13771,47 @@ fn values_namespace_binds_fanout_names_and_includes_skip() {
         "S1"
     );
 
-    // (d) `validate --as-include` skips the values-namespace E024 for a
+    // (d) scatter: the bare `{scatter_var}` binds per instance, but the
+    //     namespaced spelling is E024 — the scatter pass expands wildcard
+    //     placeholders only (re-review of #1477).
+    let (case, wf) = write_case(
+        "scatter-bare",
+        &[],
+        "[workflow]\nname = \"scatter-bare\"\n\n\
+         [[rules]]\nname = \"split\"\noutput = [\"chunks/{chunk}.txt\"]\n\
+         shell = \"echo {chunk} > {output}\"\n\
+         [rules.scatter]\nvariable = \"chunk\"\nvalues = [\"a\", \"b\"]\n",
+    );
+    assert_surface_matrix(&wf, &case, true, "scatter bare variable");
+    for value in ["a", "b"] {
+        assert_eq!(
+            fs::read_to_string(case.join(format!("chunks/{value}.txt")))
+                .expect("scatter output")
+                .trim(),
+            value
+        );
+    }
+
+    let (case, wf) = write_case(
+        "scatter-namespaced",
+        &[],
+        "[workflow]\nname = \"scatter-namespaced\"\n\n\
+         [[rules]]\nname = \"split\"\noutput = [\"chunks/{chunk}.txt\"]\n\
+         shell = \"echo {values.chunk} > {output}\"\n\
+         [rules.scatter]\nvariable = \"chunk\"\nvalues = [\"a\", \"b\"]\n",
+    );
+    let results = assert_surface_matrix(&wf, &case, false, "scatter values namespace");
+    for (command, out) in &results {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024")
+                || stderr.contains("engine-reserved placeholders with no binding"),
+            "{command}: {stderr}"
+        );
+        assert!(stderr.contains("values.chunk"), "{command}: {stderr}");
+    }
+
+    // (e) `validate --as-include` skips the values-namespace E024 for a
     //     fragment (a host workflow may declare the binding), but the
     //     reserved-token E024 stays in force in the same mode.
     let fragment = write_case(
