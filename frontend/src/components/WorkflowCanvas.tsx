@@ -391,13 +391,13 @@ export default function WorkflowCanvas({
     (changes: Parameters<typeof onNodesChange>[0]) => {
       onNodesChange(changes);
       const instance = rfInstance.current;
-      if (pendingFit.current && instance && changes.some((c) => c.type === 'dimensions')) {
+      if (pendingFit.current && instance && changes.getByType('dimensions').length > 0) {
         // A dimension batch is the earliest sign that measurement is
         // landing; the scheduler re-checks the whole batch before applying
         // (and keeps retrying if the pane is still zero-size).
         scheduleFit(instance);
       }
-      if (changes.some((c) => c.type === 'position' && c.dragging === false)) {
+      if (changes.getByType('position').some((c) => c.dragging === false)) {
         const saved = positionsStore.load(scopeKey);
         for (const n of nodes) {
           saved[n.id] = n.position;
