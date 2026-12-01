@@ -105,7 +105,12 @@ fn derive_meta(
     let mut tools: Vec<String> = cfg
         .rules
         .iter()
-        .flat_map(|rule| rule_tools(&rule.environment))
+        .flat_map(|rule| {
+            cfg.resolve_environment(rule)
+                .as_ref()
+                .map(rule_tools)
+                .unwrap_or_default()
+        })
         .collect();
     tools.sort();
     tools.dedup();
@@ -152,9 +157,12 @@ fn derive_meta(
     // Environment backend distribution (system/conda/docker/…).
     let mut environments: BTreeMap<String, usize> = BTreeMap::new();
     for rule in &cfg.rules {
-        *environments
-            .entry(rule.environment.kind().to_string())
-            .or_insert(0) += 1;
+        let kind = cfg
+            .resolve_environment(rule)
+            .unwrap_or_default()
+            .kind()
+            .to_string();
+        *environments.entry(kind).or_insert(0) += 1;
     }
 
     // [config] keys, excluding engine-injected keys — the run-time churn

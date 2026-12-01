@@ -95,7 +95,14 @@ oxo-flow info [OPTIONS] <WORKFLOW>
   key itself. Include files contribute descriptions too (first definition
   wins; include failures are silently skipped).
 - **`tools`** — conda/mamba environment YAML stems and container image names
-  (registry path and tag stripped), deduped and sorted.
+  (registry path and tag stripped), deduped and sorted. Derived from each
+  rule's **effective** environment — its own `[rules.environment]`, the
+  `[env_groups.<name>]` selected by `env_group`, or `[defaults] environment`
+  — through the same resolver the executor uses, so a grouped or defaulted
+  backend is never misreported as `system`.
+- **`environments`** — rule counts per environment backend, over the same
+  effective environments: a rule selecting `[env_groups.<name>]` counts as
+  the group's backend, not `system`.
 - **`resources`** — max threads/memory across rules on the defaults-applied
   view (the same value the engine uses at run time), in the winning rule's
   original string format.
