@@ -1,24 +1,24 @@
 {
-  "generated_at": "2026-11-16T11:04:56Z",
+  "generated_at": "2026-12-01T20:54:33Z",
   "sources": {
     "bioconda_tools": {
       "auto": true,
-      "count": 6688,
+      "count": 6821,
       "data_file": "bioconda_tools.jsonl",
       "description": "",
-      "excluded": 6225,
-      "generated_at": "2026-11-16T10:44:43Z",
+      "excluded": 6231,
+      "generated_at": "2026-12-01T20:33:50Z",
       "url": "https://conda.anaconda.org/bioconda/channeldata.json"
     },
     "biotools_overlay": {
       "auto": true,
-      "count": 1943,
+      "count": 1942,
       "data_file": "biotools_overlay.jsonl",
       "description": "",
-      "generated_at": "2026-11-16T11:03:20Z",
-      "seen": 32332,
+      "generated_at": "2026-12-01T20:52:36Z",
+      "seen": 32334,
       "stop_reason": "max-pages reached",
-      "targets": 8527,
+      "targets": 8684,
       "url": "https://bio.tools/api/tool/"
     },
     "commercial_tools": {
@@ -27,7 +27,7 @@
       "count": 25,
       "data_file": "commercial_tools.jsonl",
       "description": "",
-      "generated_at": "2026-11-16T11:03:23Z",
+      "generated_at": "2026-12-01T20:52:40Z",
       "kinds": [
         "github-releases",
         "manual",
@@ -40,17 +40,17 @@
       "count": 839,
       "data_file": "edam_terms.jsonl",
       "description": "",
-      "generated_at": "2026-11-16T11:03:23Z",
+      "generated_at": "2026-12-01T20:52:41Z",
       "license": "CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)",
       "records": 835,
       "url": "https://github.com/edamontology/edamontology"
     },
     "nfcore_modules": {
       "auto": true,
-      "count": 2151,
+      "count": 2175,
       "data_file": "nfcore_modules.jsonl",
       "description": "",
-      "generated_at": "2026-11-16T11:04:37Z",
+      "generated_at": "2026-12-01T20:54:11Z",
       "url": "https://github.com/nf-core/modules"
     },
     "pipeline_graph": {
@@ -58,7 +58,7 @@
       "count": 543,
       "data_file": "pipeline_graph.jsonl",
       "description": "",
-      "generated_at": "2026-11-16T11:04:45Z",
+      "generated_at": "2026-12-01T20:54:19Z",
       "stats": {
         "edges": 465,
         "nodes": 78,
@@ -73,7 +73,7 @@
       "count": 77,
       "data_file": "skillgraph_docs.jsonl",
       "description": "full SKILL.md docs per skill, served via lookup_doc",
-      "generated_at": "2026-11-16T11:04:44Z",
+      "generated_at": "2026-12-01T20:54:19Z",
       "url": "https://skillgraph.pipette.bio/mcp"
     },
     "skills_index": {
@@ -82,7 +82,7 @@
       "data_file": "skills_index.jsonl",
       "description": "",
       "domains": 64,
-      "generated_at": "2026-11-16T11:04:56Z",
+      "generated_at": "2026-12-01T20:54:33Z",
       "url": "https://github.com/GPTomics/bioSkills"
     }
   }
