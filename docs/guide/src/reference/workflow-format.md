@@ -1267,10 +1267,12 @@ against the CPU count from `num_cpus::get()` and the host's total RAM from
 `sysinfo`, not against the executor's pool ceilings. It does not apply
 `--max-threads`/`--max-memory` or `[resource_budget]` caps, and its memory
 figure excludes the pool's swap and cgroup adjustments. The two can therefore
-disagree: 8 threads under `--max-threads 4` is clamped to the pool and runs
-alone without an advisory, while 9G on 8G RAM + 8G swap prints the host-RAM
-warning yet can still run beside a 6G rule. Treat the advisory as a host-fit
-hint; the pool is the scheduling truth.
+disagree: on a host whose `num_cpus::get()` reports at least 8 threads, 8
+threads under `--max-threads 4` is clamped to the pool and runs alone without
+an advisory; on a host with 8G RAM + 8G swap and no tighter cgroup memory
+limit (so the pool stays at 16G), 9G prints the host-RAM warning yet can
+still run beside a 6G rule. Treat the advisory as a host-fit hint; the pool
+is the scheduling truth.
 
 **Not enforced locally:**
 
