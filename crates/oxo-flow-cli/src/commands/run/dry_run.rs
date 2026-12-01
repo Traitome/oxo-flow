@@ -501,6 +501,16 @@ async fn dry_run_command_inner(
         let rule = config
             .get_rule(rule_name)
             .ok_or_else(|| anyhow::anyhow!("rule '{}' not found", rule_name))?;
+        // Merge this instance's own fan-out bindings exactly as the
+        // executor's spawn path does (`execute_rule_with_bindings`), so
+        // the preview renders the command that will actually run — a
+        // transform map/combine shell keeps its authored metadata tokens
+        // ({log}, …) and resolves them from the carried combo
+        // (issue #1470).
+        let mut rule_scope = wildcard_values.clone();
+        for (key, value) in config.instance_bindings(rule_name) {
+            rule_scope.insert(key, value);
+        }
         let status_text = preview
             .plan
             .iter()
@@ -541,9 +551,7 @@ async fn dry_run_command_inner(
             let expanded_outputs: Vec<String> = rule
                 .output
                 .iter()
-                .map(|o| {
-                    oxo_flow_core::executor::checkpoint::expand_config_in_path(o, &wildcard_values)
-                })
+                .map(|o| oxo_flow_core::executor::checkpoint::expand_config_in_path(o, &rule_scope))
                 .collect();
             eprintln!("     outputs: {:?}", expanded_outputs);
         }
@@ -552,7 +560,7 @@ async fn dry_run_command_inner(
             let expanded = oxo_flow_core::executor::process::render_shell_command(
                 cmd,
                 rule,
-                &wildcard_values,
+                &rule_scope,
                 preview_limits,
             );
             // Mask sensitive values (issue #99 B1): the plan print is a log

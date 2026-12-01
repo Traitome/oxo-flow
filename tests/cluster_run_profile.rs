@@ -252,6 +252,67 @@ fn run_profile_slurm_submits_tracks_and_records() {
     }
 }
 
+/// Issue #1470 review: the cluster path must render each instance with its
+/// own fan-out bindings — the same merged scope `execute_rule_with_bindings`
+/// and the dry-run preview use. A transform map/combine shell keeps the
+/// authored `{log}` token, so without the merge the pre-submit
+/// placeholder gate rejected jobs the local executor runs successfully.
+#[test]
+fn run_profile_renders_transform_fanout_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("raw")).unwrap();
+    std::fs::write(root.join("raw/S1.txt"), "hi\n").unwrap();
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        r#"[workflow]
+name = "cluster-transform"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1"]
+metadata = { log = "sample-log" }
+
+[[rules]]
+name = "merge_cohort"
+input = ["raw/{sample}.txt"]
+output = ["merged/{sample}.txt"]
+transform = { split = { by = "part", values = ["a"] }, map = "echo {log} > {output}", combine = { shell = "echo {log} > {output}" } }
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(root.join("profiles/slurm.toml"), CLUSTER_PROFILE).unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        out.status.success(),
+        "cluster run failed (the pre-submit gate rejected a rendered \
+         command the local path executes):\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Both generated stages were submitted, and each submitted script
+    // carries the metadata value — never the literal token.
+    assert_eq!(
+        submitted_rules(root),
+        vec!["merge_cohort_cohort_S1_a", "merge_cohort_cohort_S1_combine"]
+    );
+    let jobs = root.join(".oxo-flow/runs/latest/jobs");
+    for rule in ["merge_cohort_cohort_S1_a", "merge_cohort_cohort_S1_combine"] {
+        let script = std::fs::read_to_string(jobs.join(rule).join("job.sh"))
+            .unwrap_or_else(|err| panic!("no job.sh for {rule}: {err}"));
+        assert!(script.contains("echo sample-log"), "{rule}: {script}");
+        assert!(!script.contains("echo {log}"), "{rule}: {script}");
+    }
+    for file in [".oxo-flow/chunks/part/a.txt", "merged/S1.txt"] {
+        let content = std::fs::read_to_string(root.join(file))
+            .unwrap_or_else(|err| panic!("{file} was not produced: {err}"));
+        assert_eq!(content.trim(), "sample-log", "{file}");
+    }
+}
+
 /// The parity contract: from identical state, the cluster path submits
 /// exactly the set the local path executes.
 #[test]
