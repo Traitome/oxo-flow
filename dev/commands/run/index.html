@@ -6203,7 +6203,11 @@ a reserved token can never be substituted. <code>{log[N]}</code> with N &gt; 0 i
 rejected because only <code>{log}</code>/<code>{log[0]}</code> are rendered. A fan-out wildcard
 named like a reserved token (scatter variable, <code>[[sample_groups]]</code>
 metadata column, <code>[[pairs]]</code> key, <code>[[values]]</code> table, pattern capture)
-binds it during expansion and suppresses the finding. <code>validate</code>/<code>lint</code>
+binds it during expansion and suppresses the finding — but only when
+EVERY combo the rule fans out over binds it, so a metadata column
+declared on just some <code>[[sample_groups]]</code>/<code>[[pairs]]</code> entries is not
+exempt for the instances that lack it (the model follows the combos that
+actually materialize, including a per-rule <code>when</code> filter). <code>validate</code>/<code>lint</code>
 report the same predicate as the static E024 error, and web admission
 rejects it with the same <code>400 RUN_ERROR</code>.</p>
 <p>Unlike the E005 gate above, this one <strong>honors the migration escape

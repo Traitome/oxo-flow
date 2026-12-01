@@ -5479,7 +5479,9 @@ parameter only when a rendered command uses <code>{params.&lt;key&gt;}</code>, e
 fan-out actually binds (<code>scatter = { variable = "log", … }</code>, a
 <code>[[sample_groups]]</code> metadata column named <code>log</code>, a <code>[[values]]</code> table) is
 not flagged — the per-instance bindings recorded by expansion are part of
-the model. The documented <code>[engine] strict_placeholders = false</code> escape
+the model, and the exemption holds only when EVERY combo the rule fans out
+over binds it (a column declared on just some <code>[[sample_groups]]</code>/<code>[[pairs]]</code>
+entries is not exempt). The documented <code>[engine] strict_placeholders = false</code> escape
 hatch is honored exactly as the CLI honors it (the workflow is admitted and
 the spawned CLI executes with the literal tokens). The exception is a bare
 <code>{log}</code>/<code>{memory}</code>/<code>{chunks}</code>/<code>{threads}</code>/<code>{effective_threads}</code>/<code>{effective_memory_mb}</code>/<code>{input}</code>/<code>{output}</code>
