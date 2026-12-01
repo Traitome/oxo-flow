@@ -40,6 +40,28 @@ fn run(dir: &Path, extra: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+/// Run a resume that must reach the engine, tolerating the short window in
+/// which the interrupted run's forked child still holds the workdir flock
+/// until it execs (CLOEXEC closes the inherited FD at exec; under load the
+/// fork→exec window can outlive the parent — issue #1475). Retries only the
+/// specific "workdir is locked" diagnostic, with a bounded deadline so a
+/// genuinely stuck lock still fails the test.
+fn run_after_lock_release(dir: &Path, extra: &[&str]) -> std::process::Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let out = run(dir, extra);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() || !stderr.contains("workdir is locked") {
+            return out;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "workdir lock never released: {stderr}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 fn cp_text(dir: &Path) -> String {
     std::fs::read_to_string(dir.join(".oxo-flow/checkpoint.json")).unwrap()
 }
@@ -154,8 +176,9 @@ fn sigterm_records_inflight_rule_failed_and_resume_reruns_it() {
         "the interrupted rule must not leave a completed output"
     );
 
-    // `slow` is now a failed rule — `--resume-failed` must re-run it.
-    let out = run(dir.path(), &["--resume-failed"]);
+    // `slow` is now a failed rule — `--resume-failed` must re-run it. The
+    // killed run's forked child may still hold the flock until it execs.
+    let out = run_after_lock_release(dir.path(), &["--resume-failed"]);
     assert!(
         out.status.success(),
         "resume failed: {}",
@@ -190,8 +213,9 @@ fn sigkill_leaves_running_mark_and_resume_reruns_it() {
     );
 
     // Resume: the stale `running` entry is cleared and the rule re-runs —
-    // it is NEVER silently treated as completed.
-    let out = run(dir.path(), &[]);
+    // it is NEVER silently treated as completed. The SIGKILL may still leave
+    // a forked child holding the flock until it execs (issue #1475).
+    let out = run_after_lock_release(dir.path(), &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("died with it and will re-run"),
