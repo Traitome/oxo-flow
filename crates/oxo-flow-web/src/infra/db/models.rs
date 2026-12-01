@@ -104,13 +104,21 @@ pub struct StaleRunLease {
     pub started_at: Option<String>,
 }
 
+/// Run statuses that are terminal — final and never overwritable.
+///
+/// The single list behind [`is_terminal_run_status`] and the shared
+/// `record_run_terminal` SQL predicate (rendered as a `NOT IN` list in
+/// `infra::db::sql::runs`), so the Rust predicate and the SQL filter cannot
+/// drift apart.
+pub const TERMINAL_RUN_STATUSES: [&str; 3] = ["completed", "failed", "cancelled"];
+
 /// Whether a run status is terminal — final and never overwritable.
 ///
 /// Single definition shared by the handlers and the storage layer's
 /// `record_run_terminal` predicate (which spells the same set in SQL), so a
 /// cancel and a late failure can never both "win".
 pub fn is_terminal_run_status(status: &str) -> bool {
-    matches!(status, "completed" | "failed" | "cancelled")
+    TERMINAL_RUN_STATUSES.contains(&status)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

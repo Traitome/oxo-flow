@@ -17,6 +17,7 @@ use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use super::models;
+use super::sql::{SqlDialect, quota as quota_sql, runs as run_sql};
 use super::{Paginated, Pagination, StorageBackend};
 
 /// Global PostgreSQL connection pool.
@@ -168,9 +169,10 @@ impl PostgresBackend {
     ) -> Result<bool, String> {
         // Only internal constants and the compile-time guard column name
         // are interpolated; every value is bound.
-        let result = sqlx::query(sqlx::AssertSqlSafe(
-            crate::infra::db::guarded_run_insert_sql(guard_column, |i| format!("${i}")),
-        ))
+        let result = sqlx::query(sqlx::AssertSqlSafe(run_sql::guarded_run_insert_sql(
+            SqlDialect::Postgres,
+            guard_column,
+        )))
         .bind(&run.id)
         .bind(&run.user_id)
         .bind(&run.pipeline_id)
@@ -1175,8 +1177,8 @@ impl StorageBackend for PostgresBackend {
             },
         };
 
-        sqlx::query(sqlx::AssertSqlSafe(crate::infra::db::plain_run_insert_sql(
-            |i| format!("${i}"),
+        sqlx::query(sqlx::AssertSqlSafe(run_sql::plain_run_insert_sql(
+            SqlDialect::Postgres,
         )))
         .bind(&row.id)
         .bind(&row.user_id)
@@ -1219,38 +1221,23 @@ impl StorageBackend for PostgresBackend {
 
     async fn update_run_status(&self, id: &str, status: &str, phase: &str) -> Result<(), String> {
         let now = Self::now();
-        let is_terminal = status == "completed" || status == "failed" || status == "cancelled";
-        if is_terminal {
-            sqlx::query("UPDATE runs SET status = $1, phase = $2, finished_at = $3 WHERE id = $4")
-                .bind(status)
-                .bind(phase)
-                .bind(&now)
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        } else if status == "running" {
-            // COALESCE keeps the original start time across pause/resume
-            // (see the SQLite twin for the rationale).
-            sqlx::query(
-                "UPDATE runs SET status = $1, phase = $2, started_at = COALESCE(started_at, $3) WHERE id = $4",
-            )
-                .bind(status)
-                .bind(phase)
-                .bind(&now)
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        } else {
-            sqlx::query("UPDATE runs SET status = $1, phase = $2 WHERE id = $3")
-                .bind(status)
-                .bind(phase)
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
+        // Terminal targets stamp finished_at; a `running` target fills
+        // started_at only when absent (COALESCE), so a resume after pause
+        // keeps the original start time (see the SQLite twin for the
+        // rationale).
+        let write = run_sql::RunStatusWrite::for_target(status);
+        let sql = run_sql::update_run_status_sql(SqlDialect::Postgres, write);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(status)
+            .bind(phase);
+        if write != run_sql::RunStatusWrite::Other {
+            query = query.bind(&now);
         }
+        query
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1264,42 +1251,12 @@ impl StorageBackend for PostgresBackend {
         // Compare-and-set (RB-07 / #1256) — the PostgreSQL twin of the
         // SQLite implementation; see that one for the rationale.
         debug_assert!(!from.is_empty(), "transition_run_status needs a from set");
-        let terminal = models::is_terminal_run_status(to);
-        // Placeholder numbering: status/phase always bind first, then the
-        // optional timestamp, then id, then the `status IN (…)` origins.
-        let ts_bind = if terminal || to == "running" {
-            Some(3)
-        } else {
-            None
-        };
-        let id_bind = if ts_bind.is_some() { 4 } else { 3 };
-        let mut counter = id_bind + 1;
-        let marks = from
-            .iter()
-            .map(|_| {
-                let s = format!("${counter}");
-                counter += 1;
-                s
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = if terminal {
-            format!(
-                "UPDATE runs SET status = $1, phase = $2, finished_at = $3 \
-                 WHERE id = $4 AND status IN ({marks})"
-            )
-        } else if to == "running" {
-            format!(
-                "UPDATE runs SET status = $1, phase = $2, started_at = COALESCE(started_at, $3) \
-                 WHERE id = $4 AND status IN ({marks})"
-            )
-        } else {
-            format!("UPDATE runs SET status = $1, phase = $2 WHERE id = $3 AND status IN ({marks})")
-        };
+        let write = run_sql::RunStatusWrite::for_target(to);
+        let sql = run_sql::transition_run_status_sql(SqlDialect::Postgres, write, from.len());
         // Safe: every dynamic fragment is a fixed SQL keyword or a `$N`
         // marker derived from `from.len()` — all values ride in binds.
         let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(to).bind(phase);
-        if ts_bind.is_some() {
+        if write != run_sql::RunStatusWrite::Other {
             q = q.bind(Self::now());
         }
         q = q.bind(id);
@@ -1311,11 +1268,13 @@ impl StorageBackend for PostgresBackend {
     }
 
     async fn get_run(&self, id: &str) -> Result<Option<models::RunRow>, String> {
-        sqlx::query_as::<_, models::RunRow>("SELECT * FROM runs WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| e.to_string())
+        sqlx::query_as::<_, models::RunRow>(sqlx::AssertSqlSafe(run_sql::get_run_sql(
+            SqlDialect::Postgres,
+        )))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
     }
 
     async fn list_runs(
@@ -1361,10 +1320,9 @@ impl StorageBackend for PostgresBackend {
         // The spawner also (re)takes ownership (issue #1402): a queued row
         // written before the lease migration or by a previous process is
         // adopted by the process that actually starts the CLI.
-        let res = sqlx::query(
-            "UPDATE runs SET status = 'running', phase = 'executing', started_at = $1, \
-             owner_instance = $2, heartbeat_at = $3 WHERE id = $4 AND status = 'queued'",
-        )
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::mark_run_running_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(started_at)
         .bind(crate::infra::run_lease::instance_id())
         .bind(crate::infra::run_lease::heartbeat_timestamp())
@@ -1376,22 +1334,25 @@ impl StorageBackend for PostgresBackend {
     }
 
     async fn update_run_pid(&self, id: &str, pid: i64) -> Result<(), String> {
-        sqlx::query("UPDATE runs SET pid = $1 WHERE id = $2")
-            .bind(pid)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        sqlx::query(sqlx::AssertSqlSafe(run_sql::update_run_pid_sql(
+            SqlDialect::Postgres,
+        )))
+        .bind(pid)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     async fn is_run_cancelled(&self, id: &str) -> Result<bool, String> {
-        let count: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM runs WHERE id = $1 AND status = 'cancelled'")
-                .bind(id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
+        let count: (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(run_sql::is_run_cancelled_sql(
+            SqlDialect::Postgres,
+        )))
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(count.0 > 0)
     }
 
@@ -1404,10 +1365,9 @@ impl StorageBackend for PostgresBackend {
     ) -> Result<bool, String> {
         // First terminal write wins (mirrors models::is_terminal_run_status):
         // cancel-vs-failed races must never rewrite an already-final row.
-        let res = sqlx::query(
-            "UPDATE runs SET status = $1, phase = $2, finished_at = $3 \
-             WHERE id = $4 AND status NOT IN ('completed', 'failed', 'cancelled')",
-        )
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::record_run_terminal_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(status)
         .bind(phase)
         .bind(finished_at)
@@ -1423,23 +1383,27 @@ impl StorageBackend for PostgresBackend {
         // terminal state instead of rewriting it, so a run a cancel (or a
         // later finalize) already settled still carries the reason (issue
         // #1112 / audit RB-05).
-        let res = sqlx::query("UPDATE runs SET artifacts_incomplete = $1 WHERE id = $2")
-            .bind(reason)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let res = sqlx::query(sqlx::AssertSqlSafe(
+            run_sql::record_artifacts_incomplete_sql(SqlDialect::Postgres),
+        ))
+        .bind(reason)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(res.rows_affected() > 0)
     }
 
     async fn delete_run(&self, id: &str) -> Result<(), String> {
         // RB-03 (#1131): see the SQLite impl. `run_nodes` cascades through its
         // `REFERENCES runs(id) ON DELETE CASCADE` FK.
-        let res = sqlx::query("DELETE FROM runs WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::delete_run_sql(
+            SqlDialect::Postgres,
+        )))
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         if res.rows_affected() == 0 {
             return Err(format!("run {id} not found"));
         }
@@ -1447,11 +1411,13 @@ impl StorageBackend for PostgresBackend {
     }
 
     async fn get_run_pid(&self, id: &str) -> Result<Option<i64>, String> {
-        let row: Option<(Option<i64>,)> = sqlx::query_as("SELECT pid FROM runs WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let row: Option<(Option<i64>,)> = sqlx::query_as(sqlx::AssertSqlSafe(
+            run_sql::get_run_pid_sql(SqlDialect::Postgres),
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(row.and_then(|r| r.0))
     }
 
@@ -2721,11 +2687,9 @@ impl StorageBackend for PostgresBackend {
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
         // The reservation insert is the idempotency gate: a run id that is
         // already reserved is a replay, not a second admission.
-        let reserved = sqlx::query(
-            "INSERT INTO quota_reservations \
-             (run_id, user_id, threads, memory_mb, created_at) \
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (run_id) DO NOTHING",
-        )
+        let reserved = sqlx::query(sqlx::AssertSqlSafe(quota_sql::reservation_insert_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(run_id)
         .bind(user_id)
         .bind(i64::from(threads))
@@ -2745,29 +2709,9 @@ impl StorageBackend for PostgresBackend {
         // VALUES insert would admit an over-limit first run — the exact
         // drift quota::evaluate rejects). The condition and the increment
         // cannot be split by a concurrent admission (RB-09).
-        let admitted = sqlx::query(
-            "INSERT INTO quota_usage \
-             (user_id, active_runs, used_threads, used_memory_mb, runs_today, window_started_at) \
-             SELECT $1, 1, $2, $3, 1, $4 \
-             WHERE 1 <= $5 \
-               AND $2 <= $6 \
-               AND $3 <= $7 \
-               AND 1 <= $8 \
-             ON CONFLICT (user_id) DO UPDATE SET \
-                 active_runs = quota_usage.active_runs + 1, \
-                 used_threads = quota_usage.used_threads + EXCLUDED.used_threads, \
-                 used_memory_mb = quota_usage.used_memory_mb + EXCLUDED.used_memory_mb, \
-                 runs_today = CASE WHEN quota_usage.window_started_at <= $9 THEN 1 \
-                                   ELSE quota_usage.runs_today + 1 END, \
-                 window_started_at = CASE WHEN quota_usage.window_started_at <= $9 \
-                                          THEN EXCLUDED.window_started_at \
-                                          ELSE quota_usage.window_started_at END \
-             WHERE quota_usage.active_runs + 1 <= $10 \
-               AND quota_usage.used_threads + EXCLUDED.used_threads <= $11 \
-               AND quota_usage.used_memory_mb + EXCLUDED.used_memory_mb <= $12 \
-               AND (CASE WHEN quota_usage.window_started_at <= $9 THEN 1 \
-                         ELSE quota_usage.runs_today + 1 END) <= $13",
-        )
+        let admitted = sqlx::query(sqlx::AssertSqlSafe(quota_sql::usage_upsert_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(user_id)
         .bind(i64::from(threads))
         .bind(memory_mb as i64)
@@ -2803,10 +2747,9 @@ impl StorageBackend for PostgresBackend {
         // The DELETE ... RETURNING is both the reservation lookup and the
         // release gate: a concurrent release that already removed the row
         // returns nothing here and must not decrement again.
-        let reservation: Option<(String, i64, i64)> = sqlx::query_as(
-            "DELETE FROM quota_reservations WHERE run_id = $1 \
-             RETURNING user_id, threads, memory_mb",
-        )
+        let reservation: Option<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(
+            quota_sql::reservation_delete_sql(SqlDialect::Postgres),
+        ))
         .bind(run_id)
         .fetch_optional(&mut *tx)
         .await
@@ -2815,13 +2758,9 @@ impl StorageBackend for PostgresBackend {
             tx.commit().await.map_err(|e| e.to_string())?;
             return Ok(false);
         };
-        sqlx::query(
-            "UPDATE quota_usage SET \
-                 active_runs = CASE WHEN active_runs > 0 THEN active_runs - 1 ELSE 0 END, \
-                 used_threads = CASE WHEN used_threads >= $1 THEN used_threads - $1 ELSE 0 END, \
-                 used_memory_mb = CASE WHEN used_memory_mb >= $2 THEN used_memory_mb - $2 ELSE 0 END \
-             WHERE user_id = $3",
-        )
+        sqlx::query(sqlx::AssertSqlSafe(quota_sql::usage_release_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(threads)
         .bind(memory_mb)
         .bind(&user_id)
@@ -2845,16 +2784,9 @@ impl StorageBackend for PostgresBackend {
         &self,
         config: &crate::infra::quota::QuotaConfig,
     ) -> Result<(), String> {
-        sqlx::query(
-            "INSERT INTO quota_config \
-             (id, max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day) \
-             VALUES (1, $1, $2, $3, $4) \
-             ON CONFLICT (id) DO UPDATE SET \
-                 max_concurrent_runs = EXCLUDED.max_concurrent_runs, \
-                 max_total_threads = EXCLUDED.max_total_threads, \
-                 max_total_memory_mb = EXCLUDED.max_total_memory_mb, \
-                 max_runs_per_day = EXCLUDED.max_runs_per_day",
-        )
+        sqlx::query(sqlx::AssertSqlSafe(quota_sql::config_upsert_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(i64::from(config.max_concurrent_runs))
         .bind(i64::from(config.max_total_threads))
         .bind(config.max_total_memory_mb as i64)
@@ -2866,33 +2798,19 @@ impl StorageBackend for PostgresBackend {
     }
 
     async fn load_quota_config(&self) -> Result<Option<crate::infra::quota::QuotaConfig>, String> {
-        let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(
-            "SELECT max_concurrent_runs, max_total_threads, max_total_memory_mb, \
-             max_runs_per_day FROM quota_config WHERE id = 1",
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok(row.map(
-            |(runs, threads, memory, per_day)| crate::infra::quota::QuotaConfig {
-                max_concurrent_runs: runs.max(0) as u32,
-                max_total_threads: threads.max(0) as u32,
-                max_total_memory_mb: memory.max(0) as u64,
-                max_runs_per_day: per_day.max(0) as u32,
-            },
-        ))
+        let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(quota_sql::CONFIG_SELECT_SQL)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(quota_sql::config_from_row(row))
     }
 
     async fn quota_stale_reservations(&self) -> Result<Vec<String>, String> {
-        let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT qr.run_id FROM quota_reservations qr \
-             WHERE NOT EXISTS ( \
-                 SELECT 1 FROM runs r WHERE r.id = qr.run_id \
-                   AND r.status IN ('queued', 'running', 'paused'))",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        let rows: Vec<(String,)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(quota_sql::stale_reservations_sql()))
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
@@ -2903,12 +2821,9 @@ impl StorageBackend for PostgresBackend {
         heartbeat_at: &str,
         stale_before: &str,
     ) -> Result<bool, String> {
-        let res = sqlx::query(
-            "UPDATE runs SET owner_instance = $1, heartbeat_at = $2 \
-             WHERE id = $3 AND status IN ('queued', 'running', 'paused') \
-               AND (owner_instance IS NULL OR owner_instance = $1 \
-                    OR heartbeat_at IS NULL OR heartbeat_at < $4)",
-        )
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::claim_run_owner_sql(
+            SqlDialect::Postgres,
+        )))
         .bind(instance_id)
         .bind(heartbeat_at)
         .bind(run_id)
@@ -2929,15 +2844,7 @@ impl StorageBackend for PostgresBackend {
             return Ok(0);
         }
         // Only the placeholder numbers are generated; every value is bound.
-        let marks = (3..3 + run_ids.len())
-            .map(|i| format!("${i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "UPDATE runs SET heartbeat_at = $1 \
-             WHERE owner_instance = $2 AND status IN ('queued', 'running', 'paused') \
-               AND id IN ({marks})"
-        );
+        let sql = run_sql::heartbeat_runs_sql(SqlDialect::Postgres, run_ids.len());
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(heartbeat_at)
             .bind(instance_id);
@@ -2957,13 +2864,9 @@ impl StorageBackend for PostgresBackend {
         // (UTC RFC 3339 with a fixed `+00:00` suffix), so the TEXT
         // comparison orders chronologically. Self-owned rows are included;
         // the reaper filters the ones it is still monitoring.
-        sqlx::query_as::<_, models::StaleRunLease>(
-            "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
-             WHERE status IN ('queued', 'running', 'paused') \
-               AND owner_instance IS NOT NULL \
-               AND heartbeat_at IS NOT NULL AND heartbeat_at < $1 \
-             ORDER BY heartbeat_at ASC LIMIT $2",
-        )
+        sqlx::query_as::<_, models::StaleRunLease>(sqlx::AssertSqlSafe(
+            run_sql::stale_run_leases_sql(SqlDialect::Postgres),
+        ))
         .bind(cutoff)
         .bind(i64::from(limit))
         .fetch_all(&self.pool)
@@ -2981,26 +2884,15 @@ async fn read_quota_usage(
     user_id: &str,
     now_ms: i64,
 ) -> Result<crate::infra::quota::QuotaUsage, String> {
-    let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT active_runs, used_threads, used_memory_mb, \
-         CASE WHEN window_started_at <= $1 THEN 0 ELSE runs_today END \
-         FROM quota_usage WHERE user_id = $2",
-    )
+    let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(
+        quota_sql::usage_select_sql(SqlDialect::Postgres),
+    ))
     .bind(now_ms - crate::infra::quota::QUOTA_WINDOW_MS)
     .bind(user_id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(|e| e.to_string())?;
-    Ok(
-        row.map_or_else(Default::default, |(active, threads, memory, today)| {
-            crate::infra::quota::QuotaUsage {
-                active_runs: active.max(0) as u32,
-                used_threads: threads.max(0) as u32,
-                used_memory_mb: memory.max(0) as u64,
-                runs_today: today.max(0) as u32,
-            }
-        }),
-    )
+    Ok(quota_sql::usage_from_row(row))
 }
 
 // Live-PostgreSQL smoke tests (issue #207 evidence upgrade). Compiled only

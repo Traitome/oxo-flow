@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use uuid::Uuid;
 
 use super::models;
+use super::sql::{SqlDialect, quota as quota_sql, runs as run_sql};
 use super::{Paginated, Pagination, StorageBackend};
 
 /// Global SQLite connection pool for backward compatibility.
@@ -83,9 +84,10 @@ async fn insert_run_guarded(
     // The only interpolated pieces are this module's constants and the
     // caller-supplied column NAME (`workdir` / `pipeline_id`, compile-time
     // literals at every call site); all values stay bound.
-    let result = sqlx::query(sqlx::AssertSqlSafe(
-        crate::infra::db::guarded_run_insert_sql(guard_column, |_| "?".to_string()),
-    ))
+    let result = sqlx::query(sqlx::AssertSqlSafe(run_sql::guarded_run_insert_sql(
+        SqlDialect::Sqlite,
+        guard_column,
+    )))
     .bind(&run.id)
     .bind(&run.user_id)
     .bind(&run.pipeline_id)
@@ -1358,8 +1360,8 @@ impl StorageBackend for SqliteBackend {
             },
         };
 
-        sqlx::query(sqlx::AssertSqlSafe(crate::infra::db::plain_run_insert_sql(
-            |_| "?".to_string(),
+        sqlx::query(sqlx::AssertSqlSafe(run_sql::plain_run_insert_sql(
+            SqlDialect::Sqlite,
         )))
         .bind(&row.id)
         .bind(&row.user_id)
@@ -1396,50 +1398,34 @@ impl StorageBackend for SqliteBackend {
 
     async fn update_run_status(&self, id: &str, status: &str, phase: &str) -> Result<(), String> {
         let now = Self::now();
-        // If transitioning to a terminal state, set finished_at
-        let is_terminal = status == "completed" || status == "failed" || status == "cancelled";
-        if is_terminal {
-            sqlx::query("UPDATE runs SET status = ?, phase = ?, finished_at = ? WHERE id = ?")
-                .bind(status)
-                .bind(phase)
-                .bind(&now)
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        } else if status == "running" {
-            // Set started_at when the run begins. A resume after pause
-            // re-enters this branch — COALESCE keeps the original start
-            // time so duration math reflects the whole run, not the last
-            // segment.
-            sqlx::query(
-                "UPDATE runs SET status = ?, phase = ?, started_at = COALESCE(started_at, ?) WHERE id = ?",
-            )
-                .bind(status)
-                .bind(phase)
-                .bind(&now)
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        } else {
-            sqlx::query("UPDATE runs SET status = ?, phase = ? WHERE id = ?")
-                .bind(status)
-                .bind(phase)
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
+        // Terminal targets stamp finished_at; a `running` target fills
+        // started_at only when absent (COALESCE), so a resume after pause
+        // keeps the original start time and duration math reflects the whole
+        // run, not the last segment.
+        let write = run_sql::RunStatusWrite::for_target(status);
+        let sql = run_sql::update_run_status_sql(SqlDialect::Sqlite, write);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(status)
+            .bind(phase);
+        if write != run_sql::RunStatusWrite::Other {
+            query = query.bind(&now);
         }
+        query
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     async fn get_run(&self, id: &str) -> Result<Option<models::RunRow>, String> {
-        sqlx::query_as::<_, models::RunRow>("SELECT * FROM runs WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| e.to_string())
+        sqlx::query_as::<_, models::RunRow>(sqlx::AssertSqlSafe(run_sql::get_run_sql(
+            SqlDialect::Sqlite,
+        )))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
     }
 
     async fn list_runs(
@@ -1486,10 +1472,9 @@ impl StorageBackend for SqliteBackend {
         // the lease migration, or inserted by a previous process in a
         // rolling upgrade, is adopted by the process that actually starts
         // the CLI (issue #1402).
-        let res = sqlx::query(
-            "UPDATE runs SET status = 'running', phase = 'executing', started_at = ?, \
-             owner_instance = ?, heartbeat_at = ? WHERE id = ? AND status = 'queued'",
-        )
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::mark_run_running_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(started_at)
         .bind(crate::infra::run_lease::instance_id())
         .bind(crate::infra::run_lease::heartbeat_timestamp())
@@ -1513,28 +1498,12 @@ impl StorageBackend for SqliteBackend {
         // Empty `from` is a programming error — a transition with no
         // admissible origin can never move a row.
         debug_assert!(!from.is_empty(), "transition_run_status needs a from set");
-        // Placeholder for the `status IN (…)` tail, one `?` per origin.
-        let marks = std::iter::repeat_n("?", from.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let terminal = models::is_terminal_run_status(to);
-        let sql = if terminal {
-            format!(
-                "UPDATE runs SET status = ?, phase = ?, finished_at = ? \
-                 WHERE id = ? AND status IN ({marks})"
-            )
-        } else if to == "running" {
-            format!(
-                "UPDATE runs SET status = ?, phase = ?, started_at = COALESCE(started_at, ?) \
-                 WHERE id = ? AND status IN ({marks})"
-            )
-        } else {
-            format!("UPDATE runs SET status = ?, phase = ? WHERE id = ? AND status IN ({marks})")
-        };
+        let write = run_sql::RunStatusWrite::for_target(to);
+        let sql = run_sql::transition_run_status_sql(SqlDialect::Sqlite, write, from.len());
         // Safe: every dynamic fragment is a fixed SQL keyword or a `?` count
         // derived from `from.len()` — all values ride in binds.
         let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(to).bind(phase);
-        if terminal || to == "running" {
+        if write != run_sql::RunStatusWrite::Other {
             q = q.bind(Self::now());
         }
         q = q.bind(id);
@@ -1546,22 +1515,25 @@ impl StorageBackend for SqliteBackend {
     }
 
     async fn update_run_pid(&self, id: &str, pid: i64) -> Result<(), String> {
-        sqlx::query("UPDATE runs SET pid = ? WHERE id = ?")
-            .bind(pid)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        sqlx::query(sqlx::AssertSqlSafe(run_sql::update_run_pid_sql(
+            SqlDialect::Sqlite,
+        )))
+        .bind(pid)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     async fn is_run_cancelled(&self, id: &str) -> Result<bool, String> {
-        let count: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM runs WHERE id = ? AND status = 'cancelled'")
-                .bind(id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
+        let count: (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(run_sql::is_run_cancelled_sql(
+            SqlDialect::Sqlite,
+        )))
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(count.0 > 0)
     }
 
@@ -1574,10 +1546,9 @@ impl StorageBackend for SqliteBackend {
     ) -> Result<bool, String> {
         // First terminal write wins (mirrors models::is_terminal_run_status):
         // cancel-vs-failed races must never rewrite an already-final row.
-        let res = sqlx::query(
-            "UPDATE runs SET status = ?, phase = ?, finished_at = ? \
-             WHERE id = ? AND status NOT IN ('completed', 'failed', 'cancelled')",
-        )
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::record_run_terminal_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(status)
         .bind(phase)
         .bind(finished_at)
@@ -1593,12 +1564,14 @@ impl StorageBackend for SqliteBackend {
         // terminal state instead of rewriting it, so a run a cancel (or a
         // later finalize) already settled still carries the reason (issue
         // #1112 / audit RB-05).
-        let res = sqlx::query("UPDATE runs SET artifacts_incomplete = ? WHERE id = ?")
-            .bind(reason)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let res = sqlx::query(sqlx::AssertSqlSafe(
+            run_sql::record_artifacts_incomplete_sql(SqlDialect::Sqlite),
+        ))
+        .bind(reason)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(res.rows_affected() > 0)
     }
 
@@ -1607,11 +1580,13 @@ impl StorageBackend for SqliteBackend {
         // row was inserted compensates by deleting the row, so a run that
         // never started cannot linger as a ghost `queued` row. `run_nodes`
         // cascades (FK ON DELETE CASCADE) under the pool's `foreign_keys=ON`.
-        let res = sqlx::query("DELETE FROM runs WHERE id = ?")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::delete_run_sql(
+            SqlDialect::Sqlite,
+        )))
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         if res.rows_affected() == 0 {
             return Err(format!("run {id} not found"));
         }
@@ -1619,11 +1594,13 @@ impl StorageBackend for SqliteBackend {
     }
 
     async fn get_run_pid(&self, id: &str) -> Result<Option<i64>, String> {
-        let row: Option<(Option<i64>,)> = sqlx::query_as("SELECT pid FROM runs WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| e.to_string())?;
+        let row: Option<(Option<i64>,)> = sqlx::query_as(sqlx::AssertSqlSafe(
+            run_sql::get_run_pid_sql(SqlDialect::Sqlite),
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
         Ok(row.and_then(|r| r.0))
     }
 
@@ -2895,15 +2872,14 @@ impl StorageBackend for SqliteBackend {
         let cutoff = now_ms - crate::infra::quota::QUOTA_WINDOW_MS;
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
         // The reservation insert is the idempotency gate: a run id that is
-        // already reserved is a replay, not a second admission. Scoped to
-        // the one constraint (`ON CONFLICT(run_id)`), exactly like the
-        // PostgreSQL statement — a bare `INSERT OR IGNORE` would map ANY
-        // constraint violation to "replay allowed".
-        let reserved = sqlx::query(
-            "INSERT INTO quota_reservations \
-             (run_id, user_id, threads, memory_mb, created_at) VALUES (?, ?, ?, ?, ?) \
-             ON CONFLICT(run_id) DO NOTHING",
-        )
+        // already reserved is a replay, not a second admission. The shared
+        // builder scopes the conflict target to the one constraint
+        // (`ON CONFLICT (run_id)`), exactly like the PostgreSQL statement —
+        // a bare `INSERT OR IGNORE` would map ANY constraint violation to
+        // "replay allowed".
+        let reserved = sqlx::query(sqlx::AssertSqlSafe(quota_sql::reservation_insert_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(run_id)
         .bind(user_id)
         .bind(i64::from(threads))
@@ -2925,29 +2901,9 @@ impl StorageBackend for SqliteBackend {
         // cannot be split by a concurrent admission (RB-09). The SELECT's
         // WHERE is also what disambiguates the upsert from the SELECT in
         // SQLite's grammar.
-        let admitted = sqlx::query(
-            "INSERT INTO quota_usage \
-             (user_id, active_runs, used_threads, used_memory_mb, runs_today, window_started_at) \
-             SELECT ?, 1, ?, ?, 1, ? \
-             WHERE 1 <= ? \
-               AND ? <= ? \
-               AND ? <= ? \
-               AND 1 <= ? \
-             ON CONFLICT(user_id) DO UPDATE SET \
-                 active_runs = quota_usage.active_runs + 1, \
-                 used_threads = quota_usage.used_threads + excluded.used_threads, \
-                 used_memory_mb = quota_usage.used_memory_mb + excluded.used_memory_mb, \
-                 runs_today = CASE WHEN quota_usage.window_started_at <= ? THEN 1 \
-                                   ELSE quota_usage.runs_today + 1 END, \
-                 window_started_at = CASE WHEN quota_usage.window_started_at <= ? \
-                                          THEN excluded.window_started_at \
-                                          ELSE quota_usage.window_started_at END \
-             WHERE quota_usage.active_runs + 1 <= ? \
-               AND quota_usage.used_threads + excluded.used_threads <= ? \
-               AND quota_usage.used_memory_mb + excluded.used_memory_mb <= ? \
-               AND (CASE WHEN quota_usage.window_started_at <= ? THEN 1 \
-                         ELSE quota_usage.runs_today + 1 END) <= ?",
-        )
+        let admitted = sqlx::query(sqlx::AssertSqlSafe(quota_sql::usage_upsert_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(user_id)
         .bind(i64::from(threads))
         .bind(memory_mb as i64)
@@ -2990,10 +2946,9 @@ impl StorageBackend for SqliteBackend {
         // transaction's FIRST statement, so the write lock is taken up front
         // (a read-then-write upgrade can fail with SQLITE_BUSY_SNAPSHOT under
         // a concurrent admission in WAL mode).
-        let reservation: Option<(String, i64, i64)> = sqlx::query_as(
-            "DELETE FROM quota_reservations WHERE run_id = ? \
-             RETURNING user_id, threads, memory_mb",
-        )
+        let reservation: Option<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(
+            quota_sql::reservation_delete_sql(SqlDialect::Sqlite),
+        ))
         .bind(run_id)
         .fetch_optional(&mut *tx)
         .await
@@ -3002,13 +2957,9 @@ impl StorageBackend for SqliteBackend {
             tx.commit().await.map_err(|e| e.to_string())?;
             return Ok(false);
         };
-        sqlx::query(
-            "UPDATE quota_usage SET \
-                 active_runs = CASE WHEN active_runs > 0 THEN active_runs - 1 ELSE 0 END, \
-                 used_threads = CASE WHEN used_threads >= ? THEN used_threads - ? ELSE 0 END, \
-                 used_memory_mb = CASE WHEN used_memory_mb >= ? THEN used_memory_mb - ? ELSE 0 END \
-             WHERE user_id = ?",
-        )
+        sqlx::query(sqlx::AssertSqlSafe(quota_sql::usage_release_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(threads)
         .bind(threads)
         .bind(memory_mb)
@@ -3034,16 +2985,9 @@ impl StorageBackend for SqliteBackend {
         &self,
         config: &crate::infra::quota::QuotaConfig,
     ) -> Result<(), String> {
-        sqlx::query(
-            "INSERT INTO quota_config \
-             (id, max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day) \
-             VALUES (1, ?, ?, ?, ?) \
-             ON CONFLICT(id) DO UPDATE SET \
-                 max_concurrent_runs = excluded.max_concurrent_runs, \
-                 max_total_threads = excluded.max_total_threads, \
-                 max_total_memory_mb = excluded.max_total_memory_mb, \
-                 max_runs_per_day = excluded.max_runs_per_day",
-        )
+        sqlx::query(sqlx::AssertSqlSafe(quota_sql::config_upsert_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(i64::from(config.max_concurrent_runs))
         .bind(i64::from(config.max_total_threads))
         .bind(config.max_total_memory_mb as i64)
@@ -3055,33 +2999,19 @@ impl StorageBackend for SqliteBackend {
     }
 
     async fn load_quota_config(&self) -> Result<Option<crate::infra::quota::QuotaConfig>, String> {
-        let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(
-            "SELECT max_concurrent_runs, max_total_threads, max_total_memory_mb, \
-             max_runs_per_day FROM quota_config WHERE id = 1",
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok(row.map(
-            |(runs, threads, memory, per_day)| crate::infra::quota::QuotaConfig {
-                max_concurrent_runs: runs.max(0) as u32,
-                max_total_threads: threads.max(0) as u32,
-                max_total_memory_mb: memory.max(0) as u64,
-                max_runs_per_day: per_day.max(0) as u32,
-            },
-        ))
+        let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(quota_sql::CONFIG_SELECT_SQL)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(quota_sql::config_from_row(row))
     }
 
     async fn quota_stale_reservations(&self) -> Result<Vec<String>, String> {
-        let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT qr.run_id FROM quota_reservations qr \
-             WHERE NOT EXISTS ( \
-                 SELECT 1 FROM runs r WHERE r.id = qr.run_id \
-                   AND r.status IN ('queued', 'running', 'paused'))",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        let rows: Vec<(String,)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(quota_sql::stale_reservations_sql()))
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
@@ -3092,12 +3022,9 @@ impl StorageBackend for SqliteBackend {
         heartbeat_at: &str,
         stale_before: &str,
     ) -> Result<bool, String> {
-        let res = sqlx::query(
-            "UPDATE runs SET owner_instance = ?, heartbeat_at = ? \
-             WHERE id = ? AND status IN ('queued', 'running', 'paused') \
-               AND (owner_instance IS NULL OR owner_instance = ? \
-                    OR heartbeat_at IS NULL OR heartbeat_at < ?)",
-        )
+        let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::claim_run_owner_sql(
+            SqlDialect::Sqlite,
+        )))
         .bind(instance_id)
         .bind(heartbeat_at)
         .bind(run_id)
@@ -3119,14 +3046,7 @@ impl StorageBackend for SqliteBackend {
             return Ok(0);
         }
         // Only the placeholder count is generated; every value is bound.
-        let marks = std::iter::repeat_n("?", run_ids.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "UPDATE runs SET heartbeat_at = ? \
-             WHERE owner_instance = ? AND status IN ('queued', 'running', 'paused') \
-               AND id IN ({marks})"
-        );
+        let sql = run_sql::heartbeat_runs_sql(SqlDialect::Sqlite, run_ids.len());
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(heartbeat_at)
             .bind(instance_id);
@@ -3146,13 +3066,9 @@ impl StorageBackend for SqliteBackend {
         // (UTC RFC 3339 with a fixed `+00:00` suffix), so lexicographic
         // ordering is chronological ordering here. Self-owned rows are
         // included; the reaper filters the ones it is still monitoring.
-        sqlx::query_as::<_, models::StaleRunLease>(
-            "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
-             WHERE status IN ('queued', 'running', 'paused') \
-               AND owner_instance IS NOT NULL \
-               AND heartbeat_at IS NOT NULL AND heartbeat_at < ? \
-             ORDER BY heartbeat_at ASC LIMIT ?",
-        )
+        sqlx::query_as::<_, models::StaleRunLease>(sqlx::AssertSqlSafe(
+            run_sql::stale_run_leases_sql(SqlDialect::Sqlite),
+        ))
         .bind(cutoff)
         .bind(i64::from(limit))
         .fetch_all(&self.pool)
@@ -3170,26 +3086,15 @@ async fn read_quota_usage(
     user_id: &str,
     now_ms: i64,
 ) -> Result<crate::infra::quota::QuotaUsage, String> {
-    let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT active_runs, used_threads, used_memory_mb, \
-         CASE WHEN window_started_at <= ? THEN 0 ELSE runs_today END \
-         FROM quota_usage WHERE user_id = ?",
-    )
+    let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(
+        quota_sql::usage_select_sql(SqlDialect::Sqlite),
+    ))
     .bind(now_ms - crate::infra::quota::QUOTA_WINDOW_MS)
     .bind(user_id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(|e| e.to_string())?;
-    Ok(
-        row.map_or_else(Default::default, |(active, threads, memory, today)| {
-            crate::infra::quota::QuotaUsage {
-                active_runs: active.max(0) as u32,
-                used_threads: threads.max(0) as u32,
-                used_memory_mb: memory.max(0) as u64,
-                runs_today: today.max(0) as u32,
-            }
-        }),
-    )
+    Ok(quota_sql::usage_from_row(row))
 }
 
 #[cfg(test)]
