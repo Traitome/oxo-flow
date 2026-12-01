@@ -44,6 +44,8 @@ pub mod sci_codes {
     pub const CELLRANGER_INTRONS: &str = "SCI-CELLRANGER-INTRONS";
     pub const CHECKM_NO_LINEAGE: &str = "SCI-CHECKM-NO-LINEAGE";
     pub const CHIP_NO_CONTROL: &str = "SCI-CHIP-NO-CONTROL";
+    pub const COUNTS_INT: &str = "SCI-COUNTS-INT";
+    pub const DB_LOAD: &str = "SCI-DB-LOAD";
     pub const DEEPVARIANT_MODEL_TYPE: &str = "SCI-DEEPVARIANT-MODEL-TYPE";
     pub const DESEQ2_MIN_REPLICATES: &str = "SCI-DESEQ2-MIN-REPLICATES";
     pub const FASTP_DEDUPLICATION: &str = "SCI-FASTP-DEDUPLICATION";
@@ -68,6 +70,7 @@ pub mod sci_codes {
     pub const MUTECT2_TUMOR_ONLY: &str = "SCI-MUTECT2-TUMOR-ONLY";
     pub const PIPE_FAIL_DISABLED: &str = "SCI-PIPE-FAIL-DISABLED";
     pub const QIIME2_DENOISE_TRIM: &str = "SCI-QIIME2-DENOISE-TRIM";
+    pub const REF_NAMING: &str = "SCI-REF-NAMING";
     pub const RSEM_NO_STRAND: &str = "SCI-RSEM-NO-STRAND";
     pub const SALMON_LIBTYPE: &str = "SCI-SALMON-LIBTYPE";
     pub const SALMON_NO_GC_BIAS: &str = "SCI-SALMON-NO-GC-BIAS";
@@ -138,6 +141,14 @@ pub const SCI_CATALOG: &[(&str, &str)] = &[
     (
         sci_codes::CHIP_NO_CONTROL,
         "macs2 callpeak runs without a matched control/input (-c).",
+    ),
+    (
+        sci_codes::COUNTS_INT,
+        "A single-cell .mtx count matrix carries non-integral (normalized) values.",
+    ),
+    (
+        sci_codes::DB_LOAD,
+        "A tool database directory is larger than the rule's declared memory.",
     ),
     (
         sci_codes::DEEPVARIANT_MODEL_TYPE,
@@ -236,6 +247,10 @@ pub const SCI_CATALOG: &[(&str, &str)] = &[
         "QIIME2 DADA2 denoising runs without 3' quality truncation.",
     ),
     (
+        sci_codes::REF_NAMING,
+        "Reference and BAM/VCF contig names disagree (e.g. chr1 vs 1).",
+    ),
+    (
         sci_codes::RSEM_NO_STRAND,
         "rsem-calculate-expression lacks --strand-specific configuration.",
     ),
@@ -310,29 +325,44 @@ pub fn sci_catalog() -> Vec<SciRuleInfo> {
         .collect()
 }
 
-/// `SCI-*` findings that are operational/best-practice advisories rather than
-/// proven scientific-parameter violations.
+/// `SCI-*` findings that are operational/best-practice or
+/// data-inspection advisories rather than proven scientific-parameter
+/// violations.
 ///
-/// These are the catalog's "Workflow Concurrency, Hardware & Dataflow" class:
-/// a hardcoded port, a missing `pipefail`, an instance-independent output
-/// path, a system-temp write, a thread×memory over-commit, or a failure masked
-/// by an empty output. They describe a runability/robustness risk, not a
-/// scientifically wrong method — `validate` reports the statically detectable
-/// ones (e.g. `SCI-AGG-RACE`) as warnings with exit 0.
+/// Two classes are advisory:
+///
+/// - the catalog's "Workflow Concurrency, Hardware & Dataflow" class: a
+///   hardcoded port, a missing `pipefail`, an instance-independent output
+///   path, a system-temp write, a thread×memory over-commit, or a failure
+///   masked by an empty output — a runability/robustness risk, not a
+///   scientifically wrong method;
+/// - the data-inspecting class (issue #1471 Wave 1, see
+///   [`crate::scientific_data_checks`]): reference/BAM/VCF contig naming,
+///   `.mtx` count-matrix integrality, and tool-database-size-vs-memory.
+///   These read local evidence and are deliberately false-positive-prone on
+///   real cohorts, so they must never be blocking.
+///
+/// `validate` reports the statically detectable operational ones (e.g.
+/// `SCI-AGG-RACE`) and the data-inspecting ones as warnings with exit 0.
 ///
 /// The distinction is load-bearing for the Arm C generation loop
 /// (`--ai-contract-feedback`): only blocking findings may be fed back as
 /// hard contract failures. Feeding advisory findings back burned the
 /// correction-round budget in the 2026-11-28 #1395 campaign (D003/D004, and
-/// the same principle applies to these operational SCI advisories).
+/// the same principle applies to these SCI advisories). The data-inspecting
+/// findings are not even emitted by `analyze_scientific_constraints`, so
+/// they cannot enter that loop.
 ///
 /// This is the single source of truth for the classification; the CLI
 /// contract-feedback filter calls [`is_advisory_sci_code`] instead of
 /// retyping a list.
-pub const ADVISORY_SCI_CODES: [&str; 6] = [
+pub const ADVISORY_SCI_CODES: [&str; 9] = [
     sci_codes::AGG_RACE,
+    sci_codes::COUNTS_INT,
+    sci_codes::DB_LOAD,
     sci_codes::MULTI_TENANT_PORT_COLLISION,
     sci_codes::PIPE_FAIL_DISABLED,
+    sci_codes::REF_NAMING,
     sci_codes::SORT_THREADS_MEM_PRODUCT,
     sci_codes::TMPDIR_NOT_SCRATCH,
     sci_codes::ZERO_BYTE_COMPLETION,
@@ -388,24 +418,33 @@ mod tests {
             catalog_ids, declared,
             "SCI_CATALOG must enumerate exactly the sci_codes constants"
         );
-        assert_eq!(catalog_ids.len(), 51, "expected 51 curated SCI-* rules");
+        assert_eq!(catalog_ids.len(), 54, "expected 54 curated SCI-* rules");
     }
 
-    /// The preflight engine must emit codes ONLY through the shared
+    /// The preflight engines must emit codes ONLY through the shared
     /// `sci_codes` constants — no inline `code: "SCI-…"` literal may survive
     /// (that would re-introduce the retyped, unguarded duplication this
     /// module exists to remove). Falsifiable: add an inline literal at a new
-    /// warning site and this fails.
+    /// warning site and this fails. Both the static preflight and the
+    /// data-inspecting module are scanned, so a data finding cannot bypass
+    /// the shared constants either.
     #[test]
     fn preflight_emits_codes_via_shared_constants_only() {
-        let src = include_str!("scientific_preflight.rs");
-        assert!(
-            !src.contains("code: \"SCI-"),
-            "scientific_preflight.rs must reference sci_codes::… , not inline SCI- literals"
-        );
-        let sites = src.matches("code: sci_codes::").count();
+        let static_src = include_str!("scientific_preflight.rs");
+        let data_src = include_str!("scientific_data_checks.rs");
+        for (name, src) in [
+            ("scientific_preflight.rs", static_src),
+            ("scientific_data_checks.rs", data_src),
+        ] {
+            assert!(
+                !src.contains("code: \"SCI-"),
+                "{name} must reference sci_codes::… , not inline SCI- literals"
+            );
+        }
+        let sites = static_src.matches("code: sci_codes::").count()
+            + data_src.matches("code: sci_codes::").count();
         assert_eq!(
-            sites, 51,
+            sites, 54,
             "every SCI- warning site must use a sci_codes const"
         );
     }
@@ -453,16 +492,30 @@ mod tests {
     }
 
     #[test]
-    fn advisory_class_is_exactly_the_operational_section() {
-        // 51 catalog rules, 6 operational advisories, 45 domain-science
-        // findings that can still fail the generation contract. A future
+    fn advisory_class_is_exactly_the_declared_sections() {
+        // 54 catalog rules: 6 operational advisories, 3 data-inspection
+        // advisories (issue #1471 Wave 1), and 45 domain-science findings
+        // that can still fail the generation contract. A future
         // reclassification must update this count deliberately.
-        assert_eq!(ADVISORY_SCI_CODES.len(), 6);
-        assert_eq!(SCI_CATALOG.len(), 51);
+        assert_eq!(ADVISORY_SCI_CODES.len(), 9);
+        assert_eq!(SCI_CATALOG.len(), 54);
         let blocking = SCI_CATALOG
             .iter()
             .filter(|(code, _)| !is_advisory_sci_code(code))
             .count();
         assert_eq!(blocking, 45);
+
+        // Every data-inspection code must stay advisory — these read local
+        // data and are false-positive-prone.
+        for code in [
+            sci_codes::REF_NAMING,
+            sci_codes::COUNTS_INT,
+            sci_codes::DB_LOAD,
+        ] {
+            assert!(
+                is_advisory_sci_code(code),
+                "{code} must be advisory (never contract feedback)"
+            );
+        }
     }
 }

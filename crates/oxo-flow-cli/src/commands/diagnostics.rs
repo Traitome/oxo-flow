@@ -135,7 +135,7 @@ mod tests {
     fn list_json_all_carries_both_catalogs() {
         let v = list_json(None).expect("list all");
         assert_eq!(v["runtime"]["count"], 31);
-        assert_eq!(v["scientific"]["count"], 51);
+        assert_eq!(v["scientific"]["count"], 54);
     }
 
     #[test]
@@ -191,7 +191,7 @@ mod tests {
             surfaced_sci, internal_sci,
             "SCI-* codes drifted from the catalog"
         );
-        assert_eq!(surfaced_sci.len(), 51);
+        assert_eq!(surfaced_sci.len(), 54);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+%%MatrixMarket matrix coordinate real general
+% real-typed but integral values: must stay silent (issue #1471)
+3 3 2
+1 1 3.0
+2 2 4

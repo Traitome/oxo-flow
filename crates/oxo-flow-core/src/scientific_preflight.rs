@@ -69,6 +69,28 @@ pub fn count_samples(config: &WorkflowConfig) -> usize {
     seen.len()
 }
 
+/// Whether a rule's static `when` gate evaluates false under the effective
+/// config — the rule can never run in this invocation, so diagnostics about
+/// how it would execute are noise (issue #263: sarek's default-off Mutect2
+/// templates fired `SCI-MUTECT2-TUMOR-ONLY` on every dry-run).
+///
+/// Baked per-instance literals and absence-guard idioms re-evaluate
+/// identically here; `file_exists()` resolves against the workflow root like
+/// everywhere else. Shared by the static checks and the data-inspecting
+/// advisories so both surfaces agree on what can run: only a context-free
+/// decided-false counts — a `wildcard.`/`{meta.}` condition may be satisfied
+/// by the expanded instances and is never treated as disabled before
+/// expansion.
+pub(crate) fn rule_is_statically_disabled(config: &WorkflowConfig, rule: &Rule) -> bool {
+    rule.when.as_deref().is_some_and(|when| {
+        crate::executor::process::condition_statically_disabled(
+            when,
+            &config.config,
+            config.base_dir(),
+        )
+    })
+}
+
 /// Whether a single shell token is a featureCounts strandness flag
 /// (`-s`, `-s0/1/2`, or `--stranded[=...]`). The default is unstranded.
 fn is_strand_flag(token: &str) -> bool {
@@ -111,23 +133,34 @@ fn is_leading_noise(word: &str) -> bool {
 /// as segment boundaries — shared by every featureCounts probe so the
 /// normalization rules never drift apart.
 fn any_featurecounts_segment(shell: &str, probe: impl Fn(&str) -> bool) -> bool {
+    shell_segments(shell).iter().any(|segment| {
+        let Some(base) = segment_command_word(segment) else {
+            return false;
+        };
+        base.eq_ignore_ascii_case("featurecounts") && probe(segment)
+    })
+}
+
+/// Split a shell snippet into command segments: join bash line
+/// continuations so a multi-line command stays one segment, then treat
+/// `;`, newlines, pipes, `&&`/`&`, and backticks as boundaries and
+/// neutralize `$(` openers as segment boundaries. Shared by the static
+/// featureCounts probes and the data-inspecting tool-DB detector so the
+/// normalization rules never drift apart.
+pub(crate) fn shell_segments(shell: &str) -> Vec<String> {
     let normalized = shell
         .replace("\\\r\n", " ")
         .replace("\\\n", " ")
         .replace("$(", ";");
     normalized
         .split([';', '\n', '\r', '|', '&', '`'])
-        .any(|segment| {
-            let Some(base) = segment_command_word(segment) else {
-                return false;
-            };
-            base.eq_ignore_ascii_case("featurecounts") && probe(segment)
-        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// First command word of the segment (env assignments and redirections
 /// skipped), compared by basename.
-fn segment_command_word(segment: &str) -> Option<&str> {
+pub(crate) fn segment_command_word(segment: &str) -> Option<&str> {
     let command = segment.split_whitespace().find(|w| !is_leading_noise(w))?;
     Some(command.rsplit('/').next().unwrap_or(command))
 }
@@ -246,14 +279,7 @@ fn detect_aggregation_races(config: &WorkflowConfig) -> Vec<ScientificWarning> {
     let mut warnings = Vec::new();
     for rule in &config.rules {
         // `when`-gated-off rules never run — no diagnostic (issue #263).
-        if rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                config.base_dir(),
-            )
-        }) {
+        if rule_is_statically_disabled(config, rule) {
             continue;
         }
         if bypasses_group_pair_fanout(rule) {
@@ -1417,22 +1443,10 @@ pub fn analyze_scientific_constraints(config: &WorkflowConfig) -> Vec<Scientific
         let Some(shell) = rule.shell.as_deref() else {
             continue;
         };
-        // A rule whose `when` evaluates false under the effective config
-        // will never run — diagnostics about how it would execute are
-        // noise (issue #263: sarek's default-off Mutect2 templates fired
-        // SCI-MUTECT2-TUMOR-ONLY on every dry-run). Baked per-instance
-        // literals and absence-guard idioms re-evaluate identically here;
-        // file_exists() resolves against the workflow root like everywhere
-        // else. Expansion-time instance pruning already removed
-        // non-instantiated instances — this covers template-level gates.
-        if rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                config.base_dir(),
-            )
-        }) {
+        // A `when`-gated-off rule never runs — no diagnostic (issue #263).
+        // Expansion-time instance pruning already removed non-instantiated
+        // instances; this covers template-level gates.
+        if rule_is_statically_disabled(config, rule) {
             continue;
         }
         let shell_lower = shell.to_lowercase();

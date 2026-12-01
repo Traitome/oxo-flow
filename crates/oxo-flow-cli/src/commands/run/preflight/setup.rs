@@ -170,6 +170,12 @@ pub(crate) async fn resolve_run_setup(
 /// Apply the config-shaping gates: metadata contract, CLI overrides, sample
 /// filter, profile merge, defaults, runtime workdir, wildcard expansion, and
 /// the `[resource_budget] max_jobs` clamp.
+///
+/// Returns the data-inspecting scientific advisories (issue #1471 Wave 1),
+/// computed on the TEMPLATE config before wildcard expansion: one finding
+/// per rule instead of N identical per-instance advisories, and evidence
+/// shared by many rules is read once. The caller appends them to the
+/// post-expansion scientific preflight findings.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_config(
     config: &mut WorkflowConfig,
@@ -181,7 +187,7 @@ pub(crate) fn prepare_config(
     profile: Option<&str>,
     samples_filter: &[String],
     cli_args: Vec<String>,
-) -> Result<()> {
+) -> Result<Vec<oxo_flow_core::scientific_preflight::ScientificWarning>> {
     // ── Metadata contract gate (issue #1368) ─────────────────────────────
     // Evaluated on the AS-AUTHORED config, before `--samples` filtering (a
     // filtered cohort must not turn every other metadata row into an
@@ -233,6 +239,13 @@ pub(crate) fn prepare_config(
     }
 
     config.apply_defaults();
+    // Data-inspecting advisories (issue #1471 Wave 1) run on the TEMPLATE
+    // config, before wildcard expansion: one finding per rule instead of N
+    // identical per-instance advisories, and evidence shared by many rules
+    // is read once. Paths that still carry a fan-out placeholder are not
+    // concrete files, so those rules stay unknown (documented).
+    let data_scientific =
+        oxo_flow_core::scientific_data_checks::analyze_data_inspection_constraints(config);
     // Host-fit warnings are local-execution advice (journey-power P7): a
     // cluster profile runs on scheduler nodes, so the submit host's capacity
     // is irrelevant. Emitted before wildcard expansion so a 100-sample
@@ -276,7 +289,7 @@ pub(crate) fn prepare_config(
         *jobs = max_jobs;
     }
 
-    Ok(())
+    Ok(data_scientific)
 }
 
 /// Verify the workflow lock (`--locked` / `[engine] locked = true`) before
@@ -414,11 +427,17 @@ pub(crate) struct RunDiagnostics {
 }
 
 /// Start the run log and surface the scientific preflight (dry-run parity).
+///
+/// `data_scientific` carries the data-inspecting advisories computed by
+/// [`prepare_config`] on the template config before expansion; they are
+/// appended to the post-expansion findings so both are narrated and grouped
+/// by the same path.
 pub(crate) fn start_run_diagnostics(
     workflow: &Path,
     config: &WorkflowConfig,
     workdir: &Path,
     log_file: Option<&Path>,
+    data_scientific: Vec<oxo_flow_core::scientific_preflight::ScientificWarning>,
 ) -> Result<RunDiagnostics> {
     // ── Run log + workflow provenance (issue #115 pillar 1) ────────────
     // Every run (and `resume`, which re-enters this function) archives its
@@ -447,8 +466,12 @@ pub(crate) fn start_run_diagnostics(
     // shell. Surface the same findings here — advisory only (warn, never
     // abort), reported once against the POST-expansion config, so identical
     // per-sample template findings are grouped into distinct instances
-    // (issue #441 grouping, shared helper with the pilot summary).
-    let scientific = oxo_flow_core::scientific_preflight::analyze_scientific_constraints(config);
+    // (issue #441 grouping, shared helper with the pilot summary). The
+    // data-inspecting advisories were computed pre-expansion and are
+    // appended unchanged.
+    let mut scientific =
+        oxo_flow_core::scientific_preflight::analyze_scientific_constraints(config);
+    scientific.extend(data_scientific);
     if !scientific.is_empty() {
         let distinct = group_scientific_warnings(&scientific);
         diagnostic_narrate(

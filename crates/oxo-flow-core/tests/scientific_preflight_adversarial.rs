@@ -20,10 +20,17 @@
 //! A rule with no meaningful corrected/mention-only fixture carries a
 //! `skip` reason instead and lands in `NOT_ADVERSARIALLY_EXERCISED`, which
 //! the coverage test collects and prints.
+//!
+//! The three data-inspecting advisories (issue #1471 Wave 1) are exercised
+//! from the same table: each workflow is materialized in a tempdir holding a
+//! copy of `tests/fixtures/sci_data/`, and the data rules reference those
+//! committed synthetic `.fai`/BAM-header/VCF-header/`.mtx`/DB fixtures.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use oxo_flow_core::WorkflowConfig;
+use oxo_flow_core::scientific_data_checks::analyze_data_inspection_constraints;
 use oxo_flow_core::scientific_preflight::analyze_scientific_constraints;
 
 /// One row of the shared fixture table.
@@ -513,15 +520,106 @@ fn fixtures() -> Vec<Fx> {
             wf_race("report/{sample}/multiqc.html"),
             wf_mention_tok("multiqc_summary"),
         ),
+        // ===== data-inspecting advisories (issue #1471 Wave 1) =====
+        fx3(
+            "SCI-REF-NAMING",
+            wf_io(
+                "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa \
+                 -I sci_data/ref_naming_mismatch/sample.bam -O out.vcf",
+                "sci_data/ref_naming_mismatch/sample.bam",
+                "out.vcf",
+            ),
+            wf_io(
+                "gatk HaplotypeCaller -R sci_data/ref_naming_match/ref.fa \
+                 -I sci_data/ref_naming_match/sample.bam -O out.vcf",
+                "sci_data/ref_naming_match/sample.bam",
+                "out.vcf",
+            ),
+            // Non-vacuous mention: the REAL mismatched fixtures are named,
+            // but only inside an informational echo — not consumed evidence.
+            wf_o(
+                "echo 'ref: sci_data/ref_naming_mismatch/ref.fa \
+                 data: sci_data/ref_naming_mismatch/sample.bam'",
+                "notes.txt",
+            ),
+        ),
+        fx3(
+            "SCI-COUNTS-INT",
+            wf_io(
+                "python analyze.py sci_data/counts_int_bad/matrix.mtx",
+                "sci_data/counts_int_bad/matrix.mtx",
+                "out.txt",
+            ),
+            wf_io(
+                "python analyze.py sci_data/counts_int_ok/matrix.mtx",
+                "sci_data/counts_int_ok/matrix.mtx",
+                "out.txt",
+            ),
+            wf_o(
+                "echo 'matrix: sci_data/counts_int_bad/matrix.mtx'",
+                "notes.txt",
+            ),
+        ),
+        fx3(
+            "SCI-DB-LOAD",
+            wf_res(
+                "STAR --genomeDir sci_data/db_load_bad/star_index --readFilesIn reads.fq \
+                 --outFileNamePrefix aln",
+                "aln.bam",
+                4,
+                "1M",
+            ),
+            wf_res(
+                "STAR --genomeDir sci_data/db_load_ok/star_index --readFilesIn reads.fq \
+                 --outFileNamePrefix aln",
+                "aln.bam",
+                4,
+                "1M",
+            ),
+            wf_o(
+                "echo 'STAR --genomeDir sci_data/db_load_bad/star_index docs'",
+                "notes.txt",
+            ),
+        ),
     ]
 }
 
+/// Copy the committed synthetic data fixtures into a workflow tempdir.
+fn copy_fixture_tree(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).expect("create fixture dir");
+    for entry in std::fs::read_dir(src).expect("read fixture dir") {
+        let entry = entry.expect("fixture entry");
+        let target = dst.join(entry.file_name());
+        if entry.file_type().expect("fixture type").is_dir() {
+            copy_fixture_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("copy fixture file");
+        }
+    }
+}
+
+/// Evaluate one fixture in a tempdir anchored at the data-fixture tree, via
+/// the canonical `from_file` path (which sets `base_dir`, so the
+/// data-inspecting advisories have a filesystem anchor).
 fn codes_of(toml: &str) -> Vec<String> {
-    let cfg = WorkflowConfig::parse(toml).expect("fixture TOML must parse");
-    analyze_scientific_constraints(&cfg)
+    let dir = tempfile::tempdir().expect("tempdir");
+    copy_fixture_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sci_data"),
+        &dir.path().join("sci_data"),
+    );
+    let path = dir.path().join("workflow.oxoflow");
+    std::fs::write(&path, toml).expect("write fixture workflow");
+    let cfg = WorkflowConfig::from_file(&path).expect("fixture TOML must parse");
+    let mut codes: Vec<String> = analyze_scientific_constraints(&cfg)
         .into_iter()
         .map(|w| w.code)
-        .collect()
+        .collect();
+    codes.extend(
+        analyze_data_inspection_constraints(&cfg)
+            .into_iter()
+            .map(|w| w.code),
+    );
+    codes
 }
 
 fn run_row(fx: &Fx) {
@@ -595,8 +693,8 @@ fn fixture_table_covers_every_source_rule_exactly_once() {
     );
     assert_eq!(
         table_ids.len(),
-        51,
-        "expected 51 curated SCI-* rules in source"
+        54,
+        "expected 54 curated SCI-* rules in source"
     );
 
     // Every non-skipped rule must be fully exercised; skipped rules must

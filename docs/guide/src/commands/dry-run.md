@@ -95,6 +95,23 @@ silent. The check needs no expansion context, so [`validate`](validate.md)
 reports the same `SCI-AGG-RACE` finding (as a warning, exit `0`) before a
 dry-run is ever needed.
 
+Dry-run also prints the three **advisory** data-inspecting checks:
+`SCI-REF-NAMING` (reference `.fai` vs BAM `@SQ`/VCF `##contig` chromosome
+spelling), `SCI-COUNTS-INT` (a `.mtx` matrix whose sampled values are
+non-integral), and `SCI-DB-LOAD` (a STAR/Kraken2 database directory larger
+than the rule's declared memory). They read bounded local evidence
+read-only and yield **no finding** when the evidence is absent, unreadable,
+truncated, non-regular, or malformed; a rule whose static `when` is a
+context-free decided false is skipped like the static preflight (a
+wildcard/meta-dependent gate is evaluated, not skipped), a path merely
+echoed/commented is not evidence, and evidence resolves against the
+workflow file's directory on
+the executing host (the submit host for a cluster profile), not
+`--workdir`. They never change the exit code and are never fed back as AI
+contract failures. See the
+[data-inspecting advisories](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-wave-1)
+for the exact evidence sources, bounds, and unknown semantics.
+
 ```bash
 # A 2-sample pilot of a VQSR workflow fails for scientific reasons —
 # the preflight says so before any compute is spent

@@ -155,10 +155,12 @@ key the rule does not declare renders as literal brace text and fails at
 the execution-time placeholder gate.
 
 Warnings keep exit code `0` — only errors fail (the shared CLI exit-code
-contract is documented on [`run`](run.md#exit-codes)). `validate` scopes itself
-to `W024`, `W034`, and `SCI-AGG-RACE` (runnability); the full best-practice sweep
-remains [`lint`](lint.md)'s job, and the `warnings` array is empty when
-nothing blocks runnability. At run time the corresponding
+contract is documented on [`run`](run.md#exit-codes)). `validate` scopes
+itself to `W024`, `W034`, `SCI-AGG-RACE` (runnability), and the
+data-inspecting advisories `SCI-REF-NAMING` / `SCI-COUNTS-INT` /
+`SCI-DB-LOAD` (local evidence; see below). The full best-practice sweep
+remains [`lint`](lint.md)'s job, and the `warnings` array carries only
+runnability warnings and the non-blocking data advisories. At run time the corresponding
 unbound-placeholder WARN is emitted once per (instance, placeholder):
 the multiple render sites within one instance (output pattern + command)
 collapse to a single line — the double-print the issue reporter saw —
@@ -227,8 +229,39 @@ crash or corrupt results at run time:
 code `0` — it identifies a design defect, not a parse/DAG error — and
 `--as-include` skips it because a standalone fragment does not declare
 the parent workflow's fan-out domains. `dry-run` still prints the full
-scientific-preflight sweep; `validate` surfaces only this
-runnability-relevant code.
+scientific-preflight sweep; among the static rules `validate` surfaces
+only this runnability-relevant code, plus the data-inspecting advisories
+below.
+
+### Data-inspecting advisories (SCI-REF-NAMING / SCI-COUNTS-INT / SCI-DB-LOAD)
+
+When the workflow is loaded from a file, `validate` also runs the three
+**advisory** data checks from the [scientific preflight catalog](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-wave-1):
+
+- `SCI-REF-NAMING` — a reference FASTA `.fai` and a BAM `@SQ` or VCF
+  `##contig` used by the same rule disagree on canonical chromosome
+  spelling (`chr1` vs `1`).
+- `SCI-COUNTS-INT` — a `.mtx` input's `real` values sample as
+  non-integral (a log-normalized matrix fed to a count-expecting tool).
+- `SCI-DB-LOAD` — a STAR genome index or Kraken2 database directory is
+  larger than the rule's declared memory.
+
+They read local evidence only: bounded header/metadata reads and a
+symlink-safe, entry-capped directory walk, with no network and no write.
+Missing, placeholder-bearing, truncated, non-regular (FIFO/device), or
+malformed evidence yields **no finding** (unknown never fails), so a
+checkout without the data keeps today's validate output byte-identical;
+a rule whose static `when` is a context-free decided false is skipped like
+the static preflight (a wildcard/meta-dependent gate is evaluated, not
+skipped).
+Shell evidence is heuristic — a path merely echoed/commented/redirected is
+not consumed data — and evidence resolves relative to the workflow file's
+directory (the submit host for a cluster profile), not `--workdir`.
+Every finding is a **warning with exit `0`** — these checks are
+false-positive-prone by nature and are never contract-feedback blocking.
+`--json` carries them in the same `warnings` array; `--as-include` skips
+them because a fragment's relative evidence paths anchor to the fragment
+file, not the eventual host workflow.
 
 ---
 
