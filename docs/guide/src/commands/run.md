@@ -1407,17 +1407,25 @@ compares them against the current workflow:
     completed rules without re-evaluating `when`, so only plan-time
     detection can retire a now-skipped producer or cascade a newly-activated
     one to its consumers.
-- **Edited rule definitions** (shell, inputs, outputs, environment, …) are
+- **Edited rule definitions** (shell, scripts, inputs, outputs, environment, …) are
   caught by the per-rule fingerprint and invalidate the same way. A
   file-backed environment spec (pixi manifest, conda/mamba YAML, venv
   requirements) is fingerprinted by **content**, not just by the path the
   rule names — pixi specs also cover the sibling `pixi.lock`, since a lock
   re-pin changes exactly which packages the environment materializes.
   Editing any of these files in place invalidates the rules that reference
-  them. Checkpoints written before the content tagging lack these digests,
+  them. A rule's `script =` file is fingerprinted by content too: the
+  declared path **and** the file's SHA-256 are part of the rule identity.
+  Editing a script file in place re-executes the rules that use it (the
+  probe behind the `fingerprint.script_content` docs claim edits the script
+  between two runs and requires the rule to run again); the same edit fails
+  `lock --check` / `run --locked` as `LOCK-008`. Script paths that still
+  carry a runtime placeholder or wildcard (`scripts/{sample}.py`) are
+  expanded per instance, so their content is not statically fingerprintable.
+  Checkpoints written before the content tagging lack these digests,
   so the first run after that upgrade re-runs rules with file-backed
-  environments once (the same safe-but-costly bootstrap as the
-  config-tracking baseline below).
+  environments and rules with readable scripts once (the same
+  safe-but-costly bootstrap as the config-tracking baseline below).
 - `samples_list` / `samples_<group>` are engine-injected and never trigger
   invalidation, so toggling `--samples` between runs stays cheap. This
   covers rules whose input list is baked from an injected key
@@ -1962,7 +1970,7 @@ the config surface.
 `--locked` (or `[engine] locked = true`) verifies the workflow's
 `oxo-flow.lock` **before any rule executes and before the run creates
 outputs**, and fails closed when the lock is missing (`LOCK-001`), changed
-(`LOCK-002`–`LOCK-005`), unresolved (`LOCK-006`), or malformed
+(`LOCK-002`–`LOCK-005`, `LOCK-008`), unresolved (`LOCK-006`), or malformed
 (`LOCK-007`). The workflow's `[engine] locked = true` key is the persistent
 form; `--locked` is the explicit per-invocation form and wins. Any workflow
 rewrite after the gate (the in-process type-admission repair, or the
@@ -1990,7 +1998,9 @@ What is verified:
   lock is drift — regenerate the lock with the same `--arg`/`--profile`
   flags if that context is intended);
 - the include graph (local content digests, pinned module SHAs);
-- each selected rule's environment identity and declared software.
+- each selected rule's environment identity, declared software, and
+  statically resolvable `script` file content (a body edit is `LOCK-008`;
+  a lock written before that field existed must be regenerated once).
 
 Partial execution is not drift: `--samples`, `--target`, `--module`, and
 `when` pruning run a subset of the pinned workflow. Unknown is never a

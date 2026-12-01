@@ -150,6 +150,27 @@ All placeholders are expanded **before** the script is launched, so the script i
 
 ---
 
+## Script Edits and Re-execution
+
+The script file is part of the rule's identity. The engine fingerprints the
+declared `script` path **and** the file's content, so an edited script is
+picked up on the next run.
+Editing a script file in place re-executes the rules that use it, while an
+unchanged script keeps the completed rules reusable (`run` reports a changed
+rule definition instead of `already completed`). The same content digest
+is pinned by the workflow lock — an edit fails `oxo-flow lock --check` and
+`run --locked` with `LOCK-008` until the lock is regenerated.
+
+You do **not** need to list the script in the rule's `input` array to get
+this. `input` names the **data** a rule consumes; the script is execution
+code, and the content fingerprint above already covers it.
+
+`validate` also rejects a `script` file that does not exist at plan time
+(error `E025`, resolved relative to the workflow directory); `lint` reports
+the same condition as warning `W045`. A script path still carrying a
+runtime placeholder (`scripts/{sample}.py`) is resolved per instance at run
+time and is not statically checked or fingerprinted by content.
+
 ## Passing Files to Scripts
 
 Scripts receive file paths as ordinary command-line arguments. Use `{input[N]}` / `{output[N]}` placeholders in the `script` string to pass them:

@@ -157,6 +157,79 @@ const TOOL_INDEX_KEYS: &[(&str, &str)] = &[
     ("gatk", "gatk_dict"),
 ];
 
+/// Statically resolvable script-file paths a rule's `script` field declares,
+/// resolved against `base_dir` (issue #1486 E2).
+///
+/// Mirrors the D001 candidate model exactly — one shared definition, so
+/// `validate`/`lint` and `test --deep` can never disagree: a bare first token
+/// (`script = "scripts/gen.py --arg"`), or the script argument of a plain
+/// interpreter invocation (`script = "python scripts/gen.py"`). A token still
+/// carrying an engine placeholder or glob after `{config.*}` expansion is
+/// resolved only at run time, so it is not statically checkable and yields
+/// nothing. Returned as `(declared token, resolved path)` pairs.
+#[must_use]
+pub fn declared_script_paths(
+    script: &str,
+    vars: &HashMap<String, String>,
+    base_dir: &Path,
+) -> Vec<(String, PathBuf)> {
+    let expanded = expand_config(script, vars);
+    let mut candidates: Vec<String> = Vec::new();
+    let first = expanded.split_whitespace().next().unwrap_or("");
+    // `script = "python scripts/x.py"` is legal (executed as a command);
+    // only a non-interpreter first token is a bare path.
+    if is_resolvable_path(first) && !INTERPRETERS.contains(&first) {
+        candidates.push(first.to_string());
+    }
+    candidates.extend(interpreter_script_candidates(&expanded));
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter(|path| seen.insert(path.clone()))
+        .map(|path| {
+            let resolved = resolve_path(&path, base_dir);
+            (path, resolved)
+        })
+        .collect()
+}
+
+/// Declared `script =` files that do not exist on disk (issue #1486 E2): the
+/// plan-time companion to D001 and E019's pixi-manifest preflight.
+///
+/// Returns `(rule, declared path)` pairs in workflow order. Same gate stance
+/// as the missing-input and pixi-manifest preflights: a rule whose `when` is
+/// statically false under the current config, or whose scatter fan-out is
+/// empty, cannot run this time and is not reported.
+#[must_use]
+pub fn missing_script_files(config: &WorkflowConfig, base_dir: &Path) -> Vec<(String, String)> {
+    let vars = config_vars(config);
+    let mut missing = Vec::new();
+    for rule in &config.rules {
+        let Some(script) = rule.script.as_deref() else {
+            continue;
+        };
+        if rule.when.as_deref().is_some_and(|when| {
+            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+                when,
+                &config.config,
+                &std::collections::HashMap::new(),
+                Some(base_dir),
+            )
+        }) {
+            continue;
+        }
+        if config.scatter_fan_out_is_empty(rule) {
+            continue;
+        }
+        for (declared, path) in declared_script_paths(script, &vars, base_dir) {
+            if !path.exists() {
+                missing.push((rule.name.clone(), declared));
+            }
+        }
+    }
+    missing
+}
+
 /// Compute deep checks on a raw (unexpanded) workflow config.
 pub fn compute_deep_check(config: &WorkflowConfig, base_dir: &Path) -> DeepCheckReport {
     let vars = config_vars(config);
@@ -807,6 +880,60 @@ mod tests {
             "path was {}",
             f.path
         );
+    }
+
+    #[test]
+    fn missing_script_files_reports_absent_and_ignores_present() {
+        // E2: the shared plan-time detector behind validate E025 / lint W045.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+        std::fs::write(dir.path().join("scripts/here.py"), "print('x')\n").unwrap();
+        let toml = wf("[[rules]]\nname = \"missing\"\noutput = [\"a.txt\"]\n\
+             script = \"scripts/absent.py --out a.txt\"\n\n\
+             [[rules]]\nname = \"present\"\noutput = [\"b.txt\"]\n\
+             script = \"scripts/here.py --out b.txt\"\n\n\
+             [[rules]]\nname = \"interp\"\noutput = [\"c.txt\"]\n\
+             script = \"python scripts/absent_interp.py --out c.txt\"\n");
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        let missing = missing_script_files(&config, dir.path());
+        assert_eq!(
+            missing,
+            vec![
+                ("missing".to_string(), "scripts/absent.py".to_string()),
+                ("interp".to_string(), "scripts/absent_interp.py".to_string()),
+            ],
+            "present files stay silent; a plain interpreter invocation is checked too"
+        );
+    }
+
+    #[test]
+    fn missing_script_files_expands_config_and_skips_placeholders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("code")).unwrap();
+        std::fs::write(dir.path().join("code/gen.py"), "print('x')\n").unwrap();
+        let toml = "[workflow]\nname = \"t\"\nversion = \"1.0\"\n\n[config]\n\
+             scripts_dir = \"code\"\n\n\
+             [[rules]]\nname = \"gen\"\noutput = [\"out.txt\"]\n\
+             script = \"{config.scripts_dir}/gen.py\"\n\n\
+             [[rules]]\nname = \"fan\"\noutput = [\"{sample}.txt\"]\n\
+             script = \"scripts/{sample}.py\"\n";
+        let config = WorkflowConfig::parse(toml).unwrap();
+        assert!(
+            missing_script_files(&config, dir.path()).is_empty(),
+            "a config-routed present script and a per-instance placeholder are not missing"
+        );
+    }
+
+    #[test]
+    fn missing_script_files_respects_when_gate() {
+        // Same gate stance as E019/W020: a statically gated-off rule cannot
+        // run this time, so its absent script is not a plan-time error.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = wf("[config]\nrun_qc = false\n\n\
+             [[rules]]\nname = \"qc\"\nwhen = \"config.run_qc\"\n\
+             output = [\"results/qc.txt\"]\nscript = \"scripts/missing_qc.py\"\n");
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        assert!(missing_script_files(&config, dir.path()).is_empty());
     }
 
     #[test]

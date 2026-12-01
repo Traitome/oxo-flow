@@ -67,6 +67,7 @@ fn state_with_rules(environments: &[(&str, &str)]) -> LockState {
                     LockedRule {
                         environment: (*environment).to_string(),
                         declared_software: BTreeMap::new(),
+                        script: None,
                     },
                 )
             })
@@ -719,6 +720,106 @@ fn rule_missing_from_lock_reports_lock_004() {
     assert_eq!(codes(&findings), vec![LOCK_004], "{findings:?}");
     assert_eq!(findings[0].subject, "new_rule");
     assert!(findings[0].message.contains("not pinned"));
+}
+
+// (z) Script content is pinned (issue #1486 A1): generation folds the file
+// digest into the lock, an in-place body edit is LOCK-008, and a lock that
+// never saw the script is drift under unknown-never-matches.
+const SCRIPT_WORKFLOW: &str = r#"
+[workflow]
+name = "script-lock"
+version = "1.0"
+
+[[rules]]
+name = "gen"
+output = ["out.txt"]
+script = "scripts/gen.py --out out.txt"
+"#;
+
+#[test]
+fn script_content_change_reports_lock_008() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(dir.path().join("scripts/gen.py"), "print('V1')\n").unwrap();
+    let workflow = write_workflow(dir.path(), SCRIPT_WORKFLOW);
+    let (lock, state) = generate(&workflow);
+    let pinned = lock.rules["gen"]
+        .script
+        .as_ref()
+        .expect("a readable script is pinned");
+    assert_eq!(
+        pinned.declared, "scripts/gen.py",
+        "arguments are not the path"
+    );
+    assert!(
+        pinned.content_sha256.starts_with("sha256:"),
+        "the readable script is pinned by content: {pinned:?}"
+    );
+    assert!(
+        verify_lock(&lock, &state).ok(),
+        "an unchanged script must verify clean"
+    );
+
+    std::fs::write(dir.path().join("scripts/gen.py"), "print('V2')\n").unwrap();
+    let findings = findings_for(&lock, &workflow);
+    assert_eq!(codes(&findings), vec![LOCK_008], "{findings:?}");
+    assert_eq!(findings[0].subject, "gen.script.content_sha256");
+    assert!(
+        findings[0]
+            .actual
+            .as_deref()
+            .is_some_and(|actual| actual.starts_with("sha256:")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn unpinned_script_reports_lock_008() {
+    // A lock generated before the script field existed pins no script
+    // content: a current script rule must fail closed once (unknown is
+    // never a match) instead of verifying clean.
+    let lock = WorkflowLock::from_state(&state_with_rules(&[("gen", "system|unavailable")]));
+    let mut current = state_with_rules(&[("gen", "system|unavailable")]);
+    current.rules.get_mut("gen").unwrap().script = Some(LockedScript {
+        declared: "scripts/gen.py".to_string(),
+        content_sha256: "sha256:abc".to_string(),
+    });
+    let findings = verify_lock(&lock, &current).findings;
+    assert_eq!(codes(&findings), vec![LOCK_008], "{findings:?}");
+    assert_eq!(findings[0].subject, "gen.script");
+    assert!(findings[0].message.contains("not pinned"));
+}
+
+#[test]
+fn unresolved_script_digest_never_matches() {
+    // The environment sentinel policy extends to script content: an
+    // `unresolved` digest does not compare equal, including to itself.
+    let mut state = state_with_rules(&[("gen", "system|unavailable")]);
+    state.rules.get_mut("gen").unwrap().script = Some(LockedScript {
+        declared: "scripts/gen.py".to_string(),
+        content_sha256: crate::env_lock::ENV_LOCK_UNRESOLVED.to_string(),
+    });
+    let lock = WorkflowLock::from_state(&state);
+    let findings = verify_lock(&lock, &state).findings;
+    assert!(codes(&findings).contains(&LOCK_008), "{findings:?}");
+    assert!(findings[0].message.contains("unresolved"));
+}
+
+#[test]
+fn scriptless_lock_carries_no_script_field() {
+    // Backward compatibility: a lock for a workflow without scripts is
+    // byte-identical to one generated before the field existed (the field
+    // is omitted, so the canonical document — and lock_digest — never sees
+    // it).
+    let dir = tempfile::tempdir().unwrap();
+    let workflow = write_workflow(dir.path(), BASE_WORKFLOW);
+    let (lock, state) = generate(&workflow);
+    assert!(state.rules["hello"].script.is_none());
+    assert!(
+        !lock.canonical_json().contains("\"script\""),
+        "a scriptless rule must not emit the additive field: {}",
+        lock.canonical_json()
+    );
 }
 
 #[test]

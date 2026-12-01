@@ -25,9 +25,11 @@ Exit:   0 = every claim matches; 1 = claim drift; 2 = malformed registry or
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -87,6 +89,119 @@ def source_cli_help_subcommands(spec: dict) -> dict[str, int]:
     if not names:
         raise ClaimError("`--help` Commands: block parsed to zero subcommands")
     return {"value": len(names)}
+
+
+def source_cli_script_fingerprint_probe(spec: dict) -> dict[str, str]:
+    """Run a two-run script-edit probe against the built binary (issue #1486).
+
+    The probe is the deterministic source for the documented
+    "editing a script file in place re-executes the rule" guarantee: it
+    creates a one-rule workflow whose rule runs `scripts/gen.sh`, runs it
+    (the output must be V1), runs it again (the completed rule must be
+    reused), pins and clean-checks the workflow lock, edits the script body
+    in place, and then requires BOTH:
+      - `lock --check` exits 2 and names `LOCK-008`; and
+      - the next `run` re-executes the rule and the output follows the edit.
+    Any regression turns into a ClaimError, so the claim fails closed.
+    """
+    binary = ROOT / spec["binary"]
+    if not binary.is_file():
+        raise ClaimError(
+            f"missing binary {spec['binary']} - run `make claims-check` "
+            "(its prerequisites build target/debug/oxo-flow)"
+        )
+    workflow = (
+        '[workflow]\nname = "script-fingerprint-probe"\nversion = "1.0.0"\n\n'
+        '[[rules]]\nname = "gen"\noutput = ["out.txt"]\n'
+        'script = "scripts/gen.sh"\n'
+    )
+    with tempfile.TemporaryDirectory(prefix="oxoflow-claim-script-") as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        script = work / "scripts" / "gen.sh"
+        script.write_text("#!/bin/sh\necho V1 > out.txt\n", encoding="utf-8")
+        (work / "wf.oxoflow").write_text(workflow, encoding="utf-8")
+        env = {
+            **os.environ,
+            "OXO_FLOW_AI_CONFIG": str(work / "ai_config.json"),
+            "NO_COLOR": "1",
+        }
+
+        def probe(*args: str) -> subprocess.CompletedProcess[str]:
+            try:
+                return subprocess.run(
+                    [str(binary), *args],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    timeout=BINARY_TIMEOUT_SECONDS,
+                    check=False,
+                    env=env,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise ClaimError(
+                    f"probe `oxo-flow {' '.join(args)}` could not run: {exc}"
+                ) from exc
+
+        first = probe("run", "wf.oxoflow")
+        if first.returncode != 0:
+            raise ClaimError(
+                f"probe run 1 failed ({first.returncode}): {first.stderr.strip()}"
+            )
+        if (work / "out.txt").read_text(encoding="utf-8").strip() != "V1":
+            raise ClaimError("probe run 1 did not produce the script's V1 output")
+
+        second = probe("run", "wf.oxoflow")
+        if second.returncode != 0 or "already completed" not in second.stderr:
+            raise ClaimError(
+                "an unchanged script must keep the rule completed, got: "
+                f"rc={second.returncode} {second.stderr.strip()!r}"
+            )
+
+        locked = probe("lock", "wf.oxoflow")
+        if locked.returncode != 0:
+            raise ClaimError(
+                f"probe `lock` failed ({locked.returncode}): {locked.stderr.strip()}"
+            )
+        lock_text = (work / "oxo-flow.lock").read_text(encoding="utf-8")
+        if '"script"' not in lock_text or "content_sha256" not in lock_text:
+            raise ClaimError(
+                "the workflow lock does not pin the declared script content"
+            )
+        clean = probe("lock", "--check", "wf.oxoflow")
+        if clean.returncode != 0:
+            raise ClaimError(
+                "an unchanged script must check clean, got: "
+                f"rc={clean.returncode} {clean.stderr.strip()!r}"
+            )
+
+        script.write_text("#!/bin/sh\necho V2-EDITED > out.txt\n", encoding="utf-8")
+        drift = probe("lock", "--check", "wf.oxoflow")
+        if drift.returncode != 2 or "LOCK-008" not in drift.stderr:
+            raise ClaimError(
+                "an in-place script edit must fail `lock --check` with "
+                f"LOCK-008 (rc=2), got: rc={drift.returncode} "
+                f"{drift.stderr.strip()!r}"
+            )
+
+        third = probe("run", "wf.oxoflow")
+        if third.returncode != 0:
+            raise ClaimError(
+                f"probe run after the edit failed ({third.returncode}): "
+                f"{third.stderr.strip()}"
+            )
+        if "rule definition changed" not in third.stderr:
+            raise ClaimError(
+                "an in-place script edit must be reported as a rule-definition "
+                f"change, got: {third.stderr.strip()!r}"
+            )
+        output = (work / "out.txt").read_text(encoding="utf-8").strip()
+        if output != "V2-EDITED":
+            raise ClaimError(
+                "the edited script must re-execute the rule; output stayed "
+                f"{output!r}"
+            )
+    return {"value": "re-executes"}
 
 
 def source_cli_diagnostics_count(spec: dict) -> dict[str, int]:
@@ -326,6 +441,7 @@ def source_json_fields(spec: dict) -> dict[str, str]:
 
 SOURCES = {
     "cli_help_subcommands": source_cli_help_subcommands,
+    "cli_script_fingerprint_probe": source_cli_script_fingerprint_probe,
     "cli_diagnostics_count": source_cli_diagnostics_count,
     "rust_const_strings": source_rust_const_strings,
     "regex_unique": source_regex_unique,

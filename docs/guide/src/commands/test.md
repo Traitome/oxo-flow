@@ -78,6 +78,13 @@ All relative paths resolve against the workflow file's directory (or
 placeholders are expanded; paths that still contain `{sample}` wildcards
 are skipped and reported by `validate`/`dry-run` instead.
 
+Under `--deep`, the D001 check owns declared `script =` file existence
+(including its `--workdir` resolution and plain interpreter invocations in
+`shell`), so the composed validation step does not apply the plan-time
+[E025](../reference/glossary.md#diagnostic-codes) gate — otherwise the
+first step would preempt the workdir-aware deep check. A plain
+`oxo-flow validate` still reports a missing `script =` file as E025.
+
 ### When-gated rules
 
 A rule whose `when` gate is statically false under the current `[config]`

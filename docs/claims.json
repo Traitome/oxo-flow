@@ -38,6 +38,32 @@
       ]
     },
     {
+      "id": "fingerprint.script_content",
+      "description": "Editing a script body in place invalidates the completed rule and fails the workflow-lock check, while an unchanged script keeps it completed; derived by a two-run probe of the built binary (issue #1486 A1). The probe also regenerates and clean-checks the lock and requires an in-place edit to exit 2 with LOCK-008.",
+      "source": {
+        "kind": "cli_script_fingerprint_probe",
+        "binary": "target/debug/oxo-flow"
+      },
+      "checks": [
+        {
+          "path": "docs/guide/src/commands/run.md",
+          "contains": ["Editing a script file in place {value} the rules that use it"]
+        },
+        {
+          "path": "docs/guide/src/tutorials/custom-scripts.md",
+          "contains": ["Editing a script file in place {value} the rules that use it"]
+        },
+        {
+          "path": "docs/guide/src/reference/workflow-format.md",
+          "contains": ["`LOCK-008`"]
+        },
+        {
+          "path": "docs/guide/src/commands/lock.md",
+          "contains": ["`LOCK-008`"]
+        }
+      ]
+    },
+    {
       "id": "diagnostics.runtime_patterns",
       "description": "Runtime failure patterns enumerated by `oxo-flow diagnostics list runtime --json`.",
       "source": {

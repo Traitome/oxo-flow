@@ -1,13 +1,13 @@
 //! Observation of a resolved workflow — the fields a lock pins (issue #1399).
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 use crate::config::WorkflowConfig;
 use crate::env_lock::compute_env_lock_identity;
 use crate::executor::checkpoint::compute_workflow_resolved_hash;
 
-use super::document::{LockedInclude, LockedRule};
+use super::document::{LockedInclude, LockedRule, LockedScript};
 
 /// The current on-disk state a lock is verified against: exactly the fields
 /// a lock pins, derived once from the freshly parsed (and resolved) config.
@@ -98,15 +98,30 @@ impl LockState {
             })
             .collect();
 
+        // Fan-out instances share one script file; hash each distinct path
+        // once per observation (the same reason the rule fingerprint caches
+        // environment-spec content). `{config.*}` expands first — the same
+        // values the executor bakes into a config-routed script path.
+        let mut script_cache: HashMap<PathBuf, String> = HashMap::new();
+        let config_vars = config.config_placeholder_values();
         let rules: BTreeMap<String, LockedRule> = env_identity
             .into_iter()
             .map(|(rule, environment)| {
                 let declared = declared_software.get(&rule).cloned().unwrap_or_default();
+                let script = config
+                    .rules
+                    .iter()
+                    .find(|candidate| candidate.name == rule)
+                    .and_then(|candidate| candidate.script.as_deref())
+                    .and_then(|declared| {
+                        locked_script(declared, workflow_path, &config_vars, &mut script_cache)
+                    });
                 (
                     rule,
                     LockedRule {
                         environment,
                         declared_software: declared,
+                        script,
                     },
                 )
             })
@@ -129,6 +144,48 @@ impl LockState {
             rules,
         }
     }
+}
+
+/// Pin a rule's declared `script` file (issue #1486 A1).
+///
+/// `{config.*}` expands first — the same values the executor bakes into a
+/// config-routed path (`{config.scripts_dir}/gen.py`) at run time — and the
+/// first whitespace token is the file the executor runs (the rest are its
+/// arguments). A path still carrying a runtime placeholder or wildcard
+/// (`scripts/{sample}.py`) cannot be resolved before execution, so it pins
+/// nothing — the workflow content hash still covers the declaration itself.
+/// A declared-but-unreadable file pins the `unresolved` sentinel rather than
+/// nothing, so verification never reads unknown as a match. No workflow path
+/// means no base to resolve relative scripts against (nothing is pinned).
+/// `cache` memoizes the digest per resolved path across the rule set.
+fn locked_script(
+    declared: &str,
+    workflow_path: Option<&Path>,
+    config_vars: &HashMap<String, String>,
+    cache: &mut HashMap<PathBuf, String>,
+) -> Option<LockedScript> {
+    let base = crate::parent_dir(workflow_path?);
+    let expanded = crate::executor::checkpoint::expand_config_in_path(declared, config_vars);
+    let token = expanded.split_whitespace().next()?;
+    if token.is_empty() || token.contains('{') {
+        return None;
+    }
+    let path = if Path::new(token).is_absolute() {
+        PathBuf::from(token)
+    } else {
+        base.join(token)
+    };
+    let content_sha256 = cache
+        .entry(path.clone())
+        .or_insert_with(|| {
+            crate::executor::checkpoint::compute_file_checksum(&path)
+                .unwrap_or_else(|_| crate::env_lock::ENV_LOCK_UNRESOLVED.to_string())
+        })
+        .clone();
+    Some(LockedScript {
+        declared: token.to_string(),
+        content_sha256,
+    })
 }
 
 /// Conservative credential-name heuristic for the lock's config snapshot

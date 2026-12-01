@@ -78,11 +78,20 @@ fn diagnostic_json_value(
     serde_json::Value::Object(map)
 }
 
+/// Validate a workflow.
+///
+/// `skip_script_existence` is for the `test` command's composed validation
+/// step when `--deep` is active: the deep check owns script-file existence
+/// there (D001, which also scans plain interpreter invocations in `shell`
+/// and honors `--workdir`), and the plan-time E025 gate would otherwise
+/// preempt that richer surface before step 4 runs. Plain `validate` and
+/// `test` without `--deep` keep the hard gate.
 pub async fn validate_command(
     workflow: PathBuf,
     as_include: bool,
     json: bool,
     ai: bool,
+    skip_script_existence: bool,
 ) -> Result<()> {
     // AI: auto-detect from workflow [ai] or explicit --ai flag. Suppressed
     // under --json (#539): the narrative is human-only, and the paid call's
@@ -290,6 +299,36 @@ pub async fn validate_command(
                     eprintln!("  {} [E019]: {}", "error".red().bold(), suggestion);
                     eprintln!("    rule: {rule}");
                     eprintln!("    pixi manifest: {spec}");
+                }
+            }
+
+            // Declared `script =` files are execution inputs in the same
+            // sense (issue #1486 E2): a missing one fails the rule at run
+            // time with an interpreter error, so validate fails it here with
+            // the severity E019 uses for a missing pixi manifest. The
+            // candidate model is shared with lint W045 and `test --deep`
+            // D001, so the three surfaces cannot disagree.
+            let missing_scripts = if !as_include && !skip_script_existence {
+                oxo_flow_core::deep_check::missing_script_files(&cfg, workflow_dir)
+            } else {
+                Vec::new()
+            };
+            for (rule, script) in &missing_scripts {
+                error_count += 1;
+                let suggestion = "create the script file at the resolved path or correct \
+                                  the rule's `script` path (resolved relative to the \
+                                  workflow directory)";
+                if json {
+                    errors_json.push(serde_json::json!({
+                        "code": "E025",
+                        "message": format!("script file '{script}' declared by rule not found"),
+                        "rule": rule,
+                        "suggestion": suggestion,
+                    }));
+                } else {
+                    eprintln!("  {} [E025]: {}", "error".red().bold(), suggestion);
+                    eprintln!("    rule: {rule}");
+                    eprintln!("    script file: {script}");
                 }
             }
 
