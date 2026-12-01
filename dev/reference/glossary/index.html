@@ -3913,6 +3913,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#orphaned-completion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Orphaned completion
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4929,6 +4940,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#orphaned-completion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Orphaned completion
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5569,6 +5591,20 @@ deleted after a successful run (once their dependents completed, and — with
 <code>[engine]</code> disk thresholds configured — only when free space was below
 <code>reclaim_free_disk</code>). Later runs skip tombstoned rules unless a dependent
 needs the outputs again.</p>
+<hr />
+<h3 id="orphaned-completion">Orphaned completion<a class="headerlink" href="#orphaned-completion" title="Permanent link">#</a></h3>
+<p>A rule instance the checkpoint still records as completed, but which the
+current plan no longer contains because the sample file that produced it is
+gone from the workflow's <a href="../workflow-format/"><code>sample_pattern</code></a> discovery
+domain. The checkpoint persists the discovered domain
+(<code>sample_pattern_domains</code>, unioned per declared pattern, so the record
+survives reruns); <code>run</code>, <code>dry-run</code>, and <code>status</code> compare it with the current
+disk scan and report each orphan under the additive <code>orphaned_completions</code>
+JSON key (<code>rule</code>, <code>sample</code>, <code>pattern</code>, <code>outputs</code>). Reporting never deletes
+anything — the stale output stays on disk. Restoring the sample file clears
+the report; when its content changed, the existing input-manifest
+invalidation re-executes the rule. See
+<a href="../../commands/status/#orphaned-completions">Orphaned completions</a>.</p>
 <hr />
 <h2 id="environments">Environments<a class="headerlink" href="#environments" title="Permanent link">#</a></h2>
 <h3 id="environment-backend">Environment Backend<a class="headerlink" href="#environment-backend" title="Permanent link">#</a></h3>

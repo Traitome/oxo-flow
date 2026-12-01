@@ -3331,6 +3331,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vanished-sample-files-orphaned-completions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Vanished sample files (orphaned completions)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#output-manifests-and-strict-resume-verification" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5420,6 +5431,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vanished-sample-files-orphaned-completions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Vanished sample files (orphaned completions)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#output-manifests-and-strict-resume-verification" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7335,6 +7357,27 @@ their outputs rebuild in the same run.</p>
   reuses everything); changes made before that baseline cannot be
   detected.</li>
 </ul>
+<h3 id="vanished-sample-files-orphaned-completions">Vanished sample files (orphaned completions)<a class="headerlink" href="#vanished-sample-files-orphaned-completions" title="Permanent link">#</a></h3>
+<p>A <a href="../../reference/workflow-format/"><code>sample_pattern</code></a> discovery domain is
+re-derived from disk on every run. Deleting a sample file therefore drops
+its rule instances from the plan, but the checkpoint would otherwise keep
+claiming them completed with their outputs still on disk. <code>run</code> persists
+the discovered domain in the checkpoint (<code>sample_pattern_domains</code>, unioned
+per declared pattern) and, on every invocation, compares it with the
+current scan: completions whose sample vanished are reported instead of
+silently disappearing from the plan:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+</span><span id="__span-42-2"><a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+</span><span id="__span-42-3"><a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
+</span></code></pre></div>
+<p>Outputs are never deleted automatically. Restoring the sample file clears
+the report; when its content changed, the normal input-manifest
+invalidation above re-executes the rule. A <code>--target</code>/<code>--from-rule</code> subset
+or a <code>--samples</code> filter is not an orphan — only instances absent from the
+full plan and whose sample is gone from the disk scan are reported. The
+same report appears in <a href="../status/#orphaned-completions"><code>status</code></a> and
+<a href="../dry-run/#orphaned-sample_pattern-completions"><code>dry-run</code></a>, including
+their JSON forms.</p>
 <h3 id="output-manifests-and-strict-resume-verification">Output manifests and strict <code>resume</code> verification<a class="headerlink" href="#output-manifests-and-strict-resume-verification" title="Permanent link">#</a></h3>
 <dl>
 <dt>Every successful rule also records an <strong>output manifest</strong> in the checkpoint</dt>
@@ -7381,10 +7424,10 @@ BAMs, unsorted alignments) and often useless once every downstream rule has
 consumed them. Marking a rule <code>temporary = true</code> deletes its outputs after
 a <strong>fully successful</strong> run — once every dependent has completed — and
 records a <strong>tombstone</strong> in the checkpoint:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="k">[[rules]]</span>
-</span><span id="__span-42-2"><a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
-</span><span id="__span-42-3"><a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"aligned/{sample}.bam"</span><span class="p">]</span>
-</span><span id="__span-42-4"><a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a><span class="n">temporary</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a><span class="k">[[rules]]</span>
+</span><span id="__span-43-2"><a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
+</span><span id="__span-43-3"><a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"aligned/{sample}.bam"</span><span class="p">]</span>
+</span><span id="__span-43-4"><a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a><span class="n">temporary</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
 </span></code></pre></div>
 <p>This is checkpoint-aware, not a blind delete:</p>
 <ul>
@@ -7404,14 +7447,14 @@ records a <strong>tombstone</strong> in the checkpoint:</p>
   kept — so the next run skips the completed producer instead of
   re-materializing it — and one line explains the choice:</li>
 </ul>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a><span class="go">  ℹ free space 39876544MB ≥ reclaim_free_disk 5120000MB — temporary outputs kept (disk pressure alone triggers re-materialization; remove the [engine] thresholds to always prune)</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="go">  ℹ free space 39876544MB ≥ reclaim_free_disk 5120000MB — temporary outputs kept (disk pressure alone triggers re-materialization; remove the [engine] thresholds to always prune)</span>
 </span></code></pre></div>
 <p>If free space cannot be measured (non-Unix platforms), the outputs are
   kept as a precaution. Workflows without <code>[engine]</code> thresholds keep the
   historical unconditional deletion.</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="go">  ↻ temporary outputs needed again — re-running 1 producer rule: trim_S1</span>
-</span><span id="__span-44-2"><a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a><span class="go">  …</span>
-</span><span id="__span-44-3"><a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a><span class="go">  ⊘ temporary outputs deleted for 'trim_S1' (1 file, regenerated on demand)</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="go">  ↻ temporary outputs needed again — re-running 1 producer rule: trim_S1</span>
+</span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a><span class="go">  …</span>
+</span><span id="__span-45-3"><a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a><span class="go">  ⊘ temporary outputs deleted for 'trim_S1' (1 file, regenerated on demand)</span>
 </span></code></pre></div>
 <p>Dry-run predicts exactly when a tombstoned rule will regenerate
 (<code>[rerun: upstream of X]</code>) — see
@@ -7420,9 +7463,9 @@ records a <strong>tombstone</strong> in the checkpoint:</p>
 <p>Large pipelines can fill a disk mid-run. Declaring an <code>[engine]</code> section in
 the workflow makes the engine measure the working directory's free space at
 startup, at every scheduling round, and every 60 s while work is parked:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="k">[engine]</span>
-</span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a><span class="n">min_free_disk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"50G"</span><span class="w">        </span><span class="c1"># floor — entering Hold below it</span>
-</span><span id="__span-45-3"><a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a><span class="n">reclaim_free_disk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"100G"</span><span class="w">   </span><span class="c1"># optional reclaim trigger; defaults to min_free_disk</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="k">[engine]</span>
+</span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a><span class="n">min_free_disk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"50G"</span><span class="w">        </span><span class="c1"># floor — entering Hold below it</span>
+</span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a><span class="n">reclaim_free_disk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"100G"</span><span class="w">   </span><span class="c1"># optional reclaim trigger; defaults to min_free_disk</span>
 </span></code></pre></div>
 <p>The response ladder:</p>
 <ul>
@@ -7496,7 +7539,7 @@ no environment from reading the engine's API keys and cloud credentials
 out of its own process environment.</p>
 <p>A workflow that genuinely needs an ambient variable opts it back in per
 invocation:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="nv">OXO_FLOW_ENV_PASSTHROUGH</span><span class="o">=</span>SLURM_JOB_ID,USER<span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="nv">OXO_FLOW_ENV_PASSTHROUGH</span><span class="o">=</span>SLURM_JOB_ID,USER<span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
 </span></code></pre></div>
 <p>The value is a comma-separated name list (whitespace around each name is
 trimmed; empty entries ignored); only the names listed are re-admitted —
@@ -7579,8 +7622,8 @@ implementation. Two caveats to note:</p>
 <h3 id="protected-data-trees-protected_data_trees">Protected data trees (<code>protected_data_trees</code>)<a class="headerlink" href="#protected-data-trees-protected_data_trees" title="Permanent link">#</a></h3>
 <p>Vendor-delivered inputs (a sequencer drop, a reference bundle) must not
 change silently while a pipeline is running against them. Declaring</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="k">[engine]</span>
-</span><span id="__span-47-2"><a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a><span class="n">protected_data_trees</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"raw/"</span><span class="p">,</span><span class="w"> </span><span class="s2">"reference/"</span><span class="p">]</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="k">[engine]</span>
+</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a><span class="n">protected_data_trees</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"raw/"</span><span class="p">,</span><span class="w"> </span><span class="s2">"reference/"</span><span class="p">]</span>
 </span></code></pre></div>
 <p>makes the engine treat those workdir-relative trees as protected:</p>
 <ul>
@@ -7594,8 +7637,8 @@ change silently while a pipeline is running against them. Declaring</p>
   labeled <code>[symlink]</code>).</li>
 <li><strong><code>run</code> refuses to execute</strong> on drift:</li>
 </ul>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>Error: protected data tree drift detected (1 file(s) changed since baseline):
-</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>  raw/S1.fq: 4.0 B @2026-10-27 10:00:00 → 0 B @2026-10-27 10:05:00 (TRUNCATED)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>Error: protected data tree drift detected (1 file(s) changed since baseline):
+</span><span id="__span-49-2"><a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>  raw/S1.fq: 4.0 B @2026-10-27 10:00:00 → 0 B @2026-10-27 10:05:00 (TRUNCATED)
 </span></code></pre></div>
 <p>Restore the files, or pass <code>--allow-protected-drift</code> to run anyway (the
   drift is still printed; the baseline is NOT updated — a later clean run
@@ -7649,8 +7692,8 @@ therefore need the lock staged with it: <code>POST /api/runs</code> callers uplo
 as an <code>include_files</code> entry keyed <code>oxo-flow.lock</code>, and remote cluster runs
 ship the same run workdir. Without it the web/queued/cluster run fails
 closed with <code>LOCK-001</code> (never a bypass).</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>oxo-flow<span class="w"> </span>lock<span class="w"> </span>my_pipeline.oxoflow<span class="w">        </span><span class="c1"># generate once, commit the result</span>
-</span><span id="__span-49-2"><a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>my_pipeline.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>oxo-flow<span class="w"> </span>lock<span class="w"> </span>my_pipeline.oxoflow<span class="w">        </span><span class="c1"># generate once, commit the result</span>
+</span><span id="__span-50-2"><a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>my_pipeline.oxoflow
 </span></code></pre></div>
 <p>What is verified:</p>
 <ul>
