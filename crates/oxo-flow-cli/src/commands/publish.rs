@@ -578,7 +578,12 @@ fn collect_directory_files(
             continue;
         }
         let abs = entry.path().to_path_buf();
-        let rel = Path::new(prefix).join(entry.path().strip_prefix(dir).unwrap());
+        let rel = Path::new(prefix).join(
+            entry
+                .path()
+                .strip_prefix(dir)
+                .expect("WalkDir yields entries rooted at dir"),
+        );
         let rel_str = rel.to_string_lossy().to_string();
         if !referenced_files.iter().any(|(name, _)| name == &rel_str) {
             referenced_files.push((rel_str, abs));
@@ -648,7 +653,10 @@ fn generate_lockfiles(
     for (name, abs_path) in &env_files {
         let lock_name = format!(
             "{}.lock.yml",
-            Path::new(name).file_stem().unwrap().to_string_lossy()
+            Path::new(name)
+                .file_stem()
+                .expect("filtered to .yaml/.yml names, which always have a file stem")
+                .to_string_lossy()
         );
         let lock_path = temp_dir.join(&lock_name);
 

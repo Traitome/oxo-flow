@@ -1126,7 +1126,13 @@ fn collect_shell(
 
     if delim.len() == 1 {
         let rest = &first[prefix.len()..];
-        let Some(end) = find_unescaped(rest, delim.chars().next().unwrap()) else {
+        let Some(end) = find_unescaped(
+            rest,
+            delim
+                .chars()
+                .next()
+                .expect("delim is one byte long, so it has exactly one char"),
+        ) else {
             return Err(line_error(
                 line,
                 "unterminated shell string — use triple quotes for multi-line bodies",

@@ -46,7 +46,10 @@ pub fn discover_workflow_file_in(dir: &Path) -> Result<PathBuf> {
 
     // Sort alphabetically and pick first
     oxoflow_files.sort();
-    Ok(oxoflow_files.into_iter().next().unwrap())
+    Ok(oxoflow_files
+        .into_iter()
+        .next()
+        .expect("guard above returned on an empty list"))
 }
 
 /// Resolve workflow path: use provided path or auto-discover.

@@ -54,11 +54,13 @@ the window before adding retries.
 ```bash
 make ci
 # Runs: cargo fmt --check, cargo clippy --workspace --all-targets -D warnings,
+#       unwrap-tripwire (`-D clippy::unwrap_used` over production `--lib --bins`),
 #       cargo build, cargo test, schema-drift, skill-drift, version-check,
 #       cargo audit, cargo-deny, aws-legacy-tripwire (fails if the legacy AWS
 #       TLS stack re-enters the s3-storage graph), issue-id-tripwire (fails if
 #       internal issue IDs leak into user-facing pages), npmmirror-tripwire,
-#       truthset-stamp, secrets scan, docs build, docs-lint, frontend-lint,
+#       truthset-stamp, secrets scan, docs build, docs-lint,
+#       frontend-lint (eslint + `tsc -b` SPA typecheck),
 #       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,
 #       extension-test
 ```
@@ -89,6 +91,7 @@ oxo-flow/
 |---|---|
 | **Formatting** | `cargo fmt` — enforced in CI |
 | **Linting** | `cargo clippy --workspace --all-targets -- -D warnings` — all warnings are errors |
+| **Panics** | Production code compiles without `cfg(test)` and carries no bare `.unwrap()` — use a reason-bearing `.expect("...")`; the `unwrap-tripwire` gate enforces this |
 | **Error handling** | `thiserror` for library errors, `anyhow` for binary errors |
 | **Naming** | `snake_case` for functions, `PascalCase` for types |
 | **Async** | `tokio` for async runtime |
@@ -120,6 +123,7 @@ All required checks must pass:
 
 - [x] `cargo fmt -- --check`
 - [x] `cargo clippy --workspace --all-targets -- -D warnings`
+- [x] `unwrap-tripwire` (production `--lib --bins` targets carry no bare `.unwrap()`; use reason-bearing `.expect("...")`)
 - [x] `cargo build --workspace`
 - [x] `cargo test --workspace`
 - [x] `schema-drift` (workflow JSON schema: CLI copy matches the docs canonical copy)
@@ -134,7 +138,7 @@ All required checks must pass:
 - [x] `secrets` scan
 - [x] `docs` build (rustdoc with warnings denied)
 - [x] `docs-lint` (MD032 blank-line-before-list gate)
-- [x] `frontend-lint`
+- [x] `frontend-lint` (eslint + `tsc -b` SPA typecheck)
 - [x] `eval-tests` (deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene)
 - [x] `eval-lint`
 - [x] `provenance-check` (publication artifacts carry provenance)

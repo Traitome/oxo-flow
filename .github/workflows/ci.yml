@@ -395,6 +395,14 @@ jobs:
       - name: Lint (clippy)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # Mirrors `make unwrap-tripwire` (issue #1490 P3): `--lib --bins`
+      # compiles the production targets WITHOUT `cfg(test)`, so a bare
+      # `.unwrap()` there is an unreasoned panic on a production path.
+      # Reason-bearing `.expect("...")` is the accepted form;
+      # `#[expect(clippy::unwrap_used, reason = "...")]` is the escape hatch.
+      - name: Production unwrap tripwire
+        run: make unwrap-tripwire
+
       - name: Build
         run: cargo build --workspace
 

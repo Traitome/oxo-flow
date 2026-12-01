@@ -1332,10 +1332,13 @@ pub(crate) async fn run_on_cluster(
                         &accrual,
                         pending_names.len(),
                     );
-                    *slot.lock().unwrap() = Some((
-                        message.clone(),
-                        crate::commands::run::cost_budget_detail(&accrual, &pending_names),
-                    ));
+                    *slot
+                        .lock()
+                        .expect("cost-slot mutex is never held across a panic-prone operation") =
+                        Some((
+                            message.clone(),
+                            crate::commands::run::cost_budget_detail(&accrual, &pending_names),
+                        ));
                     Some(message)
                 })
                     as std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>>
@@ -1404,7 +1407,10 @@ pub(crate) async fn run_on_cluster(
             // latched slot — never slot presence alone, so a deadline
             // ("poll timeout exceeded") or stall error that follows a
             // latched cap keeps its real identity.
-            let stop = cost_slot.lock().unwrap().take();
+            let stop = cost_slot
+                .lock()
+                .expect("cost-slot mutex is never held across a panic-prone operation")
+                .take();
             let cost_stopped = matches!(
                 &e,
                 oxo_flow_core::error::OxoFlowError::Config { message }
@@ -1440,7 +1446,13 @@ pub(crate) async fn run_on_cluster(
     // records decide the status, exactly like the local completion path.
     // An interrupted run (the Cancelled arm above) keeps its own truth: its
     // jobs did NOT settle, so no "settled" breach line and no detail.
-    if summary.interrupt_exit_code.is_none() && cost_slot.lock().unwrap().take().is_some() {
+    if summary.interrupt_exit_code.is_none()
+        && cost_slot
+            .lock()
+            .expect("cost-slot mutex is never held across a panic-prone operation")
+            .take()
+            .is_some()
+    {
         let budget = post_cost_budget.expect("cost slot latched implies a declared max_cost");
         // Sorted (review finding 4): `pending_ready` must not depend on
         // HashSet iteration order — the persisted artifact is compared and

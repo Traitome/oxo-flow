@@ -663,7 +663,10 @@ pub async fn generate_workflow(
                 s.push(o.session.clone());
             }
             archive_sessions(&sessions);
-            (o.content.unwrap(), false)
+            (
+                o.content.expect("match guard confirmed content is present"),
+                false,
+            )
         }
         Ok(o) => {
             archive_sessions(&sessions);
@@ -823,7 +826,7 @@ async fn run_review(
     match orchestrator.execute(&agent, &ctx).await {
         Ok(o) if o.success && o.content.is_some() => {
             archive_session(&o.session);
-            let review = o.content.unwrap();
+            let review = o.content.expect("match guard confirmed content is present");
             let verdict = team::parse_verdict(&review);
             if verdict.is_none() {
                 tracing::warn!("review verdict unparsable — discarding the review");

@@ -1496,7 +1496,7 @@ impl WorkflowConfig {
                         // Replace only {split_var} in output
                         rule.output
                             .get_index(0)
-                            .unwrap()
+                            .expect("the condition above confirmed the first output exists")
                             .replace(&format!("{{{split_var}}}"), value)
                     } else {
                         let base = rule
