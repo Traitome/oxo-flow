@@ -309,7 +309,7 @@ the same: `409 EDIT_HISTORY_UNAVAILABLE`, `409 EDIT_HISTORY_STALE`, and
 
 ### History scope, caps, and lifetime
 
-Defined in `crates/oxo-flow-web/src/domains/dag/service.rs` (issue #1137):
+Defined in `crates/oxo-flow-web/src/domains/dag/service.rs`:
 
 - **Scope** — a stack is keyed by the acting identity *and* the pipeline id.
   The identity is the `users.id` the auth middleware resolves for the request

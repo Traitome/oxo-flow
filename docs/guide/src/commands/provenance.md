@@ -31,7 +31,7 @@ dirty at run start, the content hash is the authoritative record of which
 bytes executed: the HEAD SHA alone cannot tell two runs of the same
 uncommitted file apart.
 
-The content digest is also **verified**, not just recorded (issue #1350):
+The content digest is also **verified**, not just recorded:
 verify re-hashes the workflow file named in the checkpoint and compares it
 with the recorded digest. A workflow edited after the run is a
 verification finding — `✗ workflow content check: workflow changed since
@@ -48,7 +48,7 @@ in the `--json` `verify` document (`workflow_git_sha`,
 with `status` `matched`/`changed`/`unverifiable`, `workflow_git_dirty`).
 
 A workflow with a metadata table or a `[workflow.metadata_schema]` contract
-also records a **canonical metadata digest** (issue #1368):
+also records a **canonical metadata digest**:
 `sha256:<hex>` over the resolved typed schema plus the effective metadata
 rows. Values are canonicalized per declared column type before hashing
 (integer/float re-formatted, boolean lowercased, strings trimmed with case
@@ -64,7 +64,7 @@ the exact loaded table bytes, which the checkpoint does not store — the
 digest is a recorded identity, like `workflow_resolved_hash`, not a
 re-verified claim.
 
-A run executed under an enforced workflow lock (issue #1399) also records
+A run executed under an enforced workflow lock also records
 the verified lock's `lock_digest` in its checkpoint and folds it into
 `workflow_resolved_hash`; verify reports it as `• workflow lock digest: …`
 and as the `lock_digest` key in the `--json` document. The key is **absent**
@@ -83,7 +83,7 @@ This is essential for reproducible, auditable analysis.
 | `--quiet` | Suppress informational output — the version banner is omitted; the verification report, errors, and warnings are unaffected (verified: output is byte-identical with `--quiet`) |
 | `--no-color` | Disable colored output |
 | `--json` | Output machine-readable JSON to stdout |
-| `--ignore <GLOB>` | Repeatable. Exclude outputs whose checkpoint-relative path matches this shell-style glob from the verdict (issue #1463 F3). `*` does not cross `/`; `**` matches recursively. Matched files are reported as ignored and never count as matched/mismatched/missing — the recorded checksum itself is untouched |
+| `--ignore <GLOB>` | Repeatable. Exclude outputs whose checkpoint-relative path matches this shell-style glob from the verdict. `*` does not cross `/`; `**` matches recursively. Matched files are reported as ignored and never count as matched/mismatched/missing — the recorded checksum itself is untouched |
 
 ## Examples
 
@@ -148,7 +148,7 @@ shell-style: `*` does not cross `/`; use `**` for recursive matches.
 ### Cluster image identity
 
 A cluster run on the Kubernetes backend records, per planned rule, the
-container image its job was to run as (issue #1388). The record is written
+container image its job was to run as. The record is written
 before submission (so a crashed driver still leaves it); if the run aborts
 before a job leaves, it names what that job would have run as. The checkpoint
 field is `cluster_images`; `verify` prints it and `--json` carries it verbatim.
@@ -191,7 +191,7 @@ the attestation document.
 - Mismatches and missing files exit with code 1 (useful for CI/CD
   pipelines).
 - A workflow file whose bytes no longer match the recorded
-  `workflow_content_hash` also exits with code 1 (issue #1350): the
+  `workflow_content_hash` also exits with code 1: the
   digest is re-checked on every verify path, checksum coverage or not. An
   unverifiable file (missing/unreadable at its recorded path) is reported
   without failing — the output-checksum audit stays usable on relocated
@@ -218,7 +218,7 @@ When the checkpoint contains no checksums (the run was executed without
 note explaining that checksum tracking was not enabled and lists the
 completed rules from the checkpoint, then exits with code 0. This keeps
 `provenance verify` safe to run on any checkpoint while signaling clearly
-that integrity was not verified. The workflow content check (issue #1350)
+that integrity was not verified. The workflow content check
 is the one exception: it runs on this path too, and a workflow whose bytes
 no longer match the recorded digest still exits with code 1.
 
@@ -397,10 +397,10 @@ oxo-flow provenance attest-verify run.attestation.json --key attest.key --json
 ### What the document binds
 
 - `workflow`: path, git HEAD SHA, dirty marker, raw content digest, the
-  override-aware resolved fingerprint (#1350), the canonical metadata
-  digest of the typed cohort table when one was consumed (#1368), and —
+  override-aware resolved fingerprint, the canonical metadata
+  digest of the typed cohort table when one was consumed, and —
   additively, only when the run was lock-enforced — the verified workflow
-  `lock_digest` (#1399)
+  `lock_digest`
 - `includes`: recorded include checkout SHAs (repo@ref → HEAD)
 - `config`: the resolved config snapshot; sensitive values are already
   SHA-256 digests in the checkpoint, never plaintext

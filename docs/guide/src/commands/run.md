@@ -46,7 +46,7 @@ keys matching nothing declared keep the literal spelling.
 | `--checkpoint` | — | `<workdir>/.oxo-flow/checkpoint.json` | Checkpoint file for this run. Use one path per workflow variant (`smoke`/`test`/`full`) that shares a workdir so each variant resumes independently (see [Variant checkpoints](#variant-checkpoints-checkpoint)) |
 | `--log-file` | — | `.oxo-flow/logs/oxo-flow.log` in the workdir | Write the run log to a custom path instead (relative paths resolve against the workdir; previous logs rotate to `PATH.1` … `PATH.9`) |
 | `--target` | `-t` | All rules | Run only specific target rules |
-| `--from-rule` | — | — | Re-run from RULE downstream: invalidates the transitive-dependent closure of RULE in the checkpoint, then runs RULE and everything downstream of it (issue #1017). Unlike `--target` (upstream closure), `--from-rule` propagates downstream — stale downstream outputs are invalidated before the freshness gate so they re-execute with the new upstream results |
+| `--from-rule` | — | — | Re-run from RULE downstream: invalidates the transitive-dependent closure of RULE in the checkpoint, then runs RULE and everything downstream of it. Unlike `--target` (upstream closure), `--from-rule` propagates downstream — stale downstream outputs are invalidated before the freshness gate so they re-execute with the new upstream results |
 | `--module` | — | — | Run one include module and the producers of its declared inputs (repeatable; unions with `--target`). Module names are the include's `name` field or its file stem (see [Partial module runs](#partial-module-runs-module)) |
 | `--retry` | `-r` | `0` | Number of times to retry failed jobs |
 | `--timeout` | — | `0` (disabled) | Timeout per job in seconds, or a duration like `1h`/`30m` |
@@ -73,7 +73,7 @@ keys matching nothing declared keep the literal spelling.
 | `--background` / `--detach` | — | — | Detach the run into a background process and exit 0 immediately (see [Background runs (--background)](#background-runs-background)); `--detach` is an alias |
 | `--allow-protected-drift` | — | — | Proceed despite protected-tree drift: when `[engine]` `protected_data_trees` baselines no longer match the tree on disk, `run` refuses to execute; this flag is the explicit operator override to run anyway (see [Protected data trees](#protected-data-trees-protected_data_trees)) |
 | `--strict-envs` | — | — | Hard-fail on environment setup errors instead of using the graceful pixi stale-lock fallback (see [Stale pixi.lock fallback](#stale-pixilock-fallback)) — for GxP-style deployments that must never run on a re-solved environment |
-| `--locked` | — | — | Enforce the workflow lock (issue #1399): verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's `[engine] locked = true` key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see [Workflow lock](#workflow-lock---locked)) |
+| `--locked` | — | — | Enforce the workflow lock: verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's `[engine] locked = true` key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see [Workflow lock](#workflow-lock---locked)) |
 | `--verbose` | `-v` | — | Enable debug-level logging |
 | `--quiet` | — | — | Suppress informational output — progress rendering, DAG listings, and per-rule completion lines are omitted; errors, warnings, and machine-readable output (`--json`) are unaffected |
 | `--no-color` | — | — | Disable colored output (also honors the `NO_COLOR` environment variable) |
@@ -413,7 +413,7 @@ oxo-flow run pipeline.oxoflow --max-threads 16 --max-memory 32768
 ```
 
 A workflow can carry the same caps in `[resource_budget]` so every run of the
-file is bounded without an external wrapper (issue #1080):
+file is bounded without an external wrapper:
 
 ```toml
 [resource_budget]
@@ -422,7 +422,7 @@ max_memory = "32G"
 ```
 
 The same section can cap **spend** with an optional `max_cost` table
-(issue #1400): it accrues cost from the resource ledger using user-declared
+: it accrues cost from the resource ledger using user-declared
 rates and stops scheduling new ready rules once the cap is reached.
 
 ```toml
@@ -541,7 +541,7 @@ builds disappear), a lock-based `pixi install` fails with a fetch error
 (`failed to fetch … 404 Not Found`) and every run using that environment
 fails until the lock is refreshed by hand.
 
-`run` recovers from this automatically (issue #1011). When a pixi setup
+`run` recovers from this automatically. When a pixi setup
 fails with that fetch signature and a committed `pixi.lock` sits beside the
 manifest, the executor:
 
@@ -787,14 +787,14 @@ for the record format, the accounting-variance caveats, and the
 interrupt/re-attach semantics.
 
 Every executed rule — local or cluster — also persists a normalized
-`resource_usage` record into the checkpoint (issue #1371): exact peak-RSS
+`resource_usage` record into the checkpoint: exact peak-RSS
 bytes, I/O bytes when the source reports them (Linux `/proc/<pid>/io`,
 `sacct` disk averages), scheduler wait, node/core allocation, and the
 backend/tool/raw fields behind each number. It is reused by
 `oxo-flow report --resource-ledger` (see
 [`report`](report.md#resource-ledger-resource-ledger)); values no source
 reported stay absent, never `0`. The same records feed `[resource_budget]
-max_cost` enforcement (issue #1400): a declared budget accrues cost from
+max_cost` enforcement: a declared budget accrues cost from
 this ledger's CPU-seconds and GB-seconds and stops dispatching new rules at
 the cap — see [Limit resource usage](#limit-resource-usage).
 
@@ -889,14 +889,14 @@ This plan-time gate is **not** controlled by `[engine] strict_placeholders`
 or `OXO_FLOW_STRICT_PLACEHOLDERS=0` — those switches only soften the
 execution-time rendered-command scan above. An undefined key has no value
 to warn about, so the run aborts before the DAG is built. `validate` and
-`lint` surface the same problem as the static E005 diagnostic, so the
+`lint` surface the same problem as the static [E005](../reference/glossary.md#diagnostic-codes) diagnostic, so the
 documented validate → dry-run → run path catches it first.
 
 ### Unbound reserved placeholders fail at plan time
 
 `run` and `dry-run` also reject, **before the DAG is built**, a rule that
 references an engine-reserved placeholder it declares nothing for
-(issue #1463): `{log}`/`{log[0]}` without `log =`, `{memory}` without
+: `{log}`/`{log[0]}` without `log =`, `{memory}` without
 memory, or `{chunks}` outside a transform combine shell. The scan covers
 the surfaces the execution-time gate really inspects (shell, script path,
 hooks, `log`/`benchmark`, transform map/combine shells), plus `envvars`
@@ -914,7 +914,7 @@ actually materialize, including a per-rule `when` filter). `validate`/`lint`
 report the same predicate as the static E024 error, and web admission
 rejects it with the same `400 RUN_ERROR`.
 
-Unlike the E005 gate above, this one **honors the migration escape
+Unlike the [E005](../reference/glossary.md#diagnostic-codes) gate above, this one **honors the migration escape
 hatch**: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) the plan-time gate prints warnings and
 command/envvars/parameter/input tokens execute with the literal text,
@@ -1155,9 +1155,9 @@ A rule whose latest execution record is a non-terminal **`running`** state
 (a crash or `kill` while the rule was in flight) never passes the freshness
 gate: on restart the engine re-runs it instead of trusting the
 partially-written outputs, so a killed job's half-finished outputs are not
-mistaken for finished work (issue #1083). Rules with no checkpoint entry at
+mistaken for finished work. Rules with no checkpoint entry at
 all keep their historical freshness semantics — output existence alone
-decides, as before (issue #77).
+decides, as before.
 
 Every successful rule also records a declared-output manifest, and `resume`
 verifies it by default — a completed rule whose artifact was truncated or
@@ -1284,7 +1284,7 @@ bytes executed, and it changes with every edit. The run log header
 Two runs of the same file invoked with **different `--arg KEY=VALUE`
 overrides** share that raw digest (it hashes bytes, not the resolved
 workflow), so the checkpoint additionally records an **override-aware
-fingerprint** (`workflow_resolved_hash`, issue #1350): a `sha256:<hex>`
+fingerprint** (`workflow_resolved_hash`): a `sha256:<hex>`
 over the raw digest combined with the engine's resolved config snapshot
 (the same order-independent map that drives config-change invalidation —
 post-override, post-profile, post-expansion; engine-injected keys
@@ -1317,7 +1317,7 @@ section lists one row per include. See
 ### Environment-lock identity in the checkpoint
 
 Every run records a per-rule **environment-lock identity** in the checkpoint
-(`env_lock_identity`, keyed by rule name; issue #1274). It is a self-describing
+(`env_lock_identity`, keyed by rule name; ). It is a self-describing
 `"<kind>|<value>"` string a caller can compare across hosts:
 
 - container backends (`docker`/`singularity`) record the resolved image
@@ -1340,8 +1340,8 @@ measurement protocol lives in
 `docs/superpowers/audits/cross-arch-provenance-2026-11-19.md` (§7a).
 
 A Kubernetes cluster run additionally records **which container image each
-planned rule was to run as** (`cluster_images`, keyed by rule instance; issue
-#1388), written at submit time: the rendered `image:` reference, the
+planned rule was to run as** (`cluster_images`, keyed by rule instance),
+written at submit time: the rendered `image:` reference, the
 workflow-declared spec, and a digest only when the submit host's local docker
 daemon could report one offline. A rule whose environment could not be rendered
 as an image is recorded as `wrapper-fallback`, and a rule with no environment at
@@ -1622,7 +1622,7 @@ their outputs rebuild in the same run.
 ### Output manifests and strict `resume` verification
 
 Every successful rule also records an **output manifest** in the checkpoint
-(issue #1426): each expanded declared output path with its size and, for
+: each expanded declared output path with its size and, for
 regular files up to `OXO_FLOW_MANIFEST_HASH_MAX_BYTES` (default 64 MiB), a
 `sha256` content hash. It is written by both the local executor and the
 cluster settle hook and does **not** require `--provenance` — the previous
@@ -1741,7 +1741,7 @@ The response ladder:
   "free_mb":…,"threshold_mb":…,"in_flight":…}` log record (and again when
   the hold engages with rules in flight, plus one heartbeat per
   measurement tick) — a `--json`-oriented monitor can tell "waiting on
-  disk" apart from a wedged run (issue #1463 F5).
+  disk" apart from a wedged run.
 - **Abort** (Hold persists ~2 parked rounds ≈ 2 min): the run checkpoints
   and fails. Free space manually (delete intermediates or
   [`oxo-flow clean`](./clean.md)), then
@@ -1785,7 +1785,7 @@ Known boundaries:
   cleaned by their rules; outputs declared by rules are always accounted
   for by the ladder.
 
-### Rule execution environment (issue #1108)
+### Rule execution environment
 
 Rule shells, `pre_exec` hooks, rule-level `on_success`/`on_failure` hooks,
 and workflow-level `on_complete`/`on_error` hooks run under a **cleared
@@ -1814,8 +1814,8 @@ Engine tooling commands (conda/pixi/venv environment setup, teardown, and
 `env_verify`) spawn through a different code path and keep the ambient
 environment, so tool discovery and proxy settings still work.
 
-Two CLI-side shell spawns run through this same allowlist policy (issue
-#1233, RB-15), so they cannot read the operator's ambient secrets either:
+Two CLI-side shell spawns run through this same allowlist policy,
+so they cannot read the operator's ambient secrets either:
 
 - The **reference build shell** (`[[references]]` `build`, including its
   `bash`-first / `sh`-fallback) — a reference whose `environment` is a
@@ -1831,7 +1831,7 @@ A container rule runs `docker run` / `apptainer exec` from inside that
 cleared shell, so daemon and cache configuration the operator relies on
 would otherwise be invisible to it. Rules whose environment kind is
 `docker` or `singularity` therefore automatically re-admit these ambient
-variables when they are set (issue #1173):
+variables when they are set:
 
 - Docker CLI: `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`,
   `DOCKER_TLS_VERIFY`, `DOCKER_BUILDKIT`
@@ -1852,7 +1852,7 @@ wired, so `PODMAN_*` is not admitted.
 #### HPC cluster submissions
 
 The same allowlist is applied to the job scripts `oxo-flow cluster submit`
-generates for SLURM, PBS/Torque, SGE, and LSF (issue #1108, RB-15). A
+generates for SLURM, PBS/Torque, SGE, and LSF. A
 scheduler forwards the submitting shell's environment to every job by
 default — SLURM's `--export=ALL`, PBS/SGE `-V`, LSF `-env` — which would
 hand the credentials on the submit host to every rule running on the node.
@@ -1861,7 +1861,7 @@ dispatch line in an explicit `env -i` prefix that admits only the
 allowlisted names, the operator's `OXO_FLOW_ENV_PASSTHROUGH` list, and —
 for a rule running through a local container runtime — the exact
 container-daemon names in `CONTAINER_DAEMON_ENV_VARS` (the same admission
-the local executor makes, issue #1173), so the isolated environment a rule
+the local executor makes), so the isolated environment a rule
 sees is the same on the cluster as it is locally. Declared per-rule
 `envvars` are re-exported by the command itself and are unaffected.
 
@@ -1880,7 +1880,7 @@ implementation. Two caveats to note:
   is the container image's own `ENV`, the declared `envvars`, and the
   `OXO_FLOW_SENSITIVE_<n>` secret references — never the operator's ambient
   environment (pinned per backend by the cloud-dispatch boundary tests,
-  issue #1171). A future change that adds env forwarding to any of them must
+  ). A future change that adds env forwarding to any of them must
   re-admit the declared variables through this same policy rather than
   passing the ambient environment through. Locally executed
   `docker`/`singularity` rules do run under the allowlist (their CLI wrapper
@@ -2014,7 +2014,7 @@ unless the lock is regenerated in the extracted bundle. See
 ## AI error recovery (`--ai-recover`)
 
 `--ai-recover` turns a rule failure into a bounded diagnose → apply →
-verify loop. The BioType type-admission abort is covered too (issue #1265):
+verify loop. The BioType type-admission abort is covered too:
 when the preflight gate rejects a workflow (`declared biological type
 contracts are violated …`) before any rule runs, the bail is routed through
 the same loop — diagnose, authorized patch, then an **in-process**
@@ -2076,7 +2076,7 @@ auto-detect).
 ## Reviewed-patch repair (`--apply-patch`)
 
 `--apply-patch <FILE>` is the **surface-agnostic** half of the repair loop
-(issue #1302). Where `--ai-recover` lets the model diagnose and propose a fix,
+. Where `--ai-recover` lets the model diagnose and propose a fix,
 `--apply-patch` supplies the fix directly: `FILE` is a complete, already-repaired
 `.oxoflow` document (typically reviewed by a human or produced by another tool
 such as the web UI or an editor), and the CLI applies it verbatim. There is no
@@ -2148,8 +2148,8 @@ and [`test`](test.md#exit-codes).
 - The `--retry` flag re-runs failed jobs up to N times before marking them as failed
 - A timeout of `0` means no timeout
 - Resource constraints (`threads`, `memory`) in rules are checked against available resources before execution
-- **Pre-flight budget check:** When `--max-threads`/`--max-memory` is explicitly set — or the workflow declares `[resource_budget] max_threads`/`max_memory` (issue #1080) — the engine checks all rules *before* execution starts. Any rule whose requirements exceed the effective cap is reported immediately (fast-fail), preventing mid-pipeline failures. The workflow budget is a hard, versioned cap: it clamps a larger CLI request, a tighter CLI request still wins, and a silent CLI inherits it.
-- **Cost budget (`[resource_budget] max_cost`, issue #1400):** a workflow may declare a spend cap as `max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001 }`. Unlike the pre-flight caps above, this is a **run-time** gate: cost accrues from the resource ledger (issue #1371) as rules complete, and once accrued cost reaches `amount` — or accrual is unknown under the default `on_unknown = "refuse"` — the scheduler dispatches no new ready rules. In-flight rules settle honestly: they run to completion and are not killed or rolled back. When nothing remains in flight and rules are still pending, the run aborts with the structured status `cost_budget_exceeded` (checkpoint saved, message naming the method, the accrued amount or "unknown", the cap, and any unknown residual, non-zero exit); a latched stop outranks the DAG deadlock diagnosis, so a capped run whose remaining rules are blocked on a failed upstream is never mis-reported as "Deadlock detected". If the breach lands on the run's last settle (nothing left undispatched), the run ends by its own counts and the summary still carries the `cost_budget` detail — the breach is visible on both the local and the cluster path, and the cluster path never re-labels a later deadline/stall failure as a budget stop. Accrual depends on per-rule CPU-seconds and GB-seconds; a metric no rule reported makes the accrual `null`, never `0`. `on_unknown = "report"` keeps the run going and records the unbounded residual instead. A currency mismatch is always fail-closed. A workflow with no `max_cost` is unchanged. See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
+- **Pre-flight budget check:** When `--max-threads`/`--max-memory` is explicitly set — or the workflow declares `[resource_budget] max_threads`/`max_memory` — the engine checks all rules *before* execution starts. Any rule whose requirements exceed the effective cap is reported immediately (fast-fail), preventing mid-pipeline failures. The workflow budget is a hard, versioned cap: it clamps a larger CLI request, a tighter CLI request still wins, and a silent CLI inherits it.
+- **Cost budget (`[resource_budget] max_cost`):** a workflow may declare a spend cap as `max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001 }`. Unlike the pre-flight caps above, this is a **run-time** gate: cost accrues from the resource ledger as rules complete, and once accrued cost reaches `amount` — or accrual is unknown under the default `on_unknown = "refuse"` — the scheduler dispatches no new ready rules. In-flight rules settle honestly: they run to completion and are not killed or rolled back. When nothing remains in flight and rules are still pending, the run aborts with the structured status `cost_budget_exceeded` (checkpoint saved, message naming the method, the accrued amount or "unknown", the cap, and any unknown residual, non-zero exit); a latched stop outranks the DAG deadlock diagnosis, so a capped run whose remaining rules are blocked on a failed upstream is never mis-reported as "Deadlock detected". If the breach lands on the run's last settle (nothing left undispatched), the run ends by its own counts and the summary still carries the `cost_budget` detail — the breach is visible on both the local and the cluster path, and the cluster path never re-labels a later deadline/stall failure as a budget stop. Accrual depends on per-rule CPU-seconds and GB-seconds; a metric no rule reported makes the accrual `null`, never `0`. `on_unknown = "report"` keeps the run going and records the unbounded residual instead. A currency mismatch is always fail-closed. A workflow with no `max_cost` is unchanged. See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
 - **Backend preflight:** before any rule executes, every unique environment spec of the pending rules is validated once — a missing backend (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `modules`) aborts the run with one collapsed entry per root cause and "no rules were run" (see [Backend preflight](#backend-preflight-fail-fast-on-a-missing-environment-backend)).
 - **Auto-detected capacity is soft:** Rules whose declared requests exceed the machine's detected threads/memory are not rejected — the declared request is the tool's upper bound (often an upstream HPC label), not a scheduling requirement. The engine warns and clamps the pool reservation, so an over-capacity rule runs alone (serialized) instead of blocking the workflow.
 - **CPU-oversubscription warning:** the engine compares each scheduled parallel wave's worst-case demand (`min(-j, wave width) × heaviest rule threads`, both clamped to the effective pool ceiling) with the detected CPUs and warns at ≥ 80 % — the analogue of the memory clamp warning. The estimate covers only the rules the run will execute (`-t`/`--module` filtering included). A ceiling that leaves headroom silences it; a cap at or above the host still warns. See [CPU Oversubscription Warning](../how-to/resource-tuning.md#cpu-oversubscription-warning).
@@ -2175,7 +2175,7 @@ and [`test`](test.md#exit-codes).
   affinity/cpuset **and** cgroup v1/v2 CPU quotas (`container --cpus`,
   systemd `CPUQuota=`, `cpu.max`), so the auto-detected thread ceiling,
   `{effective_threads}`, and the oversubscription warning already reflect a
-  quota (issue #1080).
+  quota.
 - Environment setup is performed automatically before first use of each environment (conda, pixi, docker, singularity, venv)
 - Use `--skip-env-setup` when environments are pre-built to avoid redundant setup
 - Use `--cache-dir` to persist environment setup state across runs for faster startup (reclaim stale entries with `oxo-flow env gc` — the old post-run aging sweep was retired)

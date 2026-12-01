@@ -146,7 +146,7 @@ max_jobs = 10           # Cap concurrently running jobs (clamp; see below)
 `max_threads`/`max_memory` are **hard per-rule caps on both paths**, and the
 budget is versioned with the workflow — a shard launched locally with
 `oxo-flow run` inside an allocation honors the same `.oxoflow` file as a
-cluster submission (issue #1080).
+cluster submission.
 
 - **Local** (`oxo-flow run`): a rule whose declared `threads`/`memory`
   exceeds the cap aborts the run **before any rule executes**, naming the
@@ -202,7 +202,7 @@ the budget throttles how much runs at once instead.
 how many threads, how much memory, how many jobs at once. The optional
 `max_cost` table caps *spend* instead: it stops the engine from scheduling
 **new** ready rules once the run's accrued cost reaches the declared amount
-(issue #1400). It is built on the normalized resource ledger (issue #1371)
+. It is built on the normalized resource ledger
 using **user-declared rates** — never vendor billing, and never a price
 catalog.
 
@@ -277,7 +277,7 @@ use every detected CPU. That is a performance good and an operational
 problem — on a shared 64-core node, `-j 8` with 8-thread rules occupies all
 64 cores for hours, heats the package, and starves co-tenants. The engine
 therefore warns **before execution** when the plan's worst-case thread
-demand reaches 80 % of the detected CPUs (issue #1080).
+demand reaches 80 % of the detected CPUs.
 
 The estimate is per scheduled parallel wave:
 `min(-j, wave width) × heaviest rule threads in that wave`, with both

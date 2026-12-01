@@ -28,7 +28,7 @@ in. Resolution follows the run's own precedence — `env_group` → the rule's
 `environment` → `[defaults] environment` — so a rule that inherits the
 defaults is reported with the backend the run will bootstrap, not as
 `system`. `run` and `dry-run` fold that same resolved spec onto every rule
-before scheduling (issue #1210), so the listing and the executed backend
+before scheduling, so the listing and the executed backend
 cannot disagree — including a rule that declares both an `env_group` and a
 conflicting inline `environment`: the group wins on both surfaces. A rule
 that resolves to no environment is reported as `system`.
@@ -47,7 +47,7 @@ Available environment backends:
 
 The two banner lines print only at an interactive terminal. All of this output goes to **stderr** — capture it with `2>` or `2>&1`; stdout stays empty.
 
-**`--json` output** (issue #1336): pass `--json` to emit one machine-readable
+**`--json` output**: pass `--json` to emit one machine-readable
 document to stdout instead. Without a workflow the `backends` array is filled
 and `rules` is empty; with a workflow the reverse holds. `resolved_binary` is
 present only where the resolver names the binary it would invoke (the
@@ -117,7 +117,7 @@ Environment backend availability:
   ✗ docker (not found)
 ```
 
-**`--json` output** (issue #1336): with `--json`, `env check` emits one
+**`--json` output**: with `--json`, `env check` emits one
 document with a per-rule verdict (`rules[].ok`, and `rules[].error` when a
 rule fails) plus a top-level `all_ok` summary. The exit code is preserved: a
 failing check still exits `1`, so `all_ok` and the process status agree.
@@ -249,7 +249,7 @@ Summary: 1 store dir(s) would be deleted, freeing ~310.4 MiB (dry run — nothin
 | Option | Short | Description |
 |---|---|---|
 | `--verbose` | `-v` | Enable debug-level logging |
-| `--json` | — | Emit a machine-readable JSON document instead of text. Supported by `env list` and `env check` (issue #1336); `env create` and `env gc` reject it |
+| `--json` | — | Emit a machine-readable JSON document instead of text. Supported by `env list` and `env check`; `env create` and `env gc` reject it |
 
 ---
 

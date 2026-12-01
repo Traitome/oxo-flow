@@ -44,7 +44,7 @@ header) before any credential check runs. Per-account keying means a
 sprayed username cannot lock out other accounts; a successful login
 resets the counter; `OXO_FLOW_DISABLE_RATE_LIMIT=1` disables every
 limiter — the API limiter, the login brute-force guard, and the dedicated
-run-creation limiter (#213) (tests/dev only).
+run-creation limiter (tests/dev only).
 
 Malformed input is answered in the same envelope, never axum's bare-text
 rejection: a query string that does not fit the endpoint's parameters gets
@@ -85,7 +85,7 @@ GET /api/health
 ```
 Returns status, version, mode, uptime, component health (database, filesystem, scheduler, AI provider), resource usage, and license info.
 
-`components.database` is probed with a **4 s bound** (issue #1402): when the database is unreachable, or the pool cannot hand out a connection within that bound, the endpoint still answers HTTP 200 with `status: "degraded"` and `components.database.status: "error"` — it does not hold a load balancer for the pool's acquire timeout (measured at ~30 s under a partition before the fix). A request that already holds a connection to a black-holed server can still block in TCP retransmission; this endpoint cannot bound that.
+`components.database` is probed with a **4 s bound**: when the database is unreachable, or the pool cannot hand out a connection within that bound, the endpoint still answers HTTP 200 with `status: "degraded"` and `components.database.status: "error"` — it does not hold a load balancer for the pool's acquire timeout (measured at ~30 s under a partition before the fix). A request that already holds a connection to a black-holed server can still block in TCP retransmission; this endpoint cannot bound that.
 
 In `hpc` mode, `components.scheduler` reports `{"status":"ok"}` when a scheduler backend is detected (the same cached probe `/api/hpc` uses); it is `null` in other modes or when no backend is installed.
 
@@ -142,7 +142,7 @@ Returns paginated structured audit entries:
 
 `user` is the actor's canonical `users.id`, stored verbatim with each row — the same identity sessions and ownership columns carry. That id is a UUID for DB-created/bootstrap accounts and the username itself for env-password-provisioned identities (`user`, `viewer`) and the `default` personal-mode pseudo-user, so a result set legitimately mixes both shapes. Historical rows are never rewritten; resolve a UUID to a human label through `GET /api/users` when one is needed (admin-only). The `result` field is `success`, `failure`, or `pending` (see the write-ahead note below): a `pending` row is a request whose audit intent was written but never finalized — the process died (or storage failed) between the mutation and its outcome write, so it is the audit trail's record of that action.
 
-#### Audit durability (WEB-15 / issue #1140)
+#### Audit durability
 
 Every audit write is explicitly classified, and the class is part of the
 route contract:
@@ -169,7 +169,7 @@ route contract:
   template writes, quota and event-ticket requests). A failed write is
   logged as a warning and the request answers normally.
 
-**Write-ahead ordering (issue #1311 / WEB-15 D1).** The audit row is
+**Write-ahead ordering .** The audit row is
 committed **before** the handler mutates state, then finalized with the
 observed outcome **after**: for every state-changing request the middleware
 first durably inserts the audit row with `result = "pending"`, runs the
@@ -179,7 +179,7 @@ a durable `pending` row rather than no row — the trail is never shorter than
 the set of committed mutations. The synthetic `users` seed and the audit row
 commit in one transaction, so the seed cannot survive without its row either.
 If the write-ahead insert itself cannot be persisted the request degrades to
-the pre-#1311 ordering (the handler runs, then the row is written) — a
+the earlier ordering (the handler runs, then the row is written) — a
 storage outage that blocks the header write is the same outage the handler's
 own mutation hits, and the fail-closed / 5xx-preservation contract below is
 unchanged. A `pending` row is never rewritten by any sweeper or recovery
@@ -204,8 +204,7 @@ writes the table directly. The middleware emits a structured `audit` event
 for every mutation it handles, including when the database insert fails, so
 machine consumers still see the attempt.
 
-Successful sign-ins are the one handler-owned REQUIRED row (WEB-15 /
-issue #1199): the middleware sees only the pre-auth request and would
+Successful sign-ins are the one handler-owned REQUIRED row : the middleware sees only the pre-auth request and would
 misattribute the row to the `default` pseudo-user, so `POST /api/auth/login`
 records its own canonical `users.id` row. That write is REQUIRED, so a
 successful login on broken storage answers the same
@@ -217,7 +216,7 @@ state before retrying. Failed login attempts stay REQUIRED rows written by
 the middleware. The license-upload metadata row stays best-effort: the
 middleware already writes the REQUIRED row for `POST /api/license/upload`.
 
-#### Audit chain export & verification (issue #1372)
+#### Audit chain export & verification
 
 Every audit write (the write-ahead `pending` intent, the terminal finalize,
 and the legacy post-handler row) also appends an immutable event to an
@@ -232,8 +231,7 @@ the serialization point). The measured PostgreSQL evidence is one host: two
 instances on that host and two instances in separate Linux network namespaces
 produced byte-identical 40- and 70-event exports, an asymmetric partition and
 a `SIGKILL` crash during an uncommitted transaction both left a verifiable
-chain, and a connection-exhaustion run verified ([#1402
-campaign](../../../superpowers/audits/postgres-two-instance-2026-11-26.md)). Separate
+chain, and a connection-exhaustion run verified ([campaign](../../../superpowers/audits/postgres-two-instance-2026-11-26.md)). Separate
 physical hosts, production-scale concurrency, database media corruption, and
 cross-host clock skew remain unmeasured. The
 `(audit_id, phase)` unique index makes a retried finalize idempotent; the
@@ -426,7 +424,7 @@ Authorization: Bearer <token>
 Revokes the presented session server-side — the token stops
 authenticating immediately instead of living out its configured TTL. The
 client should drop its local copy (`logged_out: true` on success).
-Revocation is **fail-closed** (issue #1135): if the session row cannot be
+Revocation is **fail-closed**: if the session row cannot be
 deleted the endpoint answers `500 DB_ERROR` rather than `logged_out: true`,
 so a client is never told a still-live token is dead. A token that was
 already absent (e.g. a repeated logout) is the benign case and still
@@ -556,7 +554,7 @@ DELETE /api/pipelines/{id}         # Delete pipeline
 POST   /api/pipelines/search       # Search by name, tags, content
 ```
 
-#### Visibility policy (WEB-13 / issue #1138)
+#### Visibility policy
 
 Every list, read, and write route evaluates ONE exported predicate —
 `domains::workflow::visibility::can_read_pipeline` (re-exported at the
@@ -661,7 +659,7 @@ weak `W/"7"` form, a multi-token list, or `*` — is rejected with
 > (dated 2026-11-05 historical evidence: full contract round-trip passed,
 > the web suite passed 554 tests / 0 failed with the `postgres` feature);
 > these exact totals are not presented as current CI evidence. The
-> 2026-11-26 #1402 campaign measured two instances on one host and in
+> 2026-11-26 campaign measured two instances on one host and in
 > separate Linux network namespaces, full and asymmetric outbound
 > partitions, connection exhaustion, a clean restart, a `SIGKILL` crash
 > during an uncommitted transaction, and per-user quota isolation
@@ -672,7 +670,7 @@ weak `W/"7"` form, a multi-token list, or `*` — is rejected with
 > endpoints return
 > `503 {"code": "RUNS_REQUIRE_STORAGE_BACKEND", "message", "detail", "suggestion"}`.
 > Team/HPC execution must not be exposed to untrusted workflow authors
-> without the tenant boundary below. Issue #1129 (RB-01a, then RB-01) hardens
+> without the tenant boundary below. hardens
 > the web spawn path along four axes: the child environment is allowlisted, so
 > server secrets (`DATABASE_URL`, `OXO_FLOW_MASTER_KEY`, provider/MCP
 > credentials) never reach a tenant-authored rule shell; operator-wide
@@ -682,7 +680,7 @@ weak `W/"7"` form, a multi-token list, or `*` — is rejected with
 > workdir and an explicit grant set (other tenants' workspaces, the server
 > database, the operator's `$HOME`, `/proc`, and `/etc` are denied by the
 > kernel; TCP bind/connect is denied on kernel 6.7+); and the opt-in
-> `OXO_FLOW_WEB_ISOLATION=userns` mode (issue #1401) runs the CLI in a
+> `OXO_FLOW_WEB_ISOLATION=userns` mode runs the CLI in a
 > per-run user + PID namespace (root inside, the server uid outside; a
 > private `/proc`; the run cannot see or signal host or sibling-tenant
 > processes — host-side signals still reach it, which is exactly how cancel
@@ -722,8 +720,7 @@ sources the single-file parse is used, exactly as before. A BioType violation
 contributed by a staged include keeps the stable
 `400 TYPE_CONTRACT_VIOLATION` code.
 
-Admission also runs the CLI's plan-time E005 undefined-config gate (issue
-#1289 / audit RB-04 residual): a rule that references an undefined
+Admission also runs the CLI's plan-time [E005](glossary.md#diagnostic-codes) undefined-config gate: a rule that references an undefined
 `{config.<key>}` — in its command, `script`, input/output/log paths,
 `output_pattern`, `benchmark`, a hook, or a `when` condition — is rejected
 before any run row is written, with the same
@@ -737,8 +734,7 @@ after the web had already persisted it. Like every other admission gate it
 fails closed: no ghost `queued` row and no orphan `runs/<uuid>/` directory
 (see the fail-closed note below).
 
-The same admission pass applies the CLI's plan-time **E024** gate (issue
-#1463): an engine-reserved placeholder the rule cannot bind on its surface
+The same admission pass applies the CLI's plan-time **E024** gate (issue): an engine-reserved placeholder the rule cannot bind on its surface
 is rejected with
 `400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}`
 before any run row is written. The predicate is the SAME core detector the
@@ -792,8 +788,8 @@ working directory, so `metadata_file` and relative input paths resolve the
 same way they do on the CLI. Files already present in the workdir are never
 overwritten.
 
-Run creation fails **closed** before the executor is spawned (issue #1131 /
-audit RB-03). A create whose pre-spawn staging cannot complete answers
+Run creation fails **closed** before the executor is spawned (
+). A create whose pre-spawn staging cannot complete answers
 non-2xx instead of starting a run with missing sources, and compensates so
 no ghost `queued` row survives:
 
@@ -820,7 +816,7 @@ no ghost `queued` row survives:
   saved-pipeline slot rule above).
 
 Every run row also carries an **owner lease** (`owner_instance`,
-`heartbeat_at`, issue #1402): the executor guard is created at claim time
+`heartbeat_at`): the executor guard is created at claim time
 (before pre-spawn staging) and moved into the spawn task, and its process
 renews the heartbeat every 10 s; any instance may finalize a live run whose
 owner has been silent for 90 s (swept every 30 s). A queued row with no
@@ -851,7 +847,7 @@ the TOML still comes from `toml_content`. Every run created through this
 endpoint, saved-pipeline or ad-hoc, gets its own immutable workdir
 (`workspace/users/<user>/runs/<run_id>/`): the workflow snapshot,
 `include_files`, staged inputs, checkpoint, logs, and outputs live there and
-are never shared with another create (issue #1130 / audit RB-02). The run's `pipeline_snapshot` column stores the exact TOML it
+are never shared with another create ). The run's `pipeline_snapshot` column stores the exact TOML it
 was created from, so later edits to the saved pipeline cannot change what an
 existing run executed or what `provenance verify` audits.
 
@@ -881,12 +877,12 @@ by staging `workflow.oxoflow` and all `include_files` sources on disk, then
 re-parsing through the canonical `from_file` path (the same machinery the
 CLI preflight uses) and running `validate_workflow_types` on the merged
 config. This covers typed workflows with local include graphs and typed
-includes (issue #1018). `config_overrides` are resolved and applied to that
+includes. `config_overrides` are resolved and applied to that
 admission graph through the same shared `oxo-flow-core::config` helpers the
 CLI preflight uses, **before** the DAG is built and `validate_workflow_types`
 runs — so a workflow whose routing depends on an overridden `{config.*}`
 value is admitted on the same resolved graph the CLI later executes
-(issue #1277, closing the RB-04 parity gap). Unresolvable includes
+. Unresolvable includes
 (`repo = ...` git includes, missing files) surface as
 `400 {"code":"RUN_ERROR"}` from the canonical parser — not a blanket
 typed-admission rejection. Only the host workflow and locally staged sources
@@ -934,7 +930,7 @@ Execution flags are forwarded to the CLI executor:
   same merged rule set the run executes.
   There is no per-key content cap beyond the request-body limit (2 MiB by
   default, `body_limit` in the server config).
-  **Workflow-lock staging (issue #1399):** a workflow with
+  **Workflow-lock staging:** a workflow with
   `[engine] locked = true` is verified against `oxo-flow.lock` beside the
   staged workflow, so upload the lock as an `include_files` entry keyed
   `oxo-flow.lock`. Without it the run is admitted and then fails closed
@@ -947,7 +943,7 @@ Execution flags are forwarded to the CLI executor:
   shared `oxo-flow-core::config` resolver and applied to the admission graph
   itself before the DAG is built and `validate_workflow_types` runs, so the
   typed-admission check sees the same resolved workflow the spawned CLI
-  executes (issue #1277). The spawned CLI additionally enforces unknown keys
+  executes. The spawned CLI additionally enforces unknown keys
   (it **warns on unknown keys**, which change nothing) and **hard-fails on an
   invalid value for a declared key** (e.g. `config 'min_quality' expects an
   integer`); those validation failures now also surface at admission as `400
@@ -1006,7 +1002,7 @@ Timing guarantees for `nodes[]`: a terminal node that actually executed (`succes
 ```
 GET /api/runs/{id}/dag-status
 ```
-DAG JSON with per-node live status. Color-coded: green=completed, blue=running, red=failed, gray=skipped or cancelled. Each node also carries the same `started_at`/`duration_ms` timing contract as [Run Status](#run-status) (`started_at` is an RFC 3339 UTC timestamp, not a duration substitute). Each node's `environment` is the backend kind the rule runs in (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `venv`, `modules`, or `system`), resolved from the run's own pipeline snapshot the way the run resolves it — the same `WorkflowConfig::apply_defaults` call `run`/`dry-run` make, which folds the documented precedence onto each rule: `env_group` → the rule's inline environment → `[defaults] environment` (issue #1210). Because the monitor runs the same fold as execution, the label can never claim a wrapping the run does not perform. It is `null` only for a node that no longer maps to a snapshot rule (an orphaned instance of a workflow edited since the run), never a fabricated `system` (issue #1149, audit UX-07). A rule killed because the *run* was cancelled reports `status: "cancelled"` — never `failed` — while a rule with its own recorded exit code stays `failed` even if the run was later cancelled. `metrics` partitions the node set exactly: `completed_nodes` counts successful rules only, and `skipped_nodes` (when-gated off or abort-cancelled siblings of a failed run) plus `cancelled_nodes` (run-level cancellations) keep `completed + failed + cancelled + running + pending + skipped == total_nodes` true at every instant. The ETA average is computed over successful nodes' durations — failures, skips, and cancellations never inflate it.
+DAG JSON with per-node live status. Color-coded: green=completed, blue=running, red=failed, gray=skipped or cancelled. Each node also carries the same `started_at`/`duration_ms` timing contract as [Run Status](#run-status) (`started_at` is an RFC 3339 UTC timestamp, not a duration substitute). Each node's `environment` is the backend kind the rule runs in (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `venv`, `modules`, or `system`), resolved from the run's own pipeline snapshot the way the run resolves it — the same `WorkflowConfig::apply_defaults` call `run`/`dry-run` make, which folds the documented precedence onto each rule: `env_group` → the rule's inline environment → `[defaults] environment`. Because the monitor runs the same fold as execution, the label can never claim a wrapping the run does not perform. It is `null` only for a node that no longer maps to a snapshot rule (an orphaned instance of a workflow edited since the run), never a fabricated `system`. A rule killed because the *run* was cancelled reports `status: "cancelled"` — never `failed` — while a rule with its own recorded exit code stays `failed` even if the run was later cancelled. `metrics` partitions the node set exactly: `completed_nodes` counts successful rules only, and `skipped_nodes` (when-gated off or abort-cancelled siblings of a failed run) plus `cancelled_nodes` (run-level cancellations) keep `completed + failed + cancelled + running + pending + skipped == total_nodes` true at every instant. The ETA average is computed over successful nodes' durations — failures, skips, and cancellations never inflate it.
 
 ### Diagnostics
 ```
@@ -1020,9 +1016,9 @@ GET /api/runs/{id}
 ```
 The full run row: `{ id, user_id, pipeline_id, workflow_name, pipeline_snapshot, duration_secs, status, phase, dry_run, workdir, artifacts_incomplete, cluster_id, started_at, finished_at, created_at }` — the identity other run endpoints key off. `workflow_name` and `duration_secs` are the same values list items carry (`duration_secs` is the elapsed time between `started_at` and `finished_at`, `null` until the run finishes). (`pipeline_id`/`pipeline_snapshot` may be `null` for legacy rows; no `pid` — the host process id stays engine-internal.) `dry_run` mirrors the creation request (`true` for preview runs spawned by `dry_run: true`) and appears in both the list and detail responses — legacy rows created before the column existed read as `false`.
 
-`artifacts_incomplete` (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code). Such a run is **never** reported as `completed`: it is failed through the same non-success path a non-zero remote exit uses, so `status` reads `failed` with `phase` `failed` and the reason is both logged and persisted here for the UI (issue #1112 / audit RB-05).
+`artifacts_incomplete` (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code). Such a run is **never** reported as `completed`: it is failed through the same non-success path a non-zero remote exit uses, so `status` reads `failed` with `phase` `failed` and the reason is both logged and persisted here for the UI ).
 
-`cluster_id` (also on list items) records the cluster a run was routed to, persisted at dispatch. It is `null` for local runs and for runs that carry no web cluster-domain routing fact — retry re-executes locally, and a resume row also carries `null` even though the spawned CLI `resume` may re-attach through the checkpoint's recorded cluster profile (issue #1427). It is the durable source of truth for cancellation (see Cancel below): it survives a server restart, which the in-memory routing registry does not (issue #1257 / audit RB-05).
+`cluster_id` (also on list items) records the cluster a run was routed to, persisted at dispatch. It is `null` for local runs and for runs that carry no web cluster-domain routing fact — retry re-executes locally, and a resume row also carries `null` even though the spawned CLI `resume` may re-attach through the checkpoint's recorded cluster profile. It is the durable source of truth for cancellation (see Cancel below): it survives a server restart, which the in-memory routing registry does not ).
 
 ### Run Preview
 ```
@@ -1073,11 +1069,11 @@ Audit the output-file checksums a run recorded into its checkpoint (CLI→web pa
 ```
 
 - `entries` — one per audited file, flat (the CLI nests them under `verify` in its `--json` document); `status` is `matched`, `mismatched`, `missing` (vanished output), or `cleaned` (temporary output swept by the end-of-run gate). Checksums use the CLI's `sha256:<hex>` form.
-- `workflow_content_check` — the CLI's workflow-file re-hash verdict (issue #1350): `matched` (the workflow at its recorded path still hashes to the recorded digest), `changed` (bytes moved since the run — a drift finding that drives `ok: false` exactly like output drift), or `unverifiable` (missing/unreadable at its recorded path — reported without failing). `null` when the checkpoint records no content digest (legacy checkpoints).
+- `workflow_content_check` — the CLI's workflow-file re-hash verdict: `matched` (the workflow at its recorded path still hashes to the recorded digest), `changed` (bytes moved since the run — a drift finding that drives `ok: false` exactly like output drift), or `unverifiable` (missing/unreadable at its recorded path — reported without failing). `null` when the checkpoint records no content digest (legacy checkpoints).
 - `ok` — `true` only when `mismatched == 0 && missing == 0` and the workflow content check is not `changed` (mirrors the CLI's exit 1 = drift policy; drift is a 200 finding here, not an HTTP error).
 - `note` — present only when the checkpoint carries no stored checksums (the run was created without `provenance: true`): the CLI's hint to re-run with `--provenance`, plus `matched: 0` and empty `entries` (`ok: true`).
 
-Checksum tracking is opt-in: pass `"provenance": true` on Create Run (forwarded as the CLI's `--provenance`) so the run records `sha256` checksums of its outputs into the checkpoint. The endpoint is **read-only** — verification never mutates the checkpoint. The checkpoint lives in the run's own workdir (`runs/<run_id>/.oxo-flow/checkpoint.json`), which no later run writes to, so a run's recorded checksums stay auditable for the life of the run tree (issue #1130 / audit RB-02); only `retry` and `resume-checkpoint` continue in that directory, by design. Errors: `404 NOT_FOUND` (unknown/foreign run), `404 NO_WORKDIR` (run has no workdir), `404 NO_CHECKPOINT` (no checkpoint under the workdir), `400 INVALID_CHECKPOINT` (the CLI rejected the checkpoint as malformed), `500 PROVENANCE_VERIFY_ERROR` (CLI output unparseable — usually a stale binary; set `OXO_FLOW_BIN` to the current one), `503` when runs are not available on this backend.
+Checksum tracking is opt-in: pass `"provenance": true` on Create Run (forwarded as the CLI's `--provenance`) so the run records `sha256` checksums of its outputs into the checkpoint. The endpoint is **read-only** — verification never mutates the checkpoint. The checkpoint lives in the run's own workdir (`runs/<run_id>/.oxo-flow/checkpoint.json`), which no later run writes to, so a run's recorded checksums stay auditable for the life of the run tree ); only `retry` and `resume-checkpoint` continue in that directory, by design. Errors: `404 NOT_FOUND` (unknown/foreign run), `404 NO_WORKDIR` (run has no workdir), `404 NO_CHECKPOINT` (no checkpoint under the workdir), `400 INVALID_CHECKPOINT` (the CLI rejected the checkpoint as malformed), `500 PROVENANCE_VERIFY_ERROR` (CLI output unparseable — usually a stale binary; set `OXO_FLOW_BIN` to the current one), `503` when runs are not available on this backend.
 
 ### AI Status
 ```
@@ -1091,7 +1087,7 @@ GET /api/runs/{id}/report
 ```
 The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data.
 
-The normalized resource/cost ledger (`oxo-flow.resource-ledger/v1`, issue #1371) is a **CLI surface**: `oxo-flow report --run <DIR> --resource-ledger -f json|csv` (reconciliation against `--acct <sacct.csv>` is JSON-only — CSV + `--acct` fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See [`report`](../commands/report.md#resource-ledger-resource-ledger) for the schema and unknown-vs-zero semantics, and [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits) for the per-scheduler coverage matrix.
+The normalized resource/cost ledger (`oxo-flow.resource-ledger/v1`) is a **CLI surface**: `oxo-flow report --run <DIR> --resource-ledger -f json|csv` (reconciliation against `--acct <sacct.csv>` is JSON-only — CSV + `--acct` fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See [`report`](../commands/report.md#resource-ledger-resource-ledger) for the schema and unknown-vs-zero semantics, and [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits) for the per-scheduler coverage matrix.
 
 ### Report Q&A
 ```
@@ -1103,7 +1099,7 @@ Content-Type: application/json
 Answers from the deterministic report (pattern matching over failed nodes, durations, file tree) — not an LLM call. Returns the answer string. On a failed run, EVERY question answers from the failure data (rule, exit code, bounded stderr excerpt — falling back to the stdout tail when stderr is empty) — never a completion claim.
 
 ### Run Status exit codes and failure tails
-`GET /api/runs/{id}/status`, `/dag-status`, and `/instances` populate `exit_code` and the terminal timing fields from the checkpoint's `rule_runs` records: a rule whose record carries a code (a completed rule's `0`, or a failure's recorded code) reports it, plus bounded `stderr_tail` and `stdout_tail` on failed nodes (some tools print their root cause on stdout). A rule the engine settled **without** an accounting record — a synthetic up-to-date row, a pre-upgrade checkpoint, or cluster accounting a backend could not settle (RB-06) — reports `exit_code: null`: unknown is never rendered as a fabricated `0`, and the monitor shows `-`. The AI monitor (`/ai-status`) receives the same tails and classifies failures through the shared `DiagnosticsEngine` pattern table before falling back to exit-code-only signatures; its alerts carry a stable `alert_id` for cross-poll dedup. The AI chat `get_run_status` tool carries the same fields.
+`GET /api/runs/{id}/status`, `/dag-status`, and `/instances` populate `exit_code` and the terminal timing fields from the checkpoint's `rule_runs` records: a rule whose record carries a code (a completed rule's `0`, or a failure's recorded code) reports it, plus bounded `stderr_tail` and `stdout_tail` on failed nodes (some tools print their root cause on stdout). A rule the engine settled **without** an accounting record — a synthetic up-to-date row, a pre-upgrade checkpoint, or cluster accounting a backend could not settle — reports `exit_code: null`: unknown is never rendered as a fabricated `0`, and the monitor shows `-`. The AI monitor (`/ai-status`) receives the same tails and classifies failures through the shared `DiagnosticsEngine` pattern table before falling back to exit-code-only signatures; its alerts carry a stable `alert_id` for cross-poll dedup. The AI chat `get_run_status` tool carries the same fields.
 
 ### Report Visualization
 ```
@@ -1128,7 +1124,7 @@ executes in the **predecessor run's workdir** (like `resume-checkpoint`):
 retry is an explicit continuation of one run lineage, not a new entry in run
 history, so it is the one path that writes into an existing run tree by
 design. A fresh `POST /api/runs` never does — it always gets its own workdir
-(issue #1130).
+.
 The endpoint accepts **no repair payload**: the diagnostics `fix_action`
 shown by the monitor is advisory (placeholder values, nothing applies it),
 so the web UI labels its action "Retry unchanged" rather than claiming a
@@ -1159,7 +1155,7 @@ runtime invalidation may cascade transitively:
   every rule in the workflow (DAG order) and `will_skip` is empty — the same
   set the execution runs.
 
-`from_rule` (issue #1017): when set to a rule name (e.g. `"b"`), the retry
+`from_rule`: when set to a rule name (e.g. `"b"`), the retry
 re-runs from that rule **downstream** — the engine computes the
 transitive-dependent closure of the named rule in the DAG and invalidates
 their checkpoint entries before the freshness gate runs, so downstream rules
@@ -1176,7 +1172,7 @@ regardless of `skip_succeeded` (advisory: strict verification may still
 re-run a listed rule). A `from_rule` naming a rule not in the DAG
 surfaces as a `400 RuleNotFound` from the spawned CLI's own DAG walk.
 
-The spawned CLI also carries `--verify-outputs` (issue #1426): a retry is a
+The spawned CLI also carries `--verify-outputs`: a retry is a
 continuation of the predecessor run, so every completed rule the plan reuses
 must pass its recorded output-manifest check (size + capped `sha256`)
 instead of the historical size+mtime gate. A rule whose output is missing,
@@ -1217,7 +1213,7 @@ Content-Type: application/json
 {"patch": "<complete repaired .oxoflow workflow TOML>"}
 ```
 Applies a **reviewed** repair patch to a terminal FAILED run's workflow
-(issue #1302, ROADMAP 12.3 remediation continuity). The `patch` is a whole
+. The `patch` is a whole
 `.oxoflow` workflow document — the exact shape the CLI's verified-repair path
 writes (`run --apply-patch`, see [Reviewed-patch repair](../commands/run.md#reviewed-patch-repair-apply-patch));
 there is no diff grammar. The web layer validates that the patch parses as a
@@ -1310,7 +1306,7 @@ Cancels a running/pending run. The response is
 A **remote** run is cancelled against the cluster recorded on its persisted
 `runs.cluster_id` column, so cancellation survives a server restart — the
 in-memory routing registry is consulted only as a fast path, not as the
-source of truth (issue #1257 / audit RB-05). Because a routed job can outlive
+source of truth ). Because a routed job can outlive
 the wrapper that launched it, the endpoint no longer reports a best-effort
 signal as an unqualified success: every job the cancel path signalled but
 could not **confirm** dead appears in `unresolved_jobs`, an array of
@@ -1384,7 +1380,7 @@ The read-only result-delivery layer:
 - browser downloads use the SPA's authenticated `fetch` path (`Authorization: Bearer`
   header → Blob → object URL); no token is placed in a download URL's query
   string, and an unauthenticated `401` redirects the SPA to the login page
-  instead of saving an empty file (WEB-14 / issue #1139)
+  instead of saving an empty file
 
 ### Instances
 ```
@@ -1640,7 +1636,7 @@ configuration. The endpoint is admin-only outside personal mode (a probe
 spends money), so the model id is never exposed to an unprivileged caller.
 API keys and key prefixes are never returned.
 
-### Provider metadata is role-gated (WEB-15 / issue #1140)
+### Provider metadata is role-gated
 
 Outside personal mode, provider metadata is admin-only:
 
@@ -1802,7 +1798,7 @@ POST /api/chat/send/json   # Same, single JSON response
 GET  /api/chat/sessions    # The acting user's chat sessions
 ```
 
-**Chat session persistence is best-effort** (WEB-15 / issue #1140): a
+**Chat session persistence is best-effort** : a
 completed reply is persisted to the chat session store and the endpoint
 still succeeds if that write fails — the failure is logged as a warning.
 `GET /api/chat/sessions` returns an empty list when session storage is
@@ -1938,7 +1934,7 @@ precedence — an explicit request value, then the environment variable, then
 the fallback — and the callback may echo it as `redirect_uri`; whichever
 value the callback presents must equal the one the state was issued for.
 
-### State binding and single use (issue #1141)
+### State binding and single use
 
 `POST /api/auth/oauth/authorize` issues a CSRF `state` bound server-side to
 `(provider, redirect URI, issued-at timestamp)`. The callback verifies AND
@@ -1954,7 +1950,7 @@ consumes it in one atomic delete, before any token exchange:
 A mismatched binding still consumes the state: it can never be retried, and
 two concurrent callbacks can never both validate the same value.
 
-### Browser binding (issue #1197)
+### Browser binding
 
 The state is also bound to the browser that started the flow, closing the
 login-CSRF variant where an attacker starts an authorize flow, obtains a
@@ -2058,7 +2054,7 @@ POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 Every save/update snapshots the previous content; rollback preserves the
 current version as a new revision (nothing is lost).
 
-Snapshot insertion is transactional with the pipeline write (issue #1136):
+Snapshot insertion is transactional with the pipeline write:
 on create the row and its initial snapshot, and on update/rollback the row
 write and its pre-write snapshot (plus the 50-row retention prune), commit
 in one storage transaction. If the snapshot insert fails, the pipeline
@@ -2077,7 +2073,7 @@ POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.js
 `resume-checkpoint` continues an unfinished run in place as a NEW run row
 (`{"max_jobs": 2}` optional). It spawns the CLI's `resume`, which re-attaches
 to the scheduler jobs the checkpoint records through the profile the original
-cluster run recorded (issue #1427): live jobs are waited for and verified
+cluster run recorded: live jobs are waited for and verified
 successes adopted. The endpoint deliberately passes no `--abandon-jobs`, so a
 recorded job is never cancelled from the web surface; if unsettled jobs are
 recorded and no usable profile exists, the spawned resume fails closed (the
@@ -2143,8 +2139,7 @@ Runs are admitted against a **durable, atomic** per-user quota. The limits
 check and the run's resource reservation commit together in the storage
 backend (SQLite/PostgreSQL), so two concurrent `POST /api/runs` can never
 both pass a limit of one; counters survive server restart, and every server
-instance pointed at the same database enforces the same numbers (RB-09 /
-issue #1133). Over-limit requests get `429 QUOTA_EXCEEDED` with the
+instance pointed at the same database enforces the same numbers. Over-limit requests get `429 QUOTA_EXCEEDED` with the
 violation list, and a rejected request never inserts a run row.
 
 ```
@@ -2218,7 +2213,7 @@ Declared resources are enforced, not only counted:
 
 Directory confinement to a per-user workspace is not an OS boundary: without
 kernel help, a tenant-authored rule shell can open any path the *server
-account* can open. `OXO_FLOW_WEB_SANDBOX=landlock` (issue #1129, RB-01; Linux
+account* can open. `OXO_FLOW_WEB_SANDBOX=landlock` (Linux
 5.13+) installs a kernel **Landlock** ruleset in a `pre_exec` hook on the
 web spawn path, so the `oxo-flow` CLI — and every rule shell it spawns, by
 inheritance — is restricted by the kernel itself, regardless of uid. The
@@ -2268,7 +2263,7 @@ every probe would catch a regression):
 
 | Dimension | Enforced by | When |
 |---|---|---|
-| Environment/credentials | `apply_rule_env_allowlist` (RB-01a) | always, all platforms |
+| Environment/credentials | `apply_rule_env_allowlist` | always, all platforms |
 | CPU | `RLIMIT_CPU` (`OXO_FLOW_WEB_RLIMIT_CPU_SECS`) | Linux, knob set |
 | Memory | `RLIMIT_DATA` (declared `[rules.resources] memory`) | Linux, workflow declares memory |
 | Process count | `RLIMIT_NPROC` (`OXO_FLOW_WEB_RLIMIT_NPROC`) | Linux, knob set |
@@ -2299,7 +2294,7 @@ this boundary.
 
 ### Per-run user + PID namespace isolation
 
-`OXO_FLOW_WEB_ISOLATION` (issue #1401, the RB-01 residual) adds an
+`OXO_FLOW_WEB_ISOLATION` adds an
 independent, opt-in boundary for **local** web-spawned runs:
 
 - unset, empty, or `off` — disabled (the default; behavior is unchanged);
@@ -2403,11 +2398,11 @@ absolute/`..` member paths and link targets that are absolute or contain
 any `..` component are rejected by name, every member is verified on disk,
 and `execution.log`, `.exit-code`, plus a run-specific completion record
 tarred **after** the result tree must be present — a truncated stream
-cannot carry the record (issue #1157 / audit CL-04). If that pull fails,
+cannot carry the record ). If that pull fails,
 the run is **not** finalized as a success — it is failed with the pull
 error and the run row records `artifacts_incomplete` (see
 [Run Detail](#run-detail)), because the local workdir the downstream
-endpoints read may be missing or stale (issue #1112 / audit RB-05).
+endpoints read may be missing or stale ).
 A pulled run is finalized as a success only after its declared outputs are
 re-verified locally: once the transfer is intact, the server loads the run's
 resolved-snapshot workflow, expands its wildcards exactly as the remote CLI
@@ -2417,8 +2412,8 @@ so `{sample}` / `[[values]]` fan-out and `output_pattern` rules are covered
 concretely). A completed rule whose declared output is absent from the pulled
 tree fails the run through the same path as a broken pull — it is failed and
 the row records `artifacts_incomplete` naming the rule and the missing path —
-so the remote engine's exit-0 is no longer the sole contract (issue #1282 /
-audit CL-04 + RB-05). When the workflow or checkpoint cannot be resolved the
+so the remote engine's exit-0 is no longer the sole contract (
+). When the workflow or checkpoint cannot be resolved the
 re-check is skipped rather than failing a legitimate run. Cancel kills the
 wrapper's recorded process group, so the remote CLI and rule subprocesses stop
 rather than being orphaned. See
@@ -2446,7 +2441,7 @@ POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"
 `undo`/`redo` require a JSON body carrying the caller's current TOML; a
 recorded transition is applied only when it matches that state exactly.
 
-**Scope, caps, and lifetime (issue #1137).**
+**Scope, caps, and lifetime.**
 
 - **Scope** — history is keyed by the acting identity *and* the pipeline id.
   The identity is the same `users.id` the other pipeline handlers resolve

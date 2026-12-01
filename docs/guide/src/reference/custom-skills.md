@@ -162,8 +162,7 @@ MCP tools execute under the same approval policy as all agent tools:
   [y/N]`); non-interactive sessions (CI, redirected stdin, the web
   server surfaces) always refuse.
 
-Outbound network egress from a built-in tool is gated the same way
-(#1123, audit AI-05). A model-initiated `fetch_url` is read-only in the
+Outbound network egress from a built-in tool is gated the same way. A model-initiated `fetch_url` is read-only in the
 local sense — it mutates nothing — but it ships data off the machine, so
 it is a **data-release decision** and never inherits the read-only
 auto-approval:

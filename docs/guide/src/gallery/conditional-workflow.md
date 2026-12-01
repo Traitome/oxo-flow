@@ -95,7 +95,7 @@ The `graph` command shows the template DAG (before expansion — see the [galler
 ## What's Next?
 
 - How-to guide: [Conditional Rules](../how-to/conditional-rules.md) — writing `when` expressions, supported operators, and common gating patterns.
-- Field reference: [`when` — Conditional Rule Execution (WF-01)](../reference/workflow-format.md#when-conditional-rule-execution-wf-01).
+- Field reference: [`when` — Conditional Rule Execution](../reference/workflow-format.md#when-conditional-rule-execution).
 
 !!! note "Input data and environments"
 

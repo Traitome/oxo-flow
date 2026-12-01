@@ -50,7 +50,7 @@ pub trait ExecutorBackend: Send + Sync {
         // elements: SLURM's `{base}_{index}` ids, Kubernetes Indexed Job
         // completion indexes, AWS Batch child job ids, GCP Batch task
         // indexes. PBS/SGE/LSF list only the base id through this
-        // adapter's invocations (issue #136 H4)
+        // adapter's invocations ( H4)
 }
 ```
 
@@ -152,14 +152,14 @@ element-level status: SLURM polls `{base}_{index}` ids, a Kubernetes
 Indexed Job is resolved from its completed/failed completion indexes, AWS
 Batch array elements are their real child job ids, and GCP Batch elements
 are task indexes read with `gcloud batch tasks list`. PBS/LSF/SGE are
-polled by the array base id in this adapter (issue #136 H4); their
+polled by the array base id in this adapter ( H4); their
 expanded element records carry the aggregate verdict's provenance in
 `skip_reason` and no base-level exit code or resource numbers, so an
 array-level verdict is never presented as an independently observed
 element outcome. Missing accounting/status data is reported as unknown:
 a Completed job with no accounting record has `exit_code: null`, never
 `0`. Cloud backends remain **Prototype** until the per-backend
-submit/queue/run/cancel/fail/retry/artifact campaign (CL-05 / #1158) is
+submit/queue/run/cancel/fail/retry/artifact campaign is
 complete, and the evidence differs by backend. **Kubernetes** is
 live-qualified for the tested scope: single-node k3s campaigns
 (2026-11-24: submit/status/artifacts/logs/SIGINT cancel and image-based
@@ -170,25 +170,25 @@ shared volume, `provenance verify` 3/3). Its remaining gaps are PVC
 provisioning, HA/multi-control-plane, cloud-provider volumes, image mode
 combined with a multi-node `[cluster.volume]`, cancellation reconciliation
 across process restarts, and crash recovery. Re-attach to in-flight jobs is
-implemented engine-level (issue #1427: `resume` polls the checkpoint's
+implemented engine-level (`resume` polls the checkpoint's
 recorded job ids, adopts verified successes, and fails closed on an
 unconfirmable scheduler) and covered by mock-scheduler tests, but it has not
 been live-qualified on Kubernetes. **Tencent Batch** has a 2026-11-26 live campaign: a named-env submit reached
 `SUCCEED`, state polling, `DescribeTaskLogs` decoding, and `TerminateJob`
 cancel were verified, and a single-rule engine run exposed the submit-host
-`cd` defect fixed in PR #1421 (cloud commands are stripped or mapped onto
+`cd` defect fixed in (cloud commands are stripped or mapped onto
 `[cluster.volume].mount_root`; arrays fail closed without the volume).
 Array and artifact-pull evidence remains outstanding — see
 [`tencent-batch-live-2026-11-26.md`](../../../superpowers/audits/tencent-batch-live-2026-11-26.md).
 **AWS Batch** and **GCP Batch** are blocked at CLI wrappers with
 mock/wire tests only: the live campaign was not run (no AWS credentials;
-the GCP endpoint was unreachable from the qualification host), #1390 is
+the GCP endpoint was unreachable from the qualification host) is
 closed as not planned for live, and the prerequisites/protocol are in
 [`cloud-live-campaigns-todo-2026-11-26.md`](../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md).
 See the audit ledger before describing any backend as production-ready.
 
 Freshness note (2026-11-07): this evidence is a point-in-time campaign —
-the harness landed 2026-09-23 (#356, #405) and nothing re-runs it on a
+the harness landed 2026-09-23 and nothing re-runs it on a
 schedule. Before citing these artifacts against current behavior, re-run
 `scripts/real-cluster-matrix/` locally (its runners now propagate case
 failures, so a rotted backend can no longer pass silently).
@@ -202,7 +202,7 @@ rows, which is where SLURM puts it — the allocation row leaves it blank), PBS
 and SGE report the equivalent `resources_used` / `ru_*` fields, and LSF
 reports state alone.
 
-### Resource accounting coverage (issue #1371)
+### Resource accounting coverage
 
 The normalized `oxo-flow.resource-ledger/v1` document (`oxo-flow report
 --resource-ledger`) reads the cluster path's persisted `resource_usage`

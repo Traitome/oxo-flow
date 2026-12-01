@@ -70,7 +70,7 @@ export OXO_REGISTRY_MIRRORS="docker.io=mirror.example.com;registry-1.docker.io=m
 - Applies to the singularity/apptainer backend (pull target and `exec`
   URI), to registry-qualified docker specs, and to the **Kubernetes
   backend's job manifests**. On Kubernetes a renderable container
-  environment becomes the pod's own image (issue #1388): the rewrite
+  environment becomes the pod's own image: the rewrite
   happens when the manifest's `image:` field is rendered, for both a
   `docker = "<spec>"` environment and a `singularity = "docker://<spec>"`
   one (the underlying image is what the pod pulls). Bare library names

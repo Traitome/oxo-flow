@@ -227,7 +227,7 @@ the description; for `apply-repair`, the task runs
 ### Apply Reviewed Repair (remediation continuity)
 
 **Apply Reviewed Repair…** closes the third surface of the self-healing loop
-(issue #1302): a repair patch a human reviewed — or another surface produced —
+: a repair patch a human reviewed — or another surface produced —
 is applied through the SAME CLI verified-repair path everywhere, so the
 reviewed patch is the thing that actually runs, with the same
 `REPAIR_APPLIED` / `REPAIR_RERUN_*` narration and the same checkpoint

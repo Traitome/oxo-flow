@@ -87,7 +87,7 @@ engine exports these variables into rule shells and hooks too — for probes
 you run yourself, export them in your shell:
 
 ```bash
-export OXO_FLOW_TMPDIR="$PWD/$SCRATCH/tmp"   # per-invocation override (#907)
+export OXO_FLOW_TMPDIR="$PWD/$SCRATCH/tmp"   # per-invocation override
 export TMPDIR="$OXO_FLOW_TMPDIR" TMP="$OXO_FLOW_TMPDIR" TEMP="$OXO_FLOW_TMPDIR"
 ```
 

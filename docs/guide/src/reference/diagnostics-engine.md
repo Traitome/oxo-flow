@@ -203,7 +203,7 @@ Every new pattern must ship with two test rows in the module's tests:
 
 ### Measured FP/FN baseline
 
-`crates/oxo-flow-core/tests/diagnostic_corpus.rs` (issue #1316) runs the real
+`crates/oxo-flow-core/tests/diagnostic_corpus.rs` runs the real
 `DiagnosticsEngine` pattern table over a small corpus of multi-line tool
 stderr/stdout tails under `crates/oxo-flow-core/tests/fixtures/diag_corpus/`
 and asserts a documented baseline:
@@ -262,7 +262,7 @@ The biological type system verifies formal format and coordination contracts acr
 
 `TYPE-001` .. `TYPE-007` are proven violations: they fail `oxo-flow validate` and abort `oxo-flow run` in preflight. `TYPE-008`, `TYPE-009`, and `TYPE-010` are **advisory** — they report an *unverifiable* edge (a missing or unpairable contract rather than a mismatch), surface as warnings (e.g. in the scientific preflight catalog), and never fail a run.
 
-When the checker synthesizes a concrete conversion command for a `TYPE-001`–`TYPE-007` violation, it is surfaced verbatim on the emitted diagnostic — as the `coercion_rule` field in JSON output (`validate --json`, `lint --json`) and as a labelled `coercion:` line in the human-readable output — alongside the prose remediation hint, so the suggested fix is directly runnable (issue #1322).
+When the checker synthesizes a concrete conversion command for a `TYPE-001`–`TYPE-007` violation, it is surfaced verbatim on the emitted diagnostic — as the `coercion_rule` field in JSON output (`validate --json`, `lint --json`) and as a labelled `coercion:` line in the human-readable output — alongside the prose remediation hint, so the suggested fix is directly runnable.
 
 ### Curated Scientific Preflight Catalog (`SCI-*`)
 
@@ -337,4 +337,4 @@ Deterministic, evidence-backed rules covering genomics, transcriptomics, epigeno
 - `SCI-ZERO-BYTE-COMPLETION`: Rule masks failures by creating empty binary outputs (`|| touch {output}`), causing downstream tools to crash on corrupt streams.
 - `SCI-MULTI-TENANT-PORT-COLLISION`: Interactive server rules specify hardcoded server ports (e.g. `--port 8888`), causing collision failures on multi-tenant nodes.
 
-The per-rule provenance (authority citation, positive fixture, and mention-only negative fixture) for all 51 rules, together with the adversarial-fixture harness and a measured preflight latency, is audited in [`docs/superpowers/audits/scientific-preflight-2026-11.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md) (issue #1244). The fixture table that drives the audit lives in `crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs`.
+The per-rule provenance (authority citation, positive fixture, and mention-only negative fixture) for all 51 rules, together with the adversarial-fixture harness and a measured preflight latency, is audited in [`docs/superpowers/audits/scientific-preflight-2026-11.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md). The fixture table that drives the audit lives in `crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs`.

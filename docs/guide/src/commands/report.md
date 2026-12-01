@@ -637,7 +637,7 @@ partial sum is never presented as a full one.
 #### Cost accrual
 
 When the checkpoint's workflow declared a `[resource_budget] max_cost` table
-(issue #1400), the ledger prices its own recorded metrics against the
+, the ledger prices its own recorded metrics against the
 operator's declared rates and adds two objects to the JSON document (and a
 column group to the CSV — see [CSV format](#csv-format)):
 
@@ -740,7 +740,7 @@ cost_unknown_rules,incomplete_metrics
 ```
 
 The four cost-budget columns (`budget_amount,budget_currency,accrued_cost,
-cost_unknown_rules`, issue #1400) sit between `recorded_as` and
+cost_unknown_rules`) sit between `recorded_as` and
 `incomplete_metrics`. Like the other run-level fields they are filled on the
 `TOTAL` row and empty on per-rule rows. They are empty unless the workflow
 declared a `[resource_budget] max_cost` table. `accrued_cost` is empty when

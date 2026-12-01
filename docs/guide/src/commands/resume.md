@@ -59,7 +59,7 @@ intentional.
 ### Output verification (strict by default)
 
 Every successful rule records a declared-output **manifest** in the
-checkpoint (issue #1426): each expanded output path with its size and, for
+checkpoint: each expanded output path with its size and, for
 regular files up to `OXO_FLOW_MANIFEST_HASH_MAX_BYTES` (default 64 MiB), a
 `sha256` content hash. The manifest is written by both execution paths
 (local executor and cluster settle hook) and does **not** require
@@ -166,7 +166,7 @@ accepted job. Each id is removed as its job settles, so the checkpoint's
 observed reaching a terminal state.
 
 `resume` reconciles those recorded jobs with the scheduler **before** it
-clears the persisted in-flight set or re-plans execution (issue #1427):
+clears the persisted in-flight set or re-plans execution:
 
 - **No profile recorded and none supplied** — fail closed. Nothing is
   cleared, persisted, or executed; the error names every recorded job and
@@ -181,8 +181,8 @@ clears the persisted in-flight set or re-plans execution (issue #1427):
       marked completed (a `recorded_as: "adopted from <backend> job <id>"`
       benchmark is written only when no measured benchmark exists). When
       the checkpoint carries a recorded output manifest for that rule, the
-      outputs must also verify against it (size and content hash, issue
-      #1426); a failing manifest leaves the rule for a normal re-run. A
+      outputs must also verify against it (size and content hash);
+      a failing manifest leaves the rule for a normal re-run. A
       rule whose outputs are declared only through `output_pattern` has no
       fixed files to verify at adoption time; its scheduler-confirmed
       success is adopted without a per-instance file check;
@@ -247,7 +247,7 @@ longer needs cannot undo that, and refusing to resume forever would be worse.
 | `--no-report-snapshot` | — | Skip the automatic report snapshot after the resumed run (same flag as `run`) |
 | `--profile <NAME>` | — | Re-attach recorded cluster jobs through this profile (and run the remaining rules on that scheduler). Defaults to the profile the checkpoint records; without either, a checkpoint holding unsettled cluster jobs fails closed |
 | `--abandon-jobs` | — | Cancel the scheduler jobs recorded in the checkpoint instead of re-attaching and waiting, then re-run their rules (locally when no usable profile exists) |
-| `--trust-mtime` | — | Accept the size+mtime freshness verdict for completed rules instead of verifying their recorded output manifests (issue #1426). See [Output verification](#output-verification-strict-by-default) |
+| `--trust-mtime` | — | Accept the size+mtime freshness verdict for completed rules instead of verifying their recorded output manifests. See [Output verification](#output-verification-strict-by-default) |
 | `--background` / `--detach` | — | Detach the resumed run into a background process and exit 0 immediately (see [Background runs (--background)](run.md#background-runs-background)); `--detach` is an alias |
 | `--json` | — | Emit one machine-readable JSON document to stdout (human logs stay on stderr); see [JSON output](#json-output) |
 
@@ -290,7 +290,7 @@ For a **local** checkpoint the non-`--json` path is unchanged: exit codes and
 output are byte-identical to prior releases. A cluster checkpoint that records
 scheduler jobs additionally narrates the re-attach (one line per reconciled
 job) and may wait for live jobs before the run loop starts — that narration is
-new (issue #1427), and a fail-closed reconciliation exits non-zero. A
+new, and a fail-closed reconciliation exits non-zero. A
 malformed checkpoint or a missing workflow still fails with a non-zero exit
 and, under `--json`, the shared structured error envelope
 (`{"command":"resume","errors":[{"code":...,"message":...}]}`) instead of
@@ -328,7 +328,7 @@ oxo-flow resume .oxo-flow/checkpoint.json --json
   is re-judged on this resume anyway.
 - A rule recorded as still **`running`** in the checkpoint (its process was
   killed mid-execution) is always re-run on resume — its partial outputs
-  never pass the freshness gate (issue #1083). On a **cluster** checkpoint
+  never pass the freshness gate. On a **cluster** checkpoint
   this holds only for rules whose scheduler job the re-attach could not
   reconcile; a job confirmed completed is adopted instead (see
   [Cluster runs: re-attach or abandon](#cluster-runs-reattach-or-abandon)).

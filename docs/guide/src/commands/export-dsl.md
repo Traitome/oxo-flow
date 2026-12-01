@@ -6,7 +6,7 @@
 
 Export a `.oxoflow` workflow back to a **Nextflow DSL2 document** over the
 same deterministic subset the importer accepts. It is the export half of the
-transpiler (issue #1319): a round-trip lane, not a universal converter.
+transpiler: a round-trip lane, not a universal converter.
 
 ## Usage
 

@@ -169,7 +169,7 @@ Server process environment:
   mismatch between the server and the spawned CLI is warned.
 - `OXO_FLOW_WORKSPACE` — root directory for all user-scoped server data
   (`users/<u>/inputs/`, `users/<u>/runs/<run_id>/`; a legacy
-  `users/<u>/pipelines/<pipeline_id>/` tree from pre-#1130 releases is no
+  `users/<u>/pipelines/<pipeline_id>/` tree from earlier releases is no
   longer written). Defaults to a relative `workspace/` under the process
   cwd; container deployments should point it at a persistent volume. Path
   components are traversal-validated before use.
@@ -185,7 +185,7 @@ predecessor's lineage and deliberately write into that predecessor's tree;
 they are not new run history. A saved pipeline's `pipeline_id`
 is an association (permissions, listing, admission ordering), never a
 workdir. This is what makes a run's recorded checksums and run history
-immutable (issue #1130 / audit RB-02). Admission is a single guarded
+immutable ). Admission is a single guarded
 `INSERT ... SELECT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING` keyed on
 `pipeline_id` for saved pipelines and on `workdir` for ad-hoc runs, backed by
 partial unique indexes (`idx_runs_live_pipeline`, `idx_runs_live_workdir`) on
@@ -197,9 +197,9 @@ not per user, so a `workspace`-shared pipeline admits one live run across all
 its readers. `retry` and `resume-checkpoint` are the only paths that
 deliberately continue a predecessor's workdir.
 
-Backend-equivalent admission is now asserted, not assumed (`tests/admission_backend_parity.rs`, issue #1312): one shared scenario driver runs the SAME claims through the SAME `claim_run_row` helper against BOTH backends and compares each backend's verdict vector to one canonical contract (workdir-serialized claim; pipeline-serialized claim; concurrent double-claim admits exactly one; a terminal predecessor releases the guard; a zero-affected-rows rejection is `Ok(false)` — the exact input the retry/resume arms map to `409 RUN_NOT_TERMINAL` — never a storage error). The SQLite arm runs unconditionally; the PostgreSQL arm gates on `OXO_PG_TEST_URL` and skips when unset. This proves backend-equal admission VERDICTS for these scenarios in a single process on a single host. The 2026-11-26 #1402 campaign then measured the operational dimensions on one host: two instances on that host and in separate Linux network namespaces shared admission and the audit chain, a full and an asymmetric outbound partition were survived, connection exhaustion produced bounded structured errors, a clean restart and a `SIGKILL` crash during an uncommitted transaction both recovered, and per-user quota was isolated ([campaign report](../../../superpowers/audits/postgres-two-instance-2026-11-26.md)). Separate physical hosts, production-scale load, per-query network timeouts, database media corruption, and cross-host clock skew remain unmeasured, so no production-parity claim follows.
+Backend-equivalent admission is now asserted, not assumed (`tests/admission_backend_parity.rs`): one shared scenario driver runs the SAME claims through the SAME `claim_run_row` helper against BOTH backends and compares each backend's verdict vector to one canonical contract (workdir-serialized claim; pipeline-serialized claim; concurrent double-claim admits exactly one; a terminal predecessor releases the guard; a zero-affected-rows rejection is `Ok(false)` — the exact input the retry/resume arms map to `409 RUN_NOT_TERMINAL` — never a storage error). The SQLite arm runs unconditionally; the PostgreSQL arm gates on `OXO_PG_TEST_URL` and skips when unset. This proves backend-equal admission VERDICTS for these scenarios in a single process on a single host. The 2026-11-26 campaign then measured the operational dimensions on one host: two instances on that host and in separate Linux network namespaces shared admission and the audit chain, a full and an asymmetric outbound partition were survived, connection exhaustion produced bounded structured errors, a clean restart and a `SIGKILL` crash during an uncommitted transaction both recovered, and per-user quota was isolated ([campaign report](../../../superpowers/audits/postgres-two-instance-2026-11-26.md)). Separate physical hosts, production-scale load, per-query network timeouts, database media corruption, and cross-host clock skew remain unmeasured, so no production-parity claim follows.
 
-Runs also carry an **owner lease** (issue #1402): the inserting web process
+Runs also carry an **owner lease**: the inserting web process
 records `owner_instance` and `heartbeat_at`. The executor guard
 (`RunMonitorGuard`) is created at claim time in the request handler —
 before pre-spawn materialization and input staging, which can outlast the
@@ -257,15 +257,15 @@ Metro specs drive the real server. `make frontend-test` runs the suite
 locally; the CI `e2e` job runs the same `npx playwright test` with no AI
 provider environment (so the AI-disabled Dashboard/Settings states are the
 ones gated) after asserting the served bundle is the freshly built artifact
-(issue #555).
+.
 
 | Surface | Spec | Asserted contract |
 | :--- | :--- | :--- |
 | Browser E2E: author → validate → run → monitor | `core-flows.spec.ts` | Editor renders TOML + DAG, the validation badge reflects a real `POST /api/pipelines/validate`, Save creates a pipeline, and the Stage 4/5 case creates a real run, then verifies provenance/checksums and the output preview in the monitor/report. |
 | Mobile viewport | `mobile-viewport.spec.ts` | At 390×844, routed content does not overflow: `.main-content.scrollWidth <= clientWidth + 1` on the dashboard, pipelines, editor, runs, monitor and settings routes (the document-level check alone is vacuous because `body`/`.main-content` clip `overflow-x`). A negative-control test injects a 2000px child and proves the detector reports it. The navigation drawer reaches the editor and an enabled Run button opens the run dialog with its close control inside the viewport; the React Flow canvas does not widen the routed content. |
-| WCAG / accessibility | `accessibility.spec.ts` | axe-core scans the six primary routes in both color themes, the canvas editor mode (`/editor` with `oxo_editor_mode=canvas`: the React Flow rule cards and the CodeMirror TOML pane) in both themes, plus three mobile-viewport scans (drawer closed in both themes and open) with the WCAG 2.0/2.1 A + AA tag set; any violation fails the spec. No axe rule is disabled — the findings this gate surfaced were fixed in the UI (including the canvas rule-card `label-content-name-mismatch` and the dark TOML syntax contrast, issue #1223). CI runs with no AI provider, so the AI-disabled dashboard/settings states are gated; both those and the configured variants pass. The scanned routes are documented in the spec header. |
+| WCAG / accessibility | `accessibility.spec.ts` | axe-core scans the six primary routes in both color themes, the canvas editor mode (`/editor` with `oxo_editor_mode=canvas`: the React Flow rule cards and the CodeMirror TOML pane) in both themes, plus three mobile-viewport scans (drawer closed in both themes and open) with the WCAG 2.0/2.1 A + AA tag set; any violation fails the spec. No axe rule is disabled — the findings this gate surfaced were fixed in the UI (including the canvas rule-card `label-content-name-mismatch` and the dark TOML syntax contrast). CI runs with no AI provider, so the AI-disabled dashboard/settings states are gated; both those and the configured variants pass. The scanned routes are documented in the spec header. |
 | Metro frame-time budget | `metro-performance.spec.ts` | A 6-rule workflow is switched Rule → Process → Module (a Sugiyama re-layout per switch) and the interaction-to-next-paint latency is measured with `performance.now` plus two `requestAnimationFrame`s after the click. Station counts prove the switch regrouped (Rule = 6, Process = 1); worst sample < 750 ms, median < 300 ms. |
-| Keyboard graph navigation | `metro-canvas.spec.ts` | Metro station keyboard access is owned by issue #1148 / ledger UX-06; that spec ships with the keyboard-access change. It is not duplicated here. |
+| Keyboard graph navigation | `metro-canvas.spec.ts` | Metro station keyboard access is owned by / ledger UX-06; that spec ships with the keyboard-access change. It is not duplicated here. |
 | Desktop (wry/tao) lifecycle | `scripts/desktop-smoke.sh` (CI `desktop` job, `make desktop-smoke`) | Build + launch against an isolated `HOME`, the embedded server creates its lock + SQLite database, a second instance is refused with the documented message, and SIGTERM exits 0. See `docs/guide/src/how-to/desktop-app.md` → Verification. |
 
 Deliberately not covered by this suite: visual pixel rendering, real-device
@@ -304,13 +304,12 @@ limits row — lives in the storage backend (`quota_usage`,
 `quota_reservations`, `quota_config`), not in process memory. Admission is
 one atomic compare-and-swap plus reservation insert, so concurrent requests
 serialize on the database, restarts preserve usage, and multiple server
-instances sharing a database enforce the same counters and limits (RB-09 /
-issue #1133). Locally executed runs on Linux additionally enforce the
+instances sharing a database enforce the same counters and limits. Locally executed runs on Linux additionally enforce the
 workflow's declared memory with `RLIMIT_DATA` on the spawned CLI process
 tree; other platforms and remote (cluster) runs remain advisory — see
 [Quota → Declared-resource enforcement](web-api.md#declared-resource-enforcement).
 
-### Hash-chained audit trail (issue #1372)
+### Hash-chained audit trail
 
 The audit trail is two layers with different mutability:
 
@@ -376,13 +375,13 @@ not a 200 finding: the snapshot cannot be represented, both endpoints answer
 and an export without a head is malformed input (exit 4) to the offline
 verifier.
 
-### Tenant execution boundary (RB-01)
+### Tenant execution boundary
 
 Every locally executed run spawns through one choke point
 (`spawn_background_run_with_args`), which layers five independent OS-level
 controls on the CLI process tree (and therefore every rule shell it forks):
 
-1. **Environment allowlist (always on, all platforms, RB-01a)** — the child
+1. **Environment allowlist (always on, all platforms)** — the child
    is rebuilt from the engine's rule-shell policy; server secrets never
    ride along.
 2. **Resource ceilings (Linux, opt-in)** — `RLIMIT_DATA` from the declared
@@ -398,7 +397,7 @@ controls on the CLI process tree (and therefore every rule shell it forks):
    the kernel level; TCP bind/connect is denied on kernel 6.7+ (ABI v4),
    abstract-UNIX-socket and signal scoping on 6.10+/6.12+ (ABI v5/v6).
    Fail-closed: an unhonorable sandbox request refuses the spawn.
-4. **User + PID namespace (Linux, opt-in, local runs, issue #1401)** —
+4. **User + PID namespace (Linux, opt-in, local runs)** —
    `OXO_FLOW_WEB_ISOLATION=userns` spawns the CLI through
    `unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM`:
    the run is root inside its own user namespace (the server uid outside, so
@@ -545,10 +544,10 @@ only present when a handler supplies them (e.g. `429` bodies carry
 | `EDIT_HISTORY_UNAVAILABLE` | 409 | No DAG edit history for this identity + pipeline (never edited, or lost to a server restart / LRU eviction); undo/redo fails closed |
 | `EDIT_HISTORY_STALE` | 409 | Supplied `toml_content` is not the tip of the recorded DAG edit history; nothing is applied |
 | `OAUTH_INVALID_STATE` | 400 | OAuth CSRF state missing, unknown, malformed, replayed, or past its 10-minute TTL |
-| `OAUTH_STATE_MISMATCH` | 400 | OAuth CSRF state was issued for a different provider, redirect URI, or browser (missing/mismatched binding cookie — issue #1197). A browser-binding mismatch does not disclose which component failed; provider/redirect mismatches name the expected value by design |
+| `OAUTH_STATE_MISMATCH` | 400 | OAuth CSRF state was issued for a different provider, redirect URI, or browser (missing/mismatched binding cookie). A browser-binding mismatch does not disclose which component failed; provider/redirect mismatches name the expected value by design |
 | `OAUTH_REDIRECT_NOT_ALLOWED` | 400 | OAuth redirect target origin is not on the server-side allowlist |
 | `RATE_LIMITED` | 429 | Request rate exceeded |
-| `AUDIT_WRITE_FAILED` | 500 | A REQUIRED audit row for a security-relevant action could not be persisted; the request fails closed. Audit rows are written ahead of the mutation (a durable `pending` intent before the handler, finalized after) so a crash cannot leave a committed change with no audit row (WEB-15 / issue #1140, write-ahead ordering issue #1311) |
+| `AUDIT_WRITE_FAILED` | 500 | A REQUIRED audit row for a security-relevant action could not be persisted; the request fails closed. Audit rows are written ahead of the mutation (a durable `pending` intent before the handler, finalized after) so a crash cannot leave a committed change with no audit row  |
 | `DB_ERROR` | 500 | Internal database error |
 
 Domain-specific codes (all 400) include `PARSE_ERROR`, `VALIDATE_ERROR`, `PREPARE_ERROR`, `DAG_ERROR`, `LINT_ERROR`, `STATS_ERROR`, `DIFF_ERROR`, `EXPORT_ERROR`, `RUN_ERROR`, `RETRY_ERROR`, `DATA_ERROR`, `REF_ERROR`, `PLUGIN_ERROR`, `AI_TRANSLATE_ERROR`, `CHAT_ERROR`, `INVALID_URL`.
@@ -625,5 +624,5 @@ The frontend (`frontend/`, React 19 + TypeScript) follows a few shared UX conven
 - **Honest AI-disabled state**: when no AI provider is configured, the Dashboard entry card renders a "configure AI" call-to-action linking to `/settings` (with a note about server-side configuration), and the chat composer's editor hand-off CTA only renders outside the editor context.
 - **Unified app navigation**: the SPA has exactly one primary nav — a sectioned sidebar (`WORKSPACE` / `INTELLIGENCE` / `INFRASTRUCTURE` / `ADMINISTRATION`) defined once in `Layout.tsx` with per-item role gating; the header is deliberately nav-free. At ≥1280px the sidebar is collapsible (240px ↔ 72px icon rail, persisted per device in localStorage, Ctrl/Cmd+B toggles); 1024–1279px forces the icon rail; below 1024px the sidebar becomes a drawer opened from the header toggle — a `role="dialog"` with focus trap, focus moved in on open, Escape/scrim/route-change dismissal. Icon-rail tooltips show on hover and keyboard focus. Version and license render in the page footer on every in-shell route; the Dashboard additionally renders a Version stat card from `health.version` (so the running engine version is visible at a glance). `/login` is a standalone centered card outside the app shell (same pattern as `/share`), so no app footer is shown on it.
 - **Polling-stable UI state**: expansion/collapse choices on the run monitor are keyed by stable alert identifiers (`alert_id`, falling back to `rule-prediction`), so they survive the 5-second polling re-render.
-- **Truthful environment labels on the monitor canvas**: the run monitor's DAG canvas draws each rule with the environment the run actually wraps it in — `GET /api/runs/{id}/dag-status` resolves it from the run's own pipeline snapshot the way the run path does (the same `apply_defaults` fold `run`/`dry-run` make: `env_group` → the rule's inline environment → `[defaults] environment`, issue #1210), and the canvas renders that kind (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `venv`, `modules`, `system`) instead of painting every node `system` (issue #1149, audit UX-07). A node that no longer maps to a snapshot rule (an orphaned instance left by an edited workflow) is labelled `unknown` — the canvas never guesses `system`. The label is per rule, so the same rule's instances share it; the Metro view's process grouping therefore splits stations by real environment.
+- **Truthful environment labels on the monitor canvas**: the run monitor's DAG canvas draws each rule with the environment the run actually wraps it in — `GET /api/runs/{id}/dag-status` resolves it from the run's own pipeline snapshot the way the run path does (the same `apply_defaults` fold `run`/`dry-run` make: `env_group` → the rule's inline environment → `[defaults] environment`), and the canvas renders that kind (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `venv`, `modules`, `system`) instead of painting every node `system`. A node that no longer maps to a snapshot rule (an orphaned instance left by an edited workflow) is labelled `unknown` — the canvas never guesses `system`. The label is per rule, so the same rule's instances share it; the Metro view's process grouping therefore splits stations by real environment.
 - **End-to-end workflow lifecycle & Command Palette**: the Command Center (`Dashboard.tsx`) surfaces a 5-stage lifecycle architecture grid (`1. Data & Samples` → `2. Author & AI` → `3. Validate & Lint` → `4. Execute & Guard` → `5. Provenance & Report`) that links directly to the corresponding editor modals (`/editor?modal=data`, `/editor?modal=engine`) and monitor tabs. A global keyboard Command Palette (`⌘K` / `Ctrl+K`) in `Layout.tsx` provides quick search across pages, lifecycle modals, and theme/locale toggles without adding header navigation links. The editor integrates sample-sheet cohort parsing (`POST /api/data/samplesheet/parse`), workspace file uploads (`GET/POST /api/files`), vendor MD5 delivery verification (`POST /api/data/verify`), `[engine]` disk-pressure & protected-tree configuration, canonical formatting (`POST /api/pipelines/format`), and best-practice linting (`POST /api/pipelines/lint`); the run launcher and monitor expose `--provenance` (`GET /api/runs/{id}/provenance-verify`), `--allow-protected-drift` (`GET /api/runs/{id}/protected-drift`), `--arg KEY=VALUE` overrides, and output file preview/download (`GET /api/runs/{id}/files`).
