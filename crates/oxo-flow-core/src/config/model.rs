@@ -1912,6 +1912,12 @@ pub(crate) fn expand_rule_shell(shell: &str, combo: &crate::wildcard::WildcardVa
 /// here. The `expand` closure matches the surrounding block's expansion
 /// semantics (values-namespace-aware for the pair/group/value paths, plain
 /// wildcard expansion for the scatter path).
+///
+/// The authored transform stage texts take the same substitution (issue
+/// #1477): the generated map/combine rules are BUILT from `transform.map`
+/// and `transform.combine.shell`, so a `{lane}`/`{values.lane}` reference
+/// there must resolve exactly like the rule's own `shell` — otherwise a
+/// values table referenced only from a transform stage never binds.
 pub(crate) fn expand_command_text_fields(
     expanded: &mut crate::rule::Rule,
     source: &crate::rule::Rule,
@@ -1921,6 +1927,79 @@ pub(crate) fn expand_command_text_fields(
     expanded.pre_exec = source.pre_exec.as_deref().map(&expand);
     expanded.on_success = source.on_success.as_deref().map(&expand);
     expanded.on_failure = source.on_failure.as_deref().map(&expand);
+    if let Some(transform) = expanded.transform.as_mut() {
+        expand_transform_stage_texts(transform, &expand);
+    }
+}
+
+/// The placeholder the transform combine stage itself owns: the combine
+/// generator replaces it with the generated chunk-output list. It is not a
+/// fan-out binding there (E024's `CombineShell` surface), so instance
+/// expansion must leave it untouched.
+const COMBINE_CHUNKS_PLACEHOLDER: &str = "{chunks}";
+
+/// Sentinel that hides [`COMBINE_CHUNKS_PLACEHOLDER`] from the expansion
+/// pass. It contains no braces, so neither wildcard expansion nor
+/// values-namespace expansion can rewrite it; it is restored verbatim
+/// afterwards.
+const COMBINE_CHUNKS_SENTINEL: &str = "__OXO_FLOW_COMBINE_CHUNKS__";
+
+/// Sentinel hiding the transform's own `{split.by}` token from the
+/// expansion pass. The map-stage per-chunk substitution runs AFTER fan-out
+/// (`transform.map.replace("{split_by}", value)`); baking it here with a
+/// same-named values combo would make that substitution a silent no-op. The
+/// explicit `{values.<split_by>}` spelling is not affected.
+const TRANSFORM_SPLIT_SENTINEL: &str = "__OXO_FLOW_TRANSFORM_SPLIT__";
+
+/// Run `expand` over `text` while hiding `protected` tokens (each paired
+/// with its brace-free sentinel), then restore them verbatim. The
+/// sentinels contain no braces, so neither wildcard expansion nor
+/// values-namespace expansion can rewrite them.
+fn expand_protecting(
+    text: &str,
+    protected: &[(&str, &str)],
+    expand: &impl Fn(&str) -> String,
+) -> String {
+    let mut guarded = text.to_string();
+    for (token, sentinel) in protected {
+        guarded = guarded.replace(token, sentinel);
+    }
+    let mut expanded = expand(&guarded);
+    for (token, sentinel) in protected {
+        expanded = expanded.replace(sentinel, token);
+    }
+    expanded
+}
+
+/// Bake a per-instance fan-out combo into the authored transform stage
+/// texts (issue #1477), mirroring [`expand_command_text_fields`] for the
+/// rule's own fields.
+///
+/// Two tokens are engine-owned in these stages and must survive the
+/// expansion: the rule's own `{split.by}` (the map stage substitutes it per
+/// chunk afterwards, so a same-named values table must not hijack it) and,
+/// in the combine shell, the bare `{chunks}` (the generated chunk-output
+/// list). The explicit `{values.<split_by>}` / `{values.chunks}` spellings
+/// stay unambiguous and still expand to the bound value.
+pub(crate) fn expand_transform_stage_texts(
+    transform: &mut crate::rule::TransformConfig,
+    expand: impl Fn(&str) -> String,
+) {
+    let split_by = transform.split.by.as_str();
+    let split_token = format!("{{{split_by}}}");
+    let split_guard: &[(&str, &str)] = if split_by.trim().is_empty() {
+        &[]
+    } else {
+        &[(split_token.as_str(), TRANSFORM_SPLIT_SENTINEL)]
+    };
+    transform.map = expand_protecting(&transform.map, split_guard, &expand);
+    if let Some(combine) = transform.combine.as_mut()
+        && let Some(shell) = combine.shell.as_deref()
+    {
+        let mut guards: Vec<(&str, &str)> = split_guard.to_vec();
+        guards.push((COMBINE_CHUNKS_PLACEHOLDER, COMBINE_CHUNKS_SENTINEL));
+        combine.shell = Some(expand_protecting(shell, &guards, &expand));
+    }
 }
 
 /// Name of the engine-created sample group holding `sample_pattern`

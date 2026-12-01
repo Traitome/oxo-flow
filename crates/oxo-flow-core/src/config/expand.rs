@@ -734,21 +734,38 @@ impl WorkflowConfig {
 
             // Unbound `{values.name}` namespace references have no fan-out
             // source: warn (never error — same stance as unbound `{sample}`)
-            // so the author notices before runtime. Bare `{name}` is
+            // so the author notices before runtime. The binding model is
+            // the SAME one E024 uses (`values_namespace_bound_names`): a
+            // declared `[[values]]` table, a pair/group metadata column,
+            // `sample`/`group`, an input_groups key, and a
+            // producer-discovered wildcard on a real consumer bind the
+            // namespaced form (`expand_values_namespace` resolves the
+            // combo keys) — a scatter variable does NOT, because the
+            // scatter pass is wildcard-only. Bare `{name}` is
             // indistinguishable from engine placeholders (`{input}`,
             // `{threads}`) and stays silent.
+            let mut namespace_bound: Option<std::collections::HashSet<String>> = None;
             let mut warned_value_ns: Vec<String> = Vec::new();
             for text in &expand_texts {
                 for cap in VALUES_NS_RE.captures_iter(text) {
                     let name = cap[1].to_string();
-                    let has_table = self.values.iter().any(|v| v.name == name);
-                    if !has_table && !warned_value_ns.contains(&name) {
-                        tracing::warn!(
-                            rule = %rule.name,
-                            "rule references '{{values.{name}}}' but no [[values]] table named '{name}' exists; the placeholder will be left unexpanded"
-                        );
-                        warned_value_ns.push(name);
+                    if warned_value_ns.contains(&name) {
+                        continue;
                     }
+                    let has_table = self.values.iter().any(|v| v.name == name);
+                    if has_table {
+                        continue;
+                    }
+                    let bound = namespace_bound
+                        .get_or_insert_with(|| self.values_namespace_bound_names(rule));
+                    if bound.contains(&name) {
+                        continue;
+                    }
+                    tracing::warn!(
+                        rule = %rule.name,
+                        "rule references '{{values.{name}}}' but no [[values]] table or fan-out binding supplies '{name}'; the placeholder will be left unexpanded"
+                    );
+                    warned_value_ns.push(name);
                 }
             }
 
@@ -2804,6 +2821,18 @@ impl WorkflowConfig {
     /// scan keeps the pattern excluded, otherwise every producer would
     /// defer on its OWN fresh wildcard (its pattern declares it).
     ///
+    /// The authored transform stages (`transform.map`,
+    /// `transform.combine.shell`) are trigger texts too (issue #1477):
+    /// the generated map/combine rules are built from them, so a values
+    /// table referenced only there must fan out exactly as a
+    /// shell/input/output reference does — otherwise `{values.lane}` and
+    /// bare `{lane}` survive into the generated commands. Two bare
+    /// spellings are excluded because the transform operator owns them:
+    /// the rule's own `split.by` variable (its map-stage per-chunk
+    /// binding) and the combine shell's `{chunks}` (the generated chunk
+    /// list). A table sharing either name is still reachable through the
+    /// explicit `{values.<name>}` spelling.
+    ///
     /// Returns owned clones so the caller can hold the set across
     /// `&mut self` bookkeeping while expanding a rule borrowed from
     /// `self.rules`.
@@ -2820,12 +2849,29 @@ impl WorkflowConfig {
         if let Some(ref op) = rule.output_pattern {
             texts.push(op);
         }
+        let transform = rule.transform.as_ref();
+        let split_by = transform
+            .map(|transform| transform.split.by.as_str())
+            .filter(|by| !by.trim().is_empty());
+        let map_shell = transform.map(|transform| transform.map.as_str());
+        let combine_shell = transform
+            .and_then(|transform| transform.combine.as_ref())
+            .and_then(|combine| combine.shell.as_deref());
         self.values
             .iter()
             .filter(|table| {
                 texts.iter().any(|t| {
                     t.contains(&format!("{{{}}}", table.name))
                         || t.contains(&format!("{{values.{}}}", table.name))
+                }) || map_shell.is_some_and(|shell| {
+                    stage_text_names_values_table(shell, &table.name, split_by, false)
+                }) || combine_shell.is_some_and(|shell| {
+                    stage_text_names_values_table(
+                        shell,
+                        &table.name,
+                        split_by,
+                        table.name == "chunks",
+                    )
                 })
             })
             .cloned()
@@ -3514,6 +3560,31 @@ impl WorkflowConfig {
     pub fn resolve_environment(&self, rule: &Rule) -> Option<EnvironmentSpec> {
         effective_rule_environment(&self.env_groups, self.defaults.environment.as_ref(), rule)
     }
+}
+
+/// Whether an authored transform stage text references the `[[values]]`
+/// table `name` (issue #1477).
+///
+/// The namespaced `{values.<name>}` form always counts. The bare
+/// `{<name>}` form does not count when the token belongs to the transform
+/// operator instead: the rule's own `split.by` variable (substituted per
+/// chunk AFTER this discovery pass) and, in the combine shell, `{chunks}`
+/// (replaced by the generated chunk list). Without these exclusions a
+/// declared values table named like the split variable would be activated
+/// by the transform's own placeholder, the values combo would be baked
+/// first, and the split substitution would silently no-op — both chunks of
+/// an outer instance would carry one split value and the combines would
+/// race on one output.
+fn stage_text_names_values_table(
+    text: &str,
+    name: &str,
+    split_by: Option<&str>,
+    bare_is_engine_injected: bool,
+) -> bool {
+    if text.contains(&format!("{{values.{name}}}")) {
+        return true;
+    }
+    !bare_is_engine_injected && split_by != Some(name) && text.contains(&format!("{{{name}}}"))
 }
 
 /// Expand a rule text field with an input_groups instance: bake the bare

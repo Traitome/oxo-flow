@@ -3756,13 +3756,62 @@ Only these fields are replaced on generated rules:
 generated rule; the expanded literals are appended after the transformed
 inputs.
 
-When the transform rule itself fans out (`[[sample_groups]]`, `[[pairs]]`,
-or a `[[values]]` table), the generated map and combine rules keep that
-per-instance combo, so `transform.map` and `transform.combine.shell` may
-reference the same wildcards and metadata columns (e.g. `{sample}`,
-`{log}`) the authored rule binds. The fan-out pass does not
-expand those stage texts itself — the carried binding is what resolves
-them at execution, on both the local and cluster paths.
+### Placeholder binding in `transform.map` / `transform.combine.shell`
+
+The transform stages take the same per-instance bindings as the rule's
+own `shell`, with two placeholders the transform operator reserves:
+
+- **Split variable.** In `transform.map`, bare `{split_var}` is the
+  operator's per-chunk value and is substituted AFTER fan-out — a
+  `[[values]]` table that happens to share the split variable's name is
+  NOT activated by it (the table is still reachable as
+  `{values.<split_var>}`). This keeps every chunk of an outer fan-out
+  instance on its own split value.
+- **Combine chunks.** In `transform.combine.shell`, bare `{chunks}` is
+  the generated chunk-output list (never a values reference); the
+  explicit `{values.chunks}` spelling binds a table or fan-out name of
+  that name if one exists.
+
+Everything else binds exactly like `shell`:
+
+- A `[[values]]` table referenced from either stage — including one
+  referenced *only* there — drives the values fan-out as a reference in
+  `input`/`output`/`shell` would. Both the bare `{lane}` and the
+  namespaced `{values.lane}` spellings render the value in the generated
+  map and combine commands.
+- When the transform rule itself fans out (`[[sample_groups]]`,
+  `[[pairs]]`, or a `[[values]]` table), the fan-out pass bakes the
+  per-instance combo into the authored stage texts before the transform
+  operator generates the map/combine rules, and the generated rules also
+  carry that combo, so bound names resolve on both the local and cluster
+  paths.
+- `{values.<name>}` is the namespaced spelling of a fan-out binding, not
+  only `[[values]]` tables: a pair/group metadata column (e.g.
+  `{values.lane}` for `metadata = { lane = "L1" }`), `sample`/`group`, an
+  `input_groups` key, or a discovered `output_pattern` wildcard on a real
+  consumer of that producer all resolve through it.
+- A **scatter variable binds only the bare `{variable}` form.** The
+  scatter pass expands wildcard placeholders only, so
+  `{values.<scatter_variable>}` is E024 while the bare
+  `{scatter_variable}` works.
+- `envvars` values, string parameter values, and the `benchmark` path
+  never receive the values-namespace expansion (the executor expands only
+  bare wildcard keys there), so `{values.<name>}` on those surfaces is
+  E024 even when a declared table or fan-out binding supplies the same
+  name on the command surfaces.
+- A bare `{name}` that matches neither a declared `[[values]]` table nor
+  a fan-out binding stays literal: it is indistinguishable from a
+  legitimate shell brace program (e.g. `awk '{print $1}'`), so there is
+  no broad shell-brace scanner.
+- A `{values.<name>}` reference is error
+  [E024](../reference/glossary.md#diagnostic-codes) in `validate`/`lint`
+  and at the `run`/`dry-run` plan-time gate only when NO source can
+  supply it: no declared `[[values]]` table, no fan-out binding of the
+  rule (metadata column, `sample`/`group`, `input_groups` key,
+  discovered producer wildcard on a real consumer), and not already
+  bound by the generated instance combo. `validate --as-include` skips
+  this E024: a fragment may reference a table or binding declared by the
+  host workflow.
 
 The exhaustive contract is pinned by `config::transform_semantics_tests`
 (`crates/oxo-flow-core/src/config/transform_semantics_tests.rs`): the test

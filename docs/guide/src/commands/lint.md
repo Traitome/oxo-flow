@@ -79,8 +79,19 @@ when lint fails.
 [E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved
 placeholder that can never be substituted where it appears (`{log}`/
 `{log[0]}` without `log =`, `{log[N]}` with N > 0, `{memory}` without
-memory, `{chunks}` outside a transform combine shell). See
-[`validate`](validate.md) for the full surface list.
+memory, `{chunks}` outside a transform combine shell, and a
+`{values.<name>}` reference no `[[values]]` table or fan-out binding of
+the rule supplies — the unambiguous namespaced form, whereas a bare
+`{name}` may be a legitimate shell brace program and stays literal). A
+declared table, a pair/group metadata column, `sample`/`group`, an
+`input_groups` key, or a discovered `output_pattern` wildcard on a real
+consumer all bind `{values.<name>}` and suppress the finding; a scatter
+variable does not (the scatter pass is wildcard-only — the bare
+`{scatter_variable}` works, `{values.<scatter_variable>}` is E024), and
+neither do `envvars` values, string parameter values, or the `benchmark`
+path — those surfaces never receive the namespaced expansion even for a
+declared table or bound combo name. See [`validate`](validate.md) for the
+full surface list.
 
 `W034` (an `{input[N]}`/`{output[N]}` reference out of range or a named
 key the rule does not declare) and

@@ -73,10 +73,11 @@ its advice is evidence-driven: determine strandedness with RSeQC
 `infer_experiment.py` or the samplesheet's strandedness column before
 setting `-s 1`/`-s 2`.
 
-The `SCI-AGG-RACE` check flags an aggregation rule whose inputs/shell/when
-(or `expand_inputs` patterns) activate a fan-out dimension — `{sample}` /
-`{group}`, a pair wildcard, a `[[values]]` table name, or an
-`output_pattern` producer's fresh wildcard — while the declared outputs
+The `SCI-AGG-RACE` check flags an aggregation rule whose inputs/outputs/
+shell/when, `expand_inputs` patterns, or authored transform stages
+(`transform.map` / `transform.combine.shell`) activate a fan-out dimension
+— `{sample}` / `{group}`, a pair wildcard, a `[[values]]` table name, or
+an `output_pattern` producer's fresh wildcard — while the declared outputs
 are **not keyed by that dimension** (the check is per-dimension). Expansion creates one instance per fan-out element; every
 instance of an unkeyed dimension bakes the SAME concrete output path:
 concurrently they race, sequentially they duplicate work N−1 times. The
@@ -395,8 +396,12 @@ Pre-plan failures include the two shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined
 `{config.<key>}` ([E005](../reference/glossary.md#diagnostic-codes), never softened) and an engine-reserved placeholder
 the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
-`{memory}` without memory, `{chunks}` outside a transform combine shell, or
-`{log[N]}` with N > 0 (E024). E024 honors the migration escape
+`{memory}` without memory, `{chunks}` outside a transform combine shell,
+`{log[N]}` with N > 0, or a `{values.<name>}` reference no `[[values]]`
+table or fan-out binding of the rule supplies — `envvars` values, string
+parameter values, and the `benchmark` path never receive the namespaced
+expansion, so the token is rejected there even when a table or binding
+supplies the name (E024). E024 honors the migration escape
 hatch: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) dry-run prints warnings and plans the run
 as before — except for a bare `{log}`/`{memory}`/`{chunks}`/`{threads}`/

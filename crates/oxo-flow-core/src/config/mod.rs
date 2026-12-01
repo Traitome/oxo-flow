@@ -123,6 +123,30 @@ fn parse_env_switch(raw: &str) -> Option<bool> {
     }
 }
 
+/// Names a `[[values]]` table may not use: the built-in wildcard vocabulary
+/// plus the executor placeholders a table would otherwise replace in every
+/// rule's shell. ONE list feeds both `validate_values_tables` and the E024
+/// missing-table hint (issue #1477), so the hint can never advise declaring
+/// a name the validator rejects.
+pub(crate) const RESERVED_VALUE_NAMES: &[&str] = &[
+    "sample",
+    "group",
+    "pair_id",
+    "experiment",
+    "control",
+    "tumor",
+    "normal",
+    "experiment_type",
+    "tumor_type",
+    // Executor placeholders — a value table named `input` (etc.)
+    // would replace the placeholder in every rule's shell.
+    "input",
+    "output",
+    "log",
+    "threads",
+    "memory",
+];
+
 impl WorkflowConfig {
     /// The directory `when` conditions with `file_exists(...)` and
     /// `input_groups` patterns resolve against — the workflow file's parent
@@ -400,24 +424,6 @@ impl WorkflowConfig {
     /// #760).
     #[must_use = "validation returns a Result that must be checked"]
     pub fn validate_values_tables(&self) -> Result<()> {
-        const RESERVED_VALUE_NAMES: &[&str] = &[
-            "sample",
-            "group",
-            "pair_id",
-            "experiment",
-            "control",
-            "tumor",
-            "normal",
-            "experiment_type",
-            "tumor_type",
-            // Executor placeholders — a value table named `input` (etc.)
-            // would replace the placeholder in every rule's shell.
-            "input",
-            "output",
-            "log",
-            "threads",
-            "memory",
-        ];
         let mut seen_value_names: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         for table in &self.values {
@@ -746,6 +752,24 @@ impl WorkflowConfig {
         rule: &Rule,
         declared_sources_bound: bool,
     ) -> (std::collections::HashSet<String>, bool) {
+        self.rule_fanout_bindings_inner(rule, declared_sources_bound, true)
+    }
+
+    /// [`Self::rule_fanout_bindings`] with the scatter-variable insertion
+    /// made optional (review of issue #1477).
+    ///
+    /// `include_scatter = false` models the branch a scatter rule receives
+    /// BEFORE its scatter pass — with the REAL rule (its `scatter` field
+    /// intact, so `rule_fanout_branch`'s meta-implied domain stays disabled
+    /// exactly as in the real expansion) but without the scatter variable
+    /// itself. Clearing `scatter` on a probe instead would enable a
+    /// meta-implied group/pair branch the real pass never materializes.
+    fn rule_fanout_bindings_inner(
+        &self,
+        rule: &Rule,
+        declared_sources_bound: bool,
+        include_scatter: bool,
+    ) -> (std::collections::HashSet<String>, bool) {
         let has_pairs = !self.pairs.is_empty()
             || (declared_sources_bound && self.workflow.pairs_pattern.is_some());
         // Plan time sees the data: a `[[sample_groups]]` table whose
@@ -812,15 +836,16 @@ impl WorkflowConfig {
                     .map(|table| table.name),
             );
         }
-        if let Some(scatter) = &rule.scatter {
+        if include_scatter && let Some(scatter) = &rule.scatter {
             bound.insert(scatter.variable.clone());
         }
         // A scatter over a metadata lookup key resolves `{meta.*}` per
         // scattered instance even though the branch above is `None`
         // (issue #1078 R9).
-        let scatter_binds_meta = rule.scatter.as_ref().is_some_and(|scatter| {
-            crate::wildcard::METADATA_LOOKUP_KEYS.contains(&scatter.variable.as_str())
-        });
+        let scatter_binds_meta = include_scatter
+            && rule.scatter.as_ref().is_some_and(|scatter| {
+                crate::wildcard::METADATA_LOOKUP_KEYS.contains(&scatter.variable.as_str())
+            });
         let meta_bound = !self.metadata.is_empty()
             && (scatter_binds_meta
                 || matches!(branch, RuleFanoutBranch::Pair | RuleFanoutBranch::Group)
@@ -858,6 +883,105 @@ impl WorkflowConfig {
         };
         bound.extend(self.instance_bindings(&rule.name).into_keys());
         bound
+    }
+
+    /// Names `{values.<name>}` can actually resolve from on this rule
+    /// (reviews of issue #1477): [`Self::fanout_bound_names`] plus the
+    /// sample/pairs-pattern captures, with the two spellings that model
+    /// over-approximates removed:
+    ///
+    /// - The rule's **scatter variable**, unless a PRE-scatter fan-out
+    ///   supplies the same name. The scatter pass expands text with the
+    ///   wildcard-only helper (`expand_pattern`), never
+    ///   `expand_values_namespace`, so a scatter variable binds the bare
+    ///   `{variable}` form but NOT `{values.variable}` — the token would
+    ///   survive to the execution-time gate. A pair/group metadata column,
+    ///   `sample`/`group`, or `[[values]]` table with the same name IS
+    ///   baked by the pre-scatter branch, so it stays bound. (Where the
+    ///   namespaced token survives anyway — `benchmark`, `envvars`, … — the
+    ///   per-surface rule in E024 flags it: those surfaces never receive
+    ///   the namespace expansion.)
+    /// - **Producer `output_pattern` wildcards** are bound only on the
+    ///   producer's actual consumers — the deferral model keys on the bare
+    ///   `{wildcard}` appearing in the rule's consumer fields
+    ///   ([`model::consumer_scan_text`]). A rule that references only
+    ///   `{values.<wildcard>}` is never deferred, so the name is unbound.
+    pub(crate) fn values_namespace_bound_names(
+        &self,
+        rule: &Rule,
+    ) -> std::collections::HashSet<String> {
+        let mut bound = self.fanout_bound_names(rule);
+        for pattern in [
+            self.workflow.sample_pattern.as_deref(),
+            self.workflow.pairs_pattern.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            bound.extend(crate::wildcard::extract_wildcards(pattern));
+        }
+        if let Some(template) = self.scatter_template_of(rule)
+            && let Some(variable) = template
+                .scatter
+                .as_ref()
+                .map(|scatter| scatter.variable.clone())
+        {
+            // A pre-scatter fan-out (pair/group metadata column,
+            // `sample`/`group`, `[[values]]` table) bakes the namespaced
+            // form too. Subtract the scatter variable only when that
+            // pre-scatter model does NOT supply the same name — a metadata
+            // column named like the scatter variable IS bound. The model
+            // keeps the REAL rule (its `scatter` field intact, so a
+            // meta-implied branch stays disabled exactly as in the actual
+            // expansion) and skips only the scatter-variable insertion.
+            let pre_scatter = self.rule_fanout_bindings_inner(template, true, false).0;
+            if !pre_scatter.contains(&variable) {
+                bound.remove(&variable);
+            }
+        }
+        if !self.expanded {
+            let consumer_texts = model::consumer_scan_text(rule);
+            for producer in &self.rules {
+                let Some(pattern) = producer.output_pattern.as_deref() else {
+                    continue;
+                };
+                for wildcard in crate::wildcard::extract_wildcards(pattern) {
+                    if consumer_texts
+                        .iter()
+                        .any(|text| text.contains(&format!("{{{wildcard}}}")))
+                    {
+                        bound.insert(wildcard);
+                    }
+                }
+            }
+        }
+        bound
+    }
+
+    /// The authored template that owns `rule`'s scatter pass: the rule
+    /// itself while it still carries `scatter`, otherwise the template at
+    /// the end of the `expansion_templates` chain (an expanded scattered
+    /// instance clears its own `scatter` field, and a pair/group-then-
+    /// scatter instance points at its pre-scatter clone). Bounded hops
+    /// guard against a malformed template cycle.
+    fn scatter_template_of<'a>(&'a self, rule: &'a Rule) -> Option<&'a Rule> {
+        if rule.scatter.is_some() {
+            return Some(rule);
+        }
+        let mut current = rule.name.as_str();
+        for _ in 0..8 {
+            let template = self.template_of(current)?;
+            if let Some(template_rule) = self
+                .rule_templates
+                .iter()
+                .find(|candidate| candidate.name == template)
+                && template_rule.scatter.is_some()
+            {
+                return Some(template_rule);
+            }
+            current = template;
+        }
+        None
     }
 
     /// Validate the group-level metadata vocabulary (issue #283).

@@ -208,9 +208,10 @@ fn bypasses_group_pair_fanout(rule: &Rule) -> bool {
 ///
 /// - pair/group fan-out keys on `all_text` (inputs + outputs + shell +
 ///   `when`) and requires the respective domain to exist;
-/// - `[[values]]` activation scans the same texts PLUS the `expand_inputs`
-///   patterns (`active_value_tables_for_rule`) and fans out orthogonally —
-///   including values-only workflows with no sample domain;
+/// - `[[values]]` activation delegates to the canonical
+///   `active_value_tables_for_rule` (consumer fields, `expand_inputs`,
+///   `output_pattern`, and the authored transform stages) and fans out
+///   orthogonally — including values-only workflows with no sample domain;
 /// - a reference to an `output_pattern` producer's fresh wildcard (same
 ///   expanded scan) defers the template and projects one instance per
 ///   producer-domain element — a fan-out source in its own right, so no
@@ -300,12 +301,14 @@ fn detect_aggregation_races(config: &WorkflowConfig) -> Vec<ScientificWarning> {
                     t.contains(&format!("{{{w}}}")) || t.contains(&format!("wildcard.{w}"))
                 })
             });
-        let triggers_values = config.values.iter().any(|v| {
-            expand_texts.iter().any(|t| {
-                t.contains(&format!("{{{}}}", v.name))
-                    || t.contains(&format!("{{values.{}}}", v.name))
-            })
-        });
+        // The canonical activation model (`active_value_tables_for_rule`,
+        // the same call `expand_wildcards` branches on) instead of a
+        // hand-copied text scan: the copy predated issue #1477's authored
+        // transform stage texts. (Producers are excluded from this check
+        // above by `bypasses_group_pair_fanout`, so the function's own
+        // `output_pattern` scan is moot here.)
+        let active_values = config.active_value_tables_for_rule(rule);
+        let triggers_values = !active_values.is_empty();
         let triggers_fresh = fresh_wildcards
             .iter()
             .any(|w| expand_texts.iter().any(|t| t.contains(&format!("{{{w}}}"))));
@@ -353,12 +356,7 @@ fn detect_aggregation_races(config: &WorkflowConfig) -> Vec<ScientificWarning> {
                     .into(),
             );
         }
-        for v in config.values.iter().filter(|v| {
-            expand_texts.iter().any(|t| {
-                t.contains(&format!("{{{}}}", v.name))
-                    || t.contains(&format!("{{values.{}}}", v.name))
-            })
-        }) {
+        for v in &active_values {
             let keyed = output_tokens
                 .iter()
                 .any(|t| t == &v.name || *t == format!("values.{}", v.name));
@@ -2208,6 +2206,44 @@ name = \"t\"\nversion = \"1.0\"\n\n[[rules]]\nname = \"r1\"\nwhen = 'file_exists
         let warnings = analyze_scientific_constraints(&config);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert_eq!(warnings[0].code, "SCI-AGG-RACE");
+    }
+
+    #[test]
+    fn agg_race_values_reference_confined_to_transform_shell_warns() {
+        // Issue #1477: the values fan-out is activated by the authored
+        // transform stage texts too (`active_value_tables_for_rule`), so a
+        // table referenced only from `transform.map` fans the rule out —
+        // and wildcard-free outputs make every instance write the same
+        // path. The race detector reads the same activation model.
+        let toml = r#"
+            [workflow]
+            name = "t"
+            version = "1.0"
+
+            [[values]]
+            name = "lane"
+            values = ["L1", "L2"]
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/in.txt"]
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {values.lane} > {output}" }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let warnings = analyze_scientific_constraints(&config);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "SCI-AGG-RACE" && w.rule == "merge"),
+            "a transform-stage values reference must trigger the race check: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "SCI-AGG-RACE" && w.message.contains("'lane'")),
+            "the finding must name the unrepresented table: {warnings:?}"
+        );
     }
 
     #[test]
