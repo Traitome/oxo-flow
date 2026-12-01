@@ -170,6 +170,14 @@ pub enum Commands {
             help = "Maximum memory in MB available for execution (0 = auto-detect; [resource_budget] max_memory caps it)"
         )]
         max_memory: u64,
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Maximum local GPU units concurrently held by running rules. Absent: OXO_FLOW_MAX_GPUS applies \
+                    (unset = GPU is metadata). Pass 0 to force enforcement off even when the env is set. \
+                    Capacity-level only — no device assignment; cluster runs ignore it"
+        )]
+        max_gpus: Option<u32>,
         #[arg(long, help = "Skip environment setup (assume environments are ready)")]
         skip_env_setup: bool,
         #[arg(long, help = "Skip automatic reference/index building")]
@@ -1874,6 +1882,7 @@ async fn main() -> Result<()> {
             profile,
             max_threads,
             max_memory,
+            max_gpus,
             skip_env_setup,
             skip_ref_build,
             cache_dir,
@@ -2045,6 +2054,7 @@ async fn main() -> Result<()> {
                 profile,
                 max_threads,
                 max_memory,
+                max_gpus,
                 skip_env_setup,
                 skip_ref_build,
                 cache_dir,
@@ -2646,6 +2656,8 @@ async fn main() -> Result<()> {
                         profile: profile.clone(),
                         max_threads: 0,
                         max_memory: 0,
+                        // `test` inherits the env fallback like any local run.
+                        max_gpus: None,
                         skip_env_setup: false,
                         skip_ref_build: false,
                         cache_dir: None,

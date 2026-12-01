@@ -52,6 +52,7 @@ keys matching nothing declared keep the literal spelling.
 | `--timeout` | — | `0` (disabled) | Timeout per job in seconds, or a duration like `1h`/`30m` |
 | `--max-threads` | — | `0` (auto-detect) | Maximum CPU threads available for execution. A workflow `[resource_budget] max_threads` caps the effective value (see [Resource budgets](../how-to/resource-tuning.md#resource-budgets)) |
 | `--max-memory` | — | `0` (auto-detect) | Maximum memory in MB available for execution. Auto-detect is cgroup-aware on Linux (clamped to the tightest `memory.max` — see [Notes](#notes)); a workflow `[resource_budget] max_memory` also caps the effective value. Set it explicitly (e.g. `--max-memory 430000 --retry 2`) when the clamp misreads a deliberately generous slice |
+| `--max-gpus` | — | absent (unset) | Maximum GPU units concurrently held by running rules on the **local** scheduler. Absent: `OXO_FLOW_MAX_GPUS` applies (unset/`0` = GPU stays metadata — the historical behavior, with the local-executor warning). `0` forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is `max(resources.gpu, resources.gpu_spec.count)`, its reservation is `min(demand, N)`, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — `run --profile` ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. Capacity is not device isolation: no device assignment and no `CUDA_VISIBLE_DEVICES`; `environment.gpus` is a separate docker passthrough (see [Local GPU capacity](#local-gpu-capacity)) |
 | `--skip-env-setup` | — | — | Skip environment setup (assume environments are ready) |
 | `--skip-ref-build` | — | — | Skip automatic reference/index building (assume pre-built) |
 | `--cache-dir` | — | — | Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run `cache_max_age_days` aging sweep warns and points at `oxo-flow env gc`, which reclaims the shared env store (`OXO_FLOW_ENV_STORE`) — not this directory |
@@ -82,6 +83,11 @@ keys matching nothing declared keep the literal spelling.
     On `run --profile`, several `run` flags are parsed but not applied — the
     engine warns once per flag you actually passed (full table:
     [Cluster flag surface](../how-to/run-on-cluster.md#cluster-flag-surface)).
+    `--max-gpus`/`OXO_FLOW_MAX_GPUS` is one of them: GPU allocation is the
+    cluster scheduler's job, so the local capacity is ignored (with a warning)
+    and the rendered GPU directives are unchanged. The env value is not even
+    parsed on this path, so a malformed `OXO_FLOW_MAX_GPUS` cannot fail a
+    `--profile` run.
     `--provenance` and `--keep-going` are honored there: checksums are
     recorded as each job settles, exactly like a local run; by default a
     required rule's failure cancels every in-flight job, while `-k` lets
@@ -138,7 +144,7 @@ Common flags at a glance — every flag is documented in the
 | Force re-execution | `--rerun` |
 | Config values from the command line | `[KEY=VALUE]...` positionals, `--arg KEY=VALUE` (see [Config overrides](#config-overrides)) |
 | Execution profile / cluster | `--profile`, `--max-submitted` (see [Cluster submission](#cluster-submission)) |
-| Resource budgets | `--max-threads`, `--max-memory`, `[resource_budget]` (see [Resource budgets](../how-to/resource-tuning.md#resource-budgets)) |
+| Resource budgets | `--max-threads`, `--max-memory`, `--max-gpus` (local GPU capacity), `[resource_budget]` (see [Resource budgets](../how-to/resource-tuning.md#resource-budgets)) |
 | Machine-readable output | `--json` (see [JSON output](#json-output)) |
 | Output checksums | `--provenance` |
 | Run detached / wait for it | `--background` / `--detach`, then [`oxo-flow wait`](wait.md) |
@@ -447,6 +453,56 @@ fails closed, while `on_unknown = "report"` keeps running and reports the
 unbounded residual. A workflow with no `max_cost` behaves exactly as before.
 See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
 
+### Local GPU capacity
+
+By default `resources.gpu` and `resources.gpu_spec` are **metadata** on the
+local executor: a declaration never gates dispatch, so two GPU rules can run
+concurrently and contend for the same device (the local executor warns when
+such a rule starts, and `lint` reports the advisory `W044`). Pass
+`--max-gpus N` — or set `OXO_FLOW_MAX_GPUS=N`; the flag wins — to turn GPU
+demand into a **capacity-level** local scheduling constraint:
+
+```bash
+# At most one GPU-demanding rule runs at a time on this host
+oxo-flow run pipeline.oxoflow --max-gpus 1
+
+# Same cap from the environment (e.g. a wrapper or CI job)
+OXO_FLOW_MAX_GPUS=2 oxo-flow run pipeline.oxoflow
+```
+
+- **Capacity, not devices.** `N` is the number of GPU units that may be held
+  by concurrently running rules. It is not a device count discovered from the
+  host: the engine does not enumerate GPUs, assign a specific device, set
+  `CUDA_VISIBLE_DEVICES`, or isolate device memory/compute. Every rule sees
+  whatever devices the host exposes.
+- **Demand and reservation.** A rule's demand is
+  `max(resources.gpu, resources.gpu_spec.count)` — the two fields are
+  alternative spellings of the same requirement, never summed. Its
+  reservation is `min(demand, N)`. A rule demanding more than `N` reserves the
+  whole pool and therefore runs alone.
+- **Release on every terminal path.** Success, failure, and cancellation all
+  return the **stored** reservation (never the raw demand), so an
+  over-capacity rule cannot leave phantom capacity behind.
+- **Unset or `0` disables enforcement.** Unset/`OXO_FLOW_MAX_GPUS=0` keep the
+  historical metadata-only behavior, matching the
+  `--max-threads`/`--max-memory` convention, and an explicit `--max-gpus 0`
+  **overrides** a set `OXO_FLOW_MAX_GPUS` — the documented opt-out for a
+  wrapper or CI job that exports a cap. A non-numeric or negative
+  `OXO_FLOW_MAX_GPUS` is a **hard error** on the local path — a typo never
+  silently disables the cap.
+- **Local-only.** With a cluster profile (`run --profile`), GPU allocation is
+  the scheduler's job: the flag/env is ignored with a warning and the
+  rendered GPU directives are unchanged. The value is not parsed there, so a
+  malformed env never fails a cluster run.
+- **`resume` and `test --run`.** Neither has a `--max-gpus` flag, but both
+  honor `OXO_FLOW_MAX_GPUS` through the same local run path.
+- **Per run, not host-wide.** The pool is process-local: two independent
+  `oxo-flow run` invocations on the same host do not coordinate. Coordinating
+  them would require a host daemon.
+- **Not `environment.gpus`.** The environment's `gpus` value is a separate
+  docker passthrough (`docker run --gpus`) and is not counted as scheduling
+  demand.
+
 ### Cache environment setup
 
 ```bash
@@ -724,8 +780,8 @@ plan-time rejection, job arrays, the run directory layout, what `status.json`
 records, and interrupt/re-attach semantics — lives in
 [Cluster submission](cluster.md#cluster-submission-run-profile) on the
 [`cluster`](cluster.md) page. `run` flags that are parsed but dropped on that
-path (`--retry`, `--timeout`,
-`--max-threads`/`--max-memory`) are tabulated in
+path (`--retry`, `--timeout`, `--max-threads`/`--max-memory`, `--max-gpus` /
+`OXO_FLOW_MAX_GPUS`) are tabulated in
 [Cluster flag surface](../how-to/run-on-cluster.md#cluster-flag-surface)
 (`--provenance` and `--keep-going` are honored there — checksums are
 recorded as jobs settle, and `-k` keeps in-flight independents running

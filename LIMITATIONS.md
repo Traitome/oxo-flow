@@ -99,19 +99,35 @@ WDL, and no importers for those formats are currently available.
   gate) content-hash files up to 64 MiB; larger files — typically BAM/CRAM
   intermediates — are tracked by size + mtime, so an in-place change that
   preserves both is not detected.
-- **GPU is not a local scheduling constraint** — `resources.gpu` and
-  `resources.gpu_spec` are mapped to cluster scheduler directives where the
-  backend supports them (SLURM/PBS/SGE prefer `gpu_spec` when present,
+- **GPU is not a local scheduling constraint by default** — `resources.gpu`
+  and `resources.gpu_spec` are mapped to cluster scheduler directives where
+  the backend supports them (SLURM/PBS/SGE prefer `gpu_spec` when present,
   falling back to `resources.gpu`; LSF reads `resources.gpu` only and warns on
-  a `gpu_spec`-only declaration; Kubernetes/AWS Batch prefer `resources.gpu`,
-  falling back to `gpu_spec.count`; GCP Batch's generator omits
-  the allocation-policy accelerator fields, leaving GPU provisioning to the
-  operator; Tencent Batch's API has no GPU field), but the local executor
-  tracks no GPU capacity: a GPU declaration is metadata there, never gates
-  dispatch, and concurrent GPU rules can contend for the same device. `lint`
-  reports the advisory `W044` and a local run warns. For local serialization
-  declare a `[resource_groups]` pool and consume it through
-  `resources.groups`, or run through a cluster profile.
+  a `gpu_spec`-only declaration; Kubernetes/AWS Batch prefer
+  `resources.gpu`, falling back to `gpu_spec.count`; GCP Batch's generator
+  omits the allocation-policy accelerator fields, leaving GPU provisioning to
+  the operator; Tencent Batch's API has no GPU field), but a default local
+  run tracks no GPU capacity: a GPU declaration is metadata there, never
+  gates dispatch, and concurrent GPU rules can contend for the same device.
+  `lint` reports the advisory `W044` and a local run warns. Local enforcement
+  is opt-in: `--max-gpus N` / `OXO_FLOW_MAX_GPUS=N` adds a capacity-level
+  pool (demand `max(gpu, gpu_spec.count)`, reservation `min(demand, N)`, an
+  over-capacity rule runs alone), or declare a `[resource_groups]` pool and
+  consume it through `resources.groups`. A cluster profile consumes the
+  declaration itself and ignores the local cap with a warning.
+- **Local GPU enforcement is capacity-level, not device management** — even
+  with `--max-gpus`, the engine does **not** enumerate GPUs, assign a
+  specific device to a rule, set `CUDA_VISIBLE_DEVICES`, or isolate device
+  memory/compute; every rule sees whatever devices the host exposes. Device
+  enumeration and assignment were researched and are not reliably uniform
+  across vendors and operating systems (NVML is NVIDIA-only; AMD/Intel expose
+  CLI/sysfs interfaces; Apple provides no visibility environment), so they
+  are deliberately not implemented. `environment.gpus` is a separate docker
+  `--gpus` passthrough and is not counted as scheduling demand.
+- **Local GPU capacity is per run, not host-wide** — the pool is
+  process-local: two independent `oxo-flow run` invocations on the same host
+  do not coordinate their GPU reservations. A host-wide guarantee would
+  require a daemon that owns the capacity and is not provided.
 - **`sample_pattern` binds `{sample}` only** — `{read}`, `{replicate}`, or any
   other wildcard name in `sample_pattern` does not create per-read or
   per-replicate instances: every matching file collapses to the same

@@ -63,10 +63,10 @@ fn setup(dir: &Path, profile: Option<&str>) {
     std::fs::create_dir_all(dir.join("sched")).unwrap();
 }
 
-/// `oxo-flow run` with the mock scheduler ahead of the real one on PATH.
-/// Env goes to the child only — never `std::env::set_var`, which would race
-/// the other tests in this binary.
-fn run(dir: &Path, args: &[&str]) -> std::process::Output {
+/// `oxo-flow run` with the mock scheduler ahead of the real one on PATH and
+/// optional extra child environment. Env goes to the child only — never
+/// `std::env::set_var`, which would race the other tests in this binary.
+fn run_with_env(dir: &Path, args: &[&str], extra_envs: &[(&str, &str)]) -> std::process::Output {
     let path = format!(
         "{}:{}",
         fixtures_dir().display(),
@@ -74,13 +74,19 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
     );
     let mut full: Vec<&str> = vec!["run", "wf.oxoflow"];
     full.extend_from_slice(args);
-    StdCommand::new(workspace_bin("oxo-flow"))
-        .args(&full)
+    let mut cmd = StdCommand::new(workspace_bin("oxo-flow"));
+    cmd.args(&full)
         .current_dir(dir)
         .env("PATH", path)
-        .env("MOCK_SCHEDULER_DIR", dir.join("sched"))
-        .output()
-        .unwrap()
+        .env("MOCK_SCHEDULER_DIR", dir.join("sched"));
+    for (key, value) in extra_envs {
+        cmd.env(key, value);
+    }
+    cmd.output().unwrap()
+}
+
+fn run(dir: &Path, args: &[&str]) -> std::process::Output {
+    run_with_env(dir, args, &[])
 }
 
 /// The normalized resource ledger for a run directory (issue #1371).
@@ -1155,6 +1161,105 @@ gpu = 1
         "the local GPU advisory must not fire for a cluster profile:\n{stderr}"
     );
     assert!(dir.path().join("model.pt").exists());
+}
+
+/// One `gpu = 1` rule plus a slurm profile, ready for `run --profile`.
+fn setup_gpu_cluster_workflow(root: &Path) {
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        r#"[workflow]
+name = "cluster-gpu"
+
+[[rules]]
+name = "train"
+output = ["model.pt"]
+shell = "printf 'trained\n' > model.pt"
+
+[rules.resources]
+gpu = 1
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(root.join("profiles/slurm.toml"), CLUSTER_PROFILE).unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+}
+
+/// Issue #1486 D1: `--max-gpus` is a LOCAL capacity. On the cluster path the
+/// scheduler allocates GPUs, so the flag is ignored with a warning and the
+/// rendered GPU directive is unchanged.
+#[test]
+fn run_profile_ignores_max_gpus_and_keeps_the_rendered_gpu_directive() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_gpu_cluster_workflow(root);
+
+    let out = run(root, &["--profile", "slurm", "--max-gpus", "1"]);
+    assert!(
+        out.status.success(),
+        "the cluster run must proceed with the flag ignored:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--max-gpus/OXO_FLOW_MAX_GPUS is not honored on the cluster path"),
+        "the local-only flag must be disclosed as ignored:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("GPU allocation is the cluster scheduler's job"),
+        "the warning must state why it is ignored:\n{stderr}"
+    );
+
+    // The scheduler directive comes from the rule's declaration alone — the
+    // local capacity never rewrites it.
+    let script =
+        std::fs::read_to_string(root.join(".oxo-flow/runs/latest/jobs/train/job.sh")).unwrap();
+    assert!(
+        script.contains("#SBATCH --gres=gpu:1"),
+        "the rendered GPU directive must be unchanged:\n{script}"
+    );
+    assert_eq!(
+        submitted_rules(root),
+        vec!["train"],
+        "the rule must still be submitted"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("model.pt"))
+            .unwrap()
+            .trim(),
+        "trained"
+    );
+}
+
+/// Issue #1486 D1 review: the cluster path never parses `OXO_FLOW_MAX_GPUS`,
+/// so a malformed value cannot fail a `--profile` run that will not use the
+/// local capacity — it warns and proceeds with the unchanged directive.
+#[test]
+fn run_profile_ignores_a_malformed_max_gpus_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_gpu_cluster_workflow(root);
+
+    let out = run_with_env(
+        root,
+        &["--profile", "slurm"],
+        &[("OXO_FLOW_MAX_GPUS", "not-a-number")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "a malformed local-only GPU cap must not fail a cluster run:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("--max-gpus/OXO_FLOW_MAX_GPUS is not honored on the cluster path"),
+        "the ignored env must be disclosed:\n{stderr}"
+    );
+    let script =
+        std::fs::read_to_string(root.join(".oxo-flow/runs/latest/jobs/train/job.sh")).unwrap();
+    assert!(
+        script.contains("#SBATCH --gres=gpu:1"),
+        "the rendered GPU directive must be unchanged:\n{script}"
+    );
 }
 
 /// The checkpoint's checksum map, or an empty object when the field is

@@ -74,6 +74,56 @@ pub(crate) fn parse_disk_hold_abort_rounds(raw: Option<&str>) -> u32 {
         .unwrap_or(DISK_HOLD_ABORT_ROUNDS)
 }
 
+// ── Local GPU capacity (issue #1486 D1) ─────────────────────────────────────
+/// Environment fallback for `--max-gpus`. The CLI flag wins when passed —
+/// including an explicit `--max-gpus 0`, which forces enforcement off even
+/// when this variable is set (the documented opt-out). Unset or `0` alone
+/// means enforcement off. Unlike the watchdog/disk knobs above, a malformed
+/// value is a HARD error: a typo must never silently disable the cap (the
+/// operator asked for a limit, so guessing "off" is the unsafe direction).
+pub(crate) const MAX_GPUS_ENV: &str = "OXO_FLOW_MAX_GPUS";
+
+/// Resolve the local GPU capacity: an explicit CLI flag wins (including an
+/// explicit `--max-gpus 0`, which forces enforcement off even when
+/// `OXO_FLOW_MAX_GPUS` is set); with no flag the env applies. `None` =
+/// enforcement off. Non-numeric and negative env values are hard errors.
+pub(crate) fn resolve_max_gpus(cli: Option<u32>) -> Result<Option<u32>> {
+    resolve_max_gpus_value(cli, std::env::var(MAX_GPUS_ENV).ok().as_deref())
+}
+
+/// Pure precedence rule (testable without process-global mutation): the flag
+/// wins because `--max-gpus 0` is the documented opt-out from an exported
+/// `OXO_FLOW_MAX_GPUS`; the env is consulted only when the flag is absent.
+pub(crate) fn resolve_max_gpus_value(cli: Option<u32>, env: Option<&str>) -> Result<Option<u32>> {
+    match cli {
+        Some(value) => Ok((value > 0).then_some(value)),
+        None => parse_max_gpus(env),
+    }
+}
+
+/// Whether either surface asks for a local GPU capacity. Used on the cluster
+/// path, where the value is ignored: it must warn without parsing (a typo
+/// must not fail a run that will never use the cap).
+pub(crate) fn max_gpus_requested(cli: Option<u32>) -> bool {
+    cli.is_some() || std::env::var(MAX_GPUS_ENV).is_ok_and(|value| !value.trim().is_empty())
+}
+
+/// Pure env derivation, testable without process-global mutation.
+pub(crate) fn parse_max_gpus(raw: Option<&str>) -> Result<Option<u32>> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    match raw.parse::<u32>() {
+        Ok(0) => Ok(None),
+        Ok(n) => Ok(Some(n)),
+        Err(_) => anyhow::bail!(
+            "invalid {MAX_GPUS_ENV} value {raw:?}: expected a non-negative integer \
+             (0 = unset). The local GPU capacity is a hard limit — a malformed value \
+             never disables it silently. Example: {MAX_GPUS_ENV}=2 (or --max-gpus 2)"
+        ),
+    }
+}
+
 /// Parse the watchdog threshold from the environment. Extracted as a pure
 /// function of the env so tests exercise it without process-global mutation.
 pub(crate) fn spawn_watchdog_threshold() -> std::time::Duration {
@@ -381,6 +431,53 @@ mod tests {
             parse_spawn_watchdog_threshold(Some("120")),
             std::time::Duration::from_secs(120)
         );
+    }
+
+    #[test]
+    fn parse_max_gpus_unset_and_zero_mean_disabled() {
+        // `0` = unset, matching --max-threads/--max-memory.
+        assert_eq!(parse_max_gpus(None).unwrap(), None);
+        assert_eq!(parse_max_gpus(Some("")).unwrap(), None);
+        assert_eq!(parse_max_gpus(Some("   ")).unwrap(), None);
+        assert_eq!(parse_max_gpus(Some("0")).unwrap(), None);
+    }
+
+    #[test]
+    fn parse_max_gpus_accepts_positive_values() {
+        assert_eq!(parse_max_gpus(Some("1")).unwrap(), Some(1));
+        assert_eq!(parse_max_gpus(Some(" 2 ")).unwrap(), Some(2));
+        assert_eq!(parse_max_gpus(Some("16")).unwrap(), Some(16));
+    }
+
+    #[test]
+    fn resolve_max_gpus_flag_wins_including_an_explicit_zero() {
+        // env=1 + flag 0 → OFF (the documented opt-out from an exported env).
+        assert_eq!(resolve_max_gpus_value(Some(0), Some("1")).unwrap(), None);
+        // env=1 + no flag → 1.
+        assert_eq!(resolve_max_gpus_value(None, Some("1")).unwrap(), Some(1));
+        // flag 2 + env=1 → 2.
+        assert_eq!(resolve_max_gpus_value(Some(2), Some("1")).unwrap(), Some(2));
+        // A flag always wins, so a malformed env is never read.
+        assert_eq!(resolve_max_gpus_value(Some(0), Some("junk")).unwrap(), None);
+        assert_eq!(
+            resolve_max_gpus_value(Some(3), Some("junk")).unwrap(),
+            Some(3)
+        );
+        // No flag, no env → off.
+        assert_eq!(resolve_max_gpus_value(None, None).unwrap(), None);
+    }
+
+    #[test]
+    fn parse_max_gpus_rejects_typos_and_negatives() {
+        // A typo must never silently disable the cap.
+        for bad in ["two", "-1", "1.5", "0x2", "2gpu"] {
+            let err =
+                parse_max_gpus(Some(bad)).expect_err(&format!("{bad:?} must be a hard error"));
+            assert!(
+                err.to_string().contains(MAX_GPUS_ENV),
+                "the error must name the variable: {err}"
+            );
+        }
     }
 
     #[test]

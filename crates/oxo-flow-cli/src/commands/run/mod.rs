@@ -151,6 +151,14 @@ pub struct RunRequest {
     pub profile: Option<String>,
     pub max_threads: u32,
     pub max_memory: u64,
+    /// Issue #1486 D1: local GPU capacity (`--max-gpus`, with
+    /// `OXO_FLOW_MAX_GPUS` as the env fallback). `None` = flag absent (env
+    /// applies); `Some(0)` = explicit opt-out that overrides a set env;
+    /// `Some(n)` = capacity n. The env is resolved inside
+    /// `run_command_inner` on the LOCAL path only, so `resume` and
+    /// `test --run` honor it too. The cluster path ignores both surfaces
+    /// with a warning and never parses the env.
+    pub max_gpus: Option<u32>,
     pub skip_env_setup: bool,
     pub skip_ref_build: bool,
     pub cache_dir: Option<PathBuf>,
@@ -236,6 +244,7 @@ async fn run_command_inner(
         profile,
         max_threads,
         max_memory,
+        max_gpus,
         skip_env_setup,
         skip_ref_build,
         cache_dir,
@@ -1343,6 +1352,12 @@ async fn run_command_inner(
                 "--max-threads/--max-memory",
                 "per-rule [resources] and the [cluster] profile drive scheduler limits",
             ),
+            (
+                max_gpus_requested(max_gpus),
+                "--max-gpus/OXO_FLOW_MAX_GPUS",
+                "GPU allocation is the cluster scheduler's job; the rendered GPU \
+                 directives are unchanged",
+            ),
         ] {
             if passed {
                 eprintln!(
@@ -1401,6 +1416,15 @@ async fn run_command_inner(
         .await?;
         return Ok(());
     }
+
+    // Issue #1486 D1: the local GPU capacity is a LOCAL-only knob. The
+    // cluster path above has already returned — it warns and ignores both
+    // surfaces without parsing them, so a malformed env can never fail a run
+    // that will not use the cap. Resolve here, on the local path only: an
+    // explicit `--max-gpus` (including 0 = force off) wins over
+    // `OXO_FLOW_MAX_GPUS`; a malformed env is a hard error because this run
+    // WILL use it.
+    let max_gpus = resolve_max_gpus(max_gpus)?;
 
     // ── [resource_budget] local caps (issue #1080 R2) ────────────────────
     // The workflow's budget is a versioned cap for LOCAL runs too: the
@@ -1484,6 +1508,9 @@ async fn run_command_inner(
         // ceiling above the machine (issue #1080).
         max_threads: cli_threads,
         max_memory_mb: cli_memory_mb,
+        // Issue #1486 D1: capacity-level local GPU enforcement. `None` (the
+        // default) preserves the historical metadata-only behavior.
+        max_gpus,
         thread_cap: budget_limits.max_threads,
         memory_cap_mb: budget_limits.max_memory_mb,
         force_rerun: rerun,

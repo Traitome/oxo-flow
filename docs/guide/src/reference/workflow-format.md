@@ -1232,7 +1232,7 @@ proceeds; the warning exists so long jobs don't fail mid-pipeline).
 |---|---|---|---|
 | `threads` | Integer | `8` | Number of CPU threads |
 | `memory` | String | `"16G"` | Memory allocation |
-| `gpu` | Integer | `1` | Number of GPUs — mapped to cluster scheduler directives, but **metadata-only on the local executor** (see [Declaration vs Enforcement](#declaration-vs-enforcement)); `lint` reports it as `W044` |
+| `gpu` | Integer | `1` | Number of GPUs — mapped to cluster scheduler directives, but **metadata-only on the local executor unless** the run enables a local GPU capacity with `--max-gpus` / `OXO_FLOW_MAX_GPUS` (see [Local GPU capacity](#local-gpu-capacity)); `lint` reports it as `W044` |
 | `disk` | String | `"200G"` | Local disk space |
 | `time_limit` | String | `"48h"` | Wall-time limit |
 | `partition` | String | `"gpu"` | HPC partition/queue to submit to |
@@ -1267,8 +1267,13 @@ them.
   pool: a request above the declared `max` fails fast, and at capacity the
   `wait` policy queues (the waiter queue is strict FIFO — priority aging
   orders only the ready list, not this queue) or fails. This is the enforced
-  mechanism for any consumable the built-in pool does not model, including
-  GPUs.
+  mechanism for any consumable the built-in pool does not model.
+- `gpu` / `gpu_spec` — **only when the run opts in** with `--max-gpus N` (or
+  `OXO_FLOW_MAX_GPUS=N`): a capacity-level pool admits at most `N` GPU units
+  across concurrently running rules. Demand is
+  `max(resources.gpu, resources.gpu_spec.count)` and the reservation is
+  `min(demand, N)`, so an over-capacity rule reserves the whole pool and runs
+  alone (see [Local GPU capacity](#local-gpu-capacity)).
 - `time_limit` — the rule's process tree is killed at the deadline (SIGTERM,
   then SIGKILL after a grace period) and the rule fails with the timeout
   diagnosis.
@@ -1291,12 +1296,13 @@ limit (so the pool stays at 16G), 9G prints the host-RAM warning yet can
 still run beside a 6G rule. Treat the advisory as a host-fit hint; the pool
 is the scheduling truth.
 
-**Not enforced locally:**
+**Not enforced locally by default:**
 
-- `gpu` / `gpu_spec` — the local scheduler tracks no GPU capacity. A GPU
+- `gpu` / `gpu_spec` — unless the run sets a local GPU capacity, a GPU
   declaration is metadata on the local path and neither gates dispatch nor
   serializes GPU rules (the local executor prints a warning when such a rule
-  starts, and `lint` reports `W044`). To enforce local capacity, declare a
+  starts, and `lint` reports `W044`). Enable capacity-level enforcement with
+  `--max-gpus N` / `OXO_FLOW_MAX_GPUS=N`, declare a
   `[resource_groups.<pool>]` pool and consume it through `resources.groups`,
   or run through a cluster profile that maps the GPU directive.
 - `disk` — checked against the workdir volume before the run (a shortfall
@@ -1319,6 +1325,41 @@ is the scheduling truth.
 - Scheduler enforces limits - jobs requesting more than allocated will fail
 - No submit-host capacity warnings: the job runs on a scheduler node, so the
   submit host's RAM/thread count is not the relevant ceiling
+
+### Local GPU capacity
+
+A GPU declaration has three distinct meanings, and they must not be confused:
+
+1. **Cluster declaration** — `resources.gpu` / `resources.gpu_spec` render the
+   backend's scheduler directive (see the per-backend mapping above). The
+   scheduler allocates the actual devices.
+2. **Local scheduling demand** — **opt-in**. `oxo-flow run --max-gpus N` (or
+   `OXO_FLOW_MAX_GPUS=N`; the flag wins) turns the declaration into a
+   capacity-level constraint: at most `N` GPU units may be held by
+   concurrently running rules. A rule's demand is
+   `max(resources.gpu, resources.gpu_spec.count)` — the fields are alternative
+   spellings, never summed — and its reservation is `min(demand, N)`. A rule
+   whose demand exceeds `N` reserves the whole pool and runs alone. Release
+   credits the stored reservation on success, failure, and cancellation.
+   Unset or `0` disables the pool (the historical metadata-only behavior),
+   and an explicit `--max-gpus 0` overrides a set env; a non-numeric or
+   negative `OXO_FLOW_MAX_GPUS` is a hard error on the local path. The pool
+   is **local-only** (`run --profile` ignores flag/env with a warning,
+   without parsing the env, and leaves the rendered GPU directives unchanged)
+   and **per run** (two independent `oxo-flow run` processes do not
+   coordinate; that would need a host daemon).
+3. **Docker passthrough** — `environment.gpus` is unrelated to scheduling: it
+   renders `docker run --gpus <value>` for the container runtime and is not
+   counted as demand by the local pool.
+
+The local pool is capacity-level only. It does **not** enumerate GPUs, assign
+a specific device, set `CUDA_VISIBLE_DEVICES`, or isolate device
+memory/compute; a rule sees whatever devices the host exposes. Device
+enumeration/assignment was researched and is not uniformly available across
+vendors and operating systems (NVML is NVIDIA-only; AMD/Intel expose
+CLI/sysfs interfaces; Apple provides no visibility environment), so the engine
+does not pretend to manage devices — see
+[LIMITATIONS.md](https://github.com/Traitome/oxo-flow/blob/main/LIMITATIONS.md).
 
 ### Cost budget (`[resource_budget] max_cost`)
 

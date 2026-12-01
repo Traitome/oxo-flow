@@ -288,6 +288,91 @@ def source_openapi_counts(spec: dict) -> dict[str, int]:
     return {"paths": paths, "operations": operations}
 
 
+def source_cli_gpu_capacity_probe(spec: dict) -> dict[str, int]:
+    """Prove capacity-level local GPU enforcement with a marker-overlap run.
+
+    Issue #1486 D1: `--max-gpus N` must serialize GPU-demanding rules. The
+    probe writes a throwaway workflow of independent `gpu = 1` rules whose
+    shells refuse to overlap (each creates a marker, settles briefly, and
+    requires that exactly one marker exists), runs it with capacity 1, and
+    asserts success. This proves the POSITIVE contract: under correct strict
+    serialization a rule never observes a peer marker, so the pass is
+    deterministic. It is not a negative oracle — a broken cap can still pass
+    if its concurrently dispatched rules happen not to overlap within the
+    short settle window. The `ResourcePool` unit matrix and the CLI/executor
+    marker tests are the authoritative negative locks.
+    """
+    binary = ROOT / spec["binary"]
+    if not binary.is_file():
+        raise ClaimError(
+            f"missing binary {spec['binary']} - run `make claims-check` "
+            "(its prerequisites build target/debug/oxo-flow)"
+        )
+    capacity = int(spec.get("capacity", 1))
+    rules = int(spec.get("rules", 3))
+    if capacity < 1 or rules < 1:
+        raise ClaimError("the GPU-capacity probe needs capacity >= 1 and rules >= 1")
+    markers = [f"running_gpu_{index}" for index in range(rules)]
+    all_markers = " ".join(markers)
+    rule_blocks = []
+    for index, own in enumerate(markers):
+        # Peer-only: the rule's own marker does not exist yet, but excluding
+        # it keeps the check honest if the generation order ever changes.
+        peer_check = "".join(
+            f"if [ -e {marker} ]; then exit 41; fi; "
+            for marker in markers
+            if marker != own
+        )
+        shell = (
+            f"set -eu; {peer_check}: > {own}; sleep 0.05; "
+            f"count=$(ls {all_markers} 2>/dev/null | wc -l); "
+            f'if [ "$count" -ne 1 ]; then exit 42; fi; '
+            f"rm -f {own}; echo done > out_{index}.txt"
+        )
+        rule_blocks.append(
+            f'[[rules]]\nname = "gpu_{index}"\noutput = ["out_{index}.txt"]\n'
+            f"shell = '{shell}'\n\n[rules.resources]\ngpu = 1\n"
+        )
+    workflow = '[workflow]\nname = "claims-gpu-capacity"\n\n' + "\n".join(rule_blocks)
+
+    with tempfile.TemporaryDirectory(prefix="oxo-claims-gpu-") as tmp:
+        workflow_path = Path(tmp) / "wf.oxoflow"
+        workflow_path.write_text(workflow, encoding="utf-8")
+        env = dict(os.environ)
+        env["NO_COLOR"] = "1"
+        env["OXO_FLOW_AI_CONFIG"] = str(Path(tmp) / "ai-config.json")
+        env.pop("OXO_FLOW_MAX_GPUS", None)
+        try:
+            proc = subprocess.run(
+                [
+                    str(binary),
+                    "run",
+                    str(workflow_path),
+                    "-j",
+                    str(rules),
+                    "--max-gpus",
+                    str(capacity),
+                    "--no-report-snapshot",
+                ],
+                cwd=tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=BINARY_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ClaimError(f"cannot run the GPU-capacity probe: {exc}") from exc
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip().splitlines()
+            tail = " | ".join(detail[-3:]) or "<no output>"
+            raise ClaimError(
+                f"the marker-overlap probe failed at capacity {capacity} "
+                f"(exit {proc.returncode}): {tail}"
+            )
+    return {"capacity": capacity, "rules": rules}
+
+
 def source_directory_count(spec: dict) -> dict[str, int]:
     path = ROOT / spec["path"]
     try:
@@ -463,6 +548,7 @@ SOURCES = {
     "directory_count": source_directory_count,
     "file_regex_count": source_file_regex_count,
     "json_fields": source_json_fields,
+    "cli_gpu_capacity_probe": source_cli_gpu_capacity_probe,
 }
 
 

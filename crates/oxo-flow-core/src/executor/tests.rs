@@ -4216,6 +4216,98 @@ async fn scratch_creation_failure_releases_pool_reservation() {
     let _ = tokio::fs::remove_dir_all(&workdir).await;
 }
 
+#[tokio::test]
+async fn failed_gpu_rule_releases_the_local_gpu_capacity() {
+    // Issue #1486 D1: a GPU rule that FAILS must return its pool reservation
+    // exactly like a successful one — otherwise the next GPU rule parks
+    // forever behind a holder that no longer exists.
+    let workdir = std::env::temp_dir().join(format!("oxo-gpu-release-{}", std::process::id()));
+    let _ = tokio::fs::remove_dir_all(&workdir).await;
+    std::fs::create_dir_all(&workdir).unwrap();
+
+    let executor = LocalExecutor::new(ExecutorConfig {
+        max_jobs: 2,
+        workdir: workdir.clone(),
+        max_threads: Some(4),
+        max_memory_mb: Some(4096),
+        // Capacity 1: the second GPU rule cannot start while the first
+        // holds the pool.
+        max_gpus: Some(1),
+        ..Default::default()
+    });
+
+    let mut failing = make_rule("gpu_fail", "exit 7");
+    failing.resources.gpu = Some(1);
+    let record = executor
+        .execute_rule(&failing, &HashMap::new())
+        .await
+        .unwrap();
+    assert_eq!(record.status, JobStatus::Failed);
+
+    let mut next = make_rule("gpu_next", "echo ok > gpu_next.txt");
+    next.resources.gpu = Some(1);
+    let record = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        executor.execute_rule(&next, &HashMap::new()),
+    )
+    .await
+    .expect("GPU capacity leaked: the next GPU rule never acquired the pool")
+    .unwrap();
+    assert_eq!(record.status, JobStatus::Success);
+
+    let _ = tokio::fs::remove_dir_all(&workdir).await;
+}
+
+#[tokio::test]
+async fn cancellation_release_returns_the_local_gpu_capacity() {
+    // Issue #1486 D1: the watchdog-requeue / run-abort path releases a
+    // dispatched rule's reservation through `release_resources` without the
+    // rule ever completing. A GPU reservation must be returned there too, or
+    // every later GPU rule parks behind a cancelled holder forever.
+    let workdir = std::env::temp_dir().join(format!("oxo-gpu-cancel-{}", std::process::id()));
+    let _ = tokio::fs::remove_dir_all(&workdir).await;
+    std::fs::create_dir_all(&workdir).unwrap();
+
+    let executor = LocalExecutor::new(ExecutorConfig {
+        max_jobs: 2,
+        workdir: workdir.clone(),
+        max_threads: Some(4),
+        max_memory_mb: Some(4096),
+        max_gpus: Some(1),
+        ..Default::default()
+    });
+
+    let mut cancelled = make_rule("watchdog_requeued", "echo first > first.txt");
+    cancelled.resources.gpu = Some(1);
+    // Acquire the pool exactly as a dispatched rule would.
+    executor.check_resources(&cancelled).await.unwrap();
+
+    let mut next = make_rule("after_requeue", "echo second > second.txt");
+    next.resources.gpu = Some(1);
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            executor.check_resources(&next)
+        )
+        .await
+        .is_err(),
+        "the second GPU rule must park while the first holds the only unit"
+    );
+
+    // The watchdog requeue / cancel path calls exactly this release.
+    executor.release_resources(&cancelled).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        executor.check_resources(&next),
+    )
+    .await
+    .expect("cancellation must release the GPU capacity: the next GPU rule never acquired")
+    .unwrap();
+    executor.release_resources(&next).await;
+
+    let _ = tokio::fs::remove_dir_all(&workdir).await;
+}
+
 #[test]
 fn copy_tree_atomic_replaces_existing_non_empty_directory() {
     // `rename(2)` returns ENOTEMPTY for a non-empty destination directory:

@@ -266,6 +266,25 @@ Declared memory clamped to the machine's total memory, as an integer number of M
 
 ---
 
+### GPU capacity (`--max-gpus`)
+
+A **capacity-level** local concurrency limit for GPU-demanding rules, enabled
+by `--max-gpus N` or `OXO_FLOW_MAX_GPUS=N` (the flag wins). A rule's demand is
+`max(resources.gpu, resources.gpu_spec.count)`; its reservation is
+`min(demand, N)`; a rule over capacity reserves the whole pool and runs alone,
+and every terminal path (success, failure, cancel) returns the stored
+reservation. Unset or `0` keeps GPU as metadata (the default, with the `W044`
+advisory), and an explicit `--max-gpus 0` overrides a set env; a malformed env
+value is a hard error on the local path. The cap is local-only
+(`run --profile` ignores flag/env with a warning without parsing the env), per
+run (independent processes do not coordinate), and it manages **capacity
+only** — it does not enumerate or assign devices, set `CUDA_VISIBLE_DEVICES`,
+or isolate device resources.
+`environment.gpus` is a separate docker `--gpus` passthrough, not scheduling
+demand.
+
+---
+
 ### `{log}`
 
 Path of the rule's `log` field; per-instance wildcards and `{config.x}` values are expanded, and the parent directory is created automatically.
@@ -523,7 +542,7 @@ for the field semantics.
 | `W041` | A rule references the sample domain (`{sample}`, `{group}`, `{meta.<column>}`, `{wildcard.sample}`, `{wildcard.group}`) with no binding source — the rule runs once and the token stays unbound (the execution-time gate rejects it). Bind the domain in `input`/`output` (a uniquely-keying `{meta.*}` OUTPUT reference or a one-row constant table also binds), declare the source (`sample_pattern`/`pairs_pattern` declarations count without data), or use `singleton = true` to silence the lint diagnosis for an intentional one-instance `{meta.*}` read (the runtime gate still requires a resolvable value). `{sample}`/`{group}` stay flagged even for a singleton |
 | `W042` | *(emitted by `validate`; `lint` does not raise it)* An empty `[[sample_groups]]` `samples` list. Downgraded from E023 ( review): the cohort may be supplied at run time with `--samples @sheet.tsv`, so `validate` warns while `run`/`dry-run` still fail closed when no domain binds. Fix by listing samples, removing the group, or supplying the cohort at run time |
 | `W043` | *(emitted by `lint`)* A rule selects an `[env_groups.<g>]` that is empty — `resolve_environment` returns the empty group (it still wins over the rule's inline `environment` and `[defaults] environment` per ), so the rule silently runs in `system` while the group name reads as if it isolated an environment. Fix by populating the group with a backend (conda/mamba/pixi/docker/singularity/venv/modules) or removing `env_group` from the rule |
-| `W044` | *(info; emitted by `lint`)* A rule declares `resources.gpu` or `resources.gpu_spec.count > 0`. GPU is not a local scheduling constraint — the local executor treats the declaration as metadata, does not gate dispatch on it, and does not serialize GPU rules (the local executor also warns at rule start). Advisory only, so `lint --strict` does not fail cluster-targeted workflows. Cluster mapping is per backend: SLURM/PBS/SGE prefer `gpu_spec` when present (falling back to `resources.gpu`); LSF reads `resources.gpu` only (a `gpu_spec`-only rule warns and renders no directive); Kubernetes/AWS Batch prefer `resources.gpu` (falling back to `gpu_spec.count`); GCP Batch and Tencent Batch do not map GPU. For local enforcement declare a `[resource_groups.<pool>]` pool and consume it through `resources.groups` |
+| `W044` | *(info; emitted by `lint`)* A rule declares `resources.gpu` or `resources.gpu_spec.count > 0`. GPU is not a local scheduling constraint by default — the local executor treats the declaration as metadata, does not gate dispatch on it, and does not serialize GPU rules (the local executor also warns at rule start). Advisory only, so `lint --strict` does not fail cluster-targeted workflows. Local enforcement is opt-in: `--max-gpus N` / `OXO_FLOW_MAX_GPUS=N` enables a capacity-level pool (demand `max(gpu, gpu_spec.count)`, reservation `min(demand, N)`; an explicit `--max-gpus 0` overrides the env), or declare a `[resource_groups.<pool>]` pool and consume it through `resources.groups`. Cluster mapping is per backend: SLURM/PBS/SGE prefer `gpu_spec` when present (falling back to `resources.gpu`); LSF reads `resources.gpu` only (a `gpu_spec`-only rule warns and renders no directive); Kubernetes/AWS Batch prefer `resources.gpu` (falling back to `gpu_spec.count`); GCP Batch and Tencent Batch do not map GPU |
 | `W045` | *(emitted by `lint`)* A rule's declared `script` file does not exist — the rule fails deterministically at execution. The lint mirror of `E025` (same shared resolver, same `{config.*}` expansion, same dynamic/`scratch` skips); `validate` reports the same condition as the hard error |
 
 Schema-check codes (`S001`–`S007`) come from the raw-file schema pass,

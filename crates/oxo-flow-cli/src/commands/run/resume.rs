@@ -340,6 +340,9 @@ async fn resume_command_inner(
         profile: cluster_plan.run_profile,
         max_threads: 0,
         max_memory: 0,
+        // `resume` has no --max-gpus flag; OXO_FLOW_MAX_GPUS still applies
+        // through the run path's local env resolution (issue #1486 D1).
+        max_gpus: None,
         skip_env_setup: false,
         // resume: refs already built
         skip_ref_build: true,

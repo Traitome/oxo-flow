@@ -1040,6 +1040,60 @@
           "not_contains": ["283.3×"]
         }
       ]
+    },
+    {
+      "id": "resources.gpu_local_capacity",
+      "description": "Capacity-level local GPU enforcement (issue #1486 D1): the built binary's marker-overlap probe runs three independent `gpu = 1` rules at `--max-gpus 1` and requires every rule to complete without observing a peer's running marker. The docs must document the flag/env, the max(gpu, gpu_spec.count) demand, the local-only/per-run/capacity-not-device-isolation limits, and the W044 advisory.",
+      "source": {
+        "kind": "cli_gpu_capacity_probe",
+        "binary": "target/debug/oxo-flow",
+        "capacity": 1,
+        "rules": 3
+      },
+      "checks": [
+        {
+          "path": "docs/guide/src/commands/run.md",
+          "contains": [
+            "Local GPU capacity",
+            "`--max-gpus`",
+            "OXO_FLOW_MAX_GPUS",
+            "max(resources.gpu, resources.gpu_spec.count)",
+            "capacity-level",
+            "Per run, not host-wide"
+          ]
+        },
+        {
+          "path": "AGENTS.md",
+          "contains": [
+            "`OXO_FLOW_MAX_GPUS`",
+            "Capacity-level **local** GPU concurrency cap",
+            "max(resources.gpu, resources.gpu_spec.count)"
+          ]
+        },
+        {
+          "path": "docs/guide/src/reference/workflow-format.md",
+          "contains": [
+            "### Local GPU capacity",
+            "max(resources.gpu, resources.gpu_spec.count)",
+            "environment.gpus",
+            "does **not** enumerate GPUs"
+          ]
+        },
+        {
+          "path": "LIMITATIONS.md",
+          "contains": [
+            "Local GPU enforcement is capacity-level, not device management",
+            "Local GPU capacity is per run, not host-wide"
+          ]
+        },
+        {
+          "path": "docs/guide/src/reference/glossary.md",
+          "contains": [
+            "GPU capacity (`--max-gpus`)",
+            "capacity-level"
+          ]
+        }
+      ]
     }
   ]
 }

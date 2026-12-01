@@ -44,6 +44,12 @@ and may drift from the recorded instance set. Re-pass the original
 overrides with `oxo-flow run` (which auto-resumes) to reproduce the
 recorded instance set exactly.
 
+A resumed **local** run honors `OXO_FLOW_MAX_GPUS` for the capacity-level GPU
+pool; `resume` has no `--max-gpus` flag, so the env is the only per-invocation
+control (and `--max-gpus 0` exists only on `run`). A cluster profile ignores
+it with a warning. See
+[Local GPU capacity](run.md#local-gpu-capacity).
+
 Checkpoint re-entry and runtime-discovered `output_pattern` domains recorded
 in the checkpoint are replayed on **every** resume — including a resume routed
 to a cluster profile — before execution planning. The deferred rule instances
