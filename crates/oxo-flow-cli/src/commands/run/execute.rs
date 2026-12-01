@@ -643,9 +643,11 @@ pub(crate) async fn execute_local(ctx: LocalRunContext<'_>) -> Result<()> {
     // Concurrency is still bounded by -j (tokio Semaphore).  ResourcePool
     // (threads/memory/groups) is checked per-rule inside execute_rule_with_config.
     //
-    // Checkpoint re-entry and output_pattern replay already ran earlier in
-    // this function (before the strict/tombstone analyses, which depend on
-    // the replayed config/dag/order — review HIGH-1).
+    // Checkpoint re-entry and output_pattern replay already ran in
+    // `run_command_inner`'s preflight phase
+    // (`preflight::replay_and_verify_completions`, before the strict and
+    // tombstone analyses that depend on the replayed config/dag/order —
+    // review HIGH-1), so this execution path receives the final plan.
 
     // Parent context the repair loop forwards into its verification rerun
     // (issue #1164 review-R3): the effective workdir, the raw override
