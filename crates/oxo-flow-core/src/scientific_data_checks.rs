@@ -482,7 +482,14 @@ fn parse_vcf_contigs(mut reader: impl BufRead, cap: usize) -> Option<Vec<String>
     let mut scanned = 0usize;
     loop {
         line.clear();
-        let read = reader.read_until(b'\n', &mut line).ok()?;
+        // Bound the per-line read itself: an unterminated header line must
+        // not allocate past the window before the post-read check runs.
+        let remaining = cap.saturating_sub(scanned) as u64;
+        let read = reader
+            .by_ref()
+            .take(remaining + 1)
+            .read_until(b'\n', &mut line)
+            .ok()?;
         if read == 0 {
             // EOF before the header terminator: the header is incomplete.
             return None;
@@ -1218,6 +1225,18 @@ mod tests {
         assert!(
             read_vcf_contigs(&root.join("truncated.vcf")).is_none(),
             "a header that ends before #CHROM is unknown"
+        );
+    }
+
+    #[test]
+    fn vcf_header_line_reads_are_bounded_by_the_cap() {
+        // A single unterminated line must not allocate past the header
+        // window before the post-read cap check runs.
+        let mut input: Vec<u8> = b"##contig=<ID=1>\n".to_vec();
+        input.extend(std::iter::repeat_n(b'x', 64));
+        assert!(
+            parse_vcf_contigs(std::io::Cursor::new(input), 32).is_none(),
+            "a line past the remaining window must be rejected without buffering it whole"
         );
     }
 
