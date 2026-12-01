@@ -3756,13 +3756,36 @@ Only these fields are replaced on generated rules:
 generated rule; the expanded literals are appended after the transformed
 inputs.
 
-When the transform rule itself fans out (`[[sample_groups]]`, `[[pairs]]`,
-or a `[[values]]` table), the generated map and combine rules keep that
-per-instance combo, so `transform.map` and `transform.combine.shell` may
-reference the same wildcards and metadata columns (e.g. `{sample}`,
-`{log}`) the authored rule binds. The fan-out pass does not
-expand those stage texts itself — the carried binding is what resolves
-them at execution, on both the local and cluster paths.
+### Placeholder binding in `transform.map` / `transform.combine.shell`
+
+The transform stages bind **declared `[[values]]` table names** and
+**engine placeholders** — nothing else:
+
+- A `[[values]]` table referenced from `transform.map` or
+  `transform.combine.shell` — including one referenced *only* there —
+  drives the values fan-out exactly as a reference in
+  `input`/`output`/`shell` would. Both the bare `{lane}` and the
+  namespaced `{values.lane}` spellings render the value in the generated
+  map and combine commands.
+- When the transform rule itself fans out (`[[sample_groups]]`,
+  `[[pairs]]`, or a `[[values]]` table), the fan-out pass bakes the
+  per-instance combo into the authored stage texts before the transform
+  operator generates the map/combine rules, and the generated rules also
+  carry that combo, so engine placeholders the authored rule binds (e.g.
+  `{sample}`, a metadata column such as `{log}`) resolve on both the
+  local and cluster paths.
+- The combine stage's `{chunks}` is its own engine injection (the
+  generated chunk-output list), never a `[[values]]` reference; the
+  explicit `{values.chunks}` spelling is what binds a table of that name
+  from a combine shell.
+- A bare `{name}` with **no** declared `[[values]]` table stays literal.
+  It is indistinguishable from a legitimate shell brace program (e.g.
+  `awk '{print $1}'`), so there is no broad shell-brace scanner.
+- A `{values.<name>}` reference whose `<name>` no `[[values]]` table
+  declares is error [E024](../reference/glossary.md#diagnostic-codes) in
+  `validate`/`lint` and at the `run`/`dry-run` plan-time gate: the
+  `values.` prefix is unambiguous engine syntax, so a typo can never be
+  a legitimate literal.
 
 The exhaustive contract is pinned by `config::transform_semantics_tests`
 (`crates/oxo-flow-core/src/config/transform_semantics_tests.rs`): the test

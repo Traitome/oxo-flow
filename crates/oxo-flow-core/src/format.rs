@@ -530,6 +530,18 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
         fanout_bound.extend(crate::wildcard::extract_wildcards(pattern));
     }
 
+    // Declared `[[values]]` table names. The `values.` prefix is
+    // unambiguous engine syntax (unlike a bare `{name}`, which may be a
+    // shell literal), so a `{values.<name>}` reference to a name no table
+    // declares can never be bound on ANY surface — the same guaranteed
+    // execution-time failure class E024 reports for reserved tokens
+    // (issue #1477).
+    let value_table_names: std::collections::BTreeSet<&str> = config
+        .values
+        .iter()
+        .map(|value| value.name.as_str())
+        .collect();
+
     let mut texts: Vec<(&'static str, ReservedSurface, &str)> = Vec::new();
     // Texts that go through `render_shell_command` — the set a string
     // parameter or input pattern must be interpolated from to reach the
@@ -675,6 +687,40 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
             {
                 continue;
             }
+            // An undeclared `{values.<name>}` can never be bound: the
+            // namespaced form is engine syntax, not a shell literal (issue
+            // #1477). Flag it on the same surfaces E024 already scans; the
+            // strict_placeholders escape hatch keeps its usual meaning
+            // (output paths are no more unconditional here than any other
+            // namespaced survivor — the runtime output gate is switchable).
+            if let Some(name) = values_namespace_token_name(&token)
+                && !value_table_names.contains(name)
+            {
+                let fix = format!(
+                    "declare a `[[values]]` table with `name = \"{name}\"`, or correct the \
+                     placeholder to a declared table name"
+                );
+                if seen.insert((token.clone(), fix.clone())) {
+                    diagnostics.push((
+                        Diagnostic {
+                            severity: Severity::Error,
+                            message: format!(
+                                "references the values-namespace placeholder `{token}` in \
+                                 {description} but no [[values]] table named '{name}' is \
+                                 declared — the engine never binds it, so the execution-time \
+                                 placeholder gate fails the rule before it spawns unless \
+                                 `strict_placeholders` is disabled"
+                            ),
+                            rule: Some(rule.name.clone()),
+                            code: "E024".to_string(),
+                            suggestion: Some(fix),
+                            coercion_rule: None,
+                        },
+                        false,
+                    ));
+                }
+                continue;
+            }
             let (fix, unconditional) = if surface == ReservedSurface::OutputPath {
                 // Bare output-path tokens are rejected unconditionally by
                 // the residual-wildcard gate; a namespaced form (e.g.
@@ -739,6 +785,16 @@ fn bare_engine_token_name(token: &str) -> Option<&str> {
         .strip_prefix('{')
         .and_then(|rest| rest.strip_suffix('}'))
         .filter(|name| !name.contains(['[', '.']))
+}
+
+/// The table name when `token` is a `{values.<name>}` namespace reference
+/// (issue #1477). The `values.` prefix is engine syntax, so unlike a bare
+/// `{name}` it is never ambiguous with a shell literal.
+fn values_namespace_token_name(token: &str) -> Option<&str> {
+    token
+        .strip_prefix("{values.")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .filter(|name| !name.is_empty())
 }
 
 /// Bare engine placeholders the output-path gate rejects unconditionally.
@@ -5489,6 +5545,84 @@ mod tests {
             "the expanded plan gate must agree with validate: {findings:?}"
         );
         assert!(findings[0].contains("rule 'merge_a'"), "{findings:?}");
+    }
+
+    /// Issue #1477: `{values.<name>}` is unambiguous engine syntax, so a
+    /// name no `[[values]]` table declares can never be bound anywhere.
+    /// validate/lint report E024 and the run/dry-run plan gate rejects the
+    /// expanded plan (the generated map stage carries the literal token);
+    /// a DECLARED table — referenced only from the transform stages — is
+    /// bound by the values fan-out and stays green on every gate.
+    #[test]
+    fn e024_undeclared_values_namespace_fails_every_gate() {
+        let undeclared = r#"
+            [workflow]
+            name = "values-typo"
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/in.txt"]
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {values.typo} > {output}" }
+        "#;
+        let mut config = WorkflowConfig::parse(undeclared).unwrap();
+        let diagnostics = validate_format(&config).diagnostics;
+        let e024: Vec<_> = diagnostics.iter().filter(|d| d.code == "E024").collect();
+        assert_eq!(e024.len(), 1, "{diagnostics:?}");
+        assert!(e024[0].message.contains("{values.typo}"), "{:?}", e024[0]);
+        assert!(
+            e024[0]
+                .suggestion
+                .as_deref()
+                .unwrap_or_default()
+                .contains("[[values]]"),
+            "the hint must name the missing declaration: {:?}",
+            e024[0]
+        );
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert_eq!(
+            findings.len(),
+            1,
+            "the expanded plan gate must agree with validate: {findings:?}"
+        );
+        assert!(
+            findings[0].contains("rule 'merge_a'") && findings[0].contains("{values.typo}"),
+            "{findings:?}"
+        );
+
+        // Declared table referenced ONLY from the transform stages: the
+        // values fan-out binds both spellings, so neither gate reports it.
+        for spelling in ["{lane}", "{values.lane}"] {
+            let declared = format!(
+                r#"
+                [workflow]
+                name = "values-declared"
+
+                [[values]]
+                name = "lane"
+                values = ["L1"]
+
+                [[rules]]
+                name = "merge"
+                input = ["raw/in.txt"]
+                output = ["merged.txt"]
+                transform = {{ split = {{ by = "part", values = ["a"] }}, map = "echo {spelling} > {{output}}" }}
+                "#
+            );
+            let mut config = WorkflowConfig::parse(&declared).unwrap();
+            let diagnostics = validate_format(&config).diagnostics;
+            assert!(
+                diagnostics.iter().all(|d| d.code != "E024"),
+                "declared values table ({spelling}) must not be E024: {diagnostics:?}"
+            );
+            config.expand_wildcards().unwrap();
+            let findings = reserved_placeholder_findings(&config);
+            assert!(
+                findings.is_empty(),
+                "declared values table ({spelling}) must stay green after expansion: {findings:?}"
+            );
+        }
     }
 
     /// Issue #1470 review: the static E024 exemption must not out-approximate

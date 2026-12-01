@@ -2804,6 +2804,17 @@ impl WorkflowConfig {
     /// scan keeps the pattern excluded, otherwise every producer would
     /// defer on its OWN fresh wildcard (its pattern declares it).
     ///
+    /// The authored transform stages (`transform.map`,
+    /// `transform.combine.shell`) are trigger texts too (issue #1477):
+    /// the generated map/combine rules are built from them, so a values
+    /// table referenced only there must fan out exactly as a
+    /// shell/input/output reference does — otherwise `{values.lane}` and
+    /// bare `{lane}` survive into the generated commands. The combine
+    /// shell's bare `{chunks}` is exempt: that token is the combine
+    /// stage's own injected chunk list (E024's `CombineShell` surface),
+    /// never a values reference; the explicit `{values.chunks}` spelling
+    /// stays unambiguous.
+    ///
     /// Returns owned clones so the caller can hold the set across
     /// `&mut self` bookkeeping while expanding a rule borrowed from
     /// `self.rules`.
@@ -2820,12 +2831,24 @@ impl WorkflowConfig {
         if let Some(ref op) = rule.output_pattern {
             texts.push(op);
         }
+        if let Some(ref transform) = rule.transform {
+            texts.push(transform.map.as_str());
+        }
+        let combine_shell = rule
+            .transform
+            .as_ref()
+            .and_then(|transform| transform.combine.as_ref())
+            .and_then(|combine| combine.shell.as_deref());
         self.values
             .iter()
             .filter(|table| {
                 texts.iter().any(|t| {
                     t.contains(&format!("{{{}}}", table.name))
                         || t.contains(&format!("{{values.{}}}", table.name))
+                }) || combine_shell.is_some_and(|shell| {
+                    shell.contains(&format!("{{values.{}}}", table.name))
+                        || (table.name != "chunks"
+                            && shell.contains(&format!("{{{}}}", table.name)))
                 })
             })
             .cloned()

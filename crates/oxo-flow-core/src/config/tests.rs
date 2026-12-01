@@ -2465,6 +2465,155 @@ fn expand_transform_split_map_combine() {
     assert!(combine.shell.as_ref().unwrap().contains("GatherVcfs"));
 }
 
+/// Issue #1477: a `[[values]]` table referenced ONLY from `transform.map` /
+/// `transform.combine.shell` must drive the values fan-out and bake both
+/// placeholder spellings into the generated map/combine stages — exactly
+/// like a reference in `shell`/`input`/`output`.
+#[test]
+fn expand_transform_binds_values_table_referenced_only_in_stage_texts() {
+    for spelling in ["{lane}", "{values.lane}"] {
+        let toml = format!(
+            r#"
+            [workflow]
+            name = "transform-values"
+
+            [[values]]
+            name = "lane"
+            values = ["L1"]
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/in.txt"]
+            output = ["merged.txt"]
+            transform = {{ split = {{ by = "part", values = ["a"] }}, map = "echo {spelling} > {{output}}", combine = {{ shell = "cat {{chunks}} > {{output}} && echo {spelling} >> {{output}}" }} }}
+            "#
+        );
+        let mut config = WorkflowConfig::parse(&toml).unwrap();
+        config.expand_wildcards().unwrap();
+
+        let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+        assert!(
+            names.contains(&"merge_lane_L1_a") && names.contains(&"merge_lane_L1_combine"),
+            "transform-only values reference ({spelling}) must fan out and generate \
+             map + combine instances: {names:?}"
+        );
+        let map = config
+            .get_rule("merge_lane_L1_a")
+            .expect("map instance for the values combo");
+        assert_eq!(
+            map.shell.as_deref(),
+            Some("echo L1 > {output}"),
+            "the map stage must render the values binding ({spelling}) and leave the \
+             engine `{{output}}` placeholder for the executor"
+        );
+        let combine = config
+            .get_rule("merge_lane_L1_combine")
+            .expect("combine instance for the values combo");
+        let combine_shell = combine.shell.as_deref().unwrap_or_default();
+        assert_eq!(
+            combine_shell, "cat .oxo-flow/chunks/part/a.txt > merged.txt && echo L1 >> merged.txt",
+            "the combine stage must render the values binding ({spelling}) and keep \
+             its own {{chunks}} injection"
+        );
+        assert!(!combine_shell.contains("{lane}") && !combine_shell.contains("{values.lane}"));
+    }
+}
+
+/// Issue #1477 (negative): a bare `{name}` with NO declared `[[values]]`
+/// table is indistinguishable from a legitimate shell brace (`awk
+/// '{print $1}'`) and stays literal — no broad shell-brace scanner, no
+/// fan-out. A transform stage with no values reference stays exactly as
+/// authored.
+#[test]
+fn expand_transform_undeclared_bare_braces_stay_literal() {
+    let toml = r#"
+        [workflow]
+        name = "transform-literal-braces"
+
+        [[rules]]
+        name = "merge"
+        input = ["raw/in.txt"]
+        output = ["merged.txt"]
+        transform = { split = { by = "part", values = ["a"] }, map = "awk '{print $1}' {input} > {output}" }
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+
+    assert_eq!(config.rules.len(), 1, "no values table means no fan-out");
+    let map = config.get_rule("merge_a").expect("one map instance");
+    assert_eq!(
+        map.shell.as_deref(),
+        Some("awk '{print $1}' {input} > {output}"),
+        "the awk brace program must survive untouched; only engine placeholders remain"
+    );
+}
+
+/// Issue #1477: the combine stage's own `{chunks}` is engine injection, not
+/// a values reference. A `[[values]]` table literally named `chunks` must
+/// not hijack it (the explicit `{values.chunks}` spelling remains the way
+/// to bind that table from a combine shell).
+#[test]
+fn transform_combine_chunks_is_not_a_values_reference() {
+    let toml = r#"
+        [workflow]
+        name = "transform-chunks-table"
+
+        [[values]]
+        name = "chunks"
+        values = ["4"]
+
+        [[rules]]
+        name = "merge"
+        input = ["raw/in.txt"]
+        output = ["merged.txt"]
+        transform = { split = { by = "part", values = ["a"] }, map = "echo hi > {output}", combine = { shell = "cat {chunks} > {output}" } }
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+
+    let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+    assert_eq!(names, vec!["merge_a", "merge_combine"], "{names:?}");
+    let combine = config.get_rule("merge_combine").expect("combine instance");
+    assert_eq!(
+        combine.shell.as_deref(),
+        Some("cat .oxo-flow/chunks/part/a.txt > merged.txt"),
+        "{{chunks}} must stay the combine stage's injected chunk list"
+    );
+
+    // The explicit namespaced spelling still binds the table, while the
+    // stage's own `{chunks}` keeps its injection.
+    let toml = r#"
+        [workflow]
+        name = "transform-chunks-namespace"
+
+        [[values]]
+        name = "chunks"
+        values = ["4"]
+
+        [[rules]]
+        name = "merge"
+        input = ["raw/in.txt"]
+        output = ["merged.txt"]
+        transform = { split = { by = "part", values = ["a"] }, map = "echo hi > {output}", combine = { shell = "cat {chunks} > {output} && echo {values.chunks} >> {output}" } }
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+    let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["merge_chunks_4_a", "merge_chunks_4_combine"],
+        "{names:?}"
+    );
+    let combine = config
+        .get_rule("merge_chunks_4_combine")
+        .expect("combine instance");
+    assert_eq!(
+        combine.shell.as_deref(),
+        Some("cat .oxo-flow/chunks/part/a.txt > merged.txt && echo 4 >> merged.txt"),
+        "{{values.chunks}} binds the table; the bare {{chunks}} stays the injection"
+    );
+}
+
 #[test]
 fn expand_transform_preserves_execution_semantics() {
     let toml = r#"

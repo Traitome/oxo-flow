@@ -13511,6 +13511,119 @@ fn transform_map_combine_carry_fanout_bindings() {
     }
 }
 
+/// Issue #1477: a `[[values]]` table referenced ONLY from the transform
+/// stages must bind there. Both `{values.lane}` and bare `{lane}` render the
+/// value into the chunk and combine outputs (the combine stage keeps its own
+/// `{chunks}` injection); a `{values.typo}` reference to an undeclared table
+/// fails E024 on all four surfaces; and an undeclared bare brace in a shell
+/// program (`awk '{print $1}'`) stays literal with no fan-out.
+#[test]
+fn transform_stage_values_bindings_and_undeclared_values_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let write_case = |name: &str, values_table: &str, map: &str, combine: Option<&str>| {
+        let case = dir.path().join(name);
+        fs::create_dir_all(case.join("raw")).unwrap();
+        fs::write(case.join("raw/in.txt"), "hello world\n").unwrap();
+        let combine = combine
+            .map(|shell| format!(", combine = {{ shell = \"{shell}\" }}"))
+            .unwrap_or_default();
+        let wf = case.join("wf.oxoflow");
+        fs::write(
+            &wf,
+            format!(
+                "[workflow]\nname = \"{name}\"\n\n{values_table}\
+                 [[rules]]\nname = \"merge\"\ninput = [\"raw/in.txt\"]\n\
+                 output = [\"merged.txt\"]\n\
+                 transform = {{ split = {{ by = \"part\", values = [\"a\"] }}, \
+                 map = \"{map}\"{combine} }}\n"
+            ),
+        )
+        .unwrap();
+        (case, wf)
+    };
+
+    // 1. `{values.lane}` referenced ONLY from map + combine: all surfaces
+    //    agree and both stages render L1; `{chunks}` keeps its injection.
+    let (case, wf) = write_case(
+        "namespaced",
+        "[[values]]\nname = \"lane\"\nvalues = [\"L1\"]\n\n",
+        "echo {values.lane} > {output}",
+        Some("cat {chunks} > {output} && echo {values.lane} >> {output}"),
+    );
+    assert_surface_matrix(&wf, &case, true, "transform values namespace");
+    assert_eq!(
+        fs::read_to_string(case.join(".oxo-flow/chunks/part/a.txt"))
+            .expect("map chunk output")
+            .trim(),
+        "L1",
+        "the map stage must render the values binding"
+    );
+    assert_eq!(
+        fs::read_to_string(case.join("merged.txt")).expect("combine output"),
+        "L1\nL1\n",
+        "the combine stage must render the values binding and cat the chunk"
+    );
+
+    // 2. Bare `{lane}` with a declared table: same binding contract.
+    let (case, wf) = write_case(
+        "bare",
+        "[[values]]\nname = \"lane\"\nvalues = [\"L1\"]\n\n",
+        "echo {lane} > {output}",
+        Some("cat {chunks} > {output} && echo {lane} >> {output}"),
+    );
+    assert_surface_matrix(&wf, &case, true, "transform bare values binding");
+    assert_eq!(
+        fs::read_to_string(case.join(".oxo-flow/chunks/part/a.txt"))
+            .expect("map chunk output")
+            .trim(),
+        "L1"
+    );
+    assert_eq!(
+        fs::read_to_string(case.join("merged.txt")).expect("combine output"),
+        "L1\nL1\n"
+    );
+
+    // 3. `{values.typo}` with no table of that name: E024 on validate/lint
+    //    and the same rejection at the dry-run/run plan gate.
+    let (case, wf) = write_case(
+        "typo",
+        "[[values]]\nname = \"lane\"\nvalues = [\"L1\"]\n\n",
+        "echo {values.typo} > {output}",
+        None,
+    );
+    let results = assert_surface_matrix(&wf, &case, false, "undeclared values namespace");
+    for (command, out) in &results {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024")
+                || stderr.contains("engine-reserved placeholders with no binding"),
+            "{command}: {stderr}"
+        );
+        assert!(stderr.contains("values.typo"), "{command}: {stderr}");
+    }
+
+    // 4. An undeclared bare brace stays a literal: the awk program is not a
+    //    values reference, no fan-out happens, and the command succeeds.
+    let (case, wf) = write_case(
+        "awk",
+        "",
+        "awk '{print $1}' {input} > {output}",
+        Some("cat {chunks} > {output}"),
+    );
+    assert_surface_matrix(&wf, &case, true, "awk brace stays literal");
+    assert_eq!(
+        fs::read_to_string(case.join(".oxo-flow/chunks/part/a.txt"))
+            .expect("awk chunk output")
+            .trim(),
+        "hello",
+        "the shell brace program must execute untouched"
+    );
+    assert_eq!(
+        fs::read_to_string(case.join("merged.txt")).expect("combine output"),
+        "hello\n"
+    );
+}
+
 /// Issue #1470 review: the static E024 exemption must not stay green on a
 /// HETEROGENEOUS fan-out. A metadata column declared on only SOME
 /// `[[pairs]]`/`[[sample_groups]]` entries is unbound on the rest, so

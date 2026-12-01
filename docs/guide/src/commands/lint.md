@@ -79,7 +79,10 @@ when lint fails.
 [E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved
 placeholder that can never be substituted where it appears (`{log}`/
 `{log[0]}` without `log =`, `{log[N]}` with N > 0, `{memory}` without
-memory, `{chunks}` outside a transform combine shell). See
+memory, `{chunks}` outside a transform combine shell, and a
+`{values.<name>}` reference to a table no `[[values]]` declaration
+defines — the unambiguous namespaced form, whereas a bare `{name}` may be
+a legitimate shell brace program and stays literal). See
 [`validate`](validate.md) for the full surface list.
 
 `W034` (an `{input[N]}`/`{output[N]}` reference out of range or a named

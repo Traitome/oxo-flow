@@ -742,7 +742,10 @@ CLI `run`/`dry-run` preflight uses (`oxo_flow_core::format::reserved_placeholder
 evaluated on the resolved config exactly as the CLI evaluates it. The
 diagnosed classes are `{log}`/`{log[0]}` without `log =` (every `{log[N]}`
 with N > 0 is rejected even when `log =` is declared), `{memory}` without a
-memory declaration, and `{chunks}` outside a transform combine shell. The
+memory declaration, `{chunks}` outside a transform combine shell, and a
+`{values.<name>}` reference to a table no `[[values]]` declaration defines
+(the unambiguous namespaced form; a bare `{name}` with no declared table
+stays literal because it may be a legitimate shell brace program). The
 scanned surfaces are the ones the execution-time gate reaches: shell /
 script path / lifecycle hooks / `log` / `benchmark`, a transform map shell
 and combine shell, an input pattern only when a map-routed command

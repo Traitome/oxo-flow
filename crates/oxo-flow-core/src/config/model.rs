@@ -1912,6 +1912,12 @@ pub(crate) fn expand_rule_shell(shell: &str, combo: &crate::wildcard::WildcardVa
 /// here. The `expand` closure matches the surrounding block's expansion
 /// semantics (values-namespace-aware for the pair/group/value paths, plain
 /// wildcard expansion for the scatter path).
+///
+/// The authored transform stage texts take the same substitution (issue
+/// #1477): the generated map/combine rules are BUILT from `transform.map`
+/// and `transform.combine.shell`, so a `{lane}`/`{values.lane}` reference
+/// there must resolve exactly like the rule's own `shell` — otherwise a
+/// values table referenced only from a transform stage never binds.
 pub(crate) fn expand_command_text_fields(
     expanded: &mut crate::rule::Rule,
     source: &crate::rule::Rule,
@@ -1921,6 +1927,45 @@ pub(crate) fn expand_command_text_fields(
     expanded.pre_exec = source.pre_exec.as_deref().map(&expand);
     expanded.on_success = source.on_success.as_deref().map(&expand);
     expanded.on_failure = source.on_failure.as_deref().map(&expand);
+    if let Some(transform) = expanded.transform.as_mut() {
+        expand_transform_stage_texts(transform, &expand);
+    }
+}
+
+/// The placeholder the transform combine stage itself owns: the combine
+/// generator replaces it with the generated chunk-output list. It is not a
+/// fan-out binding there (E024's `CombineShell` surface), so instance
+/// expansion must leave it untouched.
+const COMBINE_CHUNKS_PLACEHOLDER: &str = "{chunks}";
+
+/// Sentinel that hides [`COMBINE_CHUNKS_PLACEHOLDER`] from the expansion
+/// pass. It contains no braces, so neither wildcard expansion nor
+/// values-namespace expansion can rewrite it; it is restored verbatim
+/// afterwards.
+const COMBINE_CHUNKS_SENTINEL: &str = "__OXO_FLOW_COMBINE_CHUNKS__";
+
+/// Bake a per-instance fan-out combo into the authored transform stage
+/// texts (issue #1477), mirroring [`expand_command_text_fields`] for the
+/// rule's own fields.
+///
+/// `transform.map` is a plain rendered command (its `{chunks}` — if any —
+/// is not engine syntax there, and E024 reports it), so it takes the
+/// expansion as-is. `transform.combine.shell` is special: its bare
+/// `{chunks}` is the combine stage's own injected chunk list, never a
+/// `[[values]]` reference, so it is protected across the expansion. The
+/// explicit `{values.chunks}` spelling stays unambiguous and still expands.
+pub(crate) fn expand_transform_stage_texts(
+    transform: &mut crate::rule::TransformConfig,
+    expand: impl Fn(&str) -> String,
+) {
+    transform.map = expand(&transform.map);
+    if let Some(combine) = transform.combine.as_mut()
+        && let Some(shell) = combine.shell.as_deref()
+    {
+        let protected = shell.replace(COMBINE_CHUNKS_PLACEHOLDER, COMBINE_CHUNKS_SENTINEL);
+        combine.shell =
+            Some(expand(&protected).replace(COMBINE_CHUNKS_SENTINEL, COMBINE_CHUNKS_PLACEHOLDER));
+    }
 }
 
 /// Name of the engine-created sample group holding `sample_pattern`
