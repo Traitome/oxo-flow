@@ -1,0 +1,3596 @@
+#[test]
+fn status_json_round_trips_control_bytes() {
+    // #536: Rust's {finding} Debug escapes control bytes as \u{1}
+    // (invalid JSON); serde_json emits \u0001, so the resume/status
+    // readers and downstream tooling can always parse the file.
+    let dir = tempfile::tempdir().unwrap();
+    let job_dir = dir.path().join("job");
+    let hostile = "echo \u{1} hostile \u{7}; rm -rf ~";
+    write_status(&job_dir, "id\u{2}x", hostile, "completed").unwrap();
+    let raw = std::fs::read_to_string(job_dir.join("status.json")).unwrap();
+    let parsed: serde_json::Value =
+        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("status.json must parse: {e}\n{raw}"));
+    assert_eq!(parsed["command"], hostile);
+    assert_eq!(parsed["job_id"], "id\u{2}x");
+}
+
+use super::*;
+use crate::backend::BackendJobStatus;
+use crate::backend::ScheduledPlan;
+use crate::backend::cluster::ClusterExecutor;
+use crate::cluster::{ClusterBackend, ClusterJobConfig};
+use crate::config::WorkflowConfig;
+use crate::dag::WorkflowDag;
+use crate::environment::EnvironmentResolver;
+use crate::executor::JobStatus;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn fixtures_dir() -> PathBuf {
+    // <repo>/crates/oxo-flow-core → <repo>/tests/fixtures/mock-scheduler
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("tests/fixtures/mock-scheduler")
+}
+
+struct Fixture {
+    _state: tempfile::TempDir,
+    workdir: tempfile::TempDir,
+    run_dir: tempfile::TempDir,
+}
+
+fn setup() -> Fixture {
+    Fixture {
+        _state: tempfile::tempdir().unwrap(),
+        workdir: tempfile::tempdir().unwrap(),
+        run_dir: tempfile::tempdir().unwrap(),
+    }
+}
+
+fn cluster_config() -> ClusterJobConfig {
+    ClusterJobConfig {
+        backend: ClusterBackend::Slurm,
+        queue: None,
+        account: None,
+        walltime: None,
+        extra_args: vec![],
+        name_scope: None,
+        volume: None,
+    }
+}
+
+/// A plan with declared priorities and no dependencies (all ready).
+fn priority_plan(workdir: &Path, rules: &[(&str, i32)]) -> ScheduledPlan {
+    let mut toml = String::from("[workflow]\nname = \"prio\"\n");
+    for (name, priority) in rules {
+        toml.push_str(&format!(
+            "[[rules]]\nname = \"{name}\"\npriority = {priority}\n\
+                 shell = \"true\"\noutput = [\"{name}.txt\"]\n"
+        ));
+    }
+    let config: WorkflowConfig = toml::from_str(&toml).unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let resolver = EnvironmentResolver::with_cache_dir(&workdir.join(".oxo-flow/env-cache"));
+    ScheduledPlan::build(&config, &dag, workdir, &resolver, &HashMap::new()).unwrap()
+}
+
+#[test]
+fn aged_ready_order_sorts_by_declared_priority_then_name() {
+    let workdir = setup().workdir;
+    let plan = priority_plan(
+        workdir.path(),
+        &[("high", 20), ("low", 10), ("mid_a", 15), ("mid_b", 15)],
+    );
+    let waited = HashMap::new();
+    let ready = plan.order.clone();
+    let ordered = BackendDriver::aged_ready_order(ready, &plan, &waited);
+    assert_eq!(ordered, vec!["high", "mid_a", "mid_b", "low"]);
+}
+
+#[test]
+fn aged_ready_order_aged_rule_overtakes_higher_declared_priority() {
+    // The cluster counterpart of the local aging guarantee (issue #134):
+    // a producer passed over at the cap must eventually outrank fresh
+    // high-priority rules — priority alone must never starve it forever.
+    let workdir = setup().workdir;
+    let plan = priority_plan(workdir.path(), &[("merge", 20), ("dump", 10)]);
+    let waited = [("dump".to_string(), 15)].into_iter().collect();
+    let ordered = BackendDriver::aged_ready_order(plan.order.clone(), &plan, &waited);
+    assert_eq!(ordered, vec!["dump", "merge"]);
+}
+
+#[test]
+fn aged_ready_order_treats_missing_priority_and_waits_as_zero() {
+    let workdir = setup().workdir;
+    let plan = priority_plan(workdir.path(), &[("z", 0), ("a", 0)]);
+    let waited = HashMap::new();
+    let ordered = BackendDriver::aged_ready_order(plan.order.clone(), &plan, &waited);
+    assert_eq!(ordered, vec!["a", "z"]);
+}
+
+/// A two-sample diamond (`a → (b ∥ c) → d`) built through the real
+/// expansion path, so `ScheduledPlan::build` records the fan-out keys
+/// the driver uses for tie-breaking (issue #1089). `boosted` gives one
+/// template `priority = 7`.
+fn diamond_plan(workdir: &Path, dispatch_order: &str, boosted: Option<&str>) -> ScheduledPlan {
+    let priority = |name: &str| {
+        if boosted == Some(name) {
+            "\npriority = 7"
+        } else {
+            ""
+        }
+    };
+    let toml = format!(
+        r#"
+[workflow]
+name = "diamond"
+[engine]
+dispatch_order = "{dispatch_order}"
+[[sample_groups]]
+name = "batch"
+samples = ["S1", "S2"]
+[[rules]]
+name = "a"{pa}
+shell = "touch out/{{sample}}/a.txt"
+output = ["out/{{sample}}/a.txt"]
+[[rules]]
+name = "b"{pb}
+input = ["out/{{sample}}/a.txt"]
+shell = "touch out/{{sample}}/b.txt"
+output = ["out/{{sample}}/b.txt"]
+[[rules]]
+name = "c"{pc}
+input = ["out/{{sample}}/a.txt"]
+shell = "touch out/{{sample}}/c.txt"
+output = ["out/{{sample}}/c.txt"]
+[[rules]]
+name = "d"{pd}
+input = ["out/{{sample}}/b.txt", "out/{{sample}}/c.txt"]
+shell = "touch out/{{sample}}/d.txt"
+output = ["out/{{sample}}/d.txt"]
+"#,
+        pa = priority("a"),
+        pb = priority("b"),
+        pc = priority("c"),
+        pd = priority("d"),
+    );
+    let wf = workdir.join(format!("diamond_{dispatch_order}.oxoflow"));
+    std::fs::write(&wf, toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    ScheduledPlan::build(
+        &config,
+        &dag,
+        workdir,
+        &EnvironmentResolver::new(),
+        &HashMap::new(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn aged_ready_order_rule_mode_keeps_name_tie_break() {
+    // Regression baseline (issue #1089): the default mode still sorts
+    // equal-priority instances by name — every `a` instance first, then
+    // `b`, and so on.
+    let workdir = setup().workdir;
+    let plan = diamond_plan(workdir.path(), "rule", None);
+    let ordered = BackendDriver::aged_ready_order(plan.order.clone(), &plan, &HashMap::new());
+    assert_eq!(
+        ordered,
+        vec![
+            "a_batch_S1",
+            "a_batch_S2",
+            "b_batch_S1",
+            "b_batch_S2",
+            "c_batch_S1",
+            "c_batch_S2",
+            "d_batch_S1",
+            "d_batch_S2",
+        ]
+    );
+}
+
+#[test]
+fn aged_ready_order_sample_mode_groups_by_sample_then_declaration() {
+    // Issue #1089: equal effective priority, ordering by the instance's
+    // sample binding and then by `[[rules]]` declaration order — not by
+    // name. All of sample 1's stages precede sample 2's.
+    let workdir = setup().workdir;
+    let plan = diamond_plan(workdir.path(), "sample", None);
+    let ordered = BackendDriver::aged_ready_order(plan.order.clone(), &plan, &HashMap::new());
+    assert_eq!(
+        ordered,
+        vec![
+            "a_batch_S1",
+            "b_batch_S1",
+            "c_batch_S1",
+            "d_batch_S1",
+            "a_batch_S2",
+            "b_batch_S2",
+            "c_batch_S2",
+            "d_batch_S2",
+        ]
+    );
+}
+
+#[test]
+fn aged_ready_order_sample_mode_keeps_priority_primary() {
+    // Issue #1089: priority still outranks the sample key. `c` holds
+    // priority 7, so both `c` instances sort before every other stage;
+    // the sample key only breaks the tie between c_S1 and c_S2.
+    let workdir = setup().workdir;
+    let plan = diamond_plan(workdir.path(), "sample", Some("c"));
+    let ordered = BackendDriver::aged_ready_order(plan.order.clone(), &plan, &HashMap::new());
+    assert_eq!(
+        ordered,
+        vec![
+            "c_batch_S1",
+            "c_batch_S2",
+            "a_batch_S1",
+            "b_batch_S1",
+            "d_batch_S1",
+            "a_batch_S2",
+            "b_batch_S2",
+            "d_batch_S2",
+        ]
+    );
+}
+
+/// Build a plan for a chain workflow: rule N+1 consumes rule N's output
+/// (declared input → real DAG edges).
+fn chain_plan(workdir: &Path, rules: &[(&str, &str, &str)]) -> ScheduledPlan {
+    let mut toml = String::from("[workflow]\nname = \"chain\"\n");
+    let mut prev_output: Option<&str> = None;
+    for (name, shell, output) in rules {
+        match prev_output {
+            Some(prev) => {
+                toml.push_str(&format!(
+                        "[[rules]]\nname = \"{name}\"\ninput = [\"{prev}\"]\nshell = \"{shell}\"\noutput = [\"{output}\"]\n"
+                    ));
+            }
+            None => {
+                toml.push_str(&format!(
+                    "[[rules]]\nname = \"{name}\"\nshell = \"{shell}\"\noutput = [\"{output}\"]\n"
+                ));
+            }
+        }
+        prev_output = Some(output);
+    }
+    let wf = workdir.join("wf.oxoflow");
+    std::fs::write(&wf, toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    ScheduledPlan::build(
+        &config,
+        &dag,
+        workdir,
+        &EnvironmentResolver::new(),
+        &std::collections::HashMap::new(),
+    )
+    .unwrap()
+}
+
+fn driver(fx: &Fixture) -> (BackendDriver, Arc<ClusterExecutor>) {
+    driver_with(fx, false)
+}
+
+fn driver_with(fx: &Fixture, keep_going: bool) -> (BackendDriver, Arc<ClusterExecutor>) {
+    let state = fx._state.path();
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &state.to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(50),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going,
+        },
+    );
+    (d, executor)
+}
+
+fn events(fx: &Fixture) -> Vec<serde_json::Value> {
+    let path = fx.run_dir.path().join("events.jsonl");
+    let content = std::fs::read_to_string(path).unwrap();
+    content
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn driver_executes_chain_and_records_success() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "cat a.txt && echo b > b.txt", "b.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(
+        records.iter().all(|r| r.status == JobStatus::Success),
+        "unexpected records: {:?}",
+        records
+            .iter()
+            .map(|r| (r.rule.clone(), r.status, r.stderr.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(fx.workdir.path().join("a.txt").exists());
+    assert!(fx.workdir.path().join("b.txt").exists());
+    let ev = events(&fx);
+    assert_eq!(ev.iter().filter(|e| e["t"] == "SUBMITTED").count(), 2);
+    assert_eq!(ev.iter().filter(|e| e["t"] == "COMPLETED").count(), 2);
+}
+
+#[test]
+fn driver_settle_hook_observes_each_terminal_record() {
+    // Issue #1083: the cluster path folds completions into the
+    // checkpoint AS JOBS SETTLE. Without this hook a driver crash loses
+    // every verdict since start, and the restart has no trustworthy
+    // completion record — the output-existence heuristic then decides.
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "cat a.txt && echo b > b.txt", "b.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_hook = seen.clone();
+    let on_settle = move |record: JobRecord| -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<()>> + Send>,
+    > {
+        let seen = seen_hook.clone();
+        Box::pin(async move {
+            seen.lock()
+                .unwrap()
+                .push((record.rule.clone(), record.status));
+            Ok(())
+        })
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(on_settle)),
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        2,
+        "every settled job must reach the fold hook: {seen:?}"
+    );
+    assert!(seen.iter().all(|(_, status)| *status == JobStatus::Success));
+    let mut seen_rules: Vec<&str> = seen.iter().map(|(rule, _)| rule.as_str()).collect();
+    seen_rules.sort_unstable();
+    assert_eq!(seen_rules, ["a", "b"]);
+}
+
+#[test]
+fn settle_hook_fires_for_checkpoint_hook_failure_record() {
+    // Issue #1083 F2: the re-entry-manifest failure path
+    // (`return_record_failure`) pushes a Failed record that never
+    // reaches the normal settle site — it must still pass the settle
+    // hook, or the caller's checkpoint fold misses it and a crash
+    // right after loses the verdict.
+    let fx = setup();
+    let workdir = fx.workdir.path();
+    let wf = workdir.join("wf.oxoflow");
+    std::fs::write(
+        &wf,
+        concat!(
+            "[workflow]\nname = \"cp\"\n",
+            "[[rules]]\nname = \"ck\"\nshell = \"echo hi > out.txt\"\n",
+            "output = [\"out.txt\"]\ncheckpoint = true\n",
+            "checkpoint_manifest = \"manifest.toml\"\n"
+        ),
+    )
+    .unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build(
+        &config,
+        &dag,
+        workdir,
+        &EnvironmentResolver::new(),
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let settled: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(vec![]));
+    let hook_settled = settled.clone();
+    let on_settle = move |record: JobRecord| {
+        let settled = hook_settled.clone();
+        Box::pin(async move {
+            settled.lock().unwrap().push(record.rule);
+            Ok(())
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+    };
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: Some(Box::new(|_rule: &str| {
+                    Err(OxoFlowError::Config {
+                        message: "manifest missing".into(),
+                    })
+                })),
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(on_settle)),
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].rule, "ck");
+    assert_eq!(records[0].status, JobStatus::Failed);
+    assert!(
+        records[0]
+            .skip_reason
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("re-entry manifest:")
+    );
+    let settled = settled.lock().unwrap();
+    assert_eq!(
+        settled.as_slice(),
+        &["ck".to_string()],
+        "the re-entry failure record must pass the settle hook: {settled:?}"
+    );
+}
+
+#[test]
+fn settle_hook_does_not_fire_for_signal_interrupted_records() {
+    // Interrupted records bypass the settle site (they are assembled in
+    // the cancel branch and returned via Err(Cancelled)); the caller
+    // keeps folding them through the Cancelled arm. Pin that contract:
+    // the hook must capture nothing on this path.
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Running));
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<CancelSignal>);
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: Some(cancel_rx),
+            keep_going: false,
+        },
+    );
+    let settled: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(vec![]));
+    let hook_settled = settled.clone();
+    let on_settle = move |record: JobRecord| {
+        let settled = hook_settled.clone();
+        Box::pin(async move {
+            settled.lock().unwrap().push(record.rule);
+            Ok(())
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+    };
+    cancel_tx
+        .send(Some(CancelSignal {
+            signal_name: "SIGINT",
+            signum: 2,
+        }))
+        .unwrap();
+    let result = tokio::runtime::Runtime::new().unwrap().block_on(d.run(
+        &mut plan,
+        &to_run,
+        DriverOptions {
+            run_dir: fx.run_dir.path(),
+            on_checkpoint: None,
+            merge: None,
+            sensitive_values: &[],
+            on_submit: None,
+            on_settle: Some(Box::new(on_settle)),
+            cost_gate: None,
+        },
+    ));
+    match result {
+        Err(OxoFlowError::Cancelled { records, .. }) => {
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].status, JobStatus::Failed);
+            assert_eq!(records[0].signal, Some(2));
+        }
+        other => panic!("expected Cancelled error, got: {other:?}"),
+    }
+    let settled = settled.lock().unwrap();
+    assert!(
+        settled.is_empty(),
+        "interrupted records must not pass the settle hook: {settled:?}"
+    );
+    assert_eq!(backend.state().lock().unwrap().cancelled, vec!["job-1"]);
+}
+
+/// `--keep-going` gates ONLY the required-failure decision (issue
+/// #1093 F2b): an interrupt still cancels every in-flight job and ends
+/// the run with `Cancelled`, exactly as without the flag.
+#[test]
+fn keep_going_does_not_weaken_interrupt_cancellation() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Running));
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<CancelSignal>);
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: Some(cancel_rx),
+            keep_going: true,
+        },
+    );
+    cancel_tx
+        .send(Some(CancelSignal {
+            signal_name: "SIGINT",
+            signum: 2,
+        }))
+        .unwrap();
+    let result = tokio::runtime::Runtime::new().unwrap().block_on(d.run(
+        &mut plan,
+        &to_run,
+        DriverOptions {
+            run_dir: fx.run_dir.path(),
+            on_checkpoint: None,
+            merge: None,
+            sensitive_values: &[],
+            on_submit: None,
+            on_settle: None,
+            cost_gate: None,
+        },
+    ));
+    match result {
+        Err(OxoFlowError::Cancelled { records, .. }) => {
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].status, JobStatus::Failed);
+            assert_eq!(records[0].signal, Some(2));
+        }
+        other => panic!("expected Cancelled error under --keep-going, got: {other:?}"),
+    }
+    assert_eq!(backend.state().lock().unwrap().cancelled, vec!["job-1"]);
+}
+
+#[test]
+fn driver_propagates_failure_and_skips_dependents() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "exit 3", "b.txt"),
+            ("c", "echo c > c.txt", "c.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let by_rule: std::collections::HashMap<&str, &crate::executor::JobRecord> =
+        records.iter().map(|r| (r.rule.as_str(), r)).collect();
+    assert_eq!(by_rule["a"].status, JobStatus::Success);
+    assert_eq!(by_rule["b"].status, JobStatus::Failed);
+    assert_eq!(by_rule["c"].status, JobStatus::Skipped);
+    assert!(
+        by_rule["c"]
+            .skip_reason
+            .as_deref()
+            .unwrap()
+            .contains("blocked by failed upstream")
+    );
+}
+
+/// Regression (live audit finding): a rule blocked by a failed upstream
+/// must itself block ITS dependents. The dependency gate used to treat
+/// any Skipped as satisfied, so a two-levels-down rule (gather after a
+/// failed prep → skipped stats) was submitted, ran against stale
+/// inputs, and was recorded COMPLETED — a silent wrong scientific
+/// result written into the checkpoint.
+#[test]
+fn driver_blocks_transitive_dependents_of_failed_rules() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("prep", "exit 1", "prep.txt"),
+            ("stats", "echo s > stats.txt", "stats.txt"),
+            ("gather", "echo g > gather.txt", "gather.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let by_rule: std::collections::HashMap<&str, &crate::executor::JobRecord> =
+        records.iter().map(|r| (r.rule.as_str(), r)).collect();
+    assert_eq!(by_rule["prep"].status, JobStatus::Failed);
+    assert_eq!(by_rule["stats"].status, JobStatus::Skipped);
+    assert_eq!(
+        by_rule["gather"].status,
+        JobStatus::Skipped,
+        "gather must be blocked transitively — never submitted"
+    );
+    let ev = events(&fx);
+    let submitted: Vec<&str> = ev
+        .iter()
+        .filter(|e| e["t"] == "SUBMITTED")
+        .filter_map(|e| e["rule"].as_str())
+        .collect();
+    assert!(
+        !submitted.contains(&"gather") && !submitted.contains(&"stats"),
+        "blocked rules must never be submitted, got: {submitted:?}"
+    );
+}
+
+/// Run two independent rules through the mock scheduler: `bad` fails
+/// immediately while `slow` is still in flight. `slow` polls the
+/// RELEASE marker, so the settle hook — not a timer — decides when it
+/// finishes (only in the keep-going variant); the bound just stops an
+/// orphaned mock job from looping after the test. Returns each settled
+/// record plus whether `slow` produced its output.
+fn required_failure_with_inflight_sibling(keep_going: bool) -> (Vec<JobRecord>, bool) {
+    let fx = setup();
+    let (d, _) = driver_with(&fx, keep_going);
+    let release = fx.workdir.path().join("RELEASE");
+    let slow_out = fx.workdir.path().join("slow.txt");
+    let mut plan = priority_plan(fx.workdir.path(), &[("bad", 0), ("slow", 0)]);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = if name == "bad" {
+            "exit 1".to_string()
+        } else {
+            format!(
+                "for _ in $(seq 1 600); do if [ -f '{release}' ]; then break; fi; \
+                     sleep 0.05; done; echo done > '{slow_out}'",
+                release = release.display(),
+                slow_out = slow_out.display(),
+            )
+        };
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let on_settle: SettleHook<'_> = {
+        let release = release.clone();
+        Box::new(move |record: JobRecord| {
+            let release = release.clone();
+            Box::pin(async move {
+                // Release the sibling the moment the required failure
+                // settles — only under keep-going; on the default path
+                // the sibling has already been cancelled by then.
+                if keep_going && record.rule == "bad" && record.status == JobStatus::Failed {
+                    std::fs::write(&release, b"").map_err(|e| OxoFlowError::Config {
+                        message: format!("cannot create {}: {e}", release.display()),
+                    })?;
+                }
+                Ok(())
+            })
+        })
+    };
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(on_settle),
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    // Let a surviving mock job leave its loop before the tempdir goes.
+    std::fs::write(&release, b"").unwrap();
+    let produced = slow_out.exists();
+    (records, produced)
+}
+
+/// Issue #1093 F2b: `--keep-going` gates ONLY the required-failure
+/// cancel decision. The failure is still recorded and the caller still
+/// fails the run, but independent jobs already in flight finish.
+#[test]
+fn keep_going_does_not_cancel_inflight_independents() {
+    let (records, slow_produced) = required_failure_with_inflight_sibling(true);
+    assert!(
+        slow_produced,
+        "the in-flight independent must run to completion under --keep-going"
+    );
+    let status: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(status["bad"], JobStatus::Failed);
+    assert_eq!(status["slow"], JobStatus::Success);
+    assert!(
+        !records.iter().any(|r| r.status == JobStatus::Cancelled),
+        "nothing may be cancelled under --keep-going: {records:?}"
+    );
+}
+
+/// The historical default is byte-for-byte unchanged: a required
+/// rule's failure cancels every in-flight sibling before the run exits.
+#[test]
+fn required_failure_cancels_inflight_siblings_without_keep_going() {
+    let (records, slow_produced) = required_failure_with_inflight_sibling(false);
+    assert!(
+        !slow_produced,
+        "the in-flight independent must be cancelled without --keep-going"
+    );
+    let status: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(status["bad"], JobStatus::Failed);
+    assert_eq!(status["slow"], JobStatus::Cancelled);
+}
+
+#[test]
+fn driver_respects_max_submitted() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "cat a.txt && echo b > b.txt", "b.txt"),
+            ("c", "cat b.txt && echo c > c.txt", "c.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    // max_submitted = 2: at any event index, in-flight count never exceeds 2.
+    let mut inflight = 0i32;
+    let mut max_seen = 0i32;
+    for e in events(&fx) {
+        match e["t"].as_str().unwrap() {
+            "SUBMITTED" => inflight += 1,
+            "COMPLETED" | "FAILED" | "CANCELLED" => inflight -= 1,
+            _ => {}
+        }
+        max_seen = max_seen.max(inflight);
+    }
+    assert!(max_seen <= 2, "max in-flight observed: {max_seen}");
+    assert!(max_seen >= 1);
+}
+
+/// A dependency the caller left out of `to_run` is already complete, not
+/// pending. Before this, `deps_ok` waited for it to appear in `done`, so
+/// every partial re-run — resume after a failure, an edit to a downstream
+/// rule — submitted nothing and died with "driver stall".
+#[test]
+fn driver_runs_a_rule_whose_dependency_is_outside_to_run() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "cat a.txt && echo b > b.txt", "b.txt"),
+        ],
+    );
+    // `a` ran in an earlier run: its output is on disk and the caller's
+    // invalidation analysis kept it out of this run's work set.
+    std::fs::write(fx.workdir.path().join("a.txt"), "a\n").unwrap();
+    let to_run: HashSet<String> = ["b".to_string()].into_iter().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .expect("a fresh dependency must not stall the driver");
+    assert_eq!(
+        records.len(),
+        1,
+        "only `b` belongs to this run: {records:?}"
+    );
+    assert_eq!(records[0].rule, "b");
+    assert_eq!(records[0].status, JobStatus::Success);
+    assert!(fx.workdir.path().join("b.txt").exists());
+}
+
+#[test]
+fn driver_errors_when_submit_binary_is_missing() {
+    let fx = setup();
+    // Resolve scheduler commands from an empty directory so the test is
+    // environment-independent: on hosts with a real SLURM install,
+    // `sbatch` in PATH would submit successfully and fail the unwrap
+    // below. The empty dir makes `run_cmd` resolve `<dir>/sbatch`,
+    // which never exists.
+    let empty_bin_dir = tempfile::tempdir().unwrap();
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(empty_bin_dir.path().to_path_buf()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(50),
+            poll_timeout: None,
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let mut plan = chain_plan(fx.workdir.path(), &[("a", "true", "a.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let err = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let msg = err.to_string().to_lowercase();
+    assert!(msg.contains("sbatch"), "unexpected error: {msg}");
+}
+
+#[test]
+fn driver_skips_rules_without_shell() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    // input-only rule: valid config, but not schedulable
+    let mut toml =
+        String::from("[workflow]\nname = \"w\"\n[[rules]]\nname = \"noop\"\ninput = [\"x.txt\"]\n");
+    toml.push_str(
+        "[[rules]]\nname = \"real\"\nshell = \"echo ok > ok.txt\"\noutput = [\"ok.txt\"]\n",
+    );
+    let wf = fx.workdir.path().join("wf.oxoflow");
+    std::fs::write(&wf, toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build(
+        &config,
+        &dag,
+        fx.workdir.path(),
+        &EnvironmentResolver::new(),
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let noop = records.iter().find(|r| r.rule == "noop").unwrap();
+    assert_eq!(noop.status, JobStatus::Skipped);
+    assert_eq!(
+        noop.skip_reason.as_deref(),
+        Some("no shell or script defined")
+    );
+}
+
+#[test]
+fn scatter_instances_submit_as_one_array_with_identical_records() {
+    // Issue #74 phase 3: same-template instances group into ONE array
+    // submission (chunked at max_array_size), element-wise tracking
+    // maps back to per-instance JobRecords, and index.json records the
+    // array-index → instance mapping.
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    // Two instances of one template via [[values]] + a dependent rule.
+    let wf_toml = r#"
+[workflow]
+name = "arr"
+version = "1.0.0"
+
+[[values]]
+name = "assembler"
+values = ["spades", "megahit"]
+
+[[rules]]
+name = "asm"
+output = ["out/{assembler}.txt"]
+shell = "echo asm > out/{assembler}.txt"
+
+[[rules]]
+name = "merge"
+input = ["out/spades.txt", "out/megahit.txt"]
+output = ["merged.txt"]
+shell = "cat {input} > merged.txt"
+"#;
+    let wf = fx.workdir.path().join("arr.oxoflow");
+    std::fs::write(&wf, wf_toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build(
+        &config,
+        &dag,
+        fx.workdir.path(),
+        &EnvironmentResolver::new(),
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+            },
+        ))
+        .unwrap();
+
+    // Both instances + the dependent rule completed.
+    let names: std::collections::BTreeSet<String> =
+        records.iter().map(|r| r.rule.clone()).collect();
+    assert_eq!(
+        names,
+        [
+            "asm_assembler_megahit".to_string(),
+            "asm_assembler_spades".to_string(),
+            "merge".to_string()
+        ]
+        .into_iter()
+        .collect(),
+        "per-instance records must match the per-job path: {names:?}"
+    );
+    assert!(
+        records.iter().all(|r| r.status == JobStatus::Success),
+        "unexpected records: {:?}",
+        records
+            .iter()
+            .map(|r| (r.rule.clone(), r.status, r.stderr.clone()))
+            .collect::<Vec<_>>()
+    );
+
+    // ONE array submission: the events file records two element ids
+    // sharing a base.
+    let ev = events(&fx);
+    let submitted: Vec<serde_json::Value> = ev
+        .iter()
+        .filter(|e| e["t"] == "SUBMITTED")
+        .cloned()
+        .collect();
+    let element_ids: Vec<String> = submitted
+        .iter()
+        .filter(|e| e["rule"].as_str().is_some_and(|r| r.starts_with("asm_")))
+        .map(|e| e["job"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(element_ids.len(), 2, "both instances submitted: {ev:?}");
+    let base = element_ids[0].split('_').next().unwrap_or("");
+    assert!(
+        element_ids
+            .iter()
+            .all(|id| id.starts_with(base) && id != base),
+        "both ids must be array elements of one base: {element_ids:?}"
+    );
+
+    // index.json maps the array index back to instance names.
+    let index: std::collections::HashMap<String, Vec<String>> = serde_json::from_str(
+        &std::fs::read_to_string(fx.run_dir.path().join("index.json")).unwrap(),
+    )
+    .unwrap();
+    let mapped = index.get(base).expect("array base must be indexed");
+    assert_eq!(mapped.len(), 2);
+    assert!(mapped.contains(&"asm_assembler_spades".to_string()));
+    assert!(mapped.contains(&"asm_assembler_megahit".to_string()));
+}
+
+#[test]
+fn driver_errors_when_index_json_is_not_writable() {
+    // The array→instance map is what status/resume read back: a write
+    // failure must fail the run, not be swallowed by a `let _ =`
+    // (issue #136 tier-2 audit — a corrupt/missing mapping silently
+    // misleads status about which instance a job id belonged to).
+    let fx = setup();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    // A directory in place of the file makes the write fail.
+    std::fs::create_dir(fx.run_dir.path().join("index.json")).unwrap();
+    // Two instances of one template → one array submission (the only
+    // path that writes index.json).
+    let wf_toml = r#"
+[workflow]
+name = "arr"
+version = "1.0.0"
+
+[[values]]
+name = "assembler"
+values = ["spades", "megahit"]
+
+[[rules]]
+name = "asm"
+output = ["out/{assembler}.txt"]
+shell = "echo asm > out/{assembler}.txt"
+"#;
+    let wf = fx.workdir.path().join("arr.oxoflow");
+    std::fs::write(&wf, wf_toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build(
+        &config,
+        &dag,
+        fx.workdir.path(),
+        &EnvironmentResolver::new(),
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let err = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(
+        format!("{err}").contains("index.json"),
+        "the error must name the index.json write: {err}"
+    );
+    // Issue #1156 / CL-01: the accepted array base id must ride in the
+    // terminal error together with its (confirmed) cancellation.
+    assert!(
+        format!("{err}").contains("job-1"),
+        "the error must name the accepted array base id: {err}"
+    );
+    assert!(
+        format!("{err}").contains("cancelled"),
+        "the error must report the accepted array as cancelled: {err}"
+    );
+    let state = backend.state();
+    let state = state.lock().unwrap();
+    assert_eq!(
+        state.cancelled,
+        vec!["job-1"],
+        "a post-submit index write failure must cancel the accepted array"
+    );
+}
+
+#[test]
+fn post_submit_artifact_write_failures_cancel_accepted_jobs() {
+    for artifact in ["job.id", "status.json"] {
+        let fx = setup();
+        let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+        let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+        let job_dir = fx.run_dir.path().join("jobs/only");
+        std::fs::create_dir_all(job_dir.join(artifact)).unwrap();
+        let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+        let d = BackendDriver::new(
+            backend.clone(),
+            DriverConfig {
+                max_submitted: 2,
+                max_array_size: 1001,
+                no_arrays: true,
+                poll_interval: std::time::Duration::from_millis(1),
+                poll_timeout: Some(std::time::Duration::from_secs(5)),
+                unknown_settle_grace: std::time::Duration::from_secs(90),
+                cancel: None,
+                keep_going: false,
+            },
+        );
+        let err = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(d.run(
+                &mut plan,
+                &to_run,
+                DriverOptions {
+                    run_dir: fx.run_dir.path(),
+                    on_checkpoint: None,
+                    merge: None,
+                    sensitive_values: &[],
+                    on_submit: None,
+                    on_settle: None,
+                    cost_gate: None,
+                },
+            ))
+            .unwrap_err();
+        assert!(
+            err.to_string().contains(artifact),
+            "error must name failed artifact {artifact}: {err}"
+        );
+        // Issue #1156 / CL-01: the terminal error must name the accepted
+        // scheduler job and its cancel outcome — never just the local
+        // file, which leaves the user with no scheduler handle to check.
+        assert!(
+            err.to_string().contains("job-1"),
+            "error must name the accepted scheduler job id: {err}"
+        );
+        assert!(
+            err.to_string().contains("cancelled"),
+            "error must report the accepted job as cancelled: {err}"
+        );
+        let state = backend.state();
+        let state = state.lock().unwrap();
+        assert_eq!(
+            state.cancelled,
+            vec!["job-1"],
+            "{artifact} write failure must cancel the accepted job"
+        );
+    }
+}
+
+#[test]
+fn cluster_job_record_command_masks_sensitive_values() {
+    // Review follow-up of #99 B1: the cluster driver recorded the fully
+    // expanded shell command (with {config.*} secrets baked in) into
+    // JobRecord.command, which flows into the checkpoint/report/web —
+    // bypassing the local executor's capture-boundary masking.
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[("echo_secret", "echo token-is-s3cr3t-token-42", "out.txt")],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let records = runtime
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &["s3cr3t-token-42".to_string()],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let rec = records
+        .iter()
+        .find(|r| r.rule == "echo_secret")
+        .expect("rule must produce a record");
+    let command = rec.command.as_deref().unwrap_or("");
+    assert!(
+        !command.contains("s3cr3t-token-42"),
+        "cluster JobRecord.command must mask sensitive values: {command}"
+    );
+    assert!(command.contains("***"), "masked marker expected: {command}");
+    let status =
+        std::fs::read_to_string(fx.run_dir.path().join("jobs/echo_secret/status.json")).unwrap();
+    assert!(
+        !status.contains("s3cr3t-token-42"),
+        "status.json must mask sensitive values: {status}"
+    );
+    assert!(status.contains("***"), "masked status marker expected");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for path in ["job.sh", "status.json"] {
+            let mode = std::fs::metadata(fx.run_dir.path().join("jobs/echo_secret").join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode & 0o077, 0, "{path} must not be group/world readable");
+        }
+    }
+}
+
+#[test]
+fn poll_failure_after_submission_cancels_accepted_jobs() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    backend.fail_polling();
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(err.to_string().contains("injected poll failure"));
+    let state = backend.state();
+    let state = state.lock().unwrap();
+    assert_eq!(state.submit_count, 1);
+    assert_eq!(state.cancelled, vec!["job-1"]);
+}
+
+// ─── issue #1156 / ledger CL-01: post-submit orphan windows ─────────────
+
+/// The array path has its own registration window: accepted elements are
+/// registered first, then the chunk `job.id`, `index.json`, and each
+/// element's `job.id`/`status.json` are written. A failure in that
+/// window must cancel the accepted array by its BASE id and name it in
+/// the terminal error.
+#[test]
+fn array_element_status_write_failure_cancels_accepted_array() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // A directory in place of sib_01's status.json fails that write
+    // AFTER the chunk job.id and index.json writes succeeded.
+    std::fs::create_dir_all(fx.run_dir.path().join("jobs/sib_01/status.json")).unwrap();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("status.json"),
+        "must name the failed write: {text}"
+    );
+    assert!(
+        text.contains("job-1"),
+        "must name the accepted array base id: {text}"
+    );
+    assert!(
+        text.contains("cancelled"),
+        "must report the accepted array as cancelled: {text}"
+    );
+    let state = backend.state();
+    let state = state.lock().unwrap();
+    assert_eq!(state.submit_count, 1);
+    assert_eq!(
+        state.cancelled,
+        vec!["job-1"],
+        "array elements cancel through their base id, once"
+    );
+}
+
+/// When the cleanup itself fails, the run must fail loudly with the
+/// unresolved scheduler job id — the error may never claim a cancellation
+/// that did not happen (issue #1156 / CL-01).
+#[test]
+fn cancel_failure_after_post_submit_write_error_reports_unresolved_job() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // Fail the job.id write AFTER sbatch accepted the job.
+    std::fs::create_dir_all(fx.run_dir.path().join("jobs/only/job.id")).unwrap();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    backend.fail_cancelling();
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("job.id"),
+        "must name the failed write: {text}"
+    );
+    assert!(
+        text.contains("job-1"),
+        "must name the unresolved scheduler job: {text}"
+    );
+    assert!(
+        text.contains("may still be running"),
+        "a failed cancel must say the job may still be running: {text}"
+    );
+    assert!(
+        text.contains("injected cancel failure"),
+        "the scheduler's cancel error must not be swallowed: {text}"
+    );
+    assert!(
+        !text.contains("accepted scheduler job(s) cancelled"),
+        "a failed cancel must never be reported as a cancellation: {text}"
+    );
+    let state = backend.state();
+    let state = state.lock().unwrap();
+    assert_eq!(
+        state.cancelled,
+        vec!["job-1"],
+        "the cancel attempt against the accepted id must be recorded"
+    );
+}
+
+/// The array registration window's failed-cleanup counterpart: the
+/// unresolved BASE id must be named and the run must not claim
+/// cancellation.
+#[test]
+fn cancel_failure_after_array_index_write_reports_unresolved_base() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    std::fs::create_dir(fx.run_dir.path().join("index.json")).unwrap();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Completed));
+    backend.fail_cancelling();
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("index.json"),
+        "must name the failed write: {text}"
+    );
+    assert!(
+        text.contains("job-1"),
+        "must name the unresolved array base: {text}"
+    );
+    assert!(
+        text.contains("may still be running"),
+        "a failed cancel must say the array may still be running: {text}"
+    );
+    assert!(
+        text.contains("injected cancel failure"),
+        "the scheduler's cancel error must not be swallowed: {text}"
+    );
+    assert!(
+        !text.contains("accepted scheduler job(s) cancelled"),
+        "a failed cancel must never be reported as a cancellation: {text}"
+    );
+    let state = backend.state();
+    let state = state.lock().unwrap();
+    assert_eq!(
+        state.cancelled,
+        vec!["job-1"],
+        "the cancel attempt targets the accepted base id"
+    );
+}
+
+/// `cancel_inflight` is best-effort across the whole set and reports
+/// exactly the unresolved scheduler ids — array elements once, by base.
+#[test]
+fn cancel_inflight_reports_unresolved_jobs_only() {
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    backend.fail_cancelling();
+    let d = BackendDriver::new(backend.clone(), DriverConfig::default());
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.cancel_inflight(&[
+            ("job-1".to_string(), "solo".to_string(), None),
+            (
+                "arr_1".to_string(),
+                "sib_01".to_string(),
+                Some("arr".into()),
+            ),
+            (
+                "arr_2".to_string(),
+                "sib_02".to_string(),
+                Some("arr".into()),
+            ),
+        ]))
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("may still be running"),
+        "the error must say the unresolved jobs may still run: {text}"
+    );
+    assert!(text.contains("job-1"), "must list the plain job id: {text}");
+    assert!(text.contains("arr"), "must list the array base id: {text}");
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert_eq!(
+        st.cancelled,
+        vec!["job-1", "arr"],
+        "every target is attempted, once, even after an earlier failure"
+    );
+}
+
+// ─── issue #136 H-items ────────────────────────────────────────────────
+
+/// Minimal in-test backend: submit returns synthetic ids, poll returns a
+/// configured verdict for every probed id, and every call is recorded
+/// for assertions (used by the H3/H4/H5/H6 tests below).
+struct MockBackend {
+    inner: Arc<std::sync::Mutex<MockState>>,
+    direct: bool,
+    /// Model an image-rendering backend (issue #1388): the per-index
+    /// command files must then carry the wrapper-free
+    /// `ScheduledRule::container_image` command.
+    image_rendering: bool,
+}
+#[derive(Default)]
+struct MockState {
+    submit_count: usize,
+    poll_args: Vec<Vec<String>>,
+    cancelled: Vec<String>,
+    verdict: Option<BackendJobStatus>,
+    /// Per-id overrides for `verdict` — lets a test pin genuinely
+    /// different outcomes for array elements of one submission (ledger
+    /// RB-06: per-element outcomes must stay independent).
+    verdicts: HashMap<String, BackendJobStatus>,
+    /// Element count of every array submission, in submit order.
+    array_sizes: Vec<usize>,
+    /// Per-id accounting records `terminal_status` answers with. An id
+    /// absent here yields `None`, exactly like a real store that never
+    /// saw the job (accounting stores report the ARRAY BASE, so a test
+    /// keyed by base models PBS/LSF/SGE).
+    accounting: HashMap<String, TerminalRecord>,
+    poll_error: bool,
+    /// Every `cancel` call errors (the attempt is still recorded).
+    cancel_error: bool,
+}
+impl MockBackend {
+    fn new(direct: bool, verdict: BackendJobStatus) -> Self {
+        Self {
+            inner: Arc::new(std::sync::Mutex::new(MockState {
+                verdict: Some(verdict),
+                ..Default::default()
+            })),
+            direct,
+            image_rendering: false,
+        }
+    }
+    /// Model the Kubernetes image-rendering mode (issue #1388).
+    fn rendering_images(mut self) -> Self {
+        self.image_rendering = true;
+        self
+    }
+    fn state(&self) -> Arc<std::sync::Mutex<MockState>> {
+        self.inner.clone()
+    }
+    /// Pin a distinct verdict for one scheduler id (array elements).
+    fn with_verdict(self, id: &str, verdict: BackendJobStatus) -> Self {
+        self.inner
+            .lock()
+            .unwrap()
+            .verdicts
+            .insert(id.to_string(), verdict);
+        self
+    }
+    fn fail_polling(&self) {
+        self.inner.lock().unwrap().poll_error = true;
+    }
+    /// Pin the accounting record `terminal_status` answers for one id.
+    /// The driver consults this store for the ARRAY BASE on every
+    /// backend that does not poll elements directly.
+    fn with_accounting(self, id: &str, rec: TerminalRecord) -> Self {
+        self.inner
+            .lock()
+            .unwrap()
+            .accounting
+            .insert(id.to_string(), rec);
+        self
+    }
+    /// Make the scheduler reject every cancellation, modelling a cancel
+    /// that cannot be confirmed.
+    fn fail_cancelling(&self) {
+        self.inner.lock().unwrap().cancel_error = true;
+    }
+}
+#[async_trait::async_trait]
+impl ExecutorBackend for MockBackend {
+    fn name(&self) -> &'static str {
+        "mock"
+    }
+    fn render_script(&self, _rule: &ScheduledRule) -> Result<String> {
+        Ok("exit 0".to_string())
+    }
+    fn render_array_script(
+        &self,
+        _rule: &crate::rule::Rule,
+        _cmd_dir: &str,
+        count: usize,
+        _sensitive_refs: &[String],
+        _workdir: Option<&str>,
+    ) -> Result<String> {
+        self.inner.lock().unwrap().array_sizes.push(count);
+        Ok("exit 0".to_string())
+    }
+    async fn submit(&self, _script_path: &Path) -> Result<String> {
+        let mut st = self.inner.lock().unwrap();
+        st.submit_count += 1;
+        Ok(format!("job-{}", st.submit_count))
+    }
+    async fn poll(&self, job_ids: &[String]) -> Result<HashMap<String, BackendJobStatus>> {
+        let mut st = self.inner.lock().unwrap();
+        st.poll_args.push(job_ids.to_vec());
+        if st.poll_error {
+            return Err(OxoFlowError::Config {
+                message: "injected poll failure".to_string(),
+            });
+        }
+        Ok(job_ids
+            .iter()
+            .map(|id| {
+                let verdict = st
+                    .verdicts
+                    .get(id)
+                    .copied()
+                    .or(st.verdict)
+                    .expect("the mock must be configured with a verdict");
+                (id.clone(), verdict)
+            })
+            .collect())
+    }
+    async fn cancel(&self, job_id: &str) -> Result<()> {
+        let mut st = self.inner.lock().unwrap();
+        st.cancelled.push(job_id.to_string());
+        if st.cancel_error {
+            return Err(OxoFlowError::Config {
+                message: format!("injected cancel failure for {job_id}"),
+            });
+        }
+        Ok(())
+    }
+    async fn logs(&self, _job_id: &str) -> Result<String> {
+        Ok(String::new())
+    }
+    async fn terminal_status(&self, job_id: &str) -> Option<TerminalRecord> {
+        self.inner.lock().unwrap().accounting.get(job_id).cloned()
+    }
+    fn polls_elements_directly(&self) -> bool {
+        self.direct
+    }
+    fn renders_container_image(&self, _rule: &crate::rule::Rule) -> bool {
+        self.image_rendering
+    }
+}
+
+/// A plan of `n` siblings sharing one template (array-eligible).
+fn sibling_plan(workdir: &Path, n: usize) -> ScheduledPlan {
+    let names: Vec<String> = (1..=n).map(|i| format!("sib_{i:02}")).collect();
+    let rules: Vec<(&str, i32)> = names.iter().map(|n| (n.as_str(), 0)).collect();
+    let mut plan = priority_plan(workdir, &rules);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.template = "sib".to_string();
+        sr.dependencies.clear();
+        // Distinct commands so chunk-isolation assertions can tell
+        // the files apart.
+        sr.shell_cmd = format!("echo {name}");
+    }
+    plan
+}
+
+#[test]
+fn multi_chunk_arrays_use_per_chunk_dirs_without_overwrite() {
+    // H3: two chunks of the same template must not share cmd files.
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 4);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &fx._state.path().to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 8,
+            max_array_size: 2, // 4 siblings → 2 chunks
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(20),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 4, "all siblings settle");
+    let tpl_dir = fx.run_dir.path().join("jobs/sib");
+    for chunk in ["chunk-1", "chunk-2"] {
+        for i in 1..=2 {
+            let cmd = tpl_dir.join(chunk).join(format!("cmd.{i}.sh"));
+            assert!(cmd.exists(), "{} must exist", cmd.display());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let private_paths = ["chunk-1", "chunk-2"]
+            .into_iter()
+            .flat_map(|chunk| {
+                [
+                    tpl_dir.join(chunk).join("job.sh"),
+                    tpl_dir.join(chunk).join("cmd.1.sh"),
+                    tpl_dir.join(chunk).join("job.id"),
+                ]
+            })
+            .chain((1..=4).map(|i| fx.run_dir.path().join(format!("jobs/sib_{i:02}/job.sh"))))
+            .chain((1..=4).map(|i| fx.run_dir.path().join(format!("jobs/sib_{i:02}/job.id"))))
+            .chain((1..=4).map(|i| {
+                fx.run_dir
+                    .path()
+                    .join(format!("jobs/sib_{i:02}/status.json"))
+            }));
+        for path in private_paths {
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode & 0o077,
+                0,
+                "{} must not be group/world readable",
+                path.display()
+            );
+        }
+    }
+    let c1 = std::fs::read_to_string(tpl_dir.join("chunk-1/cmd.1.sh")).unwrap();
+    let c2 = std::fs::read_to_string(tpl_dir.join("chunk-2/cmd.1.sh")).unwrap();
+    assert_ne!(
+        c1, c2,
+        "sibling chunks must not overwrite each other's cmd files"
+    );
+}
+
+/// Issue #1388: on an image-rendering backend the per-index array command
+/// files carry the WRAPPER-FREE command — the pod image IS the
+/// environment, so a folded `docker run` would try to start a container
+/// runtime inside the job container. The wrapped `shell_cmd` must not
+/// leak into the files.
+#[test]
+fn array_command_files_carry_the_wrapper_free_command_on_an_image_backend() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = format!("echo wrapped-{name}");
+        sr.container_image = Some(crate::backend::ContainerImageRender {
+            kind: "docker",
+            spec: "busybox:1.36".to_string(),
+            command: format!("echo image-{name}"),
+        });
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Completed).rendering_images());
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2, "both siblings settle");
+    for i in [1, 2] {
+        let cmd = std::fs::read_to_string(
+            fx.run_dir
+                .path()
+                .join("jobs/sib/chunk-1")
+                .join(format!("cmd.{i}.sh")),
+        )
+        .unwrap();
+        assert!(
+            cmd.contains("echo image-"),
+            "the wrapper-free command must be written: {cmd}"
+        );
+        assert!(
+            !cmd.contains("wrapped-"),
+            "the local-wrapper text must never reach an image-rendered pod: {cmd}"
+        );
+    }
+    // The status/report record must name what was SUBMITTED, not the
+    // wrapper the pod does not run (issue #1388).
+    for instance in ["sib_01", "sib_02"] {
+        let status = std::fs::read_to_string(
+            fx.run_dir
+                .path()
+                .join(format!("jobs/{instance}/status.json")),
+        )
+        .unwrap();
+        assert!(
+            status.contains("echo image-"),
+            "{instance} status must record the submitted command: {status}"
+        );
+        assert!(
+            !status.contains("wrapped-"),
+            "{instance} status must not record the unused wrapper: {status}"
+        );
+    }
+}
+
+#[test]
+fn non_element_backends_poll_by_base_and_expand_to_elements() {
+    // H4: a PBS/LSF/SGE-style backend sees BASE ids in poll and every
+    // element still settles. The expansion is an aggregate, not an
+    // independently observed per-element outcome, so each element record
+    // names its provenance and carries no fabricated accounting
+    // (issue #1132 / ledger RB-06).
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // The accounting store knows the ARRAY BASE (PBS/LSF/SGE record the
+    // array as one allocation). Its exit/memory/CPU belong to whichever
+    // element the scheduler reported, but `elapsed_secs` IS how long each
+    // element ran — the fixture pins all four so the test proves the
+    // duration survives while the per-process numbers are withheld
+    // (issue #1132 F2).
+    let base_acct = TerminalRecord {
+        resources: Some(ResourceUsage {
+            io_read_bytes: Some(123),
+            io_write_bytes: Some(456),
+            scheduler_wait_secs: Some(9),
+            nodes: Some(2),
+            cores: Some(16),
+            source: Some(ResourceSource {
+                backend: "pbs".to_string(),
+                tool: "qstat -x".to_string(),
+                version: None,
+                note: None,
+                raw_fields: BTreeMap::new(),
+            }),
+            ..ResourceUsage::default()
+        }),
+        status: BackendJobStatus::Completed,
+        exit_code: Some(0),
+        elapsed_secs: Some(7),
+        max_rss_mb: Some(512),
+        cpu_seconds: Some(70),
+    };
+    let backend = Arc::new(
+        MockBackend::new(false, BackendJobStatus::Completed).with_accounting("job-1", base_acct),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    // The aggregate success is expanded, but each element record says
+    // where the verdict came from and never claims an observed exit code.
+    for rec in &records {
+        assert_eq!(rec.status, JobStatus::Success);
+        assert_eq!(
+            rec.exit_code, None,
+            "a base-level verdict must not fabricate an element exit code: {rec:?}"
+        );
+        let reason = rec.skip_reason.as_deref().unwrap_or_default();
+        assert!(
+            reason.contains("array base job-1") && reason.contains("per-element outcome"),
+            "the record must name the aggregate verdict's provenance: {rec:?}"
+        );
+        // The aggregate's process-level numbers are not this element's,
+        // so they stay withheld (RB-06) ...
+        assert_eq!(
+            rec.max_rss_mb, None,
+            "the aggregate's memory must not be presented as the element's: {rec:?}"
+        );
+        assert_eq!(
+            rec.cpu_seconds, None,
+            "the aggregate's CPU must not be presented as the element's: {rec:?}"
+        );
+        // The aggregate's I/O, wait, and allocation are withheld the
+        // same way, and the source note names the aggregate so the
+        // ledger can explain why they are unknown.
+        let resources = rec.resources.as_ref().expect("source is kept");
+        assert_eq!(resources.io_read_bytes, None, "{rec:?}");
+        assert_eq!(resources.io_write_bytes, None, "{rec:?}");
+        assert_eq!(resources.scheduler_wait_secs, None, "{rec:?}");
+        assert_eq!(resources.nodes, None, "{rec:?}");
+        assert_eq!(resources.cores, None, "{rec:?}");
+        assert!(
+            resources
+                .source
+                .as_ref()
+                .and_then(|s| s.note.as_deref())
+                .unwrap_or_default()
+                .contains("aggregate"),
+            "the source must name the aggregate: {rec:?}"
+        );
+        // ... but its DURATION is the shared array allocation's, which
+        // IS how long this element ran. Before the F2 fix the base-only
+        // path discarded the whole record, so `started_at` fell back to
+        // `submitted_at` and the recorded window absorbed queue wait.
+        let started = rec.started_at.expect("started_at is always set");
+        let finished = rec.finished_at.expect("finished_at is always set");
+        let ran = (finished - started).num_seconds();
+        assert_eq!(
+            ran, 7,
+            "wall time must come from the store's run duration, not submit-to-settle: {rec:?}"
+        );
+    }
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert!(!st.poll_args.is_empty());
+    for args in &st.poll_args {
+        for id in args {
+            assert!(
+                !id.contains('_'),
+                "non-element backends must be polled by base id, got {id}"
+            );
+        }
+    }
+}
+
+/// Ledger RB-06: a Completed verdict without an accounting record proves
+/// the job finished, but the exit code is unknown — it must never be
+/// reported as 0. Fail-first: before the fix the success branch
+/// hard-coded `Some(...unwrap_or(0))`.
+#[test]
+fn completed_job_without_accounting_reports_unknown_exit_code() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("solo", 0)]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // terminal_status keeps the trait default (None): the scheduler
+    // poller said Completed, the accounting store knows nothing.
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 0,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Success);
+    assert_eq!(
+        records[0].exit_code, None,
+        "missing accounting is unknown, not exit code 0"
+    );
+    // The ledger's source still names the backend and says explicitly
+    // that nothing was reported — an accounting-less backend (every
+    // cloud backend in this adapter) must not look like a measured zero.
+    let usage = records[0]
+        .resources
+        .as_ref()
+        .expect("the driver always attaches a resource source");
+    assert_eq!(usage.max_rss_bytes, None);
+    let source = usage.source.as_ref().expect("source is attached");
+    assert_eq!(source.backend, "mock");
+    assert_eq!(source.tool, "none");
+    assert!(
+        source
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("unknown, not zero"),
+        "{source:?}"
+    );
+}
+
+#[test]
+fn terminal_resources_carry_scheduler_cpu_and_source() {
+    // Review I5/I6 + re-review N2: the resource bundle is built for
+    // EVERY terminal status (Completed/Failed/Cancelled), so a
+    // scheduler-measured CPU is never lost on a rule without a
+    // benchmark record.
+    for status in [
+        BackendJobStatus::Completed,
+        BackendJobStatus::Failed,
+        BackendJobStatus::Cancelled,
+    ] {
+        let record = TerminalRecord {
+            status,
+            cpu_seconds: Some(70),
+            max_rss_mb: Some(512),
+            resources: Some(ResourceUsage {
+                io_read_bytes: Some(123),
+                source: Some(ResourceSource {
+                    backend: "slurm".to_string(),
+                    tool: "sacct".to_string(),
+                    version: None,
+                    note: None,
+                    raw_fields: BTreeMap::from([("TotalCPU".to_string(), "00:01:10".to_string())]),
+                }),
+                ..ResourceUsage::default()
+            }),
+            ..TerminalRecord::default()
+        };
+        let usage = terminal_resources("slurm", Some(&record)).expect("source is attached");
+        assert_eq!(usage.cpu_seconds, Some(70.0), "{status:?}");
+        assert_eq!(usage.max_rss_bytes, Some(512 * 1024 * 1024), "{status:?}");
+        assert_eq!(usage.io_read_bytes, Some(123), "{status:?}");
+        let source = usage.source.expect("source kept");
+        assert_eq!(source.tool, "sacct");
+        assert_eq!(
+            source.raw_fields.get("TotalCPU").map(String::as_str),
+            Some("00:01:10")
+        );
+    }
+}
+
+/// Ledger RB-06: when a backend polls elements directly (SLURM, and the
+/// cloud array backends), each element settles on its own verdict — one
+/// element's failure must not be copied onto its successful siblings.
+#[test]
+fn direct_backend_settles_array_elements_independently() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // The array submits as base `job-1`; the driver polls the element
+    // ids `job-1_1` and `job-1_2`.
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Running)
+            .with_verdict("job-1_1", BackendJobStatus::Completed)
+            .with_verdict("job-1_2", BackendJobStatus::Failed),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: true,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2, "both elements settle: {records:?}");
+    let success = records
+        .iter()
+        .find(|r| r.rule == "sib_01")
+        .expect("sib_01 record");
+    let failure = records
+        .iter()
+        .find(|r| r.rule == "sib_02")
+        .expect("sib_02 record");
+    assert_eq!(
+        success.status,
+        JobStatus::Success,
+        "a successful element must not inherit a sibling's failure: {records:?}"
+    );
+    assert_eq!(failure.status, JobStatus::Failed);
+    // One verdict per element was requested from the backend, never a
+    // base-id expansion.
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert!(
+        st.poll_args
+            .iter()
+            .any(|args| args.contains(&"job-1_1".to_string())
+                && args.contains(&"job-1_2".to_string())),
+        "elements must be polled by their own ids: {:?}",
+        st.poll_args
+    );
+}
+
+/// Ledger RB-06 end-to-end: the real `ClusterExecutor` in Kubernetes
+/// mode submits one Indexed Job and settles each element from its own
+/// completion index. Before this change the executor was a base-only
+/// backend for the driver: the whole array inherited one verdict.
+#[cfg(unix)]
+#[test]
+fn kubernetes_indexed_array_settles_elements_independently() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let bin = tempfile::tempdir().unwrap();
+    let kubectl = bin.path().join("kubectl");
+    std::fs::write(
+        &kubectl,
+        "#!/bin/bash\n\
+             if [ \"$1\" = get ]; then\n\
+             echo '1|1|2|0|1|'\n\
+             else\n\
+             echo 'job.batch/arr-job created'\n\
+             fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let executor = Arc::new(
+        ClusterExecutor::new(
+            ClusterBackend::Kubernetes,
+            ClusterJobConfig {
+                backend: ClusterBackend::Kubernetes,
+                queue: None,
+                account: None,
+                walltime: None,
+                extra_args: Vec::new(),
+                name_scope: None,
+                volume: None,
+            },
+        )
+        .with_scheduler_dir(bin.path().to_path_buf()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: true,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2, "both elements settle: {records:?}");
+    let completed = records.iter().find(|r| r.rule == "sib_01").unwrap();
+    let failed = records.iter().find(|r| r.rule == "sib_02").unwrap();
+    assert_eq!(
+        completed.status,
+        JobStatus::Success,
+        "completion index 0 succeeded and must not inherit the sibling's failure: {records:?}"
+    );
+    assert_eq!(failed.status, JobStatus::Failed);
+    assert_eq!(
+        completed.exit_code, None,
+        "no accounting store: the exit code is unknown, not 0"
+    );
+    assert_eq!(failed.exit_code, None);
+}
+
+#[test]
+fn blind_unknown_jobs_settle_as_failed_instead_of_polling_forever() {
+    // Issue #244: on a cluster without slurmdbd the live queue empties,
+    // the accounting store knows nothing, and settlement polled
+    // forever. After UNKNOWN_SETTLE_ROUNDS blind rounds the driver
+    // settles the job as Failed with exit code unavailable.
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("solo", 0)]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Unknown));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 0,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: None, // NO timeout: only the guard ends this
+            unknown_settle_grace: std::time::Duration::from_millis(0),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .expect("the blind-settlement guard must end the run");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Failed);
+    assert_eq!(records[0].exit_code, None, "exit code is unknown, not 0");
+}
+
+#[test]
+fn cancel_inflight_cancels_array_elements_by_base_id() {
+    // H4: qdel/bkill must receive the array base id, not {base}_{index}.
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    let d = BackendDriver::new(backend.clone(), DriverConfig::default());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.cancel_inflight(&[
+            (
+                "arr_1".to_string(),
+                "sib_01".to_string(),
+                Some("arr".to_string()),
+            ),
+            (
+                "arr_2".to_string(),
+                "sib_02".to_string(),
+                Some("arr".to_string()),
+            ),
+            ("plain-9".to_string(), "solo".to_string(), None),
+        ]))
+        .unwrap();
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert_eq!(st.cancelled, vec!["arr".to_string(), "plain-9".to_string()]);
+}
+
+#[test]
+fn max_submitted_binds_per_submission_not_per_rule() {
+    // H5: a multi-chunk batch must not overshoot the cap mid-rule.
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 4); // 2 chunks at size 2
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 2,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_millis(300)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(err.to_string().contains("poll timeout"));
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert_eq!(
+        st.submit_count, 1,
+        "the cap binds per submission: only chunk-1 may submit"
+    );
+}
+
+/// One `(rule, job_id, array_base)` submit-hook observation.
+type SubmitObservation = (String, String, Option<String>);
+
+#[test]
+fn on_submit_hook_records_every_accepted_job() {
+    // H6: submit-time checkpoint recording sees each accepted job.
+    // Issue #1427: an array element also carries its base id, the handle
+    // a scheduler that reports arrays only by base polls/cancels.
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let seen: Arc<std::sync::Mutex<Vec<SubmitObservation>>> =
+        Arc::new(std::sync::Mutex::new(vec![]));
+    let hook_seen = seen.clone();
+    let on_submit = move |rule: String, job: String, array_base: Option<String>| {
+        let seen = hook_seen.clone();
+        Box::pin(async move {
+            seen.lock().unwrap().push((rule, job, array_base));
+            Ok(())
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+    };
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &fx._state.path().to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(20),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: Some(Box::new(on_submit)),
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        2,
+        "every accepted job must hit the hook: {seen:?}"
+    );
+    for (rule, job, base) in seen.iter() {
+        assert!(!job.is_empty(), "the hook must carry the element id");
+        assert_eq!(
+            base.as_deref(),
+            job.rsplit_once('_').map(|(b, _)| b),
+            "an array element's hook record must carry its base id ({rule})"
+        );
+    }
+}
+
+// ─── cluster-path audit findings ───────────────────────────────────────
+
+#[test]
+fn same_dependencies_ignores_order() {
+    // The dependency list is assembled from DAG edges + depends_on, so
+    // two instances of one template can carry the same producers in a
+    // different order — and must still group.
+    let a = vec!["prep".to_string(), "qc".to_string()];
+    let b = vec!["qc".to_string(), "prep".to_string()];
+    assert!(same_dependencies(&a, &b));
+    assert!(!same_dependencies(&a, &["prep".to_string()]));
+    assert!(!same_dependencies(
+        &a,
+        &["prep".to_string(), "other".to_string()]
+    ));
+}
+
+#[test]
+fn array_elements_count_against_the_in_flight_cap() {
+    // G8: a single array could blow past max_submitted — 900 elements
+    // under a cap of 50 all left the door in one submission. The chunk
+    // is now cut to the slots that actually remain.
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 6);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_millis(300)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(err.to_string().contains("poll timeout"));
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert_eq!(
+        st.array_sizes,
+        vec![3],
+        "the array must be trimmed to the remaining in-flight quota"
+    );
+    let submitted = events(&fx).iter().filter(|e| e["t"] == "SUBMITTED").count();
+    assert_eq!(submitted, 3, "never more jobs in flight than the cap");
+}
+
+#[test]
+fn second_level_fanout_still_groups_into_one_array() {
+    // G7: instances whose dependency LISTS differ only in order were
+    // never grouped, so every array below the top level submitted one
+    // job per sample.
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    // Same producers, different discovery order.
+    for (name, deps) in [
+        ("sib_01", vec!["prep", "qc"]),
+        ("sib_02", vec!["qc", "prep"]),
+    ] {
+        plan.rules.get_mut(name).unwrap().dependencies =
+            deps.into_iter().map(String::from).collect();
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_millis(200)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert_eq!(st.array_sizes, vec![2], "equal dependency SETS group");
+}
+
+#[test]
+fn pending_jobs_report_a_heartbeat() {
+    // G4: a job parked in PENDING was completely silent — a full
+    // partition was indistinguishable from a hung driver.
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 1);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Pending));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(2),
+            poll_timeout: Some(std::time::Duration::from_millis(200)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(err.to_string().contains("poll timeout"));
+    let waiting = events(&fx)
+        .iter()
+        .filter(|e| e["t"] == "WAITING")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert!(
+        !waiting.is_empty(),
+        "a parked job must produce WAITING heartbeats"
+    );
+    assert!(
+        waiting.iter().all(|e| e["rule"] == "sib_01"
+            && e["reason"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("pending for "))),
+        "heartbeats name the rule and the wait: {waiting:?}"
+    );
+    // Running jobs stay silent: a job that is working needs no nudge.
+    let running = Arc::new(MockBackend::new(true, BackendJobStatus::Running));
+    let fx2 = setup();
+    let d = BackendDriver::new(
+        running,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(2),
+            poll_timeout: Some(std::time::Duration::from_millis(120)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx2.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(
+        !events(&fx2).iter().any(|e| e["t"] == "WAITING"),
+        "a RUNNING job must not emit WAITING heartbeats"
+    );
+}
+
+#[test]
+fn array_job_is_named_after_the_template() {
+    // P7-12: the array presented itself under whichever instance sorted
+    // first, so squeue/sacct reported a job named after one arbitrary
+    // sample.
+    let fx = setup();
+    let wf_toml = r#"
+[workflow]
+name = "arr"
+version = "1.0.0"
+
+[[values]]
+name = "assembler"
+values = ["spades", "megahit"]
+
+[[rules]]
+name = "asm"
+output = ["out/{assembler}.txt"]
+shell = "echo asm > out/{assembler}.txt"
+"#;
+    let wf = fx.workdir.path().join("arr.oxoflow");
+    std::fs::write(&wf, wf_toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build(
+        &config,
+        &dag,
+        fx.workdir.path(),
+        &EnvironmentResolver::new(),
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &fx._state.path().to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let job_sh =
+        std::fs::read_to_string(fx.run_dir.path().join("jobs/asm/chunk-1/job.sh")).unwrap();
+    assert!(
+        job_sh.contains("#SBATCH --job-name=asm\n"),
+        "the array must be named after the template: {job_sh}"
+    );
+    assert!(
+        !job_sh.contains("--job-name=asm_assembler"),
+        "no instance name may leak into the array job name: {job_sh}"
+    );
+}
+
+/// A cancel signal mid-flight cancels every in-flight job (BASE ids for
+/// arrays) and returns a [`OxoFlowError::Cancelled`] carrying the
+/// interrupted records instead of an unreachable success value.
+#[test]
+fn cancel_signal_cancels_inflight_and_returns_cancelled_error() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Running));
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<super::CancelSignal>);
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: Some(cancel_rx),
+            keep_going: false,
+        },
+    );
+    cancel_tx
+        .send(Some(super::CancelSignal {
+            signal_name: "SIGINT",
+            signum: 2,
+        }))
+        .unwrap();
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::Cancelled {
+        message,
+        records,
+        signal_name,
+        exit_code,
+    } = &err
+    else {
+        panic!("expected OxoFlowError::Cancelled, got: {err}");
+    };
+    assert_eq!(signal_name, "SIGINT");
+    assert_eq!(*exit_code, 130);
+    assert!(message.contains("interrupted by SIGINT"));
+    assert_eq!(records.len(), 1);
+    let rec = &records[0];
+    assert_eq!(rec.rule, "only");
+    assert_eq!(rec.status, JobStatus::Failed);
+    assert_eq!(rec.signal, Some(2));
+    assert_eq!(rec.skip_reason.as_deref(), Some("interrupted by SIGINT"));
+    assert_eq!(rec.exit_code, None);
+    assert!(rec.enqueued_at.is_some());
+    assert!(rec.started_at.is_some());
+    assert!(rec.finished_at.is_some());
+    // The in-flight job was actually cancelled at the scheduler.
+    let state = backend.state();
+    let state = state.lock().unwrap();
+    assert_eq!(state.submit_count, 1);
+    assert_eq!(state.cancelled, vec!["job-1"]);
+    // status.json + events.jsonl record the interruption.
+    let status = std::fs::read_to_string(fx.run_dir.path().join("jobs/only/status.json")).unwrap();
+    assert!(status.contains(r#""state":"FAILED""#));
+    let events = std::fs::read_to_string(fx.run_dir.path().join("events.jsonl")).unwrap();
+    assert!(events.contains(r#""t":"FAILED""#));
+    assert!(events.contains("interrupted by SIGINT"));
+}
+
+/// With no signal wired the cancel check is inert: the driver runs to
+/// completion as before.
+#[test]
+fn cancel_channel_absent_runs_to_completion() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "out.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Success);
+    assert!(backend.state().lock().unwrap().cancelled.is_empty());
+}
+
+// ─── issue #1120 / RB-12: HPC secret injection via a private env file ──
+
+/// Recursively walk `dir` and return the first file whose raw bytes
+/// contain `marker` (issue #1258). Reads every file as BYTES so binary
+/// artifacts — checkpoints, scheduler wire files, archives — are covered
+/// too, not only the text scripts a hand-written `!contains` check would
+/// reach. Symlinks are not followed; the walk is iterative so a deep tree
+/// cannot overflow the stack.
+fn find_marker_in_tree(dir: &Path, marker: &str) -> Option<PathBuf> {
+    let needle = marker.as_bytes();
+    if needle.is_empty() {
+        return None;
+    }
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&path) {
+                for entry in entries.flatten() {
+                    stack.push(entry.path());
+                }
+            }
+        } else if meta.is_file()
+            && let Ok(bytes) = std::fs::read(&path)
+            && bytes.windows(needle.len()).any(|w| w == needle)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Assert `marker` is recoverable from nowhere under `dir`, naming the
+/// offending path when it is. The single scanner the RB-12 recoverability
+/// tests (issue #1258) funnel through — a walk of the WHOLE run directory
+/// catches artifacts a per-file assertion would miss.
+fn assert_marker_absent(dir: &Path, marker: &str, what: &str) {
+    if let Some(hit) = find_marker_in_tree(dir, marker) {
+        panic!(
+            "{what}: marker `{marker}` is recoverable from {}",
+            hit.display()
+        );
+    }
+}
+
+/// A single-rule HPC plan whose command embeds a `sensitive = true`
+/// value, routed before the wrapper (the production ordering).
+fn secret_plan(workdir: &Path, sentinel: &str, shell: &str, output: &str) -> ScheduledPlan {
+    let wf_toml =
+        String::from("[workflow]\nname = \"secrets\"\n[[rules]]\nname = \"leak_probe\"\n")
+            + &format!("shell = \"{shell}\"\noutput = [\"{output}\"]\n");
+    let wf = workdir.join("secrets.oxoflow");
+    std::fs::write(&wf, wf_toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    ScheduledPlan::build_with_sensitive(
+        &config,
+        &dag,
+        workdir,
+        &EnvironmentResolver::new(),
+        &HashMap::from([("config.api_token".to_string(), sentinel.to_string())]),
+        &[sentinel.to_string()],
+    )
+    .unwrap()
+}
+
+/// Sentinel regression (ledger RB-12): an HPC job's scheduler-visible
+/// script carries only the `OXO_FLOW_SENSITIVE_0` reference plus the
+/// path of a `0o600` env file the shell sources. The value reaches the
+/// command (proved by the output), and the env file is removed when the
+/// driver observes the job terminal.
+#[test]
+fn hpc_secret_never_reaches_the_script_and_is_removed_on_settle() {
+    let sentinel = "SENTINEL_SECRET_VALUE_A1H";
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = secret_plan(
+        fx.workdir.path(),
+        sentinel,
+        "mkdir -p out && printf '%s' '{config.api_token}' > out/token.txt",
+        "out/token.txt",
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[sentinel.to_string()],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Success);
+
+    // The value reached the command through the env file.
+    let token = std::fs::read_to_string(fx.workdir.path().join("out/token.txt")).unwrap();
+    assert_eq!(
+        token, sentinel,
+        "the routed variable must expand to the value"
+    );
+
+    // The driver's script carries the reference and the env-file path,
+    // never the value.
+    let job_dir = fx.run_dir.path().join("jobs/leak_probe");
+    let script = std::fs::read_to_string(job_dir.join("job.sh")).unwrap();
+    assert!(
+        !script.contains(sentinel),
+        "sentinel leaked into the HPC job script: {script}"
+    );
+    assert!(
+        script.contains("${OXO_FLOW_SENSITIVE_0}"),
+        "the script must carry the routed reference: {script}"
+    );
+    assert!(
+        script.contains("secrets.env"),
+        "the script must source the private env file: {script}"
+    );
+
+    // The scheduler's own copy of the script is equally clean.
+    let sched_script = std::fs::read_to_string(fx._state.path().join("jobs/1/job.sh")).unwrap();
+    assert!(
+        !sched_script.contains(sentinel),
+        "sentinel leaked into the scheduler's script copy: {sched_script}"
+    );
+
+    // The env file is gone once the job is terminal.
+    assert!(
+        !job_dir
+            .join(crate::backend::SENSITIVE_ENV_FILE_NAME)
+            .exists(),
+        "the secret env file must not outlive the job"
+    );
+
+    // Records and status never carry the value either.
+    let status = std::fs::read_to_string(job_dir.join("status.json")).unwrap();
+    assert!(
+        !status.contains(sentinel),
+        "sentinel leaked into status.json"
+    );
+    let events = std::fs::read_to_string(fx.run_dir.path().join("events.jsonl")).unwrap();
+    assert!(
+        !events.contains(sentinel),
+        "sentinel leaked into events.jsonl"
+    );
+}
+
+/// Cancellation path (ledger RB-12): the env file is swept when the run
+/// ends, and neither the script nor the scheduler's copy carries the
+/// value.
+#[test]
+fn cancelled_hpc_job_leaves_no_recoverable_secret() {
+    let sentinel = "SENTINEL_CANCELLED_VALUE_K7";
+    let fx = setup();
+    let mut plan = secret_plan(
+        fx.workdir.path(),
+        sentinel,
+        "mkdir -p out && test -n '{config.api_token}' && touch out/started && sleep 30",
+        "out/started",
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<CancelSignal>);
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &fx._state.path().to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: Some(cancel_rx),
+            keep_going: false,
+        },
+    );
+    // Give the driver time to submit and start the job, then interrupt.
+    let signaller = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        cancel_tx
+            .send(Some(CancelSignal {
+                signal_name: "SIGINT",
+                signum: 2,
+            }))
+            .unwrap();
+    });
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[sentinel.to_string()],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    signaller.join().unwrap();
+    assert!(
+        matches!(err, OxoFlowError::Cancelled { .. }),
+        "expected an interrupt, got: {err}"
+    );
+
+    let job_dir = fx.run_dir.path().join("jobs/leak_probe");
+    let script = std::fs::read_to_string(job_dir.join("job.sh")).unwrap();
+    assert!(
+        !script.contains(sentinel),
+        "sentinel leaked into job.sh: {script}"
+    );
+    assert!(
+        !job_dir
+            .join(crate::backend::SENSITIVE_ENV_FILE_NAME)
+            .exists(),
+        "the secret env file must be swept on the cancel path"
+    );
+    let sched = std::fs::read_to_string(fx._state.path().join("jobs/1/job.sh")).unwrap();
+    assert!(
+        !sched.contains(sentinel),
+        "sentinel leaked into the scheduler's script copy: {sched}"
+    );
+    let status = std::fs::read_to_string(job_dir.join("status.json")).unwrap();
+    assert!(
+        !status.contains(sentinel),
+        "sentinel leaked into status.json"
+    );
+}
+
+/// Restart path (ledger RB-12): a run directory left behind by a killed
+/// driver may hold an env file; the next driver sweeps it before any
+/// submission, so a resume never leaves a recoverable value.
+#[test]
+fn driver_startup_sweeps_stale_secret_env_files() {
+    let fx = setup();
+    let stale_dir = fx.run_dir.path().join("jobs/stale_rule");
+    std::fs::create_dir_all(&stale_dir).unwrap();
+    let stale = stale_dir.join(crate::backend::SENSITIVE_ENV_FILE_NAME);
+    std::fs::write(&stale, "export OXO_FLOW_SENSITIVE_0='stale-secret'\n").unwrap();
+
+    let (d, _) = driver(&fx);
+    let mut plan = chain_plan(fx.workdir.path(), &[("only", "echo ok", "ok.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert!(
+        !stale.exists(),
+        "a stale secret env file must be removed by the startup sweep"
+    );
+}
+
+/// Array path (ledger RB-12): one env file per chunk, sourced by every
+/// per-index command file, removed once the whole array settles.
+#[test]
+fn hpc_array_chunk_secret_env_file_is_sourced_and_removed() {
+    let sentinel = "SENTINEL_ARRAY_VALUE_P2";
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let wf_toml = r#"
+[workflow]
+name = "secret-array"
+[[values]]
+name = "assembler"
+values = ["spades", "megahit"]
+[[rules]]
+name = "asm"
+output = ["out/{assembler}.txt"]
+shell = "mkdir -p out && printf '%s' '{config.api_token}' > out/{assembler}.txt"
+"#;
+    let wf = fx.workdir.path().join("arr.oxoflow");
+    std::fs::write(&wf, wf_toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build_with_sensitive(
+        &config,
+        &dag,
+        fx.workdir.path(),
+        &EnvironmentResolver::new(),
+        &HashMap::from([("config.api_token".to_string(), sentinel.to_string())]),
+        &[sentinel.to_string()],
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[sentinel.to_string()],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|r| r.status == JobStatus::Success));
+
+    // Both elements received the value through the shared env file.
+    for assembler in ["spades", "megahit"] {
+        let out = std::fs::read_to_string(fx.workdir.path().join(format!("out/{assembler}.txt")))
+            .unwrap();
+        assert_eq!(out, sentinel);
+    }
+
+    let chunk_dir = fx.run_dir.path().join("jobs/asm/chunk-1");
+    let job_sh = std::fs::read_to_string(chunk_dir.join("job.sh")).unwrap();
+    assert!(
+        !job_sh.contains(sentinel),
+        "sentinel leaked into the array script"
+    );
+    for index in [1, 2] {
+        let cmd = std::fs::read_to_string(chunk_dir.join(format!("cmd.{index}.sh"))).unwrap();
+        assert!(
+            !cmd.contains(sentinel),
+            "sentinel leaked into cmd.{index}.sh: {cmd}"
+        );
+        assert!(
+            cmd.contains("secrets.env"),
+            "the per-index command must source the private env file: {cmd}"
+        );
+        assert!(
+            cmd.contains("${OXO_FLOW_SENSITIVE_0}"),
+            "the per-index command must carry the routed reference: {cmd}"
+        );
+    }
+    assert!(
+        !chunk_dir
+            .join(crate::backend::SENSITIVE_ENV_FILE_NAME)
+            .exists(),
+        "the array's env file must be removed once every element settled"
+    );
+    let sched = std::fs::read_to_string(fx._state.path().join("jobs/1_1/job.sh")).unwrap();
+    assert!(
+        !sched.contains(sentinel),
+        "sentinel leaked into the scheduler's array script copy: {sched}"
+    );
+}
+
+/// Artifact inspection (ledger RB-12, issue #1258): after a normal HPC
+/// run, the sentinel is recoverable from NOWHERE in the run directory or
+/// the scheduler's own state directory — checked by recursively reading
+/// every file as bytes, so a stray copy in any artifact (job script,
+/// status, events, checkpoint, scheduler wire file) fails the test with
+/// the offending path named. This is the exit-evidence bullet RB-12 was
+/// still missing: "artifact inspection ... prove no secret is recoverable",
+/// not a per-file `!contains` on the files the author happened to think of.
+#[test]
+fn inspected_run_tree_holds_no_recoverable_secret() {
+    let sentinel = "SENTINEL_INSPECTED_VALUE_N5W";
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let mut plan = secret_plan(
+        fx.workdir.path(),
+        sentinel,
+        "mkdir -p out && printf '%s' '{config.api_token}' > out/token.txt",
+        "out/token.txt",
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[sentinel.to_string()],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Success);
+
+    // The route is still real: the value reached the command.
+    let token = std::fs::read_to_string(fx.workdir.path().join("out/token.txt")).unwrap();
+    assert_eq!(token, sentinel);
+
+    // Whole-tree inspection, not a chosen-file list.
+    assert_marker_absent(fx.run_dir.path(), sentinel, "run directory after success");
+    assert_marker_absent(fx._state.path(), sentinel, "mock scheduler state");
+
+    // The container-wrapper and cloud-adapter renderers are covered by
+    // this same value-absence contract in `crate::backend::mod.rs`
+    // (`build_with_sensitive_routes_before_the_container_wrapper` and the
+    // cloud-body tests): the wrapper forwards the reference by NAME only.
+    // The one deliberate exception is a literal docker bind-mount whose
+    // SOURCE PATH contains the value (issue #1177) — a bind mount cannot
+    // be expressed without the runtime seeing the path; that is the
+    // documented docker-only caveat, not a regression. Those are unit
+    // renderer tests; the live end-to-end campaign is CL-05 / #1158.
+}
+
+/// Restart path (ledger RB-12, issue #1258): a run directory left behind
+/// by a killed driver holds a populated env file AND a checkpoint; the
+/// next driver sweeps the stale secret before any submission, and the
+/// whole tree is value-free afterwards.
+#[test]
+fn restarted_run_tree_sweeps_seeded_secret_and_checkpoint() {
+    let stale_secret = "SENTINEL_STALE_VALUE_R8Q";
+    let fresh_secret = "SENTINEL_FRESH_VALUE_T2K";
+    let fx = setup();
+
+    // Simulate the crashed predecessor: a populated env file (the ONLY
+    // artifact the route ever puts the value into) plus the checkpoint it
+    // left behind, under the same run directory the new driver reuses.
+    // The checkpoint is seeded with ordinary state — the real checkpoint
+    // never carries the routed value, and this test must not manufacture a
+    // leak the engine cannot produce.
+    // The predecessor dir uses a rule name the fresh plan does NOT touch.
+    // If both shared `jobs/leak_probe/`, the fresh run would overwrite this
+    // very path and its own settle would remove it, so the test would pass
+    // even with the startup sweep deleted — proving nothing.
+    let stale_dir = fx.run_dir.path().join("jobs/stale_leak_probe");
+    std::fs::create_dir_all(&stale_dir).unwrap();
+    std::fs::write(
+        stale_dir.join(crate::backend::SENSITIVE_ENV_FILE_NAME),
+        format!("export OXO_FLOW_SENSITIVE_0='{stale_secret}'\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        fx.run_dir.path().join("checkpoint.json"),
+        "{\"rules\":{\"leak_probe\":{\"status\":\"Running\"}}}\n",
+    )
+    .unwrap();
+
+    // The restart re-runs the rule with a fresh sentinel; the driver's
+    // startup sweep must remove the predecessor's env file first.
+    let (d, _) = driver(&fx);
+    let mut plan = secret_plan(
+        fx.workdir.path(),
+        fresh_secret,
+        "mkdir -p out && printf '%s' '{config.api_token}' > out/token.txt",
+        "out/token.txt",
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+
+    // Observe the tree MID-RUN. A post-run assertion cannot tell the
+    // startup sweep (driver.rs:365) from the end-of-run backstop
+    // (driver.rs:367): both walk `jobs/` and remove `secrets.env`, and
+    // both finish before `run()` returns, so either one alone would
+    // satisfy it. The submit hook fires after the startup sweep and while
+    // the run is still live — a stale file still present at submit proves
+    // the startup sweep failed.
+    let stale_probe = stale_dir.join(crate::backend::SENSITIVE_ENV_FILE_NAME);
+    let seen_at_submit: Arc<std::sync::Mutex<Option<bool>>> = Arc::new(std::sync::Mutex::new(None));
+    let probe_slot = seen_at_submit.clone();
+    let on_submit = move |_rule: String, _job: String, _base: Option<String>| {
+        let path = stale_probe.clone();
+        let slot = probe_slot.clone();
+        Box::pin(async move {
+            *slot.lock().unwrap() = Some(path.exists());
+            Ok(())
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+    };
+
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[fresh_secret.to_string()],
+                on_submit: Some(Box::new(on_submit)),
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Success);
+
+    // Neither the predecessor's stale value nor the new value survives
+    // anywhere in the reused tree. The sweep removes only `secrets.env`
+    // files; the seeded checkpoint is never deleted, but it is value-free
+    // by construction, so the whole-tree walk finds nothing.
+    assert_marker_absent(fx.run_dir.path(), stale_secret, "restarted run tree");
+    assert_marker_absent(fx.run_dir.path(), fresh_secret, "restarted run tree");
+
+    // The load-bearing assertion: the predecessor's env file was already
+    // gone when the new job was submitted — the startup sweep removed it,
+    // not the end-of-run backstop.
+    assert_eq!(
+        *seen_at_submit.lock().unwrap(),
+        Some(false),
+        "the predecessor's env file must already be gone at submission time"
+    );
+    assert!(
+        !stale_dir
+            .join(crate::backend::SENSITIVE_ENV_FILE_NAME)
+            .exists(),
+        "the predecessor's env file must be swept before resubmission"
+    );
+}
+
+/// Cancellation path, whole-tree form (ledger RB-12, issue #1258):
+/// interrupt a live job and prove the value is recoverable from nowhere
+/// — not only the script and env file the narrower cancel test checks.
+#[test]
+fn cancelled_run_tree_holds_no_recoverable_secret() {
+    let sentinel = "SENTINEL_CANCEL_TREE_VALUE_B4M";
+    let fx = setup();
+    let mut plan = secret_plan(
+        fx.workdir.path(),
+        sentinel,
+        "mkdir -p out && test -n '{config.api_token}' && touch out/started && sleep 30",
+        "out/started",
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<CancelSignal>);
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &fx._state.path().to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: Some(cancel_rx),
+            keep_going: false,
+        },
+    );
+    let signaller = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        cancel_tx
+            .send(Some(CancelSignal {
+                signal_name: "SIGINT",
+                signum: 2,
+            }))
+            .unwrap();
+    });
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[sentinel.to_string()],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    signaller.join().unwrap();
+    assert!(
+        matches!(err, OxoFlowError::Cancelled { .. }),
+        "expected an interrupt, got: {err}"
+    );
+
+    assert_marker_absent(fx.run_dir.path(), sentinel, "cancelled run tree");
+    assert_marker_absent(
+        fx._state.path(),
+        sentinel,
+        "mock scheduler state after cancel",
+    );
+}
