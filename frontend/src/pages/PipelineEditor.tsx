@@ -1,602 +1,81 @@
-import { useCallback, useEffect, useMemo, useState, useRef, lazy, Suspense } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Play, CheckCircle, AlertCircle, Undo2, Redo2, Save, Wand2, Blocks, History, Maximize2, Minimize2, PanelLeftOpen, PanelLeftClose, Sparkles, Shield, FileSpreadsheet, AlignLeft, X, Upload } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, describeApiError } from '../api/client';
-import type { DagJson, KnowledgeTool, SamplesheetParseResponse, UploadedFileEntry, ValidateResponse, VerifyDataResponse } from '../api/types';
 import ChatUI from '../components/ChatUI';
 import ErrorBoundary from '../components/ErrorBoundary';
 import ToolPalette from '../components/ToolPalette';
 import RuleInspector from '../components/RuleInspector';
-import RunDialog, { type RunOptions } from '../components/RunDialog';
+import RunDialog from '../components/RunDialog';
 import GuidedRuleBuilder from '../components/GuidedRuleBuilder';
 import { usePipelineSession } from '../context/PipelineSession';
 import { useI18n, getLocale } from '../context/I18n';
-import { scanTomlTopLevelSections, splitSectionStatements } from '../utils/tomlSections';
-import { detectGuidedUnsupported } from '../utils/guidedSafety';
-import { diffLines, summarizeDiff } from '../utils/tomlDiff';
+import { useEditorView } from '../hooks/useEditorView';
+import { useEditorSession } from '../hooks/useEditorSession';
+import { useAiProposals } from '../hooks/useAiProposals';
+import { useEditorPanels } from '../hooks/useEditorPanels';
 
 // Lazy: guided mode (the default) never mounts these, so @xyflow/react,
 // d3-dag and CodeMirror stay out of the initial editor load (issue #79).
 const WorkflowCanvas = lazy(() => import('../components/WorkflowCanvas'));
 const TomlEditor = lazy(() => import('../components/TomlEditor'));
 
-const DEFAULT_TOML = `[workflow]
-name = "my-pipeline"
-version = "1.0.0"
-description = "A sample bioinformatics pipeline"
-
-[[rules]]
-name = "fastqc"
-input = ["{sample}.fastq.gz"]
-output = ["qc/{sample}_fastqc.html"]
-shell = "fastqc {input} -o qc/"
-threads = 2
-
-[[rules]]
-name = "align"
-input = ["{sample}.fastq.gz"]
-output = ["bam/{sample}.bam"]
-shell = "bwa mem ref/genome.fa {input} > {output}"
-threads = 8
-`;
-
-interface InspectorState {
-  ruleName: string;
-  rule: Record<string, unknown> | null;
-}
-
-// UX-05 (issue #1147): AI-generated workflow output is staged here as a
-// PROPOSAL. Nothing from the AI is written into editor state until the user
-// accepts the shown diff — a chat round used to overwrite unsaved work.
-interface AiProposal {
-  id: string;
-  toml: string;
-  /** Stable 1-based staging ordinal within the current queue batch; the
-   *  panel label keeps it when earlier proposals are applied/discarded. */
-  seq: number;
-  validation?: unknown;
-  pipelineId?: string;
-  receivedAt: number;
-}
-
-// UX-03 (issue #1145): the validation verdict is fail-closed. `unavailable`
-// records that the validation REQUEST failed (network/5xx) — the document was
-// never judged, which is not the same as passing. It always ships with
-// `valid: false` so a stale success can never keep the Run affordances
-// enabled; only a genuinely successful validation clears it.
-interface ValidationState {
-  valid: boolean;
-  errors: Array<{ code: string; message: string; rule: string | null; suggestion: string | null; line?: number | null }>;
-  unavailable?: boolean;
-}
-
-type LeftTab = 'assistant' | 'palette' | 'history';
-
-interface EngineFormState {
-  minFreeDisk: string;
-  reclaimFreeDisk: string;
-  tmpDir: string;
-  protectedTrees: string;
-}
-
-// Escape a value for safe interpolation into a TOML basic string ("...").
-function escapeTomlBasicString(value: string): string {
-  let out = '';
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i];
-    const code = value.charCodeAt(i);
-    if (ch === '\\') out += '\\\\';
-    else if (ch === '"') out += '\\"';
-    else if (code === 0x08) out += '\\b';
-    else if (ch === '\t') out += '\\t';
-    else if (ch === '\n') out += '\\n';
-    else if (code === 0x0c) out += '\\f';
-    else if (ch === '\r') out += '\\r';
-    else if (code < 0x20 || code === 0x7f) out += `\\u${code.toString(16).padStart(4, '0')}`;
-    else out += ch;
-  }
-  return out;
-}
-
-function hasControlOrNewline(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code === 0x0a || code === 0x0d || (code < 0x20 && code !== 0x09) || code === 0x7f) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// scanTomlTopLevelSections / splitSectionStatements live in
-// ../utils/tomlSections so the guided rule builder can reuse the exact same
-// section scanning when it splices card edits back into the document.
-
-function insertBeforeFirstRuleSection(toml: string, snippet: string): string {
-  const sections = scanTomlTopLevelSections(toml);
-  const firstRule = sections.find((s) => s.isArrayTable && s.name === 'rules');
-  if (!firstRule) {
-    return `${toml.trimEnd()}\n\n${snippet}\n`;
-  }
-  const before = toml.slice(0, firstRule.headerLineStart).trimEnd();
-  const after = toml.slice(firstRule.headerLineStart);
-  return before ? `${before}\n\n${snippet}\n\n${after}` : `${snippet}\n\n${after}`;
-}
-
-function unescapeTomlBasicString(raw: string): string {
-  return raw.replace(/\\(["\\btnfr])/g, (_, ch: string) => {
-    switch (ch) {
-      case '"': return '"';
-      case '\\': return '\\';
-      case 'b': return '\b';
-      case 't': return '\t';
-      case 'n': return '\n';
-      case 'f': return '\f';
-      case 'r': return '\r';
-      default: return ch;
-    }
-  });
-}
-
-function readEngineFormFromToml(toml: string): EngineFormState {
-  const sections = scanTomlTopLevelSections(toml);
-  const engineSec = sections.find((s) => !s.isArrayTable && s.name === 'engine');
-  if (!engineSec) {
-    return { minFreeDisk: '20G', reclaimFreeDisk: '50G', tmpDir: '', protectedTrees: '' };
-  }
-  const body = toml.slice(engineSec.bodyStart, engineSec.end);
-  const stmts = splitSectionStatements(body);
-  let minFreeDisk = '';
-  let reclaimFreeDisk = '';
-  let tmpDir = '';
-  let protectedTrees = '';
-  for (const stmt of stmts) {
-    const m = stmt.match(/^[ \t]*(min_free_disk|reclaim_free_disk|tmp_dir|protected_data_trees)[ \t]*=[ \t]*([\s\S]*)$/);
-    if (!m) continue;
-    const key = m[1];
-    const rhs = m[2].trim();
-    if (key === 'protected_data_trees') {
-      const items: string[] = [];
-      const strRe = /"((?:\\.|[^"\\])*)"/g;
-      let sm: RegExpExecArray | null;
-      while ((sm = strRe.exec(rhs)) !== null) {
-        items.push(unescapeTomlBasicString(sm[1]));
-      }
-      protectedTrees = items.join(', ');
-    } else {
-      const sm = rhs.match(/^"((?:\\.|[^"\\])*)"/);
-      const val = sm ? unescapeTomlBasicString(sm[1]) : '';
-      if (key === 'min_free_disk') minFreeDisk = val;
-      else if (key === 'reclaim_free_disk') reclaimFreeDisk = val;
-      else if (key === 'tmp_dir') tmpDir = val;
-    }
-  }
-  return { minFreeDisk, reclaimFreeDisk, tmpDir, protectedTrees };
-}
-
-function mergeEngineSettingsIntoToml(toml: string, form: EngineFormState): { nextToml: string; engineBlock: string } {
-  const trees = form.protectedTrees.split(',').map((s) => s.trim()).filter(Boolean);
-  const managedOrder = ['min_free_disk', 'reclaim_free_disk', 'tmp_dir', 'protected_data_trees'] as const;
-  const managedValues: Record<(typeof managedOrder)[number], string | null> = {
-    min_free_disk: form.minFreeDisk.trim() ? `"${escapeTomlBasicString(form.minFreeDisk.trim())}"` : null,
-    reclaim_free_disk: form.reclaimFreeDisk.trim() ? `"${escapeTomlBasicString(form.reclaimFreeDisk.trim())}"` : null,
-    tmp_dir: form.tmpDir.trim() ? `"${escapeTomlBasicString(form.tmpDir.trim())}"` : null,
-    protected_data_trees: trees.length > 0 ? `[${trees.map((p) => `"${escapeTomlBasicString(p)}"`).join(', ')}]` : null,
-  };
-
-  const sections = scanTomlTopLevelSections(toml);
-  const engineSec = sections.find((s) => !s.isArrayTable && s.name === 'engine');
-  if (!engineSec) {
-    const lines: string[] = ['[engine]'];
-    for (const key of managedOrder) {
-      if (managedValues[key] !== null) {
-        lines.push(`${key} = ${managedValues[key]}`);
-      }
-    }
-    const engineBlock = lines.join('\n');
-    return {
-      nextToml: insertBeforeFirstRuleSection(toml, engineBlock),
-      engineBlock,
-    };
-  }
-
-  const body = toml.slice(engineSec.bodyStart, engineSec.end);
-  const stmts = splitSectionStatements(body);
-  const handled = new Set<string>();
-  const outStmts: string[] = [];
-
-  for (const stmt of stmts) {
-    const m = stmt.match(/^[ \t]*(min_free_disk|reclaim_free_disk|tmp_dir|protected_data_trees)[ \t]*=/);
-    if (m) {
-      const key = m[1] as (typeof managedOrder)[number];
-      if (!handled.has(key) && managedValues[key] !== null) {
-        outStmts.push(`${key} = ${managedValues[key]}`);
-      }
-      handled.add(key);
-    } else {
-      outStmts.push(stmt);
-    }
-  }
-
-  while (outStmts.length > 0 && outStmts[outStmts.length - 1].trim() === '') {
-    outStmts.pop();
-  }
-
-  for (const key of managedOrder) {
-    if (!handled.has(key) && managedValues[key] !== null) {
-      outStmts.push(`${key} = ${managedValues[key]}`);
-    }
-  }
-
-  const headerLine = toml.slice(engineSec.headerLineStart, engineSec.bodyStart).trimEnd();
-  const engineBlock = [headerLine, ...outStmts].join('\n');
-  const hasFollowingSection = engineSec.end < toml.length;
-  const newBody = outStmts.length > 0
-    ? `${outStmts.join('\n')}${hasFollowingSection ? '\n\n' : '\n'}`
-    : hasFollowingSection ? '\n' : '';
-  const nextToml = `${toml.slice(0, engineSec.bodyStart)}${newBody}${toml.slice(engineSec.end)}`;
-  return { nextToml, engineBlock };
-}
-
 export default function PipelineEditor() {
   const session = usePipelineSession();
   const { lang, t } = useI18n();
   const locale = getLocale(lang);
-  const [toml, setToml] = useState(() => session.state.pipelineToml || DEFAULT_TOML);
-  const [dagJson, setDagJson] = useState<DagJson | null>(() => session.state.dagData);
-  const [validation, setValidation] = useState<ValidationState | null>(null);
-  const [showErrors, setShowErrors] = useState(false);
-  // Monotonic edit sequence: debounced validation and canvas edits resolve
-  // out of order — only the latest request may apply its result (issue #79
-  // P1-09: stale responses interleaved content into garbled state).
-  const editSeq = useRef(0);
-  const [running, setRunning] = useState(false);
-  const [pipelineId] = useState(() => 'draft-' + Math.random().toString(36).slice(2, 9));
-  // UX-05 (issue #1147): pending AI proposals, oldest first. The displayed
-  // proposal is `activeProposalId` when set, else the FIRST pending one — so
-  // a second proposal arriving while one is pending is appended, never
-  // silently swapped in. Accept/discard are the only ways state leaves here.
-  const [proposals, setProposals] = useState<AiProposal[]>([]);
-  const [activeProposalId, setActiveProposalId] = useState<string | null>(null);
-  const activeProposal = proposals.find((p) => p.id === activeProposalId) ?? proposals[0] ?? null;
-  // Highest staging ordinal still pending: the label of a queued proposal
-  // does not shift when an earlier one is applied/discarded.
-  const proposalBatchTotal = proposals.reduce((max, p) => Math.max(max, p.seq), 0);
-  const [leftTab, setLeftTab] = useState<LeftTab>('palette');
-  const [inspector, setInspector] = useState<InspectorState | null>(null);
-  const [showRunDialog, setShowRunDialog] = useState(false);
-  // Guided vs Power modes (issue #82 P1-5): form-based rule cards by
-  // default; the canvas + TOML view for power users. The choice persists.
-  const [highlightLine, setHighlightLine] = useState<number | null>(null);
-  const [viewMode, setViewMode] = useState<'guided' | 'canvas'>(() =>
-    localStorage.getItem('oxo_editor_mode') === 'canvas' ? 'canvas' : 'guided',
-  );
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
-  const toggleFullscreen = () => {
-    const next = !fullscreen;
-    setFullscreen(next);
-    if (next && !document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => { /* ignore */ });
-    } else if (!next && document.fullscreenElement) {
-      document.exitFullscreen().catch(() => { /* ignore */ });
-    }
-  };
-  const switchViewMode = (mode: 'guided' | 'canvas') => {
-    localStorage.setItem('oxo_editor_mode', mode);
-    setViewMode(mode);
-  };
-
-  // Issue #1143 (audit UX-01): the guided form cannot represent advanced
-  // TOML constructs. The builder renders a refusal instead of editable
-  // cards, and the guided Save path below refuses to run — the same
-  // detector drives both so the message and the guard cannot drift.
-  const guidedUnsupported = useMemo(() => detectGuidedUnsupported(toml), [toml]);
-
-  // Guided mode has no canvas toolbar, so expose the same Run/Dry-Run entry
-  // points and switch the user into Canvas + TOML before opening the dialog.
-  const openRunDialogFromGuided = () => {
-    switchViewMode('canvas');
-    setShowRunDialog(true);
-  };
-  const [revisions, setRevisions] = useState<Array<{ id: string; version: string; actor: string; created_at: string }> | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [showDataModal, setShowDataModal] = useState(() => searchParams.get('modal') === 'data');
-  const [showEngineModal, setShowEngineModal] = useState(() => searchParams.get('modal') === 'engine');
-  const [dataTab, setDataTab] = useState<'sheet' | 'upload' | 'verify'>('sheet');
-  const [sheetText, setSheetText] = useState('sample,fastq_r1,fastq_r2\nS1,data/S1_R1.fq.gz,data/S1_R2.fq.gz\nS2,data/S2_R1.fq.gz,data/S2_R2.fq.gz');
-  const [sheetParsed, setSheetParsed] = useState<SamplesheetParseResponse | null>(null);
-  const [uploadedFiles, setUploadedFiles] = useState<UploadedFileEntry[]>([]);
-  const [verifyTree, setVerifyTree] = useState('inputs');
-  const [verifyMd5, setVerifyMd5] = useState('');
-  const [verifyRes, setVerifyRes] = useState<VerifyDataResponse | null>(null);
-  const [engineForm, setEngineForm] = useState<EngineFormState>(() => readEngineFormFromToml(toml));
-  const fileUploadRef = useRef<HTMLInputElement>(null);
 
-  // React to `?modal=data|engine` changes even when PipelineEditor is already mounted.
-  const modalParam = searchParams.get('modal');
-  const [lastModalParam, setLastModalParam] = useState(modalParam);
-  if (lastModalParam !== modalParam) {
-    setLastModalParam(modalParam);
-    if (modalParam === 'data') {
-      setShowDataModal(true);
-      setShowEngineModal(false);
-    } else if (modalParam === 'engine') {
-      setEngineForm(readEngineFormFromToml(toml));
-      setShowEngineModal(true);
-      setShowDataModal(false);
-    }
-  }
+  const view = useEditorView();
+  const editor = useEditorSession({
+    session,
+    t,
+    navigate,
+    searchParams,
+    viewMode: view.viewMode,
+    setShowRunDialog: view.setShowRunDialog,
+  });
+  const aiProposalQueue = useAiProposals({
+    t,
+    currentToml: editor.toml,
+    applyToml: editor.applyToml,
+    notify: session.setRunResult,
+  });
+  const panels = useEditorPanels({
+    toml: editor.toml,
+    setToml: editor.setToml,
+    searchParams,
+    t,
+    notify: session.setRunResult,
+  });
 
-  // Load a template or a saved pipeline when navigated with
-  // ?template=<id> / ?pipeline=<id> (dashboard quick-start, My Pipelines).
-  useEffect(() => {
-    const templateId = searchParams.get('template');
-    const pipelineId = searchParams.get('pipeline');
-    if (pipelineId) {
-      let cancelled = false;
-      api
-        .getPipeline(pipelineId)
-        .then((pl) => {
-          if (cancelled) return;
-          setToml(pl.toml_content);
-          session.setRunResult({
-            message: t('editor.load.opened').replace('{{name}}', pl.name),
-            type: 'success',
-          });
-        })
-        .catch((err: unknown) => {
-          const msg = describeApiError(err, t('editor.load.notFound'));
-          session.setRunResult({ message: t('editor.load.failed').replace('{{error}}', msg), type: 'error' });
-        });
-      return () => {
-        cancelled = true;
-      };
-    }
-    if (!templateId) return;
-    let cancelled = false;
-    api
-      .getTemplate(templateId)
-      .then((tpl) => {
-        if (cancelled || !tpl.toml_content) return;
-        setToml(tpl.toml_content);
-        session.setRunResult({
-          message: t('editor.template.loaded').replace('{{name}}', tpl.name),
-          type: 'success',
-        });
-      })
-      .catch((err: unknown) => {
-        const msg = describeApiError(err, t('editor.template.notFound'));
-        session.setRunResult({ message: t('editor.template.failed').replace('{{error}}', msg), type: 'error' });
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
-
-  // Sync TOML and DAG to the session context.
-  useEffect(() => {
-    if (session.state.pipelineToml !== toml) session.setPipelineToml(toml);
-  }, [toml, session]);
-  useEffect(() => {
-    if (dagJson && session.state.dagData !== dagJson) session.setDagData(dagJson);
-  }, [dagJson, session]);
-
-  // UX-03 (issue #1145): a validation request that FAILS is not a validation.
-  // The verdict is unknown, so the prior result is invalidated instead of kept
-  // (the audit baseline retained it, leaving a green "Valid" badge and an
-  // enabled Run button on content that was never validated).
-  const markValidationUnavailable = useCallback((reason: string) => {
-    setValidation({
-      valid: false,
-      unavailable: true,
-      errors: [{ code: 'VALIDATION_UNAVAILABLE', message: reason, rule: null, suggestion: null }],
-    });
-  }, []);
-
-  const updateDag = useCallback(async (content: string) => {
-    const seq = ++editSeq.current;
-    try {
-      const [dag, val] = await Promise.all([api.buildDag(content), api.validate(content)]);
-      if (seq !== editSeq.current) return; // a newer edit superseded this one
-      setDagJson(dag);
-      setValidation(val);
-    } catch (err: unknown) {
-      if (seq !== editSeq.current) return; // a newer edit owns the outcome
-      const msg = describeApiError(err, t('common.unknownError'));
-      markValidationUnavailable(msg);
-    }
-  }, [t, markValidationUnavailable]);
-
-  // Debounced buildDag+validate runs in both view modes: guided mode gates
-  // its Run/Dry-Run buttons on `validation`, which nothing else populates
-  // (in canvas mode it also keeps the DAG panel in sync).
-  useEffect(() => {
-    const timer = setTimeout(() => updateDag(toml), 300);
-    return () => clearTimeout(timer);
-  }, [toml, updateDag]);
-
-  const handleRun = async (dryRun = false, options: RunOptions = { maxJobs: 4, keepGoing: false, samples: [], targets: [] }) => {
-    // UX-03 (issue #1145): the buttons gate on `validation?.valid`, but the
-    // Run dialog can already be open when a validation request fails. Refuse
-    // to launch from a missing/unavailable/stale verdict (fail closed).
-    if (!validation?.valid) {
-      setShowRunDialog(false);
-      session.setRunResult({ message: t('editor.runBlockedUnvalidated'), type: 'error' });
-      return;
-    }
-    setRunning(true);
-    try {
-      // Issue #79 P1-12: runs launched from an opened saved pipeline must
-      // carry its pipeline_id so the backend reuses the persistent workdir —
-      // checkpoint invalidation then skips up-to-date rules (incremental
-      // reruns) instead of rebuilding everything from a fresh sandbox.
-      const pipelineId = searchParams.get('pipeline') ?? undefined;
-      const res = await api.createRun(toml, {
-        max_jobs: options.maxJobs,
-        dry_run: dryRun,
-        keep_going: options.keepGoing,
-        samples: options.samples,
-        targets: options.targets,
-        pipeline_id: pipelineId,
-        cluster_id: options.clusterId,
-        provenance: options.provenance,
-        allow_protected_drift: options.allowProtectedDrift,
-        config_overrides: options.configOverrides?.length ? options.configOverrides : undefined,
-      });
-      session.setRunResult({
-        runId: res.run_id,
-        message: t('editor.runStarted')
-          .replace('{{kind}}', dryRun ? t('editor.dryRunBtn') : t('editor.run'))
-          .replace('{{id}}', res.run_id.slice(0, 8))
-          .replace('{{rules}}', String(res.execution_plan.total_rules))
-          .replace('{{secs}}', String(res.estimated_resources.estimated_duration_secs)),
-        type: 'success',
-      });
-      if (!dryRun && res.run_id) {
-        session.setActiveRunId(res.run_id);
-        navigate(`/runs/${res.run_id}`);
-      }
-    } catch (err: unknown) {
-      // describeApiError surfaces the backend's detail/suggestion hints
-      // (the structured-error contract used to die in the UI, audit #653).
-      const msg = describeApiError(err, t('editor.runStartFailed'));
-      session.setRunResult({ message: t('editor.errorPrefix').replace('{{message}}', msg), type: 'error' });
-    }
-    setRunning(false);
-  };
-
-  // Every canvas/inspector/palette edit runs through the backend command API;
-  // the returned canonical TOML replaces the local state (single source of
-  // truth). Returns that TOML, or null when the edit was superseded/failed,
-  // so callers can chain edits against the latest content.
-  const runEdit = async (operation: string, payload: Record<string, unknown>, baseToml = toml): Promise<string | null> => {
-    const seq = ++editSeq.current;
-    try {
-      const res = await api.dagCommand(pipelineId, baseToml, operation, payload);
-      if (seq !== editSeq.current) return null; // superseded by a newer edit
-      setToml(res.toml_content);
-      const errors = res.validation_errors ?? [];
-      if (!res.success && errors.length > 0) {
-        session.setRunResult({ message: t('editor.validationFailed').replace('{{errors}}', errors.join('; ')), type: 'error' });
-      }
-      return res.toml_content;
-    } catch (err: unknown) {
-      const msg = err instanceof Error && err.message ? err.message : t('common.unknownError');
-      session.setRunResult({ message: t('editor.editFailed').replace('{{error}}', msg), type: 'error' });
-      return null;
-    }
-  };
-
-  // Resolve to whether the edit actually applied (`runEdit` returns null for
-  // a rejected or superseded edit) so the Metro keyboard flow can announce
-  // the settled outcome instead of guessing success.
-  const handleConnect = async (from: string, to: string): Promise<boolean> =>
-    (await runEdit('connect', { from, to })) !== null;
-  // Same chaining rule as handleRemove: every edit posts the whole TOML, so
-  // parallel disconnects would race and only the last one would survive.
-  const handleDisconnect = async (edges: Array<{ from: string; to: string }>) => {
-    let current = toml;
-    for (const { from, to } of edges) {
-      const next = await runEdit('disconnect', { from, to }, current);
-      if (next === null) return; // superseded or failed — stop the chain
-      current = next;
-    }
-  };
-  // Each edit posts the whole TOML, so firing remove_rule per name in
-  // parallel raced: every request carried the same original content and only
-  // the last removal survived. Chain them, threading each response's TOML
-  // into the next request.
-  const handleRemove = async (names: string[]): Promise<boolean> => {
-    let current = toml;
-    for (const name of names) {
-      const next = await runEdit('remove_rule', { name }, current);
-      if (next === null) return false; // superseded or failed — stop the chain
-      current = next;
-    }
-    return true;
-  };
-
-  const handleAddTool = (tool: KnowledgeTool) => {
-    const safeName = tool.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    void runEdit('add_rule', {
-      rule: {
-        name: safeName,
-        description: `${tool.name} ${tool.version} — ${tool.summary}`,
-        input: [],
-        output: [],
-        shell: `${tool.name} {input} -o {output}`,
-      },
-    });
-  };
-
-  // Stable across keystrokes: the canvas rebuild effect lists onEditRule in
-  // its deps — a fresh function per render tore down all nodes/edges every
-  // time this parent re-rendered (e.g. on each validation state update).
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- the build does not run the React Compiler; dropping dagJson from the deps would open the inspector on a stale rule
-  const handleEditRule = useCallback((name: string) => {
-    const node = dagJson?.nodes.find((n) => n.id === name);
-    setInspector({ ruleName: name, rule: node ? node.rule : null });
-  }, [dagJson]);
-
-  const handleInspectorSave = async (patch: Record<string, unknown>, newName?: string) => {
-    if (!inspector) return;
-    // The patch targets the old name, so it must be applied before the
-    // rename. A failed edit keeps the dialog open (the result bar carries
-    // the backend's validation message) instead of silently discarding work.
-    // The rename must run against the PATCHED document, not the stale
-    // closure `toml` — thread the update's result into the rename call.
-    let current = toml;
-    if (Object.keys(patch).length > 0) {
-      const patched = await runEdit('update_rule', { name: inspector.ruleName, patch }, current);
-      if (patched === null) return;
-      current = patched;
-    }
-    if (newName && newName !== inspector.ruleName) {
-      const renamed = await runEdit(
-        'rename_rule',
-        {
-          name: inspector.ruleName,
-          new_name: newName,
-        },
-        current,
-      );
-      if (renamed === null) return;
-    }
-    setInspector(null);
-  };
-
-  const handleUndo = async () => {
-    // #547: undo/redo take the editSeq ticket like runEdit/updateDag — a
-    // slow undo resolving after a newer edit used to revert the canvas
-    // while the server recorded the newer edit (local/server divergence).
-    const seq = ++editSeq.current;
-    try {
-      const res = await api.dagUndo(pipelineId, toml);
-      if (seq !== editSeq.current) return; // superseded by a newer edit
-      setToml(res.toml_content);
-    } catch (err: unknown) {
-      const msg = err instanceof Error && err.message ? err.message : t('editor.noUndo');
-      session.setRunResult({ message: msg, type: 'error' });
-    }
-  };
-  const handleRedo = async () => {
-    const seq = ++editSeq.current;
-    try {
-      const res = await api.dagRedo(pipelineId, toml);
-      if (seq !== editSeq.current) return; // superseded by a newer edit
-      setToml(res.toml_content);
-    } catch (err: unknown) {
-      const msg = err instanceof Error && err.message ? err.message : t('editor.noRedo');
-      session.setRunResult({ message: msg, type: 'error' });
-    }
-  };
+  const {
+    toml, setToml, dagJson, validation, showErrors, setShowErrors, running, pipelineId,
+    guidedUnsupported, runEdit, connect, disconnect, removeRules, addTool, undo, redo,
+    format, lint, save, run, beginEdit, applyIfCurrent,
+  } = editor;
+  const {
+    proposals, activeProposal, proposalBatchTotal, stagePipelineProposal,
+    acceptActiveProposal, discardActiveProposal, reviewNextProposal, proposalDiff, proposalSummary,
+  } = aiProposalQueue;
+  const {
+    viewMode, switchViewMode, leftTab, setLeftTab, leftCollapsed, toggleLeftCollapsed,
+    fullscreen, toggleFullscreen, showRunDialog, setShowRunDialog, openRunDialogFromGuided,
+    inspector, setInspector, highlightLine, setHighlightLine,
+  } = view;
+  const {
+    showDataModal, openDataModal, closeDataModal, dataTab, setDataTab,
+    sheetText, setSheetText, sheetParsed, parseSheet, insertSampleGroup,
+    uploadedFiles, verifyTree, setVerifyTree, verifyMd5, setVerifyMd5, verifyRes, verifyData,
+    showEngineModal, openEngineModal, closeEngineModal, engineForm, setEngineForm,
+    applyEngineSettings, enginePreviewBlock, fileUploadRef, uploadFiles,
+  } = panels;
 
   // ── Version history (issue #82 P1-14): snapshots of every save/update,
   // loadable into the editor and restorable via rollback. ──
   const savedPipelineId = searchParams.get('pipeline');
+  const [revisions, setRevisions] = useState<Array<{ id: string; version: string; actor: string; created_at: string }> | null>(null);
   useEffect(() => {
     if (leftTab === 'history' && savedPipelineId) {
       api
@@ -637,10 +116,9 @@ export default function PipelineEditor() {
                   // Review follow-up (issue #1147): same guarded writer as
                   // runEdit — a snapshot load that resolves after a newer
                   // edit (e.g. an accepted AI proposal) must not clobber it.
-                  const seq = ++editSeq.current;
+                  const seq = beginEdit();
                   const snap = await api.getRevision(savedPipelineId, r.id);
-                  if (seq !== editSeq.current) return;
-                  setToml(snap.toml_content);
+                  if (!applyIfCurrent(seq, snap.toml_content)) return;
                   session.setRunResult({ message: t('editor.history.snapshotLoaded').replace('{{id}}', r.id.slice(0, 8)), type: 'success' });
                 } catch (err: unknown) {
                   session.setRunResult({ message: describeApiError(err, t('editor.history.loadFailed')), type: 'error' });
@@ -652,11 +130,10 @@ export default function PipelineEditor() {
                   // Review follow-up (issue #1147): guarded writer — the
                   // rollback's re-read must not overwrite a newer edit that
                   // landed while the requests were in flight.
-                  const seq = ++editSeq.current;
+                  const seq = beginEdit();
                   await api.rollbackPipeline(savedPipelineId, r.id);
                   const next = await api.getPipeline(savedPipelineId);
-                  if (seq !== editSeq.current) return;
-                  setToml(next.toml_content);
+                  if (!applyIfCurrent(seq, next.toml_content)) return;
                   api.listRevisions(savedPipelineId).then(setRevisions);
                   session.setRunResult({ message: t('editor.history.rolledBack'), type: 'success' });
                 } catch (err: unknown) {
@@ -670,213 +147,37 @@ export default function PipelineEditor() {
     );
   };
 
-  const handleSave = async () => {
-    // Issue #1143: a guided save on a document the guided form does not
-    // model is refused outright — never write a lossy document. The TOML
-    // editor path (canvas mode) is untouched and stores the full text.
-    if (viewMode === 'guided' && guidedUnsupported.length > 0) {
-      session.setRunResult({
-        message: t('editor.guidedSaveRefused').replace('{{features}}', guidedUnsupported.join(', ')),
-        type: 'error',
-      });
-      return;
-    }
-    // Issue #79 P1-09: Save reported success even for TOML with 23 errors
-    // or cycles. Invalid content is refused with the error list instead.
-    // Validate the exact content being saved: the debounced result can be
-    // stale by up to 300ms (and was never populated at all in guided mode).
-    let current: ValidateResponse;
-    try {
-      current = await api.validate(toml);
-      setValidation(current);
-    } catch (err: unknown) {
-      // UX-03 (issue #1145): the validation request itself failed, so the
-      // content was never judged. Fail closed: invalidate the prior result,
-      // refuse to report a save of unvalidated content, and leave the Run
-      // affordances disabled until a validation actually succeeds.
-      const msg = describeApiError(err, t('editor.validationUnavailable'));
-      markValidationUnavailable(msg);
-      setShowErrors(true);
-      session.setRunResult({
-        message: t('editor.notSavedValidation').replace('{{error}}', msg),
-        type: 'error',
-      });
-      return;
-    }
-    if (!current.valid) {
-      setShowErrors(true);
-      session.setRunResult({
-        message: t('editor.notSaved').replace('{{n}}', String(current.errors.length)),
-        type: 'error',
-      });
-      return;
-    }
-    try {
-      // Scope the name lookup to [workflow]: a first-match regex over the
-      // whole file picks up [[rule]] or [ai] names instead (fix 7).
-      const sections = scanTomlTopLevelSections(toml);
-      const wfSec = sections.find((s) => !s.isArrayTable && s.name === 'workflow');
-      const name = (wfSec ? toml.slice(wfSec.bodyStart, wfSec.end).match(/name\s*=\s*"([^"]+)"/)?.[1] : undefined)
-        || toml.match(/name\s*=\s*"([^"]+)"/)?.[1]
-        || 'untitled-pipeline';
-      const savedId = searchParams.get('pipeline');
-      if (savedId) {
-        // Editing an existing saved pipeline updates it in place (the old
-        // behavior always created a duplicate row).
-        await api.updatePipeline(savedId, { name, toml_content: toml });
-        session.setRunResult({ message: t('editor.saved').replace('{{name}}', name), type: 'success' });
-        return;
-      }
-      const res = await api.createPipeline({ name, toml_content: toml });
-      session.setRunResult({
-        message: t('editor.created')
-          .replace('{{name}}', name)
-          .replace('{{id}}', res.id.slice(0, 8)),
-        type: 'success',
-      });
-    } catch (err: unknown) {
-      const msg = describeApiError(err, t('editor.saveFailed'));
-      session.setRunResult({ message: t('editor.saveError').replace('{{message}}', msg), type: 'error' });
-    }
-  };
+  const handleEditRule = useCallback((name: string) => {
+    const node = dagJson?.nodes.find((n) => n.id === name);
+    setInspector({ ruleName: name, rule: node ? node.rule : null });
+  }, [dagJson, setInspector]);
 
-  const handleFormat = async () => {
-    // Review follow-up (issue #1147): the guarded-writer ticket. A format
-    // response can land after a newer edit — notably an accepted AI proposal
-    // — and must not overwrite it with the stale formatted text.
-    const seq = ++editSeq.current;
-    try {
-      const res = await api.format(toml);
-      if (seq !== editSeq.current) return; // superseded by a newer edit
-      setToml(res.formatted);
-      session.setRunResult({ message: t('editor.formatted'), type: 'success' });
-    } catch (err: unknown) {
-      const msg = describeApiError(err, t('editor.formatFailed'));
-      session.setRunResult({ message: msg, type: 'error' });
+  const handleInspectorSave = async (patch: Record<string, unknown>, newName?: string) => {
+    if (!inspector) return;
+    // The patch targets the old name, so it must be applied before the
+    // rename. A failed edit keeps the dialog open (the result bar carries
+    // the backend's validation message) instead of silently discarding work.
+    // The rename must run against the PATCHED document, not the stale
+    // closure `toml` — thread the update's result into the rename call.
+    let current = toml;
+    if (Object.keys(patch).length > 0) {
+      const patched = await runEdit('update_rule', { name: inspector.ruleName, patch }, current);
+      if (patched === null) return;
+      current = patched;
     }
-  };
-
-  const handleLint = async () => {
-    try {
-      const res = await api.lint(toml);
-      const issues = [...(res.errors ?? []), ...(res.warnings ?? [])];
-      if (issues.length === 0) {
-        session.setRunResult({ message: t('editor.lintClean'), type: 'success' });
-      } else {
-        setValidation({ valid: res.errors.length === 0, errors: issues });
-        setShowErrors(true);
-        session.setRunResult({
-          message: t('editor.lintFound').replace('{{count}}', String(issues.length)),
-          type: 'info',
-        });
-      }
-    } catch (err: unknown) {
-      const msg = describeApiError(err, t('editor.lintFailed'));
-      session.setRunResult({ message: msg, type: 'error' });
-    }
-  };
-
-  // ── UX-05 (issue #1147): the AI proposal gate. `onPipelineReady` stages
-  //    the generated TOML here; the editor content (including unsaved edits)
-  //    is untouched until the user accepts the diff. ──
-  const stagePipelineProposal = (data: { toml_content?: string; validation?: unknown; pipeline_id?: string }) => {
-    const proposed = data.toml_content;
-    if (!proposed) return;
-    // Chat's own Accept/Edit buttons re-deliver the payload the stream
-    // already staged; point at the existing proposal instead of duplicating.
-    const existing = proposals.find((p) => p.toml === proposed);
-    if (existing) {
-      setActiveProposalId((current) => current ?? existing.id);
-      return;
-    }
-    setProposals((prev) => {
-      // Batch-safe dedupe: two `pipeline_ready` payloads delivered in one
-      // React batch both see this updater, so the duplicate is filtered
-      // against the accumulated state — the closure check above alone
-      // would queue it twice.
-      if (prev.some((p) => p.toml === proposed)) return prev;
-      return [
-        ...prev,
+    if (newName && newName !== inspector.ruleName) {
+      const renamed = await runEdit(
+        'rename_rule',
         {
-          id: `proposal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          toml: proposed,
-          // Ordinal within the current queue batch; an emptied queue restarts
-          // at 1 so a fresh proposal is still "Proposal 1".
-          seq: prev.reduce((max, p) => Math.max(max, p.seq), 0) + 1,
-          validation: data.validation,
-          pipelineId: data.pipeline_id,
-          receivedAt: Date.now(),
+          name: inspector.ruleName,
+          new_name: newName,
         },
-      ];
-    });
-    // Leave the displayed proposal alone; a new arrival only queues.
-    session.setRunResult({
-      message: proposals.length > 0 ? t('editor.aiProposal.stagedMore') : t('editor.aiProposal.staged'),
-      type: 'info',
-    });
-  };
-
-  const acceptActiveProposal = () => {
-    if (!activeProposal) return;
-    // Review follow-up: Apply consumes ONLY the accepted proposal — queued
-    // proposals stay reviewable (an earlier version cleared the whole queue,
-    // silently dropping the others). The next one becomes active.
-    const remaining = proposals.filter((p) => p.id !== activeProposal.id);
-    // A canvas edit may still be in flight; accepting supersedes it so a late
-    // response cannot overwrite the content the user just approved.
-    ++editSeq.current;
-    setToml(activeProposal.toml);
-    setProposals(remaining);
-    setActiveProposalId(remaining[0]?.id ?? null);
-    session.setRunResult({
-      message: remaining.length > 0
-        ? t('editor.aiProposal.acceptedMore').replace('{{count}}', String(remaining.length))
-        : t('editor.aiProposal.accepted'),
-      type: 'success',
-    });
-  };
-
-  const discardActiveProposal = () => {
-    if (!activeProposal) return;
-    const remaining = proposals.filter((p) => p.id !== activeProposal.id);
-    setProposals(remaining);
-    setActiveProposalId(remaining[0]?.id ?? null);
-    session.setRunResult({ message: t('editor.aiProposal.discarded'), type: 'info' });
-  };
-
-  const reviewNextProposal = () => {
-    if (proposals.length < 2 || !activeProposal) return;
-    const index = proposals.findIndex((p) => p.id === activeProposal.id);
-    setActiveProposalId(proposals[(index + 1) % proposals.length].id);
-  };
-
-  // Diff against the CURRENT editor content: it is recomputed if the user
-  // keeps editing while a proposal is pending, so Accept always states
-  // exactly what changes.
-  const activeProposalToml = activeProposal?.toml ?? null;
-  const proposalDiff = useMemo(
-    () => (activeProposalToml === null ? [] : diffLines(toml, activeProposalToml)),
-    [toml, activeProposalToml],
-  );
-  const proposalSummary = useMemo(() => summarizeDiff(proposalDiff), [proposalDiff]);
-
-  const applyEngineSettings = () => {
-    const rawFields = [engineForm.minFreeDisk, engineForm.reclaimFreeDisk, engineForm.tmpDir, engineForm.protectedTrees];
-    if (rawFields.some(hasControlOrNewline)) {
-      session.setRunResult({ message: t('editor.engineGuard.invalidChars'), type: 'error' });
-      return;
+        current,
+      );
+      if (renamed === null) return;
     }
-    const { nextToml } = mergeEngineSettingsIntoToml(toml, engineForm);
-    setToml(nextToml);
-    setShowEngineModal(false);
-    session.setRunResult({ message: t('editor.engineGuard.updated'), type: 'success' });
+    setInspector(null);
   };
-
-  useEffect(() => {
-    if (showDataModal && dataTab === 'upload') {
-      api.listUploadedFiles().then(setUploadedFiles).catch(() => setUploadedFiles([]));
-    }
-  }, [showDataModal, dataTab]);
 
   return (
     <div className="page">
@@ -899,23 +200,20 @@ export default function PipelineEditor() {
           </button>
         </div>
         <div className="row" style={{ marginLeft: 'auto', gap: '6px' }}>
-          <button className="btn-sm" onClick={() => setShowDataModal(true)} title={t('editor.data.title')}>
+          <button className="btn-sm" onClick={openDataModal} title={t('editor.data.title')}>
             <FileSpreadsheet size={14} /> {t('editor.dataWorkbench')}
           </button>
           <button
             className="btn-sm"
-            onClick={() => {
-              setEngineForm(readEngineFormFromToml(toml));
-              setShowEngineModal(true);
-            }}
+            onClick={openEngineModal}
             title={t('editor.engineGuard.title')}
           >
             <Shield size={14} /> {t('editor.engineGuard')}
           </button>
-          <button className="btn-sm" onClick={() => void handleFormat()} title={t('editor.format')}>
+          <button className="btn-sm" onClick={() => void format()} title={t('editor.format')}>
             <AlignLeft size={14} /> {t('editor.format')}
           </button>
-          <button className="btn-sm" onClick={() => void handleLint()} title={t('editor.lint')}>
+          <button className="btn-sm" onClick={() => void lint()} title={t('editor.lint')}>
             <Sparkles size={14} /> {t('editor.lint')}
           </button>
         </div>
@@ -999,7 +297,7 @@ export default function PipelineEditor() {
             <button
               className="btn-sm"
               data-testid="guided-save"
-              onClick={() => void handleSave()}
+              onClick={() => void save()}
               title={guidedUnsupported.length > 0
                 ? t('editor.guidedSaveRefused').replace('{{features}}', guidedUnsupported.join(', '))
                 : t('editor.save')}
@@ -1070,7 +368,7 @@ export default function PipelineEditor() {
           </div>
           <div className="left-rail-body">
             {leftTab === 'palette' ? (
-              <ToolPalette onAddTool={handleAddTool} />
+              <ToolPalette onAddTool={addTool} />
             ) : leftTab === 'history' ? (
               <div style={{ padding: '0 12px' }}>
                 {renderHistory()}
@@ -1089,14 +387,14 @@ export default function PipelineEditor() {
                 className="btn-sm"
                 title={leftCollapsed ? t('editor.expandLeft') : t('editor.collapseLeft')}
                 aria-label={leftCollapsed ? t('editor.expandLeft') : t('editor.collapseLeft')}
-                onClick={() => setLeftCollapsed((v) => !v)}
+                onClick={toggleLeftCollapsed}
               >
                 {leftCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
               </button>
-              <button className="btn-sm" onClick={handleUndo} title={t('editor.undo')} aria-label={t('editor.undo')}>
+              <button className="btn-sm" onClick={undo} title={t('editor.undo')} aria-label={t('editor.undo')}>
                 <Undo2 size={14} />
               </button>
-              <button className="btn-sm" onClick={handleRedo} title={t('editor.redo')} aria-label={t('editor.redo')}>
+              <button className="btn-sm" onClick={redo} title={t('editor.redo')} aria-label={t('editor.redo')}>
                 <Redo2 size={14} />
               </button>
               {dagJson && (
@@ -1111,9 +409,9 @@ export default function PipelineEditor() {
             editable
             scopeKey={pipelineId}
             onEditRule={handleEditRule}
-            onConnectRules={handleConnect}
-            onDisconnectRules={handleDisconnect}
-            onRemoveRules={handleRemove}
+            onConnectRules={connect}
+            onDisconnectRules={disconnect}
+            onRemoveRules={removeRules}
           />
           <div className="canvas-legend">
             <span className="legend-item">
@@ -1157,7 +455,7 @@ export default function PipelineEditor() {
                       : ` ${t('editor.validation.errors').replace('{{count}}', String(validation.errors.length))}`}
                 </button>
               )}
-              <button onClick={handleSave} className="btn-sm" style={{ background: 'transparent', border: '1px solid var(--color-border)' }}>
+              <button onClick={() => void save()} className="btn-sm" style={{ background: 'transparent', border: '1px solid var(--color-border)' }}>
                 <Save size={14} /> {t('editor.save')}
               </button>
               <button onClick={() => setShowRunDialog(true)} disabled={running || !validation?.valid} className="btn-run">
@@ -1222,7 +520,7 @@ export default function PipelineEditor() {
           onClose={() => setShowRunDialog(false)}
           onSubmit={(dryRun, options) => {
             setShowRunDialog(false);
-            void handleRun(dryRun, options);
+            void run(dryRun, options);
           }}
         />
       )}
@@ -1238,11 +536,11 @@ export default function PipelineEditor() {
       )}
 
       {showDataModal && (
-        <div className="modal-overlay" onClick={() => setShowDataModal(false)}>
+        <div className="modal-overlay" onClick={closeDataModal}>
           <div className="modal-dialog" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('editor.data.title')}>
             <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
               <h3 style={{ margin: 0 }}>{t('editor.data.title')}</h3>
-              <button className="btn-sm" onClick={() => setShowDataModal(false)} aria-label={t('common.close')}><X size={14} /></button>
+              <button className="btn-sm" onClick={closeDataModal} aria-label={t('common.close')}><X size={14} /></button>
             </div>
             <div className="pill-bar">
               <button type="button" className={`pill-chip ${dataTab === 'sheet' ? 'active' : ''}`} onClick={() => setDataTab('sheet')}>{t('editor.data.tabSheet')}</button>
@@ -1262,14 +560,7 @@ export default function PipelineEditor() {
                   <button
                     type="button"
                     className="btn-run"
-                    onClick={async () => {
-                      try {
-                        const res = await api.parseSamplesheet(sheetText);
-                        setSheetParsed(res);
-                      } catch (err: unknown) {
-                        session.setRunResult({ message: describeApiError(err, t('editor.data.sheetParseFailed')), type: 'error' });
-                      }
-                    }}
+                    onClick={() => void parseSheet()}
                   >
                     <FileSpreadsheet size={14} /> {t('editor.data.parseBtn')}
                   </button>
@@ -1277,21 +568,7 @@ export default function PipelineEditor() {
                     <button
                       type="button"
                       className="btn-sm"
-                      onClick={() => {
-                        if (sheetParsed.samples.some((s) => hasControlOrNewline(s.sample ?? ''))) {
-                          session.setRunResult({ message: t('editor.data.invalidSampleName'), type: 'error' });
-                          return;
-                        }
-                        const sampleList = sheetParsed.samples.map((s) => `"${escapeTomlBasicString(s.sample ?? '')}"`).join(', ');
-                        const groupSnippet = `[[sample_groups]]\nname = "cohort"\nsamples = [${sampleList}]`;
-                        const next = insertBeforeFirstRuleSection(toml, groupSnippet);
-                        setToml(next);
-                        setShowDataModal(false);
-                        session.setRunResult({
-                          message: t('editor.data.injected').replace('{{count}}', String(sheetParsed.samples.length)),
-                          type: 'success',
-                        });
-                      }}
+                      onClick={insertSampleGroup}
                     >
                       {t('editor.data.insertConfig')} ({sheetParsed.samples.length})
                     </button>
@@ -1328,17 +605,7 @@ export default function PipelineEditor() {
                     type="file"
                     multiple
                     style={{ display: 'none' }}
-                    onChange={async (e) => {
-                      if (!e.target.files?.length) return;
-                      try {
-                        await api.uploadFiles(e.target.files);
-                        const list = await api.listUploadedFiles();
-                        setUploadedFiles(list);
-                        session.setRunResult({ message: t('editor.data.uploaded'), type: 'success' });
-                      } catch (err: unknown) {
-                        session.setRunResult({ message: describeApiError(err, t('editor.data.uploadFailed')), type: 'error' });
-                      }
-                    }}
+                    onChange={(e) => void uploadFiles(e.target.files)}
                   />
                 </div>
                 {uploadedFiles.length === 0 ? (
@@ -1375,14 +642,7 @@ export default function PipelineEditor() {
                     type="button"
                     className="btn-run"
                     disabled={!verifyTree.trim() || !verifyMd5.trim()}
-                    onClick={async () => {
-                      try {
-                        const r = await api.verifyData(verifyTree.trim(), verifyMd5);
-                        setVerifyRes(r);
-                      } catch (err: unknown) {
-                        session.setRunResult({ message: describeApiError(err, t('editor.data.verifyFailed')), type: 'error' });
-                      }
-                    }}
+                    onClick={() => void verifyData()}
                   >
                     <CheckCircle size={14} /> {t('editor.data.verifyBtn')}
                   </button>
@@ -1404,11 +664,11 @@ export default function PipelineEditor() {
       )}
 
       {showEngineModal && (
-        <div className="modal-overlay" onClick={() => setShowEngineModal(false)}>
+        <div className="modal-overlay" onClick={closeEngineModal}>
           <div className="modal-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('editor.engineGuard.title')}>
             <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
               <h3 style={{ margin: 0 }}>{t('editor.engineGuard.title')}</h3>
-              <button className="btn-sm" onClick={() => setShowEngineModal(false)} aria-label={t('common.close')}><X size={14} /></button>
+              <button className="btn-sm" onClick={closeEngineModal} aria-label={t('common.close')}><X size={14} /></button>
             </div>
             <div className="inspector-body" style={{ padding: 0 }}>
               <label className="inspector-field">
@@ -1430,12 +690,12 @@ export default function PipelineEditor() {
               <div className="inspector-field" style={{ marginTop: 6 }}>
                 <span>{t('editor.engineGuard.preview')}</span>
                 <pre className="code-block mono" style={{ margin: 0, maxHeight: 140, overflow: 'auto' }}>
-                  {mergeEngineSettingsIntoToml(toml, engineForm).engineBlock}
+                  {enginePreviewBlock}
                 </pre>
               </div>
             </div>
             <div className="modal-actions" style={{ marginTop: 14 }}>
-              <button type="button" className="btn-sm" onClick={() => setShowEngineModal(false)}>{t('run.cancel')}</button>
+              <button type="button" className="btn-sm" onClick={closeEngineModal}>{t('run.cancel')}</button>
               <button type="button" className="btn-run" onClick={applyEngineSettings}>
                 <Shield size={14} /> {t('editor.engineGuard.apply')}
               </button>
