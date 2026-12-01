@@ -1421,8 +1421,10 @@ compares them against the current workflow:
   between two runs and requires the rule to run again); the same edit fails
   `lock --check` / `run --locked` as `LOCK-008`. The declaration may be
   interpreter-led (`script = "python scripts/gen.py"`,
-  `bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`): the fingerprint
-  and lock follow the script argument, not the interpreter token. A
+  `bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`), including
+  path-qualified or version-suffixed interpreter names (`/usr/bin/python3`,
+  `python3.11`): the fingerprint and lock follow the script argument, not
+  the interpreter token. A
   shell-expanded token (`$PWD/…`, `~/…`, quotes) or a form with no
   identifiable script file (`python -m module`) is left to the shell — no
   content tag and no lock pin (never a permanently `unresolved` lock).

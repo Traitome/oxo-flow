@@ -169,8 +169,10 @@ code, and the content fingerprint above already covers it.
 (error `E025`, resolved relative to the workflow directory); `lint` reports
 the same condition as warning `W045`. The declaration may be interpreter-led
 (`script = "python scripts/gen.py"`, `bash scripts/x.sh`,
-`/usr/bin/env python scripts/x.py`): the fingerprint, the lock, and the
-existence check all follow the script argument, not the interpreter token.
+`/usr/bin/env python scripts/x.py`) — including path-qualified and
+version-suffixed interpreter names (`/usr/bin/python3`, `python3.11`): the
+fingerprint, the lock, and the existence check all follow the script
+argument, not the interpreter token.
 A shell-expanded token (`$PWD/…`, `~/…`, quotes) and a form with no
 identifiable script file (`python -m module`) are left to the shell — no
 existence error, no content tag, no lock pin. Wildcards and `{config.*}`

@@ -358,6 +358,93 @@ fn dynamic_script_path_is_not_hard_failed_or_pinned() {
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
 }
 
+/// MEDIUM review: a version-suffixed, PATH-resolved interpreter
+/// (`python3.11 scripts/gen.sh`) must resolve to the script file — editing it
+/// invalidates the rule and the lock pins the script (relock clean, no
+/// unresolved). A fake interpreter keeps the probe hermetic.
+#[cfg(unix)]
+#[test]
+fn version_suffixed_interpreter_pins_the_script() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("bin")).unwrap();
+    let script = dir.path().join("scripts/gen.sh");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::write(&script, "#!/bin/sh\necho V1 > out.txt\n").unwrap();
+    let fake = dir.path().join("bin/python3.11");
+    fs::write(&fake, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
+    let mut mode = fs::metadata(&fake).unwrap().permissions();
+    mode.set_mode(0o755);
+    fs::set_permissions(&fake, mode).unwrap();
+    let workflow = dir.path().join("wf.oxoflow");
+    fs::write(
+        &workflow,
+        WORKFLOW.replace("scripts/gen.sh", "python3.11 scripts/gen.sh"),
+    )
+    .unwrap();
+
+    let path = format!(
+        "{}:{}",
+        dir.path().join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let with_path = |args: &[&str]| {
+        oxo_flow_cmd()
+            .env("PATH", &path)
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+
+    let run1 = with_path(&["run", "wf.oxoflow"]);
+    assert!(
+        run1.status.success(),
+        "the version-suffixed interpreter must execute the script: {}",
+        stderr(&run1)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "V1\n"
+    );
+    let skipped = with_path(&["run", "wf.oxoflow"]);
+    assert!(
+        stderr(&skipped).contains("already completed"),
+        "{}",
+        stderr(&skipped)
+    );
+
+    assert_eq!(with_path(&["lock", "wf.oxoflow"]).status.code(), Some(0));
+    let lock_text = fs::read_to_string(dir.path().join("oxo-flow.lock")).unwrap();
+    assert!(
+        lock_text.contains("\"declared\": \"scripts/gen.sh\""),
+        "the lock must pin the script, not the versioned interpreter: {lock_text}"
+    );
+    assert!(!lock_text.contains("unresolved"), "{lock_text}");
+
+    fs::write(&script, "#!/bin/sh\necho V2-EDITED > out.txt\n").unwrap();
+    let drift = with_path(&["lock", "--check", "wf.oxoflow"]);
+    assert_eq!(drift.status.code(), Some(2), "{}", stderr(&drift));
+    assert!(stderr(&drift).contains("LOCK-008"), "{}", stderr(&drift));
+
+    let rerun = with_path(&["run", "wf.oxoflow"]);
+    assert!(rerun.status.success(), "{}", stderr(&rerun));
+    assert!(
+        stderr(&rerun).contains("rule definition changed"),
+        "{}",
+        stderr(&rerun)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "V2-EDITED\n"
+    );
+
+    assert_eq!(with_path(&["lock", "wf.oxoflow"]).status.code(), Some(0));
+    let clean = with_path(&["lock", "--check", "wf.oxoflow"]);
+    assert_eq!(clean.status.code(), Some(0), "{}", stderr(&clean));
+}
+
 /// A1's CI-gate companion: the workflow lock pins the script's content, so
 /// `lock --check` and `run --locked` refuse an in-place edit (LOCK-008)
 /// instead of reporting the workflow unchanged.

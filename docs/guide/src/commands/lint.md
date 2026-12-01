@@ -267,7 +267,9 @@ open file" error. This is the lint mirror of
 the same condition as a hard error. The candidate is the file the
 executor will run — a bare first token such as `scripts/gen.py`, or the
 script argument of an interpreter-led declaration (`python scripts/gen.py`,
-`bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`) — resolved
+`bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`, including
+path-qualified and version-suffixed interpreter names such as
+`/usr/bin/python3` and `python3.11`) — resolved
 relative to the workflow directory after `{config.*}` expansion. A
 dynamic token (`$PWD/…`, `~/…`, quotes, a wildcard), a form with no
 identifiable script file (`python -m module`), and a `scratch = true`

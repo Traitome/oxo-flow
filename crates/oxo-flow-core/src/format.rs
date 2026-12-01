@@ -7364,6 +7364,34 @@ shell = "echo {config.alpha} > {config.results}/done.txt"
         );
     }
 
+    #[test]
+    fn lint_w045_checks_placeholder_gated_rules() {
+        // The same gate the E025 unit test pins: a wildcard mention means the
+        // verdict is per-instance, so lint must not treat the rule as
+        // statically skipped.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [config]
+            run = false
+
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            when = "config.run && {sample} == 'x'"
+            output = ["out.txt"]
+            script = "scripts/missing.sh"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        assert!(
+            lint_format(&config, Some(dir.path()))
+                .iter()
+                .any(|d| d.code == "W045" && d.rule.as_deref() == Some("gen")),
+            "a placeholder-gated missing script must still warn W045"
+        );
+    }
+
     // ---- E007: depends_on references non-existent rule ----------------------
 
     #[test]

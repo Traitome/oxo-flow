@@ -193,9 +193,14 @@ impl ScriptTarget {
 /// - `scripts/gen.py --arg` → `scripts/gen.py`
 /// - `python scripts/gen.py` / `bash scripts/x.sh` → the argument after the
 ///   interpreter and its flags
+/// - `/usr/bin/python3 scripts/gen.py` / `python3.11 scripts/x.py` → the
+///   same, for a path-qualified or version-suffixed interpreter name
 /// - `/usr/bin/env python scripts/x.py` → the same, through the `env` wrapper
 /// - a form with no identifiable script argument (`python -m module`,
 ///   `bash -c 'inline'`) → `None` (unsupported; never hard-failed)
+///
+/// `/usr/bin/tool input` is NOT interpreter-led (the basename is not a known
+/// interpreter): the tool path itself is the script file.
 #[must_use]
 pub(crate) fn script_target(declared: &str) -> Option<ScriptTarget> {
     let declared = declared.trim();
@@ -203,13 +208,13 @@ pub(crate) fn script_target(declared: &str) -> Option<ScriptTarget> {
     if first.is_empty() {
         return None;
     }
-    if INTERPRETERS.contains(&first) || is_env_wrapper(first) {
+    if is_interpreter_token(first) || is_env_wrapper(first) {
         let path = interpreter_script_candidates(declared).into_iter().next()?;
         let interpreter = if is_env_wrapper(first) {
             declared
                 .split_whitespace()
                 .skip(1)
-                .find(|token| INTERPRETERS.contains(token))
+                .find(|token| is_interpreter_token(token))
                 .map(str::to_string)
         } else {
             Some(first.to_string())
@@ -222,10 +227,32 @@ pub(crate) fn script_target(declared: &str) -> Option<ScriptTarget> {
     })
 }
 
+/// True when `token` names a known interpreter: an exact `INTERPRETERS` name,
+/// a path-qualified one (`/usr/bin/python3`, `/opt/tools/bash`), or a
+/// version-suffixed known name (`python3.11`, `julia1.10`, `bash5.2`).
+///
+/// The suffix rule is conservative on purpose: only names the executor
+/// already models are accepted, so `node20` is not guessed at (`node` is not
+/// in `INTERPRETERS`) and is treated as a bare script path.
+fn is_interpreter_token(token: &str) -> bool {
+    let basename = token.rsplit('/').next().unwrap_or(token);
+    if INTERPRETERS.contains(&basename) {
+        return true;
+    }
+    // Strip a trailing version run (`python3.11` → `python`, `julia1.10` →
+    // `julia`) and accept only a prefix the model already knows. `python3`
+    // itself is matched exactly above.
+    let Some(digit) = basename.find(|c: char| c.is_ascii_digit()) else {
+        return false;
+    };
+    let prefix = &basename[..digit];
+    !prefix.is_empty() && INTERPRETERS.contains(&prefix)
+}
+
 /// `env` as a command word (bare or path-qualified, e.g. `/usr/bin/env`): an
 /// interpreter wrapper, not the script itself.
 fn is_env_wrapper(token: &str) -> bool {
-    token == "env" || token.ends_with("/env")
+    token.rsplit('/').next().unwrap_or(token) == "env"
 }
 
 /// A token that names a concrete file without shell expansion (issue
@@ -305,12 +332,17 @@ pub fn missing_script_files(config: &WorkflowConfig, base_dir: &Path) -> Vec<(St
             continue;
         }
         if rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                Some(base_dir),
-            )
+            // Same guard as lint W045's `can_never_run`: a gate mentioning a
+            // wildcard/placeholder is decided per instance during expansion,
+            // so validate must not skip the script check on a
+            // placeholder-dependent (default-true) verdict.
+            !when.contains('{')
+                && !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+                    when,
+                    &config.config,
+                    &std::collections::HashMap::new(),
+                    Some(base_dir),
+                )
         }) {
             continue;
         }
@@ -853,15 +885,17 @@ pub fn rendered_shell_text(rule: &Rule, config: &WorkflowConfig) -> String {
         .unwrap_or_default()
 }
 
-/// Scan a command for plain interpreter invocations (`Rscript scripts/x.R`)
-/// and return the script-path candidates. Inline-code arguments (`-e "...")`
-/// and flags are skipped.
+/// Scan a command for plain interpreter invocations (`Rscript scripts/x.R`,
+/// `/usr/bin/python3 scripts/x.py`, `python3.11 scripts/x.py`) and return the
+/// script-path candidates. Interpreter names are matched by basename and
+/// accept a version suffix (`is_interpreter_token`); inline-code arguments
+/// (`-e "...")` and flags are skipped.
 pub fn interpreter_script_candidates(cmd: &str) -> Vec<String> {
     let tokens: Vec<&str> = cmd.split_whitespace().collect();
     let mut candidates = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
-        if !INTERPRETERS.contains(&tokens[i]) {
+        if !is_interpreter_token(tokens[i]) {
             i += 1;
             continue;
         }
@@ -1077,10 +1111,52 @@ mod tests {
         assert_eq!(env.interpreter.as_deref(), Some("python"));
         assert_eq!(env.path, "scripts/x.py");
 
+        // Path-qualified and version-suffixed interpreter names (review
+        // finding): the script argument is the file, never the interpreter.
+        let qualified =
+            script_target("/usr/bin/python3 scripts/gen.py").expect("path-qualified interpreter");
+        assert_eq!(qualified.interpreter.as_deref(), Some("/usr/bin/python3"));
+        assert_eq!(qualified.path, "scripts/gen.py");
+
+        let versioned =
+            script_target("python3.11 scripts/x.py").expect("version-suffixed interpreter");
+        assert_eq!(versioned.interpreter.as_deref(), Some("python3.11"));
+        assert_eq!(versioned.path, "scripts/x.py");
+
+        let env_versioned = script_target("/usr/bin/env python3.11 scripts/x.py")
+            .expect("env + version-suffixed interpreter");
+        assert_eq!(env_versioned.interpreter.as_deref(), Some("python3.11"));
+        assert_eq!(env_versioned.path, "scripts/x.py");
+
+        // A non-interpreter path-qualified tool is the script path itself,
+        // and an unknown version-suffixed name (`node20`) is not guessed at.
+        let tool = script_target("/usr/bin/tool input.txt").expect("bare tool path");
+        assert_eq!(tool.interpreter.as_deref(), None);
+        assert_eq!(tool.path, "/usr/bin/tool");
+        let node = script_target("node20 scripts/x.js").expect("unknown name stays a path");
+        assert_eq!(node.interpreter.as_deref(), None);
+        assert_eq!(node.path, "node20");
+
         // No identifiable script argument: never guessed at.
         assert!(script_target("python -m missing_module").is_none());
         assert!(script_target("bash -c 'echo hi'").is_none());
         assert!(script_target("   ").is_none());
+    }
+
+    #[test]
+    fn interpreter_script_candidates_accepts_qualified_and_versioned_names() {
+        assert_eq!(
+            interpreter_script_candidates("/usr/bin/python3 scripts/gen.py"),
+            vec!["scripts/gen.py".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("python3.11 scripts/x.py"),
+            vec!["scripts/x.py".to_string()]
+        );
+        assert!(
+            interpreter_script_candidates("/usr/bin/tool input.txt").is_empty(),
+            "a non-interpreter path is not a script argument"
+        );
     }
 
     #[test]
@@ -1173,6 +1249,23 @@ script = "scripts/{sample}.sh"
             findings_of(&report, "D001").len(),
             1,
             "the workflow-dir script is missing even though the workdir has one: {report:?}"
+        );
+    }
+
+    #[test]
+    fn missing_script_files_checks_placeholder_gated_rules_like_w045() {
+        // Review finding: W045 never skips a gate that mentions a wildcard
+        // (its verdict is decided per instance during expansion), so E025
+        // must use the same guard instead of trusting a raw-config verdict.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = wf("[config]\nrun = false\n\n\
+             [[rules]]\nname = \"gen\"\nwhen = \"config.run && {sample} == 'x'\"\n\
+             output = [\"out.txt\"]\nscript = \"scripts/missing.sh\"\n");
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        assert_eq!(
+            missing_script_files(&config, dir.path()),
+            vec![("gen".to_string(), "scripts/missing.sh".to_string())],
+            "a placeholder-gated rule must still be script-checked by validate"
         );
     }
 

@@ -444,12 +444,13 @@ fn environment_file_tags(
 /// rule kept serving stale outputs forever. `{config.*}` is expanded first —
 /// the same values the executor bakes into the path at run time, so a
 /// config-routed script (`{config.scripts_dir}/gen.py`) is content-checked
-/// too — and the first whitespace token is the script file (the same token
-/// the executor runs). Its full SHA-256 joins the fingerprint next to the
-/// path. Degradation matches `environment_file_tags`: a missing, unreadable,
-/// or non-regular file contributes nothing, and a token still carrying a
-/// runtime placeholder/wildcard (`scripts/{sample}.py`) is resolved only at
-/// run time, so it is not statically hashable either.
+/// too — and the shared `script_target` resolver picks the file the
+/// declaration executes (a bare token, or the script argument after an
+/// interpreter). Its full SHA-256 joins the fingerprint next to the path.
+/// Degradation matches `environment_file_tags`: a missing, unreadable, or
+/// non-regular file contributes nothing, and a shell-expanded token
+/// (`$PWD/…`, `~/…`, quotes) or a still-unexpanded wildcard is dynamic, so
+/// it is not statically hashable either.
 fn script_content_tag(
     rule: &Rule,
     script_base: Option<&Path>,

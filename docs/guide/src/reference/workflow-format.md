@@ -1126,9 +1126,10 @@ interpreter = "python3" # Optional: overrides auto-detection
 
 The script file is the first token, or — for an interpreter-led
 declaration (`python scripts/gen.py`, `bash scripts/x.sh`,
-`/usr/bin/env python scripts/x.py`) — the script argument after the
-interpreter; the remaining tokens (and the interpreter itself) are the
-command prefix/arguments. The file is part of the rule's identity: the
+`/usr/bin/env python scripts/x.py`, `/usr/bin/python3 scripts/gen.py`,
+`python3.11 scripts/x.py`) — the script argument after the interpreter;
+the remaining tokens (and the interpreter itself) are the command
+prefix/arguments. The file is part of the rule's identity: the
 engine fingerprints its **content** as well as its path, so an in-place
 edit re-executes the rule on the next run, and the workflow lock pins the
 same digest (`LOCK-008` on drift). A shell-expanded token (`$PWD/…`,

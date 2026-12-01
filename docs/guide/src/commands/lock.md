@@ -69,7 +69,9 @@ The document is canonical, key-sorted JSON with the format tag
   executed code moved. The pinned file is the one the declaration runs: a
   bare path, or the script argument of an interpreter-led declaration
   (`python scripts/gen.py`, `bash scripts/x.sh`,
-  `/usr/bin/env python scripts/x.py`). Scripts are pinned as a `script`
+  `/usr/bin/env python scripts/x.py`, including path-qualified and
+  version-suffixed interpreter names such as `/usr/bin/python3` and
+  `python3.11`). Scripts are pinned as a `script`
   entry on the rule: `{declared, content_sha256}` (a statically declared
   but unreadable file records `unresolved`). A dynamic token (`$PWD/…`,
   `~/…`, quotes, or a wildcard/`{config.*}` still carrying a placeholder
