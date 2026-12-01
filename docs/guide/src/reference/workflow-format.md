@@ -3794,6 +3794,11 @@ Everything else binds exactly like `shell`:
   scatter pass expands wildcard placeholders only, so
   `{values.<scatter_variable>}` is E024 while the bare
   `{scatter_variable}` works.
+- `envvars` values, string parameter values, and the `benchmark` path
+  never receive the values-namespace expansion (the executor expands only
+  bare wildcard keys there), so `{values.<name>}` on those surfaces is
+  E024 even when a declared table or fan-out binding supplies the same
+  name on the command surfaces.
 - A bare `{name}` that matches neither a declared `[[values]]` table nor
   a fan-out binding stays literal: it is indistinguishable from a
   legitimate shell brace program (e.g. `awk '{print $1}'`), so there is

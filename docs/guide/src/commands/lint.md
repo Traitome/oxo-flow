@@ -87,8 +87,11 @@ declared table, a pair/group metadata column, `sample`/`group`, an
 `input_groups` key, or a discovered `output_pattern` wildcard on a real
 consumer all bind `{values.<name>}` and suppress the finding; a scatter
 variable does not (the scatter pass is wildcard-only — the bare
-`{scatter_variable}` works, `{values.<scatter_variable>}` is E024). See
-[`validate`](validate.md) for the full surface list.
+`{scatter_variable}` works, `{values.<scatter_variable>}` is E024), and
+neither do `envvars` values, string parameter values, or the `benchmark`
+path — those surfaces never receive the namespaced expansion even for a
+declared table or bound combo name. See [`validate`](validate.md) for the
+full surface list.
 
 `W034` (an `{input[N]}`/`{output[N]}` reference out of range or a named
 key the rule does not declare) and

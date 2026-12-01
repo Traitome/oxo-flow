@@ -746,9 +746,10 @@ memory declaration, `{chunks}` outside a transform combine shell, and a
 `{values.<name>}` reference no source can supply (no declared `[[values]]`
 table, pair/group metadata column or `sample`/`group`, `input_groups` key,
 or discovered `output_pattern` wildcard on a real consumer; a scatter
-variable binds only its bare form — the unambiguous namespaced form; a
-bare `{name}` with no declared table stays literal because it may be a
-legitimate shell brace program). The
+variable binds only its bare form, and `envvars`/string-parameter/
+`benchmark` surfaces never receive the namespaced expansion — the
+unambiguous namespaced form; a bare `{name}` with no declared table stays
+literal because it may be a legitimate shell brace program). The
 scanned surfaces are the ones the execution-time gate reaches: shell /
 script path / lifecycle hooks / `log` / `benchmark`, a transform map shell
 and combine shell, an input pattern only when a map-routed command

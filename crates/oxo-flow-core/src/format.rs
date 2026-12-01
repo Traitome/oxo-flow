@@ -636,7 +636,7 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
         input_refs.push(log);
     }
     if let Some(benchmark) = rule.benchmark.as_deref() {
-        texts.push(("benchmark path", ReservedSurface::Rendered, benchmark));
+        texts.push(("benchmark path", ReservedSurface::BenchmarkPath, benchmark));
         rendered_refs.push(benchmark);
         input_refs.push(benchmark);
     }
@@ -718,6 +718,55 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
             if let Some(name) = bare_engine_token_name(&token)
                 && fanout_bound.contains(name)
             {
+                continue;
+            }
+            // Surfaces the fan-out pass never values-expands (review of
+            // issue #1477): `envvars` values, string parameter values, and
+            // the `benchmark` path only ever receive bare wildcard
+            // substitutions, so a `{values.<name>}` reference there is
+            // unbound EVEN when a declared table or combo binding supplies
+            // the same name on the command surfaces. Flagging it here keeps
+            // validate/lint/dry-run in step with the execution-time gate.
+            if values_namespace_token_name(&token).is_some() && !surface.values_namespace_expanded()
+            {
+                let fix = match surface {
+                    ReservedSurface::EnvValue => "environment-variable values are \
+                         wildcard-expanded but never values-namespace-expanded — move the \
+                         reference into the rule's shell, or remove it"
+                        .to_string(),
+                    ReservedSurface::ParameterValue => "string parameter values are \
+                         interpolated after placeholder resolution and never \
+                         values-namespace-expanded — reference the value from the rule's \
+                         shell instead"
+                        .to_string(),
+                    ReservedSurface::BenchmarkPath => "the benchmark path is rendered with \
+                         wildcard substitutions only, never the values namespace — use a \
+                         concrete path or a declared wildcard"
+                        .to_string(),
+                    _ => "move the reference to a surface that receives the \
+                          values-namespace expansion"
+                        .to_string(),
+                };
+                if seen.insert((token.clone(), fix.clone())) {
+                    diagnostics.push((
+                        Diagnostic {
+                            severity: Severity::Error,
+                            message: format!(
+                                "references the {VALUES_NAMESPACE_DIAGNOSTIC_MARKER} \
+                                 `{token}` in {description}, where the engine never applies \
+                                 the values-namespace expansion (even a declared \
+                                 `[[values]]` table or fan-out binding cannot bind it) — the \
+                                 execution-time placeholder gate fails the rule before it \
+                                 spawns unless `strict_placeholders` is disabled"
+                            ),
+                            rule: Some(rule.name.clone()),
+                            code: "E024".to_string(),
+                            suggestion: Some(fix),
+                            coercion_rule: None,
+                        },
+                        false,
+                    ));
+                }
                 continue;
             }
             // An unbound `{values.<name>}` can never be resolved: the
@@ -5991,6 +6040,157 @@ mod tests {
             config.get_rule("split_a").unwrap().shell.as_deref(),
             Some("echo a > {output}")
         );
+    }
+
+    /// Issue #1477 final review: `envvars` values, string parameter
+    /// values, and the `benchmark` path never receive the values-namespace
+    /// expansion, so `{values.<name>}` there is unbound EVEN when a
+    /// declared table or a fan-out combo supplies the same name on command
+    /// surfaces. validate and the expanded plan gate must agree with the
+    /// execution-time gate (which fails the run).
+    #[test]
+    fn e024_values_namespace_never_binds_non_expanded_surfaces() {
+        // Validate E024 count + expanded plan-gate finding count.
+        let counts = |toml: &str| -> (usize, usize) {
+            let mut config = WorkflowConfig::parse(toml).unwrap();
+            let validate_count = validate_format(&config)
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == "E024")
+                .count();
+            config.expand_wildcards().unwrap();
+            let plan = reserved_placeholder_findings(&config);
+            (validate_count, plan.len())
+        };
+
+        // (a) envvars, bound by BOTH a group metadata column and a declared
+        // table of the same name: neither can bind the namespaced form on
+        // an envvars value.
+        let envvars = r#"
+            [workflow]
+            name = "envvars-surface"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { lane = "L1" }
+
+            [[values]]
+            name = "lane"
+            values = ["L1"]
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{lane}/{sample}.txt"]
+            output = ["merged/{lane}/{sample}.txt"]
+            envvars = { X = "{values.lane}" }
+            shell = "echo $X > {output}"
+        "#;
+        let (validate, plan) = counts(envvars);
+        assert_eq!(validate, 1, "envvars surface must be E024");
+        assert_eq!(plan, 1, "the plan gate must agree with validate");
+        // The bare spelling on envvars is the executor's supported form.
+        let bare = envvars.replace("{values.lane}", "{lane}");
+        assert_eq!(counts(&bare), (0, 0), "bare envvars tokens are not E024");
+
+        // (b) string params: interpolated after placeholder resolution.
+        let params = r#"
+            [workflow]
+            name = "params-surface"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { lane = "L1" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{pair_id}.txt"]
+            output = ["merged/{pair_id}.txt"]
+            params = { p = "{values.lane}" }
+            shell = "echo {params.p} > {output}"
+        "#;
+        let (validate, plan) = counts(params);
+        assert_eq!(validate, 1, "parameter surface must be E024");
+        assert_eq!(plan, 1, "the plan gate must agree with validate");
+
+        // (c) benchmark path.
+        let benchmark = r#"
+            [workflow]
+            name = "benchmark-surface"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { lane = "L1" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{sample}.txt"]
+            output = ["merged/{sample}.txt"]
+            benchmark = "bench/{values.lane}.tsv"
+            shell = "echo hi > {output}"
+        "#;
+        let (validate, plan) = counts(benchmark);
+        assert_eq!(validate, 1, "benchmark surface must be E024");
+        assert_eq!(plan, 1, "the plan gate must agree with validate");
+
+        // (d) a truly unbound name on those surfaces fails the same way.
+        let typo = benchmark.replace("{values.lane}", "{values.typo}");
+        let (validate, plan) = counts(&typo);
+        assert_eq!(validate, 1);
+        assert_eq!(plan, 1);
+    }
+
+    /// Issue #1477 final review: the scatter-variable subtraction must not
+    /// fire when a PRE-scatter fan-out supplies the same name — a metadata
+    /// column named like the scatter variable bakes the namespaced form
+    /// before the scatter pass, so validate stays green and the value is
+    /// baked into the scattered instance.
+    #[test]
+    fn e024_values_namespace_scatter_variable_keeps_a_pre_scatter_binding() {
+        let toml = r#"
+            [workflow]
+            name = "scatter-metadata-binding"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { chunk = "c1" }
+
+            [[rules]]
+            name = "split"
+            input = ["raw/{sample}.txt"]
+            output = ["merged_{sample}.txt"]
+            shell = "echo {values.chunk} > {output}"
+
+            [rules.scatter]
+            variable = "chunk"
+            values = ["a"]
+        "#;
+        let mut config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = validate_format(&config).diagnostics;
+        assert!(
+            diagnostics.iter().all(|d| d.code != "E024"),
+            "a metadata column named like the scatter variable binds the namespaced form: \
+             {diagnostics:?}"
+        );
+        config.expand_wildcards().unwrap();
+        assert_eq!(
+            reserved_placeholder_findings(&config),
+            Vec::<String>::new(),
+            "the plan gate must agree with validate"
+        );
+        let instance = config
+            .get_rule("split_cohort_S1_a")
+            .expect("the pre-scatter fan-out and scatter pass both ran");
+        assert_eq!(
+            instance.shell.as_deref(),
+            Some("echo c1 > {output}"),
+            "the metadata value must be baked before the scatter pass"
+        );
+        assert_eq!(instance.output.to_vec(), vec!["merged_S1.txt".to_string()]);
     }
 
     /// Issue #1477 re-review: a producer's `output_pattern` wildcard is

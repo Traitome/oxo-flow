@@ -398,8 +398,10 @@ Pre-plan failures include the two shared plan-time gates, so dry-run and
 the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
 `{memory}` without memory, `{chunks}` outside a transform combine shell,
 `{log[N]}` with N > 0, or a `{values.<name>}` reference no `[[values]]`
-table or fan-out binding of the rule supplies (E024). E024 honors the
-migration escape
+table or fan-out binding of the rule supplies — `envvars` values, string
+parameter values, and the `benchmark` path never receive the namespaced
+expansion, so the token is rejected there even when a table or binding
+supplies the name (E024). E024 honors the migration escape
 hatch: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) dry-run prints warnings and plans the run
 as before — except for a bare `{log}`/`{memory}`/`{chunks}`/`{threads}`/

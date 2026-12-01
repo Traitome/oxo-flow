@@ -134,12 +134,15 @@ pub fn reserved_placeholder_fix(token: &str) -> Option<&'static str> {
 pub enum ReservedSurface {
     /// Text rendered by `render_shell_command` and scanned by the
     /// execution-time gate: the shell, a script path, lifecycle hooks,
-    /// `log`/`benchmark` paths, and a transform map shell.
+    /// the `log` path, and a transform map shell.
     Rendered,
     /// The `log` field itself. The renderer deliberately keeps a
     /// self-referential `log` path literal (recursion guard), so `{log}`
     /// there survives into the gated command.
     LogPath,
+    /// The `benchmark` path: rendered like [`Self::Rendered`] but never
+    /// values-namespace-expanded by the fan-out pass (review of #1477).
+    BenchmarkPath,
     /// A transform combine shell — the ONE place `{chunks}` is injected.
     CombineShell,
     /// An `envvars` value: wildcard-expanded, then exported into the gated
@@ -157,6 +160,28 @@ pub enum ReservedSurface {
     /// AFTER placeholder resolution, so a reserved token in it always
     /// survives.
     ParameterValue,
+}
+
+impl ReservedSurface {
+    /// Whether the fan-out pass applies `expand_values_namespace` to this
+    /// surface (review of issue #1477).
+    ///
+    /// Commands and paths the fan-out expands carry the namespaced
+    /// `{values.<name>}` binding; `envvars` values, string parameter values,
+    /// and the `benchmark` path never receive that expansion (the executor
+    /// expands bare wildcard keys there and leaves the namespace literal),
+    /// so a `{values.<name>}` reference on them can never resolve.
+    #[must_use]
+    pub fn values_namespace_expanded(self) -> bool {
+        matches!(
+            self,
+            Self::Rendered
+                | Self::LogPath
+                | Self::CombineShell
+                | Self::OutputPath
+                | Self::InputPath
+        )
+    }
 }
 
 /// The static verdict for one (token, surface) pair.
@@ -222,7 +247,10 @@ pub fn reserved_placeholder_check(
                  always survives — remove it from the input pattern",
             );
         }
-        ReservedSurface::Rendered | ReservedSurface::LogPath | ReservedSurface::CombineShell => {}
+        ReservedSurface::Rendered
+        | ReservedSurface::LogPath
+        | ReservedSurface::BenchmarkPath
+        | ReservedSurface::CombineShell => {}
     }
     if is_log {
         // The renderer substitutes `{log}` and `{log[0]}` only.

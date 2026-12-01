@@ -871,14 +871,17 @@ impl WorkflowConfig {
     /// sample/pairs-pattern captures, with the two spellings that model
     /// over-approximates removed:
     ///
-    /// - The rule's **scatter variable**. The scatter pass expands text
-    ///   with the wildcard-only helper (`expand_pattern`), never
+    /// - The rule's **scatter variable**, unless a PRE-scatter fan-out
+    ///   supplies the same name. The scatter pass expands text with the
+    ///   wildcard-only helper (`expand_pattern`), never
     ///   `expand_values_namespace`, so a scatter variable binds the bare
     ///   `{variable}` form but NOT `{values.variable}` — the token would
-    ///   survive to the execution-time gate. Where a pre-scatter fan-out
-    ///   expanded a field the namespaced token was already baked away;
-    ///   where one survives (`benchmark`, `envvars`, …) no runtime pass
-    ///   resolves it, so flagging is correct.
+    ///   survive to the execution-time gate. A pair/group metadata column,
+    ///   `sample`/`group`, or `[[values]]` table with the same name IS
+    ///   baked by the pre-scatter branch, so it stays bound. (Where the
+    ///   namespaced token survives anyway — `benchmark`, `envvars`, … — the
+    ///   per-surface rule in E024 flags it: those surfaces never receive
+    ///   the namespace expansion.)
     /// - **Producer `output_pattern` wildcards** are bound only on the
     ///   producer's actual consumers — the deferral model keys on the bare
     ///   `{wildcard}` appearing in the rule's consumer fields
@@ -898,8 +901,23 @@ impl WorkflowConfig {
         {
             bound.extend(crate::wildcard::extract_wildcards(pattern));
         }
-        if let Some(variable) = self.scatter_variable_of(rule) {
-            bound.remove(&variable);
+        if let Some(template) = self.scatter_template_of(rule)
+            && let Some(variable) = template
+                .scatter
+                .as_ref()
+                .map(|scatter| scatter.variable.clone())
+        {
+            // A pre-scatter fan-out (pair/group metadata column,
+            // `sample`/`group`, `[[values]]` table) bakes the namespaced
+            // form too. Subtract the scatter variable only when that
+            // pre-scatter model does NOT supply the same name — a metadata
+            // column named like the scatter variable IS bound.
+            let mut pre_scatter_probe = template.clone();
+            pre_scatter_probe.scatter = None;
+            let pre_scatter = self.rule_fanout_bindings(&pre_scatter_probe, true).0;
+            if !pre_scatter.contains(&variable) {
+                bound.remove(&variable);
+            }
         }
         if !self.expanded {
             let consumer_texts = model::consumer_scan_text(rule);
@@ -920,14 +938,15 @@ impl WorkflowConfig {
         bound
     }
 
-    /// The scatter variable that owns `rule`, following the
-    /// `expansion_templates` chain to the authored template: an expanded
-    /// scattered instance clears its own `scatter` field, and a
-    /// pair/group-then-scatter instance points at its pre-scatter clone.
-    /// Bounded hops guard against a malformed template cycle.
-    fn scatter_variable_of(&self, rule: &Rule) -> Option<String> {
-        if let Some(scatter) = rule.scatter.as_ref() {
-            return Some(scatter.variable.clone());
+    /// The authored template that owns `rule`'s scatter pass: the rule
+    /// itself while it still carries `scatter`, otherwise the template at
+    /// the end of the `expansion_templates` chain (an expanded scattered
+    /// instance clears its own `scatter` field, and a pair/group-then-
+    /// scatter instance points at its pre-scatter clone). Bounded hops
+    /// guard against a malformed template cycle.
+    fn scatter_template_of<'a>(&'a self, rule: &'a Rule) -> Option<&'a Rule> {
+        if rule.scatter.is_some() {
+            return Some(rule);
         }
         let mut current = rule.name.as_str();
         for _ in 0..8 {
@@ -936,9 +955,9 @@ impl WorkflowConfig {
                 .rule_templates
                 .iter()
                 .find(|candidate| candidate.name == template)
-                && let Some(scatter) = template_rule.scatter.as_ref()
+                && template_rule.scatter.is_some()
             {
-                return Some(scatter.variable.clone());
+                return Some(template_rule);
             }
             current = template;
         }

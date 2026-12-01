@@ -13811,7 +13811,32 @@ fn values_namespace_binds_fanout_names_and_includes_skip() {
         assert!(stderr.contains("values.chunk"), "{command}: {stderr}");
     }
 
-    // (e) `validate --as-include` skips the values-namespace E024 for a
+    // (e) a metadata column named like the scatter variable is a REAL
+    //     pre-scatter binding: `{values.<name>}` validates and runs.
+    let (case, wf) = write_case(
+        "scatter-metadata",
+        &[("raw/S1.txt", "hi\n")],
+        "[workflow]\nname = \"scatter-metadata\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { chunk = \"c1\" }\n\n\
+         [[rules]]\nname = \"split\"\ninput = [\"raw/{sample}.txt\"]\n\
+         output = [\"merged_{sample}.txt\"]\nshell = \"echo {values.chunk} > {output}\"\n\
+         [rules.scatter]\nvariable = \"chunk\"\nvalues = [\"a\"]\n",
+    );
+    assert_surface_matrix(
+        &wf,
+        &case,
+        true,
+        "scatter variable with a pre-scatter metadata binding",
+    );
+    assert_eq!(
+        fs::read_to_string(case.join("merged_S1.txt"))
+            .expect("scatter output")
+            .trim(),
+        "c1"
+    );
+
+    // (f) `validate --as-include` skips the values-namespace E024 for a
     //     fragment (a host workflow may declare the binding), but the
     //     reserved-token E024 stays in force in the same mode.
     let fragment = write_case(
@@ -13858,6 +13883,130 @@ fn values_namespace_binds_fanout_names_and_includes_skip() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E024"), "{stderr}");
     assert!(stderr.contains("{log}"), "{stderr}");
+}
+
+/// Issue #1477 final review: `envvars` values, string parameter values, and
+/// the `benchmark` path never receive the values-namespace expansion, so a
+/// `{values.<name>}` reference there fails E024 on all four surfaces even
+/// when a declared `[[values]]` table or a fan-out combo supplies the same
+/// name on command surfaces.
+#[test]
+fn values_namespace_never_binds_non_command_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, files: &[(&str, &str)], workflow: &str| {
+        let case = dir.path().join(name);
+        for (relative, content) in files {
+            let path = case.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        fs::create_dir_all(&case).unwrap();
+        let wf = case.join("wf.oxoflow");
+        fs::write(&wf, workflow).unwrap();
+        (case, wf)
+    };
+    let assert_rejected =
+        |wf: &std::path::Path, case: &std::path::Path, token: &str, label: &str| {
+            let results = assert_surface_matrix(wf, case, false, label);
+            for (command, out) in &results {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    stderr.contains("E024")
+                        || stderr.contains("engine-reserved placeholders with no binding"),
+                    "{label}: {command}: {stderr}"
+                );
+                assert!(stderr.contains(token), "{label}: {command}: {stderr}");
+            }
+        };
+
+    // (a) envvars: the name is bound by BOTH a group metadata column and a
+    //     declared table on the command surfaces — neither reaches envvars.
+    let (case, wf) = write(
+        "envvars",
+        &[("raw/L1/S1.txt", "hi\n")],
+        r#"[workflow]
+name = "envvars-surface"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1"]
+metadata = { lane = "L1" }
+
+[[values]]
+name = "lane"
+values = ["L1"]
+
+[[rules]]
+name = "merge"
+input = ["raw/{lane}/{sample}.txt"]
+output = ["merged/{lane}/{sample}.txt"]
+envvars = { X = "{values.lane}" }
+shell = "echo $X > {output}"
+"#,
+    );
+    assert_rejected(&wf, &case, "values.lane", "envvars surface");
+
+    // (b) string parameter value.
+    let (case, wf) = write(
+        "params",
+        &[("raw/P1.txt", "hi\n")],
+        r#"[workflow]
+name = "params-surface"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "S1"
+control = "S2"
+metadata = { lane = "L1" }
+
+[[rules]]
+name = "merge"
+input = ["raw/{pair_id}.txt"]
+output = ["merged/{pair_id}.txt"]
+params = { p = "{values.lane}" }
+shell = "echo {params.p} > {output}"
+"#,
+    );
+    assert_rejected(&wf, &case, "values.lane", "parameter surface");
+
+    // (c) benchmark path.
+    let (case, wf) = write(
+        "benchmark",
+        &[("raw/S1.txt", "hi\n")],
+        r#"[workflow]
+name = "benchmark-surface"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1"]
+metadata = { lane = "L1" }
+
+[[rules]]
+name = "merge"
+input = ["raw/{sample}.txt"]
+output = ["merged/{sample}.txt"]
+benchmark = "bench/{values.lane}.tsv"
+shell = "echo hi > {output}"
+"#,
+    );
+    assert_rejected(&wf, &case, "values.lane", "benchmark surface");
+
+    // (d) a truly unbound name fails identically on those surfaces.
+    let (case, wf) = write(
+        "typo",
+        &[("raw/in.txt", "hi\n")],
+        r#"[workflow]
+name = "envvars-typo"
+
+[[rules]]
+name = "merge"
+input = ["raw/in.txt"]
+output = ["merged.txt"]
+envvars = { X = "{values.typo}" }
+shell = "echo $X > merged.txt"
+"#,
+    );
+    assert_rejected(&wf, &case, "values.typo", "unbound name surface");
 }
 
 /// Issue #1470 review: the static E024 exemption must not stay green on a
