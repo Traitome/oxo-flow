@@ -443,13 +443,18 @@ impl Default for Resources {
 impl Resources {
     /// GPU cards this rule requests, for advisories that must not miss a
     /// declaration (lint W044, the local-executor warning, the Tencent Batch
-    /// omission warning): the maximum of `gpu` and `gpu_spec.count`.
+    /// omission warning) and for the local scheduler's capacity pool
+    /// (issue #1486 D1): the maximum of `gpu` and `gpu_spec.count`.
     ///
     /// `0` means "no GPUs requested": an absent field, an explicit `gpu = 0`
     /// alongside no spec, or a `gpu_spec` whose `count` is 0. The maximum of
     /// the two declarations is used so a warning fires whenever either field
     /// asks for a GPU; the scheduler directive renderers keep their own
     /// precedence because `gpu_spec` also carries model/memory constraints.
+    /// `gpu_spec` is an alternative spelling of the same requirement, not an
+    /// additional allocation, so a rule declaring `gpu = 2` and
+    /// `gpu_spec.count = 1` demands two GPUs, never three.
+    #[must_use]
     pub fn requested_gpu_count(&self) -> u32 {
         self.gpu
             .unwrap_or(0)

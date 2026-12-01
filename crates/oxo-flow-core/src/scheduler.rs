@@ -1535,6 +1535,19 @@ fn reservation_memory_mb(rule: &Rule, capacity: u64) -> u64 {
         .min(capacity)
 }
 
+/// Clamped pool reservation for a rule's GPU demand (issue #1486 D1).
+///
+/// Demand is [`Resources::requested_gpu_count`] — the maximum of `gpu` and
+/// `gpu_spec.count`, never their sum — and the reservation is
+/// `min(demand, capacity)`: an over-capacity rule reserves the whole pool and
+/// runs alone. `None` capacity means enforcement is off, so nothing is
+/// reserved (the historical metadata-only behavior).
+fn reservation_gpus(rule: &Rule, capacity: Option<u32>) -> u32 {
+    capacity.map_or(0, |capacity| {
+        rule.resources.requested_gpu_count().min(capacity)
+    })
+}
+
 /// Machine-level resource limits (threads + total memory), cgroup-aware where
 /// the platform supports it. These are the values shell expansion clamps
 /// tool-facing placeholders (`{effective_threads}` / `{effective_memory_mb}`)
@@ -1688,6 +1701,11 @@ pub struct ActiveReservation {
     pub threads: u32,
     /// Memory currently held, in MB.
     pub memory_mb: u64,
+    /// GPU units currently held — the **clamped pool reservation**
+    /// (`min(demand, capacity)`), never the raw declared demand. Release
+    /// credits this stored value, so an over-capacity rule cannot return
+    /// more GPU units than it took.
+    pub gpus: u32,
     /// Per-group units currently held.
     pub groups: HashMap<String, u32>,
 }
@@ -1700,6 +1718,21 @@ pub struct ResourcePool {
 
     /// Available memory in MB.
     pub memory_mb: u64,
+
+    /// Local GPU capacity when the operator opted into capacity-level
+    /// enforcement (`--max-gpus` / `OXO_FLOW_MAX_GPUS`). `None` keeps the
+    /// historical behavior: `resources.gpu` is metadata locally and never
+    /// gates dispatch. `Some(n)` admits at most `n` GPU units across active
+    /// rules; a rule demanding more than `n` reserves the whole pool and runs
+    /// alone. `Some(0)` is normalized to `None` by [`Self::with_gpu_capacity`]
+    /// (0 means "unset", matching `--max-threads`/`--max-memory`).
+    pub gpu_capacity: Option<u32>,
+
+    /// GPU units currently reserved across active holders (the reserved
+    /// counter). Only meaningful alongside [`Self::gpu_capacity`]; release
+    /// credits each holder's STORED [`ActiveReservation::gpus`], so this can
+    /// never drift from the sum of live reservations.
+    pub gpu_reserved: u32,
 
     /// Available capacity for each resource group.
     pub groups: HashMap<String, u32>,
@@ -1717,14 +1750,34 @@ pub struct ResourcePool {
 
 impl ResourcePool {
     /// Create a new resource pool with the given limits and group capacities.
+    /// GPU enforcement is off by construction; opt in with
+    /// [`Self::with_gpu_capacity`].
     pub fn new(threads: u32, memory_mb: u64) -> Self {
         Self {
             threads,
             memory_mb,
+            gpu_capacity: None,
+            gpu_reserved: 0,
             groups: HashMap::new(),
             active: HashMap::new(),
             waiters: std::collections::VecDeque::new(),
         }
+    }
+
+    /// Enable capacity-level local GPU concurrency enforcement (issue #1486
+    /// D1). `None` and `Some(0)` keep enforcement off — `0` means "unset",
+    /// consistent with `--max-threads`/`--max-memory`.
+    #[must_use]
+    pub fn with_gpu_capacity(mut self, capacity: Option<u32>) -> Self {
+        self.gpu_capacity = capacity.filter(|capacity| *capacity > 0);
+        self
+    }
+
+    /// GPU units free to hand out right now (`0` when enforcement is off).
+    #[must_use]
+    pub fn gpu_available(&self) -> u32 {
+        self.gpu_capacity
+            .map_or(0, |capacity| capacity.saturating_sub(self.gpu_reserved))
     }
 
     /// Set initial capacities for resource groups.
@@ -1740,6 +1793,13 @@ impl ResourcePool {
     pub fn can_accommodate(&self, rule: &Rule, max_threads: u32, max_memory_mb: u64) -> bool {
         if self.threads < reservation_threads(rule, max_threads)
             || self.memory_mb < reservation_memory_mb(rule, max_memory_mb)
+        {
+            return false;
+        }
+
+        // GPU capacity (issue #1486 D1): only when the operator opted in.
+        if self.gpu_capacity.is_some()
+            && self.gpu_available() < reservation_gpus(rule, self.gpu_capacity)
         {
             return false;
         }
@@ -1805,16 +1865,24 @@ impl ResourcePool {
             }
         }
 
+        // GPU capacity (issue #1486 D1): hold the clamped reservation, so an
+        // over-capacity rule takes the whole pool and release can credit back
+        // exactly what was taken.
+        let gpus = reservation_gpus(rule, self.gpu_capacity);
+        self.gpu_reserved = self.gpu_reserved.saturating_add(gpus);
+
         // Attribution for wait diagnostics (issue #123).
         let reservation = ActiveReservation {
             threads: reservation_threads(rule, max_threads),
             memory_mb: reservation_memory_mb(rule, max_memory_mb),
+            gpus,
             groups: rule.resources.groups.clone(),
         };
         self.active.insert(rule.name.clone(), reservation);
     }
 
-    /// Release resources after a rule completes.
+    /// Release resources after a rule completes (success, failure, or
+    /// cancellation — every terminal path calls this).
     ///
     /// Only a rule that actually holds a reservation may credit the pool
     /// back: releasing a rule with no entry in `active` (never reserved —
@@ -1822,6 +1890,11 @@ impl ResourcePool {
     /// already released by an internal completion path) is a no-op that
     /// credits nothing. An unconditional add-back here would phantom-credit
     /// free capacity and invite oversubscription (the #855 failure class).
+    ///
+    /// The credit is the STORED reservation, not the rule's current declared
+    /// demand: `reserve` clamps to capacity, so crediting the raw value would
+    /// over-credit an over-capacity rule (the D4 asymmetry), and GPU
+    /// reservations in particular must be returned exactly as taken.
     pub fn release(
         &mut self,
         rule: &Rule,
@@ -1829,18 +1902,15 @@ impl ResourcePool {
         max_memory_mb: u64,
         max_groups: &HashMap<String, u32>,
     ) {
-        if self.active.remove(&rule.name).is_none() {
+        let Some(reservation) = self.active.remove(&rule.name) else {
             return;
-        }
-        self.threads = (self.threads + rule.effective_threads()).min(max_threads);
-        let mem = rule
-            .effective_memory()
-            .and_then(parse_memory_mb)
-            .unwrap_or(0);
-        self.memory_mb = (self.memory_mb + mem).min(max_memory_mb);
+        };
+        self.threads = (self.threads + reservation.threads).min(max_threads);
+        self.memory_mb = (self.memory_mb + reservation.memory_mb).min(max_memory_mb);
+        self.gpu_reserved = self.gpu_reserved.saturating_sub(reservation.gpus);
 
         // Release group resources
-        for (group_name, &amount) in &rule.resources.groups {
+        for (group_name, &amount) in &reservation.groups {
             if let Some(available) = self.groups.get_mut(group_name) {
                 let max = max_groups.get(group_name).copied().unwrap_or(u32::MAX);
                 *available = (*available + amount).min(max);
@@ -1858,7 +1928,7 @@ impl ResourcePool {
     ///
     /// Note: requests beyond the pool's total capacity are clamped by
     /// `can_accommodate`/`reserve` (an over-capacity rule runs alone), so a
-    /// threads/memory shortfall only ever arises from active holders —
+    /// threads/memory/GPU shortfall only ever arises from active holders —
     /// the report is a contention picture, not an impossibility picture.
     pub fn blockage_report(&self, rule: &Rule, max_threads: u32, max_memory_mb: u64) -> String {
         let mut parts: Vec<String> = Vec::new();
@@ -1875,6 +1945,25 @@ impl ResourcePool {
             parts.push(format!(
                 "memory: need {need_memory}MB, have {}MB",
                 self.memory_mb
+            ));
+        }
+        let need_gpus = reservation_gpus(rule, self.gpu_capacity);
+        if self.gpu_capacity.is_some() && self.gpu_available() < need_gpus {
+            let mut holders: Vec<&str> = self
+                .active
+                .iter()
+                .filter(|(_, reservation)| reservation.gpus > 0)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            holders.sort_unstable();
+            let holder_note = if holders.is_empty() {
+                "(none active)".to_string()
+            } else {
+                format!("held by [{}]", holders.join(", "))
+            };
+            parts.push(format!(
+                "gpus: need {need_gpus}, have {} {holder_note}",
+                self.gpu_available()
             ));
         }
         for (group_name, &required) in &rule.resources.groups {
@@ -1952,11 +2041,26 @@ impl ResourcePool {
             .filter(|(_, m)| *m > 0)
             .map(|(n, m)| format!("{n}({m}MB)"))
             .collect();
+        let mut by_gpus: Vec<(&str, u32)> = self
+            .active
+            .iter()
+            .map(|(n, reservation)| (n.as_str(), reservation.gpus))
+            .collect();
+        by_gpus.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let top_gpus: Vec<String> = by_gpus
+            .iter()
+            .take(3)
+            .filter(|(_, gpus)| *gpus > 0)
+            .map(|(n, gpus)| format!("{n}({gpus}gpu)"))
+            .collect();
         if !top_threads.is_empty() {
             parts.push(format!("top thread holders: [{}]", top_threads.join(", ")));
         }
         if !top_memory.is_empty() {
             parts.push(format!("top memory holders: [{}]", top_memory.join(", ")));
+        }
+        if !top_gpus.is_empty() {
+            parts.push(format!("top GPU holders: [{}]", top_gpus.join(", ")));
         }
         parts.join("; ")
     }
@@ -2503,6 +2607,283 @@ output = ["out/{sample}/{assembler}.txt"]
         assert_eq!(pool.threads, 4);
         assert_eq!(pool.memory_mb, 3723);
         assert!(pool.can_accommodate(&small, 4, 3723));
+    }
+
+    /// A rule declaring GPU demand through either spelling (issue #1486 D1).
+    fn gpu_rule(name: &str, gpu: Option<u32>, gpu_spec_count: Option<u32>) -> Rule {
+        let mut rule = Rule {
+            name: name.to_string(),
+            ..Default::default()
+        };
+        rule.resources.gpu = gpu;
+        rule.resources.gpu_spec = gpu_spec_count.map(|count| crate::rule::GpuSpec {
+            count,
+            ..Default::default()
+        });
+        rule
+    }
+
+    #[test]
+    fn gpu_demand_is_the_max_of_gpu_and_gpu_spec_not_the_sum() {
+        // `gpu_spec` is an alternative spelling, not an additional
+        // allocation: max(1, 3) = 3, never 4.
+        assert_eq!(
+            gpu_rule("both", Some(1), Some(3))
+                .resources
+                .requested_gpu_count(),
+            3
+        );
+        assert_eq!(
+            gpu_rule("both", Some(3), Some(1))
+                .resources
+                .requested_gpu_count(),
+            3
+        );
+        assert_eq!(
+            gpu_rule("simple", Some(2), None)
+                .resources
+                .requested_gpu_count(),
+            2
+        );
+        assert_eq!(
+            gpu_rule("spec", None, Some(2))
+                .resources
+                .requested_gpu_count(),
+            2
+        );
+        assert_eq!(
+            gpu_rule("zero", Some(0), None)
+                .resources
+                .requested_gpu_count(),
+            0
+        );
+        assert_eq!(
+            gpu_rule("none", None, None).resources.requested_gpu_count(),
+            0
+        );
+    }
+
+    #[test]
+    fn gpu_capacity_unset_does_not_gate_dispatch() {
+        // Historical behavior, preserved: without `--max-gpus` three GPU
+        // rules are all admissible concurrently and nothing is accounted.
+        let mut pool = ResourcePool::new(16, 32768);
+        let rules = [
+            gpu_rule("a", Some(1), None),
+            gpu_rule("b", Some(1), None),
+            gpu_rule("c", Some(1), None),
+        ];
+        for rule in &rules {
+            assert!(
+                pool.try_acquire_fair(rule, 16, 32768),
+                "{} must acquire",
+                rule.name
+            );
+        }
+        assert_eq!(pool.active.len(), 3);
+        assert_eq!(pool.gpu_capacity, None);
+        assert_eq!(pool.gpu_reserved, 0);
+    }
+
+    #[test]
+    fn gpu_capacity_one_serializes_acquisitions() {
+        // Capacity 1: only one GPU rule may hold the pool at a time. The
+        // assertion is on pool state (no wall clock).
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(1));
+        let a = gpu_rule("a", Some(1), None);
+        let b = gpu_rule("b", Some(1), None);
+        let c = gpu_rule("c", Some(1), None);
+
+        assert!(pool.try_acquire_fair(&a, 16, 32768));
+        assert_eq!(pool.active.len(), 1, "exactly one GPU holder");
+        assert!(!pool.try_acquire_fair(&b, 16, 32768));
+        assert!(!pool.try_acquire_fair(&c, 16, 32768));
+        assert_eq!(pool.active.len(), 1, "still exactly one GPU holder");
+        assert_eq!(pool.gpu_reserved, 1);
+        assert_eq!(pool.gpu_available(), 0);
+
+        pool.release(&a, 16, 32768, &HashMap::new());
+        assert_eq!(pool.gpu_reserved, 0);
+        assert!(pool.try_acquire_fair(&b, 16, 32768), "FIFO head acquires");
+        assert_eq!(pool.active.len(), 1);
+        pool.release(&b, 16, 32768, &HashMap::new());
+        assert!(pool.try_acquire_fair(&c, 16, 32768));
+        pool.release(&c, 16, 32768, &HashMap::new());
+        assert_eq!(pool.gpu_reserved, 0);
+        assert_eq!(pool.gpu_available(), 1);
+    }
+
+    #[test]
+    fn gpu_capacity_two_admits_two_and_blocks_the_third() {
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(2));
+        let a = gpu_rule("a", Some(1), None);
+        let b = gpu_rule("b", Some(1), None);
+        let c = gpu_rule("c", Some(1), None);
+
+        assert!(pool.try_acquire_fair(&a, 16, 32768));
+        assert!(pool.try_acquire_fair(&b, 16, 32768));
+        assert_eq!(pool.active.len(), 2);
+        assert!(!pool.try_acquire_fair(&c, 16, 32768));
+
+        pool.release(&a, 16, 32768, &HashMap::new());
+        assert!(
+            pool.try_acquire_fair(&c, 16, 32768),
+            "a freed unit admits c"
+        );
+        assert_eq!(pool.active.len(), 2);
+        assert_eq!(pool.gpu_reserved, 2);
+    }
+
+    #[test]
+    fn gpu_capacity_over_capacity_rule_reserves_the_whole_pool() {
+        // Demand above capacity runs alone: the reservation is clamped to the
+        // capacity, and release credits exactly that stored reservation.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(2));
+        let huge = gpu_rule("huge", Some(5), None);
+        let small = gpu_rule("small", Some(1), None);
+
+        assert!(pool.try_acquire_fair(&huge, 16, 32768));
+        assert_eq!(pool.active["huge"].gpus, 2, "stored reservation is clamped");
+        assert_eq!(pool.gpu_reserved, 2);
+        assert!(!pool.try_acquire_fair(&small, 16, 32768));
+
+        pool.release(&huge, 16, 32768, &HashMap::new());
+        assert_eq!(pool.gpu_reserved, 0, "release credits the stored 2, not 5");
+        assert!(pool.try_acquire_fair(&small, 16, 32768));
+    }
+
+    #[test]
+    fn gpu_release_after_failure_frees_capacity() {
+        // Every terminal path (failure/cancel included) calls `release`; the
+        // pool must hand the unit to the next waiter and a duplicate release
+        // must never phantom-credit.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(1));
+        let failed = gpu_rule("failed", Some(1), None);
+        let next = gpu_rule("next", Some(1), None);
+
+        assert!(pool.try_acquire_fair(&failed, 16, 32768));
+        assert!(!pool.try_acquire_fair(&next, 16, 32768));
+        pool.release(&failed, 16, 32768, &HashMap::new());
+        assert_eq!(pool.gpu_reserved, 0);
+        pool.release(&failed, 16, 32768, &HashMap::new());
+        assert_eq!(pool.gpu_reserved, 0, "duplicate release credits nothing");
+        assert_eq!(pool.gpu_available(), 1, "no over-credit");
+        assert!(pool.try_acquire_fair(&next, 16, 32768));
+    }
+
+    #[test]
+    fn gpu_capacity_zero_is_unset() {
+        // `--max-gpus 0` / `OXO_FLOW_MAX_GPUS=0` = enforcement off, matching
+        // the --max-threads/--max-memory convention.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(0));
+        assert_eq!(pool.gpu_capacity, None);
+        let a = gpu_rule("a", Some(1), None);
+        let b = gpu_rule("b", Some(1), None);
+        assert!(pool.try_acquire_fair(&a, 16, 32768));
+        assert!(pool.try_acquire_fair(&b, 16, 32768));
+        assert_eq!(pool.gpu_reserved, 0);
+    }
+
+    #[test]
+    fn gpu_spec_only_demand_is_accounted() {
+        // A `gpu_spec`-only rule consumes capacity exactly like `gpu`.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(1));
+        let spec_only = gpu_rule("spec_only", None, Some(1));
+        let simple = gpu_rule("simple", Some(1), None);
+        assert!(pool.try_acquire_fair(&spec_only, 16, 32768));
+        assert_eq!(pool.active["spec_only"].gpus, 1);
+        assert!(!pool.try_acquire_fair(&simple, 16, 32768));
+    }
+
+    #[test]
+    fn gpu_capacity_does_not_block_rules_without_gpu_demand() {
+        // The cap gates GPU demand only: a CPU-only rule shares the pool.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(1));
+        let gpu = gpu_rule("gpu", Some(1), None);
+        let cpu_only = Rule {
+            name: "cpu_only".to_string(),
+            ..Default::default()
+        };
+        assert!(pool.try_acquire_fair(&gpu, 16, 32768));
+        assert!(pool.try_acquire_fair(&cpu_only, 16, 32768));
+        assert_eq!(pool.active.len(), 2);
+        assert_eq!(pool.gpu_reserved, 1);
+    }
+
+    #[test]
+    fn gpu_zero_declaration_has_no_demand() {
+        // An explicit `gpu = 0` (or `gpu_spec.count = 0`) asks for no GPU:
+        // it must not consume capacity or be blocked by a full pool.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(1));
+        let holder = gpu_rule("holder", Some(1), None);
+        assert!(pool.try_acquire_fair(&holder, 16, 32768));
+
+        let zero = gpu_rule("zero", Some(0), None);
+        assert_eq!(zero.resources.requested_gpu_count(), 0);
+        assert!(
+            pool.try_acquire_fair(&zero, 16, 32768),
+            "gpu = 0 demands nothing and must not be blocked"
+        );
+        assert_eq!(pool.active["zero"].gpus, 0);
+        assert_eq!(pool.gpu_reserved, 1, "the zero rule reserves no GPU");
+
+        let zero_spec = gpu_rule("zero_spec", None, Some(0));
+        assert_eq!(zero_spec.resources.requested_gpu_count(), 0);
+        assert!(
+            pool.try_acquire_fair(&zero_spec, 16, 32768),
+            "gpu_spec.count = 0 demands nothing"
+        );
+        assert_eq!(pool.gpu_reserved, 1);
+    }
+
+    #[test]
+    fn gpu_blockage_report_names_the_holder() {
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(1));
+        let holder = gpu_rule("holder", Some(1), None);
+        let waiter = gpu_rule("waiter", Some(1), None);
+        assert!(pool.try_acquire_fair(&holder, 16, 32768));
+        let report = pool.blockage_report(&waiter, 16, 32768);
+        assert!(report.contains("gpus: need 1, have 0"), "{report}");
+        assert!(
+            report.contains("top GPU holders: [holder(1gpu)]"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn release_credits_stored_requests_not_the_raw_demand() {
+        // D4 regression: reserve clamps to capacity, so release must credit
+        // the stored reservation. Crediting the rule's (mutated) raw demand
+        // would leave phantom capacity behind.
+        let mut pool = ResourcePool::new(16, 32768);
+        pool.set_groups([("limit".to_string(), 2)].into_iter().collect());
+        let mut rule = Rule {
+            name: "holder".to_string(),
+            resources: crate::rule::Resources {
+                threads: 4,
+                memory: Some("8G".to_string()),
+                groups: [("limit".to_string(), 2)].into_iter().collect(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        pool.reserve(&rule, 16, 32768);
+        assert_eq!(pool.threads, 12);
+        assert_eq!(pool.memory_mb, 24576);
+
+        // Simulate a rule whose declaration changed before release.
+        rule.resources.threads = 1;
+        rule.resources.memory = Some("1G".to_string());
+        rule.resources.groups.insert("limit".to_string(), 1);
+        pool.release(
+            &rule,
+            16,
+            32768,
+            &[("limit".to_string(), 2)].into_iter().collect(),
+        );
+        assert_eq!(pool.threads, 16, "stored 4 threads restored, not raw 1");
+        assert_eq!(pool.memory_mb, 32768, "stored 8G restored, not raw 1G");
+        assert_eq!(pool.groups["limit"], 2, "stored 2 units restored");
     }
 
     #[test]

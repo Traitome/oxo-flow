@@ -854,14 +854,15 @@ remains required and is validated the same strict way.
 ### Cluster flag surface
 
 `run --profile` does not consume every `run` flag. The flags below are
-parsed but have no effect on the cluster path — each of the first three
-prints a warning and the run proceeds (`-j` is dropped silently):
+parsed but have no effect on the cluster path — the flagged rows print a
+warning and the run proceeds (`-j` is dropped silently):
 
 | `run` flag | Cluster-path behavior |
 |---|---|
 | `--retry` | Warned and dropped — there is no engine-side retry on the cluster path. Failed rules are recorded in the checkpoint and re-queued by `resume` (checkpoint path argument) or `run --resume-failed`. |
 | `--timeout` | Warned and dropped — per-job walltime comes from the profile's `[cluster]` `walltime` key or the rule's own `time_limit`; the `--walltime` flag exists only on `cluster submit`. |
 | `--max-threads` / `--max-memory` | Warned and dropped — per-rule `[resources]` and the `[cluster]` profile drive scheduler limits; `[resource_budget]` performs the pre-submit check. |
+| `--max-gpus` / `OXO_FLOW_MAX_GPUS` | Warned and dropped — GPU allocation is the cluster scheduler's job; the rendered GPU directives are unchanged (the local capacity pool is never used on this path). |
 | `-j` / `--jobs` | Silently inapplicable — cluster concurrency is governed by `max_submitted` (the profile key or `--max-submitted`), clamped by `[resource_budget] max_jobs`. |
 | `--skip-env-setup`, `--ai-recover` | Accepted for command-line parity (warned): environments are prepared inside each job script, and AI recovery does not run on the cluster path. |
 

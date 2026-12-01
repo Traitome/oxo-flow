@@ -12,8 +12,11 @@ use std::process::Command;
 fn oxo() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxo-flow"));
     // The repo convention: an ambient RUST_LOG must not suppress the warnings
-    // these tests assert on.
+    // these tests assert on. An ambient GPU capacity would suppress the
+    // metadata advisory (issue #1486 D1), so pin the unset default; the
+    // capacity-specific test sets it explicitly.
     cmd.env_remove("RUST_LOG");
+    cmd.env_remove("OXO_FLOW_MAX_GPUS");
     cmd
 }
 
@@ -91,6 +94,26 @@ fn local_run_warns_for_gpu_spec_too() {
 }
 
 #[test]
+fn local_run_with_max_gpus_suppresses_the_metadata_warning() {
+    // Issue #1486 D1: once a local capacity pool is enabled, GPU demand IS a
+    // scheduling constraint — the "GPU is metadata" advisory would be false.
+    let dir = tempfile::tempdir().unwrap();
+    write_workflow(dir.path(), "[rules.resources]\ngpu = 1\n");
+
+    let (code, _stdout, stderr) = run(dir.path(), &["run", "wf.oxoflow", "--max-gpus", "1"]);
+
+    assert_eq!(code, 0, "the capped run must still execute:\n{stderr}");
+    assert!(
+        !stderr.contains("GPU is metadata on the local path"),
+        "an enabled local GPU capacity must suppress the metadata advisory:\n{stderr}"
+    );
+    assert!(
+        dir.path().join("model.pt").exists(),
+        "the rule must still have run"
+    );
+}
+
+#[test]
 fn lint_reports_w044_for_gpu_declarations() {
     // Arrange
     let dir = tempfile::tempdir().unwrap();
@@ -112,6 +135,10 @@ fn lint_reports_w044_for_gpu_declarations() {
     assert!(
         combined.contains("resource_groups"),
         "W044's hint must name the enforced local mechanism:\n{combined}"
+    );
+    assert!(
+        combined.contains("--max-gpus"),
+        "W044's hint must name the capacity-level local mechanism:\n{combined}"
     );
 }
 

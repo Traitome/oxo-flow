@@ -2403,28 +2403,31 @@ pub fn lint_format(
         }
 
         // W044 (issue #1486 D1): `resources.gpu` / `resources.gpu_spec` drive
-        // cluster scheduler directives and container-image selection, but the
-        // local scheduler has no GPU capacity — the declaration is metadata
+        // cluster scheduler directives and container-image selection, but a
+        // default local run has no GPU capacity — the declaration is metadata
         // there and never gates dispatch (three `gpu = 1` rules run
         // concurrently). Advisory (Info), not Warning: the declaration is
         // legitimate for cluster-targeted workflows, so `lint --strict` must
-        // not fail them. `[resource_groups]` consumed through
-        // `resources.groups` IS the enforced local mechanism; the same
-        // predicate drives the local-executor run-time warning.
+        // not fail them. Local enforcement is opt-in: `--max-gpus N` /
+        // `OXO_FLOW_MAX_GPUS` (capacity-level, issue #1486 D1) or a
+        // `[resource_groups]` pool consumed through `resources.groups`; the
+        // same predicate drives the local-executor run-time warning.
         let requested_gpus = rule.resources.requested_gpu_count();
         if requested_gpus > 0 {
             diagnostics.push(Diagnostic {
                 severity: Severity::Info,
                 message: format!(
                     "rule declares a GPU requirement ({requested_gpus} GPU(s)) but GPU is not \
-                     a local scheduling constraint — the local executor treats it as metadata \
-                     and does not serialize GPU rules or gate dispatch"
+                     a local scheduling constraint by default — the local executor treats it as \
+                     metadata and does not serialize GPU rules or gate dispatch unless the run \
+                     sets a local GPU capacity with --max-gpus / OXO_FLOW_MAX_GPUS"
                 ),
                 rule: Some(rule.name.clone()),
                 code: "W044".to_string(),
                 suggestion: Some(
-                    "for local enforcement declare [resource_groups.<pool>] max = <n> and \
-                     consume it via resources.groups = { <pool> = <n> }; cluster mapping is \
+                    "for local enforcement pass --max-gpus N (or set OXO_FLOW_MAX_GPUS=N), or \
+                     declare [resource_groups.<pool>] max = <n> and consume it via \
+                     resources.groups = { <pool> = <n> }; cluster mapping is \
                      per backend — SLURM/PBS/SGE prefer resources.gpu_spec when present, LSF \
                      reads resources.gpu only, Kubernetes/AWS Batch prefer resources.gpu, and \
                      GCP Batch/Tencent Batch do not map GPU (see the execution-backends GPU \

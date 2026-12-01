@@ -359,6 +359,14 @@ pub struct ExecutorConfig {
     pub timeout: Option<std::time::Duration>,
     pub max_threads: Option<u32>,
     pub max_memory_mb: Option<u64>,
+    /// Local GPU capacity (issue #1486 D1): `--max-gpus` / `OXO_FLOW_MAX_GPUS`.
+    /// `None` keeps GPU as metadata locally (the historical behavior, with a
+    /// run-time advisory); `Some(n)` admits at most `n` GPU units across
+    /// concurrently running rules. A rule's demand is
+    /// `max(resources.gpu, resources.gpu_spec.count)` and its reservation is
+    /// `min(demand, n)` — an over-capacity rule reserves the whole pool and
+    /// runs alone. Capacity only: no device assignment or isolation.
+    pub max_gpus: Option<u32>,
     /// Workflow `[resource_budget] max_threads` cap (issue #1080 R2).
     /// Unlike `max_threads` (an explicit CLI ceiling that may deliberately
     /// exceed the host), a budget cap can only LOWER the effective thread
@@ -476,6 +484,7 @@ impl Default for ExecutorConfig {
             timeout: None,
             max_threads: None,
             max_memory_mb: None,
+            max_gpus: None,
             thread_cap: None,
             memory_cap_mb: None,
             resource_groups: HashMap::new(),
@@ -766,7 +775,8 @@ impl LocalExecutor {
             memory_gb = format!("{:.1}", max_memory_mb as f64 / 1024.0),
             "Detected system resources"
         );
-        let mut resource_pool = ResourcePool::new(max_threads, max_memory_mb);
+        let mut resource_pool =
+            ResourcePool::new(max_threads, max_memory_mb).with_gpu_capacity(config.max_gpus);
         resource_pool.set_groups(config.resource_groups.clone());
         let resource_pool = Arc::new(Mutex::new(resource_pool));
 
@@ -1979,6 +1989,20 @@ impl LocalExecutor {
                 "rule requests more memory than the machine provides — clamping the pool reservation (the rule will run alone)"
             );
         }
+        // GPU capacity (issue #1486 D1): an over-capacity rule keeps its
+        // declaration (tools still see it) but reserves the whole pool, so it
+        // runs alone — same disclosure as threads/memory.
+        let required_gpus = rule.resources.requested_gpu_count();
+        if let Some(gpu_capacity) = self.config.max_gpus.filter(|capacity| *capacity > 0)
+            && required_gpus > gpu_capacity
+        {
+            tracing::warn!(
+                rule = %rule.name,
+                required_gpus,
+                gpu_capacity,
+                "rule requests more GPUs than the local capacity provides — clamping the pool reservation (the rule will run alone)"
+            );
+        }
 
         // Fast-fail: a group requirement above the declared capacity (or an
         // undeclared group) can never be satisfied — the wait loop below
@@ -3037,24 +3061,28 @@ impl LocalExecutor {
             }
         }
 
-        // GPU requirement on the LOCAL executor (issue #1486 D1): the local
-        // scheduler tracks threads, memory and `[resource_groups]`, but has
-        // no GPU capacity — `resources.gpu`/`resources.gpu_spec` are metadata
-        // here and never gate dispatch, so concurrent GPU rules can contend
-        // for the same device. `[resource_groups]` consumed through
-        // `resources.groups` is the enforced local mechanism; cluster
-        // backends map the declaration to their own GPU directive. This path
-        // is local-only by construction: `run --profile` submits through the
-        // cluster driver and never reaches the LocalExecutor.
+        // GPU requirement on the LOCAL executor (issue #1486 D1): without an
+        // opt-in capacity the local scheduler tracks threads, memory and
+        // `[resource_groups]` only — `resources.gpu`/`resources.gpu_spec` are
+        // metadata here and never gate dispatch, so concurrent GPU rules can
+        // contend for the same device. `--max-gpus` / `OXO_FLOW_MAX_GPUS`
+        // turns them into a capacity-level scheduling constraint, so the
+        // advisory is suppressed when that pool is enabled.
+        // `[resource_groups]` consumed through `resources.groups` is the
+        // other enforced local mechanism; cluster backends map the
+        // declaration to their own GPU directive. This path is local-only by
+        // construction: `run --profile` submits through the cluster driver
+        // and never reaches the LocalExecutor.
         let requested_gpus = rule.resources.requested_gpu_count();
-        if requested_gpus > 0 {
+        if requested_gpus > 0 && !self.config.max_gpus.is_some_and(|capacity| capacity > 0) {
             tracing::warn!(
                 rule = %rule.name,
                 gpus = requested_gpus,
-                "GPU requirement declared but this is a local run — GPU is metadata on the local \
-                 path: no GPU capacity is tracked and concurrent GPU rules are not serialized. \
-                 Declare a [resource_groups.<pool>] pool consumed via resources.groups to enforce \
-                 local capacity, or use a cluster backend (slurm, pbs, sge, lsf, kubernetes, \
+                "GPU requirement declared but this is a local run without --max-gpus — GPU is \
+                 metadata on the local path: no GPU capacity is tracked and concurrent GPU rules \
+                 are not serialized. Pass --max-gpus N (or set OXO_FLOW_MAX_GPUS=N) to enforce a \
+                 capacity-level pool, declare a [resource_groups.<pool>] pool consumed via \
+                 resources.groups, or use a cluster backend (slurm, pbs, sge, lsf, kubernetes, \
                  aws-batch) that maps the GPU directive."
             );
         }
