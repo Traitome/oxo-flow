@@ -17,8 +17,11 @@
 useDefault = true
 
 [[allowlists]]
-description = "detector-test fixtures in format.rs: fake tokens exercising scan_for_secrets"
-paths = ['''oxo-flow-core/src/format\.rs$''']
+description = "detector-test fixtures in format tests: fake tokens exercising scan_for_secrets"
+paths = [
+  '''oxo-flow-core/src/format\.rs$''',
+  '''oxo-flow-core/src/format/tests\.rs$''',
+]
 regexes = [
   '''sk-test123456789''',
   '''ghp_1234567890abcdef''',
