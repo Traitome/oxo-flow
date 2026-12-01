@@ -1,4 +1,15 @@
-//! Backend pre-flight: BackendPreflightFailure, install hints, primary env spec, backend_preflight_failures (#948 P2-5).
+//! Plan-time pre-flight: the run-setup/planning phases, the backend
+//! pre-flight, budget validators, and disk feasibility (#948 P2-5,
+//! #1490 C1). The gate functions live in this file; the multi-phase
+//! orchestrators live in the cohesive submodules below.
+
+mod checkpoint;
+mod plan;
+mod setup;
+
+pub(crate) use checkpoint::*;
+pub(crate) use plan::*;
+pub(crate) use setup::*;
 
 use super::config_placeholder_values;
 use super::findings::{known_modules_hint, undefined_config_findings};

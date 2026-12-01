@@ -1510,108 +1510,33 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         }
     }
 
-    // #540: the run loop is done — drop the receiver so a Ctrl-C landing
-    // in the post-run work (report snapshot, webhook POST, AI report)
-    // makes the watcher's `send` fail and its process-exit fallback
-    // engage. With the receiver alive but never polled again, the late
-    // signal was swallowed: nothing happened for potentially minutes.
-    drop(signal_rx);
-
-    let success_count = success_count.load(std::sync::atomic::Ordering::Relaxed);
-    let fail_count = fail_count.load(std::sync::atomic::Ordering::Relaxed);
-    let non_required_fail_count =
-        non_required_fail_count.load(std::sync::atomic::Ordering::Relaxed);
-    let skipped_count = skipped_count.load(std::sync::atomic::Ordering::Relaxed);
-    let mut checkpoint_guard = checkpoint.lock().await;
-    let failures = failures.lock().await;
-    let blocked = blocked.lock().await;
-
-    progress.finish_and_clear();
-
-    handle_run_completion(CompletionContext {
-        run_started,
-        success_count,
-        fail_count,
-        non_required_fail_count,
-        skipped_count,
-        checkpoint: &mut checkpoint_guard,
+    settle_run(
+        signal_rx,
+        &success_count,
+        &fail_count,
+        &non_required_fail_count,
+        &skipped_count,
+        &provenance_recorded,
+        checkpoint,
         checkpoint_path,
-        failures: &failures,
-        blocked: &blocked,
+        &failures,
+        &blocked,
+        progress,
+        run_started,
         workflow,
-        workdir_actual: workdir_actual.as_ref(),
+        workdir_actual.as_ref(),
         tmp_dir_resolved,
         run_log,
         no_report_snapshot,
         provenance,
-        provenance_recorded: provenance_recorded.load(std::sync::atomic::Ordering::Relaxed),
         config,
         order,
-        wildcard_values,
+        wildcard_values.as_ref(),
         disk_thresholds,
         dag,
         samples_filter,
         cost_breach,
         json_summary,
-    })
+    )
     .await
-}
-
-/// The `cost_budget` detail object embedded in the `--json` run summary when
-/// the #1400 gate fires. Mirrors [`oxo_flow_core::cost_budget::CostAccrual`]
-/// and adds the rules still undispatched when the run stopped (the historical
-/// `pending_ready` name is kept for JSON compatibility; the list is every
-/// stranded rule, ready or blocked-on-failure alike).
-pub(crate) fn cost_budget_detail(
-    accrual: &oxo_flow_core::cost_budget::CostAccrual,
-    pending_ready: &[String],
-) -> serde_json::Value {
-    serde_json::json!({
-        "currency": accrual.currency,
-        "limit": accrual.limit,
-        "accrued": accrual.accrued,
-        "method": accrual.method,
-        "on_unknown": accrual.on_unknown,
-        "cpu_seconds": accrual.cpu_seconds,
-        "gb_seconds": accrual.gb_seconds,
-        "cpu_cost": accrual.cpu_cost,
-        "gb_cost": accrual.gb_cost,
-        "unknown_rules": accrual.unknown_rules,
-        "currency_mismatch": accrual.currency_mismatch,
-        "pending_ready": pending_ready,
-    })
-}
-
-/// The human abort message for a cost-budget stop, naming the method, cap, and
-/// (when unknown) the recalcitrant rules so the operator knows what to fix.
-pub(crate) fn cost_budget_abort_message(
-    accrual: &oxo_flow_core::cost_budget::CostAccrual,
-    pending_ready: usize,
-) -> String {
-    let accrued = match accrual.accrued {
-        Some(v) => format!("{v:.6} {}", accrual.currency),
-        None => "unknown".to_string(),
-    };
-    let mut message = format!(
-        "cost budget exceeded: accrued {accrued} (method: {}) against the \
-         [resource_budget] max_cost cap of {} {}, with {pending_ready} rule(s) remaining \
-         undispatched and nothing in flight — the run cannot make progress. Raise the cap, \
-         lower the rates, or resume from the checkpoint after freeing budget.",
-        accrual.method, accrual.limit, accrual.currency
-    );
-    if !accrual.currency_mismatch.is_empty() {
-        message.push_str(&format!(
-            " Currency mismatch on executed rule(s): {}.",
-            accrual.currency_mismatch.join(", ")
-        ));
-    }
-    if !accrual.unknown_rules.is_empty() {
-        message.push_str(&format!(
-            " Unknown accrual under on_unknown={}: executed rule(s) missing a configured-rate \
-             metric: {}.",
-            accrual.on_unknown,
-            accrual.unknown_rules.join(", ")
-        ));
-    }
-    message
 }
