@@ -122,6 +122,13 @@ async fn dry_run_command_inner(
         WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback)
             .with_context(|| format!("failed to parse {}", workflow.display()))?;
 
+    // ── sample_pattern discovery domain (issue #1486 A2) ────────────────
+    // Captured BEFORE `--samples` filtering prunes `sample_groups`: the
+    // domain is the disk scan, not this preview's subset, and it is what
+    // `run` persists — comparing the two surfaces the instances that
+    // vanished since the last run.
+    let sample_discovery = sample_pattern_discovery(&config);
+
     // Metadata contract (issue #1368): evaluated on the AS-AUTHORED config,
     // before --samples filtering — a filtered cohort must not turn every
     // other metadata row into an out-of-domain finding. Error findings make
@@ -328,6 +335,22 @@ async fn dry_run_command_inner(
         CheckpointLoadMode::ReadOnlyPreview,
         None,
     )?;
+
+    // ── Orphaned sample_pattern completions (issue #1486 A2) ────────────
+    // A sample file deleted since the last run drops its instance from the
+    // plan, but the checkpoint keeps claiming it completed and its output
+    // stays on disk. Report (never delete) every such completion. The
+    // membership test uses the FULL DAG — instances merely outside a
+    // `--target` subset are preserved work, not orphans.
+    let orphaned_completions = match full_plan_membership(&dag) {
+        Some(in_current_plan) => find_orphaned_completions(
+            &checkpoint_state,
+            sample_discovery.as_ref(),
+            in_current_plan,
+        ),
+        None => Vec::new(),
+    };
+    narrate_orphaned_completions(&orphaned_completions, None);
     let sensitive_keys = sensitive_keys_of(&config);
     // The verbose plan print must not leak sensitive values (issue #99 B1).
     let sensitive_values = sensitive_values_of(&config);
@@ -999,6 +1022,13 @@ async fn dry_run_command_inner(
             .and_then(|b| b.max_cost.as_ref())
         {
             output["budget"] = oxo_flow_core::cost_budget::plan_time_budget_json(budget);
+        }
+        // Issue #1486 A2: completed instances whose sample file vanished
+        // from the sample_pattern discovery domain. Additive and present
+        // only when non-empty, so an unchanged workflow keeps its exact
+        // prior bytes. Outputs are reported, never deleted.
+        if !orphaned_completions.is_empty() {
+            output["orphaned_completions"] = orphaned_completions_json(&orphaned_completions);
         }
         println!("{}", serde_json::to_string_pretty(&output)?);
         *json_written = true;

@@ -93,6 +93,23 @@ needs the outputs again.
 
 ---
 
+### Orphaned completion
+
+A rule instance the checkpoint still records as completed, but which the
+current plan no longer contains because the sample file that produced it is
+gone from the workflow's [`sample_pattern`](workflow-format.md) discovery
+domain. The checkpoint persists the discovered domain
+(`sample_pattern_domains`, unioned per declared pattern, so the record
+survives reruns); `run`, `dry-run`, and `status` compare it with the current
+disk scan and report each orphan under the additive `orphaned_completions`
+JSON key (`rule`, `sample`, `pattern`, `outputs`). Reporting never deletes
+anything — the stale output stays on disk. Restoring the sample file clears
+the report; when its content changed, the existing input-manifest
+invalidation re-executes the rule. See
+[Orphaned completions](../commands/status.md#orphaned-completions).
+
+---
+
 ## Environments
 
 ### Environment Backend
