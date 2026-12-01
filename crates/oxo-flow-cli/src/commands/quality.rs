@@ -220,7 +220,7 @@ pub async fn validate_command(
                             coercion_rule: None,
                         }),
                 );
-                // Data-inspecting advisories (issue #1471 Wave 1): read-only,
+                // Data-inspecting advisories (issue #1471 Waves 1–2): read-only,
                 // bounded local evidence (`.fai` / BAM `@SQ` / VCF `##contig`
                 // headers, `.mtx` values, tool DB sizes). These are advisory
                 // by construction — they are warnings with exit 0, never

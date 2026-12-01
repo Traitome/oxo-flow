@@ -333,7 +333,7 @@ async fn run_command_inner(
     // tokens into its verification rerun so the child re-derives the same
     // config (issue #1164 review-R3).
     let rerun_config_args = cli_args.clone();
-    // The data-inspecting advisories (issue #1471 Wave 1) are computed on
+    // The data-inspecting advisories (issue #1471 Waves 1–2) are computed on
     // the TEMPLATE config inside `prepare_config` — before wildcard
     // expansion — and narrated with the post-expansion scientific
     // preflight below (`start_run_diagnostics`).

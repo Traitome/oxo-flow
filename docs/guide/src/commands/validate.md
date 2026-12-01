@@ -157,10 +157,11 @@ the execution-time placeholder gate.
 Warnings keep exit code `0` — only errors fail (the shared CLI exit-code
 contract is documented on [`run`](run.md#exit-codes)). `validate` scopes
 itself to `W024`, `W034`, `SCI-AGG-RACE` (runnability), and the
-data-inspecting advisories `SCI-REF-NAMING` / `SCI-COUNTS-INT` /
-`SCI-DB-LOAD` (local evidence; see below). The full best-practice sweep
-remains [`lint`](lint.md)'s job, and the `warnings` array carries only
-runnability warnings and the non-blocking data advisories. At run time the corresponding
+data-inspecting advisories `SCI-REF-NAMING` / `SCI-BAM-M5` /
+`SCI-COUNTS-INT` / `SCI-DB-LOAD` (local evidence; see below). The full
+best-practice sweep remains [`lint`](lint.md)'s job, and the `warnings` array
+carries only runnability warnings and the non-blocking data advisories. At
+run time the corresponding
 unbound-placeholder WARN is emitted once per (instance, placeholder):
 the multiple render sites within one instance (output pattern + command)
 collapse to a single line — the double-print the issue reporter saw —
@@ -233,21 +234,40 @@ scientific-preflight sweep; among the static rules `validate` surfaces
 only this runnability-relevant code, plus the data-inspecting advisories
 below.
 
-### Data-inspecting advisories (SCI-REF-NAMING / SCI-COUNTS-INT / SCI-DB-LOAD)
+### Data-inspecting advisories (SCI-REF-NAMING / SCI-BAM-M5 / SCI-COUNTS-INT / SCI-DB-LOAD)
 
-When the workflow is loaded from a file, `validate` also runs the three
-**advisory** data checks from the [scientific preflight catalog](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-wave-1):
+When the workflow is loaded from a file, `validate` also runs the four
+**advisory** data checks from the [scientific preflight catalog](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-waves-12):
 
 - `SCI-REF-NAMING` — a reference FASTA `.fai` and a BAM `@SQ` or VCF
   `##contig` used by the same rule disagree on canonical chromosome
   spelling (`chr1` vs `1`).
+- `SCI-BAM-M5` — a BAM header `@SQ` line's `M5` checksum disagrees with the
+  MD5 of the declared reference contig (the SAM/htslib `samtools dict`
+  convention: uppercase bases after removing every byte outside printable
+  ASCII, `0x21`–`0x7E`), case-insensitively. Only contigs with a well-formed
+  tag and a readable reference `.fa` + `.fai` are compared. The index offset
+  passes a **cheap ownership heuristic** — it must be non-zero and the
+  preceding byte must be a newline — which rejects a mid-line stale or
+  hand-edited offset but cannot prove the offset starts a record (a
+  line-aligned stale offset also follows a sequence-line newline). The check
+  scans at most 256 MiB of reference bytes (bases plus line wrapping) and
+  8 million FASTA lines per contig, 512 MiB per analysis, and 64 contigs per
+  pair, with at most 1 MiB buffered per line; everything past those caps is
+  unknown.
 - `SCI-COUNTS-INT` — a `.mtx` input's `real` values sample as
   non-integral (a log-normalized matrix fed to a count-expecting tool).
 - `SCI-DB-LOAD` — a STAR genome index or Kraken2 database directory is
   larger than the rule's declared memory.
 
-They read local evidence only: bounded header/metadata reads and a
-symlink-safe, entry-capped directory walk, with no network and no write.
+They read local evidence only: bounded header/metadata reads, the capped
+reference checksumming above, and a symlink-safe, entry-capped directory
+walk, with no network and no write. Evidence files are opened first and the
+**open handle** is checked (`fstat`) for a regular file; on Unix the open is
+non-blocking, so a FIFO cannot block. Windows named-pipe evidence reads are
+**not** covered by that non-blocking guard (the non-Unix open has no
+portable non-blocking flag, and Windows is source-compatible only in this
+repo); that residual is untested.
 Missing, placeholder-bearing, truncated, non-regular (FIFO/device), or
 malformed evidence yields **no finding** (unknown never fails), so a
 checkout without the data keeps today's validate output byte-identical;

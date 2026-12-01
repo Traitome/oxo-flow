@@ -188,7 +188,7 @@ async fn dry_run_command_inner(
     // ── Scientific preflight (deterministic, evidence-backed) ────────────
     // Printed for every dry-run; with --ai the findings are also passed to
     // the model for a plain-language explanation. The data-inspecting
-    // advisories (issue #1471 Wave 1) read local evidence (`.fai`/BAM/VCF
+    // advisories (issue #1471 Waves 1–2) read local evidence (`.fai`/BAM/VCF
     // headers, `.mtx` values, tool DB sizes) with bounded, read-only access;
     // absent/unreadable evidence yields no finding (unknown).
     let mut scientific =

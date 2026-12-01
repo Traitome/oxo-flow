@@ -34,6 +34,7 @@ pub struct SciRuleInfo {
 pub mod sci_codes {
     pub const AGG_RACE: &str = "SCI-AGG-RACE";
     pub const ATAC_SHIFT_COORDINATES: &str = "SCI-ATAC-SHIFT-COORDINATES";
+    pub const BAM_M5: &str = "SCI-BAM-M5";
     pub const BEDTOOLS_GENOME_FILE: &str = "SCI-BEDTOOLS-GENOME-FILE";
     pub const BISMARK_NON_DIRECTIONAL: &str = "SCI-BISMARK-NON-DIRECTIONAL";
     pub const BOWTIE_BISULFITE_MISMATCH: &str = "SCI-BOWTIE-BISULFITE-MISMATCH";
@@ -101,6 +102,10 @@ pub const SCI_CATALOG: &[(&str, &str)] = &[
     (
         sci_codes::ATAC_SHIFT_COORDINATES,
         "ATAC-seq peak calling runs without Tn5 coordinate shifting.",
+    ),
+    (
+        sci_codes::BAM_M5,
+        "BAM @SQ M5 checksums disagree with the declared reference FASTA.",
     ),
     (
         sci_codes::BEDTOOLS_GENOME_FILE,
@@ -336,9 +341,10 @@ pub fn sci_catalog() -> Vec<SciRuleInfo> {
 ///   path, a system-temp write, a thread×memory over-commit, or a failure
 ///   masked by an empty output — a runability/robustness risk, not a
 ///   scientifically wrong method;
-/// - the data-inspecting class (issue #1471 Wave 1, see
+/// - the data-inspecting class (issue #1471 Waves 1–2, see
 ///   [`crate::scientific_data_checks`]): reference/BAM/VCF contig naming,
-///   `.mtx` count-matrix integrality, and tool-database-size-vs-memory.
+///   BAM `@SQ M5` checksums versus the declared reference, `.mtx`
+///   count-matrix integrality, and tool-database-size-vs-memory.
 ///   These read local evidence and are deliberately false-positive-prone on
 ///   real cohorts, so they must never be blocking.
 ///
@@ -356,8 +362,9 @@ pub fn sci_catalog() -> Vec<SciRuleInfo> {
 /// This is the single source of truth for the classification; the CLI
 /// contract-feedback filter calls [`is_advisory_sci_code`] instead of
 /// retyping a list.
-pub const ADVISORY_SCI_CODES: [&str; 9] = [
+pub const ADVISORY_SCI_CODES: [&str; 10] = [
     sci_codes::AGG_RACE,
+    sci_codes::BAM_M5,
     sci_codes::COUNTS_INT,
     sci_codes::DB_LOAD,
     sci_codes::MULTI_TENANT_PORT_COLLISION,
@@ -418,7 +425,7 @@ mod tests {
             catalog_ids, declared,
             "SCI_CATALOG must enumerate exactly the sci_codes constants"
         );
-        assert_eq!(catalog_ids.len(), 54, "expected 54 curated SCI-* rules");
+        assert_eq!(catalog_ids.len(), 55, "expected 55 curated SCI-* rules");
     }
 
     /// The preflight engines must emit codes ONLY through the shared
@@ -444,7 +451,7 @@ mod tests {
         let sites = static_src.matches("code: sci_codes::").count()
             + data_src.matches("code: sci_codes::").count();
         assert_eq!(
-            sites, 54,
+            sites, 55,
             "every SCI- warning site must use a sci_codes const"
         );
     }
@@ -493,12 +500,12 @@ mod tests {
 
     #[test]
     fn advisory_class_is_exactly_the_declared_sections() {
-        // 54 catalog rules: 6 operational advisories, 3 data-inspection
-        // advisories (issue #1471 Wave 1), and 45 domain-science findings
+        // 55 catalog rules: 6 operational advisories, 4 data-inspection
+        // advisories (issue #1471 Waves 1–2), and 45 domain-science findings
         // that can still fail the generation contract. A future
         // reclassification must update this count deliberately.
-        assert_eq!(ADVISORY_SCI_CODES.len(), 9);
-        assert_eq!(SCI_CATALOG.len(), 54);
+        assert_eq!(ADVISORY_SCI_CODES.len(), 10);
+        assert_eq!(SCI_CATALOG.len(), 55);
         let blocking = SCI_CATALOG
             .iter()
             .filter(|(code, _)| !is_advisory_sci_code(code))
@@ -509,6 +516,7 @@ mod tests {
         // data and are false-positive-prone.
         for code in [
             sci_codes::REF_NAMING,
+            sci_codes::BAM_M5,
             sci_codes::COUNTS_INT,
             sci_codes::DB_LOAD,
         ] {

@@ -595,6 +595,18 @@ data-inspecting checks below, which read bounded local evidence and report
   spelling (`chr1` vs `1`, `chrM` vs `MT`), compared per canonical
   chromosome (a shared spelling aligns that contig; alt/decoy names are
   ignored).
+- **`SCI-BAM-M5`** — a BAM header `@SQ M5` checksum disagrees with the MD5
+  of the declared reference FASTA contig (uppercase bases after removing
+  every byte outside printable ASCII, `0x21`–`0x7E` — the SAM/htslib
+  `samtools dict` convention), compared case-insensitively. Only contigs
+  with a well-formed `M5` tag and a readable reference `.fa` + `.fai` are
+  compared, and the index offset passes a cheap ownership heuristic (non-zero
+  and preceded by a newline — this rejects a mid-line stale offset but is not
+  proof the offset starts a record);
+  reference scanning is capped at 256 MiB of bytes (bases plus line
+  wrapping) and 8 million lines per contig, 512 MiB per analysis, 64 contigs
+  per pair, and 1 MiB per buffered line — everything past those caps is
+  unknown.
 - **`SCI-COUNTS-INT`** — a single-cell `.mtx`/`.mtx.gz` matrix declares
   real values and a bounded sample (the first 512 values within 1 MiB)
   contains a non-integral entry (likely a log-normalized matrix fed to a
@@ -602,6 +614,14 @@ data-inspecting checks below, which read bounded local evidence and report
 - **`SCI-DB-LOAD`** — a STAR genome index or Kraken2 database directory is
   larger on disk than the rule's declared memory; the tool may load or
   memory-map it, so the finding is advisory.
+
+Cohort size and replication are **not** automated (`SCI-REPLICATES` is
+documentation-only by the issue #1471 scoping decision): one sample per
+group is often a deliberate exploratory or pilot design, and replication
+adequacy depends on the assay and the question — check it as the author.
+`SCI-DESEQ2-MIN-REPLICATES` covers only the narrow differential-expression
+configuration where fewer than three replicates makes dispersion estimation
+unreliable.
 
 ### Benchmark terms
 
