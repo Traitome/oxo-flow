@@ -1,6 +1,6 @@
 # Cohort Studies with Sample Groups
 
-This guide explains how to use `[[sample_groups]]` (WC-02) to run per-sample and per-group analyses across an entire cohort.
+This guide explains how to use `[[sample_groups]]`  to run per-sample and per-group analyses across an entire cohort.
 
 ## Problem
 
@@ -149,7 +149,7 @@ Extra columns beyond `name` and `samples` become group metadata — see
 Both `name` and `samples` columns are **required** — a sheet missing
 either fails at parse with the schema contract in the error message.
 The group name `auto-discovered` is reserved for the engine (see
-[sample_groups](../reference/workflow-format.md#sample_groups-multi-sample-cohorts-wc-02))
+[sample_groups](../reference/workflow-format.md#sample_groups-multi-sample-cohorts))
 and is rejected in sheets as well — including via re-entry checkpoints.
 
 !!! note "CSV: quote comma-separated samples"

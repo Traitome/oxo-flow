@@ -32,11 +32,11 @@ There are two ways to reach a scheduler, and they suit different jobs:
 | **Kubernetes** | Supported (spec generation + shared-filesystem execution) | Prototype — **live two-node k3s campaign (2026-11-26)**: k3s server + agent with separate kernels, a network NFSv4.2 export behind `[cluster.volume] kind = "nfs"`, the run workdir inside the export, an Indexed array settling per element across both nodes, a dependent 2048 MiB rule forced onto the second node by resource fit, outputs returned to the submit host through the volume, and `provenance verify` 3/3 — see [`kubernetes-multinode-2026-11-26.md`](../../../superpowers/audits/kubernetes-multinode-2026-11-26.md). Earlier: live single-node k3s campaigns (submit/status/artifacts/logs/SIGINT-cancel, and image-based environment rendering) for `system`- and container-environment rules; in single-node mode Job manifests mount the run workdir AND the array command directory via `hostPath`, set `imagePullPolicy: IfNotPresent`, and rewrite the container image through `OXO_REGISTRY_MIRRORS` (namespace/registry-qualified names). **Container environments are rendered as the pod image** (docker specs and singularity `docker://` URIs — see [Container environments on Kubernetes](#container-environments-on-kubernetes)): no docker CLI or node socket is needed. Non-renderable environments (local SIF, conda/pixi/venv/modules) keep the folded local wrapper and are marked `wrapper-fallback` (a `system` rule is marked `system`); `OXO_FLOW_K8S_IMAGE_RENDER=0` forces that fallback box-wide, and a fallback job whose command must reach the node daemon can opt in to `OXO_FLOW_K8S_DOCKER_SOCKET=1` (mounts the node daemon socket — trusted single-operator clusters only; never attached to an image-rendered pod). Multi-node clusters: declare a shared filesystem with `[cluster.volume]` (`nfs` live-qualified; `pvc` render-tested only, no live claim/provisioner drill — see [Cluster submission](../commands/cluster.md#shared-volume-clustervolume-kubernetes)) and pods mount it at `mount_root` instead of any submit-host path; `hostpath` keeps single-node semantics. Residuals: image mode combined with a multi-node `[cluster.volume]` run is single-node-proven only (see [`kubernetes-image-render-2026-11-25.md`](../../../superpowers/audits/kubernetes-image-render-2026-11-25.md)); PVC live qualification; multi-control-plane/HA and cloud-provider volumes — see [`kubernetes-live-campaign-2026-11-24.md`](../../../superpowers/audits/kubernetes-live-campaign-2026-11-24.md) | `k8s Job` |
 | **AWS Batch** | Supported (spec generation) | Prototype — CLI wrapper (`aws`), mock/wire tests only; live campaign not run (no AWS credentials; prerequisites in [the cloud live TODO](../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md), #1390 closed as not planned for live). Submit/describe/list/cancel shapes verified against the botocore Batch service model and the AWS CLI v2 reference (2026-11-25 audit); array child ids, `terminate-job` cancel, and the 100-id DescribeJobs cap are pinned by wire tests — [Audit evidence](../../../superpowers/audits/cloud-cli-accuracy-2026-11-26.md). | `aws-batch` |
 | **GCP Batch** | Supported (spec generation) | Prototype — CLI wrapper (`gcloud`), mock/wire tests only; live campaign not run (the GCP endpoint is unreachable from the qualification host; prerequisites in [the cloud live TODO](../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md), #1390 closed as not planned for live). Submit (plain `--config` path, minted positional id)/describe/tasks-list/cancel shapes verified against the gcloud reference and `google/cloud/batch/v1` protos (2026-11-25 audit); cancel uses `CancelJob`, not `DeleteJob` — [Audit evidence](../../../superpowers/audits/cloud-cli-accuracy-2026-11-26.md). | `gcp-batch` |
-| **Tencent Batch** | Supported (spec generation + live core path) | Prototype — CLI wrapper (`tccli batch`, API 2017-03-12); payload/state/cancel/log shapes verified against tccli's `api.json`/`examples.json`. **Live campaign 2026-11-26** (issue #1389): a named compute environment (`TENCENTBATCH_ENV_ID`) submit ran to `SUCCEED`; state poll, `DescribeTaskLogs` decode, and `TerminateJob` cancel verified; inline job-level env also provisioned on a second account; a single-rule engine run exposed the submit-host `cd` defect fixed in PR #1421 (cloud commands are stripped or mapped onto `[cluster.volume].mount_root`; arrays require the volume and fail closed otherwise). Array/artifact-pull and cross-region evidence remain outstanding; arrays settle on the base job verdict (no per-instance `DescribeTask`) — [Live evidence](../../../superpowers/audits/tencent-batch-live-2026-11-26.md), [static audit](../../../superpowers/audits/cloud-cli-accuracy-2026-11-26.md). | `tencent-batch` |
+| **Tencent Batch** | Supported (spec generation + live core path) | Prototype — CLI wrapper (`tccli batch`, API 2017-03-12); payload/state/cancel/log shapes verified against tccli's `api.json`/`examples.json`. **Live campaign 2026-11-26**: a named compute environment (`TENCENTBATCH_ENV_ID`) submit ran to `SUCCEED`; state poll, `DescribeTaskLogs` decode, and `TerminateJob` cancel verified; inline job-level env also provisioned on a second account; a single-rule engine run exposed the submit-host `cd` defect fixed in (cloud commands are stripped or mapped onto `[cluster.volume].mount_root`; arrays require the volume and fail closed otherwise). Array/artifact-pull and cross-region evidence remain outstanding; arrays settle on the base job verdict (no per-instance `DescribeTask`) — [Live evidence](../../../superpowers/audits/tencent-batch-live-2026-11-26.md), [static audit](../../../superpowers/audits/cloud-cli-accuracy-2026-11-26.md). | `tencent-batch` |
 
 **Per-element outcomes.** Array elements settle on their own scheduler record whenever the backend exposes one: SLURM `squeue` element ids, Kubernetes Indexed Job completion indexes (`status.completedIndexes` / `status.failedIndexes`), AWS Batch child job ids (`{parent}:{arrayIndex}`), and GCP Batch task indexes (`gcloud batch tasks list`; `UNEXECUTED` tasks settle failed). One element failing never turns its successful siblings into failures, and a missing accounting record leaves the exit code unknown rather than reporting `0`. PBS/LSF/SGE and Tencent Batch are polled by the array base id in this adapter (Tencent's per-instance records sit behind a separate `DescribeTask` call); their per-instance records name that aggregate provenance in `skip_reason` and carry no base-level exit code or resource numbers, so an array-level verdict is never presented as an independently observed element outcome.
 
-AWS Batch and GCP Batch are not qualified by a live campaign, and Tencent Batch has live submit/poll/log/cancel evidence but no live array or artifact-pull campaign: every cloud backend's maturity label stays **Prototype** until the CL-05 (#1158) fail/retry/artifact matrix exists.
+AWS Batch and GCP Batch are not qualified by a live campaign, and Tencent Batch has live submit/poll/log/cancel evidence but no live array or artifact-pull campaign: every cloud backend's maturity label stays **Prototype** until the fail/retry/artifact matrix exists.
 
 ### Cloud backend profile keys
 
@@ -72,7 +72,7 @@ without a shared volume is rejected before submission.
 
 ## Container environments on Kubernetes
 
-A rule's **container environment becomes the pod image** (issue #1388) instead of
+A rule's **container environment becomes the pod image** instead of
 a local container runtime folded into the command:
 
 | Declared environment | How the Kubernetes job runs | Node needs |
@@ -114,10 +114,10 @@ image-rendered rule: that pod cannot benefit and must not receive the socket.
 
 **Forcing the fallback.** `OXO_FLOW_K8S_IMAGE_RENDER=0` (also `false`, `no`,
 `off`) turns image rendering off for the whole box: a docker-environment rule
-then keeps the folded `docker run` wrapper exactly like pre-#1388 — pair it with
+then keeps the folded `docker run` wrapper exactly like earlier — pair it with
 `OXO_FLOW_K8S_DOCKER_SOCKET=1` and an image that carries the docker CLI when the
 rule needs host paths outside the workdir or a nested container. The fallback
-keeps the pre-#1388 `/bin/bash -c` dispatcher, so that image must carry bash
+keeps the earlier `/bin/bash -c` dispatcher, so that image must carry bash
 (and a docker CLI for the folded wrapper). Under this opt-out the per-Job WARN
 says rendering is disabled — not that it is impossible. Truthy values keep
 rendering on; an unrecognized value warns and stays on.
@@ -521,7 +521,7 @@ On clusters, the scheduler enforces resources based on the generated directives.
     Generous wall-time limits prevent premature job termination but may lower scheduling priority. Profile your jobs first.
 
 !!! note "Failure handling on the cluster path"
-    `--keep-going` / `-k` is honored on the cluster path (issue #1093).
+    `--keep-going` / `-k` is honored on the cluster path.
     By default a `required = true` rule's failure cancels every in-flight
     job (`scancel`/`qdel`/`bkill`) and the run exits non-zero. With `-k`
     the failure is still recorded and still fails the run, but jobs
@@ -587,7 +587,7 @@ On clusters, the scheduler enforces resources based on the generated directives.
     `OXO_FLOW_SENSITIVE_<n>` references for `sensitive = true` values.
     Ambient variables from the submit shell — API tokens, cloud
     credentials, proxy settings — are never forwarded, and a regression
-    test per backend pins that boundary (issue #1171). To get a host-side
+    test per backend pins that boundary. To get a host-side
     value onto the compute side, declare it in `envvars` or deliver it
     through the backend's secret channel; `OXO_FLOW_ENV_PASSTHROUGH` does
     not apply to cloud jobs because there is no ambient environment to
@@ -849,10 +849,10 @@ prints a warning and the run proceeds (`-j` is dropped silently):
 | `--timeout` | Warned and dropped — per-job walltime comes from the profile's `[cluster]` `walltime` key or the rule's own `time_limit`; the `--walltime` flag exists only on `cluster submit`. |
 | `--max-threads` / `--max-memory` | Warned and dropped — per-rule `[resources]` and the `[cluster]` profile drive scheduler limits; `[resource_budget]` performs the pre-submit check. |
 | `-j` / `--jobs` | Silently inapplicable — cluster concurrency is governed by `max_submitted` (the profile key or `--max-submitted`), clamped by `[resource_budget] max_jobs`. |
-| `--skip-env-setup`, `--ai-recover` | Accepted for command-line parity (warned, issue #136): environments are prepared inside each job script, and AI recovery does not run on the cluster path. |
+| `--skip-env-setup`, `--ai-recover` | Accepted for command-line parity (warned): environments are prepared inside each job script, and AI recovery does not run on the cluster path. |
 
 A declared `[resource_budget] max_cost` table **is** enforced on the cluster
-path (issue #1400): it does not consume a `run` flag, so it is neither warned
+path: it does not consume a `run` flag, so it is neither warned
 nor dropped. The same ledger-based accrual that stops local dispatch stops
 **new** cluster submissions once the accrued cost reaches the cap — jobs
 already submitted run to completion, and a run halted with work stranded
@@ -876,12 +876,12 @@ path, and `run --profile` never builds references itself.
 `on_complete` / `on_error` are run by the local executor and the CLI run
 loop, neither of which the cluster path enters. A workflow that declares
 any of them is **rejected at plan time** — before any job script is
-rendered — naming the offending rule and hook field (issue #1340), on
+rendered — naming the offending rule and hook field, on
 both `run --profile <name>` and `cluster submit`, instead of silently
 dropping the hook on the scheduler. Remove the hooks or run the workflow
 locally (`oxo-flow run`).
 
-`--provenance` **is** honored on the cluster path (issue #1093): each rule's
+`--provenance` **is** honored on the cluster path: each rule's
 expanded outputs are hashed when the job settles and recorded into the
 checkpoint's `checksums` map, exactly like a local run — `provenance verify`
 and the freshness gate read the same entries from either execution path.
@@ -889,7 +889,7 @@ The per-rule `checksum = "sha256" | "md5"` declaration works there too. A
 run that records nothing still warns, with the same wording as the local
 completion path.
 
-`--keep-going` / `-k` **is** honored on the cluster path (issue #1093).
+`--keep-going` / `-k` **is** honored on the cluster path.
 It gates exactly one decision — what a `required = true` rule's failure
 does to in-flight work:
 

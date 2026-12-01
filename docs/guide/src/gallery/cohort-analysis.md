@@ -104,7 +104,7 @@ Critical path: fastp → bwa_mem2 → markdup → haplotype_caller → combine_g
 ## What's Next?
 
 - How-to guide: [Cohort Sample Groups](../how-to/cohort-sample-groups.md) — declaring `[[sample_groups]]` and controlling expansion.
-- Field reference: [`sample_groups` — Multi-Sample Cohorts (WC-02)](../reference/workflow-format.md#sample_groups-multi-sample-cohorts-wc-02).
+- Field reference: [`sample_groups` — Multi-Sample Cohorts](../reference/workflow-format.md#sample_groups-multi-sample-cohorts).
 
 !!! note "Input data and environments"
 

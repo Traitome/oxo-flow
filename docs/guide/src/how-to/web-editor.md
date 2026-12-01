@@ -29,7 +29,7 @@ Guided mode models the `[workflow]` name/version and, per rule, `name`,
 It would silently drop or rewrite anything else — `[[values]]`, `[engine]`,
 `[config]`, `when` gates, `depends_on`, hooks/retries, `script` bodies,
 resources other than threads/memory, `[rules.*]` sub-tables, and map or
-directory forms of `input`/`output` (issue #1143, audit UX-01).
+directory forms of `input`/`output`.
 
 When the loaded workflow contains any of those, Guided mode replaces the
 form with a refusal that names every construct found, and its **Save**
@@ -75,7 +75,7 @@ output is never written into the editor directly: each generated pipeline is
 staged as a **proposal** with a line diff against the current editor content
 (insertions green, deletions red). The editor keeps its exact content —
 including unsaved hand edits — until **Apply to editor** is clicked;
-**Discard** leaves it byte-identical (audit UX-05, issue #1147).
+**Discard** leaves it byte-identical .
 
 - A proposal that arrives while another is pending is queued, not swapped in:
   the panel keeps showing the pending proposal and reports `Proposal 1 of N`;
@@ -124,7 +124,7 @@ then press `Delete`/`Backspace` to remove them. A complete keyboard edit
 surface exists in the **Metro view at Rule granularity** — focus order,
 activation, connect, delete, and Escape behavior are documented under
 [Metro view and grouped granularities](#metro-view-and-grouped-granularities)
-(audit UX-06, issue #1148).
+.
 
 ## Connecting rules
 
@@ -202,7 +202,7 @@ stops, in rule-declaration order (`Tab` moves to the next station,
 These shortcuts (including the connect flow) are Metro Rule-granularity
 features; the standard DAG view keeps its mouse-first editing path.
 
-**Process and Module are read-only** (audit UX-06, issue #1148). Their
+**Process and Module are read-only** . Their
 station ids are aggregation keys, not rule names, so a group operation cannot
 be proven to preserve execution semantics — and a rule literally named like a
 group key (for example `system`) would be silently edited instead of the
@@ -225,13 +225,13 @@ The badge above the TOML pane reports the engine's verdict live. **Dry-Run**
 produces the execution plan without running anything; **Run** starts the real
 pipeline and opens the monitor. Every **Run** executes in a fresh, immutable
 run workdir and re-executes the whole workflow — a fresh create never reuses
-another run's checkpoint (issue #1130 / audit RB-02), so editing a config
+another run's checkpoint, so editing a config
 value and pressing **Run** again does not skip completed rules. Checkpoint-
 driven partial re-execution is available through **Retry** (and
 `POST /api/runs/{id}/resume-checkpoint`), which continue the predecessor
 run's lineage in its own workdir.
 
-The verdict is fail-closed (audit UX-03, issue #1145). When the validation
+The verdict is fail-closed . When the validation
 request itself fails — a network error or a server 5xx — the editor does not
 keep the previous "Valid" result: the badge switches to **Not validated**,
 **Save** refuses to report a save whose content was never validated, and

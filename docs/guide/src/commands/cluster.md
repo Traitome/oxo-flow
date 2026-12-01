@@ -533,11 +533,10 @@ finish. A rule still recorded as `running`/`pending` after a driver crash is
 reconciled by `resume` — never trusted merely because its output file exists
 (a killed job can leave a partial file).
 
-The run's scratch directory (`[engine] tmp_dir` / `OXO_FLOW_TMPDIR`, issue
-#907) travels onto the cluster too: every submitted job script exports
+The run's scratch directory (`[engine] tmp_dir` / `OXO_FLOW_TMPDIR`) travels onto the cluster too: every submitted job script exports
 `TMPDIR`/`TMP`/`TEMP` to the resolved directory before the rule's command
-runs (issue #1013). Each job script isolates itself behind the same
-environment allowlist as the local path (issue #1108, RB-15), so a job
+runs. Each job script isolates itself behind the same
+environment allowlist as the local path, so a job
 never inherits the submit host's environment; the exports are baked into
 each job's rendered command —
 after the workdir `cd` guard and outside the environment wrapper, so
@@ -563,7 +562,7 @@ hooks `on_complete` / `on_error` are run by the local executor and the CLI
 run loop; the cluster job generators render only the rule command and never
 enter that loop. A workflow that declares any of them is **rejected at plan
 time** on both submission paths (`run --profile <name>` and `cluster
-submit`), naming the offending rule and hook field (issue #1340), instead of
+submit`), naming the offending rule and hook field, instead of
 silently dropping the hook on the scheduler. Remove the hooks or run the
 workflow locally (`oxo-flow run`).
 
@@ -774,11 +773,11 @@ crashed driver use `resume` rather than a fresh `run`. `oxo-flow cluster
 status` (run-aware; `--all` for the raw scheduler view) and `oxo-flow cluster
 cancel <JOB_ID>...` remain the raw inspection/cleanup surfaces.
 
-### Crash-safe checkpoint folding (issue #1083)
+### Crash-safe checkpoint folding
 
 The driver folds every job verdict into the checkpoint **as soon as it
 becomes available**, not when the run loop finishes: a submission records a
-`running` execution record plus the in-flight marker (issue #685), every
+`running` execution record plus the in-flight marker, every
 terminal record the driver observes settling rewrites it as success /
 failed / cancelled and saves immediately, and the post-run accounting
 re-folds the same records idempotently. A driver that crashes mid-run

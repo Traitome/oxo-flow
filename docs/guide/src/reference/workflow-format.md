@@ -45,8 +45,8 @@ reference_dir = "..."   # Optional: base directory for auto-derived reference pa
 [[references]]      # Optional: auto-built indexes and reference data
 [[rules]]           # Required: one or more rules
 [types.*]           # Optional: biological type contracts referenced by rules
-[[pairs]]           # Optional: experiment-control pairs (WC-01)
-[[sample_groups]]   # Optional: multi-sample groups (WC-02)
+[[pairs]]           # Optional: experiment-control pairs
+[[sample_groups]]   # Optional: multi-sample groups
 [[values]]          # Optional: named value lists for parameter wildcards
 [metadata]          # Optional: per-sample metadata columns ({meta.<column>})
 [workflow.metadata_schema] # Optional: validated contract for the metadata table (META-*)
@@ -191,7 +191,7 @@ shell = "true"
 |---|---|---|
 | `inputs` | Array of String | File patterns the host must wire into the module. A concrete declared input (no `{`-wildcard) that no rule produces fails validation with the gap named; wildcarded declared inputs are not statically checkable (a `{sample}` input forms no DAG edge — the placeholder only resolves at run time) — the host is responsible for wiring them |
 | `outputs` | Array of String | Files the module exposes to the host. A declared output not produced by a module rule fails validation; a host rule reading a module-internal file that is **not** declared here produces an encapsulation warning. Wildcarded host inputs are matched structurally (identical literal prefix and suffix, e.g. `qc/{sample}.tmp`), so patterns that could address the same files warn too; patterns that resolve to different literals are not statically checkable |
-| `params` | Table | Defaults for config keys the module reads, filled in profile-style (`or_insert` — explicit host values win). The module's own `[config]` entries fill any remaining gaps: a module declaring `[config] trim_quality = "20"` keeps that default when included without `params`, while any host value (its own `[config]` table or `[[include]]` `params`) still wins. A key referenced but defined nowhere remains an E005 error |
+| `params` | Table | Defaults for config keys the module reads, filled in profile-style (`or_insert` — explicit host values win). The module's own `[config]` entries fill any remaining gaps: a module declaring `[config] trim_quality = "20"` keeps that default when included without `params`, while any host value (its own `[config]` table or `[[include]]` `params`) still wins. A key referenced but defined nowhere remains an [E005](glossary.md#diagnostic-codes) error |
 | `name` | String | Module identity for partial runs (`run --module <name>`). Defaults to the included file's stem (`rules/20_germline.oxoflow` → `20_germline`), so existing composed workflows are addressable without changes |
 | `repo` + `ref` | String pair | Pin the included path to a git repository at a tag/branch/commit: `repo = "https://github.com/org/oxo-flow-modules"`, `ref = "v0.32.0"`, `path = "rules/qc.oxoflow"`. Any git URL works (https/ssh/file://); github.com clones fall back to China mirrors. Checkouts are cached under `~/.cache/oxo-flow/modules/<repo>@<ref>@<hash>` (the hash disambiguates confusable repo/ref pairs; `OXO_FLOW_MODULE_CACHE` overrides the cache root) — versioned modules, reproducible composition. The checkout's resolved HEAD SHA is recorded per include in the checkpoint (`include_resolutions`) and listed in the run report's Provenance section, proving which module content a run/resume pair actually used (branch/tag pins re-fetch on every activation) |
 
@@ -291,7 +291,7 @@ The cluster submission paths (`oxo-flow run --profile <name>` and
 `oxo-flow cluster submit`) do **not** run these hooks — the job script
 generator renders only the rule command and never enters the CLI run
 loop. A workflow that declares `on_complete`/`on_error` is **rejected at
-plan time** on the cluster path (issue #1340) rather than silently
+plan time** on the cluster path rather than silently
 dropped; remove the hooks or run the workflow locally
 (`oxo-flow run`). The rule-level hooks below are rejected on the cluster
 path the same way.
@@ -432,7 +432,7 @@ samples   = { required = true, type = "path", must_exist = true }
 Values are accessible as `{config.<name>}` in shell commands, input/output
 paths, and `when` conditions:
 
-> **`sensitive = true` and execution artifacts (issue #1120).** A sensitive
+> **`sensitive = true` and execution artifacts.** A sensitive
 > value is not only masked in captured output — on the cloud cluster backends
 > (`run --profile <NAME>` with `[cluster] backend = "kubernetes"`,
 > `"aws-batch"`, `"gcp-batch"`, or `"tencent-batch"`, and the same backends
@@ -471,7 +471,7 @@ paths, and `when` conditions:
 > (`docker run -e NAME`, and `APPTAINERENV_NAME`/`SINGULARITYENV_NAME` in the
 > child environment), so the value never enters the container argv either.
 > A sensitive value that is itself an absolute host path keeps its automatic
-> read-only bind mount (issue #1177): the mount is expanded from the routed
+> read-only bind mount: the mount is expanded from the routed
 > variable by the host shell
 > (`-v "$OXO_FLOW_SENSITIVE_<n>":"$OXO_FLOW_SENSITIVE_<n>":ro`), so the
 > wrapper string and the rule shell's argv carry only the reference. The
@@ -503,7 +503,7 @@ shell = "blastn -db {config.database} -evalue {config.threshold} -query {input} 
 
 A `{config.<key>}` reference to a key that is defined nowhere — the
 `[config]` section, a CLI override, or the engine-injected keys above — is
-an **E005 error**. `run` and `dry-run` hard-fail at plan time, before the
+an **[E005](glossary.md#diagnostic-codes) error**. `run` and `dry-run` hard-fail at plan time, before the
 DAG is built: `workflow references undefined config variables — fix before
 running: …`, listing each offending rule and field. The scan covers shell
 commands, script paths, input/output paths, `log`, `benchmark`,
@@ -512,7 +512,7 @@ separate from the execution-time placeholder gate (`[engine]
 strict_placeholders`) and is **not** softened by `strict_placeholders =
 false` or `OXO_FLOW_STRICT_PLACEHOLDERS=0` — an undefined key has no value
 to warn about, so the run aborts before any rule is planned. `validate` and
-`lint` report the same problem as the static E005 diagnostic, which is why
+`lint` report the same problem as the static [E005](glossary.md#diagnostic-codes) diagnostic, which is why
 the documented validate → dry-run → run path catches it first.
 
 ### CLI
@@ -778,7 +778,7 @@ Captions render as literal text/markdown, not interpreted HTML: in the
 Markdown report they appear as a fenced block, and in the HTML report as an
 escaped `<pre>` — deliberately XSS-safe, so image links, scripts, and other
 inline HTML inside a caption are shown verbatim rather than executed.
-Embedding figures is not supported in v1 (the report's own aggregate-metrics
+Embedding figures is not supported (the report's own aggregate-metrics
 section can render inline SVG charts from declared metrics).
 
 ---
@@ -926,13 +926,13 @@ from Bioconductor: prefer `environment = { conda = "bioconda::r-spacexr=<version
 or a pinned R image; a run-time `remotes::install_github(...)` needs
 network and is not reproducible.
 
-**Setup runs with the operator's environment (accepted risk, issue #1174).**
+**Setup runs with the operator's environment (accepted risk).**
 The commands that create or verify an environment (`conda env create -f`,
 `pixi install`, `python3 -m venv` plus `pip install -r`, and their
 teardown/retry forms) inherit the full ambient environment of the
 `oxo-flow` process. Rule shells do not: they run under a cleared
 environment plus a fixed allowlist (see
-[Rule execution environment](../commands/run.md#rule-execution-environment-issue-1108)),
+[Rule execution environment](../commands/run.md#rule-execution-environment)),
 so a rule with no declared `envvars` cannot read ambient credentials.
 Setup is different by design: its inputs are workflow-authored executable
 content that can already run arbitrary code as the operator (sdist build
@@ -948,7 +948,7 @@ nf-core-derived images ship bash, and their scripts rely on bash features
 (`set -o pipefail`, `[[ ]]`) that the container default `sh` (often dash)
 rejects — the re-exec shim keeps these scripts working unmodified.
 
-**Container daemon configuration (issue #1173):** rule shells run under a
+**Container daemon configuration:** rule shells run under a
 cleared environment (see
 [`[engine]` — Runtime Disk-Pressure Guard](#engine-runtime-disk-pressure-guard)),
 and the local `docker run` / `apptainer exec` wrapper executes inside that
@@ -974,7 +974,7 @@ registry token, a site variable) requires a rule-level `envvars` entry or
 the operator-level `OXO_FLOW_ENV_PASSTHROUGH` list. No `podman` backend is
 wired, so `PODMAN_*` is not admitted.
 
-**Cloud job environment (issue #1171):** cloud rules (Kubernetes, AWS
+**Cloud job environment:** cloud rules (Kubernetes, AWS
 Batch, GCP Batch, Tencent Batch) do not run as shell commands of the
 submitting process. The engine writes only the rendered rule command into
 the manifest/spec (the Kubernetes Job `args`, the AWS Batch
@@ -1078,9 +1078,9 @@ This precedence is the execution precedence, not just a listing convenience:
 the winning spec onto each rule before scheduling, and `env list` / `env check`
 call the same resolver — so a rule declaring both an `env_group` and an inline
 `environment` is reported AND executed with the group's backend. (Before
-issue #1210 the listing honored the group while execution silently used the
+ the listing honored the group while execution silently used the
 inline spec.) The web editor's rule summaries and DAG canvas resolve each
-rule's environment through the same `resolve_environment` (issue #1220), so
+rule's environment through the same `resolve_environment`, so
 the canvas paints the `env_group` backend the run executes rather than the
 losing inline spec it used to read.
 
@@ -1167,7 +1167,7 @@ Hook commands support the same `{config.x}` / `{input}` / `{output}` placeholder
 generators (`oxo-flow run --profile <name>`, `oxo-flow cluster submit`)
 render only the rule command, so a declared rule hook never reaches the
 scheduler. A workflow that declares `pre_exec`/`on_success`/`on_failure`
-is **rejected at plan time** on the cluster path (issue #1340) — the same
+is **rejected at plan time** on the cluster path — the same
 for workflow-level `on_complete`/`on_error` — rather than silently
 dropped. Remove the hooks or run the workflow locally (`oxo-flow run`).
 
@@ -1248,8 +1248,8 @@ oxo-flow tracks declared resources for scheduling but does not strictly enforce 
 ### Cost budget (`[resource_budget] max_cost`)
 
 `[resource_budget]` also carries an optional spend cap that turns the
-resource ledger (issue #1371) from accounting into enforcement (issue
-#1400). `max_cost` stops scheduling **new** ready rules once the run's
+resource ledger from accounting into enforcement. `max_cost` stops
+scheduling **new** ready rules once the run's
 accrued cost reaches the declared amount — it never kills or rolls back a
 rule that is already in flight.
 
@@ -1632,7 +1632,7 @@ shell = "cat {input} > {output}"
   `raw/{sample}_*_R1.fastq.gz` groups every lane file of a
   sample without enumerating lane names — the CAT_FASTQ shape, where the
   per-sample file count is not known ahead of time and no `[[values]]`
-  table can list it. `**` (issue #1013) is **cross-segment recursion**:
+  table can list it. `**` is **cross-segment recursion**:
   `raw/{sample}/**.fq` groups every fq of a sample at any depth. The
   idiomatic `**/` form also matches zero directories (`raw/**/{sample}.fq`
   matches `raw/S1.fq` with an empty star value), and inside a `**`
@@ -1916,8 +1916,7 @@ scatter = { variable = "chr", values = ["chr1", "chr2", "chr3"] }
 
 A rule whose scatter fans out over **zero values** — declared `values = []`,
 no `values_from`, or `values_from` referencing a config key that resolves to an
-empty list — produces zero instances and can never run. Since issue #1153
-(WF-02) this is a hard **E023** validation error naming the rule and the
+empty list — produces zero instances and can never run. Since this is a hard **E023** validation error naming the rule and the
 variable; `run` and `dry-run` fail at expansion time with the same text. An
 empty `scatter.variable` is likewise an E023 error: there is no binding name,
 so the instances could only ever carry literal placeholders. Validate still
@@ -1933,7 +1932,7 @@ the input-existence check to surface the typo while `run`/`dry-run` reject the
 plan when the key is still missing. The stricter `[[values]]` tables reject an
 empty or unresolvable reference at parse time.
 
-Degenerate scatter/transform domains (issue #1153, WF-02) fail closed —
+Degenerate scatter/transform domains fail closed —
 they never yield a plan that reports success while executing nothing:
 
 | Degenerate input | `validate` | `run` / `dry-run` |
@@ -2149,7 +2148,7 @@ what the tool can *actually* get on this machine. Rules that embed
 resource-sized flags should use the effective pair; rules that only pass
 the pool declaration through can keep the plain pair.
 
-**Shell `${...}` is not placeholder syntax** (issue #1078 F7). Bash
+**Shell `${...}` is not placeholder syntax**. Bash
 parameter expansion — `${#parts[@]}`, `${ch##*.clones_}`, `${config[x]}` —
 is never treated as an engine placeholder by the validation gate. Rendering
 is textual, though: a **bound** fan-out name inside `${...}` is substituted
@@ -2284,10 +2283,10 @@ use the explicit form above or `depends_on`.
 Any `{name}` pattern not matching a built-in placeholder is treated as a wildcard. oxo-flow expands these based on:
 
 1. **File discovery**: Scanning for matching files in the `input` path.
-2. **Explicit lists**: Defined in [`[[pairs]]`](#pairs-experiment-control-pairing-wc-01) or [`[[sample_groups]]`](#sample_groups-multi-sample-cohorts-wc-02).
-3. **Parameter lists**: Defined in [`[[values]]`](#values-parameter-fan-out-wc-03).
+2. **Explicit lists**: Defined in [`[[pairs]]`](#pairs-experiment-control-pairing) or [`[[sample_groups]]`](#sample_groups-multi-sample-cohorts).
+3. **Parameter lists**: Defined in [`[[values]]`](#values-parameter-fan-out).
 
-## `[[values]]` — Parameter Fan-out (WC-03)
+## `[[values]]` — Parameter Fan-out
 
 `[[values]]` declares parameter lists that fan rules out the same way
 sample groups do — the oxo-flow equivalent of an upstream
@@ -2326,13 +2325,14 @@ shell = "{assembler} -o {output} {input}"
   then drives the fan-out without editing the workflow; takes precedence
   over a static `values` when both are set.
 
-  !!! note "The config key must exist at validation time"
-      Validation runs before CLI overrides are applied, so the referenced
-      key must be declared in the workflow's `[config]` (an array or a
-      comma string) — possibly with an empty default you replace on the
-      command line. If the key is absent, validation fails with
-      `[[values]] table 'x' has no values: values_from 'config.x' resolved
-      to no values` before any `--arg` is considered.
+!!! note "The config key must exist at validation time"
+    Validation runs before CLI overrides are applied, so the referenced
+    key must be declared in the workflow's `[config]` (an array or a
+    comma string) — possibly with an empty default you replace on the
+    command line. If the key is absent, validation fails with
+    `[[values]] table 'x' has no values: values_from 'config.x' resolved
+    to no values` before any `--arg` is considered.
+
 - Multiple `[[values]]` tables form a cartesian product with each other
   and with sample groups / pairs (deterministic order: the first table
   varies slowest).
@@ -2347,7 +2347,7 @@ shell = "{assembler} -o {output} {input}"
 
 ---
 
-## `[[pairs]]` — Experiment-Control Pairing (WC-01)
+## `[[pairs]]` — Experiment-Control Pairing
 
 `[[pairs]]` defines experiment-control sample pairs for somatic variant calling and other comparative analyses.
 
@@ -2487,7 +2487,7 @@ See [`examples/gallery/15_paired_experiment_control_pairs.oxoflow`](https://gith
 
 ---
 
-## `[[sample_groups]]` — Multi-Sample Cohorts (WC-02)
+## `[[sample_groups]]` — Multi-Sample Cohorts
 
 `[[sample_groups]]` organises samples into named groups (e.g., case vs. control) for cohort studies.
 
@@ -2664,7 +2664,7 @@ the underlying error right after. Auto-discovered samples (`sample_pattern`)
 feeding `[[pairs]]` are the documented pairing workflow, not a competing
 owner — only user-declared groups are compared against pair membership
 (the `auto-discovered` group name itself is
-[reserved](#sample_groups-multi-sample-cohorts-wc-02), so an ownership
+[reserved](#sample_groups-multi-sample-cohorts), so an ownership
 comparison can never be defeated by reusing the engine's group name). Fix
 a real collision by adding a `{group}`/`{pair_id}` component to the
 affected rules' output paths, or by keeping the domains disjoint.
@@ -2714,8 +2714,8 @@ Supported wildcards in `sample_pattern`:
 | `{sample}` | Sample identifier | `SAMPLE_01` from `SAMPLE_01_R1.fastq.gz` |
 
 For genuine per-read/per-replicate fan-out, declare the domain explicitly with
-[`[[sample_groups]]`](#sample_groups-multi-sample-cohorts-wc-02),
-[`[[pairs]]`](#pairs-experiment-control-pairing-wc-01), or `[[values]]`, and
+[`[[sample_groups]]`](#sample_groups-multi-sample-cohorts),
+[`[[pairs]]`](#pairs-experiment-control-pairing), or `[[values]]`, and
 reference the extra paths in each rule;
 [`input_groups`](#input-groups-input_groups) binds additional wildcards
 discovered from files.
@@ -2752,7 +2752,7 @@ These injected values are **comma-joined strings** (e.g. `"S001,S002"`):
 Per-sample metadata is loaded at plan time from an external TSV/CSV/JSON
 table and addressed as `{meta.<column>}` in any rule's `input`, `output`,
 `shell`, `log`, `script`, hooks, and `when`. This is the
-[`metadata`](#sample_groups-multi-sample-cohorts-wc-02) group/pair-key
+[`metadata`](#sample_groups-multi-sample-cohorts) group/pair-key
 mechanism generalized to an arbitrary per-sample column vocabulary — the
 methylseq `when = "config.single_end_mode || {meta.endedness} == 'SE'"`
 pattern, chipseq antibody fan-out (see
@@ -2801,11 +2801,11 @@ PE1       PE           AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
   the gate is closed, so samples without the data evaluate false instead
   of running.
 - A `{meta.<column>}` reference in `output` counts as a **sample-domain
-  binding** (issue #1078 F1) when a metadata table and a
+  binding** when a metadata table and a
   `[[sample_groups]]`/`[[pairs]]` domain exist **and** the referenced
   column(s) uniquely key every instance — fanning out a constant column
   (`batch_{meta.batch}.tsv`) would make N instances write one file, so
-  that shape stays a single instance and is reported by `lint` (H5). A
+  that shape stays a single instance and is reported by `lint`. A
   one-row metadata table is an unambiguous **constant read** and resolves
   even without a domain. With no sample-like binding and more than one
   row, the token stays **literal** and the execution-time
@@ -2838,7 +2838,7 @@ shell = "samtools stats {input[0]} > {output[0]}"
 ### Metadata Contract (`workflow.metadata_schema`)
 
 The metadata table is a lookup by default; `[workflow.metadata_schema]`
-turns it into a **checked contract** (issue #1368). The contract is
+turns it into a **checked contract**. The contract is
 optional, and an omitted contract keeps the table **free-form**: the
 built-in data findings that do not need a declared column — duplicate ids
 (`META-003`) and pair conflicts (`META-008`) — are then reported as
@@ -3023,7 +3023,7 @@ Supported multi-omics pair patterns:
 
 ---
 
-## `when` — Conditional Rule Execution (WF-01)
+## `when` — Conditional Rule Execution
 
 The optional `when` field on a rule contains an expression evaluated against `[config]` values. When the expression evaluates to **false** the rule is skipped at execution time (`JobStatus::Skipped`, "condition evaluated to false") — it remains in the DAG but does not run. Predicates over per-instance bindings (`wildcard.<key>`, `{meta.<column>}`) are decided earlier, at plan time: non-matching instances never enter the DAG, so dry-run and `validate` counts reflect exactly what a real run would execute.
 
@@ -3171,8 +3171,8 @@ The engine closes that gap in two layers:
   applies when no targets are given. `expand_inputs` channels — including
   the concrete paths plan expansion bakes into `input` (`expand_inputs_baked`)
   — are **gathers**: a channel whose only producer is when-gated false
-  expands to nothing at run time and never prunes the consumer (issue
-  #1378; the oxo-flow-rnaseq `multiqc` regression). The when-gated rule
+  expands to nothing at run time and never prunes the consumer
+  (the oxo-flow-rnaseq `multiqc` regression). The when-gated rule
   itself stays in the plan: the executor evaluates its `when` and counts it
   as skipped exactly once.
 
@@ -3192,7 +3192,7 @@ instance covers the paths, or give the consumer a fallback input. One
 exception: when the consumer's own `when` is a config-only condition (no
 `wildcard.`/`{meta.` terms) that already evaluates to false at plan time,
 the consumer can never execute — the zero-input error is skipped and the
-drop warning suppressed for that rule (#1070).
+drop warning suppressed for that rule.
 
 Avoid `expand_inputs` over an output path that two rules both declare
 unless the twins are complementary when-gates (the duplicate-owner shape
@@ -3235,7 +3235,7 @@ shell = "cat {input} > {output}"   # receives only P1's path
 
 To scope a cohort fan-out to genuinely paired ids in the first place, use
 the injected `config.paired_pairs_list` / `config.paired_pairs_count`
-variables (see [`[[pairs]]`](#pairs-experiment-control-pairing-wc-01)).
+variables (see [`[[pairs]]`](#pairs-experiment-control-pairing)).
 
 **`wildcard.*` is a `when`-only vocabulary.** The dotted form is not a
 shell placeholder — the engine's placeholder syntax is bare `{name}`, so
@@ -3458,10 +3458,10 @@ shell = "gatk GatherVcfs $(for f in {chunks}; do echo \"-I $f \"; done) -O {outp
 
 | Field | Type | Description |
 |---|---|---|
-| `by` | String | **Required**. Variable name for splitting (e.g., `"chr"`, `"sample"`). Empty or missing is an E023 error (issue #1153) |
+| `by` | String | **Required**. Variable name for splitting (e.g., `"chr"`, `"sample"`). Empty or missing is an E023 error |
 | `values` | Array | Direct list of split values |
 | `values_from` | String | Reference to config variable (e.g., `"config.chromosomes"`). A reference resolving to an empty list is an E023 error |
-| `n` | String | Number of map instances — the split values are the labels `"0"`, `"1"`, ..., `"n-1"`. It does **not** partition the input data. Must be a positive integer no greater than the 100,000-instance expansion cap; zero, negative, non-integer, and oversized values are E023 errors (issue #1153) |
+| `n` | String | Number of map instances — the split values are the labels `"0"`, `"1"`, ..., `"n-1"`. It does **not** partition the input data. Must be a positive integer no greater than the 100,000-instance expansion cap; zero, negative, non-integer, and oversized values are E023 errors |
 | `glob` | String | Glob pattern to find split values from files. A pattern matching zero files is a plan-time error |
 
 At least one of `values`, `values_from`, `n`, or `glob` is required — a split
@@ -3592,7 +3592,7 @@ Transform rules expand into:
 
 The engine does not synthesize map/combine rules from a default rule: each
 generated rule is a **clone of the authored rule**, with only the fields the
-operator owns replaced (issue #1154, ledger WF-03). Every other field an
+operator owns replaced. Every other field an
 author set survives onto every generated rule unchanged — including
 `environment` and `env_group`, the hooks `pre_exec` / `on_success` /
 `on_failure`, `retries` / `retry_delay`, staging (`staging_mode`, `pipe`),
@@ -3623,7 +3623,7 @@ When the transform rule itself fans out (`[[sample_groups]]`, `[[pairs]]`,
 or a `[[values]]` table), the generated map and combine rules keep that
 per-instance combo, so `transform.map` and `transform.combine.shell` may
 reference the same wildcards and metadata columns (e.g. `{sample}`,
-`{log}`) the authored rule binds (issue #1470). The fan-out pass does not
+`{log}`) the authored rule binds. The fan-out pass does not
 expand those stage texts itself — the carried binding is what resolves
 them at execution, on both the local and cluster paths.
 
@@ -3853,7 +3853,7 @@ domain per sample instance, and consumers instantiate over the union.
 Semantics:
 
 - `output_pattern` is mutually exclusive with `output` and with `transform`
-  and `input_groups` (validation errors; v1 exclusions). The pattern needs
+  and `input_groups` (validation errors). The pattern needs
   at least one wildcard — a fixed pattern can never enumerate a domain.
 - `{config.x}` in the pattern resolves from the workflow config before the
   scan; discovered files are literals, so exact-match edge inference works
@@ -3878,7 +3878,7 @@ Semantics:
   consumer declared **before** its producer is legal but warned
   (`output_pattern consumer declared BEFORE its producer; the fan-out still
   resolves, but declare the producer first for stable run attribution`).
-  Referencing two producers' fresh wildcards in one rule is a v1 error; a
+  Referencing two producers' fresh wildcards in one rule is an error; a
   chain — a rule that is both consumer and producer of fresh wildcards —
   is supported.
 - Runtime: when a producer **instance** completes, the engine scans its
@@ -3969,7 +3969,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 | `min_free_disk` | String | — | Floor for free disk space at the working directory. A bare number means MiB. Sizes accept `T`/`G`/`M`/`K` suffixes (binary units: `1G` = 1024 MiB). Note `"50GB"` is **not** valid — the unit is a single letter |
 | `reclaim_free_disk` | String | `min_free_disk` | Reclaim trigger level; must be ≥ `min_free_disk` (validation error otherwise) |
 | `tmp_dir` | String | — | Global scratch directory. Injected as `TMPDIR`/`TMP`/`TEMP` into every rule shell and into rule-level (`pre_exec`, `on_success`, `on_failure`) and workflow-level (`on_complete`, `on_error`) hooks, so tools that spill caches into the system temp directory (aligners, variant callers, assemblies) write to a volume with room instead. Relative paths resolve against the workflow file's directory; the directory is created on demand at run start. The environment variable `OXO_FLOW_TMPDIR` overrides this value per invocation (set it to redirect temp traffic without editing the workflow) |
-| `strict_placeholders` | Boolean | `true` | Execution-time placeholder gate (issue #1078 F2). A rendered command that still carries an engine placeholder (`{sample}`, `{meta.<column>}`, `{config.<key>}`, `{input…}`, `{output…}`) fails the rule **before the shell spawns**, because it would otherwise receive the literal brace token. Set `false` to restore the historical warning-only behavior while a workflow migrates; the environment variable `OXO_FLOW_STRICT_PLACEHOLDERS=0` overrides it per invocation. The gate applies to every class, including `{meta.*}` on a `singleton` rule (a one-row metadata table resolves before the gate). Shell `${...}` parameter expansion is never treated as a placeholder. An engine-reserved token that can never be substituted on its surface is additionally a static **E024** error in `validate`/`lint` and a plan-time gate in `run`/`dry-run`: `{log}`/`{log[0]}` without `log =`, `{log[N]}` with N > 0 (only `{log}`/`{log[0]}` are rendered), `{memory}` without memory, and `{chunks}` outside a transform combine shell. The scan mirrors what the execution-time gate actually inspects — shell, script path, hooks, `log`/`benchmark`, transform map/combine shells — plus `envvars` values, string parameters interpolated through `{params.<key>}`, input patterns interpolated through `{input}`/`{input[i]}`/`{input.<key>}`, and output paths; a fan-out wildcard (scatter variable, `[[sample_groups]]` metadata column, `[[pairs]]` key, `[[values]]` table, sample/pairs-pattern capture) named like a reserved token binds it and suppresses E024 — but only when EVERY combo the rule fans out over binds it: a metadata column declared on just some `[[sample_groups]]`/`[[pairs]]` entries is not exempt for the instances that lack it (the exemption follows the combos that actually materialize, including a per-rule `when` filter). This switch softens the plan-time gate for command/envvars/parameter/input findings; a **bare reserved token in an output path is unconditional** (the output-path gate rejects it regardless of the switch), so the plan gate fails closed on those |
+| `strict_placeholders` | Boolean | `true` | Execution-time placeholder gate. A rendered command that still carries an engine placeholder (`{sample}`, `{meta.<column>}`, `{config.<key>}`, `{input…}`, `{output…}`) fails the rule **before the shell spawns**, because it would otherwise receive the literal brace token. Set `false` to restore the historical warning-only behavior while a workflow migrates; the environment variable `OXO_FLOW_STRICT_PLACEHOLDERS=0` overrides it per invocation. The gate applies to every class, including `{meta.*}` on a `singleton` rule (a one-row metadata table resolves before the gate). Shell `${...}` parameter expansion is never treated as a placeholder. An engine-reserved token that can never be substituted on its surface is additionally a static **E024** error in `validate`/`lint` and a plan-time gate in `run`/`dry-run`: `{log}`/`{log[0]}` without `log =`, `{log[N]}` with N > 0 (only `{log}`/`{log[0]}` are rendered), `{memory}` without memory, and `{chunks}` outside a transform combine shell. The scan mirrors what the execution-time gate actually inspects — shell, script path, hooks, `log`/`benchmark`, transform map/combine shells — plus `envvars` values, string parameters interpolated through `{params.<key>}`, input patterns interpolated through `{input}`/`{input[i]}`/`{input.<key>}`, and output paths; a fan-out wildcard (scatter variable, `[[sample_groups]]` metadata column, `[[pairs]]` key, `[[values]]` table, sample/pairs-pattern capture) named like a reserved token binds it and suppresses E024 — but only when EVERY combo the rule fans out over binds it: a metadata column declared on just some `[[sample_groups]]`/`[[pairs]]` entries is not exempt for the instances that lack it (the exemption follows the combos that actually materialize, including a per-rule `when` filter). This switch softens the plan-time gate for command/envvars/parameter/input findings; a **bare reserved token in an output path is unconditional** (the output-path gate rejects it regardless of the switch), so the plan gate fails closed on those |
 | `protected_data_trees` | Array of String | — | Workdir-relative data trees whose content must not change behind the engine's back — e.g. `["raw/", "reference/"]`. At first observation a baseline manifest (per-file size + mtime + sha256 for files ≤ 64 MiB) is recorded in the checkpoint; every later plan/dry-run/run diffs the tree and prints a loud `PROTECTED TREE DRIFT:` section when a file changed, was removed, or appeared. `run` **refuses to execute** on drift unless `--allow-protected-drift` is passed. Trees that do not exist yet are adopted only once populated (populating is not drift). This is a detection surface, not an access control: out-of-band writes are noticed, not prevented |
 | `numa_aware` | Bool | `false` | Discover hardware NUMA topology at run start and enable per-rule `numactl` wrapping. Implied automatically when any rule sets `numa_pin` or `numa_node` — see [NUMA pinning](#numa-pinning) |
 | `staging_mode` | String | `"eager"` | Global default for how remote storage inputs (S3/GCS) reach a rule's shell. `eager` downloads the full object to local scratch before the rule runs; `stream` (aliases `stream_fifo`/`fifo`) streams on demand through a FIFO without buffering to disk; `passthrough` (alias `pass_through`) leaves the raw URI untouched for tools with native cloud I/O. Also accepted per-rule and in `[defaults]`; resolution is rule ← `[defaults]` ← `[engine]`. See [Remote staging and upload](cloud-storage.md#remote-staging-and-upload) |
@@ -3977,7 +3977,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 | `tier1_nvme_scratch` | String | — | Tier 1 scratch root: local NVMe/SSD (e.g. `/mnt/nvme/scratch`) — high IOPS, moderate capacity |
 | `tier2_shared_scratch` | String | — | Tier 2 scratch root: shared cluster filesystem (Lustre / GPFS / BeeGFS / NFS) — largest capacity, shared with other nodes |
 | `dispatch_order` | String | `"rule"` | Tie-break for ready-rule dispatch when effective priorities are equal (the declared `priority` plus the aging counter). `"rule"`: sort by instance name — the historical behaviour. `"sample"`: sort by the instance's fan-out binding (sample / group / pair / `[[values]]` value), then by the rule's declaration order in the workflow file. See [Dispatch order](#dispatch-order) |
-| `locked` | Boolean | `false` | Workflow-lock enforcement (issue #1399). `true` makes **every** run of this workflow verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock (`LOCK-001`–`LOCK-007`). This is the persistent form; `run --locked` is the explicit per-invocation form and wins. Unset/`false` reads no lock and behavior is unchanged. Enforcement reads `oxo-flow.lock` beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an `include_files` entry keyed `oxo-flow.lock`), else they fail closed `LOCK-001`. See [lock](../commands/lock.md) |
+| `locked` | Boolean | `false` | Workflow-lock enforcement. `true` makes **every** run of this workflow verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock (`LOCK-001`–`LOCK-007`). This is the persistent form; `run --locked` is the explicit per-invocation form and wins. Unset/`false` reads no lock and behavior is unchanged. Enforcement reads `oxo-flow.lock` beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an `include_files` entry keyed `oxo-flow.lock`), else they fail closed `LOCK-001`. See [lock](../commands/lock.md) |
 
 ### Workflow lock
 
@@ -4055,7 +4055,7 @@ Every Hold is also emitted as a structured execution event
 "threshold_mb":…,"in_flight":…}`) when it engages, once per parked grace
 round, and as a heartbeat on each measurement tick while it persists — so
 a JSON monitor can distinguish a disk-stalled run from a wedged one
-(issue #1463 F5).
+.
 
 The abort message explains recovery: free space manually (delete
 intermediates or run `oxo-flow clean`), then `oxo-flow resume` from the
@@ -4087,7 +4087,7 @@ Notes:
   the same configured thresholds are the documented way to simulate a full
   disk in tests. `dry-run` prints the same feasibility preflight at its
   base directory (named in the message) without changing its exit code
-  (issue #1463 F2).
+.
 - The park/abort window is tunable via environment:
   `OXO_FLOW_DISK_TICK_SECS` (seconds between measurements while parked,
   default 60) and `OXO_FLOW_DISK_HOLD_ROUNDS` (grace park rounds before
@@ -4114,7 +4114,7 @@ Notes:
   absolute, `~` and `..` are not expanded, and a relative value anchors to
   the process working directory — unlike the config value, which anchors
   to the workflow file's directory.
-- **Rule shells run under a cleared environment (issue #1108, RB-15).**
+- **Rule shells run under a cleared environment.**
   Every rule shell, `pre_exec` hook, rule-level `on_success`/`on_failure`
   hook, and workflow-level `on_complete`/`on_error` hook starts from an
   empty environment plus a fixed allowlist — it never inherits the
@@ -4132,12 +4132,12 @@ Notes:
   stay hidden. Engine tooling commands (conda/pixi/venv env setup,
   teardown, and `env_verify`) spawn through a different path and keep the
   ambient environment.
-- **HPC job scripts apply the same allowlist (issue #1108, RB-15).**
+- **HPC job scripts apply the same allowlist.**
   `oxo-flow cluster submit` wraps the rule command — and the array
   dispatch line — in an explicit `env -i` prefix admitting only the
   allowlisted names, the operator's `OXO_FLOW_ENV_PASSTHROUGH` list, and —
   for a rule running through a local container runtime, exactly as the
-  local spawn path does (issue #1173) — the exact container-daemon names
+  local spawn path does — the exact container-daemon names
   in `CONTAINER_DAEMON_ENV_VARS`, so
   SLURM/PBS/SGE/LSF jobs do not inherit the submitting shell's environment
   through the schedulers' export-by-default behavior (`--export=ALL`,
@@ -4331,7 +4331,7 @@ terminal and is denied headless, `always` applies safe fixes automatically,
 complete-workflow validation still gate the write — an unauthorized or
 refused fix never touches the file.
 
-When a fix IS applied (the verified-repair loop, issue #1164), the engine
+When a fix IS applied (the verified-repair loop), the engine
 performs one bounded verification rerun of the failed rules with the updated
 workflow (`run <workflow> --resume-failed --no-ai-recover`; succeeded rules
 stay skipped), narrates stable `REPAIR_APPLIED` / `REPAIR_RERUN_SUCCEEDED` /

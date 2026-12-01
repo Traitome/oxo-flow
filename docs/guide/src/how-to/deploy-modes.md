@@ -89,7 +89,7 @@ the **Users** page (or `POST /api/users`) carry a bcrypt-hashed password in
 the database and sign in through the same `/api/auth/login` endpoint.
 State-changing requests write an audit entry visible on the **Audit** page
 or through `GET /api/audit`, with the acting user and recorded outcome. The
-entry's durability is explicit per action (WEB-15 / issue #1140):
+entry's durability is explicit per action :
 
 - **Security-relevant actions** — authentication attempts, user/role
   changes, machine-key changes, run creation and lifecycle control,
@@ -102,7 +102,7 @@ entry's durability is explicit per action (WEB-15 / issue #1140):
   answer normally if the write fails.
 
 The audit row is written **ahead** of the handler (a durable `pending` intent)
-and finalized with the observed outcome after it (issue #1311), so a crash
+and finalized with the observed outcome after it, so a crash
 between the mutation and its outcome write leaves a `pending` row instead of
 no row. A REQUIRED-audit `500` still means the action **may already have been
 applied** — verify the affected resource before retrying, since a blind retry
@@ -115,7 +115,7 @@ when the database insert fails. Do not treat a missing entry as proof that
 no action occurred; check the structured event stream as well. The trail
 spans all users and is admin-only outside personal mode.
 
-**Audit-chain backup/restore caveat (issue #1372).** Every audit write also
+**Audit-chain backup/restore caveat.** Every audit write also
 appends an immutable SHA-256-chained event (`audit_chain` + the one-row
 `audit_chain_head`) in the same transaction, and
 `GET /api/audit/chain/verify` reports tampering as `ok:false` findings. The
@@ -236,7 +236,7 @@ Two constraints apply:
   `services: postgres` container) that verifies the schema bootstrap and
   the core `StorageBackend` CRUD surface — users, runs, run nodes, audit
   logs, webhook config, chat sessions — against a real server. The
-  2026-11-26 #1402 campaign additionally measured two instances on one host
+  2026-11-26 campaign additionally measured two instances on one host
   and in separate Linux network namespaces, full and asymmetric partitions,
   connection exhaustion, clean and crash restarts, per-user quota, and the
   owner-lease reconciliation of a `kill -9` ghost run
@@ -395,9 +395,9 @@ server process's cwd):
   (the spawned CLI runs here; the workflow snapshot, checkpoint, logs,
   outputs, and envs live under it). Every create request — including for a
   saved pipeline — gets a fresh directory, so a later run can never
-  overwrite an earlier run's artifacts (issue #1130 / audit RB-02); only
+  overwrite an earlier run's artifacts ); only
   `retry`/`resume-checkpoint` continue their predecessor's directory.
-- `users/<username>/pipelines/<pipeline_id>/` — legacy pre-#1130 run
+- `users/<username>/pipelines/<pipeline_id>/` — legacy earlier run
   workdir. New creates no longer use it, but retrying or resuming a run
   created before the upgrade still writes into that run's recorded workdir
   here. Leave the tree in place while any pre-upgrade run may be retried;

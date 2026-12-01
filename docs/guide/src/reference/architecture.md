@@ -301,7 +301,7 @@ Guarantees the engine enforces here:
 - **Bound wildcards never stay literal.** A wildcard bound by a table is
   baked into every instance; a wildcard bound by nothing is either a
   fresh output_pattern wildcard (deferred) or a plan-time warning.
-- **Fresh wildcards have one producer** (v1). A bare redeclaration is a
+- **Fresh wildcards have one producer**. A bare redeclaration is a
   validation error; a chained consumer-producer is legal.
 - **Per-instance `when` gates are evaluated at plan time** (with
   `wildcard.*` / `{meta.*}` baked into the survivors), so the planned

@@ -212,7 +212,7 @@ cd crates/oxo-flow-desktop && cargo run --release
 
 ## Windows
 
-**Support status: source-compatible, not built, not tested (issue #1223).**
+**Support status: source-compatible, not built, not tested.**
 Be precise about what that means:
 
 - **It compiles.** The desktop crate carries Windows code paths

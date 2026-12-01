@@ -1,6 +1,6 @@
 # Conditional Rule Execution with `when`
 
-This guide explains how to use the `when` field (WF-01) to skip rules based on configuration values.
+This guide explains how to use the `when` field to skip rules based on configuration values.
 
 ## Problem
 

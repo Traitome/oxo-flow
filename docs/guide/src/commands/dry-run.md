@@ -155,7 +155,7 @@ See [`run`](run.md#incremental-data-arrival-samples-ready) for the matching
 When the workflow declares `[engine] min_free_disk`, dry-run prints the
 SAME disk preflight `run` prints, measured at dry-run's base directory —
 `--workdir`, or the workflow file's directory — and the message names the
-measured path (issue #1463 F2). If that directory does not exist yet,
+measured path. If that directory does not exist yet,
 dry-run measures its nearest existing ancestor (read-only; dry-run never
 creates the workdir) and says so in the message. Pass the same `--workdir`
 the run will use to preview the exact volume:
@@ -289,7 +289,7 @@ Status values: `run-never-completed`, `run-input-changed`,
 `run-config-changed`, `run-outputs-missing`, `run-cascaded`,
 `run-cascaded-upstream`, `run-forced`, `skip`, `skip-fresh`,
 `skip-when-condition`.
-The metadata contract (issue #1368) appears under the top-level keys
+The metadata contract appears under the top-level keys
 `"metadata"` (the same stable, sorted findings array `validate --json`
 reports — see the [metadata contract reference](../reference/workflow-format.md#metadata-contract-workflowmetadata_schema))
 and `"metadata_digest"` (the canonical `sha256:<hex>` digest of the
@@ -354,10 +354,10 @@ emitted.
 
 Pre-plan failures include the two shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined
-`{config.<key>}` (E005, never softened) and an engine-reserved placeholder
+`{config.<key>}` ([E005](../reference/glossary.md#diagnostic-codes), never softened) and an engine-reserved placeholder
 the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
 `{memory}` without memory, `{chunks}` outside a transform combine shell, or
-`{log[N]}` with N > 0 (E024, issue #1463). E024 honors the migration escape
+`{log[N]}` with N > 0 (E024). E024 honors the migration escape
 hatch: with `[engine] strict_placeholders = false` (or
 `OXO_FLOW_STRICT_PLACEHOLDERS=0`) dry-run prints warnings and plans the run
 as before — except for a bare `{log}`/`{memory}`/`{chunks}`/`{threads}`/

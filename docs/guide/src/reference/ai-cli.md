@@ -357,7 +357,7 @@ patch. The mode gates on top of the model's own safety verdict and TOML
 validation — it never bypasses either. Independently of the mode, every patch
 is validated before it is written: it must parse as a complete workflow and
 must not drop anything the original file declared, so a partial "changed
-portions" response is refused (issue #1110) rather than written as a full
+portions" response is refused rather than written as a full
 replacement. The "must be preserved" set is read from the parsed workflow
 model, not counted by hand:
 
@@ -712,8 +712,7 @@ When a workflow fails, the AI diagnoses the error and proposes a fix:
 oxo-flow run workflow.oxoflow --ai-recover
 ```
 
-The preflight BioType type-admission abort is covered as well (issue
-#1265): when the gate rejects a workflow before any rule runs, that bail is
+The preflight BioType type-admission abort is covered as well (issue): when the gate rejects a workflow before any rule runs, that bail is
 routed through the same loop — diagnose, authorized patch, then an
 in-process re-admission that clears only once the patched workflow passes
 the type gate (no subprocess rerun, because nothing has executed yet).
@@ -743,7 +742,7 @@ the type gate (no subprocess rerun, because nothing has executed yet).
    (`archive_before_modify`) and a sibling `<workflow>.bak`. A repair is not
    described as fixed until the complete workflow validates, the applied diff
    is reviewed, and a rerun verifies its outputs
-7. **Verified repair (issue #1164)**: when the fix is written, the engine
+7. **Verified repair**: when the fix is written, the engine
    prints `REPAIR_APPLIED session_id=<id>` and attempts ONE bounded
    verification rerun with the updated workflow
    (`run <workflow> --resume-failed --no-ai-recover` — succeeded rules stay
@@ -756,7 +755,7 @@ the type gate (no subprocess rerun, because nothing has executed yet).
    `--no-ai-recover`, so it can never start another repair cycle — the
    `REPAIR_*` prefixes are a machine-readable contract, never reworded
 
-### Reviewed-patch repair (`run --apply-patch`, issue #1302)
+### Reviewed-patch repair (`run --apply-patch`)
 
 The applied/verified/audited contract above is **surface-agnostic**: the fix
 does not have to come from the model. `oxo-flow run workflow.oxoflow
@@ -868,10 +867,10 @@ If you see rate limit errors, wait a few seconds and retry. For production use, 
 |-------|----------|--------|
 | Phase 1 | AI template generation | Implemented but unproven |
 | Phase 2 | AI dry-run + validate analysis | Implemented but unproven |
-| Phase 3 | AI error recovery (`--ai-recover`) | Prototype / partial-file replacement refused and fix written atomically with a `.bak` guard (#1110); rerun still unverified |
+| Phase 3 | AI error recovery (`--ai-recover`) | Prototype / partial-file replacement refused and fix written atomically with a `.bak` guard; rerun still unverified |
 | Phase 4 | Scope-level AI config, AI plugin types (trait surface only — no loader, see `oxo_flow_ai::plugin`) | Prototype / workflow-scoped policy is not fully enforced |
-| Phase 5 | MCP/Skill ecosystem | Prototype / generic MCP token release is origin-gated via `OXO_FLOW_MCP_TRUSTED_ORIGINS` and model-initiated outbound fetches require a data-release decision (`OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS` pre-authorizes exact origins; non-interactive sessions refuse) (#1123, see [custom skills](custom-skills.md)) |
+| Phase 5 | MCP/Skill ecosystem | Prototype / generic MCP token release is origin-gated via `OXO_FLOW_MCP_TRUSTED_ORIGINS` and model-initiated outbound fetches require a data-release decision (`OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS` pre-authorizes exact origins; non-interactive sessions refuse) (see [custom skills](custom-skills.md)) |
 | Phase 6 | Workflow explanation (`ai explain`) | Implemented but unproven |
-| Phase 7 | Provider failure handling | Implemented but unproven; malformed tool arguments are fail-closed (AI-07) |
+| Phase 7 | Provider failure handling | Implemented but unproven; malformed tool arguments are fail-closed |
 
 See the full design spec at `docs/superpowers/specs/2026-08-09-ai-native-cli-design.md` (repository root, not included in the published docs) for architecture details.

@@ -185,7 +185,7 @@ shell = "python scripts/plot.py --input results.csv --output plot.png"
 Local runs always execute the environment wrapper on the machine running
 oxo-flow (`docker run`, `singularity exec`, `conda run`, …). On the
 **Kubernetes** cluster backend a container environment is instead rendered as
-the pod's own image (issue #1388), so the pod needs no container runtime:
+the pod's own image, so the pod needs no container runtime:
 
 | Declared environment | Kubernetes rendering | Local run (unchanged) |
 |---|---|---|

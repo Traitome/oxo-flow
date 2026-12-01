@@ -104,7 +104,7 @@ With the shipped `[[pairs]]` table, `{pair_id}` resolves to `CASE_001` (lung ade
 ## What's Next?
 
 - The single-pair version: [Paired Experiment-Control (Single Pair)](paired-experiment-control.md) — the hardcoded, readable variant of this pipeline.
-- Field reference: [`pairs` — Experiment-Control Pairing (WC-01)](../reference/workflow-format.md#pairs-experiment-control-pairing-wc-01).
+- Field reference: [`pairs` — Experiment-Control Pairing](../reference/workflow-format.md#pairs-experiment-control-pairing).
 
 !!! note "Input data and environments"
 
