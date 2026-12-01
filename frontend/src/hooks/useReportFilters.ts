@@ -3,7 +3,7 @@ import type { MonitorTab } from './useReportData';
 
 /** Runs rendered per "Show more" page — the list card must not bury the
  *  run detail below thousands of pixels (issue #79 P2). */
-const RUN_PAGE_SIZE = 20;
+export const RUN_PAGE_SIZE = 20;
 
 export interface ReportFiltersResult {
   tab: MonitorTab;

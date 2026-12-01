@@ -90,9 +90,12 @@ export function useEditorPanels(options: UseEditorPanelsOptions): EditorPanelsRe
     }
   }, [showDataModal, dataTab]);
 
+  // The original computed the live preview only while the modal was open
+  // (the JSX was not rendered otherwise). Keep that property: skip the pure
+  // merge entirely when closed instead of recomputing it on every keystroke.
   const enginePreviewBlock = useMemo(
-    () => mergeEngineSettingsIntoToml(toml, engineForm).engineBlock,
-    [toml, engineForm],
+    () => (showEngineModal ? mergeEngineSettingsIntoToml(toml, engineForm).engineBlock : ''),
+    [showEngineModal, toml, engineForm],
   );
 
   const openDataModal = useCallback(() => setShowDataModal(true), []);

@@ -11,7 +11,7 @@ import InstancesPanel from '../components/monitor/InstancesPanel';
 import { usePipelineSession } from '../context/PipelineSession';
 import { useI18n, getLocale } from '../context/I18n';
 import { useReportData } from '../hooks/useReportData';
-import { useReportFilters } from '../hooks/useReportFilters';
+import { RUN_PAGE_SIZE, useReportFilters } from '../hooks/useReportFilters';
 import { useReportDownloads } from '../hooks/useReportDownloads';
 import { useDiagnosticsExplain } from '../hooks/useDiagnosticsExplain';
 import { ANSI_PATTERN, toRunRelPath } from '../utils/reportFormat';
@@ -630,7 +630,7 @@ export default function MonitorReport() {
           <div className="row" style={{ marginTop: '0.5rem', gap: '0.5rem' }}>
             {runs.length > visibleCount && (
               <button className="btn-sm" onClick={showMore}>
-                {t('monitor.showMore').replace('{{n}}', String(Math.min(20, runs.length - visibleCount))).replace('{{total}}', String(runs.length))}
+                {t('monitor.showMore').replace('{{n}}', String(Math.min(RUN_PAGE_SIZE, runs.length - visibleCount))).replace('{{total}}', String(runs.length))}
               </button>
             )}
             {/* The API returns at most 100 runs per response; the cursor is
