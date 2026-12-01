@@ -4465,6 +4465,29 @@ error), so a typo cannot overwrite the workflow with lock JSON.</p>
   or an explicit sentinel (see below), plus the declared software the
   workflow writes down (image tags, bare env names, env-file paths and
   content digests, module lists);</li>
+<li>the content digest of each rule's statically resolvable <code>script</code> file
+  (issue #1486 A1). The declared path alone cannot see an in-place body
+  edit, which would otherwise leave the workflow "unchanged" while the
+  executed code moved. The pinned file is the one the declaration runs: a
+  bare path, or the script argument of an interpreter-led declaration
+  (<code>python scripts/gen.py</code>, <code>bash scripts/x.sh</code>,
+  <code>/usr/bin/env python scripts/x.py</code>, including path-qualified and
+  version-suffixed interpreter names such as <code>/usr/bin/python3</code> and
+  <code>python3.11</code>). Scripts are pinned as a <code>script</code>
+  entry on the rule: <code>{declared, content_sha256}</code> (a statically declared
+  but unreadable file records <code>unresolved</code>). A dynamic token (<code>$PWD/…</code>,
+  <code>~/…</code>, quotes, or a wildcard/<code>{config.*}</code> still carrying a placeholder
+  after expansion), an interpreter-led form with no script argument
+  (<code>python -m module</code>), and a <code>scratch = true</code> rule's relative script
+  (anchored to the run workdir, which the lock cannot know) are <strong>not
+  pinned at all</strong> — the shell/run resolves them and the workflow content
+  hash still covers the declaration; pinning <code>unresolved</code> would fail
+  <code>--check</code> forever for a workflow that runs fine. The <code>script</code> entry is
+  additive within <code>oxo-flow.lock/v1</code> (no format-tag bump): a lock written
+  before the entry existed fails closed with <code>LOCK-008</code> for a script rule
+  until regenerated, and an older engine that does not know the field
+  rejects a lock containing it as an unknown field (<code>LOCK-007</code>) — generate
+  and verify locks with the same engine generation;</li>
 <li><code>lock_digest</code> — SHA-256 over the canonical document excluding the digest
   field itself, so an edit to a pinned field — or an injected unknown field
   (unknown fields are rejected as <code>LOCK-007</code>) — is detectable. The
@@ -4586,6 +4609,10 @@ without a lock keep their pre-lock identity and bytes.</p>
 <td><code>LOCK-007</code></td>
 <td>The lock document is malformed, unsupported, or its own digest does not match</td>
 </tr>
+<tr>
+<td><code>LOCK-008</code></td>
+<td>A rule's declared <code>script</code> content changed, is not pinned by the lock (a lock written before the script field existed), or its digest is <code>unresolved</code> — unknown never compares equal</td>
+</tr>
 </tbody>
 </table>
 <p>Each finding names the rule/field plus the locked (<code>expected</code>) and current
@@ -4595,11 +4622,18 @@ without a lock keep their pre-lock identity and bytes.</p>
 <li><code>unresolved</code> — real lock content exists but could not be resolved
   offline. It never compares equal, <strong>including to itself</strong>, so a lock
   generated without local image access reports <code>LOCK-006</code> until the digest
-  resolves (an unresolved <strong>include</strong> digest reports <code>LOCK-005</code> the same
-  way).</li>
+  resolves (an unresolved <strong>include</strong> digest reports <code>LOCK-005</code>, and an
+  unresolved <strong>script</strong> digest <code>LOCK-008</code>, the same way).</li>
 <li><code>unavailable</code> — the backend supplies no lockable content at all
   (<code>system</code>). It compares equal only to <code>unavailable</code>.</li>
 </ul>
+<p>Script content extends the same policy: a current rule that declares a
+statically resolvable script the lock does not pin is <code>LOCK-008</code> drift,
+never a silent pass. The <code>script</code> entry is additive within
+<code>oxo-flow.lock/v1</code> and omitted for rules without scripts, so locks for
+scriptless workflows keep their exact prior bytes and digest; a lock
+written before this field existed must be regenerated once (review the
+diff) before a script workflow can run under <code>--locked</code>.</p>
 <p>Verification covers the rules the current invocation declares. Partial
 execution (<code>--samples</code>, <code>--target</code>, <code>--module</code>, <code>when</code> pruning) is not
 drift; a genuinely removed rule is caught by the workflow content hash

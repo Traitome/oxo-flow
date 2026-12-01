@@ -4603,6 +4603,23 @@ model is shared with the expansion engine, so:</p>
   <code>benchmark</code>, hooks, env-var values, and string params. Shell <code>${...}</code>
   parameter expansion and comments are never treated as placeholders.</li>
 </ul>
+<p><a href="../../reference/glossary/#diagnostic-codes">W045</a> flags a rule whose
+declared <code>script</code> file does not exist at the resolved path — the rule
+then fails deterministically at execution with an interpreter "can't
+open file" error. This is the lint mirror of
+<a href="../../reference/glossary/#diagnostic-codes">E025</a>: <code>validate</code> reports
+the same condition as a hard error. The candidate is the file the
+executor will run — a bare first token such as <code>scripts/gen.py</code>, or the
+script argument of an interpreter-led declaration (<code>python scripts/gen.py</code>,
+<code>bash scripts/x.sh</code>, <code>/usr/bin/env python scripts/x.py</code>, including
+path-qualified and version-suffixed interpreter names such as
+<code>/usr/bin/python3</code> and <code>python3.11</code>) — resolved
+relative to the workflow directory after <code>{config.*}</code> expansion. A
+dynamic token (<code>$PWD/…</code>, <code>~/…</code>, quotes, a wildcard), a form with no
+identifiable script file (<code>python -m module</code>), and a <code>scratch = true</code>
+rule's relative script (anchored to the run workdir) are skipped rather
+than guessed at. <code>lint</code> needs the workflow's directory for this check; a
+bare-config caller without one stays silent.</p>
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>

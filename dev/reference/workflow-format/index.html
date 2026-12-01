@@ -8880,6 +8880,22 @@ losing inline spec it used to read.</p>
 </span><span id="__span-27-3"><a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="n">script</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"scripts/analysis.py --min-quality {params.q}"</span>
 </span><span id="__span-27-4"><a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="n">interpreter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python3"</span><span class="w"> </span><span class="c1"># Optional: overrides auto-detection</span>
 </span></code></pre></div>
+<p>The script file is the first token, or — for an interpreter-led
+declaration (<code>python scripts/gen.py</code>, <code>bash scripts/x.sh</code>,
+<code>/usr/bin/env python scripts/x.py</code>, <code>/usr/bin/python3 scripts/gen.py</code>,
+<code>python3.11 scripts/x.py</code>) — the script argument after the interpreter;
+the remaining tokens (and the interpreter itself) are the command
+prefix/arguments. The file is part of the rule's identity: the
+engine fingerprints its <strong>content</strong> as well as its path, so an in-place
+edit re-executes the rule on the next run, and the workflow lock pins the
+same digest (<code>LOCK-008</code> on drift). A shell-expanded token (<code>$PWD/…</code>,
+<code>~/…</code>, quotes) or a form with no identifiable script file
+(<code>python -m module</code>) is dynamic: it gets no content tag, no lock pin, and
+no existence error. Wildcard/config expansion runs before a run
+fingerprints the rule, so expanded per-instance script files are
+content-checked; the as-authored wildcard declaration seen by
+<code>validate</code>/<code>lint</code> and the lock is not statically resolvable. A static path
+that does not exist is a plan-time error (<code>validate</code> E025, lint W045).</p>
 <p><strong>Interpreter Detection Order:</strong></p>
 <ol>
 <li><strong>Explicit <code>interpreter</code> field</strong> on the rule.</li>
@@ -12411,7 +12427,7 @@ never measures free space mid-run and behavior is unchanged.</p>
 <td><code>locked</code></td>
 <td>Boolean</td>
 <td><code>false</code></td>
-<td>Workflow-lock enforcement. <code>true</code> makes <strong>every</strong> run of this workflow verify <code>oxo-flow.lock</code> before any rule executes and fail closed on a missing, stale, or malformed lock (<code>LOCK-001</code>–<code>LOCK-007</code>). This is the persistent form; <code>run --locked</code> is the explicit per-invocation form and wins. Unset/<code>false</code> reads no lock and behavior is unchanged. Enforcement reads <code>oxo-flow.lock</code> beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an <code>include_files</code> entry keyed <code>oxo-flow.lock</code>), else they fail closed <code>LOCK-001</code>. See <a href="../../commands/lock/">lock</a></td>
+<td>Workflow-lock enforcement. <code>true</code> makes <strong>every</strong> run of this workflow verify <code>oxo-flow.lock</code> before any rule executes and fail closed on a missing, stale, or malformed lock (<code>LOCK-001</code>–<code>LOCK-008</code>). This is the persistent form; <code>run --locked</code> is the explicit per-invocation form and wins. Unset/<code>false</code> reads no lock and behavior is unchanged. Enforcement reads <code>oxo-flow.lock</code> beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an <code>include_files</code> entry keyed <code>oxo-flow.lock</code>), else they fail closed <code>LOCK-001</code>. See <a href="../../commands/lock/">lock</a></td>
 </tr>
 </tbody>
 </table>

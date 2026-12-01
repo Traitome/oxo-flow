@@ -692,6 +692,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#script-edits-and-re-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Script Edits and Re-execution
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#passing-files-to-scripts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4337,6 +4348,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#script-edits-and-re-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Script Edits and Re-execution
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#passing-files-to-scripts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4560,6 +4582,33 @@
 </table>
 <p>All placeholders are expanded <strong>before</strong> the script is launched, so the script itself never sees <code>{...}</code> syntax — it receives concrete values as command-line arguments.</p>
 <hr />
+<h2 id="script-edits-and-re-execution">Script Edits and Re-execution<a class="headerlink" href="#script-edits-and-re-execution" title="Permanent link">#</a></h2>
+<p>The script file is part of the rule's identity. The engine fingerprints the
+declared <code>script</code> path <strong>and</strong> the file's content, so an edited script is
+picked up on the next run.
+Editing a script file in place re-executes the rules that use it, while an
+unchanged script keeps the completed rules reusable (<code>run</code> reports a changed
+rule definition instead of <code>already completed</code>). The same content digest
+is pinned by the workflow lock — an edit fails <code>oxo-flow lock --check</code> and
+<code>run --locked</code> with <code>LOCK-008</code> until the lock is regenerated.</p>
+<p>You do <strong>not</strong> need to list the script in the rule's <code>input</code> array to get
+this. <code>input</code> names the <strong>data</strong> a rule consumes; the script is execution
+code, and the content fingerprint above already covers it.</p>
+<p><code>validate</code> also rejects a <code>script</code> file that does not exist at plan time
+(error <code>E025</code>, resolved relative to the workflow directory); <code>lint</code> reports
+the same condition as warning <code>W045</code>. The declaration may be interpreter-led
+(<code>script = "python scripts/gen.py"</code>, <code>bash scripts/x.sh</code>,
+<code>/usr/bin/env python scripts/x.py</code>) — including path-qualified and
+version-suffixed interpreter names (<code>/usr/bin/python3</code>, <code>python3.11</code>): the
+fingerprint, the lock, and the existence check all follow the script
+argument, not the interpreter token.
+A shell-expanded token (<code>$PWD/…</code>, <code>~/…</code>, quotes) and a form with no
+identifiable script file (<code>python -m module</code>) are left to the shell — no
+existence error, no content tag, no lock pin. Wildcards and <code>{config.*}</code>
+are expanded per instance before a run fingerprints the rule, so each
+expanded script file is content-checked; only the as-authored declaration
+seen by <code>validate</code>/<code>lint</code> and the workflow lock cannot resolve a wildcard
+statically.</p>
 <h2 id="passing-files-to-scripts">Passing Files to Scripts<a class="headerlink" href="#passing-files-to-scripts" title="Permanent link">#</a></h2>
 <p>Scripts receive file paths as ordinary command-line arguments. Use <code>{input[N]}</code> / <code>{output[N]}</code> placeholders in the <code>script</code> string to pass them:</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">script</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"scripts/align_stats.py {input[0]} --bam-out {output[0]} --threads {threads}"</span>

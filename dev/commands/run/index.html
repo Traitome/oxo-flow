@@ -7040,17 +7040,36 @@ compares them against the current workflow:</p>
     completed rules without re-evaluating <code>when</code>, so only plan-time
     detection can retire a now-skipped producer or cascade a newly-activated
     one to its consumers.</li>
-<li><strong>Edited rule definitions</strong> (shell, inputs, outputs, environment, …) are
+<li><strong>Edited rule definitions</strong> (shell, scripts, inputs, outputs, environment, …) are
   caught by the per-rule fingerprint and invalidate the same way. A
   file-backed environment spec (pixi manifest, conda/mamba YAML, venv
   requirements) is fingerprinted by <strong>content</strong>, not just by the path the
   rule names — pixi specs also cover the sibling <code>pixi.lock</code>, since a lock
   re-pin changes exactly which packages the environment materializes.
   Editing any of these files in place invalidates the rules that reference
-  them. Checkpoints written before the content tagging lack these digests,
+  them. A rule's <code>script =</code> file is fingerprinted by content too: the
+  declared path <strong>and</strong> the file's SHA-256 are part of the rule identity.
+  Editing a script file in place re-executes the rules that use it (the
+  probe behind the <code>fingerprint.script_content</code> docs claim edits the script
+  between two runs and requires the rule to run again); the same edit fails
+  <code>lock --check</code> / <code>run --locked</code> as <code>LOCK-008</code>. The declaration may be
+  interpreter-led (<code>script = "python scripts/gen.py"</code>,
+  <code>bash scripts/x.sh</code>, <code>/usr/bin/env python scripts/x.py</code>), including
+  path-qualified or version-suffixed interpreter names (<code>/usr/bin/python3</code>,
+  <code>python3.11</code>): the fingerprint and lock follow the script argument, not
+  the interpreter token. A
+  shell-expanded token (<code>$PWD/…</code>, <code>~/…</code>, quotes) or a form with no
+  identifiable script file (<code>python -m module</code>) is left to the shell — no
+  content tag and no lock pin (never a permanently <code>unresolved</code> lock).
+  Wildcard/<code>{config.*}</code> expansion happens before the fingerprint in a run
+  (<code>expand_wildcards</code> → change detection), so each expanded per-instance
+  script path <strong>is</strong> content-checked; only the as-authored declaration seen
+  by <code>validate</code>/<code>lint</code> and the workflow lock cannot resolve a wildcard
+  statically.
+  Checkpoints written before the content tagging lack these digests,
   so the first run after that upgrade re-runs rules with file-backed
-  environments once (the same safe-but-costly bootstrap as the
-  config-tracking baseline below).</li>
+  environments and rules with readable scripts once (the same
+  safe-but-costly bootstrap as the config-tracking baseline below).</li>
 <li><code>samples_list</code> / <code>samples_&lt;group&gt;</code> are engine-injected and never trigger
   invalidation, so toggling <code>--samples</code> between runs stays cheap. This
   covers rules whose input list is baked from an injected key
@@ -7538,7 +7557,7 @@ the config surface.</p>
 <p><code>--locked</code> (or <code>[engine] locked = true</code>) verifies the workflow's
 <code>oxo-flow.lock</code> <strong>before any rule executes and before the run creates
 outputs</strong>, and fails closed when the lock is missing (<code>LOCK-001</code>), changed
-(<code>LOCK-002</code>–<code>LOCK-005</code>), unresolved (<code>LOCK-006</code>), or malformed
+(<code>LOCK-002</code>–<code>LOCK-005</code>, <code>LOCK-008</code>), unresolved (<code>LOCK-006</code>), or malformed
 (<code>LOCK-007</code>). The workflow's <code>[engine] locked = true</code> key is the persistent
 form; <code>--locked</code> is the explicit per-invocation form and wins. Any workflow
 rewrite after the gate (the in-process type-admission repair, or the
@@ -7562,7 +7581,9 @@ closed with <code>LOCK-001</code> (never a bypass).</p>
   lock is drift — regenerate the lock with the same <code>--arg</code>/<code>--profile</code>
   flags if that context is intended);</li>
 <li>the include graph (local content digests, pinned module SHAs);</li>
-<li>each selected rule's environment identity and declared software.</li>
+<li>each selected rule's environment identity, declared software, and
+  statically resolvable <code>script</code> file content (a body edit is <code>LOCK-008</code>;
+  a lock written before that field existed must be regenerated once).</li>
 </ul>
 <p>Partial execution is not drift: <code>--samples</code>, <code>--target</code>, <code>--module</code>, and
 <code>when</code> pruning run a subset of the pinned workflow. Unknown is never a

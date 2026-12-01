@@ -4657,10 +4657,21 @@ into a run; with it, the problem is found in seconds:</p>
 </tr>
 </tbody>
 </table>
-<p>All relative paths resolve against the workflow file's directory (or
-<code>--workdir</code>), the same base the executor runs rules from. <code>{config.x}</code>
-placeholders are expanded; paths that still contain <code>{sample}</code> wildcards
-are skipped and reported by <code>validate</code>/<code>dry-run</code> instead.</p>
+<p>Shell commands and explicit-path probes resolve against the workflow
+file's directory (or <code>--workdir</code>), the same base the executor runs them
+from. A relative <code>script =</code> file is the exception: the executor anchors it
+to the workflow directory whenever the run workdir differs, so D001 judges
+it there too (a <code>scratch = true</code> rule keeps <code>--workdir</code>). <code>{config.x}</code>
+placeholders are expanded; paths that still contain <code>{sample}</code> wildcards or
+shell expansions (<code>$PWD</code>, <code>~</code>) are skipped and reported by
+<code>validate</code>/<code>dry-run</code> instead.</p>
+<p>Under <code>--deep</code>, the D001 check owns declared <code>script =</code> file existence
+(it also scans plain interpreter invocations in <code>shell</code>, and resolves the
+script file with the executor's base), so the composed validation step
+does not apply the plan-time
+<a href="../../reference/glossary/#diagnostic-codes">E025</a> gate — otherwise the
+first step would preempt the deep check. A plain <code>oxo-flow validate</code> still
+reports a missing <code>script =</code> file as E025.</p>
 <h3 id="when-gated-rules">When-gated rules<a class="headerlink" href="#when-gated-rules" title="Permanent link">#</a></h3>
 <p>A rule whose <code>when</code> gate is statically false under the current <code>[config]</code>
 never executes, so deep checks <strong>skip it entirely</strong> — no D001–D006

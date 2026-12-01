@@ -4503,8 +4503,9 @@ ends with a <strong>Done when</strong> condition — do not proceed without it.<
   AI validate/lint/debug/recover.</li>
 <li>Reproducibility lock (recommended before delivery): <code>oxo-flow lock
   &lt;workflow.oxoflow&gt;</code> writes <code>oxo-flow.lock</code> pinning the workflow/config
-  hashes, include graph, per-rule environment identities, and declared
-  software. Commit it; gate CI with <code>oxo-flow lock --check</code>, and run with
+  hashes, include graph, per-rule environment identities, declared
+  software, and statically resolvable <code>script</code> file content. Commit it;
+  gate CI with <code>oxo-flow lock --check</code>, and run with
   <code>run --locked</code> (or <code>[engine] locked = true</code>) to fail closed on drift.
   The lock is evidence of declared inputs, not bitwise reproducibility —
   generate it where the pinned images are available locally, since an
