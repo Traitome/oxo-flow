@@ -440,6 +440,23 @@ impl Default for Resources {
     }
 }
 
+impl Resources {
+    /// GPU cards this rule requests, for advisories that must not miss a
+    /// declaration (lint W044, the local-executor warning, the Tencent Batch
+    /// omission warning): the maximum of `gpu` and `gpu_spec.count`.
+    ///
+    /// `0` means "no GPUs requested": an absent field, an explicit `gpu = 0`
+    /// alongside no spec, or a `gpu_spec` whose `count` is 0. The maximum of
+    /// the two declarations is used so a warning fires whenever either field
+    /// asks for a GPU; the scheduler directive renderers keep their own
+    /// precedence because `gpu_spec` also carries model/memory constraints.
+    pub fn requested_gpu_count(&self) -> u32 {
+        self.gpu
+            .unwrap_or(0)
+            .max(self.gpu_spec.as_ref().map_or(0, |spec| spec.count))
+    }
+}
+
 /// Environment specification for a rule.
 ///
 /// Each rule can optionally declare the software environment it should run in.
@@ -3397,6 +3414,46 @@ mod tests {
         assert!(spec.model.is_none());
         assert!(spec.memory_gb.is_none());
         assert!(spec.compute_capability.is_none());
+    }
+
+    #[test]
+    fn requested_gpu_count_covers_simple_and_spec_declarations() {
+        // Absent / zero declarations request nothing.
+        assert_eq!(Resources::default().requested_gpu_count(), 0);
+        let zero = Resources {
+            gpu: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(zero.requested_gpu_count(), 0);
+
+        // The simple count is the common case.
+        let simple = Resources {
+            gpu: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(simple.requested_gpu_count(), 2);
+
+        // The detailed spec counts when the simple field is absent.
+        let spec_only = Resources {
+            gpu_spec: Some(GpuSpec {
+                count: 4,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(spec_only.requested_gpu_count(), 4);
+
+        // Either declaration asking for GPUs is reported (the maximum), so a
+        // warning cannot be suppressed by the other field.
+        let both = Resources {
+            gpu: Some(1),
+            gpu_spec: Some(GpuSpec {
+                count: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(both.requested_gpu_count(), 3);
     }
 
     #[test]

@@ -3037,12 +3037,25 @@ impl LocalExecutor {
             }
         }
 
-        // Warn if GPU is requested but running on local executor (no GPU scheduling)
-        if rule.resources.gpu_spec.is_some() {
+        // GPU requirement on the LOCAL executor (issue #1486 D1): the local
+        // scheduler tracks threads, memory and `[resource_groups]`, but has
+        // no GPU capacity — `resources.gpu`/`resources.gpu_spec` are metadata
+        // here and never gate dispatch, so concurrent GPU rules can contend
+        // for the same device. `[resource_groups]` consumed through
+        // `resources.groups` is the enforced local mechanism; cluster
+        // backends map the declaration to their own GPU directive. This path
+        // is local-only by construction: `run --profile` submits through the
+        // cluster driver and never reaches the LocalExecutor.
+        let requested_gpus = rule.resources.requested_gpu_count();
+        if requested_gpus > 0 {
             tracing::warn!(
                 rule = %rule.name,
-                "GPU spec declared but running on local executor — GPU resources will not be verified. \
-                 Use a cluster backend (slurm, pbs, sge, lsf) for GPU scheduling."
+                gpus = requested_gpus,
+                "GPU requirement declared but this is a local run — GPU is metadata on the local \
+                 path: no GPU capacity is tracked and concurrent GPU rules are not serialized. \
+                 Declare a [resource_groups.<pool>] pool consumed via resources.groups to enforce \
+                 local capacity, or use a cluster backend (slurm, pbs, sge, lsf, kubernetes, \
+                 aws-batch) that maps the GPU directive."
             );
         }
 

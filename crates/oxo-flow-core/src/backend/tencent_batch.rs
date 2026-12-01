@@ -121,12 +121,42 @@ fn instance_type() -> String {
     std::env::var("TENCENTBATCH_INSTANCE_TYPE").unwrap_or_else(|_| "S5.MEDIUM4".to_string())
 }
 
+/// GPU cards a rule requests that this backend cannot carry, if any.
+///
+/// The Tencent Cloud BatchCompute API (`2017-03-12`) has **no GPU field**:
+/// neither `Task`, `AnonymousComputeEnv`/`NamedComputeEnv`, `EnvData` nor
+/// `ComputeEnvData` accepts a GPU count or type — `Gpu`/`GpuCount` exist only
+/// on the read-only `InstanceTypeQuotaItem` (instance-type catalogue), and
+/// `InstanceTypeOptions` selects by CPU + memory only. Official data
+/// structures: <https://cloud.tencent.com/document/api/599/15912>.
+///
+/// GPU nodes are therefore selected by CVM **instance type** (e.g.
+/// `GN7.2XLARGE32`) through `TENCENTBATCH_INSTANCE_TYPE` (inline env) or the
+/// pre-created environment referenced by `TENCENTBATCH_ENV_ID`. The engine
+/// cannot infer a GPU-capable instance type from the declared count without
+/// inventing fields or a private price/capacity table, so submission warns
+/// instead of silently dropping the requirement.
+pub fn unmapped_gpu_request(rule: &Rule) -> Option<u32> {
+    let gpus = rule.resources.requested_gpu_count();
+    (gpus > 0).then_some(gpus)
+}
+
 fn task_job_payload(
     rule: &Rule,
     command: &str,
     count: usize,
     cluster_config: &ClusterJobConfig,
 ) -> Result<serde_json::Value> {
+    if let Some(gpus) = unmapped_gpu_request(rule) {
+        tracing::warn!(
+            rule = %rule.name,
+            gpus,
+            "Tencent Batch has no GPU field in its SubmitJob/ComputeEnv API — the {gpus}-GPU \
+             requirement is not mapped. Select a GPU CVM instance type for the compute \
+             environment (TENCENTBATCH_INSTANCE_TYPE, e.g. GN7.2XLARGE32, or the named \
+             environment referenced by TENCENTBATCH_ENV_ID)."
+        );
+    }
     let zone = zone(cluster_config)?;
     let job_name = format!(
         "{TENCENT_JOB_NAME_PREFIX}{}",
@@ -357,6 +387,60 @@ mod tests {
             .unwrap();
         assert!(cmd.contains(INSTANCE_INDEX_ENV), "{cmd}");
         assert!(cmd.contains("cmd.${INDEX}.sh"), "{cmd}");
+    }
+
+    /// Issue #1486 D3: the Tencent Batch API (`2017-03-12`) has no GPU field
+    /// in `Task`, `ComputeEnv`, `EnvData` or `ComputeEnvData` (official data
+    /// structures: <https://cloud.tencent.com/document/api/599/15912>), so a
+    /// GPU requirement is detected for a warning and never rendered into an
+    /// invented payload field. GPU nodes are chosen by CVM instance type.
+    #[test]
+    fn gpu_requirement_is_detected_but_never_rendered_into_the_payload() {
+        let mut rule = Rule {
+            name: "train".into(),
+            ..Default::default()
+        };
+        rule.resources.gpu = Some(2);
+        assert_eq!(unmapped_gpu_request(&rule), Some(2));
+
+        let spec = generate_tencent_batch_job_spec(&rule, "true", &test_config()).unwrap();
+        let val: Value = serde_json::from_str(&spec).unwrap();
+        fn assert_no_gpu_key(value: &Value) {
+            match value {
+                Value::Object(map) => {
+                    for (key, child) in map {
+                        assert!(
+                            !key.to_ascii_lowercase().contains("gpu"),
+                            "payload carries a GPU field '{key}': {value}"
+                        );
+                        assert_no_gpu_key(child);
+                    }
+                }
+                Value::Array(items) => items.iter().for_each(assert_no_gpu_key),
+                _ => {}
+            }
+        }
+        assert_no_gpu_key(&val);
+    }
+
+    #[test]
+    fn gpu_spec_declarations_are_detected_and_zero_is_not_a_request() {
+        let mut rule = Rule::default();
+        rule.resources.gpu_spec = Some(crate::rule::GpuSpec {
+            count: 4,
+            ..Default::default()
+        });
+        assert_eq!(unmapped_gpu_request(&rule), Some(4));
+
+        rule.resources.gpu = Some(0);
+        assert_eq!(
+            unmapped_gpu_request(&rule),
+            Some(4),
+            "the maximum of the two declarations decides whether GPUs are requested"
+        );
+
+        rule.resources.gpu_spec = None;
+        assert_eq!(unmapped_gpu_request(&rule), None);
     }
 
     /// Ledger RB-06: array elements are addressed by their zero-based

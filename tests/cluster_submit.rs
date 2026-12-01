@@ -408,3 +408,155 @@ fn cluster_submit_cloud_manifests_never_carry_sensitive_literals() {
         assert!(inspected > 0, "{backend}: no artifact was generated");
     }
 }
+
+/// Issue #1486 D3: the Tencent Batch API (`2017-03-12`) has no GPU field, so
+/// a submission declaring one must warn instead of silently dropping the
+/// requirement — and must not invent a payload field for it either.
+#[test]
+fn tencent_batch_gpu_declaration_warns_about_the_unmapped_field() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "tencent-gpu"
+
+[[rules]]
+name = "train"
+output = ["model.pt"]
+shell = "echo trained > model.pt"
+
+[rules.resources]
+gpu = 1
+"#,
+    )
+    .unwrap();
+
+    let out = StdCommand::new(workspace_bin("oxo-flow"))
+        .args([
+            "cluster",
+            "submit",
+            "wf.oxoflow",
+            "-b",
+            "tencent-batch",
+            "-q",
+            "ap-shanghai-5",
+            "-a",
+            "img-ubuntu22",
+            "--dry-run",
+            "-o",
+            "cluster_scripts",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("Tencent Batch has no GPU field"),
+        "the GPU omission must be loud:\n{stderr}"
+    );
+
+    let payload =
+        std::fs::read_to_string(dir.path().join("cluster_scripts/train.sh")).expect("payload");
+    assert!(
+        !payload.to_ascii_lowercase().contains("gpu"),
+        "the payload must not invent a GPU field:\n{payload}"
+    );
+}
+
+/// Issue #1486 review finding 2: LSF renders `-gpu` from `resources.gpu`
+/// only, so a `gpu_spec`-only rule must warn at submission and must not
+/// fabricate a directive (otherwise the job silently runs CPU-only).
+#[test]
+fn lsf_gpu_spec_only_warns_and_renders_no_gpu_directive() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "lsf-gpu-spec"
+
+[[rules]]
+name = "train"
+output = ["model.pt"]
+shell = "echo trained > model.pt"
+
+[rules.resources.gpu_spec]
+count = 2
+model = "a100"
+"#,
+    )
+    .unwrap();
+
+    let out = StdCommand::new(workspace_bin("oxo-flow"))
+        .args([
+            "cluster",
+            "submit",
+            "wf.oxoflow",
+            "-b",
+            "lsf",
+            "--dry-run",
+            "-o",
+            "cluster_scripts",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("LSF maps only resources.gpu"),
+        "a gpu_spec-only LSF submission must warn instead of running CPU-only:\n{stderr}"
+    );
+
+    let script =
+        std::fs::read_to_string(dir.path().join("cluster_scripts/train.sh")).expect("script");
+    assert!(
+        !script.contains("#BSUB -gpu"),
+        "LSF has no gpu_spec mapping — no directive may be invented:\n{script}"
+    );
+
+    // The mapping still works through the simple field.
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "lsf-gpu"
+
+[[rules]]
+name = "train"
+output = ["model.pt"]
+shell = "echo trained > model.pt"
+
+[rules.resources]
+gpu = 2
+"#,
+    )
+    .unwrap();
+    let out = StdCommand::new(workspace_bin("oxo-flow"))
+        .args([
+            "cluster",
+            "submit",
+            "wf.oxoflow",
+            "-b",
+            "lsf",
+            "--dry-run",
+            "-o",
+            "cluster_scripts_gpu",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "cluster submit failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let script =
+        std::fs::read_to_string(dir.path().join("cluster_scripts_gpu/train.sh")).expect("script");
+    assert!(
+        script.contains("#BSUB -gpu \"num=2\""),
+        "resources.gpu must map to LSF:\n{script}"
+    );
+}

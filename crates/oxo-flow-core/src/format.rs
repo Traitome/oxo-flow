@@ -2342,13 +2342,19 @@ pub fn lint_format(
             });
         }
 
+        // A rule is executable when it has a shell, a script, or a transform
+        // pipeline; W008/W019 and friends share this predicate.
+        let executes = rule.shell.is_some() || rule.script.is_some() || rule.transform.is_some();
+
         // W008: No environment resolvable anywhere. Must mirror
         // WorkflowConfig::resolve_environment (config/expand.rs) — env_group →
         // rule.environment → defaults.environment — or the lint fires on rules
         // that actually inherit a real environment at run time (live: a
         // workflow with only [defaults] environment saw every rule told
         // "will use system environment" while dry-run applied conda).
-        if rule.shell.is_some() && config.resolve_environment(rule).is_none() {
+        // Script- and transform-backed rules run in the same bare system
+        // shell as a `shell =` rule (issue #1486 C1), so they are included.
+        if executes && config.resolve_environment(rule).is_none() {
             diagnostics.push(Diagnostic {
                 severity: Severity::Info,
                 message: "rule has no environment specification; will use system environment"
@@ -2391,6 +2397,39 @@ pub fn lint_format(
             });
         }
 
+        // W044 (issue #1486 D1): `resources.gpu` / `resources.gpu_spec` drive
+        // cluster scheduler directives and container-image selection, but the
+        // local scheduler has no GPU capacity — the declaration is metadata
+        // there and never gates dispatch (three `gpu = 1` rules run
+        // concurrently). Advisory (Info), not Warning: the declaration is
+        // legitimate for cluster-targeted workflows, so `lint --strict` must
+        // not fail them. `[resource_groups]` consumed through
+        // `resources.groups` IS the enforced local mechanism; the same
+        // predicate drives the local-executor run-time warning.
+        let requested_gpus = rule.resources.requested_gpu_count();
+        if requested_gpus > 0 {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Info,
+                message: format!(
+                    "rule declares a GPU requirement ({requested_gpus} GPU(s)) but GPU is not \
+                     a local scheduling constraint — the local executor treats it as metadata \
+                     and does not serialize GPU rules or gate dispatch"
+                ),
+                rule: Some(rule.name.clone()),
+                code: "W044".to_string(),
+                suggestion: Some(
+                    "for local enforcement declare [resource_groups.<pool>] max = <n> and \
+                     consume it via resources.groups = { <pool> = <n> }; cluster mapping is \
+                     per backend — SLURM/PBS/SGE prefer resources.gpu_spec when present, LSF \
+                     reads resources.gpu only, Kubernetes/AWS Batch prefer resources.gpu, and \
+                     GCP Batch/Tencent Batch do not map GPU (see the execution-backends GPU \
+                     mapping)"
+                        .to_string(),
+                ),
+                coercion_rule: None,
+            });
+        }
+
         // W019: Rule executes a command but declares no outputs. The engine's
         // correctness machinery is output-driven — freshness checks, dataflow
         // edges, failure invalidation (issue #118) — so an empty output list
@@ -2408,7 +2447,6 @@ pub fn lint_format(
         // the engine's evaluate_condition literal handling). Transform rules
         // are included — `transform.map` executes even though the rule
         // declares no outputs of its own.
-        let executes = rule.shell.is_some() || rule.script.is_some() || rule.transform.is_some();
         // "Can never run" is a gate verdict, not a literal-string match
         // (#739): a gate that evaluates false under the current [config]
         // means the rule never executes and W019/W024's run-time
@@ -7005,6 +7043,164 @@ shell = "echo {config.alpha} > {config.results}/done.txt"
         assert!(
             !diagnostics.iter().any(|d| d.code == "W043"),
             "a populated env_group must not raise W043: {diagnostics:?}"
+        );
+    }
+
+    // ---- W008: script/transform rules (issue #1486 C1) ---------------------
+
+    #[test]
+    fn lint_w008_fires_for_script_rule_without_environment() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            input = ["in.txt"]
+            output = ["out.txt"]
+            script = "scripts/gen.py"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        let w008 = diagnostics
+            .iter()
+            .find(|d| d.code == "W008")
+            .expect("a script rule with no environment runs in the bare system shell");
+        assert_eq!(w008.rule.as_deref(), Some("gen"));
+    }
+
+    #[test]
+    fn lint_w008_fires_for_transform_rule_without_environment() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "chunked"
+            input = ["in.txt"]
+            output = ["out.txt"]
+            transform = { split = { by = "part", values = ["a", "b"] }, map = "echo {part} > {output}" }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        let w008 = diagnostics
+            .iter()
+            .find(|d| d.code == "W008")
+            .expect("a transform rule with no environment runs in the bare system shell");
+        assert_eq!(w008.rule.as_deref(), Some("chunked"));
+    }
+
+    #[test]
+    fn lint_w008_silent_for_script_rule_with_environment() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            input = ["in.txt"]
+            output = ["out.txt"]
+            script = "scripts/gen.py"
+            environment = { conda = "envs/base.yaml" }
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        assert!(
+            !diagnostics.iter().any(|d| d.code == "W008"),
+            "a script rule declaring an environment must not raise W008: {diagnostics:?}"
+        );
+    }
+
+    // ---- W044: GPU is not a local scheduling constraint (issue #1486 D1) ---
+
+    #[test]
+    fn lint_w044_fires_for_simple_gpu_declaration() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "train"
+            input = ["in.txt"]
+            output = ["model.pt"]
+            shell = "python train.py"
+
+            [rules.resources]
+            gpu = 1
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        let w044 = diagnostics
+            .iter()
+            .find(|d| d.code == "W044")
+            .expect("resources.gpu must warn that it is not locally enforced");
+        assert_eq!(w044.rule.as_deref(), Some("train"));
+        // Advisory: a cluster-targeted GPU workflow is legitimate, so this
+        // must not trip `lint --strict`.
+        assert_eq!(w044.severity, Severity::Info, "{w044:?}");
+        assert!(
+            w044.message.contains("metadata") && w044.message.contains("local"),
+            "the warning must say GPU is metadata locally: {}",
+            w044.message
+        );
+        assert!(
+            w044.suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("resource_groups")),
+            "the suggestion must name the enforced local mechanism: {w044:?}"
+        );
+    }
+
+    #[test]
+    fn lint_w044_fires_for_gpu_spec_declaration() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "train"
+            input = ["in.txt"]
+            output = ["model.pt"]
+            shell = "python train.py"
+
+            [rules.resources.gpu_spec]
+            count = 2
+            model = "A100"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "W044"),
+            "resources.gpu_spec.count > 0 must raise W044: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn lint_w044_silent_without_a_gpu_requirement() {
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "plain"
+            input = ["in.txt"]
+            output = ["out.txt"]
+            shell = "cat {input} > {output}"
+
+            [[rules]]
+            name = "zero_gpu"
+            input = ["in.txt"]
+            output = ["zero.txt"]
+            shell = "cat {input} > {output}"
+
+            [rules.resources]
+            gpu = 0
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, None);
+        assert!(
+            !diagnostics.iter().any(|d| d.code == "W044"),
+            "absent or zero GPU declarations must not raise W044: {diagnostics:?}"
         );
     }
 

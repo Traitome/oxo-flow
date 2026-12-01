@@ -29,9 +29,14 @@ Six commitments shape every subsystem:
    environment (conda, docker, …); the engine resolves, builds, caches,
    and wraps it to reduce tool-version leaks between steps. This is not a
    complete host, credential, or tenant security boundary.
-4. **Resources as first-class constraints.** Threads, memory, GPU, and
-   custom pools are declared per rule and enforced by a scheduler that
-   waits instead of over-subscribing.
+4. **Resources as first-class constraints.** Threads, memory, and custom
+   `[resource_groups]` pools are declared per rule and enforced by a local
+   scheduler that waits instead of over-subscribing. Cluster backends map the
+   declarations to scheduler directives, but GPU coverage is per backend
+   (notably not mapped by GCP Batch or Tencent Batch, and LSF maps only
+   `resources.gpu`) — the [execution backends](execution-backends.md#gpu-mapping)
+   reference is authoritative. GPU is not a local constraint — see the
+   workflow-format reference.
 5. **Resumable by construction.** A checkpoint captures the execution
    truth (per-rule state, wildcard domains, timings); resume replays it
    and re-runs only what provably changed.
@@ -386,10 +391,15 @@ flowchart LR
     release --> ready
 ```
 
-Resources are declarative (`threads`, `memory`, `gpu`, custom groups) and
-enforced per job; `threads <= 1` is the documented "unset" sentinel, and
-every runtime read goes through `effective_threads()` / `effective_memory()`
-so defaults, profiles, and cluster profiles compose deterministically.
+Resources are declarative (`threads`, `memory`, custom `[resource_groups]`
+pools) and enforced per job. GPU declarations are mapped to cluster scheduler
+directives by most backends — the per-backend specifics (GCP Batch and
+Tencent Batch do not map GPU; LSF maps only `resources.gpu`) live in the
+[execution backends](execution-backends.md#gpu-mapping) reference — but they
+are metadata on the local path, where the pool tracks no GPU capacity.
+`threads <= 1` is the documented "unset" sentinel, and every runtime read
+goes through `effective_threads()` / `effective_memory()` so defaults,
+profiles, and cluster profiles compose deterministically.
 
 ---
 

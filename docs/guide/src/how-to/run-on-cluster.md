@@ -256,17 +256,31 @@ model = "a100"       # GPU model (optional — SLURM only)
 memory_gb = 40       # Per-GPU memory in GB (optional — SLURM only)
 ```
 
-`count` works on SLURM, PBS, and SGE; `model` and `memory_gb` only affect
-SLURM directives (LSF ignores `gpu_spec` entirely).
+`count` maps on SLURM, PBS, SGE, Kubernetes, and AWS Batch; `model` and
+`memory_gb` only affect SLURM directives. The declaration precedence differs:
+SLURM/PBS/SGE read `gpu_spec` when the table is present (falling back to
+`gpu`), Kubernetes/AWS Batch read `gpu` when present (falling back to
+`gpu_spec.count`), and LSF reads `resources.gpu` only — a `gpu_spec`-only
+rule warns at submission and renders no `-gpu` directive.
 
 Different schedulers handle GPU requests differently:
 
 | Scheduler | GPU Directive | Notes |
 |-----------|---------------|-------|
-| **SLURM** | `--gres=gpu:2` or `--gres=gpu:a100:2:40g` | Full support for model and memory spec |
-| **PBS** | `gpu=2` | Basic count only; model selection varies by site |
-| **SGE** | `-l gpu=2` | Basic count only; requires queue configuration |
-| **LSF** | `-gpu "num=2"` | Basic count only (rendered as a quoted `num=` run-options string) |
+| **SLURM** | `--gres=gpu:2` or `--gres=gpu:a100:2:40g` | Full support for model and memory spec; `gpu_spec` takes precedence |
+| **PBS** | `gpu=2` | Basic count only; model selection varies by site; `gpu_spec` takes precedence |
+| **SGE** | `-l gpu=2` | Basic count only; requires queue configuration; `gpu_spec` takes precedence |
+| **LSF** | `-gpu "num=2"` | Reads `resources.gpu` only; `gpu_spec` alone warns and renders no directive (quoted `num=` run-options string) |
+| **Kubernetes** | `nvidia.com/gpu: "2"` container limit | `resources.gpu` takes precedence over `gpu_spec.count`; requires an NVIDIA device plugin on the cluster |
+| **AWS Batch** | `resourceRequirements: [{type: "GPU", value: "2"}]` | `resources.gpu` takes precedence over `gpu_spec.count`; the compute environment must offer GPU instances |
+| **GCP Batch** | *not mapped* | GPUs attach through the job's allocation policy (accelerator count + GPU driver installation), not the task payload — operator infrastructure |
+| **Tencent Batch** | *not mapped* | The Batch API (2017-03-12) has no GPU field; choose a GPU CVM instance type (`TENCENTBATCH_INSTANCE_TYPE`, e.g. `GN7.2XLARGE32`) for the compute environment. Submission warns when a rule declares a GPU requirement |
+
+GPU declarations are not a local scheduling constraint: `run` without a
+cluster profile treats `gpu`/`gpu_spec` as metadata (the local executor warns
+at rule start, and `lint` reports the advisory `W044`). Use
+`[resource_groups]` + `resources.groups` for local serialization, or run with
+`--profile` so the directives above are emitted.
 
 ---
 

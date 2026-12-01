@@ -99,6 +99,19 @@ WDL, and no importers for those formats are currently available.
   gate) content-hash files up to 64 MiB; larger files — typically BAM/CRAM
   intermediates — are tracked by size + mtime, so an in-place change that
   preserves both is not detected.
+- **GPU is not a local scheduling constraint** — `resources.gpu` and
+  `resources.gpu_spec` are mapped to cluster scheduler directives where the
+  backend supports them (SLURM/PBS/SGE prefer `gpu_spec` when present,
+  falling back to `resources.gpu`; LSF reads `resources.gpu` only and warns on
+  a `gpu_spec`-only declaration; Kubernetes/AWS Batch prefer `resources.gpu`,
+  falling back to `gpu_spec.count`; GCP Batch's generator omits
+  the allocation-policy accelerator fields, leaving GPU provisioning to the
+  operator; Tencent Batch's API has no GPU field), but the local executor
+  tracks no GPU capacity: a GPU declaration is metadata there, never gates
+  dispatch, and concurrent GPU rules can contend for the same device. `lint`
+  reports the advisory `W044` and a local run warns. For local serialization
+  declare a `[resource_groups]` pool and consume it through
+  `resources.groups`, or run through a cluster profile.
 - **`sample_pattern` binds `{sample}` only** — `{read}`, `{replicate}`, or any
   other wildcard name in `sample_pattern` does not create per-read or
   per-replicate instances: every matching file collapses to the same

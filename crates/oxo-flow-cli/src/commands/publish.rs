@@ -4,6 +4,18 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::compute_sha256;
 
+/// Per-rule GPU count for the bundle manifest: `resources.gpu` and
+/// `gpu_spec.count` are alternatives, so the shared helper takes their
+/// maximum — never the sum (1 simple + 3 spec means three GPUs, not four).
+fn manifest_gpu_count(rule: &oxo_flow_core::rule::Rule) -> u32 {
+    rule.resources.requested_gpu_count()
+}
+
+/// Highest per-rule GPU requirement across the workflow (`min_gpu`).
+fn manifest_min_gpu(rules: &[oxo_flow_core::rule::Rule]) -> u32 {
+    rules.iter().map(manifest_gpu_count).max().unwrap_or(0)
+}
+
 /// Bundle a workflow with its referenced environment files into a verifiable archive.
 ///
 /// Reads the .oxoflow workflow file, follows `[[include]]` references to discover
@@ -145,17 +157,9 @@ pub fn publish_command(
         if let Some(mem) = rule.effective_memory() {
             entry["memory"] = serde_json::Value::String(mem.to_string());
         }
-        if rule.resources.gpu.is_some() || rule.resources.gpu_spec.is_some() {
-            let gpu = rule.resources.gpu.unwrap_or(0)
-                + rule
-                    .resources
-                    .gpu_spec
-                    .as_ref()
-                    .map(|s| s.count)
-                    .unwrap_or(0);
-            if gpu > 0 {
-                entry["gpu"] = serde_json::Value::Number(serde_json::Number::from(gpu));
-            }
+        let gpu = manifest_gpu_count(rule);
+        if gpu > 0 {
+            entry["gpu"] = serde_json::Value::Number(serde_json::Number::from(gpu));
         }
         if let Some(ref disk) = rule.resources.disk {
             entry["disk"] = serde_json::Value::String(disk.clone());
@@ -181,17 +185,7 @@ pub fn publish_command(
                 .and_then(oxo_flow_core::scheduler::parse_memory_mb)
         })
         .max();
-    let total_gpu = config
-        .rules
-        .iter()
-        .filter_map(|r| {
-            let simple = r.resources.gpu.unwrap_or(0);
-            let spec = r.resources.gpu_spec.as_ref().map(|s| s.count).unwrap_or(0);
-            let total = simple + spec;
-            if total > 0 { Some(total) } else { None }
-        })
-        .max()
-        .unwrap_or(0);
+    let min_gpu = manifest_min_gpu(&config.rules);
 
     let mut recommendations = serde_json::json!({
         "min_threads": max_threads,
@@ -200,8 +194,8 @@ pub fn publish_command(
         recommendations["min_memory_mb"] =
             serde_json::Value::Number(serde_json::Number::from(mem_mb));
     }
-    if total_gpu > 0 {
-        recommendations["min_gpu"] = serde_json::Value::Number(serde_json::Number::from(total_gpu));
+    if min_gpu > 0 {
+        recommendations["min_gpu"] = serde_json::Value::Number(serde_json::Number::from(min_gpu));
     }
 
     // Build manifest
@@ -702,7 +696,59 @@ fn generate_lockfiles(
 
 #[cfg(test)]
 mod tests {
+    use oxo_flow_core::rule::{GpuSpec, Resources, Rule};
+
     use super::*;
+
+    /// Issue #1486 review finding 6: `resources.gpu` and `gpu_spec.count` are
+    /// alternative declarations. The bundle manifest must report their
+    /// maximum (1 + 3 means 3 GPUs, not 4), both per rule and as the
+    /// workflow-wide `min_gpu`.
+    #[test]
+    fn manifest_gpu_uses_max_of_alternatives_not_their_sum() {
+        let both = Rule {
+            name: "both".into(),
+            resources: Resources {
+                gpu: Some(1),
+                gpu_spec: Some(GpuSpec {
+                    count: 3,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(manifest_gpu_count(&both), 3);
+
+        let spec_only = Rule {
+            name: "spec_only".into(),
+            resources: Resources {
+                gpu_spec: Some(GpuSpec {
+                    count: 2,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let simple_only = Rule {
+            name: "simple_only".into(),
+            resources: Resources {
+                gpu: Some(4),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(manifest_gpu_count(&spec_only), 2);
+        assert_eq!(manifest_gpu_count(&simple_only), 4);
+        // Workflow-wide requirement is the max across rules, never a total.
+        assert_eq!(
+            manifest_min_gpu(&[both, spec_only, simple_only]),
+            4,
+            "min_gpu must not sum the declarations"
+        );
+        assert_eq!(manifest_min_gpu(&[]), 0);
+    }
 
     /// Regression (live doc test): publish followed `[[include]]` references
     /// to scan sub-workflow env files but never bundled the sub-workflow

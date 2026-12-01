@@ -1106,6 +1106,57 @@ fn sigint_exits_130_when_only_non_required_rules_are_in_flight() {
     interrupt_exits_130(false);
 }
 
+/// Issue #1486 D1: a cluster profile genuinely maps a GPU request into the
+/// scheduler directive, so the local-only "GPU is metadata" advisory must not
+/// fire on `run --profile` (the local executor is never involved).
+#[test]
+fn cluster_profile_maps_gpu_and_has_no_local_gpu_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(CLUSTER_PROFILE));
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "cluster-gpu"
+
+[[rules]]
+name = "train"
+output = ["model.pt"]
+shell = "echo trained > model.pt"
+
+[rules.resources]
+gpu = 1
+"#,
+    )
+    .unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster run failed:\n{stderr}");
+
+    // The submit path really carried the requirement to SLURM.
+    let jobs = dir.path().join("sched/jobs");
+    let gpu_directive = std::fs::read_dir(&jobs)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| {
+            std::fs::read_to_string(e.path().join("job.sh"))
+                .map(|script| script.contains("#SBATCH --gres=gpu:1"))
+                .unwrap_or(false)
+        });
+    assert!(
+        gpu_directive,
+        "the cluster profile must map gpu = 1 to a SLURM directive: {jobs:?}"
+    );
+
+    // ...and the local-only advisory must stay silent on this path.
+    assert!(
+        !stderr.contains("GPU is metadata on the local path"),
+        "the local GPU advisory must not fire for a cluster profile:\n{stderr}"
+    );
+    assert!(dir.path().join("model.pt").exists());
+}
+
 /// The checkpoint's checksum map, or an empty object when the field is
 /// absent.
 fn checkpoint_checksums(dir: &Path) -> serde_json::Value {
