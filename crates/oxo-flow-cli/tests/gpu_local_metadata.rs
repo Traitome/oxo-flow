@@ -10,7 +10,11 @@ use std::path::Path;
 use std::process::Command;
 
 fn oxo() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_oxo-flow"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxo-flow"));
+    // The repo convention: an ambient RUST_LOG must not suppress the warnings
+    // these tests assert on.
+    cmd.env_remove("RUST_LOG");
+    cmd
 }
 
 fn write_workflow(dir: &Path, resources: &str) -> std::path::PathBuf {
@@ -108,5 +112,44 @@ fn lint_reports_w044_for_gpu_declarations() {
     assert!(
         combined.contains("resource_groups"),
         "W044's hint must name the enforced local mechanism:\n{combined}"
+    );
+}
+
+/// Issue #1486 review finding 7: W044 is advisory. A cluster-targeted GPU
+/// workflow must keep `lint --strict` at exit 0; only Warnings fail strict.
+#[test]
+fn lint_strict_does_not_fail_on_the_gpu_advisory() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("strict.oxoflow"),
+        r#"
+[workflow]
+name = "gpu-strict"
+description = "GPU advisory strict-mode check"
+author = "test"
+
+[[rules]]
+name = "train"
+description = "Write a model"
+output = ["model.pt"]
+log = "logs/train.log"
+target = true
+shell = "echo trained > model.pt"
+
+[rules.resources]
+gpu = 1
+"#,
+    )
+    .unwrap();
+
+    let (code, stdout, stderr) = run(dir.path(), &["lint", "strict.oxoflow", "--strict"]);
+    let combined = format!("{stdout}\n{stderr}");
+    assert!(
+        combined.contains("W044"),
+        "the advisory must still be reported:\n{combined}"
+    );
+    assert_eq!(
+        code, 0,
+        "an info-level W044 must not fail `lint --strict`:\n{combined}"
     );
 }

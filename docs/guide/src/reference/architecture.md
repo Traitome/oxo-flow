@@ -388,10 +388,12 @@ flowchart LR
     release --> ready
 ```
 
-Resources are declarative (`threads`, `memory`, `gpu`, custom groups) and
-enforced per job; `threads <= 1` is the documented "unset" sentinel, and
-every runtime read goes through `effective_threads()` / `effective_memory()`
-so defaults, profiles, and cluster profiles compose deterministically.
+Resources are declarative (`threads`, `memory`, custom `[resource_groups]`
+pools) and enforced per job. GPU declarations are mapped to cluster scheduler
+directives but are metadata on the local path — the local pool tracks no GPU
+capacity. `threads <= 1` is the documented "unset" sentinel, and every
+runtime read goes through `effective_threads()` / `effective_memory()` so
+defaults, profiles, and cluster profiles compose deterministically.
 
 ---
 

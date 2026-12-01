@@ -1248,9 +1248,10 @@ them.
   combined declared memory exceeds the pool do not run together.
 - `[resource_groups]` consumed through `resources.groups` — a hard capacity
   pool: a request above the declared `max` fails fast, and at capacity the
-  `wait` policy queues (FIFO with priority aging) or fails. This is the
-  enforced mechanism for any consumable the built-in pool does not model,
-  including GPUs.
+  `wait` policy queues (the waiter queue is strict FIFO — priority aging
+  orders only the ready list, not this queue) or fails. This is the enforced
+  mechanism for any consumable the built-in pool does not model, including
+  GPUs.
 - `time_limit` — the rule's process tree is killed at the deadline (SIGTERM,
   then SIGKILL after a grace period) and the rule fails with the timeout
   diagnosis.
@@ -1258,9 +1259,18 @@ them.
 A request larger than the whole pool is clamped to the pool for admission, so
 the rule runs alone rather than alongside a neighbour that would exceed the
 pool. The declaration is a scheduling reservation, not a hard cap: a tool
-that consumes more memory than it declared can still be OOM-killed by the
-OS, and a request above the host's capacity prints the capacity warning from
-`run`/`dry-run` and still runs alone.
+that consumes more memory than it declared can still be OOM-killed by the OS.
+
+The capacity advisory `run`/`dry-run` print is a separate host-fit check, not
+the scheduler's verdict: it compares each rule's declared threads and memory
+against the CPU count from `num_cpus::get()` and the host's total RAM from
+`sysinfo`, not against the executor's pool ceilings. It does not apply
+`--max-threads`/`--max-memory` or `[resource_budget]` caps, and its memory
+figure excludes the pool's swap and cgroup adjustments. The two can therefore
+disagree: 8 threads under `--max-threads 4` is clamped to the pool and runs
+alone without an advisory, while 9G on 8G RAM + 8G swap prints the host-RAM
+warning yet can still run beside a 6G rule. Treat the advisory as a host-fit
+hint; the pool is the scheduling truth.
 
 **Not enforced locally:**
 
@@ -1280,8 +1290,12 @@ OS, and a request above the host's capacity prints the capacity warning from
 **HPC clusters:**
 
 - Resources translated to scheduler directives (SLURM, PBS, SGE, LSF, k8s,
-  AWS Batch). GCP Batch and Tencent Batch map CPU/memory but have no GPU
-  field in their job payloads — see
+  AWS Batch). GPU mapping is per backend: SLURM/PBS/SGE prefer `gpu_spec`
+  when present, LSF reads only `resources.gpu` (a `gpu_spec`-only rule warns
+  and renders no directive), and Kubernetes/AWS Batch prefer `resources.gpu`
+  and fall back to `gpu_spec.count`. GCP Batch's generator omits the
+  allocation-policy accelerator fields, and
+  Tencent Batch's API has no GPU field — see
   [execution backends](execution-backends.md#gpu-mapping).
 - Scheduler enforces limits - jobs requesting more than allocated will fail
 - No submit-host capacity warnings: the job runs on a scheduler node, so the
@@ -1448,9 +1462,13 @@ Note: PBS/SGE GPU syntax varies by site. Use `extra_args` for site-specific flag
 
 GPU declarations are **not locally enforced**: the local scheduler has no GPU
 capacity, so `gpu`/`gpu_spec` neither gate dispatch nor serialize GPU rules
-there (`lint` reports `W044` and a local run warns when the rule starts). Use
-a cluster profile for scheduler-mapped GPU directives, or enforce a local
-capacity pool with `[resource_groups]` + `resources.groups`. Full backend
+there (`lint` reports the advisory `W044` and a local run warns when the rule
+starts). Use a cluster profile for scheduler-mapped GPU directives, or
+enforce a local capacity pool with `[resource_groups]` + `resources.groups`.
+Backend mapping differs: SLURM/PBS/SGE prefer `gpu_spec` when present
+(falling back to `resources.gpu`), LSF reads only `resources.gpu` (a
+`gpu_spec`-only rule warns and renders no directive), and Kubernetes/AWS
+Batch prefer `resources.gpu` (falling back to `gpu_spec.count`). Full backend
 coverage, including the GCP Batch and Tencent Batch omissions, is in
 [execution backends](execution-backends.md#gpu-mapping).
 
@@ -4282,9 +4300,10 @@ Semantics at run time:
   `ResourceGroupExhausted` — it can never be satisfied, so no wait is
   attempted.
 - When the pool is at capacity but the requirement fits its declared maximum,
-  the `wait` strategy decides: `"queue"` (the default) **waits** — the
-  scheduler dispatches queued rules FIFO with priority aging, so starvation is
-  impossible — while `"fail"` **hard-fails immediately** with
+  the `wait` strategy decides: `"queue"` (the default) **waits** — the pool's
+  waiter queue is strict FIFO (ready-list priority aging decides which rules
+  are offered first, and nobody can leapfrog the queue head), so starvation
+  is impossible — while `"fail"` **hard-fails immediately** with
   `ResourceGroupBusy`, naming the group, the request, and the currently-free
   slot count. See
   [DAG Engine → "Rules print Running but never spawn a process"](./dag-engine.md#rules-print-running-but-never-spawn-a-process)

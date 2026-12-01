@@ -7,7 +7,8 @@
 //!
 //! GPU resources (`gpu` / `gpu_spec`) are deliberately not mapped here:
 //! GCP Batch attaches GPUs through the job's allocation policy
-//! (InstanceTemplate or `installGpus`), not the task payload's
+//! (`allocationPolicy.instances[].policy.accelerators[].count` plus
+//! `allocationPolicy.instances[].installGpuDrivers`), not the task payload's
 //! `computeResource` — GPU provisioning stays operator infrastructure.
 
 //! # Sensitive config values (issue #1120 / ledger RB-12)

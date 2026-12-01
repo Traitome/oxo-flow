@@ -2397,18 +2397,19 @@ pub fn lint_format(
             });
         }
 
-        // W044 (issue #1486 D1): `resources.gpu` / `resources.gpu_spec` are
-        // mapped to cluster scheduler directives and drive container-image
-        // selection, but the local scheduler has no GPU capacity — the
-        // declaration is metadata there and never gates dispatch (three
-        // `gpu = 1` rules run concurrently). Warn so it is not mistaken for
-        // local enforcement; `[resource_groups]` consumed through
-        // `resources.groups` IS the enforced local mechanism. The same
+        // W044 (issue #1486 D1): `resources.gpu` / `resources.gpu_spec` drive
+        // cluster scheduler directives and container-image selection, but the
+        // local scheduler has no GPU capacity — the declaration is metadata
+        // there and never gates dispatch (three `gpu = 1` rules run
+        // concurrently). Advisory (Info), not Warning: the declaration is
+        // legitimate for cluster-targeted workflows, so `lint --strict` must
+        // not fail them. `[resource_groups]` consumed through
+        // `resources.groups` IS the enforced local mechanism; the same
         // predicate drives the local-executor run-time warning.
         let requested_gpus = rule.resources.requested_gpu_count();
         if requested_gpus > 0 {
             diagnostics.push(Diagnostic {
-                severity: Severity::Warning,
+                severity: Severity::Info,
                 message: format!(
                     "rule declares a GPU requirement ({requested_gpus} GPU(s)) but GPU is not \
                      a local scheduling constraint — the local executor treats it as metadata \
@@ -2418,9 +2419,11 @@ pub fn lint_format(
                 code: "W044".to_string(),
                 suggestion: Some(
                     "for local enforcement declare [resource_groups.<pool>] max = <n> and \
-                     consume it via resources.groups = { <pool> = <n> }; cluster backends \
-                     (SLURM, PBS, SGE, LSF, Kubernetes, AWS Batch) map resources.gpu/gpu_spec \
-                     to their GPU directive"
+                     consume it via resources.groups = { <pool> = <n> }; cluster mapping is \
+                     per backend — SLURM/PBS/SGE prefer resources.gpu_spec when present, LSF \
+                     reads resources.gpu only, Kubernetes/AWS Batch prefer resources.gpu, and \
+                     GCP Batch/Tencent Batch do not map GPU (see the execution-backends GPU \
+                     mapping)"
                         .to_string(),
                 ),
                 coercion_rule: None,
@@ -7132,7 +7135,9 @@ shell = "echo {config.alpha} > {config.results}/done.txt"
             .find(|d| d.code == "W044")
             .expect("resources.gpu must warn that it is not locally enforced");
         assert_eq!(w044.rule.as_deref(), Some("train"));
-        assert_eq!(w044.severity, Severity::Warning, "{w044:?}");
+        // Advisory: a cluster-targeted GPU workflow is legitimate, so this
+        // must not trip `lint --strict`.
+        assert_eq!(w044.severity, Severity::Info, "{w044:?}");
         assert!(
             w044.message.contains("metadata") && w044.message.contains("local"),
             "the warning must say GPU is metadata locally: {}",
@@ -7164,8 +7169,6 @@ shell = "echo {config.alpha} > {config.results}/done.txt"
         "#;
         let config = WorkflowConfig::parse(toml).unwrap();
         let diagnostics = lint_format(&config, None);
-        // `count` also trips the generic "missing memory" W005-family advice
-        // path? Only if threads > 8; the GPU finding itself is unambiguous.
         assert!(
             diagnostics.iter().any(|d| d.code == "W044"),
             "resources.gpu_spec.count > 0 must raise W044: {diagnostics:?}"

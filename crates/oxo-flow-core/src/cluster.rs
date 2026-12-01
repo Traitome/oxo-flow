@@ -582,6 +582,19 @@ fn gpu_count_requested(count: u32) -> bool {
     count > 0
 }
 
+/// GPU count an LSF submission cannot map, if a rule declares `gpu_spec` only.
+///
+/// The LSF renderer emits `#BSUB -gpu "num=<count>"` from `resources.gpu`
+/// alone: `gpu_spec` carries SLURM model/memory concepts with no LSF
+/// equivalent, so a rule declaring only `[rules.resources.gpu_spec]` would
+/// otherwise silently run CPU-only. Submission warns instead. A `gpu` count
+/// (even alongside `gpu_spec`) maps and is not warned about.
+fn lsf_unmapped_gpu_spec(rule: &Rule) -> Option<u32> {
+    let simple = rule.resources.gpu.unwrap_or(0);
+    let spec = rule.resources.gpu_spec.as_ref().map_or(0, |s| s.count);
+    (simple == 0 && spec > 0).then_some(spec)
+}
+
 /// Build the `env -i NAME='VALUE' …` isolation prefix for a generated
 /// cluster job script (issue #1108, RB-15).
 ///
@@ -1000,7 +1013,17 @@ fn generate_lsf_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) 
     }
 
     // GPU handling for LSF: -gpu expects a quoted run-options string
-    // (`num=<count>[:mode=…]`), not a bare count.
+    // (`num=<count>[:mode=…]`), not a bare count. Only `resources.gpu` maps;
+    // a `gpu_spec`-only declaration would otherwise vanish silently.
+    if let Some(gpus) = lsf_unmapped_gpu_spec(rule) {
+        tracing::warn!(
+            rule = %rule.name,
+            gpus,
+            "LSF maps only resources.gpu — the declared gpu_spec.count = {gpus} is not rendered \
+             (gpu_spec.model/memory are SLURM-only), so the job would run CPU-only. Declare \
+             resources.gpu = {gpus} for an LSF -gpu directive."
+        );
+    }
     if let Some(gpu_count) = rule.resources.gpu
         && gpu_count_requested(gpu_count)
     {
@@ -1940,6 +1963,59 @@ mod tests {
 
         // -gpu takes a quoted run-options string (num=<n>), not a bare count.
         assert!(script.contains("#BSUB -gpu \"num=2\""), "{script}");
+    }
+
+    /// Issue #1486 review finding 2: LSF renders `-gpu` from
+    /// `resources.gpu` only. A `gpu_spec`-only declaration must be detected
+    /// for a warning and must NOT fabricate a directive (it would silently
+    /// run CPU-only on a real cluster otherwise).
+    #[test]
+    fn lsf_gpu_spec_only_is_detected_and_renders_no_gpu_directive() {
+        let mut rule = make_rule("gpu_spec_only", 2, Some("8G"));
+        rule.resources.gpu_spec = Some(crate::rule::GpuSpec {
+            count: 2,
+            ..Default::default()
+        });
+        assert_eq!(lsf_unmapped_gpu_spec(&rule), Some(2));
+
+        let script = generate_submit_script(
+            &ClusterBackend::Lsf,
+            &rule,
+            "python train.py",
+            &make_config(),
+        )
+        .unwrap();
+        assert!(
+            !script.contains("#BSUB -gpu"),
+            "LSF has no gpu_spec mapping — no directive may be invented: {script}"
+        );
+    }
+
+    #[test]
+    fn lsf_gpu_spec_warning_is_silent_when_resources_gpu_maps() {
+        let mut rule = make_rule("gpu_job", 2, Some("8G"));
+        rule.resources.gpu = Some(1);
+        rule.resources.gpu_spec = Some(crate::rule::GpuSpec {
+            count: 3,
+            ..Default::default()
+        });
+        assert_eq!(
+            lsf_unmapped_gpu_spec(&rule),
+            None,
+            "resources.gpu maps, so there is no CPU-only surprise"
+        );
+        let script = generate_submit_script(
+            &ClusterBackend::Lsf,
+            &rule,
+            "python train.py",
+            &make_config(),
+        )
+        .unwrap();
+        assert!(script.contains("#BSUB -gpu \"num=1\""), "{script}");
+
+        // An explicit `gpu = 0` still does not map the spec count.
+        rule.resources.gpu = Some(0);
+        assert_eq!(lsf_unmapped_gpu_spec(&rule), Some(3));
     }
 
     #[test]
