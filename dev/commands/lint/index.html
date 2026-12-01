@@ -4434,8 +4434,19 @@ when lint fails.</p>
 <a href="../../reference/glossary/#diagnostic-codes">E024</a> for an engine-reserved
 placeholder that can never be substituted where it appears (<code>{log}</code>/
 <code>{log[0]}</code> without <code>log =</code>, <code>{log[N]}</code> with N &gt; 0, <code>{memory}</code> without
-memory, <code>{chunks}</code> outside a transform combine shell). See
-<a href="../validate/"><code>validate</code></a> for the full surface list.</p>
+memory, <code>{chunks}</code> outside a transform combine shell, and a
+<code>{values.&lt;name&gt;}</code> reference no <code>[[values]]</code> table or fan-out binding of
+the rule supplies — the unambiguous namespaced form, whereas a bare
+<code>{name}</code> may be a legitimate shell brace program and stays literal). A
+declared table, a pair/group metadata column, <code>sample</code>/<code>group</code>, an
+<code>input_groups</code> key, or a discovered <code>output_pattern</code> wildcard on a real
+consumer all bind <code>{values.&lt;name&gt;}</code> and suppress the finding; a scatter
+variable does not (the scatter pass is wildcard-only — the bare
+<code>{scatter_variable}</code> works, <code>{values.&lt;scatter_variable&gt;}</code> is E024), and
+neither do <code>envvars</code> values, string parameter values, or the <code>benchmark</code>
+path — those surfaces never receive the namespaced expansion even for a
+declared table or bound combo name. See <a href="../validate/"><code>validate</code></a> for the
+full surface list.</p>
 <p><code>W034</code> (an <code>{input[N]}</code>/<code>{output[N]}</code> reference out of range or a named
 key the rule does not declare) and
 <code>W024</code> (a wildcard with no declared source) are warnings; the wording now

@@ -4531,6 +4531,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#placeholder-binding-in-transformmap-transformcombineshell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placeholder binding in transform.map / transform.combine.shell
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -7003,6 +7014,17 @@
     <span class="md-ellipsis">
       
         Generated-Rule Semantics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placeholder-binding-in-transformmap-transformcombineshell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placeholder binding in transform.map / transform.combine.shell
       
     </span>
   </a>
@@ -12070,13 +12092,62 @@ author set survives onto every generated rule unchanged — including
 <p><code>expand_inputs</code> is carried over and materialized independently on each
 generated rule; the expanded literals are appended after the transformed
 inputs.</p>
-<p>When the transform rule itself fans out (<code>[[sample_groups]]</code>, <code>[[pairs]]</code>,
-or a <code>[[values]]</code> table), the generated map and combine rules keep that
-per-instance combo, so <code>transform.map</code> and <code>transform.combine.shell</code> may
-reference the same wildcards and metadata columns (e.g. <code>{sample}</code>,
-<code>{log}</code>) the authored rule binds. The fan-out pass does not
-expand those stage texts itself — the carried binding is what resolves
-them at execution, on both the local and cluster paths.</p>
+<h3 id="placeholder-binding-in-transformmap-transformcombineshell">Placeholder binding in <code>transform.map</code> / <code>transform.combine.shell</code><a class="headerlink" href="#placeholder-binding-in-transformmap-transformcombineshell" title="Permanent link">#</a></h3>
+<p>The transform stages take the same per-instance bindings as the rule's
+own <code>shell</code>, with two placeholders the transform operator reserves:</p>
+<ul>
+<li><strong>Split variable.</strong> In <code>transform.map</code>, bare <code>{split_var}</code> is the
+  operator's per-chunk value and is substituted AFTER fan-out — a
+  <code>[[values]]</code> table that happens to share the split variable's name is
+  NOT activated by it (the table is still reachable as
+  <code>{values.&lt;split_var&gt;}</code>). This keeps every chunk of an outer fan-out
+  instance on its own split value.</li>
+<li><strong>Combine chunks.</strong> In <code>transform.combine.shell</code>, bare <code>{chunks}</code> is
+  the generated chunk-output list (never a values reference); the
+  explicit <code>{values.chunks}</code> spelling binds a table or fan-out name of
+  that name if one exists.</li>
+</ul>
+<p>Everything else binds exactly like <code>shell</code>:</p>
+<ul>
+<li>A <code>[[values]]</code> table referenced from either stage — including one
+  referenced <em>only</em> there — drives the values fan-out as a reference in
+  <code>input</code>/<code>output</code>/<code>shell</code> would. Both the bare <code>{lane}</code> and the
+  namespaced <code>{values.lane}</code> spellings render the value in the generated
+  map and combine commands.</li>
+<li>When the transform rule itself fans out (<code>[[sample_groups]]</code>,
+  <code>[[pairs]]</code>, or a <code>[[values]]</code> table), the fan-out pass bakes the
+  per-instance combo into the authored stage texts before the transform
+  operator generates the map/combine rules, and the generated rules also
+  carry that combo, so bound names resolve on both the local and cluster
+  paths.</li>
+<li><code>{values.&lt;name&gt;}</code> is the namespaced spelling of a fan-out binding, not
+  only <code>[[values]]</code> tables: a pair/group metadata column (e.g.
+  <code>{values.lane}</code> for <code>metadata = { lane = "L1" }</code>), <code>sample</code>/<code>group</code>, an
+  <code>input_groups</code> key, or a discovered <code>output_pattern</code> wildcard on a real
+  consumer of that producer all resolve through it.</li>
+<li>A <strong>scatter variable binds only the bare <code>{variable}</code> form.</strong> The
+  scatter pass expands wildcard placeholders only, so
+  <code>{values.&lt;scatter_variable&gt;}</code> is E024 while the bare
+  <code>{scatter_variable}</code> works.</li>
+<li><code>envvars</code> values, string parameter values, and the <code>benchmark</code> path
+  never receive the values-namespace expansion (the executor expands only
+  bare wildcard keys there), so <code>{values.&lt;name&gt;}</code> on those surfaces is
+  E024 even when a declared table or fan-out binding supplies the same
+  name on the command surfaces.</li>
+<li>A bare <code>{name}</code> that matches neither a declared <code>[[values]]</code> table nor
+  a fan-out binding stays literal: it is indistinguishable from a
+  legitimate shell brace program (e.g. <code>awk '{print $1}'</code>), so there is
+  no broad shell-brace scanner.</li>
+<li>A <code>{values.&lt;name&gt;}</code> reference is error
+  <a href="../glossary/#diagnostic-codes">E024</a> in <code>validate</code>/<code>lint</code>
+  and at the <code>run</code>/<code>dry-run</code> plan-time gate only when NO source can
+  supply it: no declared <code>[[values]]</code> table, no fan-out binding of the
+  rule (metadata column, <code>sample</code>/<code>group</code>, <code>input_groups</code> key,
+  discovered producer wildcard on a real consumer), and not already
+  bound by the generated instance combo. <code>validate --as-include</code> skips
+  this E024: a fragment may reference a table or binding declared by the
+  host workflow.</li>
+</ul>
 <p>The exhaustive contract is pinned by <code>config::transform_semantics_tests</code>
 (<code>crates/oxo-flow-core/src/config/transform_semantics_tests.rs</code>): the test
 factory fills every <code>Rule</code> field, and the assertion helper destructures the

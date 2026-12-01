@@ -4704,10 +4704,11 @@ stays silent. It also stays silent when the config declares
 its advice is evidence-driven: determine strandedness with RSeQC
 <code>infer_experiment.py</code> or the samplesheet's strandedness column before
 setting <code>-s 1</code>/<code>-s 2</code>.</p>
-<p>The <code>SCI-AGG-RACE</code> check flags an aggregation rule whose inputs/shell/when
-(or <code>expand_inputs</code> patterns) activate a fan-out dimension — <code>{sample}</code> /
-<code>{group}</code>, a pair wildcard, a <code>[[values]]</code> table name, or an
-<code>output_pattern</code> producer's fresh wildcard — while the declared outputs
+<p>The <code>SCI-AGG-RACE</code> check flags an aggregation rule whose inputs/outputs/
+shell/when, <code>expand_inputs</code> patterns, or authored transform stages
+(<code>transform.map</code> / <code>transform.combine.shell</code>) activate a fan-out dimension
+— <code>{sample}</code> / <code>{group}</code>, a pair wildcard, a <code>[[values]]</code> table name, or
+an <code>output_pattern</code> producer's fresh wildcard — while the declared outputs
 are <strong>not keyed by that dimension</strong> (the check is per-dimension). Expansion creates one instance per fan-out element; every
 instance of an unkeyed dimension bakes the SAME concrete output path:
 concurrently they race, sequentially they duplicate work N−1 times. The
@@ -5007,8 +5008,12 @@ emitted.</p>
 <code>run</code> refuse the same workflows with the same words: an undefined
 <code>{config.&lt;key&gt;}</code> (<a href="../../reference/glossary/#diagnostic-codes">E005</a>, never softened) and an engine-reserved placeholder
 the rule declares nothing for — <code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>,
-<code>{memory}</code> without memory, <code>{chunks}</code> outside a transform combine shell, or
-<code>{log[N]}</code> with N &gt; 0 (E024). E024 honors the migration escape
+<code>{memory}</code> without memory, <code>{chunks}</code> outside a transform combine shell,
+<code>{log[N]}</code> with N &gt; 0, or a <code>{values.&lt;name&gt;}</code> reference no <code>[[values]]</code>
+table or fan-out binding of the rule supplies — <code>envvars</code> values, string
+parameter values, and the <code>benchmark</code> path never receive the namespaced
+expansion, so the token is rejected there even when a table or binding
+supplies the name (E024). E024 honors the migration escape
 hatch: with <code>[engine] strict_placeholders = false</code> (or
 <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code>) dry-run prints warnings and plans the run
 as before — except for a bare <code>{log}</code>/<code>{memory}</code>/<code>{chunks}</code>/<code>{threads}</code>/

@@ -6685,7 +6685,12 @@ documented validate → dry-run → run path catches it first.</p>
 <dt><code>run</code> and <code>dry-run</code> also reject, <strong>before the DAG is built</strong>, a rule that</dt>
 <dt>references an engine-reserved placeholder it declares nothing for</dt>
 <dd><code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>, <code>{memory}</code> without
-memory, or <code>{chunks}</code> outside a transform combine shell. The scan covers
+memory, <code>{chunks}</code> outside a transform combine shell, or a
+<code>{values.&lt;name&gt;}</code> reference no <code>[[values]]</code> table or fan-out binding of
+the rule supplies (<code>envvars</code> values, string parameter values, and the
+<code>benchmark</code> path never receive the namespaced expansion, so the token is
+rejected there even when a table or binding supplies the name). The scan
+covers
 the surfaces the execution-time gate really inspects (shell, script path,
 hooks, <code>log</code>/<code>benchmark</code>, transform map/combine shells), plus <code>envvars</code>
 values, referenced string parameters, input patterns interpolated by

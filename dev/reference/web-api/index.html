@@ -6869,7 +6869,14 @@ CLI <code>run</code>/<code>dry-run</code> preflight uses (<code>oxo_flow_core::f
 evaluated on the resolved config exactly as the CLI evaluates it. The
 diagnosed classes are <code>{log}</code>/<code>{log[0]}</code> without <code>log =</code> (every <code>{log[N]}</code>
 with N &gt; 0 is rejected even when <code>log =</code> is declared), <code>{memory}</code> without a
-memory declaration, and <code>{chunks}</code> outside a transform combine shell. The
+memory declaration, <code>{chunks}</code> outside a transform combine shell, and a
+<code>{values.&lt;name&gt;}</code> reference no source can supply (no declared <code>[[values]]</code>
+table, pair/group metadata column or <code>sample</code>/<code>group</code>, <code>input_groups</code> key,
+or discovered <code>output_pattern</code> wildcard on a real consumer; a scatter
+variable binds only its bare form, and <code>envvars</code>/string-parameter/
+<code>benchmark</code> surfaces never receive the namespaced expansion — the
+unambiguous namespaced form; a bare <code>{name}</code> with no declared table stays
+literal because it may be a legitimate shell brace program). The
 scanned surfaces are the ones the execution-time gate reaches: shell /
 script path / lifecycle hooks / <code>log</code> / <code>benchmark</code>, a transform map shell
 and combine shell, an input pattern only when a map-routed command
