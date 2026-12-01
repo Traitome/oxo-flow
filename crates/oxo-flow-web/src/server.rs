@@ -1163,12 +1163,16 @@ async fn security_headers(
     // Prevent MIME-type sniffing
     headers.insert(
         axum::http::header::HeaderName::from_static("x-content-type-options"),
-        "nosniff".parse().unwrap(),
+        "nosniff"
+            .parse()
+            .expect("literal ASCII header value is valid by construction"),
     );
     // Prevent clickjacking
     headers.insert(
         axum::http::header::HeaderName::from_static("x-frame-options"),
-        "DENY".parse().unwrap(),
+        "DENY"
+            .parse()
+            .expect("literal ASCII header value is valid by construction"),
     );
     // Basic CSP: only allow same-origin resources. Scripts must load from
     // bundled files — no inline `<script>` (issue #948 P3-2: an XSS that can
@@ -1181,17 +1185,23 @@ async fn security_headers(
     // CSP drift test.
     headers.insert(
         axum::http::header::HeaderName::from_static("content-security-policy"),
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'".parse().unwrap(),
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'"
+            .parse()
+            .expect("literal ASCII header value is valid by construction"),
     );
     // Referrer policy
     headers.insert(
         axum::http::header::HeaderName::from_static("referrer-policy"),
-        "strict-origin-when-cross-origin".parse().unwrap(),
+        "strict-origin-when-cross-origin"
+            .parse()
+            .expect("literal ASCII header value is valid by construction"),
     );
     // Permissions policy: restrict sensitive browser features
     headers.insert(
         axum::http::header::HeaderName::from_static("permissions-policy"),
-        "camera=(), microphone=(), geolocation=()".parse().unwrap(),
+        "camera=(), microphone=(), geolocation=()"
+            .parse()
+            .expect("literal ASCII header value is valid by construction"),
     );
 
     response

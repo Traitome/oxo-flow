@@ -328,7 +328,9 @@ async fn generate_with_candidates(
                 crate::domains::ai::session_archive::archive_agent_session(&outcome.session);
                 attempts.push(provider_attempt(candidate, true, None));
                 return Ok(GeneratedPipeline {
-                    content: outcome.content.unwrap(),
+                    content: outcome
+                        .content
+                        .expect("match guard confirmed content is present"),
                     provider: candidate.clone(),
                     attempts,
                 });

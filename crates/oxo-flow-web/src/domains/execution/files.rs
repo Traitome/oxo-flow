@@ -440,7 +440,8 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         }
         headers.insert(
             "content-range",
-            HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")).unwrap(),
+            HeaderValue::from_str(&format!("bytes {start}-{end}/{size}"))
+                .expect("u64 digits and ASCII separators form a valid header value"),
         );
         headers.insert("content-length", HeaderValue::from(len));
         let stream = tokio_util::io::ReaderStream::with_capacity(f.take(len), 64 * 1024);
@@ -476,7 +477,8 @@ fn unsat_range(size: u64) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert(
         "content-range",
-        HeaderValue::from_str(&format!("bytes */{size}")).unwrap(),
+        HeaderValue::from_str(&format!("bytes */{size}"))
+            .expect("u64 digits and ASCII separators form a valid header value"),
     );
     headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
     (StatusCode::RANGE_NOT_SATISFIABLE, headers, "").into_response()

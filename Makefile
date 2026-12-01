@@ -1,16 +1,27 @@
-.PHONY: ci fmt clippy build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
+.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
 ## Run all local CI quality-gate checks. Same gates as the "Test" job in
 ## ci.yml, but the invocations are not identical: `test` runs single-threaded
 ## (--test-threads=1, deterministic locally; CI runs the default parallelism)
 ## and `frontend-lint` uses `npm install` where CI uses `npm ci`.
-ci: fmt clippy build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
+ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
 
 fmt:
 	cargo fmt -- --check
 
 clippy:
 	cargo clippy --workspace --all-targets -- -D warnings
+
+## Production-unwrap tripwire (issue #1490 P3): `--lib --bins` compiles the
+## production targets WITHOUT `cfg(test)`, so a bare `.unwrap()` there is an
+## unreasoned panic on a production path. Every such site from the 2026-12
+## review now carries a reason-bearing `.expect("...")`; a genuinely
+## justified new unwrap uses `#[expect(clippy::unwrap_used, reason = "...")]`
+## as the escape hatch. Covers the default-feature graph (feature-gated
+## storage backends are compiled by CI's feature-combination checks, which
+## this lint does not inspect).
+unwrap-tripwire:
+	cargo clippy --workspace --lib --bins -- -D clippy::unwrap_used
 
 build:
 	cargo build --workspace
@@ -121,10 +132,14 @@ docs:
 docs-lint:
 	npx --yes markdownlint-cli2@0.24.0 --config docs/md032.jsonc "docs/guide/src/**/*.md"
 
-## Lint and type-check the frontend SPA (same gate as the "Frontend" job in
-## ci.yml; uses `npm install` rather than CI's `npm ci`).
+## Lint and type-check the frontend SPA: eslint plus the same `tsc -b`
+## typecheck the CI "Frontend (lint + build assets)" job runs inside
+## `npm run build`. CI-only extras: the lockfile-exact `npm ci` install,
+## the hard production-dependency audit (`npm audit --omit=dev`), and the
+## vite bundle build. Local installs use `npm install --no-audit` because
+## the audit endpoint is external (registry.npmjs.org).
 frontend-lint:
-	cd frontend && npm install --no-audit --no-fund && npm run lint
+	cd frontend && npm install --no-audit --no-fund && npm run lint && npm run typecheck
 
 ## Eval-harness unit tests: deterministic judge logic plus evidence-stage,
 ## paired-statistics, hardware-ingestion, and cohort-measurement contracts.

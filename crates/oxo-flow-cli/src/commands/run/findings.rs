@@ -218,7 +218,10 @@ pub(crate) fn config_snapshot_drift(
                             value,
                             sensitive_keys.contains(key.as_str()),
                         );
-                        &new != ck.config_snapshot.get(*key).unwrap()
+                        &new != ck
+                            .config_snapshot
+                            .get(*key)
+                            .expect("key is yielded by config_snapshot.keys() itself")
                     }
                     None => true,
                 }
@@ -242,7 +245,10 @@ pub(crate) fn config_snapshot_drift(
                     value,
                     sensitive_keys.contains(key.as_str()),
                 );
-                let old = ck.config_snapshot.get(key.as_str()).unwrap();
+                let old = ck
+                    .config_snapshot
+                    .get(key.as_str())
+                    .expect("drifted keys are collected from config_snapshot.keys()");
                 let (old, new) = mask_snapshot_pair(old, &new);
                 eprintln!("  {key}: {old} → {new}");
             }

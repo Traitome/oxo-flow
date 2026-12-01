@@ -608,7 +608,12 @@ impl WorkflowDag {
         let mut included: HashSet<NodeIndex> = HashSet::new();
         let mut stack: Vec<NodeIndex> = resolved_targets
             .iter()
-            .map(|t| self.name_to_node.get(t.as_str()).copied().unwrap())
+            .map(|t| {
+                self.name_to_node
+                    .get(t.as_str())
+                    .copied()
+                    .expect("resolve_targets only returns names present in name_to_node")
+            })
             .collect();
 
         while let Some(node) = stack.pop() {
@@ -830,7 +835,12 @@ impl WorkflowDag {
         let mut stack: Vec<NodeIndex> = resolved_targets
             .iter()
             .filter(|t| !pruned.contains(*t))
-            .map(|t| self.name_to_node.get(t.as_str()).copied().unwrap())
+            .map(|t| {
+                self.name_to_node
+                    .get(t.as_str())
+                    .copied()
+                    .expect("resolve_targets only returns names present in name_to_node")
+            })
             .collect();
 
         while let Some(node) = stack.pop() {
@@ -1547,7 +1557,9 @@ impl WorkflowDag {
             ready.remove(&rank);
             ordered.push(rank);
             for &succ in successors.get(&rank).into_iter().flatten() {
-                let count = in_degree.get_mut(&succ).unwrap();
+                let count = in_degree
+                    .get_mut(&succ)
+                    .expect("every successor edge inserted an in_degree entry");
                 *count -= 1;
                 if *count == 0 {
                     ready.insert(succ);
@@ -1596,7 +1608,9 @@ impl WorkflowDag {
                     ready.remove(&(rank[&node], node));
                     ordered.push(node);
                     for &succ in intra_succ.get(&node).into_iter().flatten() {
-                        let count = intra_in_degree.get_mut(&succ).unwrap();
+                        let count = intra_in_degree.get_mut(&succ).expect(
+                            "every intra-section successor edge inserted an intra_in_degree entry",
+                        );
                         *count -= 1;
                         if *count == 0 {
                             ready.insert((rank[&succ], succ));

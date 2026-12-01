@@ -8,6 +8,7 @@
     "prebuild": "rm -rf ../crates/oxo-flow-web/static/assets && mkdir -p ../crates/oxo-flow-web/static/assets",
     "build": "npm run prebuild && tsc -b && vite build",
     "lint": "eslint .",
+    "typecheck": "tsc -b",
     "preview": "vite preview"
   },
   "dependencies": {

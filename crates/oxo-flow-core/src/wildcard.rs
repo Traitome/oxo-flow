@@ -437,7 +437,9 @@ pub fn cartesian_expand(
         if mat.start() > last_end {
             parts.push(Part::Literal(pattern[last_end..mat.start()].to_string()));
         }
-        let cap = WILDCARD_RE.captures(mat.as_str()).unwrap();
+        let cap = WILDCARD_RE
+            .captures(mat.as_str())
+            .expect("a WILDCARD_RE find_iter match always captures under the same regex");
         let name = &cap[1];
 
         // Find index of this wildcard in active_vars
@@ -842,7 +844,9 @@ pub fn expand_pattern(pattern: &str, values: &WildcardValues) -> Result<String> 
     for mat in WILDCARD_RE.find_iter(pattern) {
         result.push_str(&pattern[last_end..mat.start()]);
 
-        let cap = WILDCARD_RE.captures(mat.as_str()).unwrap();
+        let cap = WILDCARD_RE
+            .captures(mat.as_str())
+            .expect("a WILDCARD_RE find_iter match always captures under the same regex");
         let name = &cap[1];
 
         match values.get(name) {

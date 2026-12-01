@@ -1053,7 +1053,10 @@ fn to_anthropic_messages(messages: &[Message]) -> (String, Vec<serde_json::Value
                     .as_array()
                     .is_some_and(|a| a.iter().all(|b| b["type"] == "tool_result"))
             {
-                last["content"].as_array_mut().unwrap().push(block);
+                last["content"]
+                    .as_array_mut()
+                    .expect("guard above confirmed content is a JSON array")
+                    .push(block);
             } else {
                 anthropic_msgs.push(serde_json::json!({
                     "role": "user",

@@ -850,7 +850,8 @@ impl DiagnosticsEngine {
                 category: ErrorCategory::Tool,
                 likely_cause: format!(
                     "Process exited with code {}. Check logs.",
-                    ctx.exit_code.unwrap()
+                    ctx.exit_code
+                        .expect("guard above confirmed a non-zero exit code")
                 ),
                 suggestions: vec![
                     "Review full execution log.".into(),

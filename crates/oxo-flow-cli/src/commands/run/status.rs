@@ -477,7 +477,7 @@ async fn handle_status_inner(
     if snapshot_age_secs.is_some_and(|age| age > SNAPSHOT_STALE_SECS) {
         tracing::warn!(
             "checkpoint snapshot is {}s old (threshold {}s)",
-            snapshot_age_secs.unwrap(),
+            snapshot_age_secs.expect("guard above confirmed a snapshot age"),
             SNAPSHOT_STALE_SECS
         );
     }
