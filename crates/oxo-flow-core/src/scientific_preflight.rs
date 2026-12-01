@@ -302,9 +302,11 @@ fn detect_aggregation_races(config: &WorkflowConfig) -> Vec<ScientificWarning> {
                 })
             });
         // The canonical activation model (`active_value_tables_for_rule`,
-        // the same call `expand_wildcards` branches on) — a hand-copied
-        // text scan drifts: it missed `output_pattern` and, since issue
-        // #1477, the authored transform stage texts.
+        // the same call `expand_wildcards` branches on) instead of a
+        // hand-copied text scan: the copy predated issue #1477's authored
+        // transform stage texts. (Producers are excluded from this check
+        // above by `bypasses_group_pair_fanout`, so the function's own
+        // `output_pattern` scan is moot here.)
         let active_values = config.active_value_tables_for_rule(rule);
         let triggers_values = !active_values.is_empty();
         let triggers_fresh = fresh_wildcards

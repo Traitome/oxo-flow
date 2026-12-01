@@ -503,6 +503,27 @@ pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Di
         .collect()
 }
 
+/// Stable phrase identifying the E024 sub-class for an unbound
+/// `{values.<name>}` reference (issue #1477). Shared by the diagnostic text
+/// and [`is_values_namespace_placeholder_diagnostic`], so the `validate
+/// --as-include` skip cannot drift from what the scan emits.
+pub const VALUES_NAMESPACE_DIAGNOSTIC_MARKER: &str = "values-namespace placeholder";
+
+/// Whether `diagnostic` is the unbound `{values.<name>}` E024 finding.
+///
+/// `validate --as-include` skips this sub-class like E010/W020: a fragment
+/// may reference a `[[values]]` table or fan-out binding declared by the
+/// host workflow, so its standalone absence is not a fragment defect (a
+/// fragment also does not declare the parent's sample/values domains, which
+/// is why SCI-AGG-RACE is skipped there).
+#[must_use]
+pub fn is_values_namespace_placeholder_diagnostic(diagnostic: &Diagnostic) -> bool {
+    diagnostic.code == "E024"
+        && diagnostic
+            .message
+            .contains(VALUES_NAMESPACE_DIAGNOSTIC_MARKER)
+}
+
 /// The static scan behind [`reserved_placeholder_refs`], tagging findings
 /// that are UNCONDITIONAL: a bare reserved token in an output path is
 /// rejected by the output-path gate even when `strict_placeholders` is
@@ -530,17 +551,40 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
         fanout_bound.extend(crate::wildcard::extract_wildcards(pattern));
     }
 
-    // Declared `[[values]]` table names. The `values.` prefix is
-    // unambiguous engine syntax (unlike a bare `{name}`, which may be a
-    // shell literal), so a `{values.<name>}` reference to a name no table
-    // declares can never be bound on ANY surface — the same guaranteed
-    // execution-time failure class E024 reports for reserved tokens
-    // (issue #1477).
+    // The `values.` prefix is unambiguous engine syntax (unlike a bare
+    // `{name}`, which may be a shell literal), so an undeclared
+    // `{values.<name>}` can never be bound — the same guaranteed
+    // execution-time failure class E024 reports for reserved tokens (issue
+    // #1477). "Undeclared" is the fan-out binding model, NOT only the
+    // `[[values]]` table list: `expand_values_namespace` substitutes
+    // `{values.<name>}` from ANY combo binding (pair/group metadata
+    // columns, `sample`/`group`, scatter variables, input_groups keys,
+    // discovered output_pattern wildcards).
     let value_table_names: std::collections::BTreeSet<&str> = config
         .values
         .iter()
         .map(|value| value.name.as_str())
         .collect();
+    // Every name `{values.<name>}` can bind from this rule. `fanout_bound`
+    // is W041's model (the same `rule_fanout_bindings` /
+    // `instance_bindings` union) and already carries the sample/pairs
+    // pattern captures added above. A discovered `output_pattern`
+    // wildcard joins it: a consumer instance is projected with the
+    // producer's pattern wildcards in its combo, and the projection's
+    // `expand_rule_shell` resolves `{values.<wildcard>}` from it.
+    let mut values_namespace_bound = fanout_bound.clone();
+    if !config.expanded {
+        for producer in &config.rules {
+            if let Some(pattern) = producer.output_pattern.as_deref() {
+                values_namespace_bound.extend(crate::wildcard::extract_wildcards(pattern));
+            }
+        }
+    }
+    // An UNEXPANDED `input_groups` rule discovers its binding keys at plan
+    // time, so validate/lint cannot judge them (W041 returns early for the
+    // same reason). The expanded instances carry `instance_bindings`, so
+    // the plan-time gate still judges a residual token there.
+    let input_groups_domain_unexpanded = !config.expanded && !rule.input_groups.is_empty();
 
     let mut texts: Vec<(&'static str, ReservedSurface, &str)> = Vec::new();
     // Texts that go through `render_shell_command` — the set a string
@@ -687,29 +731,45 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
             {
                 continue;
             }
-            // An undeclared `{values.<name>}` can never be bound: the
+            // An unbound `{values.<name>}` can never be resolved: the
             // namespaced form is engine syntax, not a shell literal (issue
-            // #1477). Flag it on the same surfaces E024 already scans; the
+            // #1477). Only names NO binding source can supply are flagged —
+            // a declared table, a pair/group metadata column, `sample`/
+            // `group`, a scatter variable, an input_groups key, or a
+            // producer-discovered wildcard all bind this spelling. The
             // strict_placeholders escape hatch keeps its usual meaning
             // (output paths are no more unconditional here than any other
             // namespaced survivor — the runtime output gate is switchable).
             if let Some(name) = values_namespace_token_name(&token)
                 && !value_table_names.contains(name)
+                && !values_namespace_bound.contains(name)
+                && !input_groups_domain_unexpanded
             {
-                let fix = format!(
-                    "declare a `[[values]]` table with `name = \"{name}\"`, or correct the \
-                     placeholder to a declared table name"
-                );
+                // Never advise a declaration the validator rejects: a
+                // reserved name (engine placeholder / built-in wildcard)
+                // cannot be a `[[values]]` table name.
+                let fix = if crate::config::RESERVED_VALUE_NAMES.contains(&name) {
+                    format!(
+                        "`{name}` is a reserved name — a `[[values]]` table cannot use it; \
+                         write the engine placeholder `{{{name}}}` directly, or use a \
+                         non-reserved table name"
+                    )
+                } else {
+                    format!(
+                        "declare a `[[values]]` table with `name = \"{name}\"`, or correct \
+                         the placeholder to a declared table or fan-out binding name"
+                    )
+                };
                 if seen.insert((token.clone(), fix.clone())) {
                     diagnostics.push((
                         Diagnostic {
                             severity: Severity::Error,
                             message: format!(
-                                "references the values-namespace placeholder `{token}` in \
-                                 {description} but no [[values]] table named '{name}' is \
-                                 declared — the engine never binds it, so the execution-time \
-                                 placeholder gate fails the rule before it spawns unless \
-                                 `strict_placeholders` is disabled"
+                                "references the {VALUES_NAMESPACE_DIAGNOSTIC_MARKER} \
+                                 `{token}` in {description} but no `[[values]]` table or \
+                                 fan-out binding supplies '{name}' — the engine never binds \
+                                 it, so the execution-time placeholder gate fails the rule \
+                                 before it spawns unless `strict_placeholders` is disabled"
                             ),
                             rule: Some(rule.name.clone()),
                             code: "E024".to_string(),
@@ -5591,6 +5651,33 @@ mod tests {
             "{findings:?}"
         );
 
+        // A reserved engine name can never be a `[[values]]` table name, so
+        // the hint must not advise declaring one (review of #1477).
+        let reserved = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "values-reserved"
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/in.txt"]
+            output = ["merged.txt"]
+            shell = "echo {values.log} > merged.txt"
+            "#,
+        )
+        .unwrap();
+        let diagnostics = validate_format(&reserved).diagnostics;
+        let e024 = diagnostics
+            .iter()
+            .find(|d| d.code == "E024")
+            .expect("a reserved values-namespace name is E024");
+        let hint = e024.suggestion.as_deref().unwrap_or_default();
+        assert!(hint.contains("reserved name"), "{hint}");
+        assert!(
+            !hint.contains("[[values]]` table with"),
+            "the hint must not advise a declaration the validator rejects: {hint}"
+        );
+
         // Declared table referenced ONLY from the transform stages: the
         // values fan-out binds both spellings, so neither gate reports it.
         for spelling in ["{lane}", "{values.lane}"] {
@@ -5623,6 +5710,221 @@ mod tests {
                 "declared values table ({spelling}) must stay green after expansion: {findings:?}"
             );
         }
+    }
+
+    /// Issue #1477 review: `{values.<name>}` is the namespaced spelling of
+    /// ANY fan-out binding, not only a `[[values]]` table. Pair/group
+    /// metadata columns, `sample`/`group`, `input_groups` keys, and
+    /// producer-discovered wildcards all bind it, so E024 must stay silent;
+    /// only a name no source supplies is a defect. The baked value is
+    /// asserted after expansion so the exemption cannot be vacuous.
+    #[test]
+    fn e024_values_namespace_accepts_non_table_fanout_bindings() {
+        let no_e024 = |config: &WorkflowConfig, label: &str| {
+            let diagnostics = validate_format(config).diagnostics;
+            assert!(
+                diagnostics.iter().all(|d| d.code != "E024"),
+                "{label}: validate must accept the bound namespace: {diagnostics:?}"
+            );
+        };
+
+        // (a) pair metadata column.
+        let mut pairs = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "values-pair-metadata"
+
+            [[pairs]]
+            pair_id = "P1"
+            experiment = "S1"
+            control = "S2"
+            metadata = { lane = "L1" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{pair_id}.txt"]
+            output = ["merged/{pair_id}.txt"]
+            shell = "echo {values.lane} > {output}"
+            "#,
+        )
+        .unwrap();
+        no_e024(&pairs, "pair metadata");
+        pairs.expand_wildcards().unwrap();
+        assert!(
+            reserved_placeholder_findings(&pairs).is_empty(),
+            "pair metadata: the expanded plan gate must agree"
+        );
+        assert!(
+            pairs
+                .rules
+                .iter()
+                .any(|rule| rule.shell.as_deref().is_some_and(|s| s.contains("echo L1"))),
+            "the pair metadata value must bake into the instance shell: {:?}",
+            pairs
+                .rules
+                .iter()
+                .map(|r| r.shell.as_deref())
+                .collect::<Vec<_>>()
+        );
+
+        // (b) sample-group metadata column + the `sample` binding itself.
+        let mut groups = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "values-group-metadata"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { lane = "L1" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{sample}.txt"]
+            output = ["merged/{sample}.txt"]
+            shell = "echo {values.lane}-{values.sample} > {output}"
+            "#,
+        )
+        .unwrap();
+        no_e024(&groups, "group metadata + sample");
+        groups.expand_wildcards().unwrap();
+        assert!(reserved_placeholder_findings(&groups).is_empty());
+        assert!(groups.rules.iter().any(|rule| {
+            rule.shell
+                .as_deref()
+                .is_some_and(|s| s.contains("echo L1-S1"))
+        }));
+
+        // (c) `input_groups` keys: the domain is discovered at plan time,
+        // so an UNEXPANDED rule cannot be judged (W041 returns early for
+        // the same reason); the plan gate judges the instances.
+        let mut input_groups = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "values-input-groups"
+
+            [[rules]]
+            name = "produce"
+            output = ["raw/S1.txt"]
+            shell = "touch raw/S1.txt"
+
+            [[rules]]
+            name = "merge"
+            input_groups = [{ pattern = "raw/{sample}.txt", group_by = "sample" }]
+            output = ["merged/{sample}.txt"]
+            shell = "echo {values.sample} > {output}"
+            "#,
+        )
+        .unwrap();
+        no_e024(&input_groups, "input_groups key");
+        input_groups.expand_wildcards().unwrap();
+        assert!(
+            reserved_placeholder_findings(&input_groups).is_empty(),
+            "input_groups: the expanded plan gate must agree"
+        );
+        let instance = input_groups
+            .rules
+            .iter()
+            .find(|rule| rule.name.starts_with("merge_"))
+            .expect("the input_groups instance materializes from the producer output");
+        assert!(
+            instance
+                .shell
+                .as_deref()
+                .is_some_and(|shell| shell.contains("echo S1")),
+            "the group key must bake into the instance shell: {:?}",
+            instance.shell
+        );
+
+        // (d) a pair/group metadata column referenced from an authored
+        // transform stage: the fan-out pass bakes the stage text with the
+        // same combo, and the static gate must not flag it.
+        let mut transform_groups = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "values-transform-metadata"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { lane = "L1" }
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/{sample}.txt"]
+            output = ["merged/{sample}.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo {values.lane} > {output}" }
+            "#,
+        )
+        .unwrap();
+        no_e024(&transform_groups, "transform stage metadata");
+        transform_groups.expand_wildcards().unwrap();
+        assert!(reserved_placeholder_findings(&transform_groups).is_empty());
+        assert!(
+            transform_groups
+                .rules
+                .iter()
+                .any(|rule| rule.shell.as_deref().is_some_and(|s| s.contains("echo L1"))),
+            "the fan-out pass must bake the metadata value into the stage text: {:?}",
+            transform_groups
+                .rules
+                .iter()
+                .map(|r| r.shell.as_deref())
+                .collect::<Vec<_>>()
+        );
+
+        // (e) a producer-discovered `output_pattern` wildcard. The consumer
+        // is projected with the producer's wildcard in its combo, so
+        // `{values.assembler}` resolves at projection time.
+        let pattern = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "values-discovered"
+
+            [[rules]]
+            name = "discover"
+            output_pattern = "assemblies/{assembler}/contigs.fa"
+            shell = "echo discovering"
+
+            [[rules]]
+            name = "annotate"
+            input = ["placeholder.txt"]
+            expand_inputs = [{ pattern = "assemblies/{assembler}/contigs.fa" }]
+            output = ["assemblies/{assembler}/annotated.fa"]
+            shell = "echo {values.assembler} > {output}"
+            "#,
+        )
+        .unwrap();
+        no_e024(&pattern, "discovered wildcard");
+    }
+
+    /// Issue #1477 review: the combine shell is scanned too, so a typo
+    /// referenced only there fails validate and the expanded plan gate.
+    #[test]
+    fn e024_undeclared_values_in_combine_shell_fails_every_gate() {
+        let toml = r#"
+            [workflow]
+            name = "combine-typo"
+
+            [[rules]]
+            name = "merge"
+            input = ["raw/in.txt"]
+            output = ["merged.txt"]
+            transform = { split = { by = "part", values = ["a"] }, map = "echo hi > {output}", combine = { shell = "echo {values.typo} > {output}" } }
+        "#;
+        let mut config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = validate_format(&config).diagnostics;
+        let e024: Vec<_> = diagnostics.iter().filter(|d| d.code == "E024").collect();
+        assert_eq!(e024.len(), 1, "{diagnostics:?}");
+        assert!(e024[0].message.contains("{values.typo}"), "{:?}", e024[0]);
+        assert!(is_values_namespace_placeholder_diagnostic(e024[0]));
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].contains("rule 'merge_combine'") && findings[0].contains("{values.typo}"),
+            "{findings:?}"
+        );
     }
 
     /// Issue #1470 review: the static E024 exemption must not out-approximate

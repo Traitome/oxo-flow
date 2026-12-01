@@ -80,9 +80,12 @@ when lint fails.
 placeholder that can never be substituted where it appears (`{log}`/
 `{log[0]}` without `log =`, `{log[N]}` with N > 0, `{memory}` without
 memory, `{chunks}` outside a transform combine shell, and a
-`{values.<name>}` reference to a table no `[[values]]` declaration
-defines — the unambiguous namespaced form, whereas a bare `{name}` may be
-a legitimate shell brace program and stays literal). See
+`{values.<name>}` reference no `[[values]]` table or fan-out binding of
+the rule supplies — the unambiguous namespaced form, whereas a bare
+`{name}` may be a legitimate shell brace program and stays literal). A
+declared table, a pair/group metadata column, `sample`/`group`, a scatter
+variable, an `input_groups` key, or a discovered `output_pattern`
+wildcard all bind `{values.<name>}` and suppress the finding. See
 [`validate`](validate.md) for the full surface list.
 
 `W034` (an `{input[N]}`/`{output[N]}` reference out of range or a named

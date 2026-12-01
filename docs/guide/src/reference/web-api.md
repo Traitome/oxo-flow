@@ -743,9 +743,11 @@ evaluated on the resolved config exactly as the CLI evaluates it. The
 diagnosed classes are `{log}`/`{log[0]}` without `log =` (every `{log[N]}`
 with N > 0 is rejected even when `log =` is declared), `{memory}` without a
 memory declaration, `{chunks}` outside a transform combine shell, and a
-`{values.<name>}` reference to a table no `[[values]]` declaration defines
-(the unambiguous namespaced form; a bare `{name}` with no declared table
-stays literal because it may be a legitimate shell brace program). The
+`{values.<name>}` reference no source can supply (no declared `[[values]]`
+table, pair/group metadata column or `sample`/`group`, scatter variable,
+`input_groups` key, or discovered `output_pattern` wildcard — the
+unambiguous namespaced form; a bare `{name}` with no declared table stays
+literal because it may be a legitimate shell brace program). The
 scanned surfaces are the ones the execution-time gate reaches: shell /
 script path / lifecycle hooks / `log` / `benchmark`, a transform map shell
 and combine shell, an input pattern only when a map-routed command

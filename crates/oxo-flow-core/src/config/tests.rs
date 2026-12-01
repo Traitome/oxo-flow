@@ -2519,6 +2519,132 @@ fn expand_transform_binds_values_table_referenced_only_in_stage_texts() {
     }
 }
 
+/// Issue #1477 review (CRITICAL): the transform's own split variable must
+/// not be mistaken for a `[[values]]` table reference. A table named like
+/// `split.by` stays inactive when only the transform's bare `{split_var}`
+/// names it, so each chunk keeps its own split value; the explicit
+/// `{values.<split_var>}` spelling activates the table, and the bare token
+/// still expands per chunk inside every outer instance.
+#[test]
+fn transform_split_variable_is_not_a_values_table_trigger() {
+    let toml = r#"
+        [workflow]
+        name = "split-collision"
+
+        [[values]]
+        name = "chr"
+        values = ["A", "B"]
+
+        [[rules]]
+        name = "merge"
+        input = ["raw/in.txt"]
+        output = ["merged.txt"]
+        transform = { split = { by = "chr", values = ["1", "2"] }, map = "echo {chr} > {output}", combine = { shell = "cat {chunks} > {output}" } }
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+    let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["merge_1", "merge_2", "merge_combine"],
+        "a same-named values table must not be activated by the transform's own split \
+         placeholder: {names:?}"
+    );
+    assert_eq!(
+        config.get_rule("merge_1").unwrap().shell.as_deref(),
+        Some("echo 1 > {output}")
+    );
+    assert_eq!(
+        config.get_rule("merge_2").unwrap().shell.as_deref(),
+        Some("echo 2 > {output}")
+    );
+    assert_eq!(
+        config.get_rule("merge_combine").unwrap().shell.as_deref(),
+        Some("cat .oxo-flow/chunks/chr/1.txt .oxo-flow/chunks/chr/2.txt > merged.txt"),
+        "the combine must read both distinct chunks"
+    );
+
+    // The explicit namespace still binds the table, while the bare split
+    // token keeps its per-chunk value.
+    let toml = r#"
+        [workflow]
+        name = "split-collision-explicit"
+
+        [[values]]
+        name = "chr"
+        values = ["A"]
+
+        [[rules]]
+        name = "merge"
+        input = ["raw/in.txt"]
+        output = ["merged.txt"]
+        transform = { split = { by = "chr", values = ["1", "2"] }, map = "echo {values.chr}-{chr} > {output}" }
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+    let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["merge_chr_A_1", "merge_chr_A_2"],
+        "the explicit {{values.chr}} spelling must activate the table: {names:?}"
+    );
+    assert_eq!(
+        config.get_rule("merge_chr_A_1").unwrap().shell.as_deref(),
+        Some("echo A-1 > {output}"),
+        "the namespaced form binds the table and the bare form stays the split value"
+    );
+    assert_eq!(
+        config.get_rule("merge_chr_A_2").unwrap().shell.as_deref(),
+        Some("echo A-2 > {output}")
+    );
+}
+
+/// Issue #1477 review: a values table named like the split variable is
+/// still bindable through the combine shell's explicit spelling, while the
+/// combine stage's bare `{chunks}` keeps its injection.
+#[test]
+fn transform_combine_explicit_split_named_table_keeps_chunks() {
+    let toml = r#"
+        [workflow]
+        name = "split-collision-combine"
+
+        [[values]]
+        name = "chr"
+        values = ["A"]
+
+        [[rules]]
+        name = "merge"
+        input = ["raw/in.txt"]
+        output = ["merged.txt"]
+        transform = { split = { by = "chr", values = ["1", "2"] }, map = "echo {chr} > {output}", combine = { shell = "cat {chunks} > {output} && echo {values.chr} >> {output}" } }
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+    let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["merge_chr_A_1", "merge_chr_A_2", "merge_chr_A_combine"],
+        "{names:?}"
+    );
+    assert_eq!(
+        config.get_rule("merge_chr_A_1").unwrap().shell.as_deref(),
+        Some("echo 1 > {output}"),
+        "the bare split token keeps its per-chunk value"
+    );
+    assert_eq!(
+        config
+            .get_rule("merge_chr_A_combine")
+            .unwrap()
+            .shell
+            .as_deref(),
+        Some(
+            "cat .oxo-flow/chunks/chr/1.txt .oxo-flow/chunks/chr/2.txt > merged.txt && \
+             echo A >> merged.txt"
+        ),
+        "the explicit spellings bind the table while {{chunks}} stays injected"
+    );
+}
+
 /// Issue #1477 (negative): a bare `{name}` with NO declared `[[values]]`
 /// table is indistinguishable from a legitimate shell brace (`awk
 /// '{print $1}'`) and stays literal — no broad shell-brace scanner, no

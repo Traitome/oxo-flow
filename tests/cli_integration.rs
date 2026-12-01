@@ -13622,6 +13622,202 @@ fn transform_stage_values_bindings_and_undeclared_values_gate() {
         fs::read_to_string(case.join("merged.txt")).expect("combine output"),
         "hello\n"
     );
+
+    // 5. A typo referenced ONLY from the combine shell fails E024 too
+    //    (review of #1477: the combine stage is a scanned surface).
+    let (case, wf) = write_case(
+        "combine-typo",
+        "",
+        "echo hi > {output}",
+        Some("echo {values.typo} > {output}"),
+    );
+    let results = assert_surface_matrix(&wf, &case, false, "undeclared values in combine");
+    for (command, out) in &results {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("E024")
+                || stderr.contains("engine-reserved placeholders with no binding"),
+            "{command}: {stderr}"
+        );
+        assert!(stderr.contains("values.typo"), "{command}: {stderr}");
+    }
+}
+
+/// Issue #1477 review (CRITICAL): a `[[values]]` table named like the
+/// transform's own split variable must NOT be activated by the transform's
+/// `{split_var}` placeholder. Before the fix, the values combo was baked
+/// first and the split substitution no-opped, so every chunk of an outer
+/// instance carried one split value and the combine raced on one output.
+#[test]
+fn transform_split_variable_is_not_a_values_table_trigger_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("raw")).unwrap();
+    fs::write(dir.path().join("raw/in.txt"), "hi\n").unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"split-collision\"\n\n\
+         [[values]]\nname = \"chr\"\nvalues = [\"A\", \"B\"]\n\n\
+         [[rules]]\nname = \"merge\"\ninput = [\"raw/in.txt\"]\n\
+         output = [\"merged.txt\"]\n\
+         transform = { split = { by = \"chr\", values = [\"1\", \"2\"] }, \
+         map = \"echo {chr} > {output}\", combine = { shell = \"cat {chunks} > {output}\" } }\n",
+    )
+    .unwrap();
+    assert_surface_matrix(&wf, dir.path(), true, "split-variable values collision");
+    for (value, expected) in [("1", "1"), ("2", "2")] {
+        let path = dir.path().join(format!(".oxo-flow/chunks/chr/{value}.txt"));
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{} was not produced: {err}", path.display()));
+        assert_eq!(
+            content.trim(),
+            expected,
+            "chunk {value} must carry its own split value"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("merged.txt")).expect("combine output"),
+        "1\n2\n",
+        "the combine must read both distinct chunks"
+    );
+}
+
+/// Issue #1477 review: `{values.<name>}` is the namespaced spelling of ANY
+/// fan-out binding — pair/group metadata columns, `sample`/`group`, and
+/// input_groups keys all bind it (validate and run), while a name no source
+/// supplies still fails E024. `validate --as-include` skips only the
+/// values-namespace sub-class for fragments; reserved-token E024s stay.
+#[test]
+fn values_namespace_binds_fanout_names_and_includes_skip() {
+    let dir = tempfile::tempdir().unwrap();
+    let write_case = |name: &str, files: &[(&str, &str)], workflow: &str| {
+        let case = dir.path().join(name);
+        for (relative, content) in files {
+            let path = case.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        fs::create_dir_all(&case).unwrap();
+        let wf = case.join("wf.oxoflow");
+        fs::write(&wf, workflow).unwrap();
+        (case, wf)
+    };
+
+    // (a) pair metadata column.
+    let (case, wf) = write_case(
+        "pair-metadata",
+        &[("raw/P1.txt", "hi\n")],
+        "[workflow]\nname = \"pair-metadata\"\n\n\
+         [[pairs]]\npair_id = \"P1\"\nexperiment = \"S1\"\ncontrol = \"S2\"\n\
+         metadata = { lane = \"L1\" }\n\n\
+         [[rules]]\nname = \"merge\"\ninput = [\"raw/{pair_id}.txt\"]\n\
+         output = [\"merged/{pair_id}.txt\"]\nshell = \"echo {values.lane} > {output}\"\n",
+    );
+    assert_surface_matrix(&wf, &case, true, "pair metadata values namespace");
+    assert_eq!(
+        fs::read_to_string(case.join("merged/P1.txt"))
+            .expect("pair metadata output")
+            .trim(),
+        "L1"
+    );
+
+    // (b) sample-group metadata column.
+    let (case, wf) = write_case(
+        "group-metadata",
+        &[("raw/S1.txt", "hi\n")],
+        "[workflow]\nname = \"group-metadata\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { lane = \"L1\" }\n\n\
+         [[rules]]\nname = \"merge\"\ninput = [\"raw/{sample}.txt\"]\n\
+         output = [\"merged/{sample}.txt\"]\n\
+         shell = \"echo {values.lane}-{values.sample} > {output}\"\n",
+    );
+    assert_surface_matrix(&wf, &case, true, "group metadata values namespace");
+    assert_eq!(
+        fs::read_to_string(case.join("merged/S1.txt"))
+            .expect("group metadata output")
+            .trim(),
+        "L1-S1"
+    );
+    // The expansion-time "unbound values namespace" warning uses the same
+    // binding model: a metadata column binds `{values.<column>}`, so no
+    // spurious warning may be emitted for it (review of #1477).
+    let out = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap()])
+        .current_dir(&case)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("no [[values]] table or fan-out binding supplies 'lane'"),
+        "a metadata column must not be reported as unbound: {stderr}"
+    );
+
+    // (c) input_groups group key.
+    let (case, wf) = write_case(
+        "input-groups",
+        &[("raw/S1.txt", "hi\n")],
+        "[workflow]\nname = \"input-groups-values\"\n\n\
+         [[rules]]\nname = \"merge\"\n\
+         input_groups = [{ pattern = \"raw/{sample}.txt\", group_by = \"sample\" }]\n\
+         output = [\"merged/{sample}.txt\"]\nshell = \"echo {values.sample} > {output}\"\n",
+    );
+    assert_surface_matrix(&wf, &case, true, "input_groups values namespace");
+    assert_eq!(
+        fs::read_to_string(case.join("merged/S1.txt"))
+            .expect("input_groups output")
+            .trim(),
+        "S1"
+    );
+
+    // (d) `validate --as-include` skips the values-namespace E024 for a
+    //     fragment (a host workflow may declare the binding), but the
+    //     reserved-token E024 stays in force in the same mode.
+    let fragment = write_case(
+        "fragment",
+        &[],
+        "[workflow]\nname = \"fragment\"\n\n\
+         [[rules]]\nname = \"step\"\noutput = [\"out.txt\"]\n\
+         shell = \"echo {values.host} > out.txt\"\n",
+    );
+    let out = oxo_flow_cmd()
+        .args(["validate", fragment.1.to_str().unwrap(), "--as-include"])
+        .current_dir(&fragment.0)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "--as-include must skip the values-namespace E024: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = oxo_flow_cmd()
+        .args(["validate", fragment.1.to_str().unwrap()])
+        .current_dir(&fragment.0)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "without --as-include the typo fails");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("E024"));
+
+    let reserved = write_case(
+        "fragment-reserved",
+        &[],
+        "[workflow]\nname = \"fragment-reserved\"\n\n\
+         [[rules]]\nname = \"step\"\noutput = [\"out.txt\"]\n\
+         shell = \"echo {log} > out.txt\"\n",
+    );
+    let out = oxo_flow_cmd()
+        .args(["validate", reserved.1.to_str().unwrap(), "--as-include"])
+        .current_dir(&reserved.0)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "--as-include must NOT soften the reserved-placeholder E024"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E024"), "{stderr}");
+    assert!(stderr.contains("{log}"), "{stderr}");
 }
 
 /// Issue #1470 review: the static E024 exemption must not stay green on a

@@ -123,6 +123,30 @@ fn parse_env_switch(raw: &str) -> Option<bool> {
     }
 }
 
+/// Names a `[[values]]` table may not use: the built-in wildcard vocabulary
+/// plus the executor placeholders a table would otherwise replace in every
+/// rule's shell. ONE list feeds both `validate_values_tables` and the E024
+/// missing-table hint (issue #1477), so the hint can never advise declaring
+/// a name the validator rejects.
+pub(crate) const RESERVED_VALUE_NAMES: &[&str] = &[
+    "sample",
+    "group",
+    "pair_id",
+    "experiment",
+    "control",
+    "tumor",
+    "normal",
+    "experiment_type",
+    "tumor_type",
+    // Executor placeholders — a value table named `input` (etc.)
+    // would replace the placeholder in every rule's shell.
+    "input",
+    "output",
+    "log",
+    "threads",
+    "memory",
+];
+
 impl WorkflowConfig {
     /// The directory `when` conditions with `file_exists(...)` and
     /// `input_groups` patterns resolve against — the workflow file's parent
@@ -400,24 +424,6 @@ impl WorkflowConfig {
     /// #760).
     #[must_use = "validation returns a Result that must be checked"]
     pub fn validate_values_tables(&self) -> Result<()> {
-        const RESERVED_VALUE_NAMES: &[&str] = &[
-            "sample",
-            "group",
-            "pair_id",
-            "experiment",
-            "control",
-            "tumor",
-            "normal",
-            "experiment_type",
-            "tumor_type",
-            // Executor placeholders — a value table named `input` (etc.)
-            // would replace the placeholder in every rule's shell.
-            "input",
-            "output",
-            "log",
-            "threads",
-            "memory",
-        ];
         let mut seen_value_names: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         for table in &self.values {
