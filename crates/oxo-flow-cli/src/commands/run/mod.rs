@@ -333,7 +333,11 @@ async fn run_command_inner(
     // tokens into its verification rerun so the child re-derives the same
     // config (issue #1164 review-R3).
     let rerun_config_args = cli_args.clone();
-    prepare_config(
+    // The data-inspecting advisories (issue #1471 Wave 1) are computed on
+    // the TEMPLATE config inside `prepare_config` — before wildcard
+    // expansion — and narrated with the post-expansion scientific
+    // preflight below (`start_run_diagnostics`).
+    let data_scientific = prepare_config(
         &mut config,
         &mut jobs,
         &workflow,
@@ -380,6 +384,7 @@ async fn run_command_inner(
         &config,
         workdir.as_ref().unwrap_or(&workdir_default),
         log_file.as_deref(),
+        data_scientific,
     )?;
 
     let ExecutionPlan {

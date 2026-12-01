@@ -220,6 +220,29 @@ pub async fn validate_command(
                             coercion_rule: None,
                         }),
                 );
+                // Data-inspecting advisories (issue #1471 Wave 1): read-only,
+                // bounded local evidence (`.fai` / BAM `@SQ` / VCF `##contig`
+                // headers, `.mtx` values, tool DB sizes). These are advisory
+                // by construction — they are warnings with exit 0, never
+                // contract-feedback blocking findings. Missing or malformed
+                // evidence yields no finding, so a fixture-less CI checkout
+                // keeps today's byte-identical validate output. `--as-include`
+                // skips them: a fragment's relative evidence paths anchor to
+                // the fragment file, not the eventual host workflow.
+                warnings.extend(
+                    oxo_flow_core::scientific_data_checks::analyze_data_inspection_constraints(
+                        &cfg,
+                    )
+                    .into_iter()
+                    .map(|w| oxo_flow_core::format::Diagnostic {
+                        severity: oxo_flow_core::format::Severity::Warning,
+                        message: w.message,
+                        rule: Some(w.rule),
+                        code: w.code,
+                        suggestion: Some(w.suggestion),
+                        coercion_rule: None,
+                    }),
+                );
             }
             let mut error_count = 0usize;
             let mut errors_json: Vec<serde_json::Value> = Vec::new();

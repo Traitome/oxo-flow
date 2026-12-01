@@ -187,8 +187,15 @@ async fn dry_run_command_inner(
 
     // ── Scientific preflight (deterministic, evidence-backed) ────────────
     // Printed for every dry-run; with --ai the findings are also passed to
-    // the model for a plain-language explanation.
-    let scientific = oxo_flow_core::scientific_preflight::analyze_scientific_constraints(&config);
+    // the model for a plain-language explanation. The data-inspecting
+    // advisories (issue #1471 Wave 1) read local evidence (`.fai`/BAM/VCF
+    // headers, `.mtx` values, tool DB sizes) with bounded, read-only access;
+    // absent/unreadable evidence yields no finding (unknown).
+    let mut scientific =
+        oxo_flow_core::scientific_preflight::analyze_scientific_constraints(&config);
+    scientific.extend(
+        oxo_flow_core::scientific_data_checks::analyze_data_inspection_constraints(&config),
+    );
     let scientific_context = if scientific.is_empty() {
         String::new()
     } else {

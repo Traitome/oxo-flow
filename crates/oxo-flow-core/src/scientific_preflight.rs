@@ -111,23 +111,34 @@ fn is_leading_noise(word: &str) -> bool {
 /// as segment boundaries — shared by every featureCounts probe so the
 /// normalization rules never drift apart.
 fn any_featurecounts_segment(shell: &str, probe: impl Fn(&str) -> bool) -> bool {
+    shell_segments(shell).iter().any(|segment| {
+        let Some(base) = segment_command_word(segment) else {
+            return false;
+        };
+        base.eq_ignore_ascii_case("featurecounts") && probe(segment)
+    })
+}
+
+/// Split a shell snippet into command segments: join bash line
+/// continuations so a multi-line command stays one segment, then treat
+/// `;`, newlines, pipes, `&&`/`&`, and backticks as boundaries and
+/// neutralize `$(` openers as segment boundaries. Shared by the static
+/// featureCounts probes and the data-inspecting tool-DB detector so the
+/// normalization rules never drift apart.
+pub(crate) fn shell_segments(shell: &str) -> Vec<String> {
     let normalized = shell
         .replace("\\\r\n", " ")
         .replace("\\\n", " ")
         .replace("$(", ";");
     normalized
         .split([';', '\n', '\r', '|', '&', '`'])
-        .any(|segment| {
-            let Some(base) = segment_command_word(segment) else {
-                return false;
-            };
-            base.eq_ignore_ascii_case("featurecounts") && probe(segment)
-        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// First command word of the segment (env assignments and redirections
 /// skipped), compared by basename.
-fn segment_command_word(segment: &str) -> Option<&str> {
+pub(crate) fn segment_command_word(segment: &str) -> Option<&str> {
     let command = segment.split_whitespace().find(|w| !is_leading_noise(w))?;
     Some(command.rsplit('/').next().unwrap_or(command))
 }

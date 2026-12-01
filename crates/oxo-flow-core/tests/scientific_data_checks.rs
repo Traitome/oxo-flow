@@ -1,0 +1,362 @@
+//! Issue #1471 Wave 1: fixtures and behavior for the three data-inspecting
+//! scientific prechecks.
+//!
+//! The committed fixture tree `tests/fixtures/sci_data/` holds small
+//! synthetic `.fai`, BAM-header, VCF-header, Matrix Market, and tool-database
+//! samples. Every positive finding is asserted to be advisory; every
+//! missing/malformed/placeholder evidence case is asserted to yield no
+//! finding (unknown never fails). The CLI surface (`validate` / `dry-run`
+//! exit codes) is covered by `tests/scientific_data_checks_cli.rs` at the
+//! workspace root.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use oxo_flow_core::WorkflowConfig;
+use oxo_flow_core::scientific_catalog::is_advisory_sci_code;
+use oxo_flow_core::scientific_data_checks::analyze_data_inspection_constraints;
+
+fn fixture_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sci_data")
+}
+
+fn copy_tree(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).expect("create fixture dir");
+    for entry in std::fs::read_dir(src).expect("read fixture dir") {
+        let entry = entry.expect("fixture entry");
+        let target = dst.join(entry.file_name());
+        if entry.file_type().expect("fixture type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("copy fixture file");
+        }
+    }
+}
+
+/// A temp workspace with the committed fixture tree copied under `sci_data/`.
+fn workspace() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let data = dir.path().join("sci_data");
+    copy_tree(&fixture_root(), &data);
+    (dir, data)
+}
+
+fn load_workflow(dir: &Path, toml: &str) -> WorkflowConfig {
+    let path = dir.join("workflow.oxoflow");
+    std::fs::write(&path, toml).expect("write workflow");
+    WorkflowConfig::from_file(&path).expect("workflow parses")
+}
+
+fn codes(config: &WorkflowConfig) -> Vec<String> {
+    analyze_data_inspection_constraints(config)
+        .into_iter()
+        .map(|w| w.code)
+        .collect()
+}
+
+const POSITIVE: &str = r#"
+[workflow]
+name = "sci-data-positive"
+version = "1.0"
+
+[[rules]]
+name = "call_variants"
+input = ["sci_data/ref_naming_mismatch/sample.bam"]
+output = ["out.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bam -O out.vcf"
+
+[[rules]]
+name = "filter_variants"
+input = ["sci_data/ref_naming_mismatch/sample.vcf.gz"]
+output = ["filtered.vcf"]
+shell = "gatk VariantFiltration -R sci_data/ref_naming_mismatch/ref.fa -V sci_data/ref_naming_mismatch/sample.vcf.gz -O filtered.vcf"
+
+[[rules]]
+name = "load_counts"
+input = ["sci_data/counts_int_bad/matrix.mtx"]
+output = ["out.txt"]
+shell = "python analyze.py sci_data/counts_int_bad/matrix.mtx"
+
+[[rules]]
+name = "load_counts_gz"
+input = ["sci_data/counts_int_bad/matrix.mtx.gz"]
+output = ["out_gz.txt"]
+shell = "python analyze.py sci_data/counts_int_bad/matrix.mtx.gz"
+
+[[rules]]
+name = "star_align"
+output = ["aln.bam"]
+shell = "STAR --genomeDir sci_data/db_load_bad/star_index --readFilesIn reads.fq --outFileNamePrefix aln"
+
+[rules.resources]
+memory = "1M"
+"#;
+
+#[test]
+fn positive_fixtures_fire_and_every_finding_is_advisory() {
+    let (dir, _data) = workspace();
+    let config = load_workflow(dir.path(), POSITIVE);
+    let warnings = analyze_data_inspection_constraints(&config);
+    let found: BTreeSet<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
+
+    assert!(found.contains("SCI-REF-NAMING"), "{warnings:?}");
+    assert!(found.contains("SCI-COUNTS-INT"), "{warnings:?}");
+    assert!(found.contains("SCI-DB-LOAD"), "{warnings:?}");
+    // The plain and gzip-compressed Matrix Market fixtures are both parsed.
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == "SCI-COUNTS-INT")
+            .count(),
+        2,
+        "both plain and .mtx.gz evidence must be inspected: {warnings:?}"
+    );
+    // The BAM and the gzipped VCF are both mismatched, each against its rule.
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == "SCI-REF-NAMING")
+            .count(),
+        2,
+        "both the BAM and gzip-VCF evidence must be inspected: {warnings:?}"
+    );
+    for warning in &warnings {
+        assert!(
+            is_advisory_sci_code(&warning.code),
+            "{} must be classified advisory (ADVISORY_SCI_CODES)",
+            warning.code
+        );
+    }
+    // Messages name the concrete evidence, never fabricate a verdict.
+    let ref_warning = warnings
+        .iter()
+        .find(|w| w.code == "SCI-REF-NAMING")
+        .expect("naming warning");
+    assert!(ref_warning.message.contains("chr1"));
+    assert!(ref_warning.message.contains("ref.fa.fai"));
+    let counts = warnings
+        .iter()
+        .find(|w| w.code == "SCI-COUNTS-INT")
+        .expect("counts warning");
+    assert!(counts.message.contains("1.5"));
+    let db = warnings
+        .iter()
+        .find(|w| w.code == "SCI-DB-LOAD")
+        .expect("db warning");
+    assert!(db.message.contains("STAR"));
+    assert!(db.message.contains("1 MiB"));
+}
+
+#[test]
+fn corrected_fixtures_stay_silent() {
+    let (dir, _data) = workspace();
+    let toml = r#"
+[workflow]
+name = "sci-data-corrected"
+version = "1.0"
+
+[[rules]]
+name = "call_variants"
+input = ["sci_data/ref_naming_match/sample.bam"]
+output = ["out.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/ref_naming_match/ref.fa -I sci_data/ref_naming_match/sample.bam -O out.vcf"
+
+[[rules]]
+name = "load_counts"
+input = ["sci_data/counts_int_ok/matrix.mtx"]
+output = ["out.txt"]
+shell = "python analyze.py sci_data/counts_int_ok/matrix.mtx"
+
+[[rules]]
+name = "load_real_integral_counts"
+input = ["sci_data/counts_int_integral_real/matrix.mtx"]
+output = ["out2.txt"]
+shell = "python analyze.py sci_data/counts_int_integral_real/matrix.mtx"
+
+[[rules]]
+name = "star_align"
+output = ["aln.bam"]
+shell = "STAR --genomeDir sci_data/db_load_ok/star_index --readFilesIn reads.fq --outFileNamePrefix aln"
+
+[rules.resources]
+memory = "4G"
+"#;
+    let config = load_workflow(dir.path(), toml);
+    assert!(
+        codes(&config).is_empty(),
+        "matched contigs, integer/real-integral counts, and a small index must stay silent: {:?}",
+        codes(&config)
+    );
+}
+
+#[test]
+fn absent_or_malformed_evidence_is_unknown_never_a_finding() {
+    let (dir, _data) = workspace();
+    let toml = r#"
+[workflow]
+name = "sci-data-unknown"
+version = "1.0"
+
+[[rules]]
+name = "missing_fai"
+input = ["sci_data/malformed/sample.bam"]
+output = ["out.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/absent/ref.fa -I sci_data/malformed/sample.bam -O out.vcf"
+
+[[rules]]
+name = "malformed_matrix"
+input = ["sci_data/malformed/matrix.mtx"]
+output = ["out.txt"]
+shell = "python analyze.py sci_data/malformed/matrix.mtx"
+
+[[rules]]
+name = "hdf5_deferred"
+input = ["sci_data/counts_int_h5ad/matrix.h5ad"]
+output = ["out2.txt"]
+shell = "python analyze.py sci_data/counts_int_h5ad/matrix.h5ad"
+
+[[rules]]
+name = "star_without_memory"
+output = ["aln.bam"]
+shell = "STAR --genomeDir sci_data/db_load_bad/star_index --readFilesIn reads.fq"
+
+[[rules]]
+name = "star_index_build"
+output = ["idx.done"]
+shell = "STAR --runMode genomeGenerate --genomeDir sci_data/db_load_bad/star_index"
+
+[rules.resources]
+memory = "1M"
+"#;
+    let config = load_workflow(dir.path(), toml);
+    assert!(
+        codes(&config).is_empty(),
+        "missing .fai, malformed BAM/.mtx, .h5ad (deferred), undeclared memory, and an \
+         index-build command are all unknown: {:?}",
+        codes(&config)
+    );
+}
+
+#[test]
+fn placeholder_paths_are_not_resolved_into_guesses() {
+    let (dir, _data) = workspace();
+    let toml = r#"
+[workflow]
+name = "sci-data-placeholders"
+version = "1.0"
+
+[[rules]]
+name = "per_sample"
+input = ["sci_data/ref_naming_mismatch/{sample}.bam"]
+output = ["out/{sample}.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/{sample}.fa -I sci_data/ref_naming_mismatch/{sample}.bam -O out/{sample}.vcf"
+
+[[rules]]
+name = "counts"
+input = ["{config.counts_dir}/matrix.mtx"]
+output = ["out.txt"]
+shell = "python analyze.py {config.counts_dir}/matrix.mtx"
+
+[[rules]]
+name = "star"
+output = ["aln.bam"]
+shell = "STAR --genomeDir {config.star_index} --readFilesIn reads.fq"
+
+[rules.resources]
+memory = "1M"
+"#;
+    let config = load_workflow(dir.path(), toml);
+    assert!(
+        codes(&config).is_empty(),
+        "unresolved fan-out placeholders name no concrete file: {:?}",
+        codes(&config)
+    );
+}
+
+#[test]
+fn data_findings_never_enter_the_static_contract_feedback_surface() {
+    // Issue #1445 L3c: the AI contract-feedback loop only sees
+    // `analyze_scientific_constraints`. The data-inspecting advisories are
+    // deliberately emitted by a separate function, so even a workflow that
+    // triggers all three cannot feed them back as hard generation failures.
+    let (dir, _data) = workspace();
+    let config = load_workflow(dir.path(), POSITIVE);
+    let static_codes: Vec<String> =
+        oxo_flow_core::scientific_preflight::analyze_scientific_constraints(&config)
+            .into_iter()
+            .map(|w| w.code)
+            .collect();
+    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+        assert!(
+            !static_codes.contains(&code.to_string()),
+            "{code} must not be emitted by the static preflight (AI contract feedback): \
+             {static_codes:?}"
+        );
+    }
+}
+
+#[test]
+fn parse_only_configs_have_no_filesystem_anchor() {
+    // `WorkflowConfig::parse` has no base_dir; the data checks are unknown
+    // rather than relative to the process cwd.
+    let config = WorkflowConfig::parse(POSITIVE).expect("parse");
+    assert!(config.base_dir().is_none());
+    assert!(codes(&config).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn db_walk_never_follows_symlinks_out_of_the_database() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = dir.path().join("star_index");
+    std::fs::create_dir(&db).expect("mkdir");
+    std::fs::write(db.join("genome.bin"), b"tiny").expect("write db");
+    let outside = dir.path().join("outside.bin");
+    std::fs::write(&outside, vec![0u8; 2 * 1024 * 1024]).expect("write outside");
+    std::os::unix::fs::symlink(&outside, db.join("huge.bin")).expect("symlink file");
+    std::os::unix::fs::symlink(dir.path(), db.join("outside_dir")).expect("symlink dir");
+
+    let config = load_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "sci-data-symlink"
+version = "1.0"
+
+[[rules]]
+name = "star_align"
+output = ["aln.bam"]
+shell = "STAR --genomeDir star_index --readFilesIn reads.fq"
+
+[rules.resources]
+memory = "1M"
+"#,
+    );
+    assert!(
+        codes(&config).is_empty(),
+        "symlinked files/dirs must not inflate the measured database size"
+    );
+}
+
+#[test]
+fn rule_outputs_are_not_mistaken_for_input_evidence() {
+    // A leftover output named like a matrix must not be inspected as input
+    // evidence — only declared inputs and shell tokens are evidence.
+    let (dir, _data) = workspace();
+    let toml = r#"
+[workflow]
+name = "sci-data-output-exclusion"
+version = "1.0"
+
+[[rules]]
+name = "produce"
+output = ["sci_data/counts_int_bad/matrix.mtx"]
+shell = "touch sci_data/counts_int_bad/matrix.mtx"
+"#;
+    let config = load_workflow(dir.path(), toml);
+    assert!(
+        codes(&config).is_empty(),
+        "declared outputs are not inspected as consumed data: {:?}",
+        codes(&config)
+    );
+}

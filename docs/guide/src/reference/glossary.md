@@ -581,6 +581,25 @@ have their errors fed back to the model for correction
 ([AI CLI](../commands/ai.md)); deterministic repairs for purely mechanical
 classes run first, before any model round is spent.
 
+### Scientific preflight advisories (`SCI-*`)
+
+The `SCI-*` scientific-preflight catalog is enumerated by
+`oxo-flow diagnostics list scientific`. Its advisory subset
+(`ADVISORY_SCI_CODES`) is never blocking and never fed to the AI
+correction loop: the operational concurrency/hardware advisories plus the
+data-inspecting checks below, which read bounded local evidence and report
+"unknown" (no finding) when it is absent or malformed.
+
+- **`SCI-REF-NAMING`** — a reference FASTA `.fai` and a BAM `@SQ` / VCF
+  `##contig` name used by the same rule disagree on canonical chromosome
+  spelling (`chr1` vs `1`, `chrM` vs `MT`).
+- **`SCI-COUNTS-INT`** — a single-cell `.mtx` matrix declares real values
+  and a bounded sample contains a non-integral entry (likely a
+  log-normalized matrix fed to a count-expecting tool). `.h5ad`/HDF5 is
+  deferred (no pure-Rust reader).
+- **`SCI-DB-LOAD`** — a STAR genome index or Kraken2 database directory is
+  larger on disk than the rule's declared memory.
+
 ### Benchmark terms
 
 - **pass@1 / pass@k** — the probability that a single generation (or at

@@ -18,7 +18,7 @@ Two catalogs exist and both ship inside the binary:
   captured stdout/stderr. Each entry reports its id, error category, one-line
   summary, whether it is auto-fixable, the config path that fixes it (when
   any), and the tool exit codes it covers.
-- **scientific** — the 51 `SCI-*` scientific-preflight rules the
+- **scientific** — the 54 `SCI-*` scientific-preflight rules the
   [Scientific Preflight Engine](../reference/diagnostics-engine.md#scientific-preflight--biological-contract-catalog)
   emits while inspecting a DAG before execution. Each entry reports its
   stable code and one-line summary.
@@ -93,7 +93,7 @@ its records:
     ]
   },
   "scientific": {
-    "count": 51,
+    "count": 54,
     "rules": [
       {
         "code": "SCI-AGG-RACE",
@@ -111,7 +111,7 @@ its records:
 31 runtime diagnostic patterns:
 - bam_index_missing (Data) [auto-fixable] — BAM index file (.bai) not found. ...
 
-51 scientific preflight rules:
+54 scientific preflight rules:
 - SCI-AGG-RACE — Fan-out dimensions not keyed by declared outputs cause concurrent races.
 ...
 ```
