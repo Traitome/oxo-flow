@@ -62,7 +62,7 @@ make ci
 #       truthset-stamp, secrets scan, docs build, docs-lint,
 #       frontend-lint (eslint + `tsc -b` SPA typecheck),
 #       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,
-#       extension-test
+#       bench-docs-check, extension-test
 ```
 
 ---

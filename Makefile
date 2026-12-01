@@ -132,10 +132,12 @@ docs:
 docs-lint:
 	npx --yes markdownlint-cli2@0.24.0 --config docs/md032.jsonc "docs/guide/src/**/*.md"
 
-## Lint and type-check the frontend SPA: eslint plus the `tsc -b` typecheck
-## the CI "Frontend (lint + build assets)" job runs inside `npm run build`
-## (only the vite bundle itself is left to CI); uses `npm install` rather
-## than CI's `npm ci`.
+## Lint and type-check the frontend SPA: eslint plus the same `tsc -b`
+## typecheck the CI "Frontend (lint + build assets)" job runs inside
+## `npm run build`. CI-only extras: the lockfile-exact `npm ci` install,
+## the hard production-dependency audit (`npm audit --omit=dev`), and the
+## vite bundle build. Local installs use `npm install --no-audit` because
+## the audit endpoint is external (registry.npmjs.org).
 frontend-lint:
 	cd frontend && npm install --no-audit --no-fund && npm run lint && npm run typecheck
 
