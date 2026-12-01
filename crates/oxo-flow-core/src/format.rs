@@ -503,25 +503,51 @@ pub fn reserved_placeholder_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Di
         .collect()
 }
 
-/// Stable phrase identifying the E024 sub-class for an unbound
-/// `{values.<name>}` reference (issue #1477). Shared by the diagnostic text
-/// and [`is_values_namespace_placeholder_diagnostic`], so the `validate
+/// Stable phrase identifying the E024 sub-class for a `{values.<name>}`
+/// reference that no declared `[[values]]` table or fan-out binding of the
+/// rule supplies (issue #1477). Shared by the diagnostic text and
+/// [`is_values_namespace_placeholder_diagnostic`], so the `validate
 /// --as-include` skip cannot drift from what the scan emits.
 pub const VALUES_NAMESPACE_DIAGNOSTIC_MARKER: &str = "values-namespace placeholder";
 
-/// Whether `diagnostic` is the unbound `{values.<name>}` E024 finding.
+/// Stable phrase identifying the OTHER values-namespace E024 sub-class: a
+/// `{values.<name>}` reference on a surface that never receives the
+/// namespaced expansion (`envvars`, string parameter values, `benchmark`).
+/// That defect is parent-context-independent — no host declaration can bind
+/// such a token — so `validate --as-include` must NOT skip it (final review
+/// of #1477).
+pub const VALUES_NAMESPACE_SURFACE_DIAGNOSTIC_MARKER: &str =
+    "never applies the values-namespace expansion";
+
+/// Whether `diagnostic` is the PARENT-DEPENDENT unbound `{values.<name>}`
+/// E024 finding (a declared table or fan-out binding may supply the name).
 ///
 /// `validate --as-include` skips this sub-class like E010/W020: a fragment
 /// may reference a `[[values]]` table or fan-out binding declared by the
 /// host workflow, so its standalone absence is not a fragment defect (a
 /// fragment also does not declare the parent's sample/values domains, which
-/// is why SCI-AGG-RACE is skipped there).
+/// is why SCI-AGG-RACE is skipped there). The
+/// [`is_values_namespace_surface_diagnostic`] sub-class is deliberately not
+/// matched here: those surfaces never resolve the namespace, parent context
+/// or not.
 #[must_use]
 pub fn is_values_namespace_placeholder_diagnostic(diagnostic: &Diagnostic) -> bool {
     diagnostic.code == "E024"
         && diagnostic
             .message
             .contains(VALUES_NAMESPACE_DIAGNOSTIC_MARKER)
+}
+
+/// Whether `diagnostic` is the non-expanded-surface `{values.<name>}` E024
+/// finding (`envvars` value, string parameter value, `benchmark` path).
+/// `validate --as-include` keeps this defect: no host declaration can bind
+/// the namespaced form there.
+#[must_use]
+pub fn is_values_namespace_surface_diagnostic(diagnostic: &Diagnostic) -> bool {
+    diagnostic.code == "E024"
+        && diagnostic
+            .message
+            .contains(VALUES_NAMESPACE_SURFACE_DIAGNOSTIC_MARKER)
 }
 
 /// The static scan behind [`reserved_placeholder_refs`], tagging findings
@@ -752,12 +778,11 @@ fn reserved_placeholder_scan(rule: &Rule, config: &WorkflowConfig) -> Vec<(Diagn
                         Diagnostic {
                             severity: Severity::Error,
                             message: format!(
-                                "references the {VALUES_NAMESPACE_DIAGNOSTIC_MARKER} \
-                                 `{token}` in {description}, where the engine never applies \
-                                 the values-namespace expansion (even a declared \
-                                 `[[values]]` table or fan-out binding cannot bind it) — the \
-                                 execution-time placeholder gate fails the rule before it \
-                                 spawns unless `strict_placeholders` is disabled"
+                                "references `{token}` in {description}, a surface where the \
+                                 engine {VALUES_NAMESPACE_SURFACE_DIAGNOSTIC_MARKER} (even a \
+                                 declared `[[values]]` table or fan-out binding cannot bind \
+                                 it) — the execution-time placeholder gate fails the rule \
+                                 before it spawns unless `strict_placeholders` is disabled"
                             ),
                             rule: Some(rule.name.clone()),
                             code: "E024".to_string(),
@@ -6013,6 +6038,43 @@ mod tests {
             "the chained scattered instance must still be flagged: {findings:?}"
         );
 
+        // The pre-scatter probe must NOT manufacture a meta-implied
+        // fan-out: the real rule carries `scatter`, which disables the
+        // meta-implied group/pair branch (`rule_fanout_branch` requires
+        // `scatter.is_none()`), so the scatter-only name is not supplied.
+        let meta_implied = r#"
+            [workflow]
+            name = "scatter-meta-implied"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+            metadata = { lane = "L1" }
+
+            [[rules]]
+            name = "split"
+            output = ["{meta.lane}.out"]
+            shell = "echo {values.lane} > {output}"
+
+            [rules.scatter]
+            variable = "lane"
+            values = ["a"]
+        "#;
+        let mut config = WorkflowConfig::parse(meta_implied).unwrap();
+        assert!(
+            validate_format(&config)
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "E024"),
+            "the metadata column is not supplied by the real (scatter) branch"
+        );
+        config.expand_wildcards().unwrap();
+        let findings = reserved_placeholder_findings(&config);
+        assert!(
+            !findings.is_empty() && findings.iter().all(|f| f.contains("{values.lane}")),
+            "the plan gate must agree with validate: {findings:?}"
+        );
+
         // The bare form is the supported spelling and bakes per instance.
         let bare = r#"
             [workflow]
@@ -6141,6 +6203,43 @@ mod tests {
         let (validate, plan) = counts(&typo);
         assert_eq!(validate, 1);
         assert_eq!(plan, 1);
+
+        // (e) the two values-namespace sub-classes are distinguishable so
+        // `validate --as-include` can skip only the parent-dependent one.
+        let surface_finding = {
+            let config = WorkflowConfig::parse(envvars).unwrap();
+            let diagnostics = validate_format(&config).diagnostics;
+            diagnostics
+                .into_iter()
+                .find(|d| d.code == "E024")
+                .expect("envvars surface finding")
+        };
+        assert!(is_values_namespace_surface_diagnostic(&surface_finding));
+        assert!(!is_values_namespace_placeholder_diagnostic(
+            &surface_finding
+        ));
+        let binding_finding = {
+            let config = WorkflowConfig::parse(
+                r#"
+                [workflow]
+                name = "binding-only"
+
+                [[rules]]
+                name = "merge"
+                input = ["raw/in.txt"]
+                output = ["merged.txt"]
+                shell = "echo {values.typo} > merged.txt"
+                "#,
+            )
+            .unwrap();
+            let diagnostics = validate_format(&config).diagnostics;
+            diagnostics
+                .into_iter()
+                .find(|d| d.code == "E024")
+                .expect("binding-class finding")
+        };
+        assert!(is_values_namespace_placeholder_diagnostic(&binding_finding));
+        assert!(!is_values_namespace_surface_diagnostic(&binding_finding));
     }
 
     /// Issue #1477 final review: the scatter-variable subtraction must not

@@ -752,6 +752,24 @@ impl WorkflowConfig {
         rule: &Rule,
         declared_sources_bound: bool,
     ) -> (std::collections::HashSet<String>, bool) {
+        self.rule_fanout_bindings_inner(rule, declared_sources_bound, true)
+    }
+
+    /// [`Self::rule_fanout_bindings`] with the scatter-variable insertion
+    /// made optional (review of issue #1477).
+    ///
+    /// `include_scatter = false` models the branch a scatter rule receives
+    /// BEFORE its scatter pass — with the REAL rule (its `scatter` field
+    /// intact, so `rule_fanout_branch`'s meta-implied domain stays disabled
+    /// exactly as in the real expansion) but without the scatter variable
+    /// itself. Clearing `scatter` on a probe instead would enable a
+    /// meta-implied group/pair branch the real pass never materializes.
+    fn rule_fanout_bindings_inner(
+        &self,
+        rule: &Rule,
+        declared_sources_bound: bool,
+        include_scatter: bool,
+    ) -> (std::collections::HashSet<String>, bool) {
         let has_pairs = !self.pairs.is_empty()
             || (declared_sources_bound && self.workflow.pairs_pattern.is_some());
         // Plan time sees the data: a `[[sample_groups]]` table whose
@@ -818,15 +836,16 @@ impl WorkflowConfig {
                     .map(|table| table.name),
             );
         }
-        if let Some(scatter) = &rule.scatter {
+        if include_scatter && let Some(scatter) = &rule.scatter {
             bound.insert(scatter.variable.clone());
         }
         // A scatter over a metadata lookup key resolves `{meta.*}` per
         // scattered instance even though the branch above is `None`
         // (issue #1078 R9).
-        let scatter_binds_meta = rule.scatter.as_ref().is_some_and(|scatter| {
-            crate::wildcard::METADATA_LOOKUP_KEYS.contains(&scatter.variable.as_str())
-        });
+        let scatter_binds_meta = include_scatter
+            && rule.scatter.as_ref().is_some_and(|scatter| {
+                crate::wildcard::METADATA_LOOKUP_KEYS.contains(&scatter.variable.as_str())
+            });
         let meta_bound = !self.metadata.is_empty()
             && (scatter_binds_meta
                 || matches!(branch, RuleFanoutBranch::Pair | RuleFanoutBranch::Group)
@@ -911,10 +930,11 @@ impl WorkflowConfig {
             // `sample`/`group`, `[[values]]` table) bakes the namespaced
             // form too. Subtract the scatter variable only when that
             // pre-scatter model does NOT supply the same name — a metadata
-            // column named like the scatter variable IS bound.
-            let mut pre_scatter_probe = template.clone();
-            pre_scatter_probe.scatter = None;
-            let pre_scatter = self.rule_fanout_bindings(&pre_scatter_probe, true).0;
+            // column named like the scatter variable IS bound. The model
+            // keeps the REAL rule (its `scatter` field intact, so a
+            // meta-implied branch stays disabled exactly as in the actual
+            // expansion) and skips only the scatter-variable insertion.
+            let pre_scatter = self.rule_fanout_bindings_inner(template, true, false).0;
             if !pre_scatter.contains(&variable) {
                 bound.remove(&variable);
             }

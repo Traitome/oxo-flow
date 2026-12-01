@@ -13883,6 +13883,33 @@ fn values_namespace_binds_fanout_names_and_includes_skip() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E024"), "{stderr}");
     assert!(stderr.contains("{log}"), "{stderr}");
+
+    // (g) The non-expanded-surface values-namespace sub-class is
+    //     parent-independent: no host declaration can bind it, so
+    //     `--as-include` must NOT skip it.
+    let surface_fragment = write_case(
+        "fragment-surface",
+        &[],
+        "[workflow]\nname = \"fragment-surface\"\n\n\
+         [[rules]]\nname = \"step\"\noutput = [\"out.txt\"]\n\
+         envvars = { X = \"{values.host}\" }\nshell = \"echo $X > out.txt\"\n",
+    );
+    let out = oxo_flow_cmd()
+        .args([
+            "validate",
+            surface_fragment.1.to_str().unwrap(),
+            "--as-include",
+        ])
+        .current_dir(&surface_fragment.0)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "--as-include must NOT skip a defect that fails at run regardless of the host"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E024"), "{stderr}");
+    assert!(stderr.contains("values.host"), "{stderr}");
 }
 
 /// Issue #1477 final review: `envvars` values, string parameter values, and

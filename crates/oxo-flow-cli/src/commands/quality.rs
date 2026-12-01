@@ -228,13 +228,16 @@ pub async fn validate_command(
                 if d.severity == oxo_flow_core::format::Severity::Error {
                     // --as-include skips input-existence checks (E010, W020) since
                     // sub-workflow fragments may reference files not yet present.
-                    // The unbound-`{values.<name>}` E024 (issue #1477) is skipped
-                    // for the same family of reasons: a fragment may reference a
-                    // `[[values]]` table or fan-out binding declared by the host
-                    // workflow, so its standalone absence is not a fragment defect
-                    // (SCI-AGG-RACE is skipped above for the same reason). The
-                    // reserved-placeholder E024s stay in force: no host declaration
-                    // can bind those.
+                    // The PARENT-DEPENDENT unbound-`{values.<name>}` E024 (issue
+                    // #1477) is skipped for the same family of reasons: a fragment
+                    // may reference a `[[values]]` table or fan-out binding declared
+                    // by the host workflow, so its standalone absence is not a
+                    // fragment defect (SCI-AGG-RACE is skipped above for the same
+                    // reason). The OTHER values-namespace sub-class — a reference on
+                    // a surface that never receives the namespaced expansion
+                    // (envvars/params/benchmark) — is NOT skipped: no host
+                    // declaration can bind it. The reserved-placeholder E024s stay in
+                    // force for the same reason.
                     if as_include
                         && (d.code == "E010"
                             || d.code == "W020"
