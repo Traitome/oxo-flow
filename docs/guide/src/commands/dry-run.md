@@ -95,9 +95,10 @@ silent. The check needs no expansion context, so [`validate`](validate.md)
 reports the same `SCI-AGG-RACE` finding (as a warning, exit `0`) before a
 dry-run is ever needed.
 
-Dry-run also prints the three **advisory** data-inspecting checks:
+Dry-run also prints the four **advisory** data-inspecting checks:
 `SCI-REF-NAMING` (reference `.fai` vs BAM `@SQ`/VCF `##contig` chromosome
-spelling), `SCI-COUNTS-INT` (a `.mtx` matrix whose sampled values are
+spelling), `SCI-BAM-M5` (a BAM `@SQ M5` checksum vs the declared reference
+contig's MD5), `SCI-COUNTS-INT` (a `.mtx` matrix whose sampled values are
 non-integral), and `SCI-DB-LOAD` (a STAR/Kraken2 database directory larger
 than the rule's declared memory). They read bounded local evidence
 read-only and yield **no finding** when the evidence is absent, unreadable,
@@ -109,7 +110,7 @@ workflow file's directory on
 the executing host (the submit host for a cluster profile), not
 `--workdir`. They never change the exit code and are never fed back as AI
 contract failures. See the
-[data-inspecting advisories](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-wave-1)
+[data-inspecting advisories](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-waves-12)
 for the exact evidence sources, bounds, and unknown semantics.
 
 ```bash

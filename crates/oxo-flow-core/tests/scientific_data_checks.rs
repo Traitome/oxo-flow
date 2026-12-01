@@ -1,4 +1,4 @@
-//! Issue #1471 Wave 1: fixtures and behavior for the three data-inspecting
+//! Issue #1471 Waves 1–2: fixtures and behavior for the four data-inspecting
 //! scientific prechecks.
 //!
 //! The committed fixture tree `tests/fixtures/sci_data/` holds small
@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use oxo_flow_core::WorkflowConfig;
 use oxo_flow_core::scientific_catalog::is_advisory_sci_code;
-use oxo_flow_core::scientific_data_checks::analyze_data_inspection_constraints;
+use oxo_flow_core::scientific_data_checks::{
+    MAX_M5_CONTIG_BASES, analyze_data_inspection_constraints,
+};
 
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sci_data")
@@ -78,6 +80,12 @@ output = ["out_bgzf.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bgzf.bam -O out_bgzf.vcf"
 
 [[rules]]
+name = "call_variants_m5"
+input = ["sci_data/bam_m5/mismatch.bam"]
+output = ["out_m5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/mismatch.bam -O out_m5.vcf"
+
+[[rules]]
 name = "filter_big_vcf"
 input = ["sci_data/ref_naming_mismatch/big.vcf"]
 output = ["filtered_big.vcf"]
@@ -118,6 +126,7 @@ fn positive_fixtures_fire_and_every_finding_is_advisory() {
     let found: BTreeSet<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
 
     assert!(found.contains("SCI-REF-NAMING"), "{warnings:?}");
+    assert!(found.contains("SCI-BAM-M5"), "{warnings:?}");
     assert!(found.contains("SCI-COUNTS-INT"), "{warnings:?}");
     assert!(found.contains("SCI-DB-LOAD"), "{warnings:?}");
     // The plain and gzip-compressed Matrix Market fixtures are both parsed.
@@ -154,6 +163,34 @@ fn positive_fixtures_fire_and_every_finding_is_advisory() {
         .expect("naming warning");
     assert!(ref_warning.message.contains("chr1"));
     assert!(ref_warning.message.contains("ref.fa.fai"));
+    let m5 = warnings
+        .iter()
+        .find(|w| w.code == "SCI-BAM-M5")
+        .expect("BAM M5 warning");
+    assert_eq!(
+        warnings.iter().filter(|w| w.code == "SCI-BAM-M5").count(),
+        1,
+        "one finding per (rule, reference, BAM) pair: {warnings:?}"
+    );
+    assert!(m5.message.contains("chr1"), "{}", m5.message);
+    assert!(m5.message.contains("chrM"), "{}", m5.message);
+    // Both digests are named, truncated to 12 hex characters.
+    assert!(
+        m5.message.contains("000000000000…"),
+        "the BAM M5 must be named truncated: {}",
+        m5.message
+    );
+    assert!(
+        m5.message.contains("9366c7786793…"),
+        "the reference MD5 must be named truncated: {}",
+        m5.message
+    );
+    assert!(m5.message.contains("ref.fa.fai"), "{}", m5.message);
+    assert!(
+        !m5.message.contains("c8b2a27f1c19a3942fe369f7591b13ed"),
+        "a truncated digest must not leak the full value: {}",
+        m5.message
+    );
     let counts = warnings
         .iter()
         .find(|w| w.code == "SCI-COUNTS-INT")
@@ -182,6 +219,12 @@ output = ["out.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/ref_naming_match/ref.fa -I sci_data/ref_naming_match/sample.bam -O out.vcf"
 
 [[rules]]
+name = "call_variants_m5_match"
+input = ["sci_data/bam_m5/match.bam"]
+output = ["out_m5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/match.bam -O out_m5.vcf"
+
+[[rules]]
 name = "load_counts"
 input = ["sci_data/counts_int_ok/matrix.mtx"]
 output = ["out.txt"]
@@ -204,7 +247,8 @@ memory = "4G"
     let config = load_workflow(dir.path(), toml);
     assert!(
         codes(&config).is_empty(),
-        "matched contigs, integer/real-integral counts, and a small index must stay silent: {:?}",
+        "matched contigs (with mixed-case hex M5 values — uppercase chr1/chrM and lowercase \
+         chr2), integer/real-integral counts, and a small index must stay silent: {:?}",
         codes(&config)
     );
 }
@@ -222,6 +266,24 @@ name = "missing_fai"
 input = ["sci_data/malformed/sample.bam"]
 output = ["out.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/absent/ref.fa -I sci_data/malformed/sample.bam -O out.vcf"
+
+[[rules]]
+name = "bam_without_m5_tags"
+input = ["sci_data/bam_m5/no_m5.bam"]
+output = ["out_nom5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/no_m5.bam -O out_nom5.vcf"
+
+[[rules]]
+name = "bam_with_malformed_m5_tag"
+input = ["sci_data/bam_m5/bad_m5.bam"]
+output = ["out_badm5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/bad_m5.bam -O out_badm5.vcf"
+
+[[rules]]
+name = "bam_m5_reference_absent"
+input = ["sci_data/bam_m5/mismatch.bam"]
+output = ["out_absent.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/absent/ref.fa -I sci_data/bam_m5/mismatch.bam -O out_absent.vcf"
 
 [[rules]]
 name = "malformed_matrix"
@@ -251,8 +313,101 @@ memory = "1M"
     let config = load_workflow(dir.path(), toml);
     assert!(
         codes(&config).is_empty(),
-        "missing .fai, malformed BAM/.mtx, .h5ad (deferred), undeclared memory, and an \
-         index-build command are all unknown: {:?}",
+        "missing .fai, malformed BAM/.mtx, a BAM without M5 tags, a malformed M5 tag, a \
+         missing reference, .h5ad (deferred), undeclared memory, and an index-build command \
+         are all unknown: {:?}",
+        codes(&config)
+    );
+}
+
+#[test]
+fn bam_m5_contig_over_the_cap_is_unknown() {
+    // A BAM with a real (mismatching) M5 tag and a readable reference/index
+    // pair, but an index row that claims a contig longer than the per-contig
+    // hashing cap: the contig is unknown, never a fabricated mismatch.
+    let (dir, data) = workspace();
+    let refdir = data.join("bam_m5");
+    std::fs::write(refdir.join("ref.fa"), ">chr1\nACGT\n").expect("write tiny fasta");
+    std::fs::write(
+        refdir.join("ref.fa.fai"),
+        format!("chr1\t{}\t6\t4\t5\n", MAX_M5_CONTIG_BASES + 1),
+    )
+    .expect("write over-cap fai");
+    let config = load_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "sci-data-m5-over-cap"
+version = "1.0"
+
+[[rules]]
+name = "call_variants"
+input = ["sci_data/bam_m5/mismatch.bam"]
+output = ["out.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/mismatch.bam -O out.vcf"
+"#,
+    );
+    assert!(
+        codes(&config).is_empty(),
+        "an over-cap reference contig must be unknown: {:?}",
+        codes(&config)
+    );
+}
+
+#[test]
+fn bam_m5_considers_at_most_the_contig_cap() {
+    // 65 BAM @SQ contigs with a readable reference: the first 64 match and
+    // the 65th mismatches. The per-pair cap must stop before the 65th, so the
+    // workflow stays silent (a beyond-cap contig is unknown, never a finding).
+    let (dir, data) = workspace();
+    let capdir = data.join("m5_cap");
+    std::fs::create_dir(&capdir).expect("mkdir");
+    let correct = "f1f8f4bf413b16ad135722aa4591043e"; // md5("ACGT")
+    let mut fasta = String::new();
+    let mut fai = String::new();
+    let mut header = String::from("@HD\tVN:1.6\tSO:coordinate\n");
+    let mut offset = 0usize;
+    for index in 0..65 {
+        let name = format!("c{index}");
+        let contig_header = format!(">{name}\n");
+        fasta.push_str(&contig_header);
+        offset += contig_header.len();
+        fasta.push_str("ACGT\n");
+        fai.push_str(&format!("{name}\t4\t{offset}\t4\t5\n"));
+        offset += 5;
+        // Only the 65th (beyond the cap) contig declares a wrong digest.
+        let m5 = if index == 64 {
+            "00000000000000000000000000000000"
+        } else {
+            correct
+        };
+        header.push_str(&format!("@SQ\tSN:{name}\tLN:4\tM5:{m5}\n"));
+    }
+    std::fs::write(capdir.join("ref.fa"), &fasta).expect("write fasta");
+    std::fs::write(capdir.join("ref.fa.fai"), &fai).expect("write fai");
+    let mut bam = Vec::new();
+    bam.extend_from_slice(b"BAM\x01");
+    bam.extend_from_slice(&(header.len() as i32).to_le_bytes());
+    bam.extend_from_slice(header.as_bytes());
+    std::fs::write(capdir.join("sample.bam"), &bam).expect("write bam");
+
+    let config = load_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "sci-data-m5-contig-cap"
+version = "1.0"
+
+[[rules]]
+name = "call_variants"
+input = ["sci_data/m5_cap/sample.bam"]
+output = ["out.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/m5_cap/ref.fa -I sci_data/m5_cap/sample.bam -O out.vcf"
+"#,
+    );
+    assert!(
+        codes(&config).is_empty(),
+        "the 65th @SQ contig is beyond the per-pair cap and must stay unknown: {:?}",
         codes(&config)
     );
 }
@@ -306,7 +461,12 @@ fn data_findings_never_enter_the_static_contract_feedback_surface() {
             .into_iter()
             .map(|w| w.code)
             .collect();
-    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+    for code in [
+        "SCI-REF-NAMING",
+        "SCI-BAM-M5",
+        "SCI-COUNTS-INT",
+        "SCI-DB-LOAD",
+    ] {
         assert!(
             !static_codes.contains(&code.to_string()),
             "{code} must not be emitted by the static preflight (AI contract feedback): \
@@ -337,6 +497,13 @@ output = ["out.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bam -O out.vcf"
 
 [[rules]]
+name = "gated_m5"
+when = "config.enable"
+input = ["sci_data/bam_m5/mismatch.bam"]
+output = ["out_m5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/mismatch.bam -O out_m5.vcf"
+
+[[rules]]
 name = "gated_counts"
 when = "config.enable"
 input = ["sci_data/counts_int_bad/matrix.mtx"]
@@ -362,7 +529,12 @@ memory = "1M"
     let enabled = gated.replace("enable = false", "enable = true");
     let config = load_workflow(dir.path(), &enabled);
     let found: BTreeSet<String> = codes(&config).into_iter().collect();
-    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+    for code in [
+        "SCI-REF-NAMING",
+        "SCI-BAM-M5",
+        "SCI-COUNTS-INT",
+        "SCI-DB-LOAD",
+    ] {
         assert!(
             found.contains(code),
             "the enabled rule must still fire {code}: {found:?}"

@@ -171,7 +171,7 @@ pub(crate) async fn resolve_run_setup(
 /// filter, profile merge, defaults, runtime workdir, wildcard expansion, and
 /// the `[resource_budget] max_jobs` clamp.
 ///
-/// Returns the data-inspecting scientific advisories (issue #1471 Wave 1),
+/// Returns the data-inspecting scientific advisories (issue #1471 Waves 1–2),
 /// computed on the TEMPLATE config before wildcard expansion: one finding
 /// per rule instead of N identical per-instance advisories, and evidence
 /// shared by many rules is read once. The caller appends them to the
@@ -239,7 +239,7 @@ pub(crate) fn prepare_config(
     }
 
     config.apply_defaults();
-    // Data-inspecting advisories (issue #1471 Wave 1) run on the TEMPLATE
+    // Data-inspecting advisories (issue #1471 Waves 1–2) run on the TEMPLATE
     // config, before wildcard expansion: one finding per rule instead of N
     // identical per-instance advisories, and evidence shared by many rules
     // is read once. Paths that still carry a fan-out placeholder are not

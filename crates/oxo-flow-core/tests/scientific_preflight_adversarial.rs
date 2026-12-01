@@ -21,7 +21,7 @@
 //! `skip` reason instead and lands in `NOT_ADVERSARIALLY_EXERCISED`, which
 //! the coverage test collects and prints.
 //!
-//! The three data-inspecting advisories (issue #1471 Wave 1) are exercised
+//! The four data-inspecting advisories (issue #1471 Waves 1–2) are exercised
 //! from the same table: each workflow is materialized in a tempdir holding a
 //! copy of `tests/fixtures/sci_data/`, and the data rules reference those
 //! committed synthetic `.fai`/BAM-header/VCF-header/`.mtx`/DB fixtures.
@@ -520,7 +520,7 @@ fn fixtures() -> Vec<Fx> {
             wf_race("report/{sample}/multiqc.html"),
             wf_mention_tok("multiqc_summary"),
         ),
-        // ===== data-inspecting advisories (issue #1471 Wave 1) =====
+        // ===== data-inspecting advisories (issue #1471 Waves 1–2) =====
         fx3(
             "SCI-REF-NAMING",
             wf_io(
@@ -540,6 +540,27 @@ fn fixtures() -> Vec<Fx> {
             wf_o(
                 "echo 'ref: sci_data/ref_naming_mismatch/ref.fa \
                  data: sci_data/ref_naming_mismatch/sample.bam'",
+                "notes.txt",
+            ),
+        ),
+        fx3(
+            "SCI-BAM-M5",
+            wf_io(
+                "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa \
+                 -I sci_data/bam_m5/mismatch.bam -O out.vcf",
+                "sci_data/bam_m5/mismatch.bam",
+                "out.vcf",
+            ),
+            wf_io(
+                "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa \
+                 -I sci_data/bam_m5/match.bam -O out.vcf",
+                "sci_data/bam_m5/match.bam",
+                "out.vcf",
+            ),
+            // Non-vacuous mention: the REAL mismatched fixture is named, but
+            // only inside an informational echo — not consumed evidence.
+            wf_o(
+                "echo 'ref: sci_data/bam_m5/ref.fa data: sci_data/bam_m5/mismatch.bam'",
                 "notes.txt",
             ),
         ),
@@ -693,8 +714,8 @@ fn fixture_table_covers_every_source_rule_exactly_once() {
     );
     assert_eq!(
         table_ids.len(),
-        54,
-        "expected 54 curated SCI-* rules in source"
+        55,
+        "expected 55 curated SCI-* rules in source"
     );
 
     // Every non-skipped rule must be fully exercised; skipped rules must

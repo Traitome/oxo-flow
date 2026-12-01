@@ -1,4 +1,4 @@
-//! Issue #1471 Wave 1 CLI contract for the data-inspecting scientific
+//! Issue #1471 Waves 1–2 CLI contract for the data-inspecting scientific
 //! prechecks: `validate` and `dry-run` surface the advisory findings and do
 //! not change the exit code, while absent/malformed evidence stays silent.
 //!
@@ -62,6 +62,12 @@ output = ["out.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bam -O out.vcf"
 
 [[rules]]
+name = "call_variants_m5"
+input = ["sci_data/bam_m5/mismatch.bam"]
+output = ["out_m5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/mismatch.bam -O out_m5.vcf"
+
+[[rules]]
 name = "load_counts"
 input = ["sci_data/counts_int_bad/matrix.mtx"]
 output = ["out.txt"]
@@ -101,6 +107,11 @@ version = "1.0"
 name = "counts"
 input = ["@@DATA@@/counts_int_bad/matrix.mtx"]
 shell = "true"
+
+[[rules]]
+name = "bam_m5"
+input = ["@@DATA@@/bam_m5/mismatch.bam", "@@DATA@@/bam_m5/ref.fa"]
+shell = "true"
 "#;
 
 const UNKNOWN: &str = r#"
@@ -113,6 +124,18 @@ name = "missing_fai_and_malformed_bam"
 input = ["sci_data/malformed/sample.bam"]
 output = ["out.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/absent/ref.fa -I sci_data/malformed/sample.bam -O out.vcf"
+
+[[rules]]
+name = "bam_without_m5"
+input = ["sci_data/bam_m5/no_m5.bam"]
+output = ["out_nom5.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/bam_m5/ref.fa -I sci_data/bam_m5/no_m5.bam -O out_nom5.vcf"
+
+[[rules]]
+name = "bam_m5_reference_absent"
+input = ["sci_data/bam_m5/mismatch.bam"]
+output = ["out_absent.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/absent/ref.fa -I sci_data/bam_m5/mismatch.bam -O out_absent.vcf"
 
 [[rules]]
 name = "malformed_matrix"
@@ -152,7 +175,12 @@ fn validate_surfaces_advisory_data_findings_and_keeps_exit_zero() {
         output.status.success(),
         "validate must stay exit 0 for advisory findings: {text}"
     );
-    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+    for code in [
+        "SCI-REF-NAMING",
+        "SCI-BAM-M5",
+        "SCI-COUNTS-INT",
+        "SCI-DB-LOAD",
+    ] {
         assert!(text.contains(code), "validate must surface {code}: {text}");
     }
     assert!(
@@ -171,7 +199,12 @@ fn validate_surfaces_advisory_data_findings_and_keeps_exit_zero() {
         .iter()
         .filter_map(|w| w["code"].as_str())
         .collect();
-    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+    for code in [
+        "SCI-REF-NAMING",
+        "SCI-BAM-M5",
+        "SCI-COUNTS-INT",
+        "SCI-DB-LOAD",
+    ] {
         assert!(
             codes.contains(&code),
             "validate --json warnings must include {code}: {codes:?}"
@@ -189,7 +222,12 @@ fn dry_run_surfaces_advisory_data_findings_and_keeps_exit_zero() {
         output.status.success(),
         "dry-run must stay exit 0 for advisory findings: {text}"
     );
-    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+    for code in [
+        "SCI-REF-NAMING",
+        "SCI-BAM-M5",
+        "SCI-COUNTS-INT",
+        "SCI-DB-LOAD",
+    ] {
         assert!(text.contains(code), "dry-run must surface {code}: {text}");
     }
 }
@@ -231,10 +269,12 @@ fn run_surfaces_advisory_data_findings_and_keeps_exit_zero() {
         output.status.success(),
         "run must stay exit 0 for an advisory finding: {text}"
     );
-    assert!(
-        text.contains("SCI-COUNTS-INT"),
-        "run must surface the advisory data finding: {text}"
-    );
+    for code in ["SCI-BAM-M5", "SCI-COUNTS-INT"] {
+        assert!(
+            text.contains(code),
+            "run must surface the advisory data finding {code}: {text}"
+        );
+    }
 }
 
 #[test]
@@ -249,7 +289,12 @@ fn absent_or_malformed_evidence_yields_no_finding_and_exit_zero() {
             "{} on unknown evidence must stay exit 0: {text}",
             args[0]
         );
-        for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+        for code in [
+            "SCI-REF-NAMING",
+            "SCI-BAM-M5",
+            "SCI-COUNTS-INT",
+            "SCI-DB-LOAD",
+        ] {
             assert!(
                 !text.contains(code),
                 "{} must not fabricate {code} from absent/malformed evidence: {text}",
