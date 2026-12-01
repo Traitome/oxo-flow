@@ -4725,9 +4725,10 @@ by the producer's fresh wildcard, and <code>when</code>-gated-off rules stay
 silent. The check needs no expansion context, so <a href="../validate/"><code>validate</code></a>
 reports the same <code>SCI-AGG-RACE</code> finding (as a warning, exit <code>0</code>) before a
 dry-run is ever needed.</p>
-<p>Dry-run also prints the three <strong>advisory</strong> data-inspecting checks:
+<p>Dry-run also prints the four <strong>advisory</strong> data-inspecting checks:
 <code>SCI-REF-NAMING</code> (reference <code>.fai</code> vs BAM <code>@SQ</code>/VCF <code>##contig</code> chromosome
-spelling), <code>SCI-COUNTS-INT</code> (a <code>.mtx</code> matrix whose sampled values are
+spelling), <code>SCI-BAM-M5</code> (a BAM <code>@SQ M5</code> checksum vs the declared reference
+contig's MD5), <code>SCI-COUNTS-INT</code> (a <code>.mtx</code> matrix whose sampled values are
 non-integral), and <code>SCI-DB-LOAD</code> (a STAR/Kraken2 database directory larger
 than the rule's declared memory). They read bounded local evidence
 read-only and yield <strong>no finding</strong> when the evidence is absent, unreadable,
@@ -4739,7 +4740,7 @@ workflow file's directory on
 the executing host (the submit host for a cluster profile), not
 <code>--workdir</code>. They never change the exit code and are never fed back as AI
 contract failures. See the
-<a href="../../reference/diagnostics-engine/#7-data-inspecting-advisories-issue-1471-wave-1">data-inspecting advisories</a>
+<a href="../../reference/diagnostics-engine/#7-data-inspecting-advisories-issue-1471-waves-12">data-inspecting advisories</a>
 for the exact evidence sources, bounds, and unknown semantics.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># A 2-sample pilot of a VQSR workflow fails for scientific reasons —</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="c1"># the preflight says so before any compute is spent</span>

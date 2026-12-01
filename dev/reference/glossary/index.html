@@ -6289,6 +6289,18 @@ data-inspecting checks below, which read bounded local evidence and report
   spelling (<code>chr1</code> vs <code>1</code>, <code>chrM</code> vs <code>MT</code>), compared per canonical
   chromosome (a shared spelling aligns that contig; alt/decoy names are
   ignored).</li>
+<li><strong><code>SCI-BAM-M5</code></strong> — a BAM header <code>@SQ M5</code> checksum disagrees with the MD5
+  of the declared reference FASTA contig (uppercase bases after removing
+  every byte outside printable ASCII, <code>0x21</code>–<code>0x7E</code> — the SAM/htslib
+  <code>samtools dict</code> convention), compared case-insensitively. Only contigs
+  with a well-formed <code>M5</code> tag and a readable reference <code>.fa</code> + <code>.fai</code> are
+  compared, and the index offset passes a cheap ownership heuristic (non-zero
+  and preceded by a newline — this rejects a mid-line stale offset but is not
+  proof the offset starts a record);
+  reference scanning is capped at 256 MiB of bytes (bases plus line
+  wrapping) and 8 million lines per contig, 512 MiB per analysis, 64 contigs
+  per pair, and 1 MiB per buffered line — everything past those caps is
+  unknown.</li>
 <li><strong><code>SCI-COUNTS-INT</code></strong> — a single-cell <code>.mtx</code>/<code>.mtx.gz</code> matrix declares
   real values and a bounded sample (the first 512 values within 1 MiB)
   contains a non-integral entry (likely a log-normalized matrix fed to a
@@ -6297,6 +6309,13 @@ data-inspecting checks below, which read bounded local evidence and report
   larger on disk than the rule's declared memory; the tool may load or
   memory-map it, so the finding is advisory.</li>
 </ul>
+<p>Cohort size and replication are <strong>not</strong> automated (<code>SCI-REPLICATES</code> is
+documentation-only by the issue #1471 scoping decision): one sample per
+group is often a deliberate exploratory or pilot design, and replication
+adequacy depends on the assay and the question — check it as the author.
+<code>SCI-DESEQ2-MIN-REPLICATES</code> covers only the narrow differential-expression
+configuration where fewer than three replicates makes dispersion estimation
+unreliable.</p>
 <h3 id="benchmark-terms">Benchmark terms<a class="headerlink" href="#benchmark-terms" title="Permanent link">#</a></h3>
 <ul>
 <li><strong>pass@1 / pass@k</strong> — the probability that a single generation (or at

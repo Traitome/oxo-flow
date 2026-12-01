@@ -3169,10 +3169,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#data-inspecting-advisories-sci-ref-naming-sci-counts-int-sci-db-load" class="md-nav__link">
+  <a href="#data-inspecting-advisories-sci-ref-naming-sci-bam-m5-sci-counts-int-sci-db-load" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Data-inspecting advisories (SCI-REF-NAMING / SCI-COUNTS-INT / SCI-DB-LOAD)
+        Data-inspecting advisories (SCI-REF-NAMING / SCI-BAM-M5 / SCI-COUNTS-INT / SCI-DB-LOAD)
       
     </span>
   </a>
@@ -4465,10 +4465,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#data-inspecting-advisories-sci-ref-naming-sci-counts-int-sci-db-load" class="md-nav__link">
+  <a href="#data-inspecting-advisories-sci-ref-naming-sci-bam-m5-sci-counts-int-sci-db-load" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Data-inspecting advisories (SCI-REF-NAMING / SCI-COUNTS-INT / SCI-DB-LOAD)
+        Data-inspecting advisories (SCI-REF-NAMING / SCI-BAM-M5 / SCI-COUNTS-INT / SCI-DB-LOAD)
       
     </span>
   </a>
@@ -4673,10 +4673,11 @@ the execution-time placeholder gate.</p>
 <p>Warnings keep exit code <code>0</code> — only errors fail (the shared CLI exit-code
 contract is documented on <a href="../run/#exit-codes"><code>run</code></a>). <code>validate</code> scopes
 itself to <code>W024</code>, <code>W034</code>, <code>SCI-AGG-RACE</code> (runnability), and the
-data-inspecting advisories <code>SCI-REF-NAMING</code> / <code>SCI-COUNTS-INT</code> /
-<code>SCI-DB-LOAD</code> (local evidence; see below). The full best-practice sweep
-remains <a href="../lint/"><code>lint</code></a>'s job, and the <code>warnings</code> array carries only
-runnability warnings and the non-blocking data advisories. At run time the corresponding
+data-inspecting advisories <code>SCI-REF-NAMING</code> / <code>SCI-BAM-M5</code> /
+<code>SCI-COUNTS-INT</code> / <code>SCI-DB-LOAD</code> (local evidence; see below). The full
+best-practice sweep remains <a href="../lint/"><code>lint</code></a>'s job, and the <code>warnings</code> array
+carries only runnability warnings and the non-blocking data advisories. At
+run time the corresponding
 unbound-placeholder WARN is emitted once per (instance, placeholder):
 the multiple render sites within one instance (output pattern + command)
 collapse to a single line — the double-print the issue reporter saw —
@@ -4737,20 +4738,39 @@ the parent workflow's fan-out domains. <code>dry-run</code> still prints the ful
 scientific-preflight sweep; among the static rules <code>validate</code> surfaces
 only this runnability-relevant code, plus the data-inspecting advisories
 below.</p>
-<h3 id="data-inspecting-advisories-sci-ref-naming-sci-counts-int-sci-db-load">Data-inspecting advisories (SCI-REF-NAMING / SCI-COUNTS-INT / SCI-DB-LOAD)<a class="headerlink" href="#data-inspecting-advisories-sci-ref-naming-sci-counts-int-sci-db-load" title="Permanent link">#</a></h3>
-<p>When the workflow is loaded from a file, <code>validate</code> also runs the three
-<strong>advisory</strong> data checks from the <a href="../../reference/diagnostics-engine/#7-data-inspecting-advisories-issue-1471-wave-1">scientific preflight catalog</a>:</p>
+<h3 id="data-inspecting-advisories-sci-ref-naming-sci-bam-m5-sci-counts-int-sci-db-load">Data-inspecting advisories (SCI-REF-NAMING / SCI-BAM-M5 / SCI-COUNTS-INT / SCI-DB-LOAD)<a class="headerlink" href="#data-inspecting-advisories-sci-ref-naming-sci-bam-m5-sci-counts-int-sci-db-load" title="Permanent link">#</a></h3>
+<p>When the workflow is loaded from a file, <code>validate</code> also runs the four
+<strong>advisory</strong> data checks from the <a href="../../reference/diagnostics-engine/#7-data-inspecting-advisories-issue-1471-waves-12">scientific preflight catalog</a>:</p>
 <ul>
 <li><code>SCI-REF-NAMING</code> — a reference FASTA <code>.fai</code> and a BAM <code>@SQ</code> or VCF
   <code>##contig</code> used by the same rule disagree on canonical chromosome
   spelling (<code>chr1</code> vs <code>1</code>).</li>
+<li><code>SCI-BAM-M5</code> — a BAM header <code>@SQ</code> line's <code>M5</code> checksum disagrees with the
+  MD5 of the declared reference contig (the SAM/htslib <code>samtools dict</code>
+  convention: uppercase bases after removing every byte outside printable
+  ASCII, <code>0x21</code>–<code>0x7E</code>), case-insensitively. Only contigs with a well-formed
+  tag and a readable reference <code>.fa</code> + <code>.fai</code> are compared. The index offset
+  passes a <strong>cheap ownership heuristic</strong> — it must be non-zero and the
+  preceding byte must be a newline — which rejects a mid-line stale or
+  hand-edited offset but cannot prove the offset starts a record (a
+  line-aligned stale offset also follows a sequence-line newline). The check
+  scans at most 256 MiB of reference bytes (bases plus line wrapping) and
+  8 million FASTA lines per contig, 512 MiB per analysis, and 64 contigs per
+  pair, with at most 1 MiB buffered per line; everything past those caps is
+  unknown.</li>
 <li><code>SCI-COUNTS-INT</code> — a <code>.mtx</code> input's <code>real</code> values sample as
   non-integral (a log-normalized matrix fed to a count-expecting tool).</li>
 <li><code>SCI-DB-LOAD</code> — a STAR genome index or Kraken2 database directory is
   larger than the rule's declared memory.</li>
 </ul>
-<p>They read local evidence only: bounded header/metadata reads and a
-symlink-safe, entry-capped directory walk, with no network and no write.
+<p>They read local evidence only: bounded header/metadata reads, the capped
+reference checksumming above, and a symlink-safe, entry-capped directory
+walk, with no network and no write. Evidence files are opened first and the
+<strong>open handle</strong> is checked (<code>fstat</code>) for a regular file; on Unix the open is
+non-blocking, so a FIFO cannot block. Windows named-pipe evidence reads are
+<strong>not</strong> covered by that non-blocking guard (the non-Unix open has no
+portable non-blocking flag, and Windows is source-compatible only in this
+repo); that residual is untested.
 Missing, placeholder-bearing, truncated, non-regular (FIFO/device), or
 malformed evidence yields <strong>no finding</strong> (unknown never fails), so a
 checkout without the data keeps today's validate output byte-identical;
