@@ -39,7 +39,7 @@
     },
     {
       "id": "fingerprint.script_content",
-      "description": "Editing a script body in place invalidates the completed rule and fails the workflow-lock check, while an unchanged script keeps it completed; derived by a two-run probe of the built binary (issue #1486 A1). The probe also regenerates and clean-checks the lock and requires an in-place edit to exit 2 with LOCK-008.",
+      "description": "Editing a script body in place invalidates the completed rule and fails the workflow-lock check, while an unchanged script keeps it completed; derived by a two-run probe of the built binary (issue #1486 A1). The probe uses an interpreter-led declaration (`bash scripts/gen.sh`), regenerates and clean-checks the lock (which must pin the script file, not the interpreter token), and requires an in-place edit to exit 2 with LOCK-008.",
       "source": {
         "kind": "cli_script_fingerprint_probe",
         "binary": "target/debug/oxo-flow"

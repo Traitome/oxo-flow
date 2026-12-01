@@ -157,40 +157,134 @@ const TOOL_INDEX_KEYS: &[(&str, &str)] = &[
     ("gatk", "gatk_dict"),
 ];
 
-/// Statically resolvable script-file paths a rule's `script` field declares,
-/// resolved against `base_dir` (issue #1486 E2).
+/// The one script file a rule's `script` declaration executes.
 ///
-/// Mirrors the D001 candidate model exactly — one shared definition, so
-/// `validate`/`lint` and `test --deep` can never disagree: a bare first token
-/// (`script = "scripts/gen.py --arg"`), or the script argument of a plain
-/// interpreter invocation (`script = "python scripts/gen.py"`). A token still
-/// carrying an engine placeholder or glob after `{config.*}` expansion is
-/// resolved only at run time, so it is not statically checkable and yields
-/// nothing. Returned as `(declared token, resolved path)` pairs.
+/// Issue #1486 (A1): the declaration is a command form, not always a bare
+/// path — `python scripts/gen.py`, `bash scripts/x.sh`, and
+/// `/usr/bin/env python scripts/x.py` all execute the script file after the
+/// interpreter. The rule fingerprint, the workflow lock, and the plan-time
+/// existence check must agree on WHICH file that is, so all three call this
+/// resolver. `interpreter_script_candidates` (the D001 model) supplies the
+/// script argument for interpreter-led forms; a bare first token is the
+/// file itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScriptTarget {
+    /// The interpreter token for an interpreter-led declaration (`python`,
+    /// `bash`, `Rscript`, …); `None` for a bare script path.
+    pub interpreter: Option<String>,
+    /// The script-file token as declared (no interpreter, no arguments).
+    pub path: String,
+}
+
+impl ScriptTarget {
+    /// Whether the script file can be resolved without shell expansion: no
+    /// engine placeholder/wildcard, no `$`/backtick/quote/`~` expansion, and
+    /// no shell operator. A dynamic token is left alone by every consumer
+    /// (no content digest, no lock pin, no existence error) — the shell
+    /// resolves it at execution, so a static probe would be guessing.
+    #[must_use]
+    pub fn is_static(&self) -> bool {
+        is_static_script_token(&self.path)
+    }
+}
+
+/// Resolve the script file a `script =` declaration runs (issue #1486).
+///
+/// - `scripts/gen.py --arg` → `scripts/gen.py`
+/// - `python scripts/gen.py` / `bash scripts/x.sh` → the argument after the
+///   interpreter and its flags
+/// - `/usr/bin/env python scripts/x.py` → the same, through the `env` wrapper
+/// - a form with no identifiable script argument (`python -m module`,
+///   `bash -c 'inline'`) → `None` (unsupported; never hard-failed)
 #[must_use]
-pub fn declared_script_paths(
-    script: &str,
+pub(crate) fn script_target(declared: &str) -> Option<ScriptTarget> {
+    let declared = declared.trim();
+    let first = declared.split_whitespace().next()?;
+    if first.is_empty() {
+        return None;
+    }
+    if INTERPRETERS.contains(&first) || is_env_wrapper(first) {
+        let path = interpreter_script_candidates(declared).into_iter().next()?;
+        let interpreter = if is_env_wrapper(first) {
+            declared
+                .split_whitespace()
+                .skip(1)
+                .find(|token| INTERPRETERS.contains(token))
+                .map(str::to_string)
+        } else {
+            Some(first.to_string())
+        };
+        return Some(ScriptTarget { interpreter, path });
+    }
+    Some(ScriptTarget {
+        interpreter: None,
+        path: first.to_string(),
+    })
+}
+
+/// `env` as a command word (bare or path-qualified, e.g. `/usr/bin/env`): an
+/// interpreter wrapper, not the script itself.
+fn is_env_wrapper(token: &str) -> bool {
+    token == "env" || token.ends_with("/env")
+}
+
+/// A token that names a concrete file without shell expansion (issue
+/// #1486): no engine placeholder, glob, `$VAR`/backtick/quote/`~` expansion,
+/// or shell operator. Anything else is dynamic — resolved by the shell at
+/// execution, so the engine must not statically check, fingerprint, or pin
+/// it (a working `$PWD/…` workflow must not be blocked or fail closed).
+fn is_static_script_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.chars().any(|c| {
+            matches!(
+                c,
+                '{' | '}'
+                    | '*'
+                    | '?'
+                    | '['
+                    | ']'
+                    | '$'
+                    | '`'
+                    | '\''
+                    | '"'
+                    | '~'
+                    | '\\'
+                    | ';'
+                    | '&'
+                    | '|'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '='
+            )
+        })
+}
+
+/// The declared script file of `rule` that does not exist under `base_dir`
+/// (issue #1486 E2), or `None` when the rule declares no script, the
+/// declaration names no statically identifiable file (`python -m module`,
+/// `$PWD/scripts/x.sh`, `~/scripts/x.sh`, a wildcard/placeholder), or the
+/// file exists.
+///
+/// A `scratch = true` rule is exempt: its relative scripts anchor to the run
+/// workdir (executor semantics), which a plan-time check cannot know.
+#[must_use]
+pub(crate) fn missing_script_file(
+    rule: &Rule,
     vars: &HashMap<String, String>,
     base_dir: &Path,
-) -> Vec<(String, PathBuf)> {
-    let expanded = expand_config(script, vars);
-    let mut candidates: Vec<String> = Vec::new();
-    let first = expanded.split_whitespace().next().unwrap_or("");
-    // `script = "python scripts/x.py"` is legal (executed as a command);
-    // only a non-interpreter first token is a bare path.
-    if is_resolvable_path(first) && !INTERPRETERS.contains(&first) {
-        candidates.push(first.to_string());
+) -> Option<(String, PathBuf)> {
+    let script = rule.script.as_deref()?;
+    if rule.scratch {
+        return None;
     }
-    candidates.extend(interpreter_script_candidates(&expanded));
-    let mut seen = HashSet::new();
-    candidates
-        .into_iter()
-        .filter(|path| seen.insert(path.clone()))
-        .map(|path| {
-            let resolved = resolve_path(&path, base_dir);
-            (path, resolved)
-        })
-        .collect()
+    let target = script_target(&expand_config(script, vars))?;
+    if !target.is_static() {
+        return None;
+    }
+    let resolved = resolve_path(&target.path, base_dir);
+    (!resolved.exists()).then_some((target.path, resolved))
 }
 
 /// Declared `script =` files that do not exist on disk (issue #1486 E2): the
@@ -199,15 +293,17 @@ pub fn declared_script_paths(
 /// Returns `(rule, declared path)` pairs in workflow order. Same gate stance
 /// as the missing-input and pixi-manifest preflights: a rule whose `when` is
 /// statically false under the current config, or whose scatter fan-out is
-/// empty, cannot run this time and is not reported.
+/// empty, cannot run this time and is not reported. Dynamic tokens and
+/// interpreter-less forms are skipped by `missing_script_file`, never
+/// hard-failed.
 #[must_use]
 pub fn missing_script_files(config: &WorkflowConfig, base_dir: &Path) -> Vec<(String, String)> {
     let vars = config_vars(config);
     let mut missing = Vec::new();
     for rule in &config.rules {
-        let Some(script) = rule.script.as_deref() else {
+        if rule.script.is_none() {
             continue;
-        };
+        }
         if rule.when.as_deref().is_some_and(|when| {
             !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
                 when,
@@ -221,10 +317,8 @@ pub fn missing_script_files(config: &WorkflowConfig, base_dir: &Path) -> Vec<(St
         if config.scatter_fan_out_is_empty(rule) {
             continue;
         }
-        for (declared, path) in declared_script_paths(script, &vars, base_dir) {
-            if !path.exists() {
-                missing.push((rule.name.clone(), declared));
-            }
+        if let Some((declared, _)) = missing_script_file(rule, &vars, base_dir) {
+            missing.push((rule.name.clone(), declared));
         }
     }
     missing
@@ -232,6 +326,22 @@ pub fn missing_script_files(config: &WorkflowConfig, base_dir: &Path) -> Vec<(St
 
 /// Compute deep checks on a raw (unexpanded) workflow config.
 pub fn compute_deep_check(config: &WorkflowConfig, base_dir: &Path) -> DeepCheckReport {
+    compute_deep_check_with_bases(config, base_dir, base_dir)
+}
+
+/// [`compute_deep_check`] with a separate root for `script =` files (issue
+/// #1486, review): a run anchors relative script paths to the workflow
+/// directory whenever `--workdir` differs (`process.rs`'s
+/// `build_execution_command_with_root`), while shell commands run with cwd =
+/// `base_dir`. `test --deep --workdir` passes the workflow directory as
+/// `script_base`, so D001 judges a script with the same base the executor
+/// uses. A `scratch = true` rule is the exception: its scripts anchor to the
+/// run workdir, so it keeps `base_dir`.
+pub fn compute_deep_check_with_bases(
+    config: &WorkflowConfig,
+    base_dir: &Path,
+    script_base: &Path,
+) -> DeepCheckReport {
     let vars = config_vars(config);
     let mut report = DeepCheckReport::default();
     // Deduplicate by (code, path): a shared script referenced by five rules
@@ -280,22 +390,33 @@ pub fn compute_deep_check(config: &WorkflowConfig, base_dir: &Path) -> DeepCheck
             .unwrap_or_else(|| "system".to_string());
 
         // 1. Script files (D001, error).
-        let mut script_candidates: Vec<String> = Vec::new();
+        //
+        // The `script =` file resolves against the workflow directory
+        // whenever the run workdir differs (executor anchoring), except a
+        // scratch rule, whose scripts anchor to the run workdir. Shell
+        // interpreter invocations run with cwd = base_dir, so they keep the
+        // run base. One shared resolver (`script_target`) decides which file
+        // a declaration executes, so D001, E025/W045, the fingerprint, and
+        // the lock can never disagree (issue #1486).
+        let script_base = if rule.scratch { base_dir } else { script_base };
         if let Some(script) = rule.script.as_deref() {
             let expanded = expand_config(script, &vars);
-            let first = expanded.split_whitespace().next().unwrap_or("");
-            // `script = "python scripts/x.py"` is legal (executed as a
-            // command); only a non-interpreter first token is a bare path.
-            if is_resolvable_path(first) && !INTERPRETERS.contains(&first) {
-                script_candidates.push(first.to_string());
+            if let Some(target) = script_target(&expanded)
+                && target.is_static()
+            {
+                check_script_path(
+                    &mut report,
+                    &mut seen,
+                    script_base,
+                    &target.path,
+                    &rule.name,
+                );
             }
-            script_candidates.extend(interpreter_script_candidates(&expanded));
         }
         if let Some(shell) = rule.shell.as_deref() {
-            script_candidates.extend(interpreter_script_candidates(&expand_config(shell, &vars)));
-        }
-        for path in script_candidates {
-            check_script_path(&mut report, &mut seen, base_dir, &path, &rule.name);
+            for path in interpreter_script_candidates(&expand_config(shell, &vars)) {
+                check_script_path(&mut report, &mut seen, base_dir, &path, &rule.name);
+            }
         }
 
         // 2. Environment definition files (D002, warning).
@@ -934,6 +1055,125 @@ mod tests {
              output = [\"results/qc.txt\"]\nscript = \"scripts/missing_qc.py\"\n");
         let config = WorkflowConfig::parse(&toml).unwrap();
         assert!(missing_script_files(&config, dir.path()).is_empty());
+    }
+
+    #[test]
+    fn script_target_resolves_bare_and_interpreter_forms() {
+        let bare = script_target("scripts/gen.py --out x.txt").expect("bare path");
+        assert_eq!(bare.interpreter.as_deref(), None);
+        assert_eq!(bare.path, "scripts/gen.py");
+        assert!(bare.is_static());
+
+        let py = script_target("python scripts/gen.py").expect("interpreter + script");
+        assert_eq!(py.interpreter.as_deref(), Some("python"));
+        assert_eq!(py.path, "scripts/gen.py");
+
+        let bash = script_target("bash scripts/x.sh").expect("bash + script");
+        assert_eq!(bash.interpreter.as_deref(), Some("bash"));
+        assert_eq!(bash.path, "scripts/x.sh");
+
+        // `/usr/bin/env` is an interpreter wrapper, not the script itself.
+        let env = script_target("/usr/bin/env python scripts/x.py").expect("env wrapper");
+        assert_eq!(env.interpreter.as_deref(), Some("python"));
+        assert_eq!(env.path, "scripts/x.py");
+
+        // No identifiable script argument: never guessed at.
+        assert!(script_target("python -m missing_module").is_none());
+        assert!(script_target("bash -c 'echo hi'").is_none());
+        assert!(script_target("   ").is_none());
+    }
+
+    #[test]
+    fn script_target_marks_shell_expanded_tokens_dynamic() {
+        for declared in [
+            "$PWD/scripts/gen.sh",
+            "~/scripts/gen.sh",
+            "scripts/{sample}.py",
+            "scripts/gen*.sh",
+            "\"scripts/gen.sh\"",
+        ] {
+            let target = script_target(declared).expect("a bare path token");
+            assert!(
+                !target.is_static(),
+                "{declared} must be treated as dynamic (shell-expanded)"
+            );
+        }
+        // An interpreter-led dynamic token has no static script argument at
+        // all — the same "do not guess" outcome.
+        assert!(script_target("python $PWD/x.py").is_none());
+    }
+
+    #[test]
+    fn missing_script_files_skips_dynamic_and_unsupported_declarations() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = wf(r#"[[rules]]
+name = "dollar"
+output = ["a.txt"]
+script = "$PWD/scripts/gen.sh"
+
+[[rules]]
+name = "home"
+output = ["b.txt"]
+script = "~/scripts/gen.sh"
+
+[[rules]]
+name = "module"
+output = ["c.txt"]
+script = "python -m missing_module"
+
+[[rules]]
+name = "wild"
+output = ["d.txt"]
+script = "scripts/{sample}.sh"
+"#);
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        assert!(
+            missing_script_files(&config, dir.path()).is_empty(),
+            "dynamic/unsupported declarations must not hard-fail"
+        );
+    }
+
+    #[test]
+    fn missing_script_files_skips_scratch_rules() {
+        // A scratch rule's relative scripts anchor to the run workdir, which
+        // a plan-time check cannot know.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = wf(
+            "[[rules]]\nname = \"scratchy\"\noutput = [\"a.txt\"]\nscratch = true\n\
+             script = \"scripts/missing.sh\"\n",
+        );
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        assert!(missing_script_files(&config, dir.path()).is_empty());
+    }
+
+    #[test]
+    fn deep_check_script_base_is_separate_from_command_base() {
+        // Review finding: the executor anchors `script =` to the workflow
+        // directory when --workdir differs, so D001 must judge it there even
+        // though shell commands run from the workdir.
+        let workflow_dir = tempfile::tempdir().unwrap();
+        let workdir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(workflow_dir.path().join("scripts")).unwrap();
+        std::fs::write(workflow_dir.path().join("scripts/x.sh"), "#!/bin/sh\n").unwrap();
+        let toml =
+            wf("[[rules]]\nname = \"gen\"\noutput = [\"a.txt\"]\nscript = \"scripts/x.sh\"\n");
+        let config = WorkflowConfig::parse(&toml).unwrap();
+
+        // Script in the workflow dir: D001 passes even with a different
+        // workdir (the executor runs it from there).
+        let report = compute_deep_check_with_bases(&config, workdir.path(), workflow_dir.path());
+        assert!(findings_of(&report, "D001").is_empty(), "{report:?}");
+
+        // Script only in the workdir: D001 fails, matching what run does.
+        std::fs::remove_file(workflow_dir.path().join("scripts/x.sh")).unwrap();
+        std::fs::create_dir_all(workdir.path().join("scripts")).unwrap();
+        std::fs::write(workdir.path().join("scripts/x.sh"), "#!/bin/sh\n").unwrap();
+        let report = compute_deep_check_with_bases(&config, workdir.path(), workflow_dir.path());
+        assert_eq!(
+            findings_of(&report, "D001").len(),
+            1,
+            "the workflow-dir script is missing even though the workdir has one: {report:?}"
+        );
     }
 
     #[test]

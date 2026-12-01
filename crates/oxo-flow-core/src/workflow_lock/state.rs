@@ -112,7 +112,16 @@ impl LockState {
                     .rules
                     .iter()
                     .find(|candidate| candidate.name == rule)
-                    .and_then(|candidate| candidate.script.as_deref())
+                    .and_then(|candidate| {
+                        // A scratch rule's relative scripts anchor to the run
+                        // workdir (executor semantics), which a lock has no
+                        // way to know; pin nothing rather than unresolved.
+                        if candidate.scratch {
+                            None
+                        } else {
+                            candidate.script.as_deref()
+                        }
+                    })
                     .and_then(|declared| {
                         locked_script(declared, workflow_path, &config_vars, &mut script_cache)
                     });
@@ -150,13 +159,15 @@ impl LockState {
 ///
 /// `{config.*}` expands first — the same values the executor bakes into a
 /// config-routed path (`{config.scripts_dir}/gen.py`) at run time — and the
-/// first whitespace token is the file the executor runs (the rest are its
-/// arguments). A path still carrying a runtime placeholder or wildcard
-/// (`scripts/{sample}.py`) cannot be resolved before execution, so it pins
-/// nothing — the workflow content hash still covers the declaration itself.
-/// A declared-but-unreadable file pins the `unresolved` sentinel rather than
-/// nothing, so verification never reads unknown as a match. No workflow path
-/// means no base to resolve relative scripts against (nothing is pinned).
+/// shared resolver picks the file the declaration executes: a bare first
+/// token, or the script argument after an interpreter (`python x.py`,
+/// `bash x.sh`, `/usr/bin/env python x.py`). Unsupported forms (`python -m
+/// module`, inline `bash -c`) and dynamic tokens (`$PWD/…`, `~/…`, quotes,
+/// wildcards) pin **nothing** — the shell resolves them at execution and the
+/// workflow content hash still covers the declaration, so an unpinnable
+/// script must not become a permanently unresolved lock. A statically
+/// declared-but-unreadable file pins the `unresolved` sentinel rather than
+/// nothing, so verification never reads unknown as a match.
 /// `cache` memoizes the digest per resolved path across the rule set.
 fn locked_script(
     declared: &str,
@@ -166,14 +177,14 @@ fn locked_script(
 ) -> Option<LockedScript> {
     let base = crate::parent_dir(workflow_path?);
     let expanded = crate::executor::checkpoint::expand_config_in_path(declared, config_vars);
-    let token = expanded.split_whitespace().next()?;
-    if token.is_empty() || token.contains('{') {
+    let target = crate::deep_check::script_target(&expanded)?;
+    if !target.is_static() {
         return None;
     }
-    let path = if Path::new(token).is_absolute() {
-        PathBuf::from(token)
+    let path = if Path::new(&target.path).is_absolute() {
+        PathBuf::from(&target.path)
     } else {
-        base.join(token)
+        base.join(&target.path)
     };
     let content_sha256 = cache
         .entry(path.clone())
@@ -183,7 +194,7 @@ fn locked_script(
         })
         .clone();
     Some(LockedScript {
-        declared: token.to_string(),
+        declared: target.path,
         content_sha256,
     })
 }

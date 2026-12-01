@@ -215,6 +215,149 @@ fn missing_script_is_a_plan_time_error() {
     assert!(!stderr(&lint).contains("W045"), "{}", stderr(&lint));
 }
 
+/// HIGH review: an interpreter-prefixed declaration (`bash scripts/gen.sh`)
+/// executes the argument, so the fingerprint and lock must follow that file —
+/// editing it re-executes the rule and fails the lock (regeneration verifies
+/// clean; no permanent `unresolved` on the `bash` token).
+#[test]
+fn interpreter_prefixed_script_edit_invalidates_and_lock_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    fs::write(
+        dir.path().join("scripts/gen.sh"),
+        "#!/bin/sh\necho V1 > out.txt\n",
+    )
+    .unwrap();
+    let workflow = dir.path().join("wf.oxoflow");
+    fs::write(
+        &workflow,
+        WORKFLOW.replace("scripts/gen.sh", "bash scripts/gen.sh"),
+    )
+    .unwrap();
+
+    let run1 = run(dir.path(), &["run", "wf.oxoflow"]);
+    assert!(run1.status.success(), "{}", stderr(&run1));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "V1\n"
+    );
+    let skipped = run(dir.path(), &["run", "wf.oxoflow"]);
+    assert!(
+        stderr(&skipped).contains("already completed"),
+        "{}",
+        stderr(&skipped)
+    );
+
+    let lock = run(dir.path(), &["lock", "wf.oxoflow"]);
+    assert_eq!(
+        lock.status.code(),
+        Some(0),
+        "lock generation must succeed: {}",
+        stderr(&lock)
+    );
+    let lock_text = fs::read_to_string(dir.path().join("oxo-flow.lock")).unwrap();
+    assert!(
+        lock_text.contains("\"declared\": \"scripts/gen.sh\""),
+        "the lock must pin the interpreter's script file, not the interpreter: {lock_text}"
+    );
+    assert!(
+        !lock_text.contains("unresolved"),
+        "a readable interpreter-prefixed script must never pin unresolved: {lock_text}"
+    );
+
+    fs::write(
+        dir.path().join("scripts/gen.sh"),
+        "#!/bin/sh\necho V2-EDITED > out.txt\n",
+    )
+    .unwrap();
+    let drift = run(dir.path(), &["lock", "--check", "wf.oxoflow"]);
+    assert_eq!(
+        drift.status.code(),
+        Some(2),
+        "editing the resolved script must fail the check: {}",
+        stderr(&drift)
+    );
+    assert!(stderr(&drift).contains("LOCK-008"), "{}", stderr(&drift));
+
+    let rerun = run(dir.path(), &["run", "wf.oxoflow"]);
+    assert!(rerun.status.success(), "{}", stderr(&rerun));
+    assert!(
+        stderr(&rerun).contains("rule definition changed"),
+        "{}",
+        stderr(&rerun)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "V2-EDITED\n"
+    );
+
+    // Regeneration pins the new content and checks clean.
+    assert_eq!(
+        run(dir.path(), &["lock", "wf.oxoflow"]).status.code(),
+        Some(0)
+    );
+    let clean = run(dir.path(), &["lock", "--check", "wf.oxoflow"]);
+    assert_eq!(clean.status.code(), Some(0), "{}", stderr(&clean));
+}
+
+/// MEDIUM review: a shell-expanded script token (`$PWD/…`) executes today;
+/// it must not hard-fail `validate`/`lint`, must not receive a content tag,
+/// and must be omitted (not pinned `unresolved`) in the lock so a working
+/// workflow is never blocked forever.
+#[test]
+fn dynamic_script_path_is_not_hard_failed_or_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    fs::write(
+        dir.path().join("scripts/gen.sh"),
+        "#!/bin/sh\necho V1 > out.txt\n",
+    )
+    .unwrap();
+    let workflow = dir.path().join("wf.oxoflow");
+    fs::write(
+        &workflow,
+        WORKFLOW.replace("scripts/gen.sh", "$PWD/scripts/gen.sh"),
+    )
+    .unwrap();
+
+    let validate = run(dir.path(), &["validate", "wf.oxoflow"]);
+    assert!(
+        validate.status.success(),
+        "a dynamic script token must not be a plan-time error: {}",
+        stderr(&validate)
+    );
+    let lint = run(dir.path(), &["lint", "wf.oxoflow"]);
+    assert!(
+        !stderr(&lint).contains("W045"),
+        "a dynamic script token must not warn W045: {}",
+        stderr(&lint)
+    );
+
+    let run1 = run(dir.path(), &["run", "wf.oxoflow"]);
+    assert!(
+        run1.status.success(),
+        "the shell-expanded script must execute: {}",
+        stderr(&run1)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "V1\n"
+    );
+
+    assert_eq!(
+        run(dir.path(), &["lock", "wf.oxoflow"]).status.code(),
+        Some(0)
+    );
+    let lock_text = fs::read_to_string(dir.path().join("oxo-flow.lock")).unwrap();
+    assert!(
+        !lock_text.contains("\"script\""),
+        "a dynamic script path must not be pinned (and must not be unresolved): {lock_text}"
+    );
+    assert!(!lock_text.contains("unresolved"), "{lock_text}");
+    let check = run(dir.path(), &["lock", "--check", "wf.oxoflow"]);
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+}
+
 /// A1's CI-gate companion: the workflow lock pins the script's content, so
 /// `lock --check` and `run --locked` refuse an in-place edit (LOCK-008)
 /// instead of reporting the workflow unchanged.

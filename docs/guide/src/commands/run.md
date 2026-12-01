@@ -1419,9 +1419,18 @@ compares them against the current workflow:
   Editing a script file in place re-executes the rules that use it (the
   probe behind the `fingerprint.script_content` docs claim edits the script
   between two runs and requires the rule to run again); the same edit fails
-  `lock --check` / `run --locked` as `LOCK-008`. Script paths that still
-  carry a runtime placeholder or wildcard (`scripts/{sample}.py`) are
-  expanded per instance, so their content is not statically fingerprintable.
+  `lock --check` / `run --locked` as `LOCK-008`. The declaration may be
+  interpreter-led (`script = "python scripts/gen.py"`,
+  `bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`): the fingerprint
+  and lock follow the script argument, not the interpreter token. A
+  shell-expanded token (`$PWD/…`, `~/…`, quotes) or a form with no
+  identifiable script file (`python -m module`) is left to the shell — no
+  content tag and no lock pin (never a permanently `unresolved` lock).
+  Wildcard/`{config.*}` expansion happens before the fingerprint in a run
+  (`expand_wildcards` → change detection), so each expanded per-instance
+  script path **is** content-checked; only the as-authored declaration seen
+  by `validate`/`lint` and the workflow lock cannot resolve a wildcard
+  statically.
   Checkpoints written before the content tagging lack these digests,
   so the first run after that upgrade re-runs rules with file-backed
   environments and rules with readable scripts once (the same

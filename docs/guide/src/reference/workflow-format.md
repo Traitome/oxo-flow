@@ -1124,14 +1124,21 @@ script = "scripts/analysis.py --min-quality {params.q}"
 interpreter = "python3" # Optional: overrides auto-detection
 ```
 
-The first whitespace token is the script file; the rest are its arguments.
-The file is part of the rule's identity: the engine fingerprints its
-**content** as well as its path, so an in-place edit re-executes the rule
-on the next run, and the workflow lock pins the same digest (`LOCK-008`
-on drift). A script path carrying a runtime placeholder
-(`scripts/{sample}.py`) is expanded per instance and is not statically
-fingerprinted or existence-checked; a static path that does not exist is
-a plan-time error (`validate` E025, lint W045).
+The script file is the first token, or — for an interpreter-led
+declaration (`python scripts/gen.py`, `bash scripts/x.sh`,
+`/usr/bin/env python scripts/x.py`) — the script argument after the
+interpreter; the remaining tokens (and the interpreter itself) are the
+command prefix/arguments. The file is part of the rule's identity: the
+engine fingerprints its **content** as well as its path, so an in-place
+edit re-executes the rule on the next run, and the workflow lock pins the
+same digest (`LOCK-008` on drift). A shell-expanded token (`$PWD/…`,
+`~/…`, quotes) or a form with no identifiable script file
+(`python -m module`) is dynamic: it gets no content tag, no lock pin, and
+no existence error. Wildcard/config expansion runs before a run
+fingerprints the rule, so expanded per-instance script files are
+content-checked; the as-authored wildcard declaration seen by
+`validate`/`lint` and the lock is not statically resolvable. A static path
+that does not exist is a plan-time error (`validate` E025, lint W045).
 
 **Interpreter Detection Order:**
 

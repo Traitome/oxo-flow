@@ -2488,35 +2488,31 @@ pub fn lint_format(
         // W045 (issue #1486 E2): the lint mirror of E025 — a `script =` file
         // that does not exist deterministically fails the rule at execution
         // (`python: can't open file`), yet the workflow validated green.
-        // Candidates come from the same D001 model `test --deep` uses; a
-        // placeholder/glob path is resolved only at run time and stays
-        // silent. Warning here (validate reports the hard error E025) for
-        // the same reason W040 mirrors E022: lint stays advisory.
-        if let (Some(base), Some(script)) = (script_base, rule.script.as_deref())
+        // The shared resolver decides which file an interpreter-led
+        // declaration executes; a dynamic token (`$PWD/…`, `~/…`, a
+        // wildcard) or an interpreter-less form is skipped rather than
+        // guessed at. Warning here (validate reports the hard error E025)
+        // for the same reason W040 mirrors E022: lint stays advisory.
+        if let (Some(base), Some(_script)) = (script_base, rule.script.as_deref())
             && !can_never_run
             && !config.scatter_fan_out_is_empty(rule)
+            && let Some((declared, resolved)) =
+                crate::deep_check::missing_script_file(rule, &script_vars, base)
         {
-            for (declared, resolved) in
-                crate::deep_check::declared_script_paths(script, &script_vars, base)
-            {
-                if resolved.exists() {
-                    continue;
-                }
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Warning,
-                    message: format!(
-                        "script file '{declared}' declared by rule '{}' does not exist — the rule fails at execution",
-                        rule.name
-                    ),
-                    rule: Some(rule.name.clone()),
-                    code: "W045".to_string(),
-                    suggestion: Some(format!(
-                        "create {} (resolved relative to the workflow directory) or correct the rule's `script` path — `validate` reports the same condition as E025",
-                        resolved.display()
-                    )),
-                    coercion_rule: None,
-                });
-            }
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                message: format!(
+                    "script file '{declared}' declared by rule '{}' does not exist — the rule fails at execution",
+                    rule.name
+                ),
+                rule: Some(rule.name.clone()),
+                code: "W045".to_string(),
+                suggestion: Some(format!(
+                    "create {} (resolved relative to the workflow directory) or correct the rule's `script` path — `validate` reports the same condition as E025",
+                    resolved.display()
+                )),
+                coercion_rule: None,
+            });
         }
 
         // W035: Shell glob reads outside declared inputs. A glob in a
@@ -7321,6 +7317,50 @@ shell = "echo {config.alpha} > {config.results}/done.txt"
                 .iter()
                 .any(|d| d.code == "W045"),
             "a placeholder script path is not statically checkable"
+        );
+    }
+
+    #[test]
+    fn lint_w045_skips_dynamic_and_scratch_declarations() {
+        // Review findings: a shell-expanded token ($PWD/…, ~/…, quotes) is
+        // resolved by the shell, and a scratch rule's script anchors to the
+        // run workdir — neither may be hard-checked from the workflow dir.
+        let dir = tempfile::tempdir().unwrap();
+        for script in [
+            "$PWD/scripts/gen.sh",
+            "~/scripts/gen.sh",
+            "\"scripts/gen.sh\"",
+            "python $PWD/scripts/gen.py",
+            "python -m missing_module",
+        ] {
+            let toml = format!(
+                "[workflow]\nname = \"test\"\n\n[[rules]]\nname = \"gen\"\noutput = [\"out.txt\"]\nscript = '{script}'\n"
+            );
+            let config = WorkflowConfig::parse(&toml).unwrap();
+            assert!(
+                !lint_format(&config, Some(dir.path()))
+                    .iter()
+                    .any(|d| d.code == "W045"),
+                "dynamic/unsupported script '{script}' must not raise W045"
+            );
+        }
+
+        let scratch = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            output = ["out.txt"]
+            scratch = true
+            script = "scripts/missing.sh"
+        "#;
+        let config = WorkflowConfig::parse(scratch).unwrap();
+        assert!(
+            !lint_format(&config, Some(dir.path()))
+                .iter()
+                .any(|d| d.code == "W045"),
+            "a scratch rule's script resolves against the run workdir"
         );
     }
 

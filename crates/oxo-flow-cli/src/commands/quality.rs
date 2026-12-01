@@ -705,10 +705,17 @@ pub fn run_deep_check(
         .with_context(|| format!("failed to parse {}", workflow.display()))?;
     // Judge existence from the same base the executor runs rules from:
     // `--workdir`, or the workflow file's directory (issue #68 semantics).
+    // `script =` paths are the exception the executor anchors differently:
+    // relative scripts anchor to the workflow directory whenever the run
+    // workdir differs (issue #1486 review), so D001 gets that base
+    // separately — `run --workdir wd` and `test --deep --workdir wd` must
+    // agree on whether the script exists.
     let base_dir = workdir
         .map(Path::to_path_buf)
         .unwrap_or_else(|| oxo_flow_core::parent_dir(workflow).to_path_buf());
-    let report = oxo_flow_core::deep_check::compute_deep_check(&config, &base_dir);
+    let script_base = oxo_flow_core::parent_dir(workflow);
+    let report =
+        oxo_flow_core::deep_check::compute_deep_check_with_bases(&config, &base_dir, script_base);
 
     print_deep_console(&report);
 

@@ -113,7 +113,10 @@ def source_cli_script_fingerprint_probe(spec: dict) -> dict[str, str]:
     workflow = (
         '[workflow]\nname = "script-fingerprint-probe"\nversion = "1.0.0"\n\n'
         '[[rules]]\nname = "gen"\noutput = ["out.txt"]\n'
-        'script = "scripts/gen.sh"\n'
+        # Interpreter-led on purpose: the probe locks the review fix that
+        # `script = "bash scripts/gen.sh"` fingerprints/pins the SCRIPT, not
+        # the interpreter token.
+        'script = "bash scripts/gen.sh"\n'
     )
     with tempfile.TemporaryDirectory(prefix="oxoflow-claim-script-") as tmp:
         work = Path(tmp)
@@ -167,6 +170,16 @@ def source_cli_script_fingerprint_probe(spec: dict) -> dict[str, str]:
         if '"script"' not in lock_text or "content_sha256" not in lock_text:
             raise ClaimError(
                 "the workflow lock does not pin the declared script content"
+            )
+        if '"declared": "scripts/gen.sh"' not in lock_text:
+            raise ClaimError(
+                "the lock pinned the interpreter token instead of the script "
+                "file its declaration executes"
+            )
+        if "unresolved" in lock_text:
+            raise ClaimError(
+                "a readable interpreter-led script must never pin an "
+                "unresolved sentinel"
             )
         clean = probe("lock", "--check", "wf.oxoflow")
         if clean.returncode != 0:

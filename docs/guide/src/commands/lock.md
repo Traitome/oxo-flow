@@ -66,11 +66,24 @@ The document is canonical, key-sorted JSON with the format tag
 - the content digest of each rule's statically resolvable `script` file
   (issue #1486 A1). The declared path alone cannot see an in-place body
   edit, which would otherwise leave the workflow "unchanged" while the
-  executed code moved. Scripts are pinned as a `script` entry on the
-  rule: `{declared, content_sha256}` (a missing/unreadable file records
-  `unresolved`). A `script` path that still carries a runtime placeholder
-  or wildcard (`scripts/{sample}.py`) is expanded per instance at run time
-  and is pinned only through the workflow content hash;
+  executed code moved. The pinned file is the one the declaration runs: a
+  bare path, or the script argument of an interpreter-led declaration
+  (`python scripts/gen.py`, `bash scripts/x.sh`,
+  `/usr/bin/env python scripts/x.py`). Scripts are pinned as a `script`
+  entry on the rule: `{declared, content_sha256}` (a statically declared
+  but unreadable file records `unresolved`). A dynamic token (`$PWD/…`,
+  `~/…`, quotes, or a wildcard/`{config.*}` still carrying a placeholder
+  after expansion), an interpreter-led form with no script argument
+  (`python -m module`), and a `scratch = true` rule's relative script
+  (anchored to the run workdir, which the lock cannot know) are **not
+  pinned at all** — the shell/run resolves them and the workflow content
+  hash still covers the declaration; pinning `unresolved` would fail
+  `--check` forever for a workflow that runs fine. The `script` entry is
+  additive within `oxo-flow.lock/v1` (no format-tag bump): a lock written
+  before the entry existed fails closed with `LOCK-008` for a script rule
+  until regenerated, and an older engine that does not know the field
+  rejects a lock containing it as an unknown field (`LOCK-007`) — generate
+  and verify locks with the same engine generation;
 - `lock_digest` — SHA-256 over the canonical document excluding the digest
   field itself, so an edit to a pinned field — or an injected unknown field
   (unknown fields are rejected as `LOCK-007`) — is detectable. The

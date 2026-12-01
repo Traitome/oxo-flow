@@ -70,6 +70,16 @@
 //! Nothing here runs unless a lock is enforced. A workflow without
 //! `--locked` / `[engine] locked = true` loads, executes, and records exactly
 //! the bytes it recorded before this module existed.
+//!
+//! The per-rule `script` entry (issue #1486) is additive within the
+//! `oxo-flow.lock/v1` format — no format-tag bump. It is omitted for rules
+//! whose declaration is not statically resolvable, so a scriptless
+//! workflow's lock bytes and digest are unchanged. Two upgrade directions
+//! are explicit: a binary that predates the field rejects a lock carrying
+//! it as an unknown field (`LOCK-007`), and a lock written before the field
+//! existed fails closed with `LOCK-008` for a current script rule until it
+//! is regenerated (unknown is never a match). Generate and verify locks
+//! with the same engine generation.
 
 use std::path::{Path, PathBuf};
 

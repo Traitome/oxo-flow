@@ -822,6 +822,110 @@ fn scriptless_lock_carries_no_script_field() {
     );
 }
 
+/// `script = "python scripts/gen.py"` (review finding): the lock pins the
+/// file the interpreter executes, not the `python` token, so an edit is
+/// LOCK-008 and regeneration verifies clean (no permanent unresolved).
+const INTERPRETER_SCRIPT_WORKFLOW: &str = r#"
+[workflow]
+name = "interp-lock"
+version = "1.0"
+
+[[rules]]
+name = "gen"
+output = ["out.txt"]
+script = "python scripts/gen.py --out out.txt"
+"#;
+
+#[test]
+fn interpreter_prefixed_script_is_pinned_by_content() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(dir.path().join("scripts/gen.py"), "print('V1')\n").unwrap();
+    let workflow = write_workflow(dir.path(), INTERPRETER_SCRIPT_WORKFLOW);
+
+    let (lock, state) = generate(&workflow);
+    let pinned = lock.rules["gen"]
+        .script
+        .as_ref()
+        .expect("the interpreter's script argument is pinned");
+    assert_eq!(pinned.declared, "scripts/gen.py");
+    assert!(pinned.content_sha256.starts_with("sha256:"), "{pinned:?}");
+    assert!(verify_lock(&lock, &state).ok(), "fresh lock verifies");
+
+    std::fs::write(dir.path().join("scripts/gen.py"), "print('V2')\n").unwrap();
+    let findings = findings_for(&lock, &workflow);
+    assert!(codes(&findings).contains(&LOCK_008), "{findings:?}");
+
+    // Regeneration pins the new content and checks clean — it must not write
+    // a permanent `unresolved` for the interpreter token.
+    let (relocked, relocked_state) = generate(&workflow);
+    let repinned = relocked.rules["gen"].script.as_ref().expect("still pinned");
+    assert!(
+        !repinned
+            .content_sha256
+            .ends_with(crate::env_lock::ENV_LOCK_UNRESOLVED),
+        "{repinned:?}"
+    );
+    assert!(
+        verify_lock(&relocked, &relocked_state).ok(),
+        "regenerated lock must verify clean"
+    );
+}
+
+#[test]
+fn dynamic_script_path_is_not_pinned_as_unresolved() {
+    // `$PWD/...` is shell-expanded at execution: the lock omits the entry
+    // (the workflow content hash covers the declaration) instead of pinning
+    // `unresolved`, which would fail --check forever.
+    let dir = tempfile::tempdir().unwrap();
+    let workflow = write_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "dynamic-lock"
+version = "1.0"
+
+[[rules]]
+name = "gen"
+output = ["out.txt"]
+script = "$PWD/scripts/gen.sh"
+"#,
+    );
+    let (lock, state) = generate(&workflow);
+    assert!(lock.rules["gen"].script.is_none());
+    assert!(verify_lock(&lock, &state).ok());
+    assert!(
+        !lock
+            .canonical_json()
+            .contains(crate::env_lock::ENV_LOCK_UNRESOLVED),
+        "a dynamic declaration must never pin an unresolved sentinel"
+    );
+}
+
+#[test]
+fn scratch_rule_script_is_not_pinned() {
+    // A scratch rule's relative scripts anchor to the run workdir; the lock
+    // cannot know it, so it pins nothing (never a permanent unresolved).
+    let dir = tempfile::tempdir().unwrap();
+    let workflow = write_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "scratch-lock"
+version = "1.0"
+
+[[rules]]
+name = "gen"
+output = ["out.txt"]
+scratch = true
+script = "scripts/missing.sh"
+"#,
+    );
+    let (lock, state) = generate(&workflow);
+    assert!(lock.rules["gen"].script.is_none());
+    assert!(verify_lock(&lock, &state).ok());
+}
+
 #[test]
 fn credential_key_heuristic_is_conservative() {
     for key in [

@@ -125,10 +125,11 @@ pub struct LockedRule {
     pub declared_software: BTreeMap<String, String>,
     /// Content identity of the rule's declared `script` file, when the
     /// declaration resolves to a static path (issue #1486 A1). Omitted for
-    /// rules without a script and for script paths that still carry a
-    /// runtime placeholder or wildcard (`scripts/{sample}.py`) — those are
-    /// resolved per instance at run time and are pinned only through the
-    /// workflow's content hash.
+    /// rules without a script, dynamic declarations (`$PWD/…`, `~/…`,
+    /// quotes, wildcards), interpreter-less forms with no script argument
+    /// (`python -m module`), and `scratch = true` rules (their relative
+    /// scripts anchor to the run workdir). Those are resolved at execution
+    /// time and are pinned only through the workflow's content hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<LockedScript>,
 }

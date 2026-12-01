@@ -167,9 +167,17 @@ code, and the content fingerprint above already covers it.
 
 `validate` also rejects a `script` file that does not exist at plan time
 (error `E025`, resolved relative to the workflow directory); `lint` reports
-the same condition as warning `W045`. A script path still carrying a
-runtime placeholder (`scripts/{sample}.py`) is resolved per instance at run
-time and is not statically checked or fingerprinted by content.
+the same condition as warning `W045`. The declaration may be interpreter-led
+(`script = "python scripts/gen.py"`, `bash scripts/x.sh`,
+`/usr/bin/env python scripts/x.py`): the fingerprint, the lock, and the
+existence check all follow the script argument, not the interpreter token.
+A shell-expanded token (`$PWD/…`, `~/…`, quotes) and a form with no
+identifiable script file (`python -m module`) are left to the shell — no
+existence error, no content tag, no lock pin. Wildcards and `{config.*}`
+are expanded per instance before a run fingerprints the rule, so each
+expanded script file is content-checked; only the as-authored declaration
+seen by `validate`/`lint` and the workflow lock cannot resolve a wildcard
+statically.
 
 ## Passing Files to Scripts
 
