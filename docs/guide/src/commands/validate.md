@@ -251,7 +251,9 @@ symlink-safe, entry-capped directory walk, with no network and no write.
 Missing, placeholder-bearing, truncated, non-regular (FIFO/device), or
 malformed evidence yields **no finding** (unknown never fails), so a
 checkout without the data keeps today's validate output byte-identical;
-a rule whose static `when` is false is skipped like the static preflight.
+a rule whose static `when` is a context-free decided false is skipped like
+the static preflight (a wildcard/meta-dependent gate is evaluated, not
+skipped).
 Shell evidence is heuristic — a path merely echoed/commented/redirected is
 not consumed data — and evidence resolves relative to the workflow file's
 directory (the submit host for a cluster profile), not `--workdir`.

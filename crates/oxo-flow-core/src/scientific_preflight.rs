@@ -77,13 +77,15 @@ pub fn count_samples(config: &WorkflowConfig) -> usize {
 /// Baked per-instance literals and absence-guard idioms re-evaluate
 /// identically here; `file_exists()` resolves against the workflow root like
 /// everywhere else. Shared by the static checks and the data-inspecting
-/// advisories so both surfaces agree on what can run.
+/// advisories so both surfaces agree on what can run: only a context-free
+/// decided-false counts — a `wildcard.`/`{meta.}` condition may be satisfied
+/// by the expanded instances and is never treated as disabled before
+/// expansion.
 pub(crate) fn rule_is_statically_disabled(config: &WorkflowConfig, rule: &Rule) -> bool {
     rule.when.as_deref().is_some_and(|when| {
-        !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+        crate::executor::process::condition_statically_disabled(
             when,
             &config.config,
-            &std::collections::HashMap::new(),
             config.base_dir(),
         )
     })

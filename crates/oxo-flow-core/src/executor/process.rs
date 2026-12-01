@@ -5777,6 +5777,25 @@ pub fn evaluate_condition_decided_false(
     ) == ConditionVerdict::No
 }
 
+/// Context-independent plan-time gate probe (issues #1070, #1471).
+///
+/// Returns `true` only when the condition is DECIDED false without any
+/// per-instance context. A `wildcard.<key>` comparison reads false with an
+/// absent key even though the expanded instances may satisfy it, and a
+/// `{meta.<column>}` reference is likewise per-instance — neither may be
+/// treated as disabled before expansion. Shared by the expansion-time
+/// dead-consumer probe and the scientific preflight's `when` gate so the
+/// two surfaces cannot disagree on what "statically off" means.
+pub fn condition_statically_disabled(
+    condition: &str,
+    config_values: &HashMap<String, toml::Value>,
+    base_dir: Option<&std::path::Path>,
+) -> bool {
+    !condition.contains("wildcard.")
+        && !condition.contains("{meta.")
+        && evaluate_condition_decided_false(condition, config_values, &HashMap::new(), base_dir)
+}
+
 /// Plan-time evaluation with the run's **pending outputs** (issue #282
 /// review): `pending_outputs` holds the output paths/patterns of every
 /// rule in the workflow. A runtime file-function atom that references one

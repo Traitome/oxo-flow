@@ -78,6 +78,18 @@ output = ["out_bgzf.vcf"]
 shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bgzf.bam -O out_bgzf.vcf"
 
 [[rules]]
+name = "filter_big_vcf"
+input = ["sci_data/ref_naming_mismatch/big.vcf"]
+output = ["filtered_big.vcf"]
+shell = "gatk VariantFiltration -R sci_data/ref_naming_mismatch/ref.fa -V sci_data/ref_naming_mismatch/big.vcf -O filtered_big.vcf"
+
+[[rules]]
+name = "filter_big_vcf_gz"
+input = ["sci_data/ref_naming_mismatch/big.vcf.gz"]
+output = ["filtered_big_gz.vcf"]
+shell = "gatk VariantFiltration -R sci_data/ref_naming_mismatch/ref.fa -V sci_data/ref_naming_mismatch/big.vcf.gz -O filtered_big_gz.vcf"
+
+[[rules]]
 name = "load_counts"
 input = ["sci_data/counts_int_bad/matrix.mtx"]
 output = ["out.txt"]
@@ -117,15 +129,16 @@ fn positive_fixtures_fire_and_every_finding_is_advisory() {
         2,
         "both plain and .mtx.gz evidence must be inspected: {warnings:?}"
     );
-    // The plain BAM, the BGZF BAM, and the gzip VCF are all mismatched, each
-    // against its rule.
+    // The plain BAM, the BGZF BAM, the tiny gzip VCF, and the two
+    // realistically sized VCFs (>1 MiB plain / decompressed) are all
+    // mismatched, each against its rule.
     assert_eq!(
         warnings
             .iter()
             .filter(|w| w.code == "SCI-REF-NAMING")
             .count(),
-        3,
-        "plain BAM, BGZF BAM, and gzip-VCF evidence must all be inspected: {warnings:?}"
+        5,
+        "plain/BGZF BAM and small/big plain+gzip VCF evidence must all be inspected: {warnings:?}"
     );
     for warning in &warnings {
         assert!(
@@ -355,6 +368,52 @@ memory = "1M"
             "the enabled rule must still fire {code}: {found:?}"
         );
     }
+}
+
+#[test]
+fn wildcard_dependent_when_is_not_treated_as_statically_disabled() {
+    // A `when` that reads a wildcard binding cannot be decided before
+    // expansion: with an empty wildcard map it reads false, but the P1
+    // instance satisfies it and runs. The data checks must therefore
+    // evaluate the rule, not skip it.
+    let (dir, _data) = workspace();
+    let toml = r#"
+[workflow]
+name = "sci-data-wildcard-when"
+version = "1.0"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "T1"
+control = "N1"
+
+[[pairs]]
+pair_id = "P2"
+experiment = "T2"
+control = "N2"
+
+[[rules]]
+name = "gated_by_pair"
+when = "wildcard.pair_id == 'P1'"
+input = ["sci_data/counts_int_bad/matrix.mtx"]
+output = ["out/{pair_id}.txt"]
+shell = "python analyze.py sci_data/counts_int_bad/matrix.mtx"
+"#;
+    let config = load_workflow(dir.path(), toml);
+    assert!(
+        codes(&config).contains(&"SCI-COUNTS-INT".to_string()),
+        "a wildcard-dependent gate must not hide a rule that runs: {:?}",
+        codes(&config)
+    );
+
+    // The P1 instance is the one that survives expansion.
+    let mut expanded = config.clone();
+    expanded.expand_wildcards().expect("expand pair fan-out");
+    assert!(
+        expanded.rules.iter().any(|r| r.name.contains("P1")),
+        "the P1 instance must run: {:?}",
+        expanded.rules.iter().map(|r| &r.name).collect::<Vec<_>>()
+    );
 }
 
 #[test]

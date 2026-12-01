@@ -48,16 +48,24 @@ use crate::scientific_catalog::sci_codes;
 use crate::scientific_preflight::ScientificWarning;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-/// Maximum compressed / plain bytes read from one evidence file. Headers and
-/// the first Matrix Market values live at the front of the file; a BAM/VCF
-/// header larger than this is treated as unknown.
+/// Maximum compressed / plain bytes read from one evidence file prefix.
+/// `.fai` indexes, BAM headers (decompressed through [`MAX_DECOMPRESSED_BYTES`]),
+/// and the first Matrix Market values live at the front of the file; evidence
+/// beyond this window is unknown. VCF headers are streamed separately under
+/// [`MAX_VCF_HEADER_BYTES`], so a large VCF body is never read.
 pub const MAX_EVIDENCE_READ_BYTES: u64 = 1024 * 1024;
 
-/// Maximum decompressed bytes retained from a gzip/BGZF evidence file.
+/// Maximum decompressed bytes retained from a gzip/BGZF evidence file prefix.
 pub const MAX_DECOMPRESSED_BYTES: u64 = 1024 * 1024;
+
+/// Maximum bytes streamed while looking for a VCF header terminator
+/// (`#CHROM`). The header is read incrementally, so a real multi-hundred-MB
+/// VCF is inspected from its front; a header that does not terminate within
+/// this cap is unknown.
+pub const MAX_VCF_HEADER_BYTES: usize = 4 * 1024 * 1024;
 
 /// Maximum distinct evidence files inspected per analysis. Beyond this
 /// budget every further path is unknown — a pathological workflow cannot
@@ -296,19 +304,24 @@ fn collect_rule_tokens(
     tokens
 }
 
-/// Read at most [`MAX_EVIDENCE_READ_BYTES`] from the front of a regular
-/// file, reporting whether the whole file fit the window.
+/// Open an evidence file only when it is a regular file.
 ///
-/// The stat-first regular-file gate mirrors `WorkflowConfig::from_file`
-/// (issue #714): opening a writer-less FIFO blocks forever, so a FIFO,
-/// device, directory, or dangling symlink is unknown before any read.
-fn read_prefix(path: &Path) -> Option<(Vec<u8>, bool)> {
+/// The stat-first gate mirrors `WorkflowConfig::from_file` (issue #714):
+/// opening a writer-less FIFO blocks forever, so a FIFO, device, directory,
+/// or dangling symlink is unknown before any read.
+fn open_regular_file(path: &Path) -> Option<File> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() {
         return None;
     }
+    File::open(path).ok()
+}
+
+/// Read at most [`MAX_EVIDENCE_READ_BYTES`] from the front of a regular
+/// file, reporting whether the whole file fit the window.
+fn read_prefix(path: &Path) -> Option<(Vec<u8>, bool)> {
     let cap = MAX_EVIDENCE_READ_BYTES as usize;
-    let file = File::open(path).ok()?;
+    let file = open_regular_file(path)?;
     let mut bytes = Vec::new();
     let _ = file
         .take(MAX_EVIDENCE_READ_BYTES + 1)
@@ -442,32 +455,60 @@ fn parse_bam_header(bytes: &[u8]) -> Option<Vec<String>> {
 }
 
 /// Contig IDs from a VCF header (`##contig=<ID=...>`), plain or
-/// gzip/BGZF-compressed. A header without `##contig` lines is unknown.
+/// gzip/BGZF-compressed.
+///
+/// The file is streamed to its `#CHROM` header terminator, so a real
+/// multi-hundred-MB VCF is inspected from its front and never read whole.
+/// A file that ends (or exceeds [`MAX_VCF_HEADER_BYTES`]) before `#CHROM`,
+/// or a header with no `##contig` lines, is unknown.
 fn read_vcf_contigs(path: &Path) -> Option<Vec<String>> {
-    let text = read_text_evidence(path)?;
+    let mut file = open_regular_file(path)?;
+    let mut magic = [0u8; 2];
+    let read = file.read(&mut magic).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let gzip = read == 2 && magic == [0x1f, 0x8b];
+    let reader: Box<dyn BufRead> = if gzip {
+        Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(file)))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+    parse_vcf_contigs(reader, MAX_VCF_HEADER_BYTES)
+}
+
+/// Shared VCF header parser over a streaming reader.
+fn parse_vcf_contigs(mut reader: impl BufRead, cap: usize) -> Option<Vec<String>> {
     let mut names = Vec::new();
-    for line in text.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.starts_with("#CHROM") {
+    let mut line = Vec::new();
+    let mut scanned = 0usize;
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line).ok()?;
+        if read == 0 {
+            // EOF before the header terminator: the header is incomplete.
+            return None;
+        }
+        scanned = scanned.saturating_add(read);
+        if scanned > cap {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim_end_matches(['\n', '\r']);
+        if text.starts_with("#CHROM") {
             break;
         }
-        if let Some(rest) = line.strip_prefix("##contig=<") {
-            for field in rest.split(',') {
-                if let Some(id) = field.strip_prefix("ID=") {
-                    let id = id.trim_matches('"').trim_end_matches('>');
-                    if !id.is_empty() {
-                        names.push(id.to_string());
-                    }
-                    break;
+        if let Some(rest) = text.strip_prefix("##contig=<") {
+            if names.len() < MAX_CONTIGS
+                && let Some(id) = rest.split(',').find_map(|field| field.strip_prefix("ID="))
+            {
+                let id = id.trim_matches('"').trim_end_matches('>');
+                if !id.is_empty() {
+                    names.push(id.to_string());
                 }
             }
-        } else if !line.starts_with('#') {
+        } else if !text.starts_with('#') {
             // Data began before a header terminator: the header is not
             // trustworthy — unknown rather than a partial verdict.
             return None;
-        }
-        if names.len() >= MAX_CONTIGS {
-            break;
         }
     }
     if names.is_empty() { None } else { Some(names) }
@@ -1157,6 +1198,27 @@ mod tests {
         // No chromosome expected to align -> unknown, never a verdict.
         let transcriptome = vec!["ENST0001".to_string()];
         assert!(naming_mismatch(&reference, &transcriptome).is_empty());
+    }
+
+    #[test]
+    fn vcf_header_streams_past_the_evidence_window() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/sci_data/ref_naming_mismatch");
+        assert_eq!(
+            read_vcf_contigs(&root.join("big.vcf")).expect("plain >1 MiB VCF header"),
+            vec!["1".to_string(), "2".to_string()],
+            "a real-sized VCF body must not prevent reading its header"
+        );
+        assert_eq!(
+            read_vcf_contigs(&root.join("big.vcf.gz"))
+                .expect("gzip >1 MiB-decompressed VCF header"),
+            vec!["1".to_string(), "2".to_string()],
+            "gzip streaming must stop at #CHROM, not wait for the whole body"
+        );
+        assert!(
+            read_vcf_contigs(&root.join("truncated.vcf")).is_none(),
+            "a header that ends before #CHROM is unknown"
+        );
     }
 
     #[test]

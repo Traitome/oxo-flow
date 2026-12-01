@@ -1822,24 +1822,21 @@ impl WorkflowConfig {
         // Issue #1070: a consumer whose own `when` is already DECIDED-false
         // at plan time never executes — its dropped expand_inputs entries
         // are dead because the consumer is dead, not because planning
-        // failed. Probe with an empty wildcard map: only a config-only
-        // `when` can be decided here (a wildcard term reads "false" with
-        // absent keys without being decided), mirroring the term gate the
-        // fanned branches use before recording when-skips.
+        // failed. The shared probe treats only a context-free decided-false
+        // as disabled (a wildcard/meta-dependent `when` may be satisfied by
+        // the expanded instances), mirroring the term gate the fanned
+        // branches use before recording when-skips.
         let config_values: HashMap<String, toml::Value> = self
             .config
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let consumer_gate_off = rule.when.as_deref().is_some_and(|when| {
-            !when.contains("wildcard.")
-                && !when.contains("{meta.")
-                && crate::executor::process::evaluate_condition_decided_false(
-                    when,
-                    &config_values,
-                    &HashMap::new(),
-                    self.base_dir.as_deref(),
-                )
+            crate::executor::process::condition_statically_disabled(
+                when,
+                &config_values,
+                self.base_dir.as_deref(),
+            )
         });
         for exp in &rule.expand_inputs {
             // `{meta.<column>}` inside an expand_inputs pattern is never
