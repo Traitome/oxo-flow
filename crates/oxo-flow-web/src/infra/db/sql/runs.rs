@@ -2,10 +2,10 @@
 //!
 //! These statements were hand-mirrored between `sqlite.rs` and `postgres.rs`
 //! with only the bind markers differing. Each builder here produces the same
-//! SQL text both backends used, rendered for the requested [`SqlDialect`];
-//! callers keep their existing bind values and order.
+//! SQL text both backends used, rendered for the requested
+//! [`SqlPlaceholder`]; callers keep their existing bind values and order.
 
-use super::{SqlDialect, placeholder_list};
+use super::{SqlPlaceholder, placeholder_list};
 use crate::infra::db::models;
 
 /// Columns written by every run insert (plain and guarded), in bind order.
@@ -27,12 +27,31 @@ pub(crate) const RUN_INSERT_COLUMNS: &str = "id, user_id, pipeline_id, pipeline_
 /// Run statuses that count as live for admission and lease guards.
 pub(crate) const RUN_LIVE_STATUSES_SQL: &str = "('queued', 'running', 'paused')";
 
-/// Run statuses that are terminal — final and never overwritable.
+/// Render a status set as a quoted SQL `IN (...)` list.
 ///
-/// Must agree with [`models::is_terminal_run_status`], the Rust predicate the
-/// handlers use; `terminal_status_list_matches_the_rust_predicate` pins the
-/// agreement so the SQL filter cannot drift from the code.
-pub(crate) const RUN_TERMINAL_STATUSES_SQL: &str = "('completed', 'failed', 'cancelled')";
+/// The values are internal constants, never user input, so direct quoting is
+/// safe; a unit test pins the terminal list to the one Rust array.
+fn quoted_status_list(statuses: &[&str]) -> String {
+    format!(
+        "({})",
+        statuses
+            .iter()
+            .map(|status| format!("'{status}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+/// Render the terminal status set ([`models::TERMINAL_RUN_STATUSES`]) as a
+/// quoted SQL `IN (...)` list.
+///
+/// This is the ONE place the terminal set becomes SQL: `record_run_terminal`'s
+/// `NOT IN` predicate and the latest-terminal-run lookup both render from the
+/// same Rust array, so adding or removing a terminal status is a one-line
+/// change that cannot leave a stale SQL literal behind.
+pub(crate) fn terminal_statuses_sql() -> String {
+    quoted_status_list(&models::TERMINAL_RUN_STATUSES)
+}
 
 /// Number of bound values in [`RUN_INSERT_COLUMNS`], derived from the one
 /// list so the placeholders and the binds cannot drift when a column is
@@ -42,17 +61,35 @@ fn run_insert_value_count() -> usize {
 }
 
 /// Build the unguarded run insert used by `create_run`.
-pub(crate) fn plain_run_insert_sql(dialect: SqlDialect) -> String {
+pub(crate) fn plain_run_insert_sql(dialect: SqlPlaceholder) -> String {
     let values = placeholder_list(dialect, 1, run_insert_value_count());
     format!("INSERT INTO runs ({RUN_INSERT_COLUMNS}) VALUES ({values})")
+}
+
+/// Guard column for [`guarded_run_insert_sql`] — the only two scopes the
+/// admission guard supports. An enum (not a free-form `&str`) means no caller
+/// can interpolate an arbitrary identifier into the statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunGuardColumn {
+    Workdir,
+    PipelineId,
+}
+
+impl RunGuardColumn {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Workdir => "workdir",
+            Self::PipelineId => "pipeline_id",
+        }
+    }
 }
 
 /// Build the guarded run insert shared by the workdir and pipeline claims.
 ///
 /// The insert names the row values followed by one guard value; the statement
-/// only lands while no live run matches `guard_column`. `placeholder(i)`
-/// yields the dialect's bind marker for the 1-based i-th canonical value (see
-/// [`SqlDialect`]).
+/// only lands while no live run matches the guard column.
+/// [`SqlPlaceholder::placeholder`] yields the dialect's bind marker for the
+/// 1-based i-th canonical value.
 ///
 /// The `NOT EXISTS` predicate handles the ordinary case; the `ON CONFLICT DO
 /// NOTHING` clause is what makes the claim atomic under PostgreSQL READ
@@ -65,9 +102,10 @@ pub(crate) fn plain_run_insert_sql(dialect: SqlDialect) -> String {
 ///
 /// A loser inserts zero rows either way and callers map that to the
 /// documented `409 RUN_NOT_TERMINAL`.
-pub(crate) fn guarded_run_insert_sql(dialect: SqlDialect, guard_column: &str) -> String {
+pub(crate) fn guarded_run_insert_sql(dialect: SqlPlaceholder, guard: RunGuardColumn) -> String {
     let value_count = run_insert_value_count();
     let values = placeholder_list(dialect, 1, value_count);
+    let guard_column = guard.as_str();
     // The guard value is bound after every row value.
     let guard = dialect.placeholder(value_count + 1);
     format!(
@@ -106,7 +144,7 @@ impl RunStatusWrite {
 }
 
 /// Build the unconditional status update used by `update_run_status`.
-pub(crate) fn update_run_status_sql(dialect: SqlDialect, write: RunStatusWrite) -> String {
+pub(crate) fn update_run_status_sql(dialect: SqlPlaceholder, write: RunStatusWrite) -> String {
     let status = dialect.placeholder(1);
     let phase = dialect.placeholder(2);
     match write {
@@ -135,7 +173,7 @@ pub(crate) fn update_run_status_sql(dialect: SqlDialect, write: RunStatusWrite) 
 /// `running` target), id, then the `origin_count` admissible origins — the
 /// same order both backends have always bound.
 pub(crate) fn transition_run_status_sql(
-    dialect: SqlDialect,
+    dialect: SqlPlaceholder,
     write: RunStatusWrite,
     origin_count: usize,
 ) -> String {
@@ -181,14 +219,27 @@ pub(crate) fn transition_run_status_sql(
 }
 
 /// Build the first-terminal-write-wins update (`record_run_terminal`).
-pub(crate) fn record_run_terminal_sql(dialect: SqlDialect) -> String {
+pub(crate) fn record_run_terminal_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "UPDATE runs SET status = {}, phase = {}, finished_at = {} \
-         WHERE id = {} AND status NOT IN {RUN_TERMINAL_STATUSES_SQL}",
+         WHERE id = {} AND status NOT IN {}",
         dialect.placeholder(1),
         dialect.placeholder(2),
         dialect.placeholder(3),
-        dialect.placeholder(4)
+        dialect.placeholder(4),
+        terminal_statuses_sql()
+    )
+}
+
+/// Build the latest-terminal-run lookup for a saved pipeline
+/// (`get_latest_terminal_run_for_pipeline`). Renders the terminal set from
+/// [`models::TERMINAL_RUN_STATUSES`], so it cannot carry a stale copy.
+pub(crate) fn latest_terminal_run_for_pipeline_sql(dialect: SqlPlaceholder) -> String {
+    format!(
+        "SELECT status, finished_at FROM runs WHERE pipeline_id = {} \
+         AND status IN {} ORDER BY created_at DESC LIMIT 1",
+        dialect.placeholder(1),
+        terminal_statuses_sql()
     )
 }
 
@@ -197,7 +248,7 @@ pub(crate) fn record_run_terminal_sql(dialect: SqlDialect) -> String {
 /// The spawner also (re)takes ownership: a queued row created before the
 /// lease migration, or inserted by a previous process in a rolling upgrade,
 /// is adopted by the process that actually starts the CLI (issue #1402).
-pub(crate) fn mark_run_running_sql(dialect: SqlDialect) -> String {
+pub(crate) fn mark_run_running_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "UPDATE runs SET status = 'running', phase = 'executing', started_at = {}, \
          owner_instance = {}, heartbeat_at = {} WHERE id = {} AND status = 'queued'",
@@ -214,7 +265,7 @@ pub(crate) fn mark_run_running_sql(dialect: SqlDialect) -> String {
 /// heartbeat is older than `stale_before` may be claimed. The instance id is
 /// referenced twice; PostgreSQL reuses `$1`, SQLite receives it as two `?`
 /// binds (matching each driver's historical bind count).
-pub(crate) fn claim_run_owner_sql(dialect: SqlDialect) -> String {
+pub(crate) fn claim_run_owner_sql(dialect: SqlPlaceholder) -> String {
     let instance = dialect.placeholder(1);
     format!(
         "UPDATE runs SET owner_instance = {instance}, heartbeat_at = {} \
@@ -228,7 +279,7 @@ pub(crate) fn claim_run_owner_sql(dialect: SqlDialect) -> String {
 }
 
 /// Build the heartbeat renewal for a non-empty batch of `run_count` runs.
-pub(crate) fn heartbeat_runs_sql(dialect: SqlDialect, run_count: usize) -> String {
+pub(crate) fn heartbeat_runs_sql(dialect: SqlPlaceholder, run_count: usize) -> String {
     debug_assert!(run_count > 0, "heartbeat_runs skips an empty batch");
     format!(
         "UPDATE runs SET heartbeat_at = {} \
@@ -246,7 +297,7 @@ pub(crate) fn heartbeat_runs_sql(dialect: SqlDialect, run_count: usize) -> Strin
 /// RFC 3339 with a fixed `+00:00` suffix), so lexicographic ordering is
 /// chronological ordering here. Self-owned rows are included; the reaper
 /// filters the ones it is still monitoring.
-pub(crate) fn stale_run_leases_sql(dialect: SqlDialect) -> String {
+pub(crate) fn stale_run_leases_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
          WHERE status IN {RUN_LIVE_STATUSES_SQL} \
@@ -259,17 +310,17 @@ pub(crate) fn stale_run_leases_sql(dialect: SqlDialect) -> String {
 }
 
 /// Build the run-by-id lookup (`get_run`).
-pub(crate) fn get_run_sql(dialect: SqlDialect) -> String {
+pub(crate) fn get_run_sql(dialect: SqlPlaceholder) -> String {
     format!("SELECT * FROM runs WHERE id = {}", dialect.placeholder(1))
 }
 
 /// Build the run-pid lookup (`get_run_pid`).
-pub(crate) fn get_run_pid_sql(dialect: SqlDialect) -> String {
+pub(crate) fn get_run_pid_sql(dialect: SqlPlaceholder) -> String {
     format!("SELECT pid FROM runs WHERE id = {}", dialect.placeholder(1))
 }
 
 /// Build the pid update (`update_run_pid`).
-pub(crate) fn update_run_pid_sql(dialect: SqlDialect) -> String {
+pub(crate) fn update_run_pid_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "UPDATE runs SET pid = {} WHERE id = {}",
         dialect.placeholder(1),
@@ -278,7 +329,7 @@ pub(crate) fn update_run_pid_sql(dialect: SqlDialect) -> String {
 }
 
 /// Build the cancellation probe (`is_run_cancelled`).
-pub(crate) fn is_run_cancelled_sql(dialect: SqlDialect) -> String {
+pub(crate) fn is_run_cancelled_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "SELECT COUNT(*) FROM runs WHERE id = {} AND status = 'cancelled'",
         dialect.placeholder(1)
@@ -287,7 +338,7 @@ pub(crate) fn is_run_cancelled_sql(dialect: SqlDialect) -> String {
 
 /// Build the status-agnostic artifact-note update
 /// (`record_artifacts_incomplete`, issue #1112 / audit RB-05).
-pub(crate) fn record_artifacts_incomplete_sql(dialect: SqlDialect) -> String {
+pub(crate) fn record_artifacts_incomplete_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "UPDATE runs SET artifacts_incomplete = {} WHERE id = {}",
         dialect.placeholder(1),
@@ -296,7 +347,7 @@ pub(crate) fn record_artifacts_incomplete_sql(dialect: SqlDialect) -> String {
 }
 
 /// Build the compensating run-row delete (`delete_run`, RB-03 / #1131).
-pub(crate) fn delete_run_sql(dialect: SqlDialect) -> String {
+pub(crate) fn delete_run_sql(dialect: SqlPlaceholder) -> String {
     format!("DELETE FROM runs WHERE id = {}", dialect.placeholder(1))
 }
 
@@ -329,11 +380,35 @@ mod sql_text_tests {
     }
 
     #[test]
-    fn terminal_status_list_matches_the_rust_predicate() {
-        assert_eq!(
-            RUN_TERMINAL_STATUSES_SQL,
-            "('completed', 'failed', 'cancelled')"
+    fn terminal_status_sql_is_rendered_from_the_one_rust_array() {
+        let rendered = terminal_statuses_sql();
+        // The rendered set is derived from the array, value for value: adding
+        // a status to `TERMINAL_RUN_STATUSES` changes the SQL without a second
+        // literal to edit.
+        let expected = format!(
+            "({})",
+            models::TERMINAL_RUN_STATUSES
+                .iter()
+                .map(|status| format!("'{status}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
+        assert_eq!(rendered, expected);
+        assert_eq!(
+            rendered.matches('\'').count(),
+            models::TERMINAL_RUN_STATUSES.len() * 2,
+            "exactly one quoted token per terminal status"
+        );
+        // Membership in the rendered SQL agrees with the Rust predicate for a
+        // broad candidate set — including a status that is NOT terminal today.
+        let listed = |status: &str| {
+            let token = format!("'{status}'");
+            rendered
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .split(", ")
+                .any(|entry| entry == token)
+        };
         for status in [
             "",
             "queued",
@@ -343,27 +418,38 @@ mod sql_text_tests {
             "failed",
             "cancelled",
             "success",
+            "timed_out",
         ] {
-            let listed = RUN_TERMINAL_STATUSES_SQL.contains(&format!("'{status}'"));
             assert_eq!(
-                listed,
+                listed(status),
                 models::is_terminal_run_status(status),
                 "status {status:?}"
             );
         }
+        // Every dependent statement renders the same set.
+        assert!(
+            record_run_terminal_sql(SqlPlaceholder::QuestionMark)
+                .contains(&format!("NOT IN {rendered}")),
+            "record_run_terminal must render the shared terminal list"
+        );
+        assert!(
+            latest_terminal_run_for_pipeline_sql(SqlPlaceholder::DollarNumber)
+                .contains(&format!("status IN {rendered}")),
+            "latest-terminal lookup must render the shared terminal list"
+        );
     }
 
     #[test]
     fn plain_insert_renders_each_value_once_in_column_order() {
         assert_sql(
-            plain_run_insert_sql(SqlDialect::Sqlite),
+            plain_run_insert_sql(SqlPlaceholder::QuestionMark),
             "INSERT INTO runs (id, user_id, pipeline_id, pipeline_snapshot, workflow_name, \
              status, phase, dry_run, pid, workdir, config_overrides, artifacts_incomplete, \
              cluster_id, started_at, finished_at, created_at, owner_instance, heartbeat_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         );
         assert_sql(
-            plain_run_insert_sql(SqlDialect::Postgres),
+            plain_run_insert_sql(SqlPlaceholder::DollarNumber),
             "INSERT INTO runs (id, user_id, pipeline_id, pipeline_snapshot, workflow_name, \
              status, phase, dry_run, pid, workdir, config_overrides, artifacts_incomplete, \
              cluster_id, started_at, finished_at, created_at, owner_instance, heartbeat_at) \
@@ -375,7 +461,7 @@ mod sql_text_tests {
     #[test]
     fn guarded_insert_binds_the_guard_after_the_row_values() {
         assert_sql(
-            guarded_run_insert_sql(SqlDialect::Sqlite, "workdir"),
+            guarded_run_insert_sql(SqlPlaceholder::QuestionMark, RunGuardColumn::Workdir),
             "INSERT INTO runs (id, user_id, pipeline_id, pipeline_snapshot, workflow_name, \
              status, phase, dry_run, pid, workdir, config_overrides, artifacts_incomplete, \
              cluster_id, started_at, finished_at, created_at, owner_instance, heartbeat_at) \
@@ -384,7 +470,7 @@ mod sql_text_tests {
              AND status IN ('queued', 'running', 'paused')) ON CONFLICT DO NOTHING",
         );
         assert_sql(
-            guarded_run_insert_sql(SqlDialect::Postgres, "pipeline_id"),
+            guarded_run_insert_sql(SqlPlaceholder::DollarNumber, RunGuardColumn::PipelineId),
             "INSERT INTO runs (id, user_id, pipeline_id, pipeline_snapshot, workflow_name, \
              status, phase, dry_run, pid, workdir, config_overrides, artifacts_incomplete, \
              cluster_id, started_at, finished_at, created_at, owner_instance, heartbeat_at) \
@@ -392,6 +478,22 @@ mod sql_text_tests {
              $16, $17, $18 \
              WHERE NOT EXISTS (SELECT 1 FROM runs WHERE pipeline_id = $19 \
              AND status IN ('queued', 'running', 'paused')) ON CONFLICT DO NOTHING",
+        );
+    }
+
+    #[test]
+    fn guard_column_is_an_enum_not_a_free_form_identifier() {
+        // The only interpolated identifier is the guard column; the enum makes
+        // the set of possible columns exhaustive and internal.
+        assert_eq!(RunGuardColumn::Workdir.as_str(), "workdir");
+        assert_eq!(RunGuardColumn::PipelineId.as_str(), "pipeline_id");
+        assert!(
+            guarded_run_insert_sql(SqlPlaceholder::QuestionMark, RunGuardColumn::Workdir)
+                .contains("WHERE NOT EXISTS (SELECT 1 FROM runs WHERE workdir = ?")
+        );
+        assert!(
+            guarded_run_insert_sql(SqlPlaceholder::DollarNumber, RunGuardColumn::PipelineId)
+                .contains("WHERE NOT EXISTS (SELECT 1 FROM runs WHERE pipeline_id = $19")
         );
     }
 
@@ -420,29 +522,29 @@ mod sql_text_tests {
     #[test]
     fn update_run_status_renders_all_three_timestamp_shapes() {
         assert_sql(
-            update_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Terminal),
+            update_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Terminal),
             "UPDATE runs SET status = ?, phase = ?, finished_at = ? WHERE id = ?",
         );
         assert_sql(
-            update_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Starting),
+            update_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Starting),
             "UPDATE runs SET status = ?, phase = ?, \
              started_at = COALESCE(started_at, ?) WHERE id = ?",
         );
         assert_sql(
-            update_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Other),
+            update_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Other),
             "UPDATE runs SET status = ?, phase = ? WHERE id = ?",
         );
         assert_sql(
-            update_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Terminal),
+            update_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Terminal),
             "UPDATE runs SET status = $1, phase = $2, finished_at = $3 WHERE id = $4",
         );
         assert_sql(
-            update_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Starting),
+            update_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Starting),
             "UPDATE runs SET status = $1, phase = $2, \
              started_at = COALESCE(started_at, $3) WHERE id = $4",
         );
         assert_sql(
-            update_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Other),
+            update_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Other),
             "UPDATE runs SET status = $1, phase = $2 WHERE id = $3",
         );
     }
@@ -452,31 +554,31 @@ mod sql_text_tests {
         // The shape from the issue's example (sqlite.rs:1532 / postgres.rs:1297):
         // a non-terminal, non-running target.
         assert_sql(
-            transition_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Other, 2),
+            transition_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Other, 2),
             "UPDATE runs SET status = ?, phase = ? WHERE id = ? AND status IN (?, ?)",
         );
         assert_sql(
-            transition_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Other, 2),
+            transition_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Other, 2),
             "UPDATE runs SET status = $1, phase = $2 WHERE id = $3 AND status IN ($4, $5)",
         );
         assert_sql(
-            transition_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Terminal, 1),
+            transition_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Terminal, 1),
             "UPDATE runs SET status = ?, phase = ?, finished_at = ? \
              WHERE id = ? AND status IN (?)",
         );
         assert_sql(
-            transition_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Terminal, 3),
+            transition_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Terminal, 3),
             "UPDATE runs SET status = $1, phase = $2, finished_at = $3 \
              WHERE id = $4 AND status IN ($5, $6, $7)",
         );
         assert_sql(
-            transition_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Starting, 2),
+            transition_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Starting, 2),
             "UPDATE runs SET status = ?, phase = ?, \
              started_at = COALESCE(started_at, ?) \
              WHERE id = ? AND status IN (?, ?)",
         );
         assert_sql(
-            transition_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Starting, 2),
+            transition_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Starting, 2),
             "UPDATE runs SET status = $1, phase = $2, \
              started_at = COALESCE(started_at, $3) \
              WHERE id = $4 AND status IN ($5, $6)",
@@ -485,27 +587,35 @@ mod sql_text_tests {
 
     #[test]
     fn record_run_terminal_uses_the_shared_terminal_list() {
+        // Deriving the expected list from the same renderer means adding a
+        // status to `TERMINAL_RUN_STATUSES` needs no second edit here; the
+        // renderer itself is pinned against the array above.
+        let terminal = terminal_statuses_sql();
         assert_sql(
-            record_run_terminal_sql(SqlDialect::Sqlite),
-            "UPDATE runs SET status = ?, phase = ?, finished_at = ? \
-             WHERE id = ? AND status NOT IN ('completed', 'failed', 'cancelled')",
+            record_run_terminal_sql(SqlPlaceholder::QuestionMark),
+            &format!(
+                "UPDATE runs SET status = ?, phase = ?, finished_at = ? \
+                 WHERE id = ? AND status NOT IN {terminal}"
+            ),
         );
         assert_sql(
-            record_run_terminal_sql(SqlDialect::Postgres),
-            "UPDATE runs SET status = $1, phase = $2, finished_at = $3 \
-             WHERE id = $4 AND status NOT IN ('completed', 'failed', 'cancelled')",
+            record_run_terminal_sql(SqlPlaceholder::DollarNumber),
+            &format!(
+                "UPDATE runs SET status = $1, phase = $2, finished_at = $3 \
+                 WHERE id = $4 AND status NOT IN {terminal}"
+            ),
         );
     }
 
     #[test]
     fn mark_run_running_keeps_the_queued_guard_and_lease_binds() {
         assert_sql(
-            mark_run_running_sql(SqlDialect::Sqlite),
+            mark_run_running_sql(SqlPlaceholder::QuestionMark),
             "UPDATE runs SET status = 'running', phase = 'executing', started_at = ?, \
              owner_instance = ?, heartbeat_at = ? WHERE id = ? AND status = 'queued'",
         );
         assert_sql(
-            mark_run_running_sql(SqlDialect::Postgres),
+            mark_run_running_sql(SqlPlaceholder::DollarNumber),
             "UPDATE runs SET status = 'running', phase = 'executing', started_at = $1, \
              owner_instance = $2, heartbeat_at = $3 WHERE id = $4 AND status = 'queued'",
         );
@@ -514,14 +624,14 @@ mod sql_text_tests {
     #[test]
     fn claim_run_owner_reuses_the_instance_bind_on_postgres_only() {
         assert_sql(
-            claim_run_owner_sql(SqlDialect::Sqlite),
+            claim_run_owner_sql(SqlPlaceholder::QuestionMark),
             "UPDATE runs SET owner_instance = ?, heartbeat_at = ? \
              WHERE id = ? AND status IN ('queued', 'running', 'paused') \
                AND (owner_instance IS NULL OR owner_instance = ? \
                     OR heartbeat_at IS NULL OR heartbeat_at < ?)",
         );
         assert_sql(
-            claim_run_owner_sql(SqlDialect::Postgres),
+            claim_run_owner_sql(SqlPlaceholder::DollarNumber),
             "UPDATE runs SET owner_instance = $1, heartbeat_at = $2 \
              WHERE id = $3 AND status IN ('queued', 'running', 'paused') \
                AND (owner_instance IS NULL OR owner_instance = $1 \
@@ -532,19 +642,19 @@ mod sql_text_tests {
     #[test]
     fn heartbeat_runs_numbers_the_id_marks_after_the_fixed_binds() {
         assert_sql(
-            heartbeat_runs_sql(SqlDialect::Sqlite, 2),
+            heartbeat_runs_sql(SqlPlaceholder::QuestionMark, 2),
             "UPDATE runs SET heartbeat_at = ? \
              WHERE owner_instance = ? AND status IN ('queued', 'running', 'paused') \
                AND id IN (?, ?)",
         );
         assert_sql(
-            heartbeat_runs_sql(SqlDialect::Postgres, 2),
+            heartbeat_runs_sql(SqlPlaceholder::DollarNumber, 2),
             "UPDATE runs SET heartbeat_at = $1 \
              WHERE owner_instance = $2 AND status IN ('queued', 'running', 'paused') \
                AND id IN ($3, $4)",
         );
         assert_sql(
-            heartbeat_runs_sql(SqlDialect::Postgres, 1),
+            heartbeat_runs_sql(SqlPlaceholder::DollarNumber, 1),
             "UPDATE runs SET heartbeat_at = $1 \
              WHERE owner_instance = $2 AND status IN ('queued', 'running', 'paused') \
                AND id IN ($3)",
@@ -554,7 +664,7 @@ mod sql_text_tests {
     #[test]
     fn stale_run_leases_selects_the_reaper_columns_in_order() {
         assert_sql(
-            stale_run_leases_sql(SqlDialect::Sqlite),
+            stale_run_leases_sql(SqlPlaceholder::QuestionMark),
             "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
              WHERE status IN ('queued', 'running', 'paused') \
                AND owner_instance IS NOT NULL \
@@ -562,7 +672,7 @@ mod sql_text_tests {
              ORDER BY heartbeat_at ASC LIMIT ?",
         );
         assert_sql(
-            stale_run_leases_sql(SqlDialect::Postgres),
+            stale_run_leases_sql(SqlPlaceholder::DollarNumber),
             "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
              WHERE status IN ('queued', 'running', 'paused') \
                AND owner_instance IS NOT NULL \
@@ -574,52 +684,71 @@ mod sql_text_tests {
     #[test]
     fn single_row_lifecycle_statements_render_both_dialects() {
         assert_sql(
-            get_run_sql(SqlDialect::Sqlite),
+            get_run_sql(SqlPlaceholder::QuestionMark),
             "SELECT * FROM runs WHERE id = ?",
         );
         assert_sql(
-            get_run_sql(SqlDialect::Postgres),
+            get_run_sql(SqlPlaceholder::DollarNumber),
             "SELECT * FROM runs WHERE id = $1",
         );
         assert_sql(
-            get_run_pid_sql(SqlDialect::Sqlite),
+            get_run_pid_sql(SqlPlaceholder::QuestionMark),
             "SELECT pid FROM runs WHERE id = ?",
         );
         assert_sql(
-            get_run_pid_sql(SqlDialect::Postgres),
+            get_run_pid_sql(SqlPlaceholder::DollarNumber),
             "SELECT pid FROM runs WHERE id = $1",
         );
         assert_sql(
-            update_run_pid_sql(SqlDialect::Sqlite),
+            update_run_pid_sql(SqlPlaceholder::QuestionMark),
             "UPDATE runs SET pid = ? WHERE id = ?",
         );
         assert_sql(
-            update_run_pid_sql(SqlDialect::Postgres),
+            update_run_pid_sql(SqlPlaceholder::DollarNumber),
             "UPDATE runs SET pid = $1 WHERE id = $2",
         );
         assert_sql(
-            is_run_cancelled_sql(SqlDialect::Sqlite),
+            is_run_cancelled_sql(SqlPlaceholder::QuestionMark),
             "SELECT COUNT(*) FROM runs WHERE id = ? AND status = 'cancelled'",
         );
         assert_sql(
-            is_run_cancelled_sql(SqlDialect::Postgres),
+            is_run_cancelled_sql(SqlPlaceholder::DollarNumber),
             "SELECT COUNT(*) FROM runs WHERE id = $1 AND status = 'cancelled'",
         );
         assert_sql(
-            record_artifacts_incomplete_sql(SqlDialect::Sqlite),
+            record_artifacts_incomplete_sql(SqlPlaceholder::QuestionMark),
             "UPDATE runs SET artifacts_incomplete = ? WHERE id = ?",
         );
         assert_sql(
-            record_artifacts_incomplete_sql(SqlDialect::Postgres),
+            record_artifacts_incomplete_sql(SqlPlaceholder::DollarNumber),
             "UPDATE runs SET artifacts_incomplete = $1 WHERE id = $2",
         );
         assert_sql(
-            delete_run_sql(SqlDialect::Sqlite),
+            delete_run_sql(SqlPlaceholder::QuestionMark),
             "DELETE FROM runs WHERE id = ?",
         );
         assert_sql(
-            delete_run_sql(SqlDialect::Postgres),
+            delete_run_sql(SqlPlaceholder::DollarNumber),
             "DELETE FROM runs WHERE id = $1",
+        );
+    }
+
+    #[test]
+    fn latest_terminal_run_lookup_renders_both_dialects() {
+        let terminal = terminal_statuses_sql();
+        assert_sql(
+            latest_terminal_run_for_pipeline_sql(SqlPlaceholder::QuestionMark),
+            &format!(
+                "SELECT status, finished_at FROM runs WHERE pipeline_id = ? \
+                 AND status IN {terminal} ORDER BY created_at DESC LIMIT 1"
+            ),
+        );
+        assert_sql(
+            latest_terminal_run_for_pipeline_sql(SqlPlaceholder::DollarNumber),
+            &format!(
+                "SELECT status, finished_at FROM runs WHERE pipeline_id = $1 \
+                 AND status IN {terminal} ORDER BY created_at DESC LIMIT 1"
+            ),
         );
     }
 
@@ -627,17 +756,23 @@ mod sql_text_tests {
     fn no_builder_embeds_a_value_literal() {
         // Every dynamic value must ride in a bind: the only quoted tokens a
         // builder may emit are the fixed status/phase literals.
-        let allowed =
-            format!("{RUN_LIVE_STATUSES_SQL}{RUN_TERMINAL_STATUSES_SQL}('running')('executing')");
+        let allowed = format!(
+            "{RUN_LIVE_STATUSES_SQL}{}('running')('executing')",
+            terminal_statuses_sql()
+        );
         for sql in [
-            update_run_status_sql(SqlDialect::Sqlite, RunStatusWrite::Terminal),
-            transition_run_status_sql(SqlDialect::Postgres, RunStatusWrite::Other, 2),
-            record_run_terminal_sql(SqlDialect::Sqlite),
-            mark_run_running_sql(SqlDialect::Postgres),
-            claim_run_owner_sql(SqlDialect::Sqlite),
-            heartbeat_runs_sql(SqlDialect::Postgres, 2),
-            stale_run_leases_sql(SqlDialect::Sqlite),
-            is_run_cancelled_sql(SqlDialect::Postgres),
+            plain_run_insert_sql(SqlPlaceholder::QuestionMark),
+            guarded_run_insert_sql(SqlPlaceholder::DollarNumber, RunGuardColumn::Workdir),
+            guarded_run_insert_sql(SqlPlaceholder::QuestionMark, RunGuardColumn::PipelineId),
+            update_run_status_sql(SqlPlaceholder::QuestionMark, RunStatusWrite::Terminal),
+            transition_run_status_sql(SqlPlaceholder::DollarNumber, RunStatusWrite::Other, 2),
+            record_run_terminal_sql(SqlPlaceholder::QuestionMark),
+            latest_terminal_run_for_pipeline_sql(SqlPlaceholder::DollarNumber),
+            mark_run_running_sql(SqlPlaceholder::DollarNumber),
+            claim_run_owner_sql(SqlPlaceholder::QuestionMark),
+            heartbeat_runs_sql(SqlPlaceholder::DollarNumber, 2),
+            stale_run_leases_sql(SqlPlaceholder::QuestionMark),
+            is_run_cancelled_sql(SqlPlaceholder::DollarNumber),
         ] {
             for token in sql.split('\'').skip(1).step_by(2) {
                 assert!(

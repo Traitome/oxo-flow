@@ -3,11 +3,21 @@
 //!
 //! The admission/release statements were hand-mirrored between `sqlite.rs`
 //! and `postgres.rs`; the PostgreSQL version additionally reuses bind values
-//! (`$2`, `$3`, `$9`), which is exactly what [`SqlDialect`] models. The
+//! (`$2`, `$3`, `$9`), which is exactly what [`SqlPlaceholder`] models. The
 //! generated text keeps each backend's historical binds, so callers keep
 //! their existing bind sequences.
+//!
+//! # Coverage
+//!
+//! The SQL text is unit-tested for both dialects in this module. SQLite
+//! behavior runs unconditionally in the storage unit/integration tests
+//! (`quota_durable.rs`, the `quota_tests` module in `sqlite.rs`). PostgreSQL
+//! behavior is exercised by `tests/postgres_storage_contract.rs` (admission,
+//! replay, release, usage, persisted limits, stale reservations), which is
+//! gated on `OXO_PG_TEST_URL` and therefore runs in CI, not in a local
+//! `make ci` without a PostgreSQL server.
 
-use super::{SqlDialect, placeholder_list, runs::RUN_LIVE_STATUSES_SQL};
+use super::{SqlPlaceholder, placeholder_list, runs::RUN_LIVE_STATUSES_SQL};
 use crate::infra::quota::{QuotaConfig, QuotaUsage};
 
 /// Build the reservation insert that doubles as the idempotency gate.
@@ -16,7 +26,7 @@ use crate::infra::quota::{QuotaConfig, QuotaUsage};
 /// The conflict target is scoped to the one constraint, exactly like the
 /// PostgreSQL statement — a bare `INSERT OR IGNORE` would map ANY constraint
 /// violation to "replay allowed".
-pub(crate) fn reservation_insert_sql(dialect: SqlDialect) -> String {
+pub(crate) fn reservation_insert_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "INSERT INTO quota_reservations \
          (run_id, user_id, threads, memory_mb, created_at) VALUES ({}) \
@@ -44,7 +54,7 @@ pub(crate) fn reservation_insert_sql(dialect: SqlDialect) -> String {
 ///
 /// PostgreSQL renders those as `$1`–`$13` (reusing `$2`, `$3` and `$9`);
 /// SQLite renders each occurrence as `?`, yielding its historical 17 binds.
-pub(crate) fn usage_upsert_sql(dialect: SqlDialect) -> String {
+pub(crate) fn usage_upsert_sql(dialect: SqlPlaceholder) -> String {
     let user = dialect.placeholder(1);
     let threads = dialect.placeholder(2);
     let memory = dialect.placeholder(3);
@@ -89,7 +99,7 @@ pub(crate) fn usage_upsert_sql(dialect: SqlDialect) -> String {
 /// and must not decrement again. It is the transaction's FIRST statement, so
 /// the write lock is taken up front (a read-then-write upgrade can fail with
 /// `SQLITE_BUSY_SNAPSHOT` under a concurrent admission in WAL mode).
-pub(crate) fn reservation_delete_sql(dialect: SqlDialect) -> String {
+pub(crate) fn reservation_delete_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "DELETE FROM quota_reservations WHERE run_id = {} \
          RETURNING user_id, threads, memory_mb",
@@ -101,7 +111,7 @@ pub(crate) fn reservation_delete_sql(dialect: SqlDialect) -> String {
 ///
 /// Canonical values: 1. threads, 2. memory MB, 3. user id. PostgreSQL reuses
 /// `$1`/`$2` for the two `CASE` comparisons; SQLite binds each occurrence.
-pub(crate) fn usage_release_sql(dialect: SqlDialect) -> String {
+pub(crate) fn usage_release_sql(dialect: SqlPlaceholder) -> String {
     let threads = dialect.placeholder(1);
     let memory = dialect.placeholder(2);
     format!(
@@ -118,7 +128,7 @@ pub(crate) fn usage_release_sql(dialect: SqlDialect) -> String {
 
 /// Build the durable counter read. The rolling window is normalized at read
 /// time, so an expired window reports `runs_today = 0` without a write.
-pub(crate) fn usage_select_sql(dialect: SqlDialect) -> String {
+pub(crate) fn usage_select_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "SELECT active_runs, used_threads, used_memory_mb, \
          CASE WHEN window_started_at <= {} THEN 0 ELSE runs_today END \
@@ -129,7 +139,7 @@ pub(crate) fn usage_select_sql(dialect: SqlDialect) -> String {
 }
 
 /// Build the singleton limits upsert.
-pub(crate) fn config_upsert_sql(dialect: SqlDialect) -> String {
+pub(crate) fn config_upsert_sql(dialect: SqlPlaceholder) -> String {
     format!(
         "INSERT INTO quota_config \
          (id, max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day) \
@@ -202,13 +212,13 @@ mod sql_text_tests {
     #[test]
     fn reservation_insert_scopes_the_conflict_target() {
         assert_sql(
-            reservation_insert_sql(SqlDialect::Sqlite),
+            reservation_insert_sql(SqlPlaceholder::QuestionMark),
             "INSERT INTO quota_reservations \
              (run_id, user_id, threads, memory_mb, created_at) VALUES (?, ?, ?, ?, ?) \
              ON CONFLICT (run_id) DO NOTHING",
         );
         assert_sql(
-            reservation_insert_sql(SqlDialect::Postgres),
+            reservation_insert_sql(SqlPlaceholder::DollarNumber),
             "INSERT INTO quota_reservations \
              (run_id, user_id, threads, memory_mb, created_at) \
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT (run_id) DO NOTHING",
@@ -219,7 +229,7 @@ mod sql_text_tests {
     fn usage_upsert_guards_both_the_fresh_row_and_the_increment() {
         // SQLite: anonymous markers in occurrence order (17 binds, unchanged).
         assert_sql(
-            usage_upsert_sql(SqlDialect::Sqlite),
+            usage_upsert_sql(SqlPlaceholder::QuestionMark),
             "INSERT INTO quota_usage \
              (user_id, active_runs, used_threads, used_memory_mb, runs_today, window_started_at) \
              SELECT ?, 1, ?, ?, 1, ? \
@@ -241,7 +251,7 @@ mod sql_text_tests {
         );
         // PostgreSQL: numbered values, reusing $2/$3/$9 exactly as before.
         assert_sql(
-            usage_upsert_sql(SqlDialect::Postgres),
+            usage_upsert_sql(SqlPlaceholder::DollarNumber),
             "INSERT INTO quota_usage \
              (user_id, active_runs, used_threads, used_memory_mb, runs_today, window_started_at) \
              SELECT $1, 1, $2, $3, 1, $4 \
@@ -268,10 +278,12 @@ mod sql_text_tests {
         // SQLite consumes one bind per `?`; PostgreSQL binds canonical
         // values 1..=13 (repeated references reuse a bind).
         assert_eq!(
-            usage_upsert_sql(SqlDialect::Sqlite).matches('?').count(),
+            usage_upsert_sql(SqlPlaceholder::QuestionMark)
+                .matches('?')
+                .count(),
             17
         );
-        let pg = usage_upsert_sql(SqlDialect::Postgres);
+        let pg = usage_upsert_sql(SqlPlaceholder::DollarNumber);
         assert!(pg.contains("$13"));
         assert!(!pg.contains("$14"));
         // 17 occurrences over 13 canonical values: $2, $3 and $9 are reused.
@@ -281,17 +293,17 @@ mod sql_text_tests {
     #[test]
     fn release_statements_reuse_binds_only_on_postgres() {
         assert_sql(
-            reservation_delete_sql(SqlDialect::Sqlite),
+            reservation_delete_sql(SqlPlaceholder::QuestionMark),
             "DELETE FROM quota_reservations WHERE run_id = ? \
              RETURNING user_id, threads, memory_mb",
         );
         assert_sql(
-            reservation_delete_sql(SqlDialect::Postgres),
+            reservation_delete_sql(SqlPlaceholder::DollarNumber),
             "DELETE FROM quota_reservations WHERE run_id = $1 \
              RETURNING user_id, threads, memory_mb",
         );
         assert_sql(
-            usage_release_sql(SqlDialect::Sqlite),
+            usage_release_sql(SqlPlaceholder::QuestionMark),
             "UPDATE quota_usage SET \
                  active_runs = CASE WHEN active_runs > 0 THEN active_runs - 1 ELSE 0 END, \
                  used_threads = CASE WHEN used_threads >= ? THEN used_threads - ? ELSE 0 END, \
@@ -300,7 +312,7 @@ mod sql_text_tests {
              WHERE user_id = ?",
         );
         assert_sql(
-            usage_release_sql(SqlDialect::Postgres),
+            usage_release_sql(SqlPlaceholder::DollarNumber),
             "UPDATE quota_usage SET \
                  active_runs = CASE WHEN active_runs > 0 THEN active_runs - 1 ELSE 0 END, \
                  used_threads = CASE WHEN used_threads >= $1 THEN used_threads - $1 ELSE 0 END, \
@@ -313,13 +325,13 @@ mod sql_text_tests {
     #[test]
     fn usage_read_normalizes_the_window_in_the_select() {
         assert_sql(
-            usage_select_sql(SqlDialect::Sqlite),
+            usage_select_sql(SqlPlaceholder::QuestionMark),
             "SELECT active_runs, used_threads, used_memory_mb, \
              CASE WHEN window_started_at <= ? THEN 0 ELSE runs_today END \
              FROM quota_usage WHERE user_id = ?",
         );
         assert_sql(
-            usage_select_sql(SqlDialect::Postgres),
+            usage_select_sql(SqlPlaceholder::DollarNumber),
             "SELECT active_runs, used_threads, used_memory_mb, \
              CASE WHEN window_started_at <= $1 THEN 0 ELSE runs_today END \
              FROM quota_usage WHERE user_id = $2",
@@ -329,7 +341,7 @@ mod sql_text_tests {
     #[test]
     fn config_upsert_and_read_keep_the_singleton_row() {
         assert_sql(
-            config_upsert_sql(SqlDialect::Sqlite),
+            config_upsert_sql(SqlPlaceholder::QuestionMark),
             "INSERT INTO quota_config \
              (id, max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day) \
              VALUES (1, ?, ?, ?, ?) \
@@ -340,7 +352,7 @@ mod sql_text_tests {
                  max_runs_per_day = EXCLUDED.max_runs_per_day",
         );
         assert_sql(
-            config_upsert_sql(SqlDialect::Postgres),
+            config_upsert_sql(SqlPlaceholder::DollarNumber),
             "INSERT INTO quota_config \
              (id, max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day) \
              VALUES (1, $1, $2, $3, $4) \
@@ -367,6 +379,33 @@ mod sql_text_tests {
                    AND r.status IN ('queued', 'running', 'paused'))",
         );
         assert!(stale_reservations_sql().contains(RUN_LIVE_STATUSES_SQL));
+    }
+
+    #[test]
+    fn no_quota_builder_embeds_a_value_literal() {
+        // Every dynamic value (run id, user id, counters) rides in a bind.
+        // The only quoted tokens a quota builder may emit are the fixed
+        // live-status literals of the stale-reservation scan.
+        for sql in [
+            reservation_insert_sql(SqlPlaceholder::QuestionMark),
+            usage_upsert_sql(SqlPlaceholder::DollarNumber),
+            reservation_delete_sql(SqlPlaceholder::QuestionMark),
+            usage_release_sql(SqlPlaceholder::DollarNumber),
+            usage_select_sql(SqlPlaceholder::QuestionMark),
+            config_upsert_sql(SqlPlaceholder::DollarNumber),
+            stale_reservations_sql(),
+        ] {
+            for token in sql.split('\'').skip(1).step_by(2) {
+                assert!(
+                    RUN_LIVE_STATUSES_SQL.contains(&format!("'{token}'")),
+                    "unexpected quoted token {token:?} in {sql}"
+                );
+            }
+        }
+        // The singleton limits read has neither placeholders nor literals.
+        assert!(!CONFIG_SELECT_SQL.contains('\''));
+        assert!(!CONFIG_SELECT_SQL.contains('?'));
+        assert!(!CONFIG_SELECT_SQL.contains('$'));
     }
 
     #[test]

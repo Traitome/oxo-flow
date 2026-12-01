@@ -4,8 +4,8 @@ use sqlx::sqlite::SqlitePoolOptions;
 use std::sync::OnceLock;
 use uuid::Uuid;
 
-use super::models;
-use super::sql::{SqlDialect, quota as quota_sql, runs as run_sql};
+use super::models::{self, SqlPlaceholder};
+use super::sql::{quota as quota_sql, runs as run_sql};
 use super::{Paginated, Pagination, StorageBackend};
 
 /// Global SQLite connection pool for backward compatibility.
@@ -70,7 +70,7 @@ pub struct SqliteBackend {
 }
 
 /// Insert a queued run row only while no live run holds the same value of
-/// `guard_column`. Returns `false` when a live run does — the insert is
+/// `guard`. Returns `false` when a live run does — the insert is
 /// rejected, not queued behind it. One statement, so concurrent callers
 /// serialize on the SQLite write lock instead of racing a read-check-then-
 /// insert window. Used for the workdir claim (ad-hoc initial runs, retry,
@@ -78,15 +78,14 @@ pub struct SqliteBackend {
 async fn insert_run_guarded(
     pool: &SqlitePool,
     run: &models::RunRow,
-    guard_column: &str,
+    guard: run_sql::RunGuardColumn,
     guard_value: Option<&str>,
 ) -> Result<bool, String> {
-    // The only interpolated pieces are this module's constants and the
-    // caller-supplied column NAME (`workdir` / `pipeline_id`, compile-time
-    // literals at every call site); all values stay bound.
+    // The only interpolated pieces are this module's constants and the guard
+    // column NAME (an exhaustive internal enum); all values stay bound.
     let result = sqlx::query(sqlx::AssertSqlSafe(run_sql::guarded_run_insert_sql(
-        SqlDialect::Sqlite,
-        guard_column,
+        SqlPlaceholder::QuestionMark,
+        guard,
     )))
     .bind(&run.id)
     .bind(&run.user_id)
@@ -126,7 +125,13 @@ pub async fn create_run_if_workdir_idle(
     pool: &SqlitePool,
     run: &models::RunRow,
 ) -> Result<bool, String> {
-    insert_run_guarded(pool, run, "workdir", run.workdir.as_deref()).await
+    insert_run_guarded(
+        pool,
+        run,
+        run_sql::RunGuardColumn::Workdir,
+        run.workdir.as_deref(),
+    )
+    .await
 }
 
 /// Insert a queued run row only while the same saved pipeline has no live
@@ -141,7 +146,13 @@ pub async fn create_run_if_pipeline_idle(
         .pipeline_id
         .as_deref()
         .ok_or_else(|| "pipeline guard requires run.pipeline_id".to_string())?;
-    insert_run_guarded(pool, run, "pipeline_id", Some(pipeline_id)).await
+    insert_run_guarded(
+        pool,
+        run,
+        run_sql::RunGuardColumn::PipelineId,
+        Some(pipeline_id),
+    )
+    .await
 }
 
 impl SqliteBackend {
@@ -1361,7 +1372,7 @@ impl StorageBackend for SqliteBackend {
         };
 
         sqlx::query(sqlx::AssertSqlSafe(run_sql::plain_run_insert_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(&row.id)
         .bind(&row.user_id)
@@ -1403,7 +1414,7 @@ impl StorageBackend for SqliteBackend {
         // keeps the original start time and duration math reflects the whole
         // run, not the last segment.
         let write = run_sql::RunStatusWrite::for_target(status);
-        let sql = run_sql::update_run_status_sql(SqlDialect::Sqlite, write);
+        let sql = run_sql::update_run_status_sql(SqlPlaceholder::QuestionMark, write);
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(status)
             .bind(phase);
@@ -1420,7 +1431,7 @@ impl StorageBackend for SqliteBackend {
 
     async fn get_run(&self, id: &str) -> Result<Option<models::RunRow>, String> {
         sqlx::query_as::<_, models::RunRow>(sqlx::AssertSqlSafe(run_sql::get_run_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -1473,7 +1484,7 @@ impl StorageBackend for SqliteBackend {
         // rolling upgrade, is adopted by the process that actually starts
         // the CLI (issue #1402).
         let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::mark_run_running_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(started_at)
         .bind(crate::infra::run_lease::instance_id())
@@ -1499,7 +1510,8 @@ impl StorageBackend for SqliteBackend {
         // admissible origin can never move a row.
         debug_assert!(!from.is_empty(), "transition_run_status needs a from set");
         let write = run_sql::RunStatusWrite::for_target(to);
-        let sql = run_sql::transition_run_status_sql(SqlDialect::Sqlite, write, from.len());
+        let sql =
+            run_sql::transition_run_status_sql(SqlPlaceholder::QuestionMark, write, from.len());
         // Safe: every dynamic fragment is a fixed SQL keyword or a `?` count
         // derived from `from.len()` — all values ride in binds.
         let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(to).bind(phase);
@@ -1516,7 +1528,7 @@ impl StorageBackend for SqliteBackend {
 
     async fn update_run_pid(&self, id: &str, pid: i64) -> Result<(), String> {
         sqlx::query(sqlx::AssertSqlSafe(run_sql::update_run_pid_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(pid)
         .bind(id)
@@ -1528,7 +1540,7 @@ impl StorageBackend for SqliteBackend {
 
     async fn is_run_cancelled(&self, id: &str) -> Result<bool, String> {
         let count: (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(run_sql::is_run_cancelled_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(id)
         .fetch_one(&self.pool)
@@ -1547,7 +1559,7 @@ impl StorageBackend for SqliteBackend {
         // First terminal write wins (mirrors models::is_terminal_run_status):
         // cancel-vs-failed races must never rewrite an already-final row.
         let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::record_run_terminal_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(status)
         .bind(phase)
@@ -1565,7 +1577,7 @@ impl StorageBackend for SqliteBackend {
         // later finalize) already settled still carries the reason (issue
         // #1112 / audit RB-05).
         let res = sqlx::query(sqlx::AssertSqlSafe(
-            run_sql::record_artifacts_incomplete_sql(SqlDialect::Sqlite),
+            run_sql::record_artifacts_incomplete_sql(SqlPlaceholder::QuestionMark),
         ))
         .bind(reason)
         .bind(id)
@@ -1581,7 +1593,7 @@ impl StorageBackend for SqliteBackend {
         // never started cannot linger as a ghost `queued` row. `run_nodes`
         // cascades (FK ON DELETE CASCADE) under the pool's `foreign_keys=ON`.
         let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::delete_run_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(id)
         .execute(&self.pool)
@@ -1595,7 +1607,7 @@ impl StorageBackend for SqliteBackend {
 
     async fn get_run_pid(&self, id: &str) -> Result<Option<i64>, String> {
         let row: Option<(Option<i64>,)> = sqlx::query_as(sqlx::AssertSqlSafe(
-            run_sql::get_run_pid_sql(SqlDialect::Sqlite),
+            run_sql::get_run_pid_sql(SqlPlaceholder::QuestionMark),
         ))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -2748,9 +2760,10 @@ impl StorageBackend for SqliteBackend {
         &self,
         pipeline_id: &str,
     ) -> Result<Option<(String, Option<String>)>, String> {
-        sqlx::query_as(
-            "SELECT status, finished_at FROM runs WHERE pipeline_id = ?              AND status IN ('completed', 'failed', 'cancelled')              ORDER BY created_at DESC LIMIT 1",
-        )
+        // Terminal set rendered from `models::TERMINAL_RUN_STATUSES`.
+        sqlx::query_as(sqlx::AssertSqlSafe(
+            run_sql::latest_terminal_run_for_pipeline_sql(SqlPlaceholder::QuestionMark),
+        ))
         .bind(pipeline_id)
         .fetch_optional(&self.pool)
         .await
@@ -2878,7 +2891,7 @@ impl StorageBackend for SqliteBackend {
         // a bare `INSERT OR IGNORE` would map ANY constraint violation to
         // "replay allowed".
         let reserved = sqlx::query(sqlx::AssertSqlSafe(quota_sql::reservation_insert_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(run_id)
         .bind(user_id)
@@ -2902,7 +2915,7 @@ impl StorageBackend for SqliteBackend {
         // WHERE is also what disambiguates the upsert from the SELECT in
         // SQLite's grammar.
         let admitted = sqlx::query(sqlx::AssertSqlSafe(quota_sql::usage_upsert_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(user_id)
         .bind(i64::from(threads))
@@ -2947,7 +2960,7 @@ impl StorageBackend for SqliteBackend {
         // (a read-then-write upgrade can fail with SQLITE_BUSY_SNAPSHOT under
         // a concurrent admission in WAL mode).
         let reservation: Option<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(
-            quota_sql::reservation_delete_sql(SqlDialect::Sqlite),
+            quota_sql::reservation_delete_sql(SqlPlaceholder::QuestionMark),
         ))
         .bind(run_id)
         .fetch_optional(&mut *tx)
@@ -2958,7 +2971,7 @@ impl StorageBackend for SqliteBackend {
             return Ok(false);
         };
         sqlx::query(sqlx::AssertSqlSafe(quota_sql::usage_release_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(threads)
         .bind(threads)
@@ -2986,7 +2999,7 @@ impl StorageBackend for SqliteBackend {
         config: &crate::infra::quota::QuotaConfig,
     ) -> Result<(), String> {
         sqlx::query(sqlx::AssertSqlSafe(quota_sql::config_upsert_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(i64::from(config.max_concurrent_runs))
         .bind(i64::from(config.max_total_threads))
@@ -3023,7 +3036,7 @@ impl StorageBackend for SqliteBackend {
         stale_before: &str,
     ) -> Result<bool, String> {
         let res = sqlx::query(sqlx::AssertSqlSafe(run_sql::claim_run_owner_sql(
-            SqlDialect::Sqlite,
+            SqlPlaceholder::QuestionMark,
         )))
         .bind(instance_id)
         .bind(heartbeat_at)
@@ -3046,7 +3059,7 @@ impl StorageBackend for SqliteBackend {
             return Ok(0);
         }
         // Only the placeholder count is generated; every value is bound.
-        let sql = run_sql::heartbeat_runs_sql(SqlDialect::Sqlite, run_ids.len());
+        let sql = run_sql::heartbeat_runs_sql(SqlPlaceholder::QuestionMark, run_ids.len());
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(heartbeat_at)
             .bind(instance_id);
@@ -3067,7 +3080,7 @@ impl StorageBackend for SqliteBackend {
         // ordering is chronological ordering here. Self-owned rows are
         // included; the reaper filters the ones it is still monitoring.
         sqlx::query_as::<_, models::StaleRunLease>(sqlx::AssertSqlSafe(
-            run_sql::stale_run_leases_sql(SqlDialect::Sqlite),
+            run_sql::stale_run_leases_sql(SqlPlaceholder::QuestionMark),
         ))
         .bind(cutoff)
         .bind(i64::from(limit))
@@ -3087,7 +3100,7 @@ async fn read_quota_usage(
     now_ms: i64,
 ) -> Result<crate::infra::quota::QuotaUsage, String> {
     let row: Option<(i64, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(
-        quota_sql::usage_select_sql(SqlDialect::Sqlite),
+        quota_sql::usage_select_sql(SqlPlaceholder::QuestionMark),
     ))
     .bind(now_ms - crate::infra::quota::QUOTA_WINDOW_MS)
     .bind(user_id)
@@ -3772,6 +3785,65 @@ mod tests {
             .await
             .unwrap();
         assert!(!moved, "an absent row never reports a move");
+    }
+
+    // -----------------------------------------------------------------------
+    // Test: latest terminal run lookup renders the shared terminal set
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn test_latest_terminal_run_for_pipeline_reads_the_shared_terminal_set() {
+        let backend = create_backend().await;
+        let user = create_test_user(&backend, "terminal-lookup").await;
+        let pipeline = create_test_pipeline(&backend, &user.id, "terminal-lookup-pipeline").await;
+
+        let make_run = |status: &str, created_at: &str| models::RunRow {
+            id: String::new(),
+            user_id: user.id.clone(),
+            pipeline_id: Some(pipeline.id.clone()),
+            pipeline_snapshot: pipeline.toml_content.clone(),
+            workflow_name: None,
+            status: status.to_string(),
+            phase: "executing".to_string(),
+            dry_run: false,
+            pid: None,
+            workdir: None,
+            config_overrides: None,
+            artifacts_incomplete: None,
+            cluster_id: None,
+            started_at: None,
+            finished_at: None,
+            created_at: created_at.to_string(),
+        };
+
+        // A live run is not terminal, so the lookup finds nothing.
+        let run = backend
+            .create_run(&make_run("queued", "2026-01-01T00:00:00Z"))
+            .await
+            .unwrap();
+        assert!(
+            backend
+                .get_latest_terminal_run_for_pipeline(&pipeline.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "a live run must not satisfy the terminal lookup"
+        );
+
+        // Finalizing it makes it terminal; finished_at is returned.
+        assert!(
+            backend
+                .record_run_terminal(&run.id, "completed", "completed", "2026-01-02T01:00:00Z")
+                .await
+                .unwrap()
+        );
+        let (status, finished_at) = backend
+            .get_latest_terminal_run_for_pipeline(&pipeline.id)
+            .await
+            .unwrap()
+            .expect("a terminal run exists");
+        assert_eq!(status, "completed");
+        assert_eq!(finished_at.as_deref(), Some("2026-01-02T01:00:00Z"));
     }
 
     // -----------------------------------------------------------------------
