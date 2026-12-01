@@ -2199,6 +2199,11 @@ pub fn lint_format(
         "chunks",
     ];
 
+    // W045 (issue #1486 E2): config values `{config.*}` in a declared script
+    // path expand before the existence check, the same values the executor
+    // bakes into the path at run time.
+    let script_vars = config.config_placeholder_values();
+
     for rule in &config.rules {
         // W003: Missing rule description
         if rule.description.is_none() {
@@ -2476,6 +2481,36 @@ pub fn lint_format(
                 suggestion: Some(
                     "declare output = [...] naming the files this rule produces, or add a depends_on entry for this rule to each rule that consumes its files".to_string(),
                 ),
+                coercion_rule: None,
+            });
+        }
+
+        // W045 (issue #1486 E2): the lint mirror of E025 — a `script =` file
+        // that does not exist deterministically fails the rule at execution
+        // (`python: can't open file`), yet the workflow validated green.
+        // The shared resolver decides which file an interpreter-led
+        // declaration executes; a dynamic token (`$PWD/…`, `~/…`, a
+        // wildcard) or an interpreter-less form is skipped rather than
+        // guessed at. Warning here (validate reports the hard error E025)
+        // for the same reason W040 mirrors E022: lint stays advisory.
+        if let (Some(base), Some(_script)) = (script_base, rule.script.as_deref())
+            && !can_never_run
+            && !config.scatter_fan_out_is_empty(rule)
+            && let Some((declared, resolved)) =
+                crate::deep_check::missing_script_file(rule, &script_vars, base)
+        {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                message: format!(
+                    "script file '{declared}' declared by rule '{}' does not exist — the rule fails at execution",
+                    rule.name
+                ),
+                rule: Some(rule.name.clone()),
+                code: "W045".to_string(),
+                suggestion: Some(format!(
+                    "create {} (resolved relative to the workflow directory) or correct the rule's `script` path — `validate` reports the same condition as E025",
+                    resolved.display()
+                )),
                 coercion_rule: None,
             });
         }
@@ -7201,6 +7236,159 @@ shell = "echo {config.alpha} > {config.results}/done.txt"
         assert!(
             !diagnostics.iter().any(|d| d.code == "W044"),
             "absent or zero GPU declarations must not raise W044: {diagnostics:?}"
+        );
+    }
+
+    // ---- W045: declared script file does not exist (issue #1486 E2) --------
+
+    #[test]
+    fn lint_w045_missing_script_file_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            output = ["out.txt"]
+            script = "scripts/does_not_exist.py --out out.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, Some(dir.path()));
+        let w045 = diagnostics
+            .iter()
+            .find(|d| d.code == "W045")
+            .expect("W045 for a missing script file");
+        assert_eq!(w045.rule.as_deref(), Some("gen"));
+        assert_eq!(w045.severity, Severity::Warning, "{w045:?}");
+        assert!(
+            w045.message.contains("scripts/does_not_exist.py"),
+            "{w045:?}"
+        );
+        assert!(
+            w045.suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("E025")),
+            "the lint mirror names the validate error: {w045:?}"
+        );
+    }
+
+    #[test]
+    fn lint_w045_silent_for_a_present_script_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+        std::fs::write(dir.path().join("scripts/here.py"), "print('x')\n").unwrap();
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            output = ["out.txt"]
+            script = "scripts/here.py --out out.txt"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        let diagnostics = lint_format(&config, Some(dir.path()));
+        assert!(
+            !diagnostics.iter().any(|d| d.code == "W045"),
+            "a present script must not raise W045: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn lint_w045_requires_a_base_dir_and_skips_placeholders() {
+        // Without a script base (web/bare-config callers) there is nothing
+        // to resolve relative to; a placeholder path is resolved only at run
+        // time. Both stay silent rather than guessing.
+        let toml = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            output = ["out.txt"]
+            script = "scripts/{sample}.py"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        assert!(!lint_format(&config, None).iter().any(|d| d.code == "W045"));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            !lint_format(&config, Some(dir.path()))
+                .iter()
+                .any(|d| d.code == "W045"),
+            "a placeholder script path is not statically checkable"
+        );
+    }
+
+    #[test]
+    fn lint_w045_skips_dynamic_and_scratch_declarations() {
+        // Review findings: a shell-expanded token ($PWD/…, ~/…, quotes) is
+        // resolved by the shell, and a scratch rule's script anchors to the
+        // run workdir — neither may be hard-checked from the workflow dir.
+        let dir = tempfile::tempdir().unwrap();
+        for script in [
+            "$PWD/scripts/gen.sh",
+            "~/scripts/gen.sh",
+            "\"scripts/gen.sh\"",
+            "python $PWD/scripts/gen.py",
+            "python -m missing_module",
+        ] {
+            let toml = format!(
+                "[workflow]\nname = \"test\"\n\n[[rules]]\nname = \"gen\"\noutput = [\"out.txt\"]\nscript = '{script}'\n"
+            );
+            let config = WorkflowConfig::parse(&toml).unwrap();
+            assert!(
+                !lint_format(&config, Some(dir.path()))
+                    .iter()
+                    .any(|d| d.code == "W045"),
+                "dynamic/unsupported script '{script}' must not raise W045"
+            );
+        }
+
+        let scratch = r#"
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            output = ["out.txt"]
+            scratch = true
+            script = "scripts/missing.sh"
+        "#;
+        let config = WorkflowConfig::parse(scratch).unwrap();
+        assert!(
+            !lint_format(&config, Some(dir.path()))
+                .iter()
+                .any(|d| d.code == "W045"),
+            "a scratch rule's script resolves against the run workdir"
+        );
+    }
+
+    #[test]
+    fn lint_w045_checks_placeholder_gated_rules() {
+        // The same gate the E025 unit test pins: a wildcard mention means the
+        // verdict is per-instance, so lint must not treat the rule as
+        // statically skipped.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [config]
+            run = false
+
+            [workflow]
+            name = "test"
+
+            [[rules]]
+            name = "gen"
+            when = "config.run && {sample} == 'x'"
+            output = ["out.txt"]
+            script = "scripts/missing.sh"
+        "#;
+        let config = WorkflowConfig::parse(toml).unwrap();
+        assert!(
+            lint_format(&config, Some(dir.path()))
+                .iter()
+                .any(|d| d.code == "W045" && d.rule.as_deref() == Some("gen")),
+            "a placeholder-gated missing script must still warn W045"
         );
     }
 

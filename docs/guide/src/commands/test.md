@@ -73,10 +73,22 @@ Deep check summary: 1 error, 3 warnings
 | `D005` | warning | Biological header contract matches `[rules.types]` annotations (only for files that exist and are declared with a `[types.*]` spec or a type expression — e.g. FASTQ read groups, BAM sort order, VCF reference build) | Header introspection is evidence-based; a mismatch is a data-level contract violation, not a workflow error |
 | `D006` | warning | A `[[reference_db]]` entry's declared `checksum` matches the reference file on disk (only when the entry declares a `checksum` and a local `source` path that exists) | A declared checksum that no longer matches the file is a silent reproducibility/provenance failure |
 
-All relative paths resolve against the workflow file's directory (or
-`--workdir`), the same base the executor runs rules from. `{config.x}`
-placeholders are expanded; paths that still contain `{sample}` wildcards
-are skipped and reported by `validate`/`dry-run` instead.
+Shell commands and explicit-path probes resolve against the workflow
+file's directory (or `--workdir`), the same base the executor runs them
+from. A relative `script =` file is the exception: the executor anchors it
+to the workflow directory whenever the run workdir differs, so D001 judges
+it there too (a `scratch = true` rule keeps `--workdir`). `{config.x}`
+placeholders are expanded; paths that still contain `{sample}` wildcards or
+shell expansions (`$PWD`, `~`) are skipped and reported by
+`validate`/`dry-run` instead.
+
+Under `--deep`, the D001 check owns declared `script =` file existence
+(it also scans plain interpreter invocations in `shell`, and resolves the
+script file with the executor's base), so the composed validation step
+does not apply the plan-time
+[E025](../reference/glossary.md#diagnostic-codes) gate — otherwise the
+first step would preempt the deep check. A plain `oxo-flow validate` still
+reports a missing `script =` file as E025.
 
 ### When-gated rules
 

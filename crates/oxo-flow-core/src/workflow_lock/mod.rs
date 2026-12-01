@@ -24,6 +24,12 @@
 //!   digest, env lock hash, or an explicit sentinel) and the declared
 //!   software specs/versions the workflow writes down (image tags, bare env
 //!   names, modules, env-file content digests);
+//! - the content digest of each rule's statically resolvable `script` file
+//!   (issue #1486 A1) — the path string alone cannot see an in-place body
+//!   edit, which the rule fingerprint now catches and the lock pins before
+//!   the run. Script paths that still carry a runtime placeholder
+//!   (`scripts/{sample}.py`) are pinned only through the workflow content
+//!   hash;
 //! - `lock_digest`, a SHA-256 over the canonical document excluding the
 //!   digest field itself.
 //!
@@ -57,12 +63,23 @@
 //! | [`LOCK_005`] | include changed, added, removed, or unresolvable |
 //! | [`LOCK_006`] | environment identity unresolved (unknown never matches) |
 //! | [`LOCK_007`] | malformed or unsupported lock document |
+//! | [`LOCK_008`] | a rule's declared script content changed or is unresolved |
 //!
 //! ## Backward compatibility
 //!
 //! Nothing here runs unless a lock is enforced. A workflow without
 //! `--locked` / `[engine] locked = true` loads, executes, and records exactly
 //! the bytes it recorded before this module existed.
+//!
+//! The per-rule `script` entry (issue #1486) is additive within the
+//! `oxo-flow.lock/v1` format — no format-tag bump. It is omitted for rules
+//! whose declaration is not statically resolvable, so a scriptless
+//! workflow's lock bytes and digest are unchanged. Two upgrade directions
+//! are explicit: a binary that predates the field rejects a lock carrying
+//! it as an unknown field (`LOCK-007`), and a lock written before the field
+//! existed fails closed with `LOCK-008` for a current script rule until it
+//! is regenerated (unknown is never a match). Generate and verify locks
+//! with the same engine generation.
 
 use std::path::{Path, PathBuf};
 
@@ -74,8 +91,8 @@ mod verify;
 mod tests;
 
 pub use document::{
-    LockGenerator, LockLoadError, LockParseError, LockedInclude, LockedRule, LockedWorkflow,
-    WorkflowLock, load_lock,
+    LockGenerator, LockLoadError, LockParseError, LockedInclude, LockedRule, LockedScript,
+    LockedWorkflow, WorkflowLock, load_lock,
 };
 pub use state::LockState;
 pub use verify::{LockFinding, LockVerification, verify_lock};
@@ -104,6 +121,10 @@ pub const LOCK_006: &str = "LOCK-006";
 /// `LOCK-007`: the lock document is malformed, unsupported, or its own
 /// digest does not match.
 pub const LOCK_007: &str = "LOCK-007";
+/// `LOCK-008`: a rule's declared script file changed since generation, is
+/// not pinned by the lock, or its content could not be resolved (unknown
+/// never matches).
+pub const LOCK_008: &str = "LOCK-008";
 
 /// The default lock path for a workflow: `oxo-flow.lock` beside it.
 #[must_use]

@@ -47,6 +47,19 @@ in the `--json` `verify` document (`workflow_git_sha`,
 `workflow_content_hash`, `workflow_resolved_hash`, `workflow_content_check`
 with `status` `matched`/`changed`/`unverifiable`, `workflow_git_dirty`).
 
+The content check covers the **workflow file's bytes** only. A rule's
+declared `script =` file is content-fingerprinted — the checkpoint's
+`rule_fingerprints` now carries a script-sensitive identity — and pinned
+by the workflow lock (`LOCK-008`), but `provenance verify` does not
+re-derive rule fingerprints, so by itself it cannot tell that a script
+body changed after the run. A verify-time check could re-derive the
+recorded fingerprint from the workflow file, the resolved config, and the
+referenced script files — lighter than adding a new checkpoint field —
+but binding script digests into the portable attestation is a versioned
+artifact change and is not done here. Audit script identity with
+`oxo-flow lock --check` (CI) or `run --locked` (enforced runs), which fail
+closed on an in-place edit.
+
 A workflow with a metadata table or a `[workflow.metadata_schema]` contract
 also records a **canonical metadata digest**:
 `sha256:<hex>` over the resolved typed schema plus the effective metadata

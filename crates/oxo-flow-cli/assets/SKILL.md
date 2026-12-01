@@ -77,8 +77,9 @@ ends with a **Done when** condition — do not proceed without it.
   AI validate/lint/debug/recover.
 - Reproducibility lock (recommended before delivery): `oxo-flow lock
   <workflow.oxoflow>` writes `oxo-flow.lock` pinning the workflow/config
-  hashes, include graph, per-rule environment identities, and declared
-  software. Commit it; gate CI with `oxo-flow lock --check`, and run with
+  hashes, include graph, per-rule environment identities, declared
+  software, and statically resolvable `script` file content. Commit it;
+  gate CI with `oxo-flow lock --check`, and run with
   `run --locked` (or `[engine] locked = true`) to fail closed on drift.
   The lock is evidence of declared inputs, not bitwise reproducibility —
   generate it where the pinned images are available locally, since an

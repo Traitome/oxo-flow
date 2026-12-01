@@ -84,6 +84,30 @@ impl LockedInclude {
     }
 }
 
+/// One rule's pinned script file (issue #1486 A1).
+///
+/// Additive within `oxo-flow.lock/v1`: the field is omitted for a rule with
+/// no statically resolvable `script`, so a lock for a scriptless workflow is
+/// byte-identical to one generated before this field existed. A lock written
+/// before the field existed pins no script content; verification reports
+/// [`super::LOCK_008`] for a current rule that *does* declare one — unknown
+/// is never a match, so the first check after upgrading fails closed until
+/// the lock is regenerated (the documented one-time bootstrap).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// Unknown fields are rejected (issue #1399 review M2): the lock pins a
+// closed set of fields, so an unexpected key is a malformed document
+// (`LOCK-007`), not silently ignored and outside the digest.
+#[serde(deny_unknown_fields)]
+pub struct LockedScript {
+    /// The resolved script-file token (after `{config.*}` expansion, without
+    /// the trailing arguments the rule may also carry).
+    pub declared: String,
+    /// `sha256:<hex>` of the script file's bytes, or `unresolved` when the
+    /// declared path names no readable regular file (unknown is never a
+    /// match).
+    pub content_sha256: String,
+}
+
 /// One rule's pinned environment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 // Unknown fields are rejected (issue #1399 review M2): the lock pins a
@@ -99,6 +123,15 @@ pub struct LockedRule {
     /// declarations, not resolved package versions.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub declared_software: BTreeMap<String, String>,
+    /// Content identity of the rule's declared `script` file, when the
+    /// declaration resolves to a static path (issue #1486 A1). Omitted for
+    /// rules without a script, dynamic declarations (`$PWD/…`, `~/…`,
+    /// quotes, wildcards), interpreter-less forms with no script argument
+    /// (`python -m module`), and `scratch = true` rules (their relative
+    /// scripts anchor to the run workdir). Those are resolved at execution
+    /// time and are pinned only through the workflow's content hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<LockedScript>,
 }
 
 /// The canonical lock document.

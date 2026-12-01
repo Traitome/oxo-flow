@@ -63,6 +63,29 @@ The document is canonical, key-sorted JSON with the format tag
   or an explicit sentinel (see below), plus the declared software the
   workflow writes down (image tags, bare env names, env-file paths and
   content digests, module lists);
+- the content digest of each rule's statically resolvable `script` file
+  (issue #1486 A1). The declared path alone cannot see an in-place body
+  edit, which would otherwise leave the workflow "unchanged" while the
+  executed code moved. The pinned file is the one the declaration runs: a
+  bare path, or the script argument of an interpreter-led declaration
+  (`python scripts/gen.py`, `bash scripts/x.sh`,
+  `/usr/bin/env python scripts/x.py`, including path-qualified and
+  version-suffixed interpreter names such as `/usr/bin/python3` and
+  `python3.11`). Scripts are pinned as a `script`
+  entry on the rule: `{declared, content_sha256}` (a statically declared
+  but unreadable file records `unresolved`). A dynamic token (`$PWD/…`,
+  `~/…`, quotes, or a wildcard/`{config.*}` still carrying a placeholder
+  after expansion), an interpreter-led form with no script argument
+  (`python -m module`), and a `scratch = true` rule's relative script
+  (anchored to the run workdir, which the lock cannot know) are **not
+  pinned at all** — the shell/run resolves them and the workflow content
+  hash still covers the declaration; pinning `unresolved` would fail
+  `--check` forever for a workflow that runs fine. The `script` entry is
+  additive within `oxo-flow.lock/v1` (no format-tag bump): a lock written
+  before the entry existed fails closed with `LOCK-008` for a script rule
+  until regenerated, and an older engine that does not know the field
+  rejects a lock containing it as an unknown field (`LOCK-007`) — generate
+  and verify locks with the same engine generation;
 - `lock_digest` — SHA-256 over the canonical document excluding the digest
   field itself, so an edit to a pinned field — or an injected unknown field
   (unknown fields are rejected as `LOCK-007`) — is detectable. The
@@ -171,6 +194,7 @@ without a lock keep their pre-lock identity and bytes.
 | `LOCK-005` | An include was changed, added, removed, or is unresolvable (field-level findings name `source`/`repo`/`ref`/`resolved_sha`/`content_sha256`) |
 | `LOCK-006` | An environment identity is unresolved — unknown never compares equal |
 | `LOCK-007` | The lock document is malformed, unsupported, or its own digest does not match |
+| `LOCK-008` | A rule's declared `script` content changed, is not pinned by the lock (a lock written before the script field existed), or its digest is `unresolved` — unknown never compares equal |
 
 Each finding names the rule/field plus the locked (`expected`) and current
 (`actual`) value.
@@ -180,10 +204,18 @@ Each finding names the rule/field plus the locked (`expected`) and current
 - `unresolved` — real lock content exists but could not be resolved
   offline. It never compares equal, **including to itself**, so a lock
   generated without local image access reports `LOCK-006` until the digest
-  resolves (an unresolved **include** digest reports `LOCK-005` the same
-  way).
+  resolves (an unresolved **include** digest reports `LOCK-005`, and an
+  unresolved **script** digest `LOCK-008`, the same way).
 - `unavailable` — the backend supplies no lockable content at all
   (`system`). It compares equal only to `unavailable`.
+
+Script content extends the same policy: a current rule that declares a
+statically resolvable script the lock does not pin is `LOCK-008` drift,
+never a silent pass. The `script` entry is additive within
+`oxo-flow.lock/v1` and omitted for rules without scripts, so locks for
+scriptless workflows keep their exact prior bytes and digest; a lock
+written before this field existed must be regenerated once (review the
+diff) before a script workflow can run under `--locked`.
 
 Verification covers the rules the current invocation declares. Partial
 execution (`--samples`, `--target`, `--module`, `when` pruning) is not

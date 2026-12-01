@@ -78,11 +78,20 @@ fn diagnostic_json_value(
     serde_json::Value::Object(map)
 }
 
+/// Validate a workflow.
+///
+/// `skip_script_existence` is for the `test` command's composed validation
+/// step when `--deep` is active: the deep check owns script-file existence
+/// there (D001, which also scans plain interpreter invocations in `shell`
+/// and honors `--workdir`), and the plan-time E025 gate would otherwise
+/// preempt that richer surface before step 4 runs. Plain `validate` and
+/// `test` without `--deep` keep the hard gate.
 pub async fn validate_command(
     workflow: PathBuf,
     as_include: bool,
     json: bool,
     ai: bool,
+    skip_script_existence: bool,
 ) -> Result<()> {
     // AI: auto-detect from workflow [ai] or explicit --ai flag. Suppressed
     // under --json (#539): the narrative is human-only, and the paid call's
@@ -290,6 +299,36 @@ pub async fn validate_command(
                     eprintln!("  {} [E019]: {}", "error".red().bold(), suggestion);
                     eprintln!("    rule: {rule}");
                     eprintln!("    pixi manifest: {spec}");
+                }
+            }
+
+            // Declared `script =` files are execution inputs in the same
+            // sense (issue #1486 E2): a missing one fails the rule at run
+            // time with an interpreter error, so validate fails it here with
+            // the severity E019 uses for a missing pixi manifest. The
+            // candidate model is shared with lint W045 and `test --deep`
+            // D001, so the three surfaces cannot disagree.
+            let missing_scripts = if !as_include && !skip_script_existence {
+                oxo_flow_core::deep_check::missing_script_files(&cfg, workflow_dir)
+            } else {
+                Vec::new()
+            };
+            for (rule, script) in &missing_scripts {
+                error_count += 1;
+                let suggestion = "create the script file at the resolved path or correct \
+                                  the rule's `script` path (resolved relative to the \
+                                  workflow directory)";
+                if json {
+                    errors_json.push(serde_json::json!({
+                        "code": "E025",
+                        "message": format!("script file '{script}' declared by rule not found"),
+                        "rule": rule,
+                        "suggestion": suggestion,
+                    }));
+                } else {
+                    eprintln!("  {} [E025]: {}", "error".red().bold(), suggestion);
+                    eprintln!("    rule: {rule}");
+                    eprintln!("    script file: {script}");
                 }
             }
 
@@ -666,10 +705,17 @@ pub fn run_deep_check(
         .with_context(|| format!("failed to parse {}", workflow.display()))?;
     // Judge existence from the same base the executor runs rules from:
     // `--workdir`, or the workflow file's directory (issue #68 semantics).
+    // `script =` paths are the exception the executor anchors differently:
+    // relative scripts anchor to the workflow directory whenever the run
+    // workdir differs (issue #1486 review), so D001 gets that base
+    // separately — `run --workdir wd` and `test --deep --workdir wd` must
+    // agree on whether the script exists.
     let base_dir = workdir
         .map(Path::to_path_buf)
         .unwrap_or_else(|| oxo_flow_core::parent_dir(workflow).to_path_buf());
-    let report = oxo_flow_core::deep_check::compute_deep_check(&config, &base_dir);
+    let script_base = oxo_flow_core::parent_dir(workflow);
+    let report =
+        oxo_flow_core::deep_check::compute_deep_check_with_bases(&config, &base_dir, script_base);
 
     print_deep_console(&report);
 

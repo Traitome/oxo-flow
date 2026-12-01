@@ -1124,6 +1124,23 @@ script = "scripts/analysis.py --min-quality {params.q}"
 interpreter = "python3" # Optional: overrides auto-detection
 ```
 
+The script file is the first token, or — for an interpreter-led
+declaration (`python scripts/gen.py`, `bash scripts/x.sh`,
+`/usr/bin/env python scripts/x.py`, `/usr/bin/python3 scripts/gen.py`,
+`python3.11 scripts/x.py`) — the script argument after the interpreter;
+the remaining tokens (and the interpreter itself) are the command
+prefix/arguments. The file is part of the rule's identity: the
+engine fingerprints its **content** as well as its path, so an in-place
+edit re-executes the rule on the next run, and the workflow lock pins the
+same digest (`LOCK-008` on drift). A shell-expanded token (`$PWD/…`,
+`~/…`, quotes) or a form with no identifiable script file
+(`python -m module`) is dynamic: it gets no content tag, no lock pin, and
+no existence error. Wildcard/config expansion runs before a run
+fingerprints the rule, so expanded per-instance script files are
+content-checked; the as-authored wildcard declaration seen by
+`validate`/`lint` and the lock is not statically resolvable. A static path
+that does not exist is a plan-time error (`validate` E025, lint W045).
+
 **Interpreter Detection Order:**
 
 1.  **Explicit `interpreter` field** on the rule.
@@ -4047,7 +4064,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 | `tier1_nvme_scratch` | String | — | Tier 1 scratch root: local NVMe/SSD (e.g. `/mnt/nvme/scratch`) — high IOPS, moderate capacity |
 | `tier2_shared_scratch` | String | — | Tier 2 scratch root: shared cluster filesystem (Lustre / GPFS / BeeGFS / NFS) — largest capacity, shared with other nodes |
 | `dispatch_order` | String | `"rule"` | Tie-break for ready-rule dispatch when effective priorities are equal (the declared `priority` plus the aging counter). `"rule"`: sort by instance name — the historical behaviour. `"sample"`: sort by the instance's fan-out binding (sample / group / pair / `[[values]]` value), then by the rule's declaration order in the workflow file. See [Dispatch order](#dispatch-order) |
-| `locked` | Boolean | `false` | Workflow-lock enforcement. `true` makes **every** run of this workflow verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock (`LOCK-001`–`LOCK-007`). This is the persistent form; `run --locked` is the explicit per-invocation form and wins. Unset/`false` reads no lock and behavior is unchanged. Enforcement reads `oxo-flow.lock` beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an `include_files` entry keyed `oxo-flow.lock`), else they fail closed `LOCK-001`. See [lock](../commands/lock.md) |
+| `locked` | Boolean | `false` | Workflow-lock enforcement. `true` makes **every** run of this workflow verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock (`LOCK-001`–`LOCK-008`). This is the persistent form; `run --locked` is the explicit per-invocation form and wins. Unset/`false` reads no lock and behavior is unchanged. Enforcement reads `oxo-flow.lock` beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an `include_files` entry keyed `oxo-flow.lock`), else they fail closed `LOCK-001`. See [lock](../commands/lock.md) |
 
 ### Workflow lock
 

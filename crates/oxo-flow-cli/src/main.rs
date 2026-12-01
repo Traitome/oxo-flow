@@ -2167,7 +2167,7 @@ async fn main() -> Result<()> {
             as_include,
             ai,
         } => {
-            validate_command(workflow, as_include, cli.json, ai).await?;
+            validate_command(workflow, as_include, cli.json, ai, false).await?;
         }
         Commands::Info { workflow, format } => info_command(workflow, format)?,
         Commands::Import {
@@ -2568,11 +2568,15 @@ async fn main() -> Result<()> {
                     }
                 }};
             }
-            // 1. Validate
+            // 1. Validate. Under `--deep`, script-file existence is left to
+            // step 4's D001 deep check: it also scans plain interpreter
+            // invocations in `shell` and resolves against `--workdir`, and a
+            // plan-time E025 here would preempt that richer, workdir-aware
+            // surface before step 4 runs.
             eprintln!("{} Validation...", "1.".bold());
             step!(
                 "validate",
-                validate_command(workflow.clone(), false, false, false).await
+                validate_command(workflow.clone(), false, false, false, deep).await
             );
             // 2. Lint
             eprintln!("{} Lint...", "2.".bold());

@@ -320,24 +320,43 @@ fn write_lock(
                 .ends_with(oxo_flow_core::env_lock::ENV_LOCK_UNAVAILABLE)
         })
         .count();
+    // Declared scripts that resolved to no readable file pin the explicit
+    // `unresolved` sentinel (issue #1486 A1): `--check` reports LOCK-008
+    // until the file is readable, because unknown is never a match. Surface
+    // it at write time so the sentinel is never a surprise.
+    let unresolved_scripts: Vec<&String> = lock
+        .rules
+        .iter()
+        .filter(|(_, rule)| {
+            rule.script.as_ref().is_some_and(|script| {
+                script
+                    .content_sha256
+                    .ends_with(oxo_flow_core::env_lock::ENV_LOCK_UNRESOLVED)
+            })
+        })
+        .map(|(name, _)| name)
+        .collect();
 
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "command": "lock",
-                "mode": "write",
-                "workflow": workflow.display().to_string(),
-                "lock": lock_path.display().to_string(),
-                "ok": true,
-                "lock_digest": lock.lock_digest,
-                "rules": lock.rules.len(),
-                "includes": lock.includes.len(),
-                "unavailable_rules": unavailable,
-                "unresolved_rules": unresolved,
-                "plaintext_pinned_keys": plaintext_pinned,
-            }))?
-        );
+        let mut output = json!({
+            "command": "lock",
+            "mode": "write",
+            "workflow": workflow.display().to_string(),
+            "lock": lock_path.display().to_string(),
+            "ok": true,
+            "lock_digest": lock.lock_digest,
+            "rules": lock.rules.len(),
+            "includes": lock.includes.len(),
+            "unavailable_rules": unavailable,
+            "unresolved_rules": unresolved,
+            "plaintext_pinned_keys": plaintext_pinned,
+        });
+        // Additive only when the condition exists: a lock for a workflow
+        // whose scripts are all readable keeps its exact prior JSON.
+        if !unresolved_scripts.is_empty() {
+            output["unresolved_script_rules"] = json!(unresolved_scripts);
+        }
+        println!("{}", serde_json::to_string_pretty(&output)?);
         std::io::stdout().flush().ok();
     }
 
@@ -362,6 +381,20 @@ fn write_lock(
             "Warning:".bold().yellow(),
             unresolved.len(),
             unresolved
+                .iter()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !unresolved_scripts.is_empty() {
+        eprintln!(
+            "  {} {} rule(s) declare a script file that is not readable ({}): the lock records the \
+             explicit `unresolved` sentinel, and `lock --check` will report LOCK-008 until the file \
+             exists — unknown is never treated as a match",
+            "Warning:".bold().yellow(),
+            unresolved_scripts.len(),
+            unresolved_scripts
                 .iter()
                 .map(|name| name.as_str())
                 .collect::<Vec<_>>()

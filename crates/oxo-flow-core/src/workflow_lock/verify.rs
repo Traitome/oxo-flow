@@ -6,9 +6,9 @@ use serde::Serialize;
 
 use crate::env_lock::ENV_LOCK_UNRESOLVED;
 
-use super::document::WorkflowLock;
+use super::document::{LockedScript, WorkflowLock};
 use super::state::LockState;
-use super::{LOCK_002, LOCK_003, LOCK_004, LOCK_005, LOCK_006, LOCK_007, LOCK_FORMAT};
+use super::{LOCK_002, LOCK_003, LOCK_004, LOCK_005, LOCK_006, LOCK_007, LOCK_008, LOCK_FORMAT};
 
 /// One drift finding. `code` is one of the stable `LOCK-*` constants;
 /// `subject` names the rule/field and `expected`/`actual` carry the values
@@ -16,7 +16,7 @@ use super::{LOCK_002, LOCK_003, LOCK_004, LOCK_005, LOCK_006, LOCK_007, LOCK_FOR
 /// side).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LockFinding {
-    /// Stable drift code (`LOCK-001` … `LOCK-007`).
+    /// Stable drift code (`LOCK-001` … `LOCK-008`).
     pub code: &'static str,
     /// The rule name, config key, include key, or workflow field.
     pub subject: String,
@@ -249,6 +249,76 @@ fn verify_rules(lock: &WorkflowLock, state: &LockState, findings: &mut Vec<LockF
                 actual.cloned(),
                 "the rule's declared software/version differs from the lock",
             ));
+        }
+        verify_script(
+            rule,
+            locked.script.as_ref(),
+            current.script.as_ref(),
+            findings,
+        );
+    }
+}
+
+/// Script-content comparison (issue #1486 A1).
+///
+/// The same unknown-never-matches policy as environment identity: a pinned
+/// or current `unresolved` digest is drift even against itself, a current
+/// script the lock does not pin is drift (the lock cannot vouch for content
+/// it never saw — this is the one-time bootstrap for locks written before
+/// the field existed), and a pinned script the rule no longer declares is
+/// drift too.
+fn verify_script(
+    rule: &str,
+    expected: Option<&LockedScript>,
+    actual: Option<&LockedScript>,
+    findings: &mut Vec<LockFinding>,
+) {
+    let subject = format!("{rule}.script");
+    match (expected, actual) {
+        (None, None) => {}
+        (None, Some(current)) => findings.push(finding(
+            LOCK_008,
+            subject,
+            None,
+            Some(current.declared.clone()),
+            "the rule's script is not pinned by the lock — unknown is never a match; regenerate the lock",
+        )),
+        (Some(locked), None) => findings.push(finding(
+            LOCK_008,
+            subject,
+            Some(locked.declared.clone()),
+            None,
+            "the lock pins a script the rule no longer declares",
+        )),
+        (Some(locked), Some(current)) => {
+            if is_unresolved(&locked.content_sha256) || is_unresolved(&current.content_sha256) {
+                findings.push(finding(
+                    LOCK_008,
+                    subject,
+                    Some(locked.content_sha256.clone()),
+                    Some(current.content_sha256.clone()),
+                    "a script content digest is unresolved — unknown never matches",
+                ));
+                return;
+            }
+            if locked.declared != current.declared {
+                findings.push(finding(
+                    LOCK_008,
+                    subject,
+                    Some(locked.declared.clone()),
+                    Some(current.declared.clone()),
+                    "the rule's declared script path changed since the lock was generated",
+                ));
+            }
+            if locked.content_sha256 != current.content_sha256 {
+                findings.push(finding(
+                    LOCK_008,
+                    format!("{rule}.script.content_sha256"),
+                    Some(locked.content_sha256.clone()),
+                    Some(current.content_sha256.clone()),
+                    "the script file's content changed since the lock was generated",
+                ));
+            }
         }
     }
 }

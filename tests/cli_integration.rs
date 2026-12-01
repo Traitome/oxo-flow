@@ -9854,34 +9854,29 @@ fn cli_test_no_deep_reports_three_steps() {
     );
 }
 
-/// `test --deep --workdir` judges existence from the custom workdir — the
-/// same base the executor runs rules from (issue #68 semantics). A script
-/// that lives in the workdir must not be reported missing.
+/// `test --deep --workdir` judges `script =` files from the same base the
+/// executor anchors them to (issue #1486 review): the workflow directory
+/// whenever the run workdir differs, not `--workdir` itself. Shell commands
+/// still resolve from the workdir.
 #[test]
-fn cli_test_deep_respects_workdir_flag() {
+fn cli_test_deep_script_base_matches_executor_across_workdirs() {
     let dir = tempfile::tempdir().unwrap();
     let workdir = dir.path().join("custom");
-    std::fs::create_dir_all(workdir.join("scripts")).unwrap();
-    std::fs::write(workdir.join("scripts/analyze.py"), b"x").unwrap();
+    std::fs::create_dir_all(&workdir).unwrap();
+    let script_body = "#!/bin/sh\nmkdir -p results\necho ok > results/a.txt\n";
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(dir.path().join("scripts/analyze.sh"), script_body).unwrap();
     let wf = dir.path().join("deep.oxoflow");
     fs::write(
         &wf,
         deep_workflow(
             "[[rules]]\nname = \"analyze\"\noutput = [\"results/a.txt\"]\n\
-             description = \"run script\"\nscript = \"scripts/analyze.py --out results/a.txt\"\n",
+             description = \"run script\"\nscript = \"scripts/analyze.sh\"\n",
         ),
     )
     .unwrap();
 
-    // Baseline: without --workdir the script is missing relative to the
-    // workflow's directory.
-    let out = run_test_command(dir.path(), &wf, &["--deep"]);
-    assert!(
-        !out.status.success(),
-        "missing script must fail test --deep"
-    );
-
-    // With --workdir the same workflow is healthy: the script lives there.
+    // A script beside the workflow is what `run --workdir` executes.
     let out = run_test_command(
         dir.path(),
         &wf,
@@ -9889,17 +9884,70 @@ fn cli_test_deep_respects_workdir_flag() {
     );
     assert!(
         out.status.success(),
-        "{}",
+        "script beside the workflow must pass --deep --workdir: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !stderr.contains("[D001]"),
-        "script exists in the workdir, got:\n{stderr}"
+        "script exists beside the workflow, got:\n{stderr}"
     );
     assert!(
         stderr.contains("script reference(s) found"),
         "expected the found summary, got:\n{stderr}"
+    );
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "the deep check must agree with run --workdir: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(workdir.join("results/a.txt").exists());
+
+    // A script that exists only under the workdir is NOT executable — the
+    // executor anchors it to the workflow directory, so both the deep check
+    // and the run must fail (the old deep check passed while run failed).
+    std::fs::remove_file(dir.path().join("scripts/analyze.sh")).unwrap();
+    std::fs::create_dir_all(workdir.join("scripts")).unwrap();
+    std::fs::write(workdir.join("scripts/analyze.sh"), script_body).unwrap();
+    std::fs::remove_file(workdir.join("results/a.txt")).unwrap();
+    let out = run_test_command(
+        dir.path(),
+        &wf,
+        &["--deep", "--workdir", workdir.to_str().unwrap()],
+    );
+    assert!(
+        !out.status.success(),
+        "a workdir-only script must fail the deep check: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("[D001]"),
+        "expected D001, got:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "run --workdir must fail on the same workflow the deep check rejects"
     );
 }
 

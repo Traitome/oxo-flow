@@ -330,8 +330,17 @@ pub fn rule_fingerprint(
     interpreter_map: &HashMap<String, String>,
     shell_prelude: Option<&str>,
 ) -> String {
-    let mut cache = EnvTagCache::new();
-    rule_fingerprint_impl(rule, interpreter_map, shell_prelude, None, &mut cache, true)
+    let mut cache = FingerprintTagCache::new();
+    rule_fingerprint_impl(
+        rule,
+        interpreter_map,
+        shell_prelude,
+        None,
+        None,
+        None,
+        &mut cache,
+        true,
+    )
 }
 
 /// Same fingerprint as [`rule_fingerprint`] with the `input` field EXCLUDED
@@ -340,31 +349,37 @@ pub fn rule_fingerprint(
 /// on every subset run while this one stays identical. A match proves the
 /// rule definition — shell, outputs, env, conditions, everything else — is
 /// unchanged. Single source for every input-excluded comparison in this
-/// module: callers pass the same `base_dir` they hashed the full
-/// fingerprint with.
+/// module: callers pass the same roots and `config_vars` they hashed the
+/// full fingerprint with.
 fn rule_fingerprint_no_input(
     rule: &Rule,
     interpreter_map: &HashMap<String, String>,
     shell_prelude: Option<&str>,
     base_dir: Option<&Path>,
+    config_vars: Option<&HashMap<String, String>>,
+    script_base: Option<&Path>,
 ) -> String {
-    let mut cache = EnvTagCache::new();
+    let mut cache = FingerprintTagCache::new();
     rule_fingerprint_impl(
         rule,
         interpreter_map,
         shell_prelude,
         base_dir,
+        config_vars,
+        script_base,
         &mut cache,
         false,
     )
 }
 
-/// Environment file tags, memoized across the rules of one analysis pass.
+/// File-content tags, memoized across the rules of one analysis pass.
 ///
-/// A cohort's rule instances share a handful of environment specs, so the
-/// per-call cache avoids re-reading and re-hashing the same manifest/lock
-/// hundreds of times at run start.
-type EnvTagCache = HashMap<PathBuf, String>;
+/// A cohort's rule instances share a handful of environment specs and script
+/// files, so the per-call cache avoids re-reading and re-hashing the same
+/// manifest/lock/script hundreds of times at run start. `None` means "not a
+/// readable regular file" (missing/unreadable/non-regular), the degradation
+/// state shared by environment specs and scripts.
+type FingerprintTagCache = HashMap<PathBuf, Option<String>>;
 
 /// Readable file-backed environment specs of `env`, as (hash label, path).
 ///
@@ -398,7 +413,7 @@ pub(crate) fn environment_spec_files(
 fn environment_file_tags(
     env: &crate::rule::EnvironmentSpec,
     base_dir: Option<&Path>,
-    cache: &mut EnvTagCache,
+    cache: &mut FingerprintTagCache,
 ) -> Vec<(String, String)> {
     let Some(base) = base_dir else {
         return Vec::new();
@@ -408,20 +423,72 @@ fn environment_file_tags(
         .map(|(label, path)| {
             let tag = cache
                 .entry(path.clone())
-                .or_insert_with(|| crate::environment::spec_content_tag(&path.to_string_lossy()))
-                .clone();
+                .or_insert_with(|| {
+                    Some(crate::environment::spec_content_tag(
+                        &path.to_string_lossy(),
+                    ))
+                })
+                .clone()
+                .unwrap_or_default();
             (label, tag)
         })
         .filter(|(_, tag)| !tag.is_empty())
         .collect()
 }
 
+/// Content digest of a rule's declared `script` file, for the fingerprint
+/// (issue #1486 A1).
+///
+/// The `script` field carries only the PATH (plus arguments), so an in-place
+/// script edit used to leave the fingerprint byte-identical and a completed
+/// rule kept serving stale outputs forever. `{config.*}` is expanded first —
+/// the same values the executor bakes into the path at run time, so a
+/// config-routed script (`{config.scripts_dir}/gen.py`) is content-checked
+/// too — and the shared `script_target` resolver picks the file the
+/// declaration executes (a bare token, or the script argument after an
+/// interpreter). Its full SHA-256 joins the fingerprint next to the path.
+/// Degradation matches `environment_file_tags`: a missing, unreadable, or
+/// non-regular file contributes nothing, and a shell-expanded token
+/// (`$PWD/…`, `~/…`, quotes) or a still-unexpanded wildcard is dynamic, so
+/// it is not statically hashable either.
+fn script_content_tag(
+    rule: &Rule,
+    script_base: Option<&Path>,
+    config_vars: Option<&HashMap<String, String>>,
+    cache: &mut FingerprintTagCache,
+) -> Option<String> {
+    let base = script_base?;
+    let script = rule.script.as_deref()?;
+    let expanded = match config_vars {
+        Some(vars) => crate::executor::checkpoint::expand_config_in_path(script, vars),
+        None => script.to_string(),
+    };
+    let target = crate::deep_check::script_target(&expanded)?;
+    if !target.is_static() {
+        return None;
+    }
+    let path = if Path::new(&target.path).is_absolute() {
+        PathBuf::from(&target.path)
+    } else {
+        base.join(&target.path)
+    };
+    // `compute_file_checksum` stat-gates regular files before opening
+    // (issue #714), so a writer-less FIFO cannot block the run start.
+    cache
+        .entry(path.clone())
+        .or_insert_with(|| crate::executor::checkpoint::compute_file_checksum(&path).ok())
+        .clone()
+}
+
+#[allow(clippy::too_many_arguments)] // orthogonal roots, config, caches, and flags
 fn rule_fingerprint_impl(
     rule: &Rule,
     interpreter_map: &HashMap<String, String>,
     shell_prelude: Option<&str>,
     base_dir: Option<&Path>,
-    env_tag_cache: &mut EnvTagCache,
+    config_vars: Option<&HashMap<String, String>>,
+    script_base: Option<&Path>,
+    env_tag_cache: &mut FingerprintTagCache,
     include_input: bool,
 ) -> String {
     let mut hasher = Sha256::new();
@@ -441,6 +508,13 @@ fn rule_fingerprint_impl(
     add("shell_prelude", shell_prelude.unwrap_or(""));
     add("shell", rule.shell.as_deref().unwrap_or(""));
     add("script", rule.script.as_deref().unwrap_or(""));
+    // Issue #1486 A1: `script` is a PATH, so an in-place body edit left the
+    // fingerprint identical and the rule stayed "already completed" forever.
+    // Fold the readable script file's content digest in beside the path (the
+    // path string above still binds arguments and the declaration itself).
+    if let Some(tag) = script_content_tag(rule, script_base, config_vars, env_tag_cache) {
+        add("script_content", &tag);
+    }
     if include_input {
         add("input", &canonical_file_patterns(&rule.input));
     }
@@ -730,13 +804,26 @@ pub fn detect_config_changes_with_replay(
     let mut sample_selection_exempt: Vec<String> = Vec::new();
     // Env-file digests are shared across instances of the same template;
     // read and hash each distinct file once for the whole pass.
-    let mut env_tag_cache = EnvTagCache::new();
+    let mut env_tag_cache = FingerprintTagCache::new();
+    // `{config.*}` expansion for script-path content probes: the same values
+    // the executor bakes into a config-routed script path at run time.
+    let config_vars = config_placeholder_map(current);
     for rule in rules {
+        // Script paths follow the executor: the workflow directory, except a
+        // `scratch = true` rule, whose relative scripts anchor to the run
+        // workdir (issue #1486 review). `workdir` is the replay/run workdir.
+        let script_base = if rule.scratch {
+            workdir.or(base_dir)
+        } else {
+            base_dir
+        };
         let fingerprint = rule_fingerprint_impl(
             rule,
             interpreter_map,
             shell_prelude,
             base_dir,
+            Some(&config_vars),
+            script_base,
             &mut env_tag_cache,
             true,
         );
@@ -759,6 +846,8 @@ pub fn detect_config_changes_with_replay(
                         interpreter_map,
                         shell_prelude,
                         base_dir,
+                        Some(&config_vars),
+                        script_base,
                     ));
             if selection_only {
                 sample_selection_exempt.push(rule.name.clone());
@@ -769,7 +858,14 @@ pub fn detect_config_changes_with_replay(
         current_fingerprints.insert(rule.name.clone(), fingerprint);
         current_no_input_fingerprints.insert(
             rule.name.clone(),
-            rule_fingerprint_no_input(rule, interpreter_map, shell_prelude, base_dir),
+            rule_fingerprint_no_input(
+                rule,
+                interpreter_map,
+                shell_prelude,
+                base_dir,
+                Some(&config_vars),
+                script_base,
+            ),
         );
     }
     fingerprint_mismatches.sort();
@@ -2610,8 +2706,17 @@ mod issue533_tests {
             ..Default::default()
         };
         let mk_fp = |pattern: &str| {
-            let mut cache = EnvTagCache::new();
-            rule_fingerprint_impl(&mk(pattern), &HashMap::new(), None, None, &mut cache, true)
+            let mut cache = FingerprintTagCache::new();
+            rule_fingerprint_impl(
+                &mk(pattern),
+                &HashMap::new(),
+                None,
+                None,
+                None,
+                None,
+                &mut cache,
+                true,
+            )
         };
         let a = mk_fp("calls/37/{sample}/*.vcf");
         let b = mk_fp("calls/38/{sample}/*.vcf");
@@ -2657,12 +2762,21 @@ mod env_content_tests {
     }
 
     fn fingerprint_with(rule: &Rule, base_dir: Option<&Path>) -> String {
-        let mut cache = EnvTagCache::new();
-        rule_fingerprint_impl(rule, &HashMap::new(), None, base_dir, &mut cache, true)
+        let mut cache = FingerprintTagCache::new();
+        rule_fingerprint_impl(
+            rule,
+            &HashMap::new(),
+            None,
+            base_dir,
+            None,
+            base_dir,
+            &mut cache,
+            true,
+        )
     }
 
     fn fingerprint_without_input_with(rule: &Rule, base_dir: Option<&Path>) -> String {
-        rule_fingerprint_no_input(rule, &HashMap::new(), None, base_dir)
+        rule_fingerprint_no_input(rule, &HashMap::new(), None, base_dir, None, base_dir)
     }
 
     fn write_pixi_env(base: &Path, manifest: &str, lock: Option<&str>) {
@@ -2817,14 +2931,268 @@ mod env_content_tests {
             name: "trim".to_string(),
             ..pixi_rule()
         };
-        let mut cache = EnvTagCache::new();
-        rule_fingerprint_impl(&rule, &HashMap::new(), None, Some(base), &mut cache, true);
+        let mut cache = FingerprintTagCache::new();
+        rule_fingerprint_impl(
+            &rule,
+            &HashMap::new(),
+            None,
+            Some(base),
+            None,
+            None,
+            &mut cache,
+            true,
+        );
         let size_after_first = cache.len();
-        rule_fingerprint_impl(&other, &HashMap::new(), None, Some(base), &mut cache, true);
+        rule_fingerprint_impl(
+            &other,
+            &HashMap::new(),
+            None,
+            Some(base),
+            None,
+            None,
+            &mut cache,
+            true,
+        );
         assert_eq!(
             size_after_first,
             cache.len(),
             "the shared spec files must not be re-hashed for the second rule"
+        );
+    }
+}
+
+// ── Script content in the rule fingerprint (issue #1486 A1) ─────────────
+
+#[cfg(test)]
+mod script_content_tests {
+    use super::*;
+
+    fn script_rule(script: &str) -> Rule {
+        Rule {
+            name: "gen".to_string(),
+            output: FilePatterns::List(vec!["out.txt".to_string()]),
+            script: Some(script.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn fingerprint_with(rule: &Rule, base_dir: Option<&Path>) -> String {
+        let mut cache = FingerprintTagCache::new();
+        rule_fingerprint_impl(
+            rule,
+            &HashMap::new(),
+            None,
+            base_dir,
+            None,
+            base_dir,
+            &mut cache,
+            true,
+        )
+    }
+
+    fn write_script(base: &Path, body: &str) {
+        std::fs::create_dir_all(base.join("scripts")).unwrap();
+        std::fs::write(base.join("scripts/gen.py"), body).unwrap();
+    }
+
+    #[test]
+    fn script_body_edit_changes_fingerprint() {
+        // A1: the `script` field holds only the path, so an in-place body
+        // edit left the fingerprint byte-identical and the rule "already
+        // completed" forever.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let rule = script_rule("scripts/gen.py --out out.txt");
+        write_script(base, "print('V1')\n");
+        let before = fingerprint_with(&rule, Some(base));
+
+        std::fs::write(base.join("scripts/gen.py"), "print('V2')\n").unwrap();
+        let after = fingerprint_with(&rule, Some(base));
+        assert_ne!(
+            before, after,
+            "an in-place script body edit must invalidate the fingerprint"
+        );
+    }
+
+    #[test]
+    fn unchanged_script_keeps_fingerprint() {
+        // The complement: a completed rule whose script did not move must
+        // keep hitting the checkpoint.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let rule = script_rule("scripts/gen.py");
+        write_script(base, "print('V1')\n");
+        assert_eq!(
+            fingerprint_with(&rule, Some(base)),
+            fingerprint_with(&rule, Some(base)),
+            "an unchanged script must produce a stable fingerprint"
+        );
+    }
+
+    #[test]
+    fn missing_script_contributes_nothing() {
+        // Degradation policy, shared with environment_file_tags: a missing
+        // or non-regular script file contributes no digest, so the
+        // fingerprint equals the path-only (no base dir) form. The missing
+        // file itself is a plan-time error (E025), not a fingerprint input.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let rule = script_rule("scripts/gen.py");
+        let path_only = fingerprint_with(&rule, None);
+        assert_eq!(
+            fingerprint_with(&rule, Some(base)),
+            path_only,
+            "a missing script must degrade to the path-only fingerprint"
+        );
+
+        std::fs::create_dir_all(base.join("scripts/gen.py")).unwrap();
+        assert_eq!(
+            fingerprint_with(&rule, Some(base)),
+            path_only,
+            "a non-regular script path must degrade to the path-only fingerprint"
+        );
+    }
+
+    #[test]
+    fn placeholder_script_path_contributes_nothing() {
+        // A per-instance script (`scripts/{sample}.py`) is resolved only at
+        // run time; before expansion there is no file to hash.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let rule = script_rule("scripts/{sample}.py");
+        write_script(base, "print('V1')\n");
+        assert_eq!(
+            fingerprint_with(&rule, Some(base)),
+            fingerprint_with(&rule, None),
+            "a placeholder script path must not be statically hashed"
+        );
+    }
+
+    #[test]
+    fn script_path_string_still_binds_the_declaration() {
+        // The content digest joins the fingerprint NEXT TO the path: two
+        // declarations naming the same readable file differ only when their
+        // paths differ.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        write_script(base, "print('V1')\n");
+        std::fs::rename(base.join("scripts/gen.py"), base.join("scripts/other.py")).unwrap();
+        assert_ne!(
+            fingerprint_with(&script_rule("scripts/gen.py"), Some(base)),
+            fingerprint_with(&script_rule("scripts/other.py"), Some(base)),
+        );
+    }
+
+    #[test]
+    fn config_routed_script_path_is_content_sensitive() {
+        // `{config.scripts_dir}` expands before the content probe, so the
+        // documented config-routed style is covered too — the executor bakes
+        // the same value into the path at run time.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let rule = script_rule("{config.scripts_dir}/gen.py");
+        write_script(base, "print('V1')\n");
+        let vars = HashMap::from([("config.scripts_dir".to_string(), "scripts".to_string())]);
+        let fingerprint = |cache: &mut FingerprintTagCache| {
+            rule_fingerprint_impl(
+                &rule,
+                &HashMap::new(),
+                None,
+                Some(base),
+                Some(&vars),
+                Some(base),
+                cache,
+                true,
+            )
+        };
+        let before = fingerprint(&mut FingerprintTagCache::new());
+        std::fs::write(base.join("scripts/gen.py"), "print('V2')\n").unwrap();
+        let after = fingerprint(&mut FingerprintTagCache::new());
+        assert_ne!(
+            before, after,
+            "a config-routed script body edit must invalidate the fingerprint"
+        );
+    }
+
+    #[test]
+    fn interpreter_prefixed_script_body_edit_changes_fingerprint() {
+        // Review finding: `script = "python scripts/gen.py"` executes the
+        // argument, so the content probe must hash that file — not the
+        // interpreter token.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("scripts")).unwrap();
+        std::fs::write(base.join("scripts/gen.py"), "print('V1')\n").unwrap();
+        std::fs::write(base.join("scripts/gen.sh"), "echo V1\n").unwrap();
+        for declared in [
+            "python scripts/gen.py",
+            "bash scripts/gen.sh",
+            "/usr/bin/env python scripts/gen.py",
+        ] {
+            let rule = script_rule(declared);
+            let before = fingerprint_with(&rule, Some(base));
+            std::fs::write(base.join("scripts/gen.py"), "print('V2')\n").unwrap();
+            std::fs::write(base.join("scripts/gen.sh"), "echo V2\n").unwrap();
+            let after = fingerprint_with(&rule, Some(base));
+            assert_ne!(
+                before, after,
+                "{declared}: editing the resolved script must invalidate"
+            );
+            std::fs::write(base.join("scripts/gen.py"), "print('V1')\n").unwrap();
+            std::fs::write(base.join("scripts/gen.sh"), "echo V1\n").unwrap();
+        }
+    }
+
+    #[test]
+    fn dynamic_script_path_contributes_nothing() {
+        // Review finding: `$PWD`/`~` tokens execute through the shell but
+        // must never be resolved literally (no content tag, no hard error).
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        write_script(base, "print('V1')\n");
+        for declared in [
+            "$PWD/scripts/gen.py",
+            "~/scripts/gen.py",
+            "python $PWD/scripts/gen.py",
+        ] {
+            let rule = script_rule(declared);
+            assert_eq!(
+                fingerprint_with(&rule, Some(base)),
+                fingerprint_with(&rule, None),
+                "{declared} must contribute no content tag"
+            );
+        }
+    }
+
+    #[test]
+    fn unsupported_script_form_contributes_nothing() {
+        // `python -m module` has no script file; the fingerprint keeps the
+        // declaration string but adds no content tag.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        assert_eq!(
+            fingerprint_with(&script_rule("python -m missing_module"), Some(base)),
+            fingerprint_with(&script_rule("python -m missing_module"), None),
+        );
+    }
+
+    #[test]
+    fn without_input_fingerprint_is_script_content_sensitive() {
+        // The sample-selection exemption compares the input-EXCLUDED
+        // fingerprint; it must still see a script edit, or the edit would be
+        // waved through as "just a --samples selection".
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let rule = script_rule("scripts/gen.py");
+        write_script(base, "print('V1')\n");
+        let before =
+            rule_fingerprint_no_input(&rule, &HashMap::new(), None, Some(base), None, Some(base));
+        std::fs::write(base.join("scripts/gen.py"), "print('V2')\n").unwrap();
+        let after =
+            rule_fingerprint_no_input(&rule, &HashMap::new(), None, Some(base), None, Some(base));
+        assert_ne!(
+            before, after,
+            "the selection-only exemption must not mask a script edit"
         );
     }
 }

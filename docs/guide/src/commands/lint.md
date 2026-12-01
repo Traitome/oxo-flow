@@ -259,6 +259,24 @@ model is shared with the expansion engine, so:
   `benchmark`, hooks, env-var values, and string params. Shell `${...}`
   parameter expansion and comments are never treated as placeholders.
 
+[W045](../reference/glossary.md#diagnostic-codes) flags a rule whose
+declared `script` file does not exist at the resolved path — the rule
+then fails deterministically at execution with an interpreter "can't
+open file" error. This is the lint mirror of
+[E025](../reference/glossary.md#diagnostic-codes): `validate` reports
+the same condition as a hard error. The candidate is the file the
+executor will run — a bare first token such as `scripts/gen.py`, or the
+script argument of an interpreter-led declaration (`python scripts/gen.py`,
+`bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`, including
+path-qualified and version-suffixed interpreter names such as
+`/usr/bin/python3` and `python3.11`) — resolved
+relative to the workflow directory after `{config.*}` expansion. A
+dynamic token (`$PWD/…`, `~/…`, quotes, a wildcard), a form with no
+identifiable script file (`python -m module`), and a `scratch = true`
+rule's relative script (anchored to the run workdir) are skipped rather
+than guessed at. `lint` needs the workflow's directory for this check; a
+bare-config caller without one stays silent.
+
 ---
 
 ## Notes

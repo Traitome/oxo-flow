@@ -150,6 +150,37 @@ All placeholders are expanded **before** the script is launched, so the script i
 
 ---
 
+## Script Edits and Re-execution
+
+The script file is part of the rule's identity. The engine fingerprints the
+declared `script` path **and** the file's content, so an edited script is
+picked up on the next run.
+Editing a script file in place re-executes the rules that use it, while an
+unchanged script keeps the completed rules reusable (`run` reports a changed
+rule definition instead of `already completed`). The same content digest
+is pinned by the workflow lock — an edit fails `oxo-flow lock --check` and
+`run --locked` with `LOCK-008` until the lock is regenerated.
+
+You do **not** need to list the script in the rule's `input` array to get
+this. `input` names the **data** a rule consumes; the script is execution
+code, and the content fingerprint above already covers it.
+
+`validate` also rejects a `script` file that does not exist at plan time
+(error `E025`, resolved relative to the workflow directory); `lint` reports
+the same condition as warning `W045`. The declaration may be interpreter-led
+(`script = "python scripts/gen.py"`, `bash scripts/x.sh`,
+`/usr/bin/env python scripts/x.py`) — including path-qualified and
+version-suffixed interpreter names (`/usr/bin/python3`, `python3.11`): the
+fingerprint, the lock, and the existence check all follow the script
+argument, not the interpreter token.
+A shell-expanded token (`$PWD/…`, `~/…`, quotes) and a form with no
+identifiable script file (`python -m module`) are left to the shell — no
+existence error, no content tag, no lock pin. Wildcards and `{config.*}`
+are expanded per instance before a run fingerprints the rule, so each
+expanded script file is content-checked; only the as-authored declaration
+seen by `validate`/`lint` and the workflow lock cannot resolve a wildcard
+statically.
+
 ## Passing Files to Scripts
 
 Scripts receive file paths as ordinary command-line arguments. Use `{input[N]}` / `{output[N]}` placeholders in the `script` string to pass them:
