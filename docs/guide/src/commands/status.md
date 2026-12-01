@@ -207,10 +207,10 @@ re-derived from disk on every plan. The checkpoint persists the domain the
 completion records were built from (`sample_pattern_domains`, unioned per
 declared pattern), so `status` can tell when a sample file has disappeared:
 the instance drops out of the current plan, but the checkpoint keeps
-claiming it completed and its recorded output stays on disk. Instead of
-silently listing it under `Completed rules`, `status` reports it on stderr
-(in `--json` mode too, keeping stdout one document) and in the additive
-`orphaned_completions` JSON key:
+claiming it completed and its recorded output stays on disk. In addition to
+listing it under `Completed rules` (the record is still there), `status`
+reports it on stderr (in `--json` mode too, keeping stdout one document)
+and in the additive `orphaned_completions` JSON key:
 
 ```
 Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
@@ -239,11 +239,14 @@ the existing input-manifest invalidation re-executes the rule
 Because the persisted domain is a union, the report survives later runs
 until the completion claim is resolved. Checkpoints written before this
 field existed load with no recorded domain, so they report nothing until
-the next `run` records one. When every sample file is gone the workflow can
+the next `run` records one. For a bundle run (the workflow extracted under
+the system temp dir, data under the recorded `--workdir`), `status` applies
+the same discovery fallback as `run`, so real samples are never mistaken
+for vanished ones. When every sample file is gone the workflow can
 no longer expand (an empty `{sample}` domain must not run with the
 placeholder unbound), and `run`/`dry-run` fail loudly; `status` still
-reports every recorded discovery completion from the persisted domain
-rather than listing them as current work.
+reports every recorded discovery completion from the persisted domain in
+addition to the completed listing.
 
 With `--timing`, the rule list is replaced by a wall-time view (slowest
 first):

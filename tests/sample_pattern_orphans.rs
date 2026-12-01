@@ -29,13 +29,17 @@ shell = "cp {input} {output}"
 "#;
 
 fn write_workflow(dir: &Path, samples: &[(&str, &str)]) -> PathBuf {
+    write_workflow_text(dir, WORKFLOW, samples)
+}
+
+fn write_workflow_text(dir: &Path, text: &str, samples: &[(&str, &str)]) -> PathBuf {
     fs::create_dir_all(dir.join("data")).unwrap();
     fs::create_dir_all(dir.join("res")).unwrap();
     for (sample, content) in samples {
         fs::write(dir.join(format!("data/{sample}.txt")), content).unwrap();
     }
     let workflow = dir.join("wf.oxoflow");
-    fs::write(&workflow, WORKFLOW).unwrap();
+    fs::write(&workflow, text).unwrap();
     workflow
 }
 
@@ -449,4 +453,237 @@ fn unchanged_domain_emits_nothing() {
     let run_again = run(dir.path(), &["run", "wf.oxoflow"]);
     assert!(run_again.status.success(), "{}", stderr(&run_again));
     assert!(!stderr(&run_again).contains("no longer discovered"));
+}
+
+/// Bundle shape (issue #751 / A2 review): the workflow is extracted under the
+/// system temp dir while the data lives under the recorded `--workdir`.
+/// `run` scans the extraction first and falls back to the workdir; `status`
+/// must use the same discovery roots, otherwise every intact sample looks
+/// vanished and the empty-domain path reports false orphans. A genuinely
+/// deleted sample must still be reported.
+#[test]
+fn bundle_style_status_uses_the_recorded_workdir_for_discovery() {
+    let workdir = tempfile::tempdir().unwrap();
+    let extraction = tempfile::tempdir().unwrap();
+    fs::create_dir_all(workdir.path().join("data")).unwrap();
+    fs::create_dir_all(workdir.path().join("res")).unwrap();
+    fs::write(workdir.path().join("data/a.txt"), "a\n").unwrap();
+    fs::write(workdir.path().join("data/b.txt"), "b\n").unwrap();
+    let workflow = extraction.path().join("wf.oxoflow");
+    fs::write(&workflow, WORKFLOW).unwrap();
+    assert!(
+        workflow.starts_with(std::env::temp_dir()),
+        "test precondition: the extracted workflow must live under the temp dir"
+    );
+
+    let first = run(
+        workdir.path(),
+        &[
+            "run",
+            workflow.to_str().unwrap(),
+            "--workdir",
+            workdir.path().to_str().unwrap(),
+        ],
+    );
+    assert!(
+        first.status.success(),
+        "bundle-shape run failed: {}",
+        stderr(&first)
+    );
+    assert!(workdir.path().join("res/a.count").exists());
+
+    // Intact data: the extraction dir holds no data, but the recorded
+    // workdir does — nothing is orphaned.
+    let clean = run(
+        workdir.path(),
+        &["status", ".oxo-flow/checkpoint.json", "--json"],
+    );
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(
+        !stderr(&clean).contains("no longer discovered"),
+        "intact bundle data must not warn: {}",
+        stderr(&clean)
+    );
+    let clean_json: serde_json::Value = serde_json::from_str(&stdout(&clean)).unwrap();
+    assert!(
+        clean_json.get("orphaned_completions").is_none(),
+        "intact bundle data must not report orphans: {clean_json}"
+    );
+
+    // A genuinely vanished sample under the workdir is still reported.
+    fs::remove_file(workdir.path().join("data/b.txt")).unwrap();
+    let gone = run(
+        workdir.path(),
+        &["status", ".oxo-flow/checkpoint.json", "--json"],
+    );
+    assert!(gone.status.success(), "{}", stderr(&gone));
+    let gone_json: serde_json::Value = serde_json::from_str(&stdout(&gone)).unwrap();
+    assert_eq!(orphaned_rules(&gone_json), vec!["count_auto-discovered_b"]);
+    assert!(
+        stderr(&gone).contains("sample 'b' is gone from the discovery domain"),
+        "{}",
+        stderr(&gone)
+    );
+}
+
+/// A `--target`/`--from-rule` subset preserves completed work outside the
+/// subset; the report names only the genuinely vanished sample's instance,
+/// never the merely-unselected ones.
+#[test]
+fn subset_runs_report_only_the_vanished_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    write_workflow(dir.path(), &[("a", "a\n"), ("b", "b\n"), ("c", "c\n")]);
+    let first = run(dir.path(), &["run", "wf.oxoflow"]);
+    assert!(first.status.success(), "{}", stderr(&first));
+    fs::remove_file(dir.path().join("data/b.txt")).unwrap();
+
+    let targeted = run(
+        dir.path(),
+        &["run", "wf.oxoflow", "--target", "count_auto-discovered_a"],
+    );
+    assert!(targeted.status.success(), "{}", stderr(&targeted));
+    let targeted_err = stderr(&targeted);
+    assert!(
+        targeted_err.contains("sample 'b' is gone from the discovery domain"),
+        "the vanished sample must still be reported on a --target run: {targeted_err}"
+    );
+    assert!(
+        !targeted_err.contains("count_auto-discovered_c"),
+        "a completed instance merely outside the target is preserved work: {targeted_err}"
+    );
+
+    let from_rule = run(
+        dir.path(),
+        &[
+            "run",
+            "wf.oxoflow",
+            "--from-rule",
+            "count_auto-discovered_a",
+        ],
+    );
+    assert!(from_rule.status.success(), "{}", stderr(&from_rule));
+    let from_err = stderr(&from_rule);
+    assert!(
+        from_err.contains("sample 'b' is gone from the discovery domain"),
+        "the vanished sample must still be reported on a --from-rule run: {from_err}"
+    );
+    assert!(
+        !from_err.contains("count_auto-discovered_c"),
+        "a completed instance merely outside the closure is preserved work: {from_err}"
+    );
+}
+
+/// Two rules sharing one `sample_pattern` produce one orphaned instance per
+/// rule for the vanished sample, each with its own recorded output.
+#[test]
+fn two_rules_sharing_a_sample_pattern_report_each_instance() {
+    const TWO_RULES: &str = r#"[workflow]
+name = "sample-pattern-two-rules"
+version = "1.0.0"
+sample_pattern = "data/{sample}.txt"
+
+[[rules]]
+name = "count"
+input = ["data/{sample}.txt"]
+output = ["res/{sample}.count"]
+shell = "cp {input} {output}"
+
+[[rules]]
+name = "copy"
+input = ["data/{sample}.txt"]
+output = ["res/{sample}.copy"]
+shell = "cp {input} {output}"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    write_workflow_text(dir.path(), TWO_RULES, &[("a", "a\n"), ("b", "b\n")]);
+    let first = run(dir.path(), &["run", "wf.oxoflow"]);
+    assert!(first.status.success(), "{}", stderr(&first));
+    fs::remove_file(dir.path().join("data/b.txt")).unwrap();
+
+    let status = run(
+        dir.path(),
+        &["status", ".oxo-flow/checkpoint.json", "--json"],
+    );
+    assert!(status.status.success(), "{}", stderr(&status));
+    let status_json: serde_json::Value = serde_json::from_str(&stdout(&status)).unwrap();
+    assert_eq!(
+        orphaned_rules(&status_json),
+        vec!["copy_auto-discovered_b", "count_auto-discovered_b"],
+        "one orphaned instance per rule sharing the pattern"
+    );
+    assert_eq!(
+        status_json["orphaned_completions"][0]["outputs"],
+        serde_json::json!(["res/b.copy"])
+    );
+    assert_eq!(
+        status_json["orphaned_completions"][1]["outputs"],
+        serde_json::json!(["res/b.count"])
+    );
+}
+
+/// A previously FAILED instance is not completed work: when its sample later
+/// vanishes it must stay silent (only completions can be orphaned).
+#[test]
+fn failed_instance_is_never_reported_as_orphaned() {
+    const FAILING: &str = r#"[workflow]
+name = "sample-pattern-failed"
+version = "1.0.0"
+sample_pattern = "data/{sample}.txt"
+
+[[rules]]
+name = "count"
+input = ["data/{sample}.txt"]
+output = ["res/{sample}.count"]
+shell = "if [ '{sample}' = 'b' ]; then exit 7; fi; cp {input} {output}"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    write_workflow_text(
+        dir.path(),
+        FAILING,
+        &[("a", "a\n"), ("b", "b\n"), ("c", "c\n")],
+    );
+    let first = run(dir.path(), &["run", "wf.oxoflow", "-k"]);
+    assert!(
+        !first.status.success(),
+        "the b instance must fail the run: {}",
+        stderr(&first)
+    );
+
+    // b was discovered at run time (so the domain records it) and recorded
+    // as FAILED, not completed.
+    let state = checkpoint(dir.path());
+    let domain = state["sample_pattern_domains"]["data/{sample}.txt"]
+        .as_array()
+        .unwrap();
+    assert!(
+        domain.iter().any(|combo| combo[0][1] == "b"),
+        "the failed sample must still be in the persisted discovery domain: {domain:?}"
+    );
+    let failed: Vec<&str> = state["failed_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        failed.contains(&"count_auto-discovered_b"),
+        "b must be recorded as failed, got: {failed:?}"
+    );
+
+    fs::remove_file(dir.path().join("data/b.txt")).unwrap();
+    let status = run(
+        dir.path(),
+        &["status", ".oxo-flow/checkpoint.json", "--json"],
+    );
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert!(
+        !stderr(&status).contains("no longer discovered"),
+        "a failed instance is not completed work and must stay silent: {}",
+        stderr(&status)
+    );
+    let status_json: serde_json::Value = serde_json::from_str(&stdout(&status)).unwrap();
+    assert!(
+        status_json.get("orphaned_completions").is_none(),
+        "{status_json}"
+    );
 }

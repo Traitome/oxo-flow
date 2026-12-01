@@ -191,6 +191,26 @@ impl WorkflowPlanView {
     }
 }
 
+/// Discovery fallback for a checkpoint's recorded workflow (issue #751,
+/// #1486 A2 review): a bundle run extracts the workflow under the system
+/// temp dir while the data lives under `--workdir`, which the run recorded
+/// in the checkpoint. Mirror `run`'s condition exactly (workflow anchored
+/// under the temp dir and the recorded workdir differs from the workflow's
+/// directory) so `status` re-scans the same roots — otherwise the (often
+/// empty) extraction directory is scanned alone, every discovered sample
+/// looks vanished, and the empty-domain fallback would report every
+/// completion as an orphan although the data is intact.
+fn discovery_fallback_for(
+    state: &CheckpointState,
+    workflow: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let workdir = normalize_dots(std::path::PathBuf::from(state.workdir.as_deref()?));
+    let workflow_dir = normalize_dots(std::path::PathBuf::from(oxo_flow_core::parent_dir(
+        workflow,
+    )));
+    (workflow.starts_with(std::env::temp_dir()) && workdir != workflow_dir).then_some(workdir)
+}
+
 /// Derive the expanded (instance-level) plan from a parsed workflow.
 ///
 /// The staleness classification deliberately runs on the template DAG, but
@@ -274,7 +294,13 @@ pub(crate) fn compute_staleness_reasons(
     if !workflow.exists() {
         return WorkflowPlanView::unavailable();
     }
-    let Ok(config) = WorkflowConfig::from_file(&workflow) else {
+    // Same discovery roots the original `run` used (issue #751): a bundle
+    // extracted the workflow under the temp dir, so relative `sample_pattern`
+    // scans must fall back to the recorded run workdir.
+    let discovery_fallback = discovery_fallback_for(state, &workflow);
+    let Ok(config) =
+        WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback.as_deref())
+    else {
         return WorkflowPlanView::unavailable();
     };
     let plan = compute_current_plan(&config);

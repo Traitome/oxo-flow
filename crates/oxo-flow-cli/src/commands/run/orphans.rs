@@ -131,6 +131,12 @@ pub(crate) fn find_orphaned_completions(
         // it is rejected), so the suffix identifies the sample. Suffix
         // matching also covers rules that additionally fan out over
         // `[[values]]` (`{rule}_{value}…_auto-discovered_{sample}`).
+        //
+        // The name heuristic is deliberate and double-guarded: a candidate
+        // must still be CLAIMED by the checkpoint as completed (failed and
+        // never-run instances are never reported) and must be ABSENT from
+        // the full current plan (a live instance is never mislabeled), so
+        // every report is a genuine completed-to-orphaned transition.
         let suffix = format!("_{AUTO_DISCOVERED_GROUP_NAME}_{sample}");
         for rule in &state.completed_rules {
             if !rule.ends_with(&suffix) || in_current_plan(rule) {
