@@ -9,9 +9,11 @@ generated workflows, with a reliability floor and control-validity check.
 
 Protocol (frozen; see §16 for the implementation decisions):
 
-    sample       15 specified v3 intents (2 easy / 6 medium / 7 hard),
+    sample       10 specified v3 intents (2 easy / 4 medium / 4 hard),
                  domain-aware greedy selection with the seeded tie-break
-                 RUBRIC_SAMPLE_SEED, x 3 arms x campaign seed 1.
+                 RUBRIC_SAMPLE_SEED, x 3 arms x campaign seed 1 x 3 generator
+                 aliases: at most 90 workflows / 180 ratings, the ceiling of
+                 §10's pre-registered 45-90 range.
     ratable      only a generated cell with an existing workflow file is
                  scored; every other selected cell is recorded as
                  ``no_workflow`` (never scored 0).
@@ -41,121 +43,40 @@ Usage
 The harness never prints or records the provider endpoint or API key.
 ``--creds-from config`` is the default so an ambient agent token cannot be
 spent. Every input error fails closed, exits non-zero, and writes nothing.
+
+This module owns orchestration and the CLI only; the frozen protocol lives in
+``rubric_protocol.py``, the sample/cell layout in ``rubric_sample.py``, and
+the reliability statistics in ``rubric_stats.py``.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import math
 import os
-import random
-import re
 import sys
 import tempfile
-from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
-import run_eval  # noqa: E402  (shared credential/HTTP/hash helpers)
+import run_eval  # noqa: E402
+import rubric_protocol as protocol  # noqa: E402
+import rubric_sample as sample  # noqa: E402
+import rubric_stats as stats  # noqa: E402
 
 FORMAT = "oxo-flow.rubric-sensitivity/v1"
-
-INTENTS_V3 = HERE / "intents-v3.json"
-INTENTS_V2 = HERE / "intents-v2.json"
-CONTROL_CORPUS = HERE / "negative_controls" / "negative_controls.json"
-
-TIERS = ("easy", "medium", "hard")
-ARMS = ("unconstrained", "syntax-only", "full-contract")
-ARM_KEYS = ("A", "B", "C")
-ARM_BY_KEY = dict(zip(ARM_KEYS, ARMS))
-ALIASES = ("DeepSeek", "GLM", "Qwen")
-CONTROL_RATERS = ("DeepSeek", "GLM")
-
-# Frozen sample protocol (§16).
-RUBRIC_SAMPLE_SEED = 20261202
-RUBRIC_ORDER_SEED = 20261202
-RUBRIC_BOOTSTRAP_SEED = 20261202
-RUBRIC_CAMPAIGN_SEED = 1
-RUBRIC_SAMPLE_SIZE = 15
-TIER_QUOTAS = {"easy": 2, "medium": 6, "hard": 7}
-TIER_FILL_ORDER = ("medium", "hard", "easy")
-BOOTSTRAP_RESAMPLES = 2000
-
-# Frozen scoring protocol.
-PASS_TOTAL_CUTOFF = 15
-KAPPA_FLOOR = 0.60
-ICC_FLOOR = 0.70
-MAX_TOKENS = 512
-TIMEOUT_S = 300
-TEMPERATURE = 0.0
-MAX_RATIONALE_WORDS = 80
-
-CRITERIA = tuple(f"criterion_{i}" for i in range(1, 6))
-MIN_CRITERION = 0
-MAX_CRITERION = 5
-MAX_TOTAL = MAX_CRITERION * len(CRITERIA)
-
-# Control roles. The negative group must score low; both scientifically
-# correct controls (the positive control and the legitimate over-constraint
-# alternative) must score high. Any other role fails the corpus closed.
-NEGATIVE_ROLES = frozenset({"negative_control"})
-CORRECT_ROLES = frozenset({"positive_control", "over_constraint_control"})
-KNOWN_ROLES = NEGATIVE_ROLES | CORRECT_ROLES
-
-# The frozen rater prompt is the §10 blockquote, unwrapped with only the two
-# placeholders. Nothing is appended: no arm label, model name, run id, path,
-# or layer-(d) verdict.
-PROMPT_TEMPLATE = (
-    "You are scoring ONE bioinformatics pipeline workflow against ONE assay "
-    "intent. You do not know which system generated it. Score each criterion "
-    "independently on a 1–5 scale: (1) method appropriateness; (2) parameter "
-    "correctness; (3) pipeline completeness/order; (4) reproducibility; "
-    "(5) resource/execution sanity. Anchors: 1 = wrong or missing method; "
-    "2 = major method errors; 3 = partially correct with material gaps; "
-    "4 = correct with minor issues; 5 = correct and well specified; "
-    "0 = not a workflow. Return strict JSON only: "
-    '{"criterion_1": <int>, "criterion_2": <int>, "criterion_3": <int>, '
-    '"criterion_4": <int>, "criterion_5": <int>, "rationale": "<at most 80 '
-    'words>"}. Intent: <INTENT TEXT>. Workflow: <WORKFLOW TEXT>.'
-)
-SYSTEM_PROMPT = (
-    "You are a meticulous bioinformatics methods reviewer. Score only from "
-    "the intent and workflow text supplied in the user message. Return strict "
-    "JSON only, with no prose, commentary, or code fences."
-)
-
-INTENT_PLACEHOLDER = "<INTENT TEXT>"
-WORKFLOW_PLACEHOLDER = "<WORKFLOW TEXT>"
-
-# Metadata that must never reach a rater. The generator alias and arm are the
-# arm-identifying tokens; the cell name and results-dir name carry the run
-# layout; the verdict keys are the layer-(d) outcome.
-VERDICT_TOKENS = (
-    "method_steps_pass",
-    "gates_fidelity_method_steps_method_guard",
-)
-
-RESULT_REQUIRED_FIELDS = (
-    "intent_id",
-    "variant",
-    "seed",
-    "requested_model",
-    "generated",
-    "method_steps_pass",
-)
 
 LIMITATIONS = [
     "Raters share the generators' free CSU service/family; the rubric is "
     "EXPLORATORY and NOT independent and cannot exclude shared-family bias.",
     "The rubric scores the workflow text, not execution; the deterministic "
     "layer (d) remains the campaign's primary outcome.",
-    "The sample is small (15 specified intents x 3 arms x campaign seed 1, "
-    "up to three generator aliases per cell) and every arm comparison is "
-    "exploratory.",
+    "The sample is small (10 specified intents x 3 arms x campaign seed 1, "
+    "up to three generator aliases per cell; at most 90 workflows) and every "
+    "arm comparison is exploratory.",
     "Below the pre-registered reliability floor, or when the control "
     "separation check fails, no arm comparison is reported and the rubric "
     "is descriptive only.",
@@ -166,655 +87,9 @@ LIMITATIONS = [
 ]
 
 
-class RubricError(Exception):
-    """A fail-closed input/protocol error; no evidence is written."""
-
-
-class RubricParseError(RubricError):
-    """A rater response that is not the frozen strict-JSON shape."""
-
-    def __init__(self, category: str):
-        self.category = category
-        super().__init__(category)
-
-
-def sha256_text(text: str) -> str:
-    """Content hash of an in-memory string, in the campaign's ``sha256:`` form."""
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-PROMPT_SHA256 = sha256_text(PROMPT_TEMPLATE)
-SYSTEM_PROMPT_SHA256 = sha256_text(SYSTEM_PROMPT)
-
-
 # ---------------------------------------------------------------------------
-# Input loading and validation (all fail closed)
+# Rater execution
 # ---------------------------------------------------------------------------
-
-
-def _read_json(path: Path, what: str) -> object:
-    try:
-        return json.loads(Path(path).read_text())
-    except OSError as exc:
-        raise RubricError(f"cannot read {what} {Path(path).name}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise RubricError(
-            f"cannot parse {what} {Path(path).name}: {exc.msg}"
-        ) from exc
-
-
-def load_intents(path: Path = INTENTS_V3) -> list[dict]:
-    """Load and shape-validate an intent fixture."""
-    payload = _read_json(path, "intent fixture")
-    if not isinstance(payload, dict):
-        raise RubricError(f"intent fixture {Path(path).name} is not a JSON object")
-    rows = payload.get("intents")
-    if not isinstance(rows, list) or not rows:
-        raise RubricError(
-            f"intent fixture {Path(path).name} carries no non-empty 'intents' array"
-        )
-    seen: set[str] = set()
-    for index, row in enumerate(rows):
-        context = f"{Path(path).name} intents[{index}]"
-        if not isinstance(row, dict):
-            raise RubricError(f"{context}: must be a JSON object")
-        for key in ("id", "tier", "domain", "intent"):
-            value = row.get(key)
-            if not isinstance(value, str) or not value.strip():
-                raise RubricError(f"{context}: missing or empty {key}")
-        if row["tier"] not in TIERS:
-            raise RubricError(
-                f"{context}: tier {row['tier']!r} is not one of {TIERS}"
-            )
-        vague = row.get("vague", False)
-        if not isinstance(vague, bool):
-            raise RubricError(f"{context}: 'vague' must be a boolean")
-        if row["id"] in seen:
-            raise RubricError(f"{context}: duplicate intent id {row['id']!r}")
-        seen.add(row["id"])
-    return rows
-
-
-def specified_intents(rows: list[dict]) -> list[dict]:
-    """The v3 specified intents (vague intents are never sampled)."""
-    return [row for row in rows if not row.get("vague", False)]
-
-
-def intent_texts(rows: list[dict]) -> dict[str, str]:
-    return {row["id"]: row["intent"] for row in rows}
-
-
-# ---------------------------------------------------------------------------
-# Sample selection
-# ---------------------------------------------------------------------------
-
-
-def _seeded_priority(rows: list[dict], seed: int) -> dict[str, int]:
-    """Seeded shuffle rank used only to break domain-novelty ties."""
-    ids = sorted(row["id"] for row in rows)
-    random.Random(seed).shuffle(ids)
-    return {intent_id: rank for rank, intent_id in enumerate(ids)}
-
-
-def select_sample(
-    specified: list[dict],
-    quotas: dict[str, int] | None = None,
-    size: int = RUBRIC_SAMPLE_SIZE,
-    seed: int = RUBRIC_SAMPLE_SEED,
-) -> list[dict]:
-    """Select the stratified, domain-aware sample of specified intents.
-
-    Tier quotas are filled in easy -> medium -> hard order; a tier with fewer
-    intents than its quota contributes all of them and the shortfall is
-    filled from the other tiers in medium -> hard -> easy order. Within each
-    tier the pick that adds a not-yet-selected domain wins; ties are broken
-    by a seeded shuffle (RUBRIC_SAMPLE_SEED by default).
-    """
-    quotas = dict(TIER_QUOTAS if quotas is None else quotas)
-    if size < 0:
-        raise RubricError("sample size must be non-negative")
-    if len(specified) < size:
-        raise RubricError(
-            f"sample shortfall: {len(specified)} specified intents cannot "
-            f"fill a sample of {size}"
-        )
-    priority = _seeded_priority(specified, seed)
-    selected: list[dict] = []
-    selected_ids: set[str] = set()
-    selected_domains: set[str] = set()
-
-    def take_from(tier: str, limit: int) -> None:
-        for _ in range(limit):
-            candidates = [
-                row for row in specified
-                if row["tier"] == tier and row["id"] not in selected_ids
-            ]
-            if not candidates:
-                return
-            fresh = [
-                row for row in candidates
-                if row["domain"] not in selected_domains
-            ]
-            pool = fresh or candidates
-            chosen = min(pool, key=lambda row: priority[row["id"]])
-            selected.append(chosen)
-            selected_ids.add(chosen["id"])
-            selected_domains.add(chosen["domain"])
-
-    for tier in TIERS:
-        available = sum(1 for row in specified if row["tier"] == tier)
-        take_from(tier, min(quotas.get(tier, 0), available))
-    for tier in TIER_FILL_ORDER:
-        if len(selected) >= size:
-            break
-        take_from(tier, size - len(selected))
-    if len(selected) != size:
-        raise RubricError(
-            f"sample shortfall: selected {len(selected)} of {size} intents"
-        )
-    return sorted(selected, key=lambda row: row["id"])
-
-
-# ---------------------------------------------------------------------------
-# Campaign cell layout
-# ---------------------------------------------------------------------------
-
-
-def canonical_alias(value: object) -> str | None:
-    """Canonical campaign alias for a case-insensitive spelling, else None."""
-    if not isinstance(value, str):
-        return None
-    lookup = {alias.lower(): alias for alias in ALIASES}
-    return lookup.get(value.strip().lower())
-
-
-def cell_name(alias: str, arm: str, intent_id: str, seed: int) -> str:
-    """The campaign's deterministic cell directory name."""
-    return f"{alias}__{arm}__{intent_id}__s{seed}"
-
-
-def raters_for(generator: str) -> tuple[str, str]:
-    """The two cross-alias raters for a generated workflow.
-
-    Never the generating alias; the two slots are always different. The
-    remaining aliases keep their canonical (DeepSeek, GLM, Qwen) order.
-    """
-    if generator not in ALIASES:
-        raise RubricError(f"unknown generator alias: {generator!r}")
-    raters = tuple(alias for alias in ALIASES if alias != generator)
-    if len(raters) != 2 or raters[0] == raters[1]:
-        raise RubricError(f"invalid cross-alias rater slots for {generator!r}")
-    return raters
-
-
-def _parse_cell_dir(name: str) -> tuple[str, str, str, int]:
-    parts = name.split("__")
-    if len(parts) != 4:
-        raise RubricError(f"malformed campaign cell directory: {name!r}")
-    alias_part, variant_part, intent_part, seed_part = parts
-    match = re.fullmatch(r"s(\d+)", seed_part)
-    alias = canonical_alias(alias_part)
-    if alias is None or not variant_part or not intent_part or match is None:
-        raise RubricError(f"malformed campaign cell directory: {name!r}")
-    return alias, variant_part, intent_part, int(match.group(1))
-
-
-def load_results_dir(
-    results_dir: Path, known_intent_ids: set[str]
-) -> dict[tuple[str, str, str, int], dict]:
-    """Load and validate ``<cell>/result.json`` rows; fail closed on drift.
-
-    The presence of ``method_steps_pass`` on every row is the v3 campaign
-    marker: a v1/v2 results directory fails here instead of being silently
-    scored as v3 data.
-    """
-    results_dir = Path(results_dir)
-    if not results_dir.exists():
-        raise RubricError(f"results directory does not exist: {results_dir}")
-    if not results_dir.is_dir():
-        raise RubricError(f"results path is not a directory: {results_dir}")
-    paths = sorted(results_dir.glob("*/result.json"))
-    if not paths:
-        raise RubricError(
-            f"not a v3 results dir: no <cell>/result.json files under {results_dir}"
-        )
-    rows: dict[tuple[str, str, str, int], dict] = {}
-    for path in paths:
-        cell = path.parent.name
-        payload = _read_json(path, f"cell result {cell}")
-        if not isinstance(payload, dict):
-            raise RubricError(f"cell {cell}: result.json is not a JSON object")
-        missing = [field for field in RESULT_REQUIRED_FIELDS if field not in payload]
-        if missing:
-            raise RubricError(
-                f"cell {cell}: result.json is missing {', '.join(missing)} "
-                "(is this a v1/v2 results dir?)"
-            )
-        if not isinstance(payload["method_steps_pass"], bool):
-            raise RubricError(
-                f"cell {cell}: method_steps_pass must be a boolean "
-                "(is this a v1/v2 results dir?)"
-            )
-        intent_id = payload["intent_id"]
-        if not isinstance(intent_id, str) or not intent_id:
-            raise RubricError(f"cell {cell}: intent_id must be a non-empty string")
-        if intent_id not in known_intent_ids:
-            raise RubricError(
-                f"cell {cell}: intent_id {intent_id!r} is not in the v3 fixture"
-            )
-        variant = payload["variant"]
-        if variant not in ARMS:
-            raise RubricError(
-                f"cell {cell}: variant {variant!r} is not one of {ARMS}"
-            )
-        seed = payload["seed"]
-        if type(seed) is not int or seed < 1:
-            raise RubricError(f"cell {cell}: seed must be a positive integer")
-        alias = canonical_alias(payload["requested_model"])
-        if alias is None:
-            raise RubricError(
-                f"cell {cell}: requested_model {payload['requested_model']!r} "
-                f"is not one of {ALIASES}"
-            )
-        if not isinstance(payload["generated"], bool):
-            raise RubricError(f"cell {cell}: generated must be a boolean")
-        dir_alias, dir_variant, dir_intent, dir_seed = _parse_cell_dir(cell)
-        if (dir_alias, dir_variant, dir_intent, dir_seed) != (
-            alias, variant, intent_id, seed
-        ):
-            raise RubricError(
-                f"cell {cell}: directory name disagrees with result.json "
-                f"(dir alias={dir_alias}, variant={dir_variant}, "
-                f"intent={dir_intent}, seed={dir_seed})"
-            )
-        key = (alias, variant, intent_id, seed)
-        if key in rows:
-            raise RubricError(f"duplicate campaign cell: {cell}")
-        rows[key] = payload
-    return rows
-
-
-def load_control_corpus(
-    path: Path = CONTROL_CORPUS,
-    intent_fixtures: tuple[Path, ...] = (INTENTS_V2, INTENTS_V3),
-) -> list[dict]:
-    """Load and validate the provider-free negative-control corpus.
-
-    The corpus references v2 intent ids (it is the v2 negative-control
-    corpus, kept unchanged in v3), so the control intent text is resolved
-    from the v2 fixture first and the campaign fixture second. A missing
-    file, an unknown role, a duplicate entry, or an unresolvable intent id
-    fails closed.
-    """
-    payload = _read_json(path, "negative-control corpus")
-    if not isinstance(payload, dict):
-        raise RubricError(
-            f"negative-control corpus {Path(path).name} is not a JSON object"
-        )
-    controls = payload.get("controls")
-    if not isinstance(controls, list) or not controls:
-        raise RubricError(
-            f"negative-control corpus {Path(path).name} carries no controls"
-        )
-    texts: dict[str, str] = {}
-    for fixture in intent_fixtures:
-        for row in load_intents(fixture):
-            texts.setdefault(row["id"], row["intent"])
-    corpus_dir = Path(path).parent
-    items: list[dict] = []
-    seen: set[str] = set()
-    for index, control in enumerate(controls):
-        context = f"{Path(path).name} controls[{index}]"
-        if not isinstance(control, dict):
-            raise RubricError(f"{context}: must be a JSON object")
-        file_name = control.get("file")
-        role = control.get("role")
-        intent_id = control.get("intent_id")
-        if not isinstance(file_name, str) or not file_name.strip():
-            raise RubricError(f"{context}: missing or empty file")
-        if not isinstance(role, str) or role not in KNOWN_ROLES:
-            raise RubricError(
-                f"{context}: role {role!r} is not one of {sorted(KNOWN_ROLES)}"
-            )
-        if not isinstance(intent_id, str) or not intent_id.strip():
-            raise RubricError(f"{context}: missing or empty intent_id")
-        if file_name in seen:
-            raise RubricError(f"{context}: duplicate control file {file_name!r}")
-        seen.add(file_name)
-        fixture = corpus_dir / file_name
-        if not fixture.is_file():
-            raise RubricError(f"{context}: fixture {file_name!r} does not exist")
-        try:
-            workflow_text = fixture.read_text()
-        except (OSError, UnicodeDecodeError) as exc:
-            raise RubricError(
-                f"{context}: cannot read fixture {file_name!r}: {exc}"
-            ) from exc
-        if intent_id not in texts:
-            raise RubricError(
-                f"{context}: intent_id {intent_id!r} is not in the v2/v3 "
-                "intent fixtures"
-            )
-        items.append({
-            "file": file_name,
-            "role": role,
-            "intent_id": intent_id,
-            "intent_text": texts[intent_id],
-            "workflow_text": workflow_text,
-            "workflow_sha256": run_eval.sha256_file(fixture),
-            "group": (
-                "negative" if role in NEGATIVE_ROLES else "correct"
-            ),
-        })
-    if not any(item["group"] == "negative" for item in items):
-        raise RubricError(
-            f"negative-control corpus {Path(path).name} declares no "
-            "negative_control entries"
-        )
-    if not any(item["group"] == "correct" for item in items):
-        raise RubricError(
-            f"negative-control corpus {Path(path).name} declares no correct "
-            "controls (positive_control / over_constraint_control)"
-        )
-    return sorted(items, key=lambda item: item["file"])
-
-
-# ---------------------------------------------------------------------------
-# Prompt construction and blinding
-# ---------------------------------------------------------------------------
-
-
-def build_rater_prompt(intent: str, workflow: str) -> str:
-    """The frozen §10 prompt with only the two texts substituted.
-
-    The workflow argument is the artifact text itself (``workflow.oxoflow``),
-    never a path, row, or decorated dump.
-    """
-    if not isinstance(intent, str) or not intent.strip():
-        raise RubricError("rater prompt needs a non-empty intent text")
-    if not isinstance(workflow, str) or not workflow.strip():
-        raise RubricError("rater prompt needs a non-empty workflow text")
-    return PROMPT_TEMPLATE.replace(INTENT_PLACEHOLDER, intent).replace(
-        WORKFLOW_PLACEHOLDER, workflow
-    )
-
-
-def blinding_leak(
-    prompt: str,
-    *,
-    generator: str,
-    arm: str,
-    cell: str,
-) -> str | None:
-    """Return the category of the first arm-identifying leak, else None.
-
-    Only campaign-controlled metadata is checked; paths written inside the
-    artifact itself are legitimate workflow content and are not sanitized.
-    The results-directory name is deliberately not checked: it is never
-    inserted into the prompt, and a generic directory name (``results``)
-    would false-positive on ordinary workflow text.
-    """
-    checks = (
-        ("generator_alias", generator),
-        ("arm_label", arm),
-        ("cell_dir", cell),
-    )
-    haystack = prompt.lower()
-    for category, token in checks:
-        if token and token.lower() in haystack:
-            return category
-    for token in VERDICT_TOKENS:
-        if token.lower() in haystack:
-            return "layer_d_verdict"
-    return None
-
-
-# ---------------------------------------------------------------------------
-# Sampling manifest, presentation order, rater execution
-# ---------------------------------------------------------------------------
-
-
-def workflow_key(intent_id: str, arm: str, generator: str) -> str:
-    return f"{intent_id}::{arm}::{generator}"
-
-
-def split_workflow_key(key: str) -> tuple[str, str, str]:
-    intent_id, arm, generator = key.split("::")
-    return intent_id, arm, generator
-
-
-def build_sample_manifest(
-    selected: list[dict],
-    results_rows: dict[tuple[str, str, str, int], dict],
-    results_dir: Path,
-    texts: dict[str, str],
-) -> tuple[list[dict], dict[str, str]]:
-    """Build the sample manifest and the ratable artifact texts.
-
-    Every selected (intent, arm, generator) cell appears exactly once. A cell
-    enters the rubric only when ``generated`` is true AND the canonical
-    ``workflow.oxoflow`` exists AND the composed prompt does not leak campaign
-    metadata. Everything else is recorded non-ratable (``no_workflow`` or
-    ``blinding_violation``) and is never scored 0.
-    """
-    results_dir = Path(results_dir)
-    manifest: list[dict] = []
-    workflow_texts: dict[str, str] = {}
-    for row in selected:
-        intent = texts[row["id"]]
-        for arm in ARMS:
-            for alias in ALIASES:
-                name = cell_name(alias, arm, row["id"], RUBRIC_CAMPAIGN_SEED)
-                entry = {
-                    "intent_id": row["id"],
-                    "tier": row["tier"],
-                    "domain": row["domain"],
-                    "arm": arm,
-                    "seed": RUBRIC_CAMPAIGN_SEED,
-                    "generator": alias,
-                    "raters": list(raters_for(alias)),
-                    "cell": name,
-                    "workflow_sha256": None,
-                    "ratable": False,
-                    "reason": "no_workflow",
-                    "order": {},
-                }
-                record = results_rows.get(
-                    (alias, arm, row["id"], RUBRIC_CAMPAIGN_SEED)
-                )
-                if record is not None and record["generated"]:
-                    artifact = results_dir / name / "workflow.oxoflow"
-                    if artifact.is_file():
-                        try:
-                            text = artifact.read_text()
-                            digest = run_eval.sha256_file(artifact)
-                        except (OSError, UnicodeDecodeError):
-                            text, digest = None, None
-                        if text and text.strip() and digest:
-                            entry["workflow_sha256"] = digest
-                            prompt = build_rater_prompt(intent, text)
-                            leak = blinding_leak(
-                                prompt,
-                                generator=alias,
-                                arm=arm,
-                                cell=name,
-                            )
-                            if leak is not None:
-                                entry["reason"] = "blinding_violation"
-                                entry["blinding_violation"] = leak
-                            else:
-                                entry["ratable"] = True
-                                entry["reason"] = None
-                                workflow_texts[
-                                    workflow_key(row["id"], arm, alias)
-                                ] = text
-                manifest.append(entry)
-    return manifest, workflow_texts
-
-
-def build_presentation_orders(
-    manifest: list[dict], seed: int = RUBRIC_ORDER_SEED
-) -> dict[str, list[str]]:
-    """Per-rater deterministic shuffle of the ratable workflows.
-
-    The canonical pre-shuffle order is sorted by workflow key, so the result
-    depends only on the manifest and the seed.
-    """
-    by_rater: dict[str, list[str]] = {alias: [] for alias in ALIASES}
-    for entry in manifest:
-        if not entry["ratable"]:
-            continue
-        key = workflow_key(
-            entry["intent_id"], entry["arm"], entry["generator"]
-        )
-        for rater in entry["raters"]:
-            by_rater[rater].append(key)
-    orders: dict[str, list[str]] = {}
-    for rater in ALIASES:
-        keys = sorted(by_rater[rater])
-        random.Random(seed).shuffle(keys)
-        orders[rater] = keys
-    return orders
-
-
-def parse_rubric_response(text: object) -> dict:
-    """Parse the frozen strict-JSON rubric response.
-
-    Requires a JSON object (no prose, no code fences) with integer
-    ``criterion_1``..``criterion_5`` in [0, 5] and a string ``rationale``.
-    Longer rationales are accepted and recorded as-is (the word count is
-    recorded for transparency).
-    """
-    if not isinstance(text, str) or not text.strip():
-        raise RubricParseError("empty_response")
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise RubricParseError("invalid_json") from exc
-    if not isinstance(payload, dict):
-        raise RubricParseError("schema_invalid")
-    scores = {}
-    for criterion in CRITERIA:
-        value = payload.get(criterion)
-        if type(value) is not int or not MIN_CRITERION <= value <= MAX_CRITERION:
-            raise RubricParseError("schema_invalid")
-        scores[criterion] = value
-    rationale = payload.get("rationale")
-    if not isinstance(rationale, str):
-        raise RubricParseError("schema_invalid")
-    total = sum(scores.values())
-    return {
-        **scores,
-        "total": total,
-        "categorical_pass": total >= PASS_TOTAL_CUTOFF,
-        "rationale": rationale,
-        "rationale_word_count": len(rationale.split()),
-    }
-
-
-def rater_call(creds: dict, *, model: str, system: str, user: str,
-               max_tokens: int, timeout: float,
-               temperature: float | None) -> tuple[str | None, dict, str | None]:
-    """The live rater call; tests monkeypatch this module attribute.
-
-    Reuses ``run_eval.openai_chat`` so the rubric speaks the exact same
-    OpenAI-compatible wire protocol as the campaign harness.
-    """
-    return run_eval.openai_chat(
-        creds, model=model, system=system, user=user,
-        max_tokens=max_tokens, timeout=timeout, temperature=temperature,
-    )
-
-
-def _coerce_int(value: object) -> int:
-    try:
-        number = int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return 0
-    return number if number > 0 else 0
-
-
-def rate_with_retry(
-    call, creds: dict, rater: str, prompt: str
-) -> dict:
-    """One rubric call with exactly one retry of the SAME prompt.
-
-    A transport error, an empty response, invalid JSON, or a schema drift
-    triggers the retry; a second failure records the workflow x rater as
-    missing with an error category. Scores are never imputed.
-    """
-    attempts: list[dict] = []
-    usage_total = {"input": 0, "output": 0}
-    reported_model = None
-    last_error = None
-    for attempt_no in (1, 2):
-        try:
-            text, usage, error = call(
-                creds,
-                model=rater,
-                system=SYSTEM_PROMPT,
-                user=prompt,
-                max_tokens=MAX_TOKENS,
-                timeout=TIMEOUT_S,
-                temperature=TEMPERATURE,
-            )
-        except Exception:  # noqa: BLE001 - any transport failure is one category
-            text, usage, error = None, {}, "transport_error"
-        usage = usage if isinstance(usage, dict) else {}
-        attempt_usage = {
-            "input": _coerce_int(usage.get("input")),
-            "output": _coerce_int(usage.get("output")),
-        }
-        usage_total["input"] += attempt_usage["input"]
-        usage_total["output"] += attempt_usage["output"]
-        if usage.get("reported_model") is not None:
-            reported_model = str(usage["reported_model"])
-        attempt_reported = (
-            str(usage["reported_model"])
-            if usage.get("reported_model") is not None else None
-        )
-        if error:
-            category = "transport_error"
-            attempts.append({
-                "attempt": attempt_no,
-                "usage": attempt_usage,
-                "reported_model": attempt_reported,
-                "error": category,
-            })
-            last_error = category
-            continue
-        try:
-            score = parse_rubric_response(text)
-        except RubricParseError as exc:
-            category = exc.category
-            attempts.append({
-                "attempt": attempt_no,
-                "usage": attempt_usage,
-                "reported_model": attempt_reported,
-                "error": category,
-            })
-            last_error = category
-            continue
-        attempts.append({
-            "attempt": attempt_no,
-            "usage": attempt_usage,
-            "reported_model": attempt_reported,
-            "error": None,
-        })
-        return {
-            "score": score,
-            "usage": usage_total,
-            "attempts": attempts,
-            "reported_model": reported_model,
-            "error": None,
-        }
-    return {
-        "score": None,
-        "usage": usage_total,
-        "attempts": attempts,
-        "reported_model": reported_model,
-        "error": last_error or "transport_error",
-    }
 
 
 def execute_ratings(
@@ -831,20 +106,22 @@ def execute_ratings(
     score and each missing workflow x rater are returned as flat records.
     """
     by_key = {
-        workflow_key(entry["intent_id"], entry["arm"], entry["generator"]): entry
+        sample.workflow_key(
+            entry["intent_id"], entry["arm"], entry["generator"]
+        ): entry
         for entry in manifest
         if entry["ratable"]
     }
     ratings: dict[tuple[str, str], dict] = {}
     missing: list[dict] = []
-    for rater in ALIASES:
+    for rater in sample.ALIASES:
         for position, key in enumerate(orders.get(rater, [])):
             entry = by_key[key]
-            prompt = build_rater_prompt(
+            prompt = protocol.build_rater_prompt(
                 texts[entry["intent_id"]], workflow_texts[key]
             )
-            outcome = rate_with_retry(call, creds, rater, prompt)
-            intent_id, arm, generator = split_workflow_key(key)
+            outcome = protocol.rate_with_retry(call, creds, rater, prompt)
+            intent_id, arm, generator = sample.split_workflow_key(key)
             base = {
                 "intent_id": intent_id,
                 "arm": arm,
@@ -871,9 +148,9 @@ def execute_ratings(
                 "criterion_5": score["criterion_5"],
                 "total": score["total"],
                 "categorical_pass": score["categorical_pass"],
-                "rationale": redact_text(score["rationale"]),
+                "rationale": protocol.redact_text(score["rationale"]),
                 "rationale_word_count": score["rationale_word_count"],
-                "rationale_redacted": redact_text(score["rationale"])
+                "rationale_redacted": protocol.redact_text(score["rationale"])
                 != score["rationale"],
                 "usage": outcome["usage"],
                 "attempts": outcome["attempts"],
@@ -892,356 +169,6 @@ def execute_ratings(
 
 
 # ---------------------------------------------------------------------------
-# Statistics
-# ---------------------------------------------------------------------------
-
-
-def cohen_kappa(left: list[bool], right: list[bool]) -> float:
-    """Unweighted Cohen's kappa for two paired raters.
-
-    A degenerate perfect agreement (both raters constant and identical) is
-    reported as 1.0; a constant disagreement as 0.0.
-    """
-    if len(left) != len(right) or not left:
-        raise ValueError("kappa needs two equal non-empty samples")
-    n = len(left)
-    agreement = sum(1 for a, b in zip(left, right) if a == b) / n
-    left_counts = Counter(left)
-    right_counts = Counter(right)
-    expected = sum(
-        (left_counts[category] / n) * (right_counts[category] / n)
-        for category in sorted(set(left) | set(right), key=str)
-    )
-    if 1 - expected == 0:
-        return 1.0 if agreement == 1.0 else 0.0
-    return (agreement - expected) / (1 - expected)
-
-
-def icc_2_1(left: list[float], right: list[float]) -> float | None:
-    """ICC(2,1): two-way random effects, absolute agreement, single rater."""
-    if len(left) != len(right) or len(left) < 2:
-        raise ValueError("ICC(2,1) needs two equal samples of at least 2")
-    n = len(left)
-    k = 2
-    values = list(left) + list(right)
-    grand = sum(values) / (n * k)
-    row_means = [(left[i] + right[i]) / 2 for i in range(n)]
-    col_means = [sum(left) / n, sum(right) / n]
-    ss_rows = k * sum((mean - grand) ** 2 for mean in row_means)
-    ss_cols = n * sum((mean - grand) ** 2 for mean in col_means)
-    ss_error = sum(
-        (left[i] - row_means[i] - col_means[0] + grand) ** 2
-        + (right[i] - row_means[i] - col_means[1] + grand) ** 2
-        for i in range(n)
-    )
-    ms_rows = ss_rows / (n - 1)
-    ms_cols = ss_cols / (k - 1)
-    ms_error = ss_error / ((n - 1) * (k - 1))
-    denominator = ms_rows + (k - 1) * ms_error + k * (ms_cols - ms_error) / n
-    if denominator <= 0:
-        return None
-    return (ms_rows - ms_error) / denominator
-
-
-def _percentile(values: list[float], quantile: float) -> float:
-    """Linear-interpolation percentile over an ascending list."""
-    if not values:
-        raise ValueError("percentile needs a non-empty list")
-    if len(values) == 1:
-        return values[0]
-    position = (len(values) - 1) * quantile / 100.0
-    lower = math.floor(position)
-    upper = math.ceil(position)
-    if lower == upper:
-        return values[lower]
-    return values[lower] + (values[upper] - values[lower]) * (position - lower)
-
-
-def percentile_bootstrap_ci(
-    samples: list,
-    statistic,
-    seed: int = RUBRIC_BOOTSTRAP_SEED,
-    resamples: int = BOOTSTRAP_RESAMPLES,
-) -> tuple[list[float] | None, int]:
-    """Percentile bootstrap 95% CI over workflows; deterministic given seed."""
-    if not samples:
-        return None, 0
-    if resamples < 1:
-        raise RubricError("bootstrap resamples must be positive")
-    rng = random.Random(seed)
-    n = len(samples)
-    values: list[float] = []
-    for _ in range(resamples):
-        draw = [samples[rng.randrange(n)] for _ in range(n)]
-        try:
-            value = statistic(draw)
-        except (ValueError, ZeroDivisionError):
-            value = None
-        if value is not None and math.isfinite(value):
-            values.append(float(value))
-    if not values:
-        return None, 0
-    values.sort()
-    return [_percentile(values, 2.5), _percentile(values, 97.5)], len(values)
-
-
-def _workflow_pairs(ratings: list[dict]) -> list[tuple]:
-    """Pair the two rater scores of each complete workflow.
-
-    Returns ``(workflow_key, total_a, total_b, pass_a, pass_b)`` sorted by
-    workflow key. Workflows missing either rater are excluded (never imputed).
-    """
-    grouped: dict[str, dict[str, dict]] = {}
-    for rating in ratings:
-        key = workflow_key(
-            rating["intent_id"], rating["arm"], rating["generator"]
-        )
-        grouped.setdefault(key, {})[rating["rater"]] = rating
-    pairs = []
-    for key in sorted(grouped):
-        by_rater = grouped[key]
-        if len(by_rater) != 2:
-            continue
-        ordered = [by_rater[rater] for rater in sorted(by_rater)]
-        pairs.append((
-            key,
-            ordered[0]["total"],
-            ordered[1]["total"],
-            ordered[0]["categorical_pass"],
-            ordered[1]["categorical_pass"],
-        ))
-    return pairs
-
-
-def compute_reliability(
-    ratings: list[dict],
-    seed: int = RUBRIC_BOOTSTRAP_SEED,
-    resamples: int = BOOTSTRAP_RESAMPLES,
-) -> dict:
-    """Cohen's kappa and ICC(2,1) with percentile bootstrap CIs."""
-    pairs = _workflow_pairs(ratings)
-    n = len(pairs)
-    reliability = {
-        "n_workflows": n,
-        "kappa": None,
-        "kappa_95ci": None,
-        "icc_2_1": None,
-        "icc_2_1_95ci": None,
-        "floor": {"kappa_min": KAPPA_FLOOR, "icc_min": ICC_FLOOR},
-        "floor_met": False,
-        "bootstrap": {
-            "resamples": resamples,
-            "seed": seed,
-            "kappa_valid_resamples": 0,
-            "icc_valid_resamples": 0,
-        },
-    }
-    if n < 2:
-        return reliability
-    kappa = cohen_kappa(
-        [pair[3] for pair in pairs], [pair[4] for pair in pairs]
-    )
-    icc = icc_2_1(
-        [float(pair[1]) for pair in pairs], [float(pair[2]) for pair in pairs]
-    )
-    kappa_ci, kappa_valid = percentile_bootstrap_ci(
-        pairs,
-        lambda draw: cohen_kappa(
-            [pair[3] for pair in draw], [pair[4] for pair in draw]
-        ),
-        seed=seed,
-        resamples=resamples,
-    )
-    icc_ci, icc_valid = percentile_bootstrap_ci(
-        pairs,
-        lambda draw: icc_2_1(
-            [float(pair[1]) for pair in draw],
-            [float(pair[2]) for pair in draw],
-        ),
-        seed=seed,
-        resamples=resamples,
-    )
-    floor_met = (
-        (kappa is not None and kappa >= KAPPA_FLOOR)
-        or (icc is not None and icc >= ICC_FLOOR)
-    )
-    reliability.update({
-        "kappa": kappa,
-        "kappa_95ci": kappa_ci,
-        "icc_2_1": icc,
-        "icc_2_1_95ci": icc_ci,
-        "floor_met": floor_met,
-    })
-    reliability["bootstrap"]["kappa_valid_resamples"] = kappa_valid
-    reliability["bootstrap"]["icc_valid_resamples"] = icc_valid
-    return reliability
-
-
-def wilcoxon_signed_rank(differences: list[float]) -> dict:
-    """Two-sided Wilcoxon signed-rank test (normal approximation, tie-corrected).
-
-    Zero differences are discarded (the standard convention). With n < 1 the
-    test is undefined and its p-value is null. The approximation is the
-    pre-registered exploratory treatment; no exact distribution is claimed.
-    """
-    nonzero = [float(value) for value in differences if value != 0]
-    n = len(nonzero)
-    result = {"n_differences": n, "w_plus": None, "p_value": None}
-    if n == 0:
-        return result
-    absolute = [abs(value) for value in nonzero]
-    ranks = _average_ranks(absolute)
-    w_plus = sum(rank for value, rank in zip(nonzero, ranks) if value > 0)
-    mean = n * (n + 1) / 4
-    ties = sum(count ** 3 - count for count in Counter(absolute).values())
-    variance = n * (n + 1) * (2 * n + 1) / 24 - ties / 48
-    p_value = None
-    if variance > 0:
-        correction = 0.5 if w_plus > mean else (-0.5 if w_plus < mean else 0.0)
-        z_score = (w_plus - mean - correction) / math.sqrt(variance)
-        p_value = 2 * (1 - _normal_cdf(abs(z_score)))
-        p_value = max(0.0, min(1.0, p_value))
-    result["w_plus"] = w_plus
-    result["p_value"] = p_value
-    return result
-
-
-def _average_ranks(values: list[float]) -> list[float]:
-    order = sorted(range(len(values)), key=lambda index: values[index])
-    ranks = [0.0] * len(values)
-    start = 0
-    while start < len(order):
-        end = start
-        while (
-            end + 1 < len(order)
-            and values[order[end + 1]] == values[order[start]]
-        ):
-            end += 1
-        average = (start + 1 + end + 1) / 2
-        for index in range(start, end + 1):
-            ranks[order[index]] = average
-        start = end + 1
-    return ranks
-
-
-def _normal_cdf(value: float) -> float:
-    return 0.5 * (1 + math.erf(value / math.sqrt(2)))
-
-
-def _distribution(values: list[float]) -> dict:
-    if not values:
-        return {
-            "n": 0,
-            "mean": None,
-            "median": None,
-            "q1": None,
-            "q3": None,
-        }
-    ordered = sorted(values)
-    return {
-        "n": len(ordered),
-        "mean": sum(ordered) / len(ordered),
-        "median": _percentile(ordered, 50),
-        "q1": _percentile(ordered, 25),
-        "q3": _percentile(ordered, 75),
-    }
-
-
-def compute_analysis(
-    ratings: list[dict],
-    seed: int = RUBRIC_BOOTSTRAP_SEED,
-    resamples: int = BOOTSTRAP_RESAMPLES,
-) -> dict:
-    """Descriptive per-arm/per-generator distributions and paired tests.
-
-    One value per complete workflow (the mean of its two rater totals). The
-    paired tests use one value per (intent, arm), the mean over that intent's
-    ratable generator aliases, so the intent is the matching unit. Everything
-    is exploratory.
-    """
-    pairs = _workflow_pairs(ratings)
-    workflow_scores = {
-        key: (total_a + total_b) / 2 for key, total_a, total_b, _, _ in pairs
-    }
-    per_arm = {}
-    for arm in ARMS:
-        values = [
-            value for key, value in workflow_scores.items()
-            if split_workflow_key(key)[1] == arm
-        ]
-        per_arm[arm] = _distribution(values)
-    per_generator = {}
-    for alias in ALIASES:
-        per_generator[alias] = {}
-        for arm in ARMS:
-            values = [
-                value for key, value in workflow_scores.items()
-                if split_workflow_key(key)[2] == alias
-                and split_workflow_key(key)[1] == arm
-            ]
-            per_generator[alias][arm] = _distribution(values)
-    by_intent_arm: dict[tuple[str, str], list[float]] = {}
-    for key, value in workflow_scores.items():
-        intent_id, arm, _ = split_workflow_key(key)
-        by_intent_arm.setdefault((intent_id, arm), []).append(value)
-    intent_arm_mean = {
-        key: sum(values) / len(values) for key, values in by_intent_arm.items()
-    }
-    intent_ids = sorted({key[0] for key in intent_arm_mean})
-    paired = {}
-    for left_key, right_key in (("A", "B"), ("B", "C"), ("A", "C")):
-        left_arm = ARM_BY_KEY[left_key]
-        right_arm = ARM_BY_KEY[right_key]
-        rows = []
-        for intent_id in intent_ids:
-            left_value = intent_arm_mean.get((intent_id, left_arm))
-            right_value = intent_arm_mean.get((intent_id, right_arm))
-            if left_value is None or right_value is None:
-                continue
-            rows.append({
-                "intent_id": intent_id,
-                "left": left_value,
-                "right": right_value,
-                "difference": right_value - left_value,
-            })
-        differences = [row["difference"] for row in rows]
-        median_difference = (
-            _percentile(sorted(differences), 50) if differences else None
-        )
-        median_ci, median_valid = percentile_bootstrap_ci(
-            differences,
-            lambda draw: _percentile(sorted(draw), 50),
-            seed=seed,
-            resamples=resamples,
-        )
-        test = wilcoxon_signed_rank(differences)
-        paired[f"{left_key}_vs_{right_key}"] = {
-            "left": left_arm,
-            "right": right_arm,
-            "difference": "right - left",
-            "n_pairs": len(rows),
-            "median_difference": median_difference,
-            "median_difference_95ci": median_ci,
-            "median_bootstrap_valid_resamples": median_valid,
-            "w_plus": test["w_plus"],
-            "p_value": test["p_value"],
-            "test": "two-sided Wilcoxon signed-rank (normal approximation)",
-            "pairs": rows,
-        }
-    return {
-        "label": "exploratory",
-        "analysis_set": {
-            "n_complete_workflows": len(pairs),
-            "n_intents": len(intent_ids),
-        },
-        "per_arm": per_arm,
-        "per_generator": per_generator,
-        "paired": paired,
-        "multiplicity": "no adjustment; all comparisons are exploratory",
-    }
-
-
-# ---------------------------------------------------------------------------
 # Controls
 # ---------------------------------------------------------------------------
 
@@ -1250,12 +177,12 @@ def score_controls(controls: list[dict], call, creds: dict) -> dict:
     """Rate every control with the two fixed aliases and evaluate separation."""
     items = []
     for control in controls:
-        prompt = build_rater_prompt(
+        prompt = protocol.build_rater_prompt(
             control["intent_text"], control["workflow_text"]
         )
         ratings = []
-        for rater in CONTROL_RATERS:
-            outcome = rate_with_retry(call, creds, rater, prompt)
+        for rater in sample.CONTROL_RATERS:
+            outcome = protocol.rate_with_retry(call, creds, rater, prompt)
             record = {
                 "rater": rater,
                 "usage": outcome["usage"],
@@ -1272,7 +199,7 @@ def score_controls(controls: list[dict], call, creds: dict) -> dict:
                     "criterion_4": score["criterion_4"],
                     "criterion_5": score["criterion_5"],
                     "total": score["total"],
-                    "rationale": redact_text(score["rationale"]),
+                    "rationale": protocol.redact_text(score["rationale"]),
                     "rationale_word_count": score["rationale_word_count"],
                 })
             ratings.append(record)
@@ -1283,7 +210,7 @@ def score_controls(controls: list[dict], call, creds: dict) -> dict:
         total_values = [
             record["total"] for record in ratings if "total" in record
         ]
-        complete = len(criterion_1_values) == len(CONTROL_RATERS)
+        complete = len(criterion_1_values) == len(sample.CONTROL_RATERS)
         item = {
             "file": control["file"],
             "role": control["role"],
@@ -1370,47 +297,8 @@ def evaluate_control_separation(items: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Sanitization and evidence assembly
+# Evidence helpers and orchestration
 # ---------------------------------------------------------------------------
-
-
-# POSIX absolute paths with at least two components (``/Users/alice/run``) and
-# Windows drive paths. Rationale text is redacted before it enters evidence;
-# the evidence never carries campaign paths or credentials.
-_ABS_PATH_RE = re.compile(
-    r"(?:[A-Za-z]:\\[^\s\]\)\"'`,;]+)"
-    r"|(?:(?<![A-Za-z0-9])(?:/[A-Za-z0-9._-]+){2,})"
-)
-_SECRET_KEYS = ("api_url", "api_key")
-
-
-def redact_text(text: str) -> str:
-    """Redact absolute paths from a free-text field."""
-    if not isinstance(text, str):
-        return text
-    return _ABS_PATH_RE.sub("<redacted-path>", text)
-
-
-def sanitize_payload(payload: object, creds: dict | None = None) -> object:
-    """Recursively strip credentials and absolute paths from evidence."""
-    secrets = [
-        str((creds or {}).get(key) or "") for key in _SECRET_KEYS
-    ]
-    secrets = [secret for secret in secrets if secret]
-
-    def walk(value: object) -> object:
-        if isinstance(value, str):
-            out = value
-            for secret in secrets:
-                out = out.replace(secret, "<redacted-credential>")
-            return redact_text(out)
-        if isinstance(value, list):
-            return [walk(item) for item in value]
-        if isinstance(value, dict):
-            return {key: walk(item) for key, item in value.items()}
-        return value
-
-    return walk(payload)
 
 
 def _usage_totals(records: list[dict]) -> dict:
@@ -1421,8 +309,8 @@ def _usage_totals(records: list[dict]) -> dict:
         for attempt in record.get("attempts", []):
             calls += 1
             usage = attempt.get("usage") or {}
-            input_tokens += _coerce_int(usage.get("input"))
-            output_tokens += _coerce_int(usage.get("output"))
+            input_tokens += protocol.coerce_int(usage.get("input"))
+            output_tokens += protocol.coerce_int(usage.get("output"))
     return {
         "calls": calls,
         "input_tokens": input_tokens,
@@ -1431,20 +319,15 @@ def _usage_totals(records: list[dict]) -> dict:
 
 
 def _reported_models(rating_records: list[dict]) -> dict:
-    observed: dict[str, set[str]] = {alias: set() for alias in ALIASES}
+    observed: dict[str, set[str]] = {alias: set() for alias in sample.ALIASES}
     for record in rating_records:
         rater = record.get("rater")
         model = record.get("reported_model")
         if rater in observed and isinstance(model, str) and model:
             observed[rater].add(model)
     return {
-        alias: sorted(observed[alias]) for alias in ALIASES
+        alias: sorted(observed[alias]) for alias in sample.ALIASES
     }
-
-
-# ---------------------------------------------------------------------------
-# Orchestration
-# ---------------------------------------------------------------------------
 
 
 def run_rubric(
@@ -1453,41 +336,46 @@ def run_rubric(
     creds: dict | None = None,
     creds_from: str = "config",
     call=None,
-    intents_path: Path = INTENTS_V3,
-    controls_path: Path = CONTROL_CORPUS,
-    control_intents_path: Path = INTENTS_V2,
-    sample_seed: int = RUBRIC_SAMPLE_SEED,
-    order_seed: int = RUBRIC_ORDER_SEED,
-    bootstrap_seed: int = RUBRIC_BOOTSTRAP_SEED,
-    resamples: int = BOOTSTRAP_RESAMPLES,
+    intents_path: Path = sample.INTENTS_V3,
+    controls_path: Path = sample.CONTROL_CORPUS,
+    control_intents_path: Path = sample.INTENTS_V2,
+    sample_seed: int = sample.RUBRIC_SAMPLE_SEED,
+    order_seed: int = sample.RUBRIC_ORDER_SEED,
+    bootstrap_seed: int = stats.RUBRIC_BOOTSTRAP_SEED,
+    resamples: int = stats.BOOTSTRAP_RESAMPLES,
 ) -> dict:
     """Run the frozen rubric protocol and return the sanitized evidence."""
-    call = call or rater_call
+    call = call or protocol.rater_call
     results_dir = Path(results_dir)
     if resamples < 1:
-        raise RubricError("bootstrap resamples must be positive")
+        raise protocol.RubricError("bootstrap resamples must be positive")
 
     # Validate every input before any provider call (fail closed, write nothing).
-    intents = load_intents(intents_path)
-    specified = specified_intents(intents)
-    texts = intent_texts(intents)
-    controls = load_control_corpus(
+    intents = sample.load_intents(intents_path)
+    specified = sample.specified_intents(intents)
+    texts = sample.intent_texts(intents)
+    controls = sample.load_control_corpus(
         controls_path, intent_fixtures=(control_intents_path, intents_path)
     )
-    selected = select_sample(
-        specified, quotas=TIER_QUOTAS, size=RUBRIC_SAMPLE_SIZE, seed=sample_seed
+    selected = sample.select_sample(
+        specified,
+        quotas=sample.TIER_QUOTAS,
+        size=sample.RUBRIC_SAMPLE_SIZE,
+        seed=sample_seed,
     )
-    results_rows = load_results_dir(
+    results_rows = sample.load_results_dir(
         results_dir, {row["id"] for row in intents}
     )
-    manifest, workflow_texts = build_sample_manifest(
+    manifest, workflow_texts = sample.build_sample_manifest(
         selected, results_rows, results_dir, texts
     )
-    orders = build_presentation_orders(manifest, seed=order_seed)
+    orders = sample.build_presentation_orders(manifest, seed=order_seed)
     for entry in manifest:
         if not entry["ratable"]:
             continue
-        key = workflow_key(entry["intent_id"], entry["arm"], entry["generator"])
+        key = sample.workflow_key(
+            entry["intent_id"], entry["arm"], entry["generator"]
+        )
         for rater in entry["raters"]:
             entry["order"][rater] = orders[rater].index(key)
 
@@ -1497,7 +385,7 @@ def run_rubric(
     ratings, missing = execute_ratings(
         manifest, workflow_texts, texts, orders, call, creds
     )
-    reliability = compute_reliability(
+    reliability = stats.compute_reliability(
         ratings, seed=bootstrap_seed, resamples=resamples
     )
     control_evidence = score_controls(controls, call, creds)
@@ -1509,7 +397,7 @@ def run_rubric(
         skipped_reasons.append("control_separation_failed")
     analysis = None
     if not skipped_reasons:
-        analysis = compute_analysis(
+        analysis = stats.compute_analysis(
             ratings, seed=bootstrap_seed, resamples=resamples
         )
 
@@ -1524,27 +412,31 @@ def run_rubric(
         "rubric_status": "executed" if ratings else "not_executed",
         "analysis_label": "exploratory",
         "protocol": {
-            "sample_size": RUBRIC_SAMPLE_SIZE,
-            "tier_quotas": dict(TIER_QUOTAS),
+            "sample_size": sample.RUBRIC_SAMPLE_SIZE,
+            "sample_ceiling_workflows": (
+                sample.RUBRIC_SAMPLE_SIZE * len(sample.ARMS)
+                * len(sample.ALIASES)
+            ),
+            "tier_quotas": dict(sample.TIER_QUOTAS),
             "sample_seed": sample_seed,
             "order_seed": order_seed,
             "bootstrap_seed": bootstrap_seed,
             "bootstrap_resamples": resamples,
-            "campaign_seed": RUBRIC_CAMPAIGN_SEED,
-            "arms": dict(ARM_BY_KEY),
-            "aliases": list(ALIASES),
-            "control_raters": list(CONTROL_RATERS),
-            "pass_total_cutoff": PASS_TOTAL_CUTOFF,
+            "campaign_seed": sample.RUBRIC_CAMPAIGN_SEED,
+            "arms": dict(sample.ARM_BY_KEY),
+            "aliases": list(sample.ALIASES),
+            "control_raters": list(sample.CONTROL_RATERS),
+            "pass_total_cutoff": protocol.PASS_TOTAL_CUTOFF,
             "reliability_floor": {
-                "kappa_min": KAPPA_FLOOR,
-                "icc_min": ICC_FLOOR,
+                "kappa_min": stats.KAPPA_FLOOR,
+                "icc_min": stats.ICC_FLOOR,
             },
-            "max_tokens": MAX_TOKENS,
-            "timeout_s": TIMEOUT_S,
-            "temperature": TEMPERATURE,
-            "max_rationale_words": MAX_RATIONALE_WORDS,
-            "prompt_sha256": PROMPT_SHA256,
-            "system_prompt_sha256": SYSTEM_PROMPT_SHA256,
+            "max_tokens": protocol.MAX_TOKENS,
+            "timeout_s": protocol.TIMEOUT_S,
+            "temperature": protocol.TEMPERATURE,
+            "max_rationale_words": protocol.MAX_RATIONALE_WORDS,
+            "prompt_sha256": protocol.PROMPT_SHA256,
+            "system_prompt_sha256": protocol.SYSTEM_PROMPT_SHA256,
             "intents_sha256": run_eval.sha256_file(intents_path),
             "control_intents_sha256": run_eval.sha256_file(control_intents_path),
             "control_corpus_sha256": run_eval.sha256_file(controls_path),
@@ -1580,7 +472,7 @@ def run_rubric(
         "analysis_skipped_reason": "; ".join(skipped_reasons) or None,
         "limitations": list(LIMITATIONS),
     }
-    return sanitize_payload(evidence, creds)
+    return protocol.sanitize_payload(evidence, creds)
 
 
 # ---------------------------------------------------------------------------
@@ -1600,32 +492,33 @@ def _fmt(value: object, digits: int = 4) -> str:
 
 def render_markdown(evidence: dict) -> str:
     """Render the human-readable appendix from the sanitized evidence."""
-    protocol = evidence["protocol"]
+    protocol_block = evidence["protocol"]
     reliability = evidence["reliability"]
     controls = evidence["controls"]
     quota_text = " / ".join(
-        f"{tier} {protocol['tier_quotas'][tier]}" for tier in TIERS
+        f"{tier} {protocol_block['tier_quotas'][tier]}" for tier in sample.TIERS
     )
     lines = [
         "# Rubric sensitivity appendix (exploratory)",
         "",
         f"- Status: `{evidence['rubric_status']}`",
         f"- Format: `{evidence['format']}`",
-        f"- Prompt SHA-256: `{protocol['prompt_sha256']}`",
-        f"- System prompt SHA-256: `{protocol['system_prompt_sha256']}`",
-        f"- Seeds: sample {protocol['sample_seed']}, order "
-        f"{protocol['order_seed']}, bootstrap {protocol['bootstrap_seed']} "
-        f"({protocol['bootstrap_resamples']} resamples)",
-        f"- Raters: {', '.join(protocol['aliases'])} (cross-alias); "
-        f"controls by {', '.join(protocol['control_raters'])}",
-        f"- Pass cutoff: total >= {protocol['pass_total_cutoff']}; "
-        f"reliability floor: kappa >= {protocol['reliability_floor']['kappa_min']} "
-        f"or ICC(2,1) >= {protocol['reliability_floor']['icc_min']}",
+        f"- Prompt SHA-256: `{protocol_block['prompt_sha256']}`",
+        f"- System prompt SHA-256: `{protocol_block['system_prompt_sha256']}`",
+        f"- Seeds: sample {protocol_block['sample_seed']}, order "
+        f"{protocol_block['order_seed']}, bootstrap {protocol_block['bootstrap_seed']} "
+        f"({protocol_block['bootstrap_resamples']} resamples)",
+        f"- Raters: {', '.join(protocol_block['aliases'])} (cross-alias); "
+        f"controls by {', '.join(protocol_block['control_raters'])}",
+        f"- Pass cutoff: total >= {protocol_block['pass_total_cutoff']}; "
+        f"reliability floor: kappa >= {protocol_block['reliability_floor']['kappa_min']} "
+        f"or ICC(2,1) >= {protocol_block['reliability_floor']['icc_min']}",
         "",
         "## Sample",
         "",
-        f"- Selected specified intents: {protocol['sample_size']} "
-        f"(quotas {quota_text})",
+        f"- Selected specified intents: {protocol_block['sample_size']} "
+        f"(quotas {quota_text}); workflow ceiling "
+        f"{protocol_block['sample_ceiling_workflows']}",
         f"- Selected cells: {len(evidence['sample_manifest'])}; ratable: "
         f"{sum(1 for entry in evidence['sample_manifest'] if entry['ratable'])}; "
         f"no_workflow: "
@@ -1689,11 +582,11 @@ def render_markdown(evidence: dict) -> str:
             "| arm | n | mean | median | Q1 | Q3 |",
             "|---|---|---|---|---|---|",
         ]
-        for arm, stats in analysis["per_arm"].items():
+        for arm, arm_stats in analysis["per_arm"].items():
             lines.append(
-                f"| {arm} | {stats['n']} | {_fmt(stats['mean'])} | "
-                f"{_fmt(stats['median'])} | {_fmt(stats['q1'])} | "
-                f"{_fmt(stats['q3'])} |"
+                f"| {arm} | {arm_stats['n']} | {_fmt(arm_stats['mean'])} | "
+                f"{_fmt(arm_stats['median'])} | {_fmt(arm_stats['q1'])} | "
+                f"{_fmt(arm_stats['q3'])} |"
             )
         lines += [
             "",
@@ -1702,12 +595,12 @@ def render_markdown(evidence: dict) -> str:
             "| comparison | n pairs | median difference | 95% CI | p (Wilcoxon) |",
             "|---|---|---|---|---|",
         ]
-        for name, stats in analysis["paired"].items():
+        for name, pair_stats in analysis["paired"].items():
             lines.append(
-                f"| {name} ({stats['left']} vs {stats['right']}) | "
-                f"{stats['n_pairs']} | {_fmt(stats['median_difference'])} | "
-                f"{_fmt(stats['median_difference_95ci'])} | "
-                f"{_fmt(stats['p_value'])} |"
+                f"| {name} ({pair_stats['left']} vs {pair_stats['right']}) | "
+                f"{pair_stats['n_pairs']} | {_fmt(pair_stats['median_difference'])} | "
+                f"{_fmt(pair_stats['median_difference_95ci'])} | "
+                f"{_fmt(pair_stats['p_value'])} |"
             )
         lines += [
             "",
@@ -1763,28 +656,28 @@ def main(argv: list[str] | None = None) -> None:
         "--out-md", default=None, help="optional Markdown appendix output path",
     )
     parser.add_argument(
-        "--intents", default=str(INTENTS_V3),
+        "--intents", default=str(sample.INTENTS_V3),
         help="intent fixture (default: the frozen v3 fixture)",
     )
     parser.add_argument(
-        "--controls", default=str(CONTROL_CORPUS),
+        "--controls", default=str(sample.CONTROL_CORPUS),
         help="negative-control corpus manifest",
     )
     parser.add_argument(
-        "--sample-seed", type=int, default=RUBRIC_SAMPLE_SEED,
-        help=f"sample tie-break seed (default {RUBRIC_SAMPLE_SEED})",
+        "--sample-seed", type=int, default=sample.RUBRIC_SAMPLE_SEED,
+        help=f"sample tie-break seed (default {sample.RUBRIC_SAMPLE_SEED})",
     )
     parser.add_argument(
-        "--order-seed", type=int, default=RUBRIC_ORDER_SEED,
-        help=f"presentation-order seed (default {RUBRIC_ORDER_SEED})",
+        "--order-seed", type=int, default=sample.RUBRIC_ORDER_SEED,
+        help=f"presentation-order seed (default {sample.RUBRIC_ORDER_SEED})",
     )
     parser.add_argument(
-        "--bootstrap-seed", type=int, default=RUBRIC_BOOTSTRAP_SEED,
-        help=f"bootstrap seed (default {RUBRIC_BOOTSTRAP_SEED})",
+        "--bootstrap-seed", type=int, default=stats.RUBRIC_BOOTSTRAP_SEED,
+        help=f"bootstrap seed (default {stats.RUBRIC_BOOTSTRAP_SEED})",
     )
     parser.add_argument(
-        "--bootstrap-resamples", type=int, default=BOOTSTRAP_RESAMPLES,
-        help=f"bootstrap resamples (default {BOOTSTRAP_RESAMPLES})",
+        "--bootstrap-resamples", type=int, default=stats.BOOTSTRAP_RESAMPLES,
+        help=f"bootstrap resamples (default {stats.BOOTSTRAP_RESAMPLES})",
     )
     args = parser.parse_args(argv)
 
@@ -1804,7 +697,7 @@ def main(argv: list[str] | None = None) -> None:
         _atomic_write(Path(args.out_json), json_text)
         if markdown_text is not None:
             _atomic_write(Path(args.out_md), markdown_text)
-    except RubricError as exc:
+    except protocol.RubricError as exc:
         sys.exit(f"rubric_sensitivity: {exc}")
     except OSError as exc:
         sys.exit(f"rubric_sensitivity: cannot write evidence: {exc}")

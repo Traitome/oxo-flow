@@ -656,15 +656,19 @@ provider-free and its tests make no network call.
 - **Sample frame and size.** The frame is the 33 specified v3 intents
   (vague intents excluded) × the 3 arms (A `unconstrained`, B
   `syntax-only`, C `full-contract`) × campaign seed 1 × the three generator
-  aliases. The rubric sample is 15 of the 33 intents, stratified by tier:
-  2 easy, 6 medium, 7 hard. If a tier has fewer specified intents than its
+  aliases. The rubric sample is 10 of the 33 intents, stratified by tier:
+  2 easy, 4 medium, 4 hard. If a tier has fewer specified intents than its
   quota, all of that tier is taken and the remainder is filled from the
   other tiers in medium → hard → easy order. Within each tier, domain
   novelty wins: at each pick, a candidate whose domain is not yet in the
   selected set is preferred, and ties are broken by a seeded shuffle with
   `RUBRIC_SAMPLE_SEED = 20261202`. Selection is by intent; every selected
-  intent contributes its three arms at seed 1 for each generator alias
-  (at most 135 workflows, 270 ratings).
+  intent contributes its three arms at seed 1 for each generator alias.
+  The ceiling is 10 × 3 × 3 = 90 workflows / 180 ratings, which is the top
+  of §10's pre-registered 45–90 workflow target and keeps all three
+  generator aliases represented for the balanced cross-alias design and
+  the per-generator breakdown. The 10-intent sample is deliberately sized
+  to stay within that range rather than exceed it.
 - **Ratable-only rule.** A selected cell enters the rubric only when its
   `result.json` records `generated = true`, its canonical
   `workflow.oxoflow` exists and is non-empty, and the composed prompt
