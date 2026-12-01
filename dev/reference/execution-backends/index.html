@@ -3511,6 +3511,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#gpu-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU mapping
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#assumptions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4260,6 +4271,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#gpu-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU mapping
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#assumptions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4629,6 +4651,74 @@ cloud backends expose no accounting API in this adapter at all. A baseline
 array record on PBS/LSF/SGE has its per-process numbers withdrawn (the
 aggregate is not one element's measurement), so those elements report
 unknown memory/CPU/I/O rather than the array's numbers.</p>
+<h2 id="gpu-mapping">GPU mapping<a class="headerlink" href="#gpu-mapping" title="Permanent link">#</a></h2>
+<p>A rule declares GPU needs through <code>resources.gpu</code> (simple count) and/or
+<code>[rules.resources.gpu_spec]</code> (count plus SLURM-only model/memory). The two
+forms are <strong>alternatives, not additive</strong>, and the backend mappings do not
+share one precedence:</p>
+<ul>
+<li>SLURM, PBS, and SGE read <code>gpu_spec</code> when the table is present, and fall
+  back to <code>resources.gpu</code> only when it is absent.</li>
+<li>LSF reads <code>resources.gpu</code> only. A <code>gpu_spec</code>-only rule renders no <code>-gpu</code>
+  directive and submits a warning instead of silently running CPU-only.</li>
+<li>Kubernetes and AWS Batch read <code>resources.gpu</code> when the field is present,
+  and fall back to <code>gpu_spec.count</code> only when it is absent.</li>
+</ul>
+<p><code>0</code> requests no GPUs, and <code>gpu_spec.model</code> / <code>memory_gb</code> are SLURM
+concepts. The <strong>local executor maps no GPU directive and tracks no GPU
+capacity</strong>; a GPU declaration is metadata there (see the
+<a href="../workflow-format/#declaration-vs-enforcement">workflow format</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Backend</th>
+<th>GPU source</th>
+<th>Rendered GPU directive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SLURM</td>
+<td><code>gpu_spec</code> when present, else <code>gpu</code></td>
+<td><code>#SBATCH --gres=gpu:&lt;count&gt;</code> — or <code>gpu:&lt;model&gt;:&lt;count&gt;</code> / <code>gpu:&lt;model&gt;:&lt;count&gt;:&lt;memory&gt;g</code> from <code>gpu_spec</code>, plus <code>--mem-per-gpu</code> when <code>memory_gb</code> is set</td>
+</tr>
+<tr>
+<td>PBS</td>
+<td><code>gpu_spec</code> when present (count only), else <code>gpu</code></td>
+<td><code>gpu=&lt;count&gt;</code> in the resource list (site-specific complex naming)</td>
+</tr>
+<tr>
+<td>SGE</td>
+<td><code>gpu_spec</code> when present (count only), else <code>gpu</code></td>
+<td><code>#$ -l gpu=&lt;count&gt;</code></td>
+</tr>
+<tr>
+<td>LSF</td>
+<td><code>gpu</code> only — <code>gpu_spec</code> alone is <strong>not mapped</strong></td>
+<td><code>#BSUB -gpu "num=&lt;count&gt;"</code> (a <code>gpu_spec</code>-only rule warns at submission and renders no directive)</td>
+</tr>
+<tr>
+<td>Kubernetes</td>
+<td><code>gpu</code> when present, else <code>gpu_spec.count</code></td>
+<td><code>resources.limits["nvidia.com/gpu"] = "&lt;count&gt;"</code></td>
+</tr>
+<tr>
+<td>AWS Batch</td>
+<td><code>gpu</code> when present, else <code>gpu_spec.count</code></td>
+<td>a <code>resourceRequirements</code> entry <code>{ "type": "GPU", "value": "&lt;count&gt;" }</code></td>
+</tr>
+<tr>
+<td>GCP Batch</td>
+<td>none</td>
+<td><strong>not mapped</strong> — the generator omits the allocation-policy accelerator fields. GCP Batch attaches GPUs through <code>allocationPolicy.instances[].policy.accelerators[].count</code> plus <code>allocationPolicy.instances[].installGpuDrivers</code>, not the task payload's <code>computeResource</code>; GPU provisioning stays operator infrastructure (<code>backend/gcp_batch.rs</code> documents the boundary)</td>
+</tr>
+<tr>
+<td>Tencent Batch</td>
+<td>none</td>
+<td><strong>not mapped</strong> — the BatchCompute API (<code>2017-03-12</code>) has no GPU count/type field in <code>Task</code>, <code>AnonymousComputeEnv</code>/<code>NamedComputeEnv</code>, <code>EnvData</code>, or <code>ComputeEnvData</code>; <code>Gpu</code>/<code>GpuCount</code> exist only on the read-only <code>InstanceTypeQuotaItem</code> catalogue. GPU nodes are selected by CVM instance type (e.g. <code>GN7.2XLARGE32</code>) via <code>TENCENTBATCH_INSTANCE_TYPE</code> or the named environment referenced by <code>TENCENTBATCH_ENV_ID</code>. A submission declaring a GPU requirement emits a warning naming this omission (official data structures: <a href="https://cloud.tencent.com/document/api/599/15912">https://cloud.tencent.com/document/api/599/15912</a>)</td>
+</tr>
+</tbody>
+</table>
 <h2 id="assumptions">Assumptions<a class="headerlink" href="#assumptions" title="Permanent link">#</a></h2>
 <ul>
 <li>Outputs, workdir, and logs live on <strong>shared storage</strong> — every compute node

@@ -4818,9 +4818,14 @@ written top-down — each layer links to a dedicated reference page.</p>
    environment (conda, docker, …); the engine resolves, builds, caches,
    and wraps it to reduce tool-version leaks between steps. This is not a
    complete host, credential, or tenant security boundary.</li>
-<li><strong>Resources as first-class constraints.</strong> Threads, memory, GPU, and
-   custom pools are declared per rule and enforced by a scheduler that
-   waits instead of over-subscribing.</li>
+<li><strong>Resources as first-class constraints.</strong> Threads, memory, and custom
+   <code>[resource_groups]</code> pools are declared per rule and enforced by a local
+   scheduler that waits instead of over-subscribing. Cluster backends map the
+   declarations to scheduler directives, but GPU coverage is per backend
+   (notably not mapped by GCP Batch or Tencent Batch, and LSF maps only
+   <code>resources.gpu</code>) — the <a href="../execution-backends/#gpu-mapping">execution backends</a>
+   reference is authoritative. GPU is not a local constraint — see the
+   workflow-format reference.</li>
 <li><strong>Resumable by construction.</strong> A checkpoint captures the execution
    truth (per-rule state, wildcard domains, timings); resume replays it
    and re-runs only what provably changed.</li>
@@ -5300,10 +5305,15 @@ runs alone.)</p>
     reserve --&gt; run["Execute job"]
     run --&gt; release["Release resources&lt;br/&gt;(success · failure · timeout)"]
     release --&gt; ready</code></pre>
-<p>Resources are declarative (<code>threads</code>, <code>memory</code>, <code>gpu</code>, custom groups) and
-enforced per job; <code>threads &lt;= 1</code> is the documented "unset" sentinel, and
-every runtime read goes through <code>effective_threads()</code> / <code>effective_memory()</code>
-so defaults, profiles, and cluster profiles compose deterministically.</p>
+<p>Resources are declarative (<code>threads</code>, <code>memory</code>, custom <code>[resource_groups]</code>
+pools) and enforced per job. GPU declarations are mapped to cluster scheduler
+directives by most backends — the per-backend specifics (GCP Batch and
+Tencent Batch do not map GPU; LSF maps only <code>resources.gpu</code>) live in the
+<a href="../execution-backends/#gpu-mapping">execution backends</a> reference — but they
+are metadata on the local path, where the pool tracks no GPU capacity.
+<code>threads &lt;= 1</code> is the documented "unset" sentinel, and every runtime read
+goes through <code>effective_threads()</code> / <code>effective_memory()</code> so defaults,
+profiles, and cluster profiles compose deterministically.</p>
 <hr />
 <h2 id="checkpoint-resume">Checkpoint &amp; Resume<a class="headerlink" href="#checkpoint-resume" title="Permanent link">#</a></h2>
 <p>The checkpoint is the execution truth — the run loop never trusts the

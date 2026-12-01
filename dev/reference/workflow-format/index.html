@@ -8979,7 +8979,7 @@ proceeds; the warning exists so long jobs don't fail mid-pipeline).</p>
 <td><code>gpu</code></td>
 <td>Integer</td>
 <td><code>1</code></td>
-<td>Number of GPUs</td>
+<td>Number of GPUs — mapped to cluster scheduler directives, but <strong>metadata-only on the local executor</strong> (see <a href="#declaration-vs-enforcement">Declaration vs Enforcement</a>); <code>lint</code> reports it as <code>W044</code></td>
 </tr>
 <tr>
 <td><code>disk</code></td>
@@ -9022,17 +9022,73 @@ proceeds; the warning exists so long jobs don't fail mid-pipeline).</p>
 <hr />
 <h2 id="resource-management">Resource Management<a class="headerlink" href="#resource-management" title="Permanent link">#</a></h2>
 <h3 id="declaration-vs-enforcement">Declaration vs Enforcement<a class="headerlink" href="#declaration-vs-enforcement" title="Permanent link">#</a></h3>
-<p>oxo-flow tracks declared resources for scheduling but does not strictly enforce them in local execution. On HPC clusters, resources are enforced by the scheduler.</p>
-<p><strong>Local execution:</strong></p>
+<p>Local execution treats the declarations as <strong>scheduling constraints</strong>, not as
+OS-level isolation: the engine admits rules against a resource pool so
+concurrent rules do not oversubscribe what they declared, but it does not wrap
+a rule in a cgroup that enforces the declaration. On HPC/cluster backends the
+declarations are translated to scheduler directives and the scheduler enforces
+them.</p>
+<p><strong>Enforced by the local scheduler:</strong></p>
 <ul>
-<li>Resources are tracked to prevent over-allocation</li>
-<li>Local <code>run</code> and <code>dry-run</code> emit warnings when a rule declares resources exceeding this host's capacity</li>
-<li>Jobs may oversubscribe if user intentionally requests more than available</li>
+<li><code>threads</code> — reserved from the pool for the rule's lifetime. Pool capacity is
+  the detected CPU count (affinity/cgroup aware), or <code>--max-threads</code> /
+  <code>[resource_budget] max_threads</code> when set. Two rules whose combined
+  reservations exceed the pool do not run together.</li>
+<li><code>memory</code> — reserved the same way (a rule with no <code>memory</code> reserves 0). Pool
+  capacity is detected RAM + swap clamped to any cgroup memory limit, or
+  <code>--max-memory</code> / <code>[resource_budget] max_memory</code> when set. Two rules whose
+  combined declared memory exceeds the pool do not run together.</li>
+<li><code>[resource_groups]</code> consumed through <code>resources.groups</code> — a hard capacity
+  pool: a request above the declared <code>max</code> fails fast, and at capacity the
+  <code>wait</code> policy queues (the waiter queue is strict FIFO — priority aging
+  orders only the ready list, not this queue) or fails. This is the enforced
+  mechanism for any consumable the built-in pool does not model, including
+  GPUs.</li>
+<li><code>time_limit</code> — the rule's process tree is killed at the deadline (SIGTERM,
+  then SIGKILL after a grace period) and the rule fails with the timeout
+  diagnosis.</li>
+</ul>
+<p>A request larger than the whole pool is clamped to the pool for admission, so
+the rule runs alone rather than alongside a neighbour that would exceed the
+pool. The declaration is a scheduling reservation, not a hard cap: a tool
+that consumes more memory than it declared can still be OOM-killed by the OS.</p>
+<p>The capacity advisory <code>run</code>/<code>dry-run</code> print is a separate host-fit check, not
+the scheduler's verdict: it compares each rule's declared threads and memory
+against the CPU count from <code>num_cpus::get()</code> and the host's total RAM from
+<code>sysinfo</code>, not against the executor's pool ceilings. It does not apply
+<code>--max-threads</code>/<code>--max-memory</code> or <code>[resource_budget]</code> caps, and its memory
+figure excludes the pool's swap and cgroup adjustments. The two can therefore
+disagree: on a host whose <code>num_cpus::get()</code> reports at least 8 threads, 8
+threads under <code>--max-threads 4</code> is clamped to the pool and runs alone without
+an advisory; on a host with 8G RAM + 8G swap and no tighter cgroup memory
+limit (so the pool stays at 16G), 9G prints the host-RAM warning yet can
+still run beside a 6G rule. Treat the advisory as a host-fit hint; the pool
+is the scheduling truth.</p>
+<p><strong>Not enforced locally:</strong></p>
+<ul>
+<li><code>gpu</code> / <code>gpu_spec</code> — the local scheduler tracks no GPU capacity. A GPU
+  declaration is metadata on the local path and neither gates dispatch nor
+  serializes GPU rules (the local executor prints a warning when such a rule
+  starts, and <code>lint</code> reports <code>W044</code>). To enforce local capacity, declare a
+  <code>[resource_groups.&lt;pool&gt;]</code> pool and consume it through <code>resources.groups</code>,
+  or run through a cluster profile that maps the GPU directive.</li>
+<li><code>disk</code> — checked against the workdir volume before the run (a shortfall
+  prints a warning) and monitored by the <code>[engine]</code> disk-pressure guard; it is
+  never a per-rule reservation or a scheduler directive.</li>
+<li><code>partition</code> — cluster selection, ignored by the local executor.</li>
+<li><code>numa_node</code> / <code>numa_pin</code> — applied by wrapping the command with <code>numactl</code>
+  (CPU/memory placement), not a scheduling reservation.</li>
 </ul>
 <p><strong>HPC clusters:</strong></p>
 <ul>
 <li>Resources translated to scheduler directives (SLURM, PBS, SGE, LSF, k8s,
-  AWS/GCP/Tencent Batch)</li>
+  AWS Batch). GPU mapping is per backend: SLURM/PBS/SGE prefer <code>gpu_spec</code>
+  when present, LSF reads only <code>resources.gpu</code> (a <code>gpu_spec</code>-only rule warns
+  and renders no directive), and Kubernetes/AWS Batch prefer <code>resources.gpu</code>
+  and fall back to <code>gpu_spec.count</code>. GCP Batch's generator omits the
+  allocation-policy accelerator fields, and
+  Tencent Batch's API has no GPU field — see
+  <a href="../execution-backends/#gpu-mapping">execution backends</a>.</li>
 <li>Scheduler enforces limits - jobs requesting more than allocated will fail</li>
 <li>No submit-host capacity warnings: the job runs on a scheduler node, so the
   submit host's RAM/thread count is not the relevant ceiling</li>
@@ -9239,6 +9295,17 @@ to whatever remains:</p>
 </span><span id="__span-34-5"><a id="__codelineno-34-5" name="__codelineno-34-5" href="#__codelineno-34-5"></a><span class="n">compute_capability</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"8.0"</span><span class="w">  </span><span class="c1"># For filtering (not scheduler directive)</span>
 </span></code></pre></div>
 <p>Note: PBS/SGE GPU syntax varies by site. Use <code>extra_args</code> for site-specific flags.</p>
+<p>GPU declarations are <strong>not locally enforced</strong>: the local scheduler has no GPU
+capacity, so <code>gpu</code>/<code>gpu_spec</code> neither gate dispatch nor serialize GPU rules
+there (<code>lint</code> reports the advisory <code>W044</code> and a local run warns when the rule
+starts). Use a cluster profile for scheduler-mapped GPU directives, or
+enforce a local capacity pool with <code>[resource_groups]</code> + <code>resources.groups</code>.
+Backend mapping differs: SLURM/PBS/SGE prefer <code>gpu_spec</code> when present
+(falling back to <code>resources.gpu</code>), LSF reads only <code>resources.gpu</code> (a
+<code>gpu_spec</code>-only rule warns and renders no directive), and Kubernetes/AWS
+Batch prefer <code>resources.gpu</code> (falling back to <code>gpu_spec.count</code>). Full backend
+coverage, including the GCP Batch and Tencent Batch omissions, is in
+<a href="../execution-backends/#gpu-mapping">execution backends</a>.</p>
 <h3 id="resource-hints">Resource Hints<a class="headerlink" href="#resource-hints" title="Permanent link">#</a></h3>
 <p>When exact requirements unknown, provide hints for estimation:</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="k">[rules.resource_hint]</span>
@@ -12621,9 +12688,10 @@ rate-limited external resources (APIs, database connections).</p>
   <code>ResourceGroupExhausted</code> — it can never be satisfied, so no wait is
   attempted.</li>
 <li>When the pool is at capacity but the requirement fits its declared maximum,
-  the <code>wait</code> strategy decides: <code>"queue"</code> (the default) <strong>waits</strong> — the
-  scheduler dispatches queued rules FIFO with priority aging, so starvation is
-  impossible — while <code>"fail"</code> <strong>hard-fails immediately</strong> with
+  the <code>wait</code> strategy decides: <code>"queue"</code> (the default) <strong>waits</strong> — the pool's
+  waiter queue is strict FIFO (ready-list priority aging decides which rules
+  are offered first, and nobody can leapfrog the queue head), so starvation
+  is impossible — while <code>"fail"</code> <strong>hard-fails immediately</strong> with
   <code>ResourceGroupBusy</code>, naming the group, the request, and the currently-free
   slot count. See
   <a href="../dag-engine/#rules-print-running-but-never-spawn-a-process">DAG Engine → "Rules print Running but never spawn a process"</a>

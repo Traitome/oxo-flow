@@ -6149,6 +6149,10 @@ for the field semantics.</p>
 <td><code>W043</code></td>
 <td><em>(emitted by <code>lint</code>)</em> A rule selects an <code>[env_groups.&lt;g&gt;]</code> that is empty — <code>resolve_environment</code> returns the empty group (it still wins over the rule's inline <code>environment</code> and <code>[defaults] environment</code> per ), so the rule silently runs in <code>system</code> while the group name reads as if it isolated an environment. Fix by populating the group with a backend (conda/mamba/pixi/docker/singularity/venv/modules) or removing <code>env_group</code> from the rule</td>
 </tr>
+<tr>
+<td><code>W044</code></td>
+<td><em>(info; emitted by <code>lint</code>)</em> A rule declares <code>resources.gpu</code> or <code>resources.gpu_spec.count &gt; 0</code>. GPU is not a local scheduling constraint — the local executor treats the declaration as metadata, does not gate dispatch on it, and does not serialize GPU rules (the local executor also warns at rule start). Advisory only, so <code>lint --strict</code> does not fail cluster-targeted workflows. Cluster mapping is per backend: SLURM/PBS/SGE prefer <code>gpu_spec</code> when present (falling back to <code>resources.gpu</code>); LSF reads <code>resources.gpu</code> only (a <code>gpu_spec</code>-only rule warns and renders no directive); Kubernetes/AWS Batch prefer <code>resources.gpu</code> (falling back to <code>gpu_spec.count</code>); GCP Batch and Tencent Batch do not map GPU. For local enforcement declare a <code>[resource_groups.&lt;pool&gt;]</code> pool and consume it through <code>resources.groups</code></td>
+</tr>
 </tbody>
 </table>
 <p>Schema-check codes (<code>S001</code>–<code>S007</code>) come from the raw-file schema pass,

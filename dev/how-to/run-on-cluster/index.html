@@ -5175,8 +5175,12 @@ when you need at least one GPU (<code>gpu = 1</code> or higher).</p>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a100"</span><span class="w">       </span><span class="c1"># GPU model (optional — SLURM only)</span>
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">memory_gb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">40</span><span class="w">       </span><span class="c1"># Per-GPU memory in GB (optional — SLURM only)</span>
 </span></code></pre></div>
-<p><code>count</code> works on SLURM, PBS, and SGE; <code>model</code> and <code>memory_gb</code> only affect
-SLURM directives (LSF ignores <code>gpu_spec</code> entirely).</p>
+<p><code>count</code> maps on SLURM, PBS, SGE, Kubernetes, and AWS Batch; <code>model</code> and
+<code>memory_gb</code> only affect SLURM directives. The declaration precedence differs:
+SLURM/PBS/SGE read <code>gpu_spec</code> when the table is present (falling back to
+<code>gpu</code>), Kubernetes/AWS Batch read <code>gpu</code> when present (falling back to
+<code>gpu_spec.count</code>), and LSF reads <code>resources.gpu</code> only — a <code>gpu_spec</code>-only
+rule warns at submission and renders no <code>-gpu</code> directive.</p>
 <p>Different schedulers handle GPU requests differently:</p>
 <table>
 <thead>
@@ -5190,25 +5194,50 @@ SLURM directives (LSF ignores <code>gpu_spec</code> entirely).</p>
 <tr>
 <td><strong>SLURM</strong></td>
 <td><code>--gres=gpu:2</code> or <code>--gres=gpu:a100:2:40g</code></td>
-<td>Full support for model and memory spec</td>
+<td>Full support for model and memory spec; <code>gpu_spec</code> takes precedence</td>
 </tr>
 <tr>
 <td><strong>PBS</strong></td>
 <td><code>gpu=2</code></td>
-<td>Basic count only; model selection varies by site</td>
+<td>Basic count only; model selection varies by site; <code>gpu_spec</code> takes precedence</td>
 </tr>
 <tr>
 <td><strong>SGE</strong></td>
 <td><code>-l gpu=2</code></td>
-<td>Basic count only; requires queue configuration</td>
+<td>Basic count only; requires queue configuration; <code>gpu_spec</code> takes precedence</td>
 </tr>
 <tr>
 <td><strong>LSF</strong></td>
 <td><code>-gpu "num=2"</code></td>
-<td>Basic count only (rendered as a quoted <code>num=</code> run-options string)</td>
+<td>Reads <code>resources.gpu</code> only; <code>gpu_spec</code> alone warns and renders no directive (quoted <code>num=</code> run-options string)</td>
+</tr>
+<tr>
+<td><strong>Kubernetes</strong></td>
+<td><code>nvidia.com/gpu: "2"</code> container limit</td>
+<td><code>resources.gpu</code> takes precedence over <code>gpu_spec.count</code>; requires an NVIDIA device plugin on the cluster</td>
+</tr>
+<tr>
+<td><strong>AWS Batch</strong></td>
+<td><code>resourceRequirements: [{type: "GPU", value: "2"}]</code></td>
+<td><code>resources.gpu</code> takes precedence over <code>gpu_spec.count</code>; the compute environment must offer GPU instances</td>
+</tr>
+<tr>
+<td><strong>GCP Batch</strong></td>
+<td><em>not mapped</em></td>
+<td>GPUs attach through the job's allocation policy (accelerator count + GPU driver installation), not the task payload — operator infrastructure</td>
+</tr>
+<tr>
+<td><strong>Tencent Batch</strong></td>
+<td><em>not mapped</em></td>
+<td>The Batch API (2017-03-12) has no GPU field; choose a GPU CVM instance type (<code>TENCENTBATCH_INSTANCE_TYPE</code>, e.g. <code>GN7.2XLARGE32</code>) for the compute environment. Submission warns when a rule declares a GPU requirement</td>
 </tr>
 </tbody>
 </table>
+<p>GPU declarations are not a local scheduling constraint: <code>run</code> without a
+cluster profile treats <code>gpu</code>/<code>gpu_spec</code> as metadata (the local executor warns
+at rule start, and <code>lint</code> reports the advisory <code>W044</code>). Use
+<code>[resource_groups]</code> + <code>resources.groups</code> for local serialization, or run with
+<code>--profile</code> so the directives above are emitted.</p>
 <hr />
 <h2 id="slurm-example">SLURM Example<a class="headerlink" href="#slurm-example" title="Permanent link">#</a></h2>
 <p>oxo-flow generates SLURM job scripts automatically. For the <code>align</code> rule
