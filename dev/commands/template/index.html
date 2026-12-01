@@ -4334,7 +4334,7 @@ definitions referenced by <code>conda = "envs/..."</code> in templates 04-15.</p
 </tr>
 <tr>
 <td><code>--ai-contract-feedback</code></td>
-<td>Harness-scoped (issue #1315): also run the engine's BioTypes (<code>TYPE-*</code>), scientific-preflight (<code>SCI-*</code>), and <code>deep_check</code> (<code>D00*</code>) contract checks inside the generation loop and feed back <strong>blocking</strong> findings as correction rounds. Advisory findings are not fed back (issue #1445 L3c): deep-check warnings such as D003/D004, unverifiable-edge TYPE-008/009/010, and the operational <code>SCI-*</code> advisories describe sandbox/machine state or non-blocking advice, and looping on them exhausted the correction budget in the #1395 campaign. Off by default (normal users get syntax + structural feedback only, unchanged); the ablation harness enables it for Arm C (<code>full-contract</code>) and omits it for Arm B (<code>syntax-only</code>)</td>
+<td>Harness-scoped: also run the engine's BioTypes (<code>TYPE-*</code>), scientific-preflight (<code>SCI-*</code>), and <code>deep_check</code> (<code>D00*</code>) contract checks inside the generation loop and feed back <strong>blocking</strong> findings as correction rounds. Advisory findings are not fed back: deep-check warnings such as D003/D004, unverifiable-edge TYPE-008/009/010, and the operational <code>SCI-*</code> advisories describe sandbox/machine state or non-blocking advice, and looping on them exhausted the correction budget in the campaign. Off by default (normal users get syntax + structural feedback only, unchanged); the ablation harness enables it for Arm C (<code>full-contract</code>) and omits it for Arm B (<code>syntax-only</code>)</td>
 </tr>
 </tbody>
 </table>

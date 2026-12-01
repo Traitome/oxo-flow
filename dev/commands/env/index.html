@@ -4368,7 +4368,7 @@ in. Resolution follows the run's own precedence — <code>env_group</code> → t
 <code>environment</code> → <code>[defaults] environment</code> — so a rule that inherits the
 defaults is reported with the backend the run will bootstrap, not as
 <code>system</code>. <code>run</code> and <code>dry-run</code> fold that same resolved spec onto every rule
-before scheduling (issue #1210), so the listing and the executed backend
+before scheduling, so the listing and the executed backend
 cannot disagree — including a rule that declares both an <code>env_group</code> and a
 conflicting inline <code>environment</code>: the group wins on both surfaces. A rule
 that resolves to no environment is reported as <code>system</code>.</p>
@@ -4382,7 +4382,7 @@ that resolves to no environment is reported as <code>system</code>.</p>
 </span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>  ✓ venv
 </span></code></pre></div>
 <p>The two banner lines print only at an interactive terminal. All of this output goes to <strong>stderr</strong> — capture it with <code>2&gt;</code> or <code>2&gt;&amp;1</code>; stdout stays empty.</p>
-<p><strong><code>--json</code> output</strong> (issue #1336): pass <code>--json</code> to emit one machine-readable
+<p><strong><code>--json</code> output</strong>: pass <code>--json</code> to emit one machine-readable
 document to stdout instead. Without a workflow the <code>backends</code> array is filled
 and <code>rules</code> is empty; with a workflow the reverse holds. <code>resolved_binary</code> is
 present only where the resolver names the binary it would invoke (the
@@ -4443,7 +4443,7 @@ actually gets invoked:</p>
 </span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  ✓ conda
 </span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>  ✗ docker (not found)
 </span></code></pre></div>
-<p><strong><code>--json</code> output</strong> (issue #1336): with <code>--json</code>, <code>env check</code> emits one
+<p><strong><code>--json</code> output</strong>: with <code>--json</code>, <code>env check</code> emits one
 document with a per-rule verdict (<code>rules[].ok</code>, and <code>rules[].error</code> when a
 rule fails) plus a top-level <code>all_ok</code> summary. The exit code is preserved: a
 failing check still exits <code>1</code>, so <code>all_ok</code> and the process status agree.</p>
@@ -4609,7 +4609,7 @@ and exits — there is nothing to collect.</p>
 <tr>
 <td><code>--json</code></td>
 <td>—</td>
-<td>Emit a machine-readable JSON document instead of text. Supported by <code>env list</code> and <code>env check</code> (issue #1336); <code>env create</code> and <code>env gc</code> reject it</td>
+<td>Emit a machine-readable JSON document instead of text. Supported by <code>env list</code> and <code>env check</code>; <code>env create</code> and <code>env gc</code> reject it</td>
 </tr>
 </tbody>
 </table>

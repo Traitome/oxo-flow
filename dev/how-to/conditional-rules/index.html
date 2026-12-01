@@ -4461,7 +4461,7 @@
 
 
 <h1 id="conditional-rule-execution-with-when">Conditional Rule Execution with <code>when</code><a class="headerlink" href="#conditional-rule-execution-with-when" title="Permanent link">#</a></h1>
-<p>This guide explains how to use the <code>when</code> field (WF-01) to skip rules based on configuration values.</p>
+<p>This guide explains how to use the <code>when</code> field to skip rules based on configuration values.</p>
 <h2 id="problem">Problem<a class="headerlink" href="#problem" title="Permanent link">#</a></h2>
 <p>A single pipeline often needs to adapt to different inputs: WGS vs. WES sequencing modes, optional annotation steps, or analysis paths that depend on coverage thresholds.  Without conditional syntax, you either ship multiple pipeline files or rely on shell-level <code>if</code> statements that obscure the workflow structure.</p>
 <h2 id="solution-when-expressions">Solution: <code>when</code> expressions<a class="headerlink" href="#solution-when-expressions" title="Permanent link">#</a></h2>

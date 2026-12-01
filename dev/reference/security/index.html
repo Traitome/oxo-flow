@@ -4818,7 +4818,7 @@ app, pinned by the <code>base_path_mount_headers</code> integration test.</p>
 <hr />
 <h2 id="layer-6-audit-trail-integrity">Layer 6 — Audit Trail Integrity<a class="headerlink" href="#layer-6-audit-trail-integrity" title="Permanent link">#</a></h2>
 <p>The web server's audit trail is tamper-evident, not just append-intended
-(issue #1372). Every state-changing request writes its <code>pending</code> audit row
+. Every state-changing request writes its <code>pending</code> audit row
 ahead of the mutation and finalizes it afterwards; each of those writes also
 appends an immutable event to a SHA-256 hash chain (<code>audit_chain</code> plus a
 one-row head) <strong>in the same transaction</strong>. Each event links to its
@@ -4880,7 +4880,7 @@ with <code>AUDIT_EXPORT_INVALID</code>). See the
 <p>Workflow rule shells are authored by tenants and run with the server
 account's privileges unless an OS-level boundary is installed. The web
 spawn path therefore layers opt-in, fail-closed controls on the local
-<code>oxo-flow</code> CLI and every rule shell it forks (issue #1129 and the #1401
+<code>oxo-flow</code> CLI and every rule shell it forks (
 residual):</p>
 <ul>
 <li><strong>Environment allowlist (always on)</strong> — the child environment is rebuilt

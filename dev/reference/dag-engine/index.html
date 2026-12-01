@@ -5429,7 +5429,7 @@ flags these with warning <a href="../glossary/#diagnostic-codes">W019</a>).</p>
   content-changed re-executes instead of being reported up to date. Outputs
   above <code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code> (default 64 MiB) and non-regular
   outputs are unverified under this default — raise the cap or pass
-  <code>resume --trust-mtime</code> (issue #1426).</li>
+  <code>resume --trust-mtime</code>.</li>
 <li>Rule timeouts and aborts terminate the rule subtree with a <strong>SIGTERM
   grace period</strong> (10s) before escalating to SIGKILL, so well-behaved
   tools get a chance to flush state; descendants spawned during the

@@ -3467,10 +3467,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#setup-runs-with-the-operators-environment-accepted-risk-issue-1174" class="md-nav__link">
+  <a href="#setup-runs-with-the-operators-environment-accepted-risk" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Setup runs with the operator's environment (accepted risk, issue #1174)
+        Setup runs with the operator's environment (accepted risk)
       
     </span>
   </a>
@@ -4510,10 +4510,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#setup-runs-with-the-operators-environment-accepted-risk-issue-1174" class="md-nav__link">
+  <a href="#setup-runs-with-the-operators-environment-accepted-risk" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Setup runs with the operator's environment (accepted risk, issue #1174)
+        Setup runs with the operator's environment (accepted risk)
       
     </span>
   </a>
@@ -4881,12 +4881,12 @@
 </tr>
 </tbody>
 </table>
-<h3 id="setup-runs-with-the-operators-environment-accepted-risk-issue-1174">Setup runs with the operator's environment (accepted risk, issue #1174)<a class="headerlink" href="#setup-runs-with-the-operators-environment-accepted-risk-issue-1174" title="Permanent link">#</a></h3>
+<h3 id="setup-runs-with-the-operators-environment-accepted-risk">Setup runs with the operator's environment (accepted risk)<a class="headerlink" href="#setup-runs-with-the-operators-environment-accepted-risk" title="Permanent link">#</a></h3>
 <p>The setup commands above — and their teardown, retry, and verification
 forms — run under the <strong>full ambient environment</strong> of the <code>oxo-flow</code>
 process. This is deliberately different from rule execution: rule shells,
 <code>pre_exec</code> hooks, and rule-/workflow-level hooks run under a cleared
-environment plus a fixed allowlist (issue #1108, RB-15), so they cannot
+environment plus a fixed allowlist, so they cannot
 read ambient secrets from their own process environment. Environment setup
 keeps proxy, mirror, and certificate configuration (<code>HTTP_PROXY</code>,
 <code>HTTPS_PROXY</code>, <code>NO_PROXY</code>, <code>PIP_INDEX_URL</code>, <code>PIP_TRUSTED_HOST</code>,
@@ -4903,7 +4903,7 @@ The real boundary is the workflow-trust decision: <strong>do not run workflows
 you do not trust</strong> on a machine whose operator credentials you would not
 hand to the workflow's author. The same caveat is restated in
 <a href="../workflow-format/#environment-specification">the workflow format reference</a>
-and <a href="../../commands/run/#rule-execution-environment-issue-1108">the run reference</a>.</p>
+and <a href="../../commands/run/#rule-execution-environment">the run reference</a>.</p>
 <h3 id="skipping-setup">Skipping Setup<a class="headerlink" href="#skipping-setup" title="Permanent link">#</a></h3>
 <p>Use <code>--skip-env-setup</code> when environments are pre-built:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Environments already exist on the system</span>
@@ -5165,7 +5165,7 @@ generate → execute → verify → use through production code. Tests:</p>
   once unreferenced and older than <code>--min-age-days</code>) → documented broken-link
   rebuild.</li>
 <li><code>batch_conda_environment_wraps_with_the_engine_created_env</code> — regression
-  test for the <code>batch -e "conda: …"</code> divergence fixed in issue #1155.</li>
+  test for the <code>batch -e "conda: …"</code> divergence fixed in.</li>
 </ul>
 <p>The in-process builder-equality test
 <code>environment::tests::conda_and_mamba_share_one_lifecycle_command_builder</code>
@@ -5187,7 +5187,7 @@ back. The engine materializes the value once, into a <code>0o600</code> env file
 <code>secrets.env</code> inside the rule's private job directory, and the job shell sources
 it inside an <code>env -i</code> wrapper. Everything else carries only the <strong>reference</strong>
 name (<code>OXO_FLOW_SENSITIVE_0</code>).</p>
-<p>Guaranteed value-free (issue #1258; each is asserted by a test over the whole
+<p>Guaranteed value-free (each is asserted by a test over the whole
 run tree, reading every file as bytes):</p>
 <ul>
 <li>the scheduler-visible job script and its per-array command files — the value
@@ -5207,7 +5207,7 @@ and a startup/exit backstop sweeps any env file left behind by a killed
 predecessor — so a <strong>restart</strong> (resume) never leaves a recoverable value, and a
 <strong>cancellation</strong> (interrupt) sweeps on the way out. Both paths are covered by
 tests over the whole run tree.</p>
-<p><strong>Docker bind-mount caveat (#1177).</strong> A literal Docker bind mount whose <em>source
+<p><strong>Docker bind-mount caveat.</strong> A literal Docker bind mount whose <em>source
 path</em> contains the value cannot be expressed without the container runtime
 seeing that path — the runtime must be handed the expanded source to mount it.
 That is a deliberate, documented limitation of literal bind mounts, not a leak
@@ -5215,7 +5215,7 @@ in the routing mechanism; the reference-based route (env file + <code>env -i</co
 supported path for sensitive values. Prefer passing sensitive data through the
 routed reference, not through a bind-mount source path.</p>
 <p>The live end-to-end campaign across real schedulers and cloud backends is
-tracked separately (CL-05 / issue #1158); the renderer and run-tree guarantees
+tracked separately; the renderer and run-tree guarantees
 above are unit- and integration-verified in
 <code>crates/oxo-flow-core/src/backend/</code>.</p>
 <hr />

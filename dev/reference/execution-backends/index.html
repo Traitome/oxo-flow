@@ -3495,10 +3495,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#resource-accounting-coverage-issue-1371" class="md-nav__link">
+  <a href="#resource-accounting-coverage" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Resource accounting coverage (issue #1371)
+        Resource accounting coverage
       
     </span>
   </a>
@@ -4244,10 +4244,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#resource-accounting-coverage-issue-1371" class="md-nav__link">
+  <a href="#resource-accounting-coverage" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Resource accounting coverage (issue #1371)
+        Resource accounting coverage
       
     </span>
   </a>
@@ -4351,7 +4351,7 @@ checkpoint semantics.</p>
 </span><span id="__span-1-21"><a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a><span class="w">        </span><span class="c1">// elements: SLURM's `{base}_{index}` ids, Kubernetes Indexed Job</span>
 </span><span id="__span-1-22"><a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a><span class="w">        </span><span class="c1">// completion indexes, AWS Batch child job ids, GCP Batch task</span>
 </span><span id="__span-1-23"><a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a><span class="w">        </span><span class="c1">// indexes. PBS/SGE/LSF list only the base id through this</span>
-</span><span id="__span-1-24"><a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="w">        </span><span class="c1">// adapter's invocations (issue #136 H4)</span>
+</span><span id="__span-1-24"><a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="w">        </span><span class="c1">// adapter's invocations ( H4)</span>
 </span><span id="__span-1-25"><a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>The first implementation, <code>ClusterExecutor</code> (SLURM/PBS/SGE/LSF, extended
@@ -4473,14 +4473,14 @@ element-level status: SLURM polls <code>{base}_{index}</code> ids, a Kubernetes
 Indexed Job is resolved from its completed/failed completion indexes, AWS
 Batch array elements are their real child job ids, and GCP Batch elements
 are task indexes read with <code>gcloud batch tasks list</code>. PBS/LSF/SGE are
-polled by the array base id in this adapter (issue #136 H4); their
+polled by the array base id in this adapter ( H4); their
 expanded element records carry the aggregate verdict's provenance in
 <code>skip_reason</code> and no base-level exit code or resource numbers, so an
 array-level verdict is never presented as an independently observed
 element outcome. Missing accounting/status data is reported as unknown:
 a Completed job with no accounting record has <code>exit_code: null</code>, never
 <code>0</code>. Cloud backends remain <strong>Prototype</strong> until the per-backend
-submit/queue/run/cancel/fail/retry/artifact campaign (CL-05 / #1158) is
+submit/queue/run/cancel/fail/retry/artifact campaign is
 complete, and the evidence differs by backend. <strong>Kubernetes</strong> is
 live-qualified for the tested scope: single-node k3s campaigns
 (2026-11-24: submit/status/artifacts/logs/SIGINT cancel and image-based
@@ -4491,24 +4491,24 @@ shared volume, <code>provenance verify</code> 3/3). Its remaining gaps are PVC
 provisioning, HA/multi-control-plane, cloud-provider volumes, image mode
 combined with a multi-node <code>[cluster.volume]</code>, cancellation reconciliation
 across process restarts, and crash recovery. Re-attach to in-flight jobs is
-implemented engine-level (issue #1427: <code>resume</code> polls the checkpoint's
+implemented engine-level (<code>resume</code> polls the checkpoint's
 recorded job ids, adopts verified successes, and fails closed on an
 unconfirmable scheduler) and covered by mock-scheduler tests, but it has not
 been live-qualified on Kubernetes. <strong>Tencent Batch</strong> has a 2026-11-26 live campaign: a named-env submit reached
 <code>SUCCEED</code>, state polling, <code>DescribeTaskLogs</code> decoding, and <code>TerminateJob</code>
 cancel were verified, and a single-rule engine run exposed the submit-host
-<code>cd</code> defect fixed in PR #1421 (cloud commands are stripped or mapped onto
+<code>cd</code> defect fixed in (cloud commands are stripped or mapped onto
 <code>[cluster.volume].mount_root</code>; arrays fail closed without the volume).
 Array and artifact-pull evidence remains outstanding — see
 <a href="../../../superpowers/audits/tencent-batch-live-2026-11-26.md"><code>tencent-batch-live-2026-11-26.md</code></a>.
 <strong>AWS Batch</strong> and <strong>GCP Batch</strong> are blocked at CLI wrappers with
 mock/wire tests only: the live campaign was not run (no AWS credentials;
-the GCP endpoint was unreachable from the qualification host), #1390 is
+the GCP endpoint was unreachable from the qualification host) is
 closed as not planned for live, and the prerequisites/protocol are in
 <a href="../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md"><code>cloud-live-campaigns-todo-2026-11-26.md</code></a>.
 See the audit ledger before describing any backend as production-ready.</p>
 <p>Freshness note (2026-11-07): this evidence is a point-in-time campaign —
-the harness landed 2026-09-23 (#356, #405) and nothing re-runs it on a
+the harness landed 2026-09-23 and nothing re-runs it on a
 schedule. Before citing these artifacts against current behavior, re-run
 <code>scripts/real-cluster-matrix/</code> locally (its runners now propagate case
 failures, so a rotted backend can no longer pass silently).</p>
@@ -4520,7 +4520,7 @@ time, peak RSS and total CPU from <code>sacct</code> (peak memory comes from the
 rows, which is where SLURM puts it — the allocation row leaves it blank), PBS
 and SGE report the equivalent <code>resources_used</code> / <code>ru_*</code> fields, and LSF
 reports state alone.</p>
-<h3 id="resource-accounting-coverage-issue-1371">Resource accounting coverage (issue #1371)<a class="headerlink" href="#resource-accounting-coverage-issue-1371" title="Permanent link">#</a></h3>
+<h3 id="resource-accounting-coverage">Resource accounting coverage<a class="headerlink" href="#resource-accounting-coverage" title="Permanent link">#</a></h3>
 <p>The normalized <code>oxo-flow.resource-ledger/v1</code> document (<code>oxo-flow report
 --resource-ledger</code>) reads the cluster path's persisted <code>resource_usage</code>
 records. Each metric is <code>Option</code>: a backend that cannot prove a value

@@ -4369,7 +4369,7 @@ workflow file</strong>:</p>
 <li>Applies to the singularity/apptainer backend (pull target and <code>exec</code>
   URI), to registry-qualified docker specs, and to the <strong>Kubernetes
   backend's job manifests</strong>. On Kubernetes a renderable container
-  environment becomes the pod's own image (issue #1388): the rewrite
+  environment becomes the pod's own image: the rewrite
   happens when the manifest's <code>image:</code> field is rendered, for both a
   <code>docker = "&lt;spec&gt;"</code> environment and a <code>singularity = "docker://&lt;spec&gt;"</code>
   one (the underlying image is what the pod pulls). Bare library names

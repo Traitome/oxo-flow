@@ -2401,6 +2401,78 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Cluster submission (run --profile)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#shared-volume-clustervolume-kubernetes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared volume ([cluster.volume], Kubernetes)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#job-arrays" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Job arrays
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-directory-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run directory layout
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-a-finished-job-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a finished job records
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#crash-safe-checkpoint-folding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crash-safe checkpoint folding
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
 </li>
       
     </ul>
@@ -4809,6 +4881,78 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Cluster submission (run --profile)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#shared-volume-clustervolume-kubernetes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared volume ([cluster.volume], Kubernetes)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#job-arrays" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Job arrays
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-directory-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run directory layout
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-a-finished-job-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a finished job records
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#crash-safe-checkpoint-folding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crash-safe checkpoint folding
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
 </li>
       
     </ul>
@@ -5372,11 +5516,10 @@ recorded at submit time and removed on settle, so a checkpoint's
 finish. A rule still recorded as <code>running</code>/<code>pending</code> after a driver crash is
 reconciled by <code>resume</code> — never trusted merely because its output file exists
 (a killed job can leave a partial file).</p>
-<p>The run's scratch directory (<code>[engine] tmp_dir</code> / <code>OXO_FLOW_TMPDIR</code>, issue</p>
-<h1 id="907-travels-onto-the-cluster-too-every-submitted-job-script-exports">907) travels onto the cluster too: every submitted job script exports<a class="headerlink" href="#907-travels-onto-the-cluster-too-every-submitted-job-script-exports" title="Permanent link">#</a></h1>
-<p><code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> to the resolved directory before the rule's command
-runs (issue #1013). Each job script isolates itself behind the same
-environment allowlist as the local path (issue #1108, RB-15), so a job
+<p>The run's scratch directory (<code>[engine] tmp_dir</code> / <code>OXO_FLOW_TMPDIR</code>) travels onto the cluster too: every submitted job script exports
+<code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> to the resolved directory before the rule's command
+runs. Each job script isolates itself behind the same
+environment allowlist as the local path, so a job
 never inherits the submit host's environment; the exports are baked into
 each job's rendered command —
 after the workdir <code>cd</code> guard and outside the environment wrapper, so
@@ -5400,7 +5543,7 @@ hooks <code>on_complete</code> / <code>on_error</code> are run by the local exec
 run loop; the cluster job generators render only the rule command and never
 enter that loop. A workflow that declares any of them is <strong>rejected at plan
 time</strong> on both submission paths (<code>run --profile &lt;name&gt;</code> and <code>cluster
-submit</code>), naming the offending rule and hook field (issue #1340), instead of
+submit</code>), naming the offending rule and hook field, instead of
 silently dropping the hook on the scheduler. Remove the hooks or run the
 workflow locally (<code>oxo-flow run</code>).</p>
 <h3 id="shared-volume-clustervolume-kubernetes">Shared volume (<code>[cluster.volume]</code>, Kubernetes)<a class="headerlink" href="#shared-volume-clustervolume-kubernetes" title="Permanent link">#</a></h3>
@@ -5582,10 +5725,10 @@ checkpoint's completion set and submits whatever is not complete, so after a
 crashed driver use <code>resume</code> rather than a fresh <code>run</code>. <code>oxo-flow cluster
 status</code> (run-aware; <code>--all</code> for the raw scheduler view) and <code>oxo-flow cluster
 cancel &lt;JOB_ID&gt;...</code> remain the raw inspection/cleanup surfaces.</p>
-<h3 id="crash-safe-checkpoint-folding-issue-1083">Crash-safe checkpoint folding (issue #1083)<a class="headerlink" href="#crash-safe-checkpoint-folding-issue-1083" title="Permanent link">#</a></h3>
+<h3 id="crash-safe-checkpoint-folding">Crash-safe checkpoint folding<a class="headerlink" href="#crash-safe-checkpoint-folding" title="Permanent link">#</a></h3>
 <p>The driver folds every job verdict into the checkpoint <strong>as soon as it
 becomes available</strong>, not when the run loop finishes: a submission records a
-<code>running</code> execution record plus the in-flight marker (issue #685), every
+<code>running</code> execution record plus the in-flight marker, every
 terminal record the driver observes settling rewrites it as success /
 failed / cancelled and saves immediately, and the post-run accounting
 re-folds the same records idempotently. A driver that crashes mid-run

@@ -4420,7 +4420,7 @@ it; remove the conflicting rule or start a fresh run if the divergence is
 intentional.</p>
 <h3 id="output-verification-strict-by-default">Output verification (strict by default)<a class="headerlink" href="#output-verification-strict-by-default" title="Permanent link">#</a></h3>
 <p>Every successful rule records a declared-output <strong>manifest</strong> in the
-checkpoint (issue #1426): each expanded output path with its size and, for
+checkpoint: each expanded output path with its size and, for
 regular files up to <code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code> (default 64 MiB), a
 <code>sha256</code> content hash. The manifest is written by both execution paths
 (local executor and cluster settle hook) and does <strong>not</strong> require
@@ -4516,7 +4516,7 @@ accepted job. Each id is removed as its job settles, so the checkpoint's
 <code>cluster_jobs</code> map holds exactly the jobs an interrupted driver never
 observed reaching a terminal state.</p>
 <p><code>resume</code> reconciles those recorded jobs with the scheduler <strong>before</strong> it
-clears the persisted in-flight set or re-plans execution (issue #1427):</p>
+clears the persisted in-flight set or re-plans execution:</p>
 <ul>
 <li><strong>No profile recorded and none supplied</strong> — fail closed. Nothing is
   cleared, persisted, or executed; the error names every recorded job and
@@ -4531,8 +4531,8 @@ clears the persisted in-flight set or re-plans execution (issue #1427):</p>
   marked completed (a <code>recorded_as: "adopted from &lt;backend&gt; job &lt;id&gt;"</code>
   benchmark is written only when no measured benchmark exists). When
   the checkpoint carries a recorded output manifest for that rule, the
-  outputs must also verify against it (size and content hash, issue
-  #1426); a failing manifest leaves the rule for a normal re-run. A
+  outputs must also verify against it (size and content hash);
+  a failing manifest leaves the rule for a normal re-run. A
   rule whose outputs are declared only through <code>output_pattern</code> has no
   fixed files to verify at adoption time; its scheduler-confirmed
   success is adopted without a per-instance file check;</li>
@@ -4641,7 +4641,7 @@ longer needs cannot undo that, and refusing to resume forever would be worse.</p
 <tr>
 <td><code>--trust-mtime</code></td>
 <td>—</td>
-<td>Accept the size+mtime freshness verdict for completed rules instead of verifying their recorded output manifests (issue #1426). See <a href="#output-verification-strict-by-default">Output verification</a></td>
+<td>Accept the size+mtime freshness verdict for completed rules instead of verifying their recorded output manifests. See <a href="#output-verification-strict-by-default">Output verification</a></td>
 </tr>
 <tr>
 <td><code>--background</code> / <code>--detach</code></td>
@@ -4730,7 +4730,7 @@ family (<a href="../run/#json-output"><code>run</code></a>).</p>
 output are byte-identical to prior releases. A cluster checkpoint that records
 scheduler jobs additionally narrates the re-attach (one line per reconciled
 job) and may wait for live jobs before the run loop starts — that narration is
-new (issue #1427), and a fail-closed reconciliation exits non-zero. A
+new, and a fail-closed reconciliation exits non-zero. A
 malformed checkpoint or a missing workflow still fails with a non-zero exit
 and, under <code>--json</code>, the shared structured error envelope
 (<code>{"command":"resume","errors":[{"code":...,"message":...}]}</code>) instead of
@@ -4764,7 +4764,7 @@ empty stdout.</p>
   is re-judged on this resume anyway.</li>
 <li>A rule recorded as still <strong><code>running</code></strong> in the checkpoint (its process was
   killed mid-execution) is always re-run on resume — its partial outputs
-  never pass the freshness gate (issue #1083). On a <strong>cluster</strong> checkpoint
+  never pass the freshness gate. On a <strong>cluster</strong> checkpoint
   this holds only for rules whose scheduler job the re-attach could not
   reconcile; a job confirmed completed is adopted instead (see
   <a href="#cluster-runs-reattach-or-abandon">Cluster runs: re-attach or abandon</a>).</li>

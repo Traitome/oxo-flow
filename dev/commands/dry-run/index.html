@@ -4752,7 +4752,7 @@ batches:</p>
 <p>When the workflow declares <code>[engine] min_free_disk</code>, dry-run prints the
 SAME disk preflight <code>run</code> prints, measured at dry-run's base directory —
 <code>--workdir</code>, or the workflow file's directory — and the message names the
-measured path (issue #1463 F2). If that directory does not exist yet,
+measured path. If that directory does not exist yet,
 dry-run measures its nearest existing ancestor (read-only; dry-run never
 creates the workdir) and says so in the message. Pass the same <code>--workdir</code>
 the run will use to preview the exact volume:</p>
@@ -4898,7 +4898,7 @@ code:</p>
 <code>run-config-changed</code>, <code>run-outputs-missing</code>, <code>run-cascaded</code>,
 <code>run-cascaded-upstream</code>, <code>run-forced</code>, <code>skip</code>, <code>skip-fresh</code>,
 <code>skip-when-condition</code>.
-The metadata contract (issue #1368) appears under the top-level keys
+The metadata contract appears under the top-level keys
 <code>"metadata"</code> (the same stable, sorted findings array <code>validate --json</code>
 reports — see the <a href="../../reference/workflow-format/#metadata-contract-workflowmetadata_schema">metadata contract reference</a>)
 and <code>"metadata_digest"</code> (the canonical <code>sha256:&lt;hex&gt;</code> digest of the
@@ -4951,10 +4951,10 @@ plan is printed once and the command exits non-zero — no second document is
 emitted.</p>
 <p>Pre-plan failures include the two shared plan-time gates, so dry-run and
 <code>run</code> refuse the same workflows with the same words: an undefined
-<code>{config.&lt;key&gt;}</code> (E005, never softened) and an engine-reserved placeholder
+<code>{config.&lt;key&gt;}</code> (<a href="../../reference/glossary/#diagnostic-codes">E005</a>, never softened) and an engine-reserved placeholder
 the rule declares nothing for — <code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>,
 <code>{memory}</code> without memory, <code>{chunks}</code> outside a transform combine shell, or
-<code>{log[N]}</code> with N &gt; 0 (E024, issue #1463). E024 honors the migration escape
+<code>{log[N]}</code> with N &gt; 0 (E024). E024 honors the migration escape
 hatch: with <code>[engine] strict_placeholders = false</code> (or
 <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code>) dry-run prints warnings and plans the run
 as before — except for a bare <code>{log}</code>/<code>{memory}</code>/<code>{chunks}</code>/<code>{threads}</code>/

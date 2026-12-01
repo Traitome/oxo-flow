@@ -4882,13 +4882,13 @@
 <tr>
 <td><strong>Tencent Batch</strong></td>
 <td>Supported (spec generation + live core path)</td>
-<td>Prototype — CLI wrapper (<code>tccli batch</code>, API 2017-03-12); payload/state/cancel/log shapes verified against tccli's <code>api.json</code>/<code>examples.json</code>. <strong>Live campaign 2026-11-26</strong> (issue #1389): a named compute environment (<code>TENCENTBATCH_ENV_ID</code>) submit ran to <code>SUCCEED</code>; state poll, <code>DescribeTaskLogs</code> decode, and <code>TerminateJob</code> cancel verified; inline job-level env also provisioned on a second account; a single-rule engine run exposed the submit-host <code>cd</code> defect fixed in PR #1421 (cloud commands are stripped or mapped onto <code>[cluster.volume].mount_root</code>; arrays require the volume and fail closed otherwise). Array/artifact-pull and cross-region evidence remain outstanding; arrays settle on the base job verdict (no per-instance <code>DescribeTask</code>) — <a href="../../../superpowers/audits/tencent-batch-live-2026-11-26.md">Live evidence</a>, <a href="../../../superpowers/audits/cloud-cli-accuracy-2026-11-26.md">static audit</a>.</td>
+<td>Prototype — CLI wrapper (<code>tccli batch</code>, API 2017-03-12); payload/state/cancel/log shapes verified against tccli's <code>api.json</code>/<code>examples.json</code>. <strong>Live campaign 2026-11-26</strong>: a named compute environment (<code>TENCENTBATCH_ENV_ID</code>) submit ran to <code>SUCCEED</code>; state poll, <code>DescribeTaskLogs</code> decode, and <code>TerminateJob</code> cancel verified; inline job-level env also provisioned on a second account; a single-rule engine run exposed the submit-host <code>cd</code> defect fixed in (cloud commands are stripped or mapped onto <code>[cluster.volume].mount_root</code>; arrays require the volume and fail closed otherwise). Array/artifact-pull and cross-region evidence remain outstanding; arrays settle on the base job verdict (no per-instance <code>DescribeTask</code>) — <a href="../../../superpowers/audits/tencent-batch-live-2026-11-26.md">Live evidence</a>, <a href="../../../superpowers/audits/cloud-cli-accuracy-2026-11-26.md">static audit</a>.</td>
 <td><code>tencent-batch</code></td>
 </tr>
 </tbody>
 </table>
 <p><strong>Per-element outcomes.</strong> Array elements settle on their own scheduler record whenever the backend exposes one: SLURM <code>squeue</code> element ids, Kubernetes Indexed Job completion indexes (<code>status.completedIndexes</code> / <code>status.failedIndexes</code>), AWS Batch child job ids (<code>{parent}:{arrayIndex}</code>), and GCP Batch task indexes (<code>gcloud batch tasks list</code>; <code>UNEXECUTED</code> tasks settle failed). One element failing never turns its successful siblings into failures, and a missing accounting record leaves the exit code unknown rather than reporting <code>0</code>. PBS/LSF/SGE and Tencent Batch are polled by the array base id in this adapter (Tencent's per-instance records sit behind a separate <code>DescribeTask</code> call); their per-instance records name that aggregate provenance in <code>skip_reason</code> and carry no base-level exit code or resource numbers, so an array-level verdict is never presented as an independently observed element outcome.</p>
-<p>AWS Batch and GCP Batch are not qualified by a live campaign, and Tencent Batch has live submit/poll/log/cancel evidence but no live array or artifact-pull campaign: every cloud backend's maturity label stays <strong>Prototype</strong> until the CL-05 (#1158) fail/retry/artifact matrix exists.</p>
+<p>AWS Batch and GCP Batch are not qualified by a live campaign, and Tencent Batch has live submit/poll/log/cancel evidence but no live array or artifact-pull campaign: every cloud backend's maturity label stays <strong>Prototype</strong> until the fail/retry/artifact matrix exists.</p>
 <h3 id="cloud-backend-profile-keys">Cloud backend profile keys<a class="headerlink" href="#cloud-backend-profile-keys" title="Permanent link">#</a></h3>
 <p>The shared <code>[cluster]</code> keys carry a backend-specific meaning on cloud
 backends, the same way <code>partition</code> names a scheduler partition on the HPC
@@ -4941,7 +4941,7 @@ directory on every node and are not uploaded to the vendor, so an array
 without a shared volume is rejected before submission.</p>
 <hr />
 <h2 id="container-environments-on-kubernetes">Container environments on Kubernetes<a class="headerlink" href="#container-environments-on-kubernetes" title="Permanent link">#</a></h2>
-<p>A rule's <strong>container environment becomes the pod image</strong> (issue #1388) instead of
+<p>A rule's <strong>container environment becomes the pod image</strong> instead of
 a local container runtime folded into the command:</p>
 <table>
 <thead>
@@ -5013,10 +5013,10 @@ single-operator clusters only). The channel is never attached to an
 image-rendered rule: that pod cannot benefit and must not receive the socket.</p>
 <p><strong>Forcing the fallback.</strong> <code>OXO_FLOW_K8S_IMAGE_RENDER=0</code> (also <code>false</code>, <code>no</code>,
 <code>off</code>) turns image rendering off for the whole box: a docker-environment rule
-then keeps the folded <code>docker run</code> wrapper exactly like pre-#1388 — pair it with
+then keeps the folded <code>docker run</code> wrapper exactly like earlier — pair it with
 <code>OXO_FLOW_K8S_DOCKER_SOCKET=1</code> and an image that carries the docker CLI when the
 rule needs host paths outside the workdir or a nested container. The fallback
-keeps the pre-#1388 <code>/bin/bash -c</code> dispatcher, so that image must carry bash
+keeps the earlier <code>/bin/bash -c</code> dispatcher, so that image must carry bash
 (and a docker CLI for the folded wrapper). Under this opt-out the per-Job WARN
 says rendering is disabled — not that it is impossible. Truthy values keep
 rendering on; an unrecognized value warns and stays on.</p>
@@ -5447,7 +5447,7 @@ setups.</p>
 </div>
 <div class="admonition note">
 <p class="admonition-title">Failure handling on the cluster path</p>
-<p><code>--keep-going</code> / <code>-k</code> is honored on the cluster path (issue #1093).
+<p><code>--keep-going</code> / <code>-k</code> is honored on the cluster path.
 By default a <code>required = true</code> rule's failure cancels every in-flight
 job (<code>scancel</code>/<code>qdel</code>/<code>bkill</code>) and the run exits non-zero. With <code>-k</code>
 the failure is still recorded and still fails the run, but jobs
@@ -5514,7 +5514,7 @@ declared <code>envvars</code> (rendered as <code>export K='V'</code>) and the
 <code>OXO_FLOW_SENSITIVE_&lt;n&gt;</code> references for <code>sensitive = true</code> values.
 Ambient variables from the submit shell — API tokens, cloud
 credentials, proxy settings — are never forwarded, and a regression
-test per backend pins that boundary (issue #1171). To get a host-side
+test per backend pins that boundary. To get a host-side
 value onto the compute side, declare it in <code>envvars</code> or deliver it
 through the backend's secret channel; <code>OXO_FLOW_ENV_PASSTHROUGH</code> does
 not apply to cloud jobs because there is no ambient environment to
@@ -5801,12 +5801,12 @@ prints a warning and the run proceeds (<code>-j</code> is dropped silently):</p>
 </tr>
 <tr>
 <td><code>--skip-env-setup</code>, <code>--ai-recover</code></td>
-<td>Accepted for command-line parity (warned, issue #136): environments are prepared inside each job script, and AI recovery does not run on the cluster path.</td>
+<td>Accepted for command-line parity (warned): environments are prepared inside each job script, and AI recovery does not run on the cluster path.</td>
 </tr>
 </tbody>
 </table>
 <p>A declared <code>[resource_budget] max_cost</code> table <strong>is</strong> enforced on the cluster
-path (issue #1400): it does not consume a <code>run</code> flag, so it is neither warned
+path: it does not consume a <code>run</code> flag, so it is neither warned
 nor dropped. The same ledger-based accrual that stops local dispatch stops
 <strong>new</strong> cluster submissions once the accrued cost reaches the cap — jobs
 already submitted run to completion, and a run halted with work stranded
@@ -5828,18 +5828,18 @@ path, and <code>run --profile</code> never builds references itself.</p>
 <code>on_complete</code> / <code>on_error</code> are run by the local executor and the CLI run
 loop, neither of which the cluster path enters. A workflow that declares
 any of them is <strong>rejected at plan time</strong> — before any job script is
-rendered — naming the offending rule and hook field (issue #1340), on
+rendered — naming the offending rule and hook field, on
 both <code>run --profile &lt;name&gt;</code> and <code>cluster submit</code>, instead of silently
 dropping the hook on the scheduler. Remove the hooks or run the workflow
 locally (<code>oxo-flow run</code>).</p>
-<p><code>--provenance</code> <strong>is</strong> honored on the cluster path (issue #1093): each rule's
+<p><code>--provenance</code> <strong>is</strong> honored on the cluster path: each rule's
 expanded outputs are hashed when the job settles and recorded into the
 checkpoint's <code>checksums</code> map, exactly like a local run — <code>provenance verify</code>
 and the freshness gate read the same entries from either execution path.
 The per-rule <code>checksum = "sha256" | "md5"</code> declaration works there too. A
 run that records nothing still warns, with the same wording as the local
 completion path.</p>
-<p><code>--keep-going</code> / <code>-k</code> <strong>is</strong> honored on the cluster path (issue #1093).
+<p><code>--keep-going</code> / <code>-k</code> <strong>is</strong> honored on the cluster path.
 It gates exactly one decision — what a <code>required = true</code> rule's failure
 does to in-flight work:</p>
 <table>

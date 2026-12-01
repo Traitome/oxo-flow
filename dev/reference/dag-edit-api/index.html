@@ -4896,7 +4896,7 @@ the same: <code>409 EDIT_HISTORY_UNAVAILABLE</code>, <code>409 EDIT_HISTORY_STAL
 <code>404 NO_REDO</code> when history exists but nothing was undone.</p>
 <p><strong>Note:</strong> Performing a new edit after an undo clears the redo stack (standard undo/redo semantics).</p>
 <h3 id="history-scope-caps-and-lifetime">History scope, caps, and lifetime<a class="headerlink" href="#history-scope-caps-and-lifetime" title="Permanent link">#</a></h3>
-<p>Defined in <code>crates/oxo-flow-web/src/domains/dag/service.rs</code> (issue #1137):</p>
+<p>Defined in <code>crates/oxo-flow-web/src/domains/dag/service.rs</code>:</p>
 <ul>
 <li><strong>Scope</strong> — a stack is keyed by the acting identity <em>and</em> the pipeline id.
   The identity is the <code>users.id</code> the auth middleware resolves for the request

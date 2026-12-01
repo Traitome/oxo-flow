@@ -4495,7 +4495,7 @@
 
 
 <h1 id="cohort-studies-with-sample-groups">Cohort Studies with Sample Groups<a class="headerlink" href="#cohort-studies-with-sample-groups" title="Permanent link">#</a></h1>
-<p>This guide explains how to use <code>[[sample_groups]]</code> (WC-02) to run per-sample and per-group analyses across an entire cohort.</p>
+<p>This guide explains how to use <code>[[sample_groups]]</code>  to run per-sample and per-group analyses across an entire cohort.</p>
 <h2 id="problem">Problem<a class="headerlink" href="#problem" title="Permanent link">#</a></h2>
 <p>Population-scale studies require the same pipeline steps to run independently for every sample in every group.  Manually duplicating rules for 50+ samples is error-prone and unmaintainable.</p>
 <h2 id="solution-sample_groups">Solution: <code>[[sample_groups]]</code><a class="headerlink" href="#solution-sample_groups" title="Permanent link">#</a></h2>
@@ -4625,7 +4625,7 @@ cell for every column — a short row fails the sheet parse:</p>
 <p>Both <code>name</code> and <code>samples</code> columns are <strong>required</strong> — a sheet missing
 either fails at parse with the schema contract in the error message.
 The group name <code>auto-discovered</code> is reserved for the engine (see
-<a href="../../reference/workflow-format/#sample_groups-multi-sample-cohorts-wc-02">sample_groups</a>)
+<a href="../../reference/workflow-format/#sample_groups-multi-sample-cohorts">sample_groups</a>)
 and is rejected in sheets as well — including via re-entry checkpoints.</p>
 <div class="admonition note">
 <p class="admonition-title">CSV: quote comma-separated samples</p>

@@ -5228,7 +5228,7 @@ are declared, none are discovered by accident.</strong></p>
 <li><strong>Bound wildcards never stay literal.</strong> A wildcard bound by a table is
   baked into every instance; a wildcard bound by nothing is either a
   fresh output_pattern wildcard (deferred) or a plan-time warning.</li>
-<li><strong>Fresh wildcards have one producer</strong> (v1). A bare redeclaration is a
+<li><strong>Fresh wildcards have one producer</strong>. A bare redeclaration is a
   validation error; a chained consumer-producer is legal.</li>
 <li><strong>Per-instance <code>when</code> gates are evaluated at plan time</strong> (with
   <code>wildcard.*</code> / <code>{meta.*}</code> baked into the survivors), so the planned

@@ -4852,7 +4852,7 @@ caption), and the retry POST is the only mutation sent.</p>
   that mentions the vocabulary without being a real error.</li>
 </ul>
 <h3 id="measured-fpfn-baseline">Measured FP/FN baseline<a class="headerlink" href="#measured-fpfn-baseline" title="Permanent link">#</a></h3>
-<p><code>crates/oxo-flow-core/tests/diagnostic_corpus.rs</code> (issue #1316) runs the real
+<p><code>crates/oxo-flow-core/tests/diagnostic_corpus.rs</code> runs the real
 <code>DiagnosticsEngine</code> pattern table over a small corpus of multi-line tool
 stderr/stdout tails under <code>crates/oxo-flow-core/tests/fixtures/diag_corpus/</code>
 and asserts a documented baseline:</p>
@@ -4973,7 +4973,7 @@ asserting it away.</p>
 </tbody>
 </table>
 <p><code>TYPE-001</code> .. <code>TYPE-007</code> are proven violations: they fail <code>oxo-flow validate</code> and abort <code>oxo-flow run</code> in preflight. <code>TYPE-008</code>, <code>TYPE-009</code>, and <code>TYPE-010</code> are <strong>advisory</strong> — they report an <em>unverifiable</em> edge (a missing or unpairable contract rather than a mismatch), surface as warnings (e.g. in the scientific preflight catalog), and never fail a run.</p>
-<p>When the checker synthesizes a concrete conversion command for a <code>TYPE-001</code>–<code>TYPE-007</code> violation, it is surfaced verbatim on the emitted diagnostic — as the <code>coercion_rule</code> field in JSON output (<code>validate --json</code>, <code>lint --json</code>) and as a labelled <code>coercion:</code> line in the human-readable output — alongside the prose remediation hint, so the suggested fix is directly runnable (issue #1322).</p>
+<p>When the checker synthesizes a concrete conversion command for a <code>TYPE-001</code>–<code>TYPE-007</code> violation, it is surfaced verbatim on the emitted diagnostic — as the <code>coercion_rule</code> field in JSON output (<code>validate --json</code>, <code>lint --json</code>) and as a labelled <code>coercion:</code> line in the human-readable output — alongside the prose remediation hint, so the suggested fix is directly runnable.</p>
 <h3 id="curated-scientific-preflight-catalog-sci-">Curated Scientific Preflight Catalog (<code>SCI-*</code>)<a class="headerlink" href="#curated-scientific-preflight-catalog-sci-" title="Permanent link">#</a></h3>
 <p>Deterministic, evidence-backed rules covering genomics, transcriptomics, epigenomics, metagenomics, and DAG hardware execution. Enumerate the authoritative list at the command line with <a href="../../commands/diagnostics/"><code>oxo-flow diagnostics list scientific</code></a>, which reads the engine's own rule table.</p>
 <h4 id="1-germline-somatic-variant-calling">1. Germline &amp; Somatic Variant Calling<a class="headerlink" href="#1-germline-somatic-variant-calling" title="Permanent link">#</a></h4>
@@ -5045,7 +5045,7 @@ asserting it away.</p>
 <li><code>SCI-ZERO-BYTE-COMPLETION</code>: Rule masks failures by creating empty binary outputs (<code>|| touch {output}</code>), causing downstream tools to crash on corrupt streams.</li>
 <li><code>SCI-MULTI-TENANT-PORT-COLLISION</code>: Interactive server rules specify hardcoded server ports (e.g. <code>--port 8888</code>), causing collision failures on multi-tenant nodes.</li>
 </ul>
-<p>The per-rule provenance (authority citation, positive fixture, and mention-only negative fixture) for all 51 rules, together with the adversarial-fixture harness and a measured preflight latency, is audited in <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md"><code>docs/superpowers/audits/scientific-preflight-2026-11.md</code></a> (issue #1244). The fixture table that drives the audit lives in <code>crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs</code>.</p>
+<p>The per-rule provenance (authority citation, positive fixture, and mention-only negative fixture) for all 51 rules, together with the adversarial-fixture harness and a measured preflight latency, is audited in <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md"><code>docs/superpowers/audits/scientific-preflight-2026-11.md</code></a>. The fixture table that drives the audit lives in <code>crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs</code>.</p>
 
 
 
