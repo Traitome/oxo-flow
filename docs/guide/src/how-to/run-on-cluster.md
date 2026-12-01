@@ -267,6 +267,16 @@ Different schedulers handle GPU requests differently:
 | **PBS** | `gpu=2` | Basic count only; model selection varies by site |
 | **SGE** | `-l gpu=2` | Basic count only; requires queue configuration |
 | **LSF** | `-gpu "num=2"` | Basic count only (rendered as a quoted `num=` run-options string) |
+| **Kubernetes** | `nvidia.com/gpu: "2"` container limit | Requires an NVIDIA device plugin on the cluster |
+| **AWS Batch** | `resourceRequirements: [{type: "GPU", value: "2"}]` | The compute environment must offer GPU instances |
+| **GCP Batch** | *not mapped* | GPUs attach through the job's allocation policy (instance template), not the task payload — operator infrastructure |
+| **Tencent Batch** | *not mapped* | The Batch API (2017-03-12) has no GPU field; choose a GPU CVM instance type (`TENCENTBATCH_INSTANCE_TYPE`, e.g. `GN7.2XLARGE32`) for the compute environment. Submission warns when a rule declares a GPU requirement |
+
+GPU declarations are not a local scheduling constraint: `run` without a
+cluster profile treats `gpu`/`gpu_spec` as metadata (the local executor warns
+at rule start, and `lint` reports `W044`). Use `[resource_groups]` +
+`resources.groups` for local serialization, or run with `--profile` so the
+directives above are emitted.
 
 ---
 

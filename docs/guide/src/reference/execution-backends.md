@@ -229,6 +229,26 @@ array record on PBS/LSF/SGE has its per-process numbers withdrawn (the
 aggregate is not one element's measurement), so those elements report
 unknown memory/CPU/I/O rather than the array's numbers.
 
+## GPU mapping
+
+A rule's GPU request (`resources.gpu`, or `resources.gpu_spec.count` when the
+simple field is absent; `0` requests none) is rendered per backend below.
+Only the count is portable — `gpu_spec.model` / `memory_gb` are SLURM
+concepts. The **local executor maps no GPU directive and tracks no GPU
+capacity**; a GPU declaration is metadata there (see the
+[workflow format](workflow-format.md#declaration-vs-enforcement)).
+
+| Backend | Rendered GPU directive |
+|---|---|
+| SLURM | `#SBATCH --gres=gpu:<count>` — or `gpu:<model>:<count>` / `gpu:<model>:<count>:<memory>g` from `gpu_spec`, plus `--mem-per-gpu` when `memory_gb` is set |
+| PBS | `gpu=<count>` in the resource list (site-specific complex naming) |
+| SGE | `#$ -l gpu=<count>` |
+| LSF | `#BSUB -gpu "num=<count>"` |
+| Kubernetes | `resources.limits["nvidia.com/gpu"] = "<count>"` |
+| AWS Batch | a `resourceRequirements` entry `{ "type": "GPU", "value": "<count>" }` |
+| GCP Batch | **not mapped** — GCP Batch attaches GPUs through the job's allocation policy (`InstanceTemplate` / `installGpus`), not the task payload's `computeResource`; GPU provisioning stays operator infrastructure (`backend/gcp_batch.rs` documents the boundary) |
+| Tencent Batch | **not mapped** — the BatchCompute API (`2017-03-12`) has no GPU count/type field in `Task`, `AnonymousComputeEnv`/`NamedComputeEnv`, `EnvData`, or `ComputeEnvData`; `Gpu`/`GpuCount` exist only on the read-only `InstanceTypeQuotaItem` catalogue. GPU nodes are selected by CVM instance type (e.g. `GN7.2XLARGE32`) via `TENCENTBATCH_INSTANCE_TYPE` or the named environment referenced by `TENCENTBATCH_ENV_ID`. A submission declaring a GPU requirement emits a warning naming this omission (official data structures: <https://cloud.tencent.com/document/api/599/15912>) |
+
 ## Assumptions
 
 - Outputs, workdir, and logs live on **shared storage** — every compute node

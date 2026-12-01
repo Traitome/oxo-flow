@@ -99,6 +99,15 @@ WDL, and no importers for those formats are currently available.
   gate) content-hash files up to 64 MiB; larger files — typically BAM/CRAM
   intermediates — are tracked by size + mtime, so an in-place change that
   preserves both is not detected.
+- **GPU is not a local scheduling constraint** — `resources.gpu` and
+  `resources.gpu_spec` are mapped to cluster scheduler directives
+  (SLURM/PBS/SGE/LSF/Kubernetes/AWS Batch; GCP Batch and Tencent Batch have
+  no GPU field in their payloads), but the local executor tracks no GPU
+  capacity: a GPU declaration is metadata there, never gates dispatch, and
+  concurrent GPU rules can contend for the same device. `lint` reports `W044`
+  and a local run warns. For local serialization declare a
+  `[resource_groups]` pool and consume it through `resources.groups`, or run
+  through a cluster profile.
 - **`sample_pattern` binds `{sample}` only** — `{read}`, `{replicate}`, or any
   other wildcard name in `sample_pattern` does not create per-read or
   per-replicate instances: every matching file collapses to the same

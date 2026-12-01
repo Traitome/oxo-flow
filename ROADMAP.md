@@ -59,7 +59,7 @@ against code, users, and domain truth sets.
 ### Consensus Design Decisions
 
 1. **Environment trait with async support** — `EnvironmentBackend` trait provides detect/create/activate/run interface; resolver selects backend per rule
-2. **Resource-aware scheduler** — Track CPU, memory, GPU availability; only dispatch jobs when resources are available
+2. **Resource-aware scheduler** — Track CPU and memory availability (plus declared `[resource_groups]` pools); only dispatch jobs when those resources are available. GPU requests are mapped to cluster scheduler directives and are metadata-only on the local path (see the workflow-format reference)
 3. **Template-based reporting** — Tera engine for HTML reports with CSS styling; JSON for programmatic access
 4. **REST API design** — CRUD for workflows, runs, reports; SSE for real-time execution monitoring
 5. **Container-first packaging** — Generate Dockerfile/Singularity definitions from workflow specs automatically

@@ -29,9 +29,11 @@ Six commitments shape every subsystem:
    environment (conda, docker, …); the engine resolves, builds, caches,
    and wraps it to reduce tool-version leaks between steps. This is not a
    complete host, credential, or tenant security boundary.
-4. **Resources as first-class constraints.** Threads, memory, GPU, and
-   custom pools are declared per rule and enforced by a scheduler that
-   waits instead of over-subscribing.
+4. **Resources as first-class constraints.** Threads, memory, and custom
+   `[resource_groups]` pools are declared per rule and enforced by a local
+   scheduler that waits instead of over-subscribing; cluster backends map the
+   declarations (including GPU) to scheduler directives. GPU is not a local
+   constraint — see the workflow-format reference.
 5. **Resumable by construction.** A checkpoint captures the execution
    truth (per-rule state, wildcard domains, timings); resume replays it
    and re-runs only what provably changed.

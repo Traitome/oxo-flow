@@ -408,3 +408,59 @@ fn cluster_submit_cloud_manifests_never_carry_sensitive_literals() {
         assert!(inspected > 0, "{backend}: no artifact was generated");
     }
 }
+
+/// Issue #1486 D3: the Tencent Batch API (`2017-03-12`) has no GPU field, so
+/// a submission declaring one must warn instead of silently dropping the
+/// requirement — and must not invent a payload field for it either.
+#[test]
+fn tencent_batch_gpu_declaration_warns_about_the_unmapped_field() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "tencent-gpu"
+
+[[rules]]
+name = "train"
+output = ["model.pt"]
+shell = "echo trained > model.pt"
+
+[rules.resources]
+gpu = 1
+"#,
+    )
+    .unwrap();
+
+    let out = StdCommand::new(workspace_bin("oxo-flow"))
+        .args([
+            "cluster",
+            "submit",
+            "wf.oxoflow",
+            "-b",
+            "tencent-batch",
+            "-q",
+            "ap-shanghai-5",
+            "-a",
+            "img-ubuntu22",
+            "--dry-run",
+            "-o",
+            "cluster_scripts",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("Tencent Batch has no GPU field"),
+        "the GPU omission must be loud:\n{stderr}"
+    );
+
+    let payload =
+        std::fs::read_to_string(dir.path().join("cluster_scripts/train.sh")).expect("payload");
+    assert!(
+        !payload.to_ascii_lowercase().contains("gpu"),
+        "the payload must not invent a GPU field:\n{payload}"
+    );
+}
