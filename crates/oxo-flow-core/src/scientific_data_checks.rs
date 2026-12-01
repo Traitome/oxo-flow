@@ -21,10 +21,18 @@
 //! # Unknown is never a failure
 //!
 //! Every detector needs all of its evidence present and readable. A missing,
-//! unreadable, placeholder-bearing, or malformed evidence source yields
-//! **no finding** — never a failure, never a guess. There is no network
-//! access and no write. Reads are bounded by the limits below; an incomplete
-//! bounded read (cap hit, unreadable directory entry) is treated as unknown.
+//! unreadable, non-regular (FIFO/device — a writer-less FIFO must never
+//! block the preflight), placeholder-bearing, or malformed evidence source
+//! yields **no finding** — never a failure, never a guess. There is no
+//! network access and no write. Reads are bounded by the limits below; text
+//! evidence cut short by the read cap is unknown, and an incomplete bounded
+//! read (unreadable directory entry, over-cap walk) is treated as unknown.
+//!
+//! Shell evidence is scanned heuristically: declared inputs plus command
+//! tokens outside informational `echo`/`printf` segments, shell comments,
+//! and output redirections/flags — a path merely mentioned is not consumed
+//! data. A tool-internal output path that is neither declared nor redirected
+//! can still be inspected; the findings are advisory only.
 //!
 //! # Advisory-only contract
 //!
@@ -38,7 +46,7 @@ use crate::config::WorkflowConfig;
 use crate::rule::Rule;
 use crate::scientific_catalog::sci_codes;
 use crate::scientific_preflight::ScientificWarning;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -141,6 +149,85 @@ fn token_path_value(token: &str) -> &str {
     }
 }
 
+/// Whether a token opens an output redirection (`>`, `>>`, `2>`, `&>`, …)
+/// rather than naming a consumed file.
+fn is_output_redirect(token: &str) -> bool {
+    let stripped = token.trim_start_matches(|c: char| c.is_ascii_digit());
+    stripped.starts_with('>') || stripped.starts_with("&>")
+}
+
+/// Common path-taking output flags whose value is written, not consumed.
+/// Deliberately small and exact — a boolean flag such as featureCounts
+/// `-O` is NOT here (its following token is a real input).
+fn is_output_flag(token: &str) -> bool {
+    matches!(
+        token,
+        "-o" | "--out"
+            | "--output"
+            | "-out"
+            | "--out-file"
+            | "--outFile"
+            | "--outFileNamePrefix"
+            | "--output-file"
+            | "--outputFile"
+            | "--outdir"
+            | "--outDir"
+    )
+}
+
+/// Evidence-bearing shell tokens: command-segment tokens excluding
+/// informational `echo`/`printf` segments, shell comments, and
+/// output-redirection targets. A path that is merely *mentioned* (echoed,
+/// commented out, or written to) is not consumed data and must not become
+/// evidence; declared outputs are excluded separately by the caller.
+///
+/// The scan is deliberately heuristic — a tool's internal output flag whose
+/// path is neither declared nor redirected can still be inspected — which is
+/// acceptable for an advisory check, but it keeps the obvious false-positive
+/// classes silent.
+fn evidence_shell_tokens(shell: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for segment in crate::scientific_preflight::shell_segments(shell) {
+        let Some(command) = crate::scientific_preflight::segment_command_word(&segment) else {
+            continue;
+        };
+        if command.eq_ignore_ascii_case("echo") || command.eq_ignore_ascii_case("printf") {
+            continue;
+        }
+        let mut skip_next = false;
+        for raw in segment.split_whitespace() {
+            let token = trim_token(raw);
+            if token.is_empty() {
+                continue;
+            }
+            if token.starts_with('#') {
+                break;
+            }
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if is_output_redirect(token) {
+                if token.ends_with('>') {
+                    skip_next = true;
+                }
+                continue;
+            }
+            if is_output_flag(token) {
+                skip_next = true;
+                continue;
+            }
+            if let Some((name, _)) = token.split_once('=')
+                && is_output_flag(name)
+            {
+                continue;
+            }
+            tokens.push(token.to_string());
+        }
+    }
+    tokens
+}
+
 /// Collect the concrete path tokens a rule names in its declared inputs and
 /// its rendered `shell =` text. Declared outputs are excluded: an output is
 /// not input evidence, and a leftover output from an earlier run must not
@@ -192,11 +279,11 @@ fn collect_rule_tokens(
 
     if let Some(shell) = rule.shell.as_deref() {
         let expanded = expand(shell);
-        for raw in expanded.split_whitespace() {
-            if output_set.contains(trim_token(raw)) {
+        for token in evidence_shell_tokens(&expanded) {
+            if output_set.contains(token.as_str()) {
                 continue;
             }
-            let candidate = token_path_value(raw);
+            let candidate = token_path_value(&token);
             if output_set.contains(candidate) {
                 continue;
             }
@@ -209,36 +296,71 @@ fn collect_rule_tokens(
     tokens
 }
 
-/// Read at most [`MAX_EVIDENCE_READ_BYTES`] from the front of `path`.
-/// A truncated read still returns the bytes obtained so far.
-fn read_prefix(path: &Path) -> Option<Vec<u8>> {
+/// Read at most [`MAX_EVIDENCE_READ_BYTES`] from the front of a regular
+/// file, reporting whether the whole file fit the window.
+///
+/// The stat-first regular-file gate mirrors `WorkflowConfig::from_file`
+/// (issue #714): opening a writer-less FIFO blocks forever, so a FIFO,
+/// device, directory, or dangling symlink is unknown before any read.
+fn read_prefix(path: &Path) -> Option<(Vec<u8>, bool)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let cap = MAX_EVIDENCE_READ_BYTES as usize;
     let file = File::open(path).ok()?;
     let mut bytes = Vec::new();
-    let _ = file.take(MAX_EVIDENCE_READ_BYTES).read_to_end(&mut bytes);
-    if bytes.is_empty() { None } else { Some(bytes) }
+    let _ = file
+        .take(MAX_EVIDENCE_READ_BYTES + 1)
+        .read_to_end(&mut bytes);
+    let complete = bytes.len() <= cap;
+    bytes.truncate(cap);
+    if bytes.is_empty() {
+        None
+    } else {
+        Some((bytes, complete))
+    }
 }
 
 fn is_gzip(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
 }
 
-/// Inflate at most [`MAX_DECOMPRESSED_BYTES`] of a gzip/BGZF stream. A
-/// truncated source (only a prefix was read) can error after producing a
-/// usable prefix; the produced bytes are still returned.
-fn gunzip_prefix(bytes: &[u8]) -> Option<Vec<u8>> {
+/// Inflate a gzip/BGZF prefix. `complete` is false when the compressed
+/// source was itself truncated, the decoder stopped before a clean end, or
+/// the decompressed stream hit the cap.
+fn gunzip_prefix(bytes: &[u8], compressed_complete: bool) -> Option<(Vec<u8>, bool)> {
     let decoder = flate2::read::MultiGzDecoder::new(std::io::Cursor::new(bytes));
+    let cap = MAX_DECOMPRESSED_BYTES as usize;
     let mut out = Vec::new();
-    let _ = decoder.take(MAX_DECOMPRESSED_BYTES).read_to_end(&mut out);
-    if out.is_empty() { None } else { Some(out) }
+    let decoded_cleanly = decoder
+        .take(MAX_DECOMPRESSED_BYTES + 1)
+        .read_to_end(&mut out)
+        .is_ok();
+    let complete = compressed_complete && decoded_cleanly && out.len() <= cap;
+    out.truncate(cap);
+    if out.is_empty() {
+        None
+    } else {
+        Some((out, complete))
+    }
 }
 
 /// Read a text-ish evidence file, transparently inflating gzip/BGZF.
 /// Returns lossy UTF-8 (headers are ASCII; a stray byte must not turn a
-/// readable header into "unknown").
+/// readable header into "unknown"). Text evidence cut short by the read cap
+/// is unknown — a truncated header is never a partial verdict.
 fn read_text_evidence(path: &Path) -> Option<String> {
-    let bytes = read_prefix(path)?;
+    let (bytes, complete) = read_prefix(path)?;
+    if !complete {
+        return None;
+    }
     let bytes = if is_gzip(&bytes) {
-        gunzip_prefix(&bytes)?
+        let (out, decompressed_complete) = gunzip_prefix(&bytes, true)?;
+        if !decompressed_complete {
+            return None;
+        }
+        out
     } else {
         bytes
     };
@@ -273,9 +395,11 @@ fn read_fai_contigs(path: &Path) -> Option<Vec<String>> {
 /// Supports plain and BGZF/gzip-compressed BAM. A file that is not BAM magic
 /// (e.g. CRAM) or whose header cannot be parsed is unknown.
 fn read_bam_contigs(path: &Path) -> Option<Vec<String>> {
-    let bytes = read_prefix(path)?;
+    let (bytes, complete) = read_prefix(path)?;
     let bytes = if is_gzip(&bytes) {
-        gunzip_prefix(&bytes)?
+        // A compressed prefix may still hold the complete header; the
+        // `l_text` bound below is what decides completeness.
+        gunzip_prefix(&bytes, complete)?.0
     } else {
         bytes
     };
@@ -367,50 +491,47 @@ fn canonical_contig(name: &str) -> Option<String> {
     }
 }
 
-/// Compare the canonical chromosome spellings of a reference and a data
-/// file. Returns the mismatching `(reference, data)` spelling pairs when the
-/// two sides share canonical chromosomes but NO literal spelling, i.e. the
-/// `chr1`-vs-`1` (or `chrM`-vs-`MT`) flip. A shared literal on any canonical
-/// chromosome means the two sides are expected to align — silent.
+/// Compare reference and data contig names **per canonical chromosome**.
+///
+/// For each canonical chromosome present on both sides (`chr1`/`1`,
+/// `chrM`/`MT`, …), the two sides align when they share at least one literal
+/// spelling. If a common canonical chromosome has no shared spelling, its
+/// `(reference, data)` spellings are a mismatch — so a `chrM`-vs-`MT` flip
+/// among matching autosomes, or one reheadered contig, is still reported.
+/// Non-canonical contigs (alt/decoy/random) are ignored: they are often
+/// build- or provider-specific and must not create a verdict. No common
+/// canonical chromosome (transcript FASTA, alt-only set, different build)
+/// means unknown.
 fn naming_mismatch(reference: &[String], data: &[String]) -> Vec<(String, String)> {
-    // Only canonical chromosomes participate in the verdict: a shared
-    // non-canonical contig (an alt/decoy name) must not mask a chr-prefix
-    // flip on chr1..chr22/X/Y/MT.
-    let ref_literals: BTreeSet<&str> = reference
-        .iter()
-        .filter(|n| canonical_contig(n).is_some())
-        .map(String::as_str)
-        .collect();
-    let data_literals: BTreeSet<&str> = data
-        .iter()
-        .filter(|n| canonical_contig(n).is_some())
-        .map(String::as_str)
-        .collect();
-    if ref_literals.intersection(&data_literals).next().is_some() {
-        return Vec::new();
+    let mut ref_by_canonical: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for name in reference {
+        if let Some(canonical) = canonical_contig(name) {
+            ref_by_canonical
+                .entry(canonical)
+                .or_default()
+                .insert(name.as_str());
+        }
     }
-    let ref_canonical: BTreeSet<String> = reference
-        .iter()
-        .filter_map(|n| canonical_contig(n))
-        .collect();
-    let data_canonical: BTreeSet<String> =
-        data.iter().filter_map(|n| canonical_contig(n)).collect();
-    let common: BTreeSet<&String> = ref_canonical.intersection(&data_canonical).collect();
-    if common.is_empty() {
-        // No chromosome expected to align across the two sides (transcript
-        // FASTA, alt-only contigs, different builds): unknown, not a verdict.
-        return Vec::new();
+    let mut data_by_canonical: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for name in data {
+        if let Some(canonical) = canonical_contig(name) {
+            data_by_canonical
+                .entry(canonical)
+                .or_default()
+                .insert(name.as_str());
+        }
     }
+
     let mut pairs = Vec::new();
-    for canonical in common {
-        let ref_name = reference
-            .iter()
-            .find(|n| canonical_contig(n).as_deref() == Some(canonical.as_str()));
-        let data_name = data
-            .iter()
-            .find(|n| canonical_contig(n).as_deref() == Some(canonical.as_str()));
-        if let (Some(r), Some(d)) = (ref_name, data_name) {
-            pairs.push((r.clone(), d.clone()));
+    for (canonical, ref_literals) in &ref_by_canonical {
+        let Some(data_literals) = data_by_canonical.get(canonical) else {
+            continue;
+        };
+        if ref_literals.intersection(data_literals).next().is_some() {
+            continue;
+        }
+        if let (Some(r), Some(d)) = (ref_literals.iter().next(), data_literals.iter().next()) {
+            pairs.push(((*r).to_string(), (*d).to_string()));
         }
         if pairs.len() >= 3 {
             break;
@@ -504,9 +625,11 @@ fn scan_matrix_market(bytes: &[u8]) -> Option<MtxSample> {
 /// Read and scan a `.mtx`/`.mtx.gz` file. Unknown when unreadable, malformed,
 /// pattern-sparse, or the bounded sample saw only integral values.
 fn read_mtx_sample(path: &Path) -> Option<MtxSample> {
-    let bytes = read_prefix(path)?;
+    let (bytes, complete) = read_prefix(path)?;
+    // A non-integral value found in a bounded prefix is valid evidence; an
+    // all-integral (possibly truncated) sample is never reported as proof.
     let bytes = if is_gzip(&bytes) {
-        gunzip_prefix(&bytes)?
+        gunzip_prefix(&bytes, complete)?.0
     } else {
         bytes
     };
@@ -749,6 +872,9 @@ fn detect_reference_naming(
 ) {
     let vars = config.config_placeholder_values();
     for rule in &config.rules {
+        if crate::scientific_preflight::rule_is_statically_disabled(config, rule) {
+            continue;
+        }
         let tokens = collect_rule_tokens(rule, base_dir, &vars);
         let references: Vec<&TokenPath> = tokens
             .iter()
@@ -833,6 +959,9 @@ fn detect_counts_integrality(
 ) {
     let vars = config.config_placeholder_values();
     for rule in &config.rules {
+        if crate::scientific_preflight::rule_is_statically_disabled(config, rule) {
+            continue;
+        }
         let tokens = collect_rule_tokens(rule, base_dir, &vars);
         for token in tokens.iter().filter(|t| t.kind == FileKind::MatrixMarket) {
             let Some(sample) = cache.mtx(&token.resolved) else {
@@ -879,6 +1008,9 @@ fn detect_db_load(
 ) {
     let vars = config.config_placeholder_values();
     for rule in &config.rules {
+        if crate::scientific_preflight::rule_is_statically_disabled(config, rule) {
+            continue;
+        }
         let Some(shell) = rule.shell.as_deref() else {
             continue;
         };
@@ -921,7 +1053,7 @@ fn detect_db_load(
         let load_note = if declaration.tool == "STAR" {
             "STAR loads (or memory-maps) its genome index when aligning"
         } else {
-            "kraken2 loads its database into RAM when classifying"
+            "kraken2 loads its database into RAM unless --memory-mapping is used"
         };
         warnings.push(ScientificWarning {
             coercion_rule: None,
@@ -929,16 +1061,19 @@ fn detect_db_load(
             rule: rule.name.clone(),
             message: format!(
                 "{} database '{}' is {} on disk, but the rule declares only {} memory; {load_note}. \
-                 The rule is likely to be OOM-killed or swap.",
+                 If the tool loads the whole directory into RAM, the rule may exceed its memory \
+                 budget (OOM-killed or swap).",
                 declaration.tool,
                 declaration.dir,
                 human_bytes(bytes),
                 fmt_mib(memory_mb)
             ),
             suggestion: format!(
-                "raise [rules.resources] memory so it exceeds the measured database size \
-                 ({}), or point the tool at a smaller index; this is advisory — a tool that \
-                 only reads part of the directory may still fit",
+                "raise [rules.resources] memory so it exceeds the measured database size ({}), \
+                 or use a mode that does not load the full directory into RAM (e.g. kraken2 \
+                 --memory-mapping or a shared STAR genome load); this is advisory — the \
+                 measurement never follows symlinks, and a tool that reads only part of the \
+                 directory may still fit",
                 human_bytes(bytes)
             ),
         });
@@ -982,7 +1117,7 @@ mod tests {
     }
 
     #[test]
-    fn naming_mismatch_flags_prefix_flip_only() {
+    fn naming_mismatch_flags_per_contig_spelling_flips() {
         let reference = vec!["chr1".to_string(), "chr2".to_string()];
         let flipped = vec!["1".to_string(), "2".to_string()];
         assert_eq!(
@@ -996,13 +1131,103 @@ mod tests {
         let matched = vec!["chr1".to_string(), "chr2".to_string()];
         assert!(naming_mismatch(&reference, &matched).is_empty());
 
-        // A shared literal on ANY canonical chromosome silences the check.
+        // Per-contig comparison: the flipped chromosome still fires even
+        // though another canonical chromosome matches literally.
         let mixed = vec!["1".to_string(), "chr2".to_string()];
-        assert!(naming_mismatch(&reference, &mixed).is_empty());
+        assert_eq!(
+            naming_mismatch(&reference, &mixed),
+            vec![("chr1".to_string(), "1".to_string())],
+            "a single reheadered contig among matching autosomes must fire"
+        );
+
+        // Partial mitochondrial flip among matching autosomes (the reviewer
+        // counterexample): every chrM lookup would miss against MT.
+        let ref_with_mito = vec!["chr1".to_string(), "chr2".to_string(), "chrM".to_string()];
+        let data_with_mt = vec!["chr1".to_string(), "chr2".to_string(), "MT".to_string()];
+        assert_eq!(
+            naming_mismatch(&ref_with_mito, &data_with_mt),
+            vec![("chrM".to_string(), "MT".to_string())]
+        );
+
+        // Alt/decoy contigs are provider-specific and never create a verdict.
+        let ref_alt = vec!["chr1".to_string(), "chrUn_KI270442v1".to_string()];
+        let data_alt = vec!["chr1".to_string(), "GL000220.1".to_string()];
+        assert!(naming_mismatch(&ref_alt, &data_alt).is_empty());
 
         // No chromosome expected to align -> unknown, never a verdict.
         let transcriptome = vec!["ENST0001".to_string()];
         assert!(naming_mismatch(&reference, &transcriptome).is_empty());
+    }
+
+    #[test]
+    fn evidence_shell_tokens_skip_mentions_comments_and_redirections() {
+        let tokens = evidence_shell_tokens(
+            "echo 'see bad.bam'; tool -I good.bam -o out.bam > redirect.bam \
+             2> err.bam # commented.bam\nprintf 'x.bam'; tool2 < input.bam",
+        );
+        assert!(tokens.iter().any(|t| t == "good.bam"), "{tokens:?}");
+        assert!(
+            tokens.iter().any(|t| t == "input.bam"),
+            "an input redirection is consumed evidence: {tokens:?}"
+        );
+        for absent in [
+            "bad.bam",
+            "out.bam",
+            "redirect.bam",
+            "err.bam",
+            "commented.bam",
+            "x.bam",
+        ] {
+            assert!(
+                !tokens.iter().any(|t| t == absent),
+                "{absent} must not be evidence: {tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_evidence_cut_short_by_the_cap_is_unknown() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fai = dir.path().join("big.fa.fai");
+        let mut content = String::from("chr1\t100\t6\t60\t61\n");
+        while content.len() <= MAX_EVIDENCE_READ_BYTES as usize {
+            content.push_str("chrUn_alt\t100\t6\t60\t61\n");
+        }
+        std::fs::write(&fai, content).expect("write");
+        assert!(
+            read_fai_contigs(&fai).is_none(),
+            "a text evidence file truncated by the read cap must be unknown"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_evidence_is_unknown_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join("matrix.mtx");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo must exist on unix");
+        assert!(status.success(), "mkfifo failed");
+        // Would block forever on a writer-less FIFO without the regular-file
+        // gate (the #714 pattern).
+        assert!(read_prefix(&fifo).is_none());
+        assert!(read_mtx_sample(&fifo).is_none());
+    }
+
+    #[test]
+    fn directory_walk_depth_cap_is_unknown() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut current = dir.path().to_path_buf();
+        for depth in 0..=MAX_DB_DEPTH {
+            current = current.join(format!("d{depth}"));
+            std::fs::create_dir(&current).expect("mkdir");
+        }
+        assert!(
+            measure_directory_bounded(dir.path()).is_none(),
+            "a directory tree past the depth cap is unknown"
+        );
     }
 
     #[test]

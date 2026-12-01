@@ -159,8 +159,8 @@ contract is documented on [`run`](run.md#exit-codes)). `validate` scopes
 itself to `W024`, `W034`, `SCI-AGG-RACE` (runnability), and the
 data-inspecting advisories `SCI-REF-NAMING` / `SCI-COUNTS-INT` /
 `SCI-DB-LOAD` (local evidence; see below). The full best-practice sweep
-remains [`lint`](lint.md)'s job, and the `warnings` array is empty when
-nothing blocks runnability. At run time the corresponding
+remains [`lint`](lint.md)'s job, and the `warnings` array carries only
+runnability warnings and the non-blocking data advisories. At run time the corresponding
 unbound-placeholder WARN is emitted once per (instance, placeholder):
 the multiple render sites within one instance (output pattern + command)
 collapse to a single line — the double-print the issue reporter saw —
@@ -248,13 +248,18 @@ When the workflow is loaded from a file, `validate` also runs the three
 
 They read local evidence only: bounded header/metadata reads and a
 symlink-safe, entry-capped directory walk, with no network and no write.
-Missing, placeholder-bearing, or malformed evidence yields **no finding**
-(unknown never fails), so a checkout without the data keeps today's
-validate output byte-identical. Every finding is a **warning with exit
-`0`** — these checks are false-positive-prone by nature and are never
-contract-feedback blocking. `--json` carries them in the same `warnings`
-array; `--as-include` skips them because a fragment's relative evidence
-paths anchor to the fragment file, not the eventual host workflow.
+Missing, placeholder-bearing, truncated, non-regular (FIFO/device), or
+malformed evidence yields **no finding** (unknown never fails), so a
+checkout without the data keeps today's validate output byte-identical;
+a rule whose static `when` is false is skipped like the static preflight.
+Shell evidence is heuristic — a path merely echoed/commented/redirected is
+not consumed data — and evidence resolves relative to the workflow file's
+directory (the submit host for a cluster profile), not `--workdir`.
+Every finding is a **warning with exit `0`** — these checks are
+false-positive-prone by nature and are never contract-feedback blocking.
+`--json` carries them in the same `warnings` array; `--as-include` skips
+them because a fragment's relative evidence paths anchor to the fragment
+file, not the eventual host workflow.
 
 ---
 

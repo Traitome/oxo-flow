@@ -72,6 +72,12 @@ output = ["filtered.vcf"]
 shell = "gatk VariantFiltration -R sci_data/ref_naming_mismatch/ref.fa -V sci_data/ref_naming_mismatch/sample.vcf.gz -O filtered.vcf"
 
 [[rules]]
+name = "call_variants_bgzf"
+input = ["sci_data/ref_naming_mismatch/sample.bgzf.bam"]
+output = ["out_bgzf.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bgzf.bam -O out_bgzf.vcf"
+
+[[rules]]
 name = "load_counts"
 input = ["sci_data/counts_int_bad/matrix.mtx"]
 output = ["out.txt"]
@@ -111,14 +117,15 @@ fn positive_fixtures_fire_and_every_finding_is_advisory() {
         2,
         "both plain and .mtx.gz evidence must be inspected: {warnings:?}"
     );
-    // The BAM and the gzipped VCF are both mismatched, each against its rule.
+    // The plain BAM, the BGZF BAM, and the gzip VCF are all mismatched, each
+    // against its rule.
     assert_eq!(
         warnings
             .iter()
             .filter(|w| w.code == "SCI-REF-NAMING")
             .count(),
-        2,
-        "both the BAM and gzip-VCF evidence must be inspected: {warnings:?}"
+        3,
+        "plain BAM, BGZF BAM, and gzip-VCF evidence must all be inspected: {warnings:?}"
     );
     for warning in &warnings {
         assert!(
@@ -293,6 +300,88 @@ fn data_findings_never_enter_the_static_contract_feedback_surface() {
              {static_codes:?}"
         );
     }
+}
+
+#[test]
+fn statically_gated_off_rules_produce_no_data_findings() {
+    // Issue #263, shared with the static preflight: a rule whose `when`
+    // evaluates false never runs, so an optional (default-off) rule must not
+    // warn about its data forever.
+    let (dir, _data) = workspace();
+    let gated = r#"
+[workflow]
+name = "sci-data-gated"
+version = "1.0"
+
+[config]
+enable = false
+
+[[rules]]
+name = "gated_naming"
+when = "config.enable"
+input = ["sci_data/ref_naming_mismatch/sample.bam"]
+output = ["out.vcf"]
+shell = "gatk HaplotypeCaller -R sci_data/ref_naming_mismatch/ref.fa -I sci_data/ref_naming_mismatch/sample.bam -O out.vcf"
+
+[[rules]]
+name = "gated_counts"
+when = "config.enable"
+input = ["sci_data/counts_int_bad/matrix.mtx"]
+output = ["out.txt"]
+shell = "python analyze.py sci_data/counts_int_bad/matrix.mtx"
+
+[[rules]]
+name = "gated_star"
+when = "config.enable"
+output = ["aln.bam"]
+shell = "STAR --genomeDir sci_data/db_load_bad/star_index --readFilesIn reads.fq"
+
+[rules.resources]
+memory = "1M"
+"#;
+    let config = load_workflow(dir.path(), gated);
+    assert!(
+        codes(&config).is_empty(),
+        "statically gated-off rules must never produce data findings: {:?}",
+        codes(&config)
+    );
+
+    let enabled = gated.replace("enable = false", "enable = true");
+    let config = load_workflow(dir.path(), &enabled);
+    let found: BTreeSet<String> = codes(&config).into_iter().collect();
+    for code in ["SCI-REF-NAMING", "SCI-COUNTS-INT", "SCI-DB-LOAD"] {
+        assert!(
+            found.contains(code),
+            "the enabled rule must still fire {code}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn echoed_mentions_are_not_evidence() {
+    // A path merely echoed (a comment, a log line, an instruction) is not
+    // consumed data. All three detectors must stay silent even though real
+    // bad fixtures are named.
+    let (dir, _data) = workspace();
+    let toml = r#"
+[workflow]
+name = "sci-data-echo"
+version = "1.0"
+
+[[rules]]
+name = "notes"
+output = ["notes.txt"]
+shell = "echo 'ref: sci_data/ref_naming_mismatch/ref.fa data: sci_data/ref_naming_mismatch/sample.bam matrix: sci_data/counts_int_bad/matrix.mtx STAR --genomeDir sci_data/db_load_bad/star_index' > notes.txt"
+
+[rules.resources]
+memory = "1M"
+"#;
+    let config = load_workflow(dir.path(), toml);
+    assert!(
+        codes(&config).is_empty(),
+        "echoed/redirected mentions must not become evidence: {:?}",
+        codes(&config)
+    );
 }
 
 #[test]

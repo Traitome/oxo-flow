@@ -592,13 +592,16 @@ data-inspecting checks below, which read bounded local evidence and report
 
 - **`SCI-REF-NAMING`** — a reference FASTA `.fai` and a BAM `@SQ` / VCF
   `##contig` name used by the same rule disagree on canonical chromosome
-  spelling (`chr1` vs `1`, `chrM` vs `MT`).
-- **`SCI-COUNTS-INT`** — a single-cell `.mtx` matrix declares real values
-  and a bounded sample contains a non-integral entry (likely a
-  log-normalized matrix fed to a count-expecting tool). `.h5ad`/HDF5 is
-  deferred (no pure-Rust reader).
+  spelling (`chr1` vs `1`, `chrM` vs `MT`), compared per canonical
+  chromosome (a shared spelling aligns that contig; alt/decoy names are
+  ignored).
+- **`SCI-COUNTS-INT`** — a single-cell `.mtx`/`.mtx.gz` matrix declares
+  real values and a bounded sample (the first 512 values within 1 MiB)
+  contains a non-integral entry (likely a log-normalized matrix fed to a
+  count-expecting tool). `.h5ad`/HDF5 is deferred (no pure-Rust reader).
 - **`SCI-DB-LOAD`** — a STAR genome index or Kraken2 database directory is
-  larger on disk than the rule's declared memory.
+  larger on disk than the rule's declared memory; the tool may load or
+  memory-map it, so the finding is advisory.
 
 ### Benchmark terms
 

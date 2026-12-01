@@ -160,3 +160,18 @@ positive assertions genuinely gate on rule firing — an incorrect or absent fix
 Linear-scaling note: preflight is pure in-memory traversal over the parsed config; cost tracks
 rule count, not data volume, and the measurement confirms sub-15 ms for a workflow far larger
 than typical real pipelines.
+
+## Addendum (2026-12-02, issue #1471 Wave 1)
+
+This audit pins the 51 `SCI-*` rules shipped at measurement time. Issue #1471 Wave 1 added
+three advisory data-inspecting checks — `SCI-REF-NAMING`, `SCI-COUNTS-INT`, `SCI-DB-LOAD`
+(`crates/oxo-flow-core/src/scientific_data_checks.rs`) — bringing the shared catalog and the
+adversarial fixture table to 54. Their positive/corrected/mention-only fixtures are committed
+under `crates/oxo-flow-core/tests/fixtures/sci_data/`, and their evidence sources are the cited
+format specifications (FASTA `.fai`, SAM/BAM `@SQ`, VCF `##contig`, Matrix Market, STAR/Kraken2
+documentation). Their per-rule provenance/authority rows (§3) are NOT yet audited; the rows in
+this document remain the 2026-11 snapshot and are deliberately unchanged.
+
+The shared fixture-table test now asserts `table_ids.len() == 54` (§1 describes the 51-rule
+snapshot at measurement time); the three new rows use the committed data fixtures through the
+canonical `from_file` path.

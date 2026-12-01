@@ -101,7 +101,11 @@ spelling), `SCI-COUNTS-INT` (a `.mtx` matrix whose sampled values are
 non-integral), and `SCI-DB-LOAD` (a STAR/Kraken2 database directory larger
 than the rule's declared memory). They read bounded local evidence
 read-only and yield **no finding** when the evidence is absent, unreadable,
-or malformed; they never change the exit code and are never fed back as AI
+truncated, non-regular, or malformed; a rule whose static `when` is false
+is skipped like the static preflight, a path merely echoed/commented is not
+evidence, and evidence resolves against the workflow file's directory on
+the executing host (the submit host for a cluster profile), not
+`--workdir`. They never change the exit code and are never fed back as AI
 contract failures. See the
 [data-inspecting advisories](../reference/diagnostics-engine.md#7-data-inspecting-advisories-issue-1471-wave-1)
 for the exact evidence sources, bounds, and unknown semantics.

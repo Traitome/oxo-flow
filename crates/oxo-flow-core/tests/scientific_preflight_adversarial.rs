@@ -535,7 +535,13 @@ fn fixtures() -> Vec<Fx> {
                 "sci_data/ref_naming_match/sample.bam",
                 "out.vcf",
             ),
-            wf_mention_tok("ref_naming"),
+            // Non-vacuous mention: the REAL mismatched fixtures are named,
+            // but only inside an informational echo — not consumed evidence.
+            wf_o(
+                "echo 'ref: sci_data/ref_naming_mismatch/ref.fa \
+                 data: sci_data/ref_naming_mismatch/sample.bam'",
+                "notes.txt",
+            ),
         ),
         fx3(
             "SCI-COUNTS-INT",
@@ -549,7 +555,10 @@ fn fixtures() -> Vec<Fx> {
                 "sci_data/counts_int_ok/matrix.mtx",
                 "out.txt",
             ),
-            wf_mention_tok("counts_int"),
+            wf_o(
+                "echo 'matrix: sci_data/counts_int_bad/matrix.mtx'",
+                "notes.txt",
+            ),
         ),
         fx3(
             "SCI-DB-LOAD",

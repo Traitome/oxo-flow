@@ -69,6 +69,26 @@ pub fn count_samples(config: &WorkflowConfig) -> usize {
     seen.len()
 }
 
+/// Whether a rule's static `when` gate evaluates false under the effective
+/// config — the rule can never run in this invocation, so diagnostics about
+/// how it would execute are noise (issue #263: sarek's default-off Mutect2
+/// templates fired `SCI-MUTECT2-TUMOR-ONLY` on every dry-run).
+///
+/// Baked per-instance literals and absence-guard idioms re-evaluate
+/// identically here; `file_exists()` resolves against the workflow root like
+/// everywhere else. Shared by the static checks and the data-inspecting
+/// advisories so both surfaces agree on what can run.
+pub(crate) fn rule_is_statically_disabled(config: &WorkflowConfig, rule: &Rule) -> bool {
+    rule.when.as_deref().is_some_and(|when| {
+        !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            when,
+            &config.config,
+            &std::collections::HashMap::new(),
+            config.base_dir(),
+        )
+    })
+}
+
 /// Whether a single shell token is a featureCounts strandness flag
 /// (`-s`, `-s0/1/2`, or `--stranded[=...]`). The default is unstranded.
 fn is_strand_flag(token: &str) -> bool {
@@ -257,14 +277,7 @@ fn detect_aggregation_races(config: &WorkflowConfig) -> Vec<ScientificWarning> {
     let mut warnings = Vec::new();
     for rule in &config.rules {
         // `when`-gated-off rules never run — no diagnostic (issue #263).
-        if rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                config.base_dir(),
-            )
-        }) {
+        if rule_is_statically_disabled(config, rule) {
             continue;
         }
         if bypasses_group_pair_fanout(rule) {
@@ -1428,22 +1441,10 @@ pub fn analyze_scientific_constraints(config: &WorkflowConfig) -> Vec<Scientific
         let Some(shell) = rule.shell.as_deref() else {
             continue;
         };
-        // A rule whose `when` evaluates false under the effective config
-        // will never run — diagnostics about how it would execute are
-        // noise (issue #263: sarek's default-off Mutect2 templates fired
-        // SCI-MUTECT2-TUMOR-ONLY on every dry-run). Baked per-instance
-        // literals and absence-guard idioms re-evaluate identically here;
-        // file_exists() resolves against the workflow root like everywhere
-        // else. Expansion-time instance pruning already removed
-        // non-instantiated instances — this covers template-level gates.
-        if rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                config.base_dir(),
-            )
-        }) {
+        // A `when`-gated-off rule never runs — no diagnostic (issue #263).
+        // Expansion-time instance pruning already removed non-instantiated
+        // instances; this covers template-level gates.
+        if rule_is_statically_disabled(config, rule) {
             continue;
         }
         let shell_lower = shell.to_lowercase();
