@@ -4456,6 +4456,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#scientific-preflight-advisories-sci-" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scientific preflight advisories (SCI-*)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#benchmark-terms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5483,6 +5494,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#scientific-preflight-advisories-sci-" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scientific preflight advisories (SCI-*)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#benchmark-terms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6254,6 +6276,27 @@ it reaches users only through the lint pass.</p>
 have their errors fed back to the model for correction
 (<a href="../../commands/ai/">AI CLI</a>); deterministic repairs for purely mechanical
 classes run first, before any model round is spent.</p>
+<h3 id="scientific-preflight-advisories-sci-">Scientific preflight advisories (<code>SCI-*</code>)<a class="headerlink" href="#scientific-preflight-advisories-sci-" title="Permanent link">#</a></h3>
+<p>The <code>SCI-*</code> scientific-preflight catalog is enumerated by
+<code>oxo-flow diagnostics list scientific</code>. Its advisory subset
+(<code>ADVISORY_SCI_CODES</code>) is never blocking and never fed to the AI
+correction loop: the operational concurrency/hardware advisories plus the
+data-inspecting checks below, which read bounded local evidence and report
+"unknown" (no finding) when it is absent or malformed.</p>
+<ul>
+<li><strong><code>SCI-REF-NAMING</code></strong> — a reference FASTA <code>.fai</code> and a BAM <code>@SQ</code> / VCF
+  <code>##contig</code> name used by the same rule disagree on canonical chromosome
+  spelling (<code>chr1</code> vs <code>1</code>, <code>chrM</code> vs <code>MT</code>), compared per canonical
+  chromosome (a shared spelling aligns that contig; alt/decoy names are
+  ignored).</li>
+<li><strong><code>SCI-COUNTS-INT</code></strong> — a single-cell <code>.mtx</code>/<code>.mtx.gz</code> matrix declares
+  real values and a bounded sample (the first 512 values within 1 MiB)
+  contains a non-integral entry (likely a log-normalized matrix fed to a
+  count-expecting tool). <code>.h5ad</code>/HDF5 is deferred (no pure-Rust reader).</li>
+<li><strong><code>SCI-DB-LOAD</code></strong> — a STAR genome index or Kraken2 database directory is
+  larger on disk than the rule's declared memory; the tool may load or
+  memory-map it, so the finding is advisory.</li>
+</ul>
 <h3 id="benchmark-terms">Benchmark terms<a class="headerlink" href="#benchmark-terms" title="Permanent link">#</a></h3>
 <ul>
 <li><strong>pass@1 / pass@k</strong> — the probability that a single generation (or at
