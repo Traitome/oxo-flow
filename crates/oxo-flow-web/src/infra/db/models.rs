@@ -104,13 +104,21 @@ pub struct StaleRunLease {
     pub started_at: Option<String>,
 }
 
+/// Run statuses that are terminal — final and never overwritable.
+///
+/// The single list behind [`is_terminal_run_status`] AND the shared SQL
+/// status lists (`infra::db::sql::runs` renders its `IN`/`NOT IN` lists from
+/// this array), so the Rust predicate and the SQL filters cannot drift apart.
+pub const TERMINAL_RUN_STATUSES: [&str; 3] = ["completed", "failed", "cancelled"];
+
 /// Whether a run status is terminal — final and never overwritable.
 ///
 /// Single definition shared by the handlers and the storage layer's
-/// `record_run_terminal` predicate (which spells the same set in SQL), so a
-/// cancel and a late failure can never both "win".
+/// `record_run_terminal` / terminal-lookup predicates (which render
+/// [`TERMINAL_RUN_STATUSES`] into SQL), so a cancel and a late failure can
+/// never both "win".
 pub fn is_terminal_run_status(status: &str) -> bool {
-    matches!(status, "completed" | "failed" | "cancelled")
+    TERMINAL_RUN_STATUSES.contains(&status)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -129,12 +137,31 @@ pub struct CursorPage<T> {
     pub total: u64,
 }
 
-/// Placeholder style for assembled run-list fragments: SQLite takes
-/// anonymous `?` binds, PostgreSQL numbered `$N` binds.
+/// Placeholder style for the shared SQL: SQLite takes anonymous `?` binds,
+/// PostgreSQL numbered `$n` binds.
+///
+/// The ONE dialect abstraction — both the run-list assembler and the shared
+/// builders in `infra::db::sql` render through it, so a future third style
+/// is one enum arm (plus one [`Self::placeholder`] arm), never two edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlPlaceholder {
     QuestionMark,
     DollarNumber,
+}
+
+impl SqlPlaceholder {
+    /// The bind marker for the 1-based canonical value `index`.
+    ///
+    /// [`Self::QuestionMark`] (SQLite) ignores the index — every occurrence
+    /// is `?` and the driver consumes the next bind. [`Self::DollarNumber`]
+    /// (PostgreSQL) renders `$index`, so a builder may reference one
+    /// canonical value more than once without adding a bind.
+    pub fn placeholder(self, index: usize) -> String {
+        match self {
+            Self::QuestionMark => "?".to_string(),
+            Self::DollarNumber => format!("${index}"),
+        }
+    }
 }
 
 /// SQL fragments for one run-listing page (`GET /api/runs`, #948 P2-6): the

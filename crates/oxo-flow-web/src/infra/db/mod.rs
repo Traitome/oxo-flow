@@ -4,6 +4,8 @@ use std::time::Duration;
 pub mod models;
 #[cfg(feature = "postgres")]
 pub mod postgres;
+/// Shared SQL builders and row mapping for the SQLite/PostgreSQL pair.
+pub(crate) mod sql;
 pub mod sqlite;
 
 /// Upper bound on waiting for a pooled **PostgreSQL** connection.
@@ -40,75 +42,6 @@ pub fn global_backend() -> Option<std::sync::Arc<dyn StorageBackend>> {
         )));
     }
     None
-}
-
-/// Columns written by every run insert (plain and guarded), in bind order.
-///
-/// Both the guarded insert and the plain `create_run` insert are built from
-/// this one list, so a column added to one path cannot silently drift from
-/// the other (audit RB-02).
-///
-/// The trailing `owner_instance`/`heartbeat_at` pair is the owner lease
-/// (issue #1402): every insert is owned by the inserting process and starts
-/// heartbeating immediately, so a run whose owning web process dies can be
-/// reclaimed by another instance after the lease TTL expires. Both columns
-/// are nullable only for rows written before the lease migration.
-pub(crate) const RUN_INSERT_COLUMNS: &str = "id, user_id, pipeline_id, pipeline_snapshot, \
-     workflow_name, status, phase, dry_run, pid, workdir, config_overrides, \
-     artifacts_incomplete, cluster_id, started_at, finished_at, created_at, \
-     owner_instance, heartbeat_at";
-
-/// Number of bound values in [`RUN_INSERT_COLUMNS`], derived from the one
-/// list so the placeholders and the binds cannot drift when a column is
-/// added.
-fn run_insert_value_count() -> usize {
-    RUN_INSERT_COLUMNS.split(',').count()
-}
-
-/// Run statuses that count as live for admission guards.
-pub(crate) const RUN_LIVE_STATUSES_SQL: &str = "('queued', 'running', 'paused')";
-
-/// Build the unguarded run insert used by `create_run`.
-pub(crate) fn plain_run_insert_sql(placeholder: impl Fn(usize) -> String) -> String {
-    let values: Vec<String> = (1..=run_insert_value_count()).map(&placeholder).collect();
-    format!(
-        "INSERT INTO runs ({RUN_INSERT_COLUMNS}) VALUES ({})",
-        values.join(", ")
-    )
-}
-
-/// Build the guarded run insert shared by the workdir and pipeline claims.
-///
-/// The insert names 16 row values followed by one guard value; the statement
-/// only lands while no live run matches `guard_column`. `placeholder(i)`
-/// yields the dialect's bind marker for the 1-based i-th value (`?` for
-/// SQLite, `$n` for PostgreSQL).
-///
-/// The `NOT EXISTS` predicate handles the ordinary case; the `ON CONFLICT DO
-/// NOTHING` clause is what makes the claim atomic under PostgreSQL READ
-/// COMMITTED, where two concurrent transactions can both evaluate
-/// `NOT EXISTS` before either commits. It relies on the partial unique
-/// indexes below (created by both schema bootstraps):
-///
-/// - `idx_runs_live_pipeline` on `runs(pipeline_id)` where the run is live,
-/// - `idx_runs_live_workdir` on `runs(workdir)` where the run is live.
-///
-/// A loser inserts zero rows either way and callers map that to the
-/// documented `409 RUN_NOT_TERMINAL`.
-pub(crate) fn guarded_run_insert_sql(
-    guard_column: &str,
-    placeholder: impl Fn(usize) -> String,
-) -> String {
-    let value_count = run_insert_value_count();
-    let values: Vec<String> = (1..=value_count).map(&placeholder).collect();
-    format!(
-        "INSERT INTO runs ({RUN_INSERT_COLUMNS}) SELECT {} WHERE NOT EXISTS \
-         (SELECT 1 FROM runs WHERE {guard_column} = {} AND status IN {RUN_LIVE_STATUSES_SQL}) \
-         ON CONFLICT DO NOTHING",
-        values.join(", "),
-        // The guard value is bound after every row value.
-        placeholder(value_count + 1)
-    )
 }
 
 /// Test-only: an in-memory backend carrying the tables the OAuth unit tests
