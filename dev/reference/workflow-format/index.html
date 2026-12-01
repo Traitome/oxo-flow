@@ -3670,6 +3670,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#local-gpu-capacity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local GPU capacity
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cost-budget-resource_budget-max_cost" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6130,6 +6141,17 @@
     <span class="md-ellipsis">
       
         Declaration vs Enforcement
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#local-gpu-capacity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local GPU capacity
       
     </span>
   </a>
@@ -8995,7 +9017,7 @@ proceeds; the warning exists so long jobs don't fail mid-pipeline).</p>
 <td><code>gpu</code></td>
 <td>Integer</td>
 <td><code>1</code></td>
-<td>Number of GPUs — mapped to cluster scheduler directives, but <strong>metadata-only on the local executor</strong> (see <a href="#declaration-vs-enforcement">Declaration vs Enforcement</a>); <code>lint</code> reports it as <code>W044</code></td>
+<td>Number of GPUs — mapped to cluster scheduler directives, but <strong>metadata-only on the local executor unless</strong> the run enables a local GPU capacity with <code>--max-gpus</code> / <code>OXO_FLOW_MAX_GPUS</code> (see <a href="#local-gpu-capacity">Local GPU capacity</a>); <code>lint</code> reports it as <code>W044</code></td>
 </tr>
 <tr>
 <td><code>disk</code></td>
@@ -9058,8 +9080,13 @@ them.</p>
   pool: a request above the declared <code>max</code> fails fast, and at capacity the
   <code>wait</code> policy queues (the waiter queue is strict FIFO — priority aging
   orders only the ready list, not this queue) or fails. This is the enforced
-  mechanism for any consumable the built-in pool does not model, including
-  GPUs.</li>
+  mechanism for any consumable the built-in pool does not model.</li>
+<li><code>gpu</code> / <code>gpu_spec</code> — <strong>only when the run opts in</strong> with <code>--max-gpus N</code> (or
+  <code>OXO_FLOW_MAX_GPUS=N</code>): a capacity-level pool admits at most <code>N</code> GPU units
+  across concurrently running rules. Demand is
+  <code>max(resources.gpu, resources.gpu_spec.count)</code> and the reservation is
+  <code>min(demand, N)</code>, so an over-capacity rule reserves the whole pool and runs
+  alone (see <a href="#local-gpu-capacity">Local GPU capacity</a>).</li>
 <li><code>time_limit</code> — the rule's process tree is killed at the deadline (SIGTERM,
   then SIGKILL after a grace period) and the rule fails with the timeout
   diagnosis.</li>
@@ -9080,12 +9107,13 @@ an advisory; on a host with 8G RAM + 8G swap and no tighter cgroup memory
 limit (so the pool stays at 16G), 9G prints the host-RAM warning yet can
 still run beside a 6G rule. Treat the advisory as a host-fit hint; the pool
 is the scheduling truth.</p>
-<p><strong>Not enforced locally:</strong></p>
+<p><strong>Not enforced locally by default:</strong></p>
 <ul>
-<li><code>gpu</code> / <code>gpu_spec</code> — the local scheduler tracks no GPU capacity. A GPU
+<li><code>gpu</code> / <code>gpu_spec</code> — unless the run sets a local GPU capacity, a GPU
   declaration is metadata on the local path and neither gates dispatch nor
   serializes GPU rules (the local executor prints a warning when such a rule
-  starts, and <code>lint</code> reports <code>W044</code>). To enforce local capacity, declare a
+  starts, and <code>lint</code> reports <code>W044</code>). Enable capacity-level enforcement with
+  <code>--max-gpus N</code> / <code>OXO_FLOW_MAX_GPUS=N</code>, declare a
   <code>[resource_groups.&lt;pool&gt;]</code> pool and consume it through <code>resources.groups</code>,
   or run through a cluster profile that maps the GPU directive.</li>
 <li><code>disk</code> — checked against the workdir volume before the run (a shortfall
@@ -9109,6 +9137,39 @@ is the scheduling truth.</p>
 <li>No submit-host capacity warnings: the job runs on a scheduler node, so the
   submit host's RAM/thread count is not the relevant ceiling</li>
 </ul>
+<h3 id="local-gpu-capacity">Local GPU capacity<a class="headerlink" href="#local-gpu-capacity" title="Permanent link">#</a></h3>
+<p>A GPU declaration has three distinct meanings, and they must not be confused:</p>
+<ol>
+<li><strong>Cluster declaration</strong> — <code>resources.gpu</code> / <code>resources.gpu_spec</code> render the
+   backend's scheduler directive (see the per-backend mapping above). The
+   scheduler allocates the actual devices.</li>
+<li><strong>Local scheduling demand</strong> — <strong>opt-in</strong>. <code>oxo-flow run --max-gpus N</code> (or
+   <code>OXO_FLOW_MAX_GPUS=N</code>; the flag wins) turns the declaration into a
+   capacity-level constraint: at most <code>N</code> GPU units may be held by
+   concurrently running rules. A rule's demand is
+   <code>max(resources.gpu, resources.gpu_spec.count)</code> — the fields are alternative
+   spellings, never summed — and its reservation is <code>min(demand, N)</code>. A rule
+   whose demand exceeds <code>N</code> reserves the whole pool and runs alone. Release
+   credits the stored reservation on success, failure, and cancellation.
+   Unset or <code>0</code> disables the pool (the historical metadata-only behavior),
+   and an explicit <code>--max-gpus 0</code> overrides a set env; a non-numeric or
+   negative <code>OXO_FLOW_MAX_GPUS</code> is a hard error on the local path. The pool
+   is <strong>local-only</strong> (<code>run --profile</code> ignores flag/env with a warning,
+   without parsing the env, and leaves the rendered GPU directives unchanged)
+   and <strong>per run</strong> (two independent <code>oxo-flow run</code> processes do not
+   coordinate; that would need a host daemon).</li>
+<li><strong>Docker passthrough</strong> — <code>environment.gpus</code> is unrelated to scheduling: it
+   renders <code>docker run --gpus &lt;value&gt;</code> for the container runtime and is not
+   counted as demand by the local pool.</li>
+</ol>
+<p>The local pool is capacity-level only. It does <strong>not</strong> enumerate GPUs, assign
+a specific device, set <code>CUDA_VISIBLE_DEVICES</code>, or isolate device
+memory/compute; a rule sees whatever devices the host exposes. Device
+enumeration/assignment was researched and is not uniformly available across
+vendors and operating systems (NVML is NVIDIA-only; AMD/Intel expose
+CLI/sysfs interfaces; Apple provides no visibility environment), so the engine
+does not pretend to manage devices — see
+<a href="https://github.com/Traitome/oxo-flow/blob/main/LIMITATIONS.md">LIMITATIONS.md</a>.</p>
 <h3 id="cost-budget-resource_budget-max_cost">Cost budget (<code>[resource_budget] max_cost</code>)<a class="headerlink" href="#cost-budget-resource_budget-max_cost" title="Permanent link">#</a></h3>
 <p><code>[resource_budget]</code> also carries an optional spend cap that turns the
 resource ledger from accounting into enforcement. <code>max_cost</code> stops

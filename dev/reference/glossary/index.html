@@ -4174,6 +4174,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#gpu-capacity-max-gpus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU capacity (--max-gpus)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#log" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5179,6 +5190,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#gpu-capacity-max-gpus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU capacity (--max-gpus)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#log" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5683,6 +5705,22 @@ needs the outputs again.</p>
 <h3 id="effective_memory_mb"><code>{effective_memory_mb}</code><a class="headerlink" href="#effective_memory_mb" title="Permanent link">#</a></h3>
 <p>Declared memory clamped to the machine's total memory, as an integer number of MB — the tool-facing heap budget (e.g. for JVM <code>-Xmx</code> flags). Unset memory renders as the machine's full total.</p>
 <hr />
+<h3 id="gpu-capacity-max-gpus">GPU capacity (<code>--max-gpus</code>)<a class="headerlink" href="#gpu-capacity-max-gpus" title="Permanent link">#</a></h3>
+<p>A <strong>capacity-level</strong> local concurrency limit for GPU-demanding rules, enabled
+by <code>--max-gpus N</code> or <code>OXO_FLOW_MAX_GPUS=N</code> (the flag wins). A rule's demand is
+<code>max(resources.gpu, resources.gpu_spec.count)</code>; its reservation is
+<code>min(demand, N)</code>; a rule over capacity reserves the whole pool and runs alone,
+and every terminal path (success, failure, cancel) returns the stored
+reservation. Unset or <code>0</code> keeps GPU as metadata (the default, with the <code>W044</code>
+advisory), and an explicit <code>--max-gpus 0</code> overrides a set env; a malformed env
+value is a hard error on the local path. The cap is local-only
+(<code>run --profile</code> ignores flag/env with a warning without parsing the env), per
+run (independent processes do not coordinate), and it manages <strong>capacity
+only</strong> — it does not enumerate or assign devices, set <code>CUDA_VISIBLE_DEVICES</code>,
+or isolate device resources.
+<code>environment.gpus</code> is a separate docker <code>--gpus</code> passthrough, not scheduling
+demand.</p>
+<hr />
 <h3 id="log"><code>{log}</code><a class="headerlink" href="#log" title="Permanent link">#</a></h3>
 <p>Path of the rule's <code>log</code> field; per-instance wildcards and <code>{config.x}</code> values are expanded, and the parent directory is created automatically.</p>
 <hr />
@@ -6155,7 +6193,7 @@ for the field semantics.</p>
 </tr>
 <tr>
 <td><code>W044</code></td>
-<td><em>(info; emitted by <code>lint</code>)</em> A rule declares <code>resources.gpu</code> or <code>resources.gpu_spec.count &gt; 0</code>. GPU is not a local scheduling constraint — the local executor treats the declaration as metadata, does not gate dispatch on it, and does not serialize GPU rules (the local executor also warns at rule start). Advisory only, so <code>lint --strict</code> does not fail cluster-targeted workflows. Cluster mapping is per backend: SLURM/PBS/SGE prefer <code>gpu_spec</code> when present (falling back to <code>resources.gpu</code>); LSF reads <code>resources.gpu</code> only (a <code>gpu_spec</code>-only rule warns and renders no directive); Kubernetes/AWS Batch prefer <code>resources.gpu</code> (falling back to <code>gpu_spec.count</code>); GCP Batch and Tencent Batch do not map GPU. For local enforcement declare a <code>[resource_groups.&lt;pool&gt;]</code> pool and consume it through <code>resources.groups</code></td>
+<td><em>(info; emitted by <code>lint</code>)</em> A rule declares <code>resources.gpu</code> or <code>resources.gpu_spec.count &gt; 0</code>. GPU is not a local scheduling constraint by default — the local executor treats the declaration as metadata, does not gate dispatch on it, and does not serialize GPU rules (the local executor also warns at rule start). Advisory only, so <code>lint --strict</code> does not fail cluster-targeted workflows. Local enforcement is opt-in: <code>--max-gpus N</code> / <code>OXO_FLOW_MAX_GPUS=N</code> enables a capacity-level pool (demand <code>max(gpu, gpu_spec.count)</code>, reservation <code>min(demand, N)</code>; an explicit <code>--max-gpus 0</code> overrides the env), or declare a <code>[resource_groups.&lt;pool&gt;]</code> pool and consume it through <code>resources.groups</code>. Cluster mapping is per backend: SLURM/PBS/SGE prefer <code>gpu_spec</code> when present (falling back to <code>resources.gpu</code>); LSF reads <code>resources.gpu</code> only (a <code>gpu_spec</code>-only rule warns and renders no directive); Kubernetes/AWS Batch prefer <code>resources.gpu</code> (falling back to <code>gpu_spec.count</code>); GCP Batch and Tencent Batch do not map GPU</td>
 </tr>
 <tr>
 <td><code>W045</code></td>

@@ -5802,8 +5802,8 @@ flag &gt; <code>$OXO_FLOW_CLUSTER_BACKEND</code> &gt; <code>slurm</code> (see
 remains required and is validated the same strict way.</p>
 <h3 id="cluster-flag-surface">Cluster flag surface<a class="headerlink" href="#cluster-flag-surface" title="Permanent link">#</a></h3>
 <p><code>run --profile</code> does not consume every <code>run</code> flag. The flags below are
-parsed but have no effect on the cluster path — each of the first three
-prints a warning and the run proceeds (<code>-j</code> is dropped silently):</p>
+parsed but have no effect on the cluster path — the flagged rows print a
+warning and the run proceeds (<code>-j</code> is dropped silently):</p>
 <table>
 <thead>
 <tr>
@@ -5823,6 +5823,10 @@ prints a warning and the run proceeds (<code>-j</code> is dropped silently):</p>
 <tr>
 <td><code>--max-threads</code> / <code>--max-memory</code></td>
 <td>Warned and dropped — per-rule <code>[resources]</code> and the <code>[cluster]</code> profile drive scheduler limits; <code>[resource_budget]</code> performs the pre-submit check.</td>
+</tr>
+<tr>
+<td><code>--max-gpus</code> / <code>OXO_FLOW_MAX_GPUS</code></td>
+<td>Warned and dropped — GPU allocation is the cluster scheduler's job; the rendered GPU directives are unchanged (the local capacity pool is never used on this path).</td>
 </tr>
 <tr>
 <td><code>-j</code> / <code>--jobs</code></td>

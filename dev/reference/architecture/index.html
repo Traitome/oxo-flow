@@ -4824,8 +4824,9 @@ written top-down — each layer links to a dedicated reference page.</p>
    declarations to scheduler directives, but GPU coverage is per backend
    (notably not mapped by GCP Batch or Tencent Batch, and LSF maps only
    <code>resources.gpu</code>) — the <a href="../execution-backends/#gpu-mapping">execution backends</a>
-   reference is authoritative. GPU is not a local constraint — see the
-   workflow-format reference.</li>
+   reference is authoritative. GPU is a local constraint only when the run
+   enables the capacity-level pool with <code>--max-gpus</code> / <code>OXO_FLOW_MAX_GPUS</code>
+   (metadata-only otherwise) — see the workflow-format reference.</li>
 <li><strong>Resumable by construction.</strong> A checkpoint captures the execution
    truth (per-rule state, wildcard domains, timings); resume replays it
    and re-runs only what provably changed.</li>
@@ -5297,20 +5298,24 @@ machine's total capacity are clamped to a whole-pool reservation instead —
 the declared value is treated as the tool's upper bound, so the rule simply
 runs alone.)</p>
 <pre class="mermaid"><code>flowchart LR
-    ready["Ready set&lt;br/&gt;(priority ↓, name ↑)"] --&gt; check{"ResourcePool:&lt;br/&gt;threads + memory&lt;br/&gt;available?"}
+    ready["Ready set&lt;br/&gt;(priority ↓, name ↑)"] --&gt; check{"ResourcePool:&lt;br/&gt;threads + memory&lt;br/&gt;+ optional GPU capacity&lt;br/&gt;available?"}
     check -- yes --&gt; reserve["Reserve"]
     check -- "no, but satisfiable later" --&gt; wait["Queue &amp; wait&lt;br/&gt;(holder diagnostics,&lt;br/&gt;FIFO-gated queue)"]
     wait --&gt; check
     check -- "impossible request&lt;br/&gt;(group above declared capacity)" --&gt; fastfail["Fail fast:&lt;br/&gt;ResourceGroupExhausted&lt;br/&gt;names the rule"]
     reserve --&gt; run["Execute job"]
-    run --&gt; release["Release resources&lt;br/&gt;(success · failure · timeout)"]
+    run --&gt; release["Release resources&lt;br/&gt;(success · failure · timeout · cancel)"]
     release --&gt; ready</code></pre>
 <p>Resources are declarative (<code>threads</code>, <code>memory</code>, custom <code>[resource_groups]</code>
 pools) and enforced per job. GPU declarations are mapped to cluster scheduler
 directives by most backends — the per-backend specifics (GCP Batch and
 Tencent Batch do not map GPU; LSF maps only <code>resources.gpu</code>) live in the
-<a href="../execution-backends/#gpu-mapping">execution backends</a> reference — but they
-are metadata on the local path, where the pool tracks no GPU capacity.
+<a href="../execution-backends/#gpu-mapping">execution backends</a> reference. On the
+local path they are metadata by default; <code>--max-gpus N</code> /
+<code>OXO_FLOW_MAX_GPUS=N</code> enables a capacity-level GPU pool (demand is
+<code>max(resources.gpu, resources.gpu_spec.count)</code>, reservation is
+<code>min(demand, N)</code>, and an over-capacity rule runs alone). Without it the pool
+tracks no GPU capacity.
 <code>threads &lt;= 1</code> is the documented "unset" sentinel, and every runtime read
 goes through <code>effective_threads()</code> / <code>effective_memory()</code> so defaults,
 profiles, and cluster profiles compose deterministically.</p>
