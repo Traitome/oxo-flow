@@ -200,6 +200,51 @@ The classification is read-only: it never writes to the checkpoint or
 records baselines on disk. When the workflow file is missing or no longer
 parses, the section degrades to the plain completed/failed listing.
 
+### Orphaned completions
+
+A [`sample_pattern`](../reference/workflow-format.md) discovery domain is
+re-derived from disk on every plan. The checkpoint persists the domain the
+completion records were built from (`sample_pattern_domains`, unioned per
+declared pattern), so `status` can tell when a sample file has disappeared:
+the instance drops out of the current plan, but the checkpoint keeps
+claiming it completed and its recorded output stays on disk. Instead of
+silently listing it under `Completed rules`, `status` reports it on stderr
+(in `--json` mode too, keeping stdout one document) and in the additive
+`orphaned_completions` JSON key:
+
+```
+Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
+```
+
+```json
+"orphaned_completions": [
+  {
+    "rule": "count_auto-discovered_b",
+    "sample": "b",
+    "pattern": "data/{sample}.txt",
+    "outputs": ["res/b.count"]
+  }
+]
+```
+
+The key appears only when at least one completion is orphaned — an
+unchanged domain writes nothing. `outputs` lists the rule's recorded
+declared outputs and stays an empty array when the checkpoint has no output
+manifest for it (unknown is never fabricated). Nothing is ever deleted:
+restoring the sample file clears the report and, when its content changed,
+the existing input-manifest invalidation re-executes the rule
+(see [Input changes and manifest invalidation](run.md#input-changes-and-manifest-invalidation)).
+Because the persisted domain is a union, the report survives later runs
+until the completion claim is resolved. Checkpoints written before this
+field existed load with no recorded domain, so they report nothing until
+the next `run` records one. When every sample file is gone the workflow can
+no longer expand (an empty `{sample}` domain must not run with the
+placeholder unbound), and `run`/`dry-run` fail loudly; `status` still
+reports every recorded discovery completion from the persisted domain
+rather than listing them as current work.
+
 With `--timing`, the rule list is replaced by a wall-time view (slowest
 first):
 
@@ -251,7 +296,10 @@ appear whenever the file's modification time can be read —
 see [Snapshot freshness](#snapshot-freshness). `staleness` appears
 whenever the workflow file can be loaded for classification **and** at
 least one completed rule would re-run (see
-[Staleness reasons](#staleness-reasons)). `skipped_by_when` appears only
+[Staleness reasons](#staleness-reasons)). `orphaned_completions` appears
+only when a previously discovered sample is gone from the
+`sample_pattern` domain (see [Orphaned completions](#orphaned-completions)).
+`skipped_by_when` appears only
 when at least one `failed_rules` entry is actually when-gated-off; the
 verdicts themselves live in the checkpoint file's `when_verdicts` map and
 are not duplicated into the JSON.
@@ -323,6 +371,11 @@ The checkpoint file is JSON with the following structure:
       { "path": "aligned/S1.bam", "size": 1048576, "sha256": "sha256:7c1d…" }
     ]
   },
+  "sample_pattern_domains": {
+    "data/{sample}.txt": [
+      [["sample", "S1"]], [["sample", "S2"]]
+    ]
+  },
   "tombstones": {
     "align": ["aligned/S1.bam"]
   },
@@ -368,6 +421,11 @@ hash — recorded independently of `--provenance`. `resume` verifies this
 manifest before reusing a completed rule; an entry without a `sha256`
 (over-cap or non-regular output) is unverified. See
 [Output manifests and strict resume verification](run.md#output-manifests-and-strict-resume-verification).
+`sample_pattern_domains` records, per declared `sample_pattern`, the
+samples the filesystem scan discovered (persisted canonically as
+key-sorted wildcard combos and unioned across runs) — the record that lets
+`status`, `dry-run`, and `run` name completions whose sample file has
+vanished. See [Orphaned completions](#orphaned-completions).
 `tombstones` lists
 outputs of [`temporary`](run.md#temporary-rules-temporary-true)
 rules — and of transform map rules whose chunk files a

@@ -1638,6 +1638,32 @@ their outputs rebuild in the same run.
   reuses everything); changes made before that baseline cannot be
   detected.
 
+### Vanished sample files (orphaned completions)
+
+A [`sample_pattern`](../reference/workflow-format.md) discovery domain is
+re-derived from disk on every run. Deleting a sample file therefore drops
+its rule instances from the plan, but the checkpoint would otherwise keep
+claiming them completed with their outputs still on disk. `run` persists
+the discovered domain in the checkpoint (`sample_pattern_domains`, unioned
+per declared pattern) and, on every invocation, compares it with the
+current scan: completions whose sample vanished are reported instead of
+silently disappearing from the plan:
+
+```
+Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
+```
+
+Outputs are never deleted automatically. Restoring the sample file clears
+the report; when its content changed, the normal input-manifest
+invalidation above re-executes the rule. A `--target`/`--from-rule` subset
+or a `--samples` filter is not an orphan — only instances absent from the
+full plan and whose sample is gone from the disk scan are reported. The
+same report appears in [`status`](status.md#orphaned-completions) and
+[`dry-run`](dry-run.md#orphaned-sample_pattern-completions), including
+their JSON forms.
+
 ### Output manifests and strict `resume` verification
 
 Every successful rule also records an **output manifest** in the checkpoint

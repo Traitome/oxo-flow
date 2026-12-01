@@ -29,6 +29,7 @@ pub(crate) mod findings;
 mod hooks;
 mod lock_gate;
 mod narrate;
+mod orphans;
 mod overrides;
 mod preflight;
 mod reentry;
@@ -51,6 +52,7 @@ pub(crate) use findings::*;
 pub(crate) use hooks::*;
 pub(crate) use lock_gate::*;
 pub(crate) use narrate::*;
+pub(crate) use orphans::*;
 pub(crate) use overrides::*;
 pub(crate) use preflight::*;
 pub(crate) use reentry::*;
@@ -405,6 +407,12 @@ async fn run_command_inner(
     let mut config =
         WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback)
             .with_context(|| format!("failed to parse {}", workflow.display()))?;
+
+    // ── sample_pattern discovery domain (issue #1486 A2) ────────────────
+    // Captured BEFORE `--samples` filtering, which prunes `sample_groups`:
+    // the domain describes the disk scan, not this invocation's subset, and
+    // it is what the checkpoint persists for orphaned-completion reporting.
+    let sample_discovery = sample_pattern_discovery(&config);
 
     // ── Metadata contract gate (issue #1368) ─────────────────────────────
     // Evaluated on the AS-AUTHORED config, before `--samples` filtering (a
@@ -827,6 +835,22 @@ async fn run_command_inner(
     }
     let checkpoint: Arc<Mutex<CheckpointState>> = Arc::new(Mutex::new(loaded_checkpoint));
 
+    // ── Orphaned sample_pattern completions (issue #1486 A2) ────────────
+    // A sample file deleted since the last run drops its instance from the
+    // plan, but the checkpoint keeps claiming it completed and its output
+    // stays on disk. Report (never delete) every such completion, comparing
+    // the persisted discovery domain with the current scan. The membership
+    // test uses the FULL DAG — instances merely outside a `--target`
+    // subset are preserved work, not orphans.
+    if let Some(in_current_plan) = full_plan_membership(&dag) {
+        let ck = checkpoint.lock().await;
+        let orphaned = find_orphaned_completions(&ck, sample_discovery.as_ref(), in_current_plan);
+        // Drop the checkpoint guard before narrating: the report reads only
+        // the values copied out above.
+        drop(ck);
+        narrate_orphaned_completions(&orphaned, Some(&run_log));
+    }
+
     // ── Issue #1017: downstream-closure invalidation for --from-rule ─────
     // When the user asks to re-run from a specific rule (`--from-rule X`),
     // every transitive dependent of X must re-execute with X's new outputs —
@@ -909,6 +933,14 @@ async fn run_command_inner(
         // the repo@ref and the checkout's HEAD SHA at parse time. Empty for
         // workflows without repo includes — a no-op in that case.
         ck.set_include_resolutions(&config.include_provenance);
+        // Persist the sample_pattern discovery domain (issue #1486 A2) so a
+        // later run/dry-run/status can name completions whose sample file
+        // vanished from disk instead of silently planning without them.
+        // Union semantics: a vanished sample stays recorded so the report
+        // survives this run; restoring the file clears it naturally.
+        if let Some(discovery) = &sample_discovery {
+            ck.record_sample_pattern_domain(&discovery.pattern, discovery.combos());
+        }
         ck.set_workdir(&absolutize(workdir.as_deref().unwrap_or(&workdir_default))?);
         // Record the per-rule environment-lock identity (issue #1274, design
         // bet 4): the resolved container digest / env lock hash / explicit

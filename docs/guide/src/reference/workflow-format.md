@@ -2807,6 +2807,15 @@ reference the extra paths in each rule;
 [`input_groups`](#input-groups-input_groups) binds additional wildcards
 discovered from files.
 
+The discovered domain is persisted in the checkpoint (`sample_pattern_domains`,
+unioned per declared pattern), so a later `run`/`dry-run`/`status` can tell
+when a sample file has disappeared: the instance leaves the plan while the
+checkpoint keeps claiming it completed and its output stays on disk. Those
+orphaned completions are reported, never deleted automatically — see
+[Orphaned completions](../commands/status.md#orphaned-completions). Restoring
+the file re-admits the sample; a changed input re-executes the rule through
+the input manifest.
+
 ### Merging Multiple Sample Sources
 
 All sample sources are merged into a single `{config.samples_list}`:

@@ -139,6 +139,29 @@ Same-size corruption of an output above the hash cap remains unverified
 (size-only), so strict verification re-runs it; raise the cap for content
 identity, or `--trust-mtime` accepts the size+mtime verdict.
 
+### Orphaned `sample_pattern` completions
+
+`resume` re-plans from the workflow recorded in the checkpoint, which
+re-derives a [`sample_pattern`](../reference/workflow-format.md) discovery
+domain from disk. The checkpoint persists the domain its completion records
+were built from, so a sample file deleted since the original run drops its
+instance from the resumed plan while the checkpoint keeps claiming it
+completed. The delegated run loop prints a warning naming every such
+orphaned instance and its recorded output path (nothing is deleted
+automatically) — the same report `status` and `dry-run` show:
+
+```
+Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+```
+
+Restoring the sample file re-admits the instance; when its content changed,
+the ordinary input-manifest invalidation re-executes the rule. The persisted
+domain is a union across runs, so the warning survives resumes until the
+completion claim is resolved. See
+[Orphaned completions](status.md#orphaned-completions) for the JSON field
+and the full semantics.
+
 ### Checkpoint format version
 
 Every checkpoint records a `checkpoint_format_version` marker. If the version

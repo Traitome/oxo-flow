@@ -245,6 +245,43 @@ and the actual run stay identical. See
 [`run`](run.md#temporary-rules-temporary-true) for the execution-side
 semantics.
 
+### Orphaned `sample_pattern` completions
+
+A [`sample_pattern`](../reference/workflow-format.md) discovery domain is
+re-derived from disk on every preview. The checkpoint remembers the domain
+its completion records were built from, so when a sample file disappears
+the instance leaves the plan while the checkpoint keeps claiming it
+completed and its output stays on disk. dry-run reports each such orphan
+on stderr and, with `--json`, in the additive top-level
+`orphaned_completions` array (present only when non-empty):
+
+```
+Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
+```
+
+```json
+"orphaned_completions": [
+  {
+    "rule": "count_auto-discovered_b",
+    "sample": "b",
+    "pattern": "data/{sample}.txt",
+    "outputs": ["res/b.count"]
+  }
+]
+```
+
+`outputs` lists the recorded declared outputs and is empty when the
+checkpoint has no output manifest for the rule. Nothing is deleted — the
+preview is still read-only. `--samples` filtering does not count as
+vanishing: the domain is captured from the disk scan before the filter, so
+samples merely excluded from this preview stay quiet. Restoring the sample
+file clears the report and, with changed content, triggers the ordinary
+input-manifest re-execution. See
+[Orphaned completions](status.md#orphaned-completions) for the same report
+in `status`.
+
 The preview is strictly read-only and never mutates the checkpoint; it is
 orthogonal to `run --rerun` (which forces execution) — the preview only
 **predicts**, it changes no execution semantics. With `--json` the same
@@ -266,7 +303,9 @@ prediction is machine-readable:
 
 Top-level fields: `"profile"` (the `--profile` name, when given) and
 `"reference_builds"` (reference names whose build outputs are missing —
-`--skip-ref-build` empties the list).
+`--skip-ref-build` empties the list). `"orphaned_completions"` appears only
+when a previously discovered sample is gone from the `sample_pattern`
+domain (see [Orphaned `sample_pattern` completions](#orphaned-sample_pattern-completions)).
 
 Pixi manifests declared by pending rules are preflighted exactly like
 `run` does at start-up: every non-skip rule's `pixi = "…"`

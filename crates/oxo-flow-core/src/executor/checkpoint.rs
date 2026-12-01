@@ -892,6 +892,31 @@ pub struct CheckpointState {
     )]
     pub output_pattern_domains: BTreeMap<String, Vec<crate::wildcard::WildcardValues>>,
 
+    /// Samples discovered from the workflow's `sample_pattern` when this
+    /// checkpoint's completion records were built (issue #1486 A2):
+    /// declared pattern → the `{"sample": …}` wildcard combos the filesystem
+    /// scan found. The discovery domain is re-derived from disk on every
+    /// plan, so without this record a sample file that disappears leaves
+    /// `completed_rules` claiming an instance the current plan no longer
+    /// contains — with its stale output still on disk and nothing reported.
+    /// Persisting the domain lets `run`/`dry-run`/`status` name those
+    /// orphaned completions instead of silently planning without them.
+    ///
+    /// Entries are unioned per pattern by [`Self::record_sample_pattern_domain`]
+    /// (a vanished sample stays recorded so the report persists until the
+    /// completion claim is resolved), and serialized canonically through the
+    /// same helpers as [`Self::output_pattern_domains`] — the in-memory
+    /// `WildcardValues` is a `HashMap`, so the key-sorted form keeps
+    /// identical state byte-identical. Legacy checkpoints load with an
+    /// empty map (no orphan reporting until the next run records a domain).
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "serialize_output_pattern_domains",
+        deserialize_with = "deserialize_output_pattern_domains"
+    )]
+    pub sample_pattern_domains: BTreeMap<String, Vec<crate::wildcard::WildcardValues>>,
+
     /// Protected-tree baseline manifests (issue #935): declared tree path
     /// (workdir-relative, normalized) → the file manifest recorded at first
     /// observation. Drift against a baseline is reported by plan/dry-run/run
@@ -1133,6 +1158,7 @@ impl CheckpointState {
             reentries: Vec::new(),
             rule_runs: BTreeMap::new(),
             output_pattern_domains: BTreeMap::new(),
+            sample_pattern_domains: BTreeMap::new(),
             protected_tree_baselines: BTreeMap::new(),
             env_repro_degraded: false,
             repair_record: None,
@@ -1177,6 +1203,34 @@ impl CheckpointState {
         let entry = self
             .output_pattern_domains
             .entry(producer_template.to_string())
+            .or_default();
+        for combo in combos {
+            let key = crate::wildcard::wildcard_combo_key(&combo);
+            if !entry
+                .iter()
+                .any(|e| crate::wildcard::wildcard_combo_key(e) == key)
+            {
+                entry.push(combo);
+            }
+        }
+    }
+
+    /// Record the union of the samples a `sample_pattern` discovery has seen
+    /// so far (issue #1486 A2), keyed by the declared pattern. Union — not
+    /// replacement — so a sample file that disappears stays recorded and the
+    /// orphaned-completion report persists on later surfaces instead of
+    /// vanishing after the first run; restoring the file clears the report
+    /// naturally (the sample is discovered again). Combos are deduped by
+    /// the engine's canonical combo key, so repeated runs converge on the
+    /// same set.
+    pub fn record_sample_pattern_domain(
+        &mut self,
+        pattern: &str,
+        combos: Vec<crate::wildcard::WildcardValues>,
+    ) {
+        let entry = self
+            .sample_pattern_domains
+            .entry(pattern.to_string())
             .or_default();
         for combo in combos {
             let key = crate::wildcard::wildcard_combo_key(&combo);
@@ -1352,6 +1406,7 @@ impl CheckpointState {
         self.skipped_attempts.clear();
         self.reentries.clear();
         self.output_pattern_domains.clear();
+        self.sample_pattern_domains.clear();
         // A foreign checkpoint's protected-tree baselines describe another
         // workflow's view of the shared workdir (issue #935) — same reasoning
         // as `input_manifests` above.
@@ -5883,6 +5938,66 @@ mod optional_tests {
             serde_json::from_str(r#"{"completed_rules":[],"failed_rules":[],"benchmarks":{}}"#)
                 .unwrap();
         assert!(legacy.output_pattern_domains.is_empty());
+    }
+
+    #[test]
+    fn sample_pattern_domains_roundtrip_union_and_legacy() {
+        // issue #1486 A2: the discovered sample_pattern domain persists so a
+        // vanished sample is reported instead of silently dropped from the
+        // plan. Union semantics keep a vanished sample recorded across
+        // later runs; the serialized form is the shared canonical
+        // combos-as-sorted-pairs shape; legacy checkpoints load empty.
+        use crate::wildcard::WildcardValues;
+
+        let combo = |sample: &str| {
+            let mut values = WildcardValues::new();
+            values.insert("sample".to_string(), sample.to_string());
+            values
+        };
+
+        let mut state = CheckpointState::new();
+        assert!(state.sample_pattern_domains.is_empty());
+        state.record_sample_pattern_domain(
+            "data/{sample}.txt",
+            vec![combo("a"), combo("b"), combo("c")],
+        );
+        // Same combos again are a no-op; a later narrower discovery keeps
+        // the vanished sample so the orphan report survives reruns.
+        state.record_sample_pattern_domain("data/{sample}.txt", vec![combo("a"), combo("c")]);
+        let stored = state
+            .sample_pattern_domains
+            .get("data/{sample}.txt")
+            .unwrap();
+        assert_eq!(stored.len(), 3, "union keeps the vanished sample 'b'");
+        let mut samples: Vec<&str> = stored
+            .iter()
+            .filter_map(|values| values.get("sample").map(String::as_str))
+            .collect();
+        samples.sort_unstable();
+        assert_eq!(samples, ["a", "b", "c"]);
+
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains("sample_pattern_domains"));
+        // Canonical wire form: combo pairs sorted by key, combos sorted.
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            wire["sample_pattern_domains"]["data/{sample}.txt"],
+            serde_json::json!([[["sample", "a"]], [["sample", "b"]], [["sample", "c"]]])
+        );
+        let loaded: CheckpointState = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.sample_pattern_domains, state.sample_pattern_domains);
+
+        // Legacy checkpoints (written before this field existed) load with
+        // an empty map — no orphan reporting until a run records a domain.
+        let legacy: CheckpointState =
+            serde_json::from_str(r#"{"completed_rules":[],"failed_rules":[],"benchmarks":{}}"#)
+                .unwrap();
+        assert!(legacy.sample_pattern_domains.is_empty());
+        // Foreign-workflow adoption drops the recorded domain with the rest
+        // of the reuse records: it describes another workflow's disk.
+        let mut foreign = loaded;
+        foreign.invalidate_reuse_records();
+        assert!(foreign.sample_pattern_domains.is_empty());
     }
 
     #[test]

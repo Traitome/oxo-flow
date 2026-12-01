@@ -161,6 +161,91 @@ pub(crate) fn parallel_display_order(
     Ok(ordered)
 }
 
+/// Read-only plan view for `status` (issues #432(c) and #1486 A2).
+pub(crate) struct WorkflowPlanView {
+    /// "Why would this COMPLETED rule re-run" reasons, empty when the
+    /// answer cannot be computed.
+    pub reasons: std::collections::BTreeMap<String, (String, String)>,
+    /// The current instance-level plan and its `sample_pattern` discovery
+    /// domain. `None` when the plan cannot be derived (workflow missing or
+    /// unparsable, no completed rules) — the caller then skips the orphan
+    /// report instead of labeling preserved work orphaned on an unknown plan.
+    pub plan: Option<WorkflowPlan>,
+}
+
+/// The current expanded plan `status` compares checkpoint completions
+/// against.
+pub(crate) struct WorkflowPlan {
+    /// Every instance name the current workflow plans (full DAG, no target).
+    pub instances: std::collections::HashSet<String>,
+    /// The workflow's current `sample_pattern` discovery domain, if any.
+    pub discovery: Option<SamplePatternDiscovery>,
+}
+
+impl WorkflowPlanView {
+    fn unavailable() -> Self {
+        Self {
+            reasons: std::collections::BTreeMap::new(),
+            plan: None,
+        }
+    }
+}
+
+/// Derive the expanded (instance-level) plan from a parsed workflow.
+///
+/// The staleness classification deliberately runs on the template DAG, but
+/// checkpoint completion records are per-instance (`count_auto-discovered_b`),
+/// so the orphan report needs the expanded DAG. `apply_defaults` mirrors
+/// `run`/`dry-run` (parse-time discovery already populated the sample
+/// groups). An expansion error yields `None` — an unknown plan must never
+/// label preserved work orphaned — except the empty-`sample_pattern`-domain
+/// failure, where the plan is empty by construction and the callers still
+/// need the discovery view to report the vanished samples.
+fn compute_current_plan(config: &WorkflowConfig) -> Option<WorkflowPlan> {
+    let discovery = sample_pattern_discovery(config);
+    let mut expanded = config.clone();
+    expanded.apply_defaults();
+    if let Err(error) = expanded.expand_wildcards() {
+        // An empty `sample_pattern` domain makes expansion fail closed (a
+        // `{sample}` rule must not run with the placeholder unbound). The
+        // plan is then empty by construction, not unknown: keep the
+        // discovery view so completions whose sample files are all gone are
+        // still reported instead of falling silent.
+        if discovery
+            .as_ref()
+            .is_some_and(|discovery| discovery.samples.is_empty())
+        {
+            return Some(WorkflowPlan {
+                instances: std::collections::HashSet::new(),
+                discovery,
+            });
+        }
+        tracing::debug!(error = %error, "status: cannot expand the workflow for orphan detection");
+        return None;
+    }
+    let dag = match WorkflowDag::from_rules_with_config(
+        &expanded.rules,
+        &config_placeholder_values(&expanded.config),
+    ) {
+        Ok(dag) => dag,
+        Err(error) => {
+            tracing::debug!(error = %error, "status: cannot build the current plan for orphan detection");
+            return None;
+        }
+    };
+    let instances = match dag.execution_order() {
+        Ok(order) => order.into_iter().collect(),
+        Err(error) => {
+            tracing::debug!(error = %error, "status: cannot order the current plan for orphan detection");
+            return None;
+        }
+    };
+    Some(WorkflowPlan {
+        instances,
+        discovery,
+    })
+}
+
 /// Per-rule staleness reasons for `status` (issue #432(c)).
 ///
 /// Answers "why will this rule re-run?" with the SAME classification the
@@ -168,43 +253,45 @@ pub(crate) fn parallel_display_order(
 /// checkpoint and running the shared invalidation detection on a throwaway
 /// state clone (detection mutates the state it is given).
 ///
-/// Returns an empty map when the answer cannot be computed — workflow file
+/// Reasons are empty when the answer cannot be computed — workflow file
 /// missing/moved, config no longer parses, or no completed rules — so the
-/// caller degrades to the plain listing instead of failing.
-#[allow(clippy::type_complexity)]
+/// caller degrades to the plain listing instead of failing. The instance
+/// plan (and its discovery domain) is returned alongside for the orphaned
+/// `sample_pattern` completion report.
 pub(crate) fn compute_staleness_reasons(
     state: &CheckpointState,
     checkpoint_path: &std::path::Path,
-) -> std::collections::BTreeMap<String, (String, String)> {
+) -> WorkflowPlanView {
     use crate::commands::run_preview::RuleStatus;
     let mut reasons = std::collections::BTreeMap::new();
     if state.completed_rules.is_empty() {
-        return reasons;
+        return WorkflowPlanView::unavailable();
     }
     let Some(workflow_path) = state.workflow_path.as_ref() else {
-        return reasons;
+        return WorkflowPlanView::unavailable();
     };
     let workflow = std::path::PathBuf::from(workflow_path);
     if !workflow.exists() {
-        return reasons;
+        return WorkflowPlanView::unavailable();
     }
     let Ok(config) = WorkflowConfig::from_file(&workflow) else {
-        return reasons;
+        return WorkflowPlanView::unavailable();
     };
+    let plan = compute_current_plan(&config);
     let workflow_dir = oxo_flow_core::parent_dir(&workflow).to_path_buf();
     let Ok(dag) = WorkflowDag::from_rules_with_config(
         &config.rules,
         &config_placeholder_values(&config.config),
     ) else {
-        return reasons;
+        return WorkflowPlanView { reasons, plan };
     };
     let Ok(raw_order) = dag.execution_order() else {
-        return reasons;
+        return WorkflowPlanView { reasons, plan };
     };
     let order_set: std::collections::HashSet<String> = raw_order.into_iter().collect();
     let mut order: Vec<String> = Vec::new();
     let Ok(groups) = dag.parallel_groups() else {
-        return reasons;
+        return WorkflowPlanView { reasons, plan };
     };
     for group in groups {
         let mut level: Vec<String> = group
@@ -300,7 +387,7 @@ pub(crate) fn compute_staleness_reasons(
         };
         reasons.insert(entry.name.clone(), (reason, detail));
     }
-    reasons
+    WorkflowPlanView { reasons, plan }
 }
 
 /// Split the checkpoint's failed rules into real failures and rules whose
@@ -498,7 +585,24 @@ async fn handle_status_inner(
     // Best-effort: needs the workflow file recorded in the checkpoint plus
     // a current config; when either is missing the section degrades to the
     // plain completed/failed listing below.
-    let staleness = compute_staleness_reasons(&state, &checkpoint_path);
+    let workflow_view = compute_staleness_reasons(&state, &checkpoint_path);
+    let staleness = workflow_view.reasons;
+    // ── Orphaned sample_pattern completions (issue #1486 A2) ────────────
+    // A completed instance whose sample file vanished from the discovery
+    // domain is no longer in the current plan; its recorded output is left
+    // on disk (never deleted). Reporting it keeps the completed list from
+    // reading as "everything up to date".
+    let orphaned = match &workflow_view.plan {
+        Some(plan) => find_orphaned_completions(&state, plan.discovery.as_ref(), |name| {
+            plan.instances.contains(name)
+        }),
+        None => Vec::new(),
+    };
+    let orphaned_json = (!orphaned.is_empty()).then(|| orphaned_completions_json(&orphaned));
+    // Report on stderr in BOTH modes: `--json` keeps stdout a single
+    // document, while the human warning (and the run-log copy under run)
+    // still reaches an operator watching the console.
+    narrate_orphaned_completions(&orphaned, None);
     let staleness_json: Option<serde_json::Map<String, serde_json::Value>> = if staleness.is_empty()
     {
         None
@@ -543,6 +647,13 @@ async fn handle_status_inner(
         }
         if let Some(map) = staleness_json {
             output["staleness"] = serde_json::Value::Object(map);
+        }
+        // Issue #1486 A2: completed instances whose sample file vanished
+        // from the sample_pattern discovery domain. Additive and present
+        // only when non-empty, so an unchanged checkpoint keeps its exact
+        // prior bytes.
+        if let Some(orphaned) = orphaned_json {
+            output["orphaned_completions"] = orphaned;
         }
         if timing {
             let (timings, total) = rule_timings(&state);
