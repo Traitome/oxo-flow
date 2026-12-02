@@ -263,5 +263,5 @@ oxo-flow lock --check --json my_pipeline.oxoflow
   workflow lock is not bundled automatically
 - [`environment-system`](../reference/environment-system.md) — how the
   per-rule environment identity is derived
-- [`workflow-format`](../reference/workflow-format.md#engine--runtime-disk-pressure-guard)
+- [`workflow-format`](../reference/workflow-format.md#engine-runtime-disk-pressure-guard)
   — `[engine] locked`

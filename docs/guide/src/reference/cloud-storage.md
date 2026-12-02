@@ -130,8 +130,8 @@ threads = 2
 ## Azure Blob Storage
 
 The Azure backend speaks the Azure Blob Storage REST API directly through
-`reqwest` with HMAC-SHA256 request signing — no Azure SDK dependency
-. All credentials are resolved **from environment variables
+`reqwest` with HMAC-SHA256 request signing — no Azure SDK dependency.
+All credentials are resolved **from environment variables
 only**.
 
 ### Credential Setup

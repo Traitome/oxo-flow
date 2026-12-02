@@ -1,6 +1,6 @@
 # Experiment-Control Paired Variant Calling
 
-This guide shows how to use the `[[pairs]]` feature  to run an experiment-control paired variant pipeline.
+This guide shows how to use the `[[pairs]]` feature to run an experiment-control paired variant pipeline.
 
 ## Problem
 

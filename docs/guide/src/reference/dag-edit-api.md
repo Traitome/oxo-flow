@@ -368,7 +368,6 @@ builds the DAG with parsed config values on every edit, so a cycle introduced
 via `depends_on` edits surfaces immediately as `success: false` with the
 `DAG error:` ([E006](./glossary.md#diagnostic-codes)) message in `validation_errors` (the edit is rolled back
 atomically). See [DAG Engine](./dag-engine.md).
-
 - **TOML round-tripping preserves formatting.** Edits mutate the parsed TOML document in place (`toml_edit`), so the author's comments and formatting survive every edit; the document is never re-serialized through the canonical `format::format_workflow`.
 - **Undo/redo is in-memory, identity-scoped, and bounded.** Stacks are keyed by (acting identity, pipeline id), capped at 50 transitions each and 256 stacks process-wide (LRU), and live only for the duration of the server process. They do not persist across server restarts; undo/redo after a restart fails closed with `409 EDIT_HISTORY_UNAVAILABLE` (see [History scope, caps, and lifetime](#history-scope-caps-and-lifetime)).
 

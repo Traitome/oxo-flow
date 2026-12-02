@@ -1078,7 +1078,7 @@ This precedence is the execution precedence, not just a listing convenience:
 the winning spec onto each rule before scheduling, and `env list` / `env check`
 call the same resolver — so a rule declaring both an `env_group` and an inline
 `environment` is reported AND executed with the group's backend. (Before
- the listing honored the group while execution silently used the
+the listing honored the group while execution silently used the
 inline spec.) The web editor's rule summaries and DAG canvas resolve each
 rule's environment through the same `resolve_environment`, so
 the canvas paints the `env_group` backend the run executes rather than the
@@ -4240,8 +4240,7 @@ Every Hold is also emitted as a structured execution event
 (`{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,
 "threshold_mb":…,"in_flight":…}`) when it engages, once per parked grace
 round, and as a heartbeat on each measurement tick while it persists — so
-a JSON monitor can distinguish a disk-stalled run from a wedged one
-.
+a JSON monitor can distinguish a disk-stalled run from a wedged one.
 
 The abort message explains recovery: free space manually (delete
 intermediates or run `oxo-flow clean`), then `oxo-flow resume` from the
@@ -4272,8 +4271,7 @@ Notes:
   be satisfied and is called out explicitly — still as a warning, because
   the same configured thresholds are the documented way to simulate a full
   disk in tests. `dry-run` prints the same feasibility preflight at its
-  base directory (named in the message) without changing its exit code
-.
+  base directory (named in the message) without changing its exit code.
 - The park/abort window is tunable via environment:
   `OXO_FLOW_DISK_TICK_SECS` (seconds between measurements while parked,
   default 60) and `OXO_FLOW_DISK_HOLD_ROUNDS` (grace park rounds before

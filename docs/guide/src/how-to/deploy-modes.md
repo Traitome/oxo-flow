@@ -89,7 +89,7 @@ the **Users** page (or `POST /api/users`) carry a bcrypt-hashed password in
 the database and sign in through the same `/api/auth/login` endpoint.
 State-changing requests write an audit entry visible on the **Audit** page
 or through `GET /api/audit`, with the acting user and recorded outcome. The
-entry's durability is explicit per action :
+entry's durability is explicit per action:
 
 - **Security-relevant actions** — authentication attempts, user/role
   changes, machine-key changes, run creation and lifecycle control,
@@ -148,7 +148,7 @@ chain is stored in the same database as `audit_logs`:
   instances before treating verification as clean, or accept the findings as
   the honest record of un-chained writes.
 
-See [Web System Architecture → Hash-chained audit trail](../reference/web-system-architecture.md#hash-chained-audit-trail-issue-1372)
+See [Web System Architecture → Hash-chained audit trail](../reference/web-system-architecture.md#hash-chained-audit-trail)
 and the [`audit` command reference](../commands/audit.md).
 
 **Workspace isolation**:
@@ -395,7 +395,7 @@ server process's cwd):
   (the spawned CLI runs here; the workflow snapshot, checkpoint, logs,
   outputs, and envs live under it). Every create request — including for a
   saved pipeline — gets a fresh directory, so a later run can never
-  overwrite an earlier run's artifacts ); only
+  overwrite an earlier run's artifacts); only
   `retry`/`resume-checkpoint` continue their predecessor's directory.
 - `users/<username>/pipelines/<pipeline_id>/` — legacy earlier run
   workdir. New creates no longer use it, but retrying or resuming a run

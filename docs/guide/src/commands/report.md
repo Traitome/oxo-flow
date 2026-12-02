@@ -636,8 +636,8 @@ partial sum is never presented as a full one.
 
 #### Cost accrual
 
-When the checkpoint's workflow declared a `[resource_budget] max_cost` table
-, the ledger prices its own recorded metrics against the
+When the checkpoint's workflow declared a `[resource_budget] max_cost` table,
+the ledger prices its own recorded metrics against the
 operator's declared rates and adds two objects to the JSON document (and a
 column group to the CSV — see [CSV format](#csv-format)):
 

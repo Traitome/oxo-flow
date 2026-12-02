@@ -4,6 +4,22 @@ All notable changes to the oxo-flow VS Code extension are documented here.
 The extension version is kept in lockstep with the oxo-flow project version
 (see the project-level `CHANGELOG.md` for engine changes).
 
+## 0.29.0 – 0.32.0
+
+- **Apply Reviewed Repair** — new `oxo-flow.applyRepair` command: pick a
+  terminal failed run's checkpoint, then the reviewed patch, and shell the
+  CLI's `run <workflow> --apply-patch <patch>` path; the extension never
+  writes the workflow itself (#1364).
+- **AI drafts are validated before writing** — a model-generated pipeline
+  is staged as a sibling snapshot, grounded through `oxo-flow validate`,
+  and written only after validation passes; a rejected draft is surfaced
+  and leaves the destination untouched (UX-08, #1150).
+- **Unsaved buffers are diagnosed** — background diagnostics and the
+  Validate/Lint commands analyze the in-editor buffer through the same
+  snapshot mechanism when the document is dirty, and emit an explicit
+  refusal if the snapshot cannot be created instead of reporting stale
+  saved-file findings (UX-08, #1150).
+
 ## 0.28.0
 
 - Refactor wave: shared `pipelineSlug` / `parseCliVersion` helpers, one

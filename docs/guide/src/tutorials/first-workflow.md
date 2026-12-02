@@ -8,7 +8,7 @@ This tutorial walks you through building a realistic bioinformatics workflow fro
 
 - [oxo-flow installed](./installation.md)
 - Paired-end FASTQ files (or the willingness to create test files)
-- **conda** or **mamba** available for environment management. 
+- **conda** or **mamba** available for environment management.
     - *If you don't have either, we recommend [Miniforge3](https://github.com/conda-forge/miniforge#miniforge3), which includes both conda and mamba.*
 
 ---
@@ -186,7 +186,7 @@ graph TD
 
 ---
 
-## 5. Prepare Test Data
+## 5. Prepare test data
 
 For this tutorial, create minimal test files so oxo-flow has something to
 process. They must be *parseable* FASTQ — 4 lines per record with the

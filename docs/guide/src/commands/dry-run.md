@@ -357,8 +357,6 @@ exit non-zero **after** the JSON document is printed; warnings keep exit
 schema-less metadata table only produces warnings. The section is
 evaluated on the as-authored workflow, before `--samples` filtering.
 
-
-
 `--json` also emits the **execution-plan surface** at the top level
 (`schema_version: 1`) — the structured mirror of the human stderr plan,
 for CI scripts and tooling that today grep the colored text:

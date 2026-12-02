@@ -4,9 +4,9 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.25.x  | Active             |
-| 0.24.x  | Security fixes     |
-| < 0.24  | No longer supported |
+| 0.32.x  | Active             |
+| 0.31.x  | Security fixes     |
+| < 0.31  | No longer supported |
 
 ## Reporting a Vulnerability
 

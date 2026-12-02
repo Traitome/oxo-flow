@@ -74,7 +74,7 @@ keys matching nothing declared keep the literal spelling.
 | `--background` / `--detach` | — | — | Detach the run into a background process and exit 0 immediately (see [Background runs (--background)](#background-runs-background)); `--detach` is an alias |
 | `--allow-protected-drift` | — | — | Proceed despite protected-tree drift: when `[engine]` `protected_data_trees` baselines no longer match the tree on disk, `run` refuses to execute; this flag is the explicit operator override to run anyway (see [Protected data trees](#protected-data-trees-protected_data_trees)) |
 | `--strict-envs` | — | — | Hard-fail on environment setup errors instead of using the graceful pixi stale-lock fallback (see [Stale pixi.lock fallback](#stale-pixilock-fallback)) — for GxP-style deployments that must never run on a re-solved environment |
-| `--locked` | — | — | Enforce the workflow lock: verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's `[engine] locked = true` key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see [Workflow lock](#workflow-lock---locked)) |
+| `--locked` | — | — | Enforce the workflow lock: verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's `[engine] locked = true` key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see [Workflow lock](#workflow-lock-locked)) |
 | `--verbose` | `-v` | — | Enable debug-level logging |
 | `--quiet` | — | — | Suppress informational output — progress rendering, DAG listings, and per-rule completion lines are omitted; errors, warnings, and machine-readable output (`--json`) are unaffected |
 | `--no-color` | — | — | Disable colored output (also honors the `NO_COLOR` environment variable) |
@@ -427,8 +427,8 @@ max_threads = 16
 max_memory = "32G"
 ```
 
-The same section can cap **spend** with an optional `max_cost` table
-: it accrues cost from the resource ledger using user-declared
+The same section can cap **spend** with an optional `max_cost` table:
+it accrues cost from the resource ledger using user-declared
 rates and stops scheduling new ready rules once the cap is reached.
 
 ```toml
@@ -951,8 +951,8 @@ documented validate → dry-run → run path catches it first.
 ### Unbound reserved placeholders fail at plan time
 
 `run` and `dry-run` also reject, **before the DAG is built**, a rule that
-references an engine-reserved placeholder it declares nothing for
-: `{log}`/`{log[0]}` without `log =`, `{memory}` without
+references an engine-reserved placeholder it declares nothing for:
+`{log}`/`{log[0]}` without `log =`, `{memory}` without
 memory, `{chunks}` outside a transform combine shell, or a
 `{values.<name>}` reference no `[[values]]` table or fan-out binding of
 the rule supplies (`envvars` values, string parameter values, and the
@@ -1378,7 +1378,7 @@ section lists one row per include. See
 ### Environment-lock identity in the checkpoint
 
 Every run records a per-rule **environment-lock identity** in the checkpoint
-(`env_lock_identity`, keyed by rule name; ). It is a self-describing
+(`env_lock_identity`, keyed by rule name). It is a self-describing
 `"<kind>|<value>"` string a caller can compare across hosts:
 
 - container backends (`docker`/`singularity`) record the resolved image
@@ -1727,8 +1727,8 @@ their JSON forms.
 
 ### Output manifests and strict `resume` verification
 
-Every successful rule also records an **output manifest** in the checkpoint
-: each expanded declared output path with its size and, for
+Every successful rule also records an **output manifest** in the checkpoint:
+each expanded declared output path with its size and, for
 regular files up to `OXO_FLOW_MANIFEST_HASH_MAX_BYTES` (default 64 MiB), a
 `sha256` content hash. It is written by both the local executor and the
 cluster settle hook and does **not** require `--provenance` — the previous
@@ -1985,8 +1985,8 @@ implementation. Two caveats to note:
   the submit host's environment into a job at all: a cloud job's environment
   is the container image's own `ENV`, the declared `envvars`, and the
   `OXO_FLOW_SENSITIVE_<n>` secret references — never the operator's ambient
-  environment (pinned per backend by the cloud-dispatch boundary tests,
-  ). A future change that adds env forwarding to any of them must
+  environment (pinned per backend by the cloud-dispatch boundary tests).
+  A future change that adds env forwarding to any of them must
   re-admit the declared variables through this same policy rather than
   passing the ambient environment through. Locally executed
   `docker`/`singularity` rules do run under the allowlist (their CLI wrapper
@@ -2183,8 +2183,8 @@ auto-detect).
 
 ## Reviewed-patch repair (`--apply-patch`)
 
-`--apply-patch <FILE>` is the **surface-agnostic** half of the repair loop
-. Where `--ai-recover` lets the model diagnose and propose a fix,
+`--apply-patch <FILE>` is the **surface-agnostic** half of the repair loop.
+Where `--ai-recover` lets the model diagnose and propose a fix,
 `--apply-patch` supplies the fix directly: `FILE` is a complete, already-repaired
 `.oxoflow` document (typically reviewed by a human or produced by another tool
 such as the web UI or an editor), and the CLI applies it verbatim. There is no

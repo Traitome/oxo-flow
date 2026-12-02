@@ -187,12 +187,12 @@ title bar.
 | Clean Outputs… | `oxo-flow clean <file> -n` preview → confirmation → `--force` (optionally `--orphans`) |
 | Generate Pipeline with AI… | CLI backend: `oxo-flow template "<description>" --ai -o <file>` as a task; editor-model backend: `oxo-flow validate` gate before writing (see [AI pipeline generation](#ai-pipeline-generation)) |
 | Show AI Provider Status | `oxo-flow ai` |
-| Export JSON Schema | `oxo-flow schema > oxo-flow-schema.json` |
+| Export JSON Schema (for Even Better TOML) | `oxo-flow schema > oxo-flow-schema.json` |
 | Open Documentation | opens the guide in the system browser |
 | Open Settings | jumps to `oxo-flow.executablePath` in VS Code settings |
 | Report Issue / Suggest Improvement | opens a pre-filled GitHub issue with sanitized diagnostics (versions, platform, remote, settings, output tail — home paths masked; pipeline content is never attached) |
 
-The core pipeline commands (Run Rule Targets…, Run At Target…, Dry Run,
+The core pipeline commands (Run Pipeline, Run Rule Targets…, Dry Run,
 Validate, Lint, Format Document, Show DAG Graph) surface in the command palette only while an
 `.oxoflow` editor is active, so the palette stays quiet in other files; the
 remaining commands (Resume, Generate with AI, Clean, Status, AI Status,
@@ -226,8 +226,8 @@ the description; for `apply-repair`, the task runs
 
 ### Apply Reviewed Repair (remediation continuity)
 
-**Apply Reviewed Repair…** closes the third surface of the self-healing loop
-: a repair patch a human reviewed — or another surface produced —
+**Apply Reviewed Repair…** closes the third surface of the self-healing loop:
+a repair patch a human reviewed — or another surface produced —
 is applied through the SAME CLI verified-repair path everywhere, so the
 reviewed patch is the thing that actually runs, with the same
 `REPAIR_APPLIED` / `REPAIR_RERUN_*` narration and the same checkpoint

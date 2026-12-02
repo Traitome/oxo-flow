@@ -244,7 +244,7 @@ identity against the pinned one:
 - A changed spec file, module list, or image digest is `LOCK-004`.
 
 See [`lock`](../commands/lock.md) for the document format and drift codes,
-and [run — Workflow lock](../commands/run.md#workflow-lock---locked) for
+and [run — Workflow lock](../commands/run.md#workflow-lock-locked) for
 enforcement.
 
 ## Resolver Order
@@ -413,7 +413,7 @@ generate → execute → verify → use through production code. Tests:
   once unreferenced and older than `--min-age-days`) → documented broken-link
   rebuild.
 - `batch_conda_environment_wraps_with_the_engine_created_env` — regression
-  test for the `batch -e "conda: …"` divergence fixed in.
+  test for the `batch -e "conda: …"` divergence fixed in issue #1155.
 
 The in-process builder-equality test
 `environment::tests::conda_and_mamba_share_one_lifecycle_command_builder`

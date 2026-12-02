@@ -65,7 +65,7 @@ oxo-flow status --timing --json
 
 ---
 
-### Workflow-file arguments
+## Workflow-file arguments
 
 Passing a workflow (`.oxoflow`) file instead of a checkpoint is a common
 mistake — especially mid-run, when the natural instinct is to point `status`
@@ -398,7 +398,7 @@ The checkpoint file is JSON with the following structure:
 into every checkpoint. If the recorded version is **newer** than the running
 engine's, the checkpoint was written by a future build whose format this
 engine cannot prove it understands: `status` still shows the recorded listing
-(inspection is its purpose) but prints a trust warning, while the Execute
+(inspection is its purpose) but prints a trust warning, while the execution
 surfaces (`run`, `--resume-failed`, `resume`) refuse outright — see
 [Checkpoint format version](resume.md#checkpoint-format-version). A checkpoint
 without the marker predates it and is treated as compatible.

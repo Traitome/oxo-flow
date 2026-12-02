@@ -50,7 +50,7 @@ pub trait ExecutorBackend: Send + Sync {
         // elements: SLURM's `{base}_{index}` ids, Kubernetes Indexed Job
         // completion indexes, AWS Batch child job ids, GCP Batch task
         // indexes. PBS/SGE/LSF list only the base id through this
-        // adapter's invocations ( H4)
+        // adapter's invocations (issue #136 H4)
 }
 ```
 
@@ -152,7 +152,7 @@ element-level status: SLURM polls `{base}_{index}` ids, a Kubernetes
 Indexed Job is resolved from its completed/failed completion indexes, AWS
 Batch array elements are their real child job ids, and GCP Batch elements
 are task indexes read with `gcloud batch tasks list`. PBS/LSF/SGE are
-polled by the array base id in this adapter ( H4); their
+polled by the array base id in this adapter (issue #136 H4); their
 expanded element records carry the aggregate verdict's provenance in
 `skip_reason` and no base-level exit code or resource numbers, so an
 array-level verdict is never presented as an independently observed
@@ -176,13 +176,13 @@ unconfirmable scheduler) and covered by mock-scheduler tests, but it has not
 been live-qualified on Kubernetes. **Tencent Batch** has a 2026-11-26 live campaign: a named-env submit reached
 `SUCCEED`, state polling, `DescribeTaskLogs` decoding, and `TerminateJob`
 cancel were verified, and a single-rule engine run exposed the submit-host
-`cd` defect fixed in (cloud commands are stripped or mapped onto
+`cd` defect fixed in PR #1421 (cloud commands are stripped or mapped onto
 `[cluster.volume].mount_root`; arrays fail closed without the volume).
 Array and artifact-pull evidence remains outstanding — see
 [`tencent-batch-live-2026-11-26.md`](../../../superpowers/audits/tencent-batch-live-2026-11-26.md).
 **AWS Batch** and **GCP Batch** are blocked at CLI wrappers with
 mock/wire tests only: the live campaign was not run (no AWS credentials;
-the GCP endpoint was unreachable from the qualification host) is
+the GCP endpoint was unreachable from the qualification host), #1390 is
 closed as not planned for live, and the prerequisites/protocol are in
 [`cloud-live-campaigns-todo-2026-11-26.md`](../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md).
 See the audit ledger before describing any backend as production-ready.

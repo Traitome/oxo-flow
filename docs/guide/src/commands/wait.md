@@ -1,9 +1,9 @@
 # wait
 
 Block until a run in a workdir finishes, then report its outcome. This is
-the native replacement for a poll-for-output-files shell supervisor
- and pairs with [`run --background`](run.md#background-runs-background)
-(or `run --detach`, its alias).
+the native replacement for a poll-for-output-files shell supervisor and
+pairs with [`run --background`](run.md#background-runs-background) (or
+`run --detach`, its alias).
 
 ## Usage
 

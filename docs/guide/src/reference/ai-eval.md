@@ -103,8 +103,6 @@ The deterministic grounding half of the tool layer is additionally
 guarded in CI by `crates/oxo-flow-ai/tests/knowledge_grounding.rs` —
 no API key required, runs on every push.
 
-Capture manifests record git SHA, gold/knowledge hashes, provider/model identity, sampling settings, timestamps, and per-trial metadata so later analysis can be audited and reproduced.
-
 ## Frontier benchmark (cross-path quality/cost)
 
 `eval/frontier/` is a complementary, self-contained benchmark that measures
@@ -125,8 +123,8 @@ with TOML/DAG syntax + structural feedback only), and `full-contract`
 (Arm C: the same path plus a feedback loop over the engine's blocking
 BioTypes, scientific-preflight, and `deep_check` contract findings, enabled
 by `--ai-contract-feedback`; advisory warnings — D003/D004, advisory
-TYPE-008/009/010, and operational SCI advisories — are not fed back, issue — and judges every
-artifact with cumulative deterministic layers: (a) the three static gates
+TYPE-008/009/010, and operational SCI advisories — are not fed back, issue
+#1445 L3c) — and judges every artifact with cumulative deterministic layers: (a) the three static gates
 (`validate`, `dry-run`, `lint`; exit code only), (b) gates plus a
 normalized named-tool fidelity check, and (c) gates + fidelity plus the
 v2 method guard that rejects a declared wrong method (the audit-identified

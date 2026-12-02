@@ -765,7 +765,7 @@ checkpoint whose jobs span two schedulers is reconciled group by group rather
 than sending an id to the wrong scheduler. `--abandon-jobs` cancels the
 recorded live jobs through the backend that owns them, then reruns their
 rules. See
-[resume → Cluster runs](../commands/resume.md#cluster-runs-reattach-or-abandon).
+[resume → Cluster runs](../commands/resume.md#cluster-runs-re-attach-or-abandon).
 
 A plain `run` is NOT a re-attach path: `run --profile` re-plans from the
 checkpoint's completion set and submits whatever is not complete, so after a

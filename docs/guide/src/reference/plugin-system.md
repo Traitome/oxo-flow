@@ -138,7 +138,6 @@ pub struct PluginsConfig {
 }
 ```
 
-
 ## Subprocess Output Contract
 
 oxo-flow avoids shared-library loading (no unsafe code). A `PluginOutput`
@@ -167,7 +166,6 @@ is parsed and logs a one-time warning ("parsed but not executed by this
 version"), and there is no engine-side runner that invokes plugin
 executables or consumes `command_template` yet — the registry API is
 compile-time only.
-
 
 ## See Also
 

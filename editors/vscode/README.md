@@ -78,7 +78,7 @@ engine:
 | `oxo-flow: Clean Outputs…` | Preview → confirm → delete rule outputs (or orphan chunks only) |
 | `oxo-flow: Generate Pipeline with AI…` | `oxo-flow template "<desc>" --ai` |
 | `oxo-flow: Show AI Provider Status` | `oxo-flow ai` status |
-| `oxo-flow: Export JSON Schema` | Writes `oxo-flow-schema.json` for [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml) |
+| `oxo-flow: Export JSON Schema (for Even Better TOML)` | Writes `oxo-flow-schema.json` for [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml) |
 | `oxo-flow: Report Issue / Suggest Improvement` | Pre-filled GitHub issue with sanitized diagnostics |
 
 Keybindings (inside `.oxoflow` files; <kbd>⌘</kbd> on macOS,
@@ -99,8 +99,8 @@ cargo install oxo-flow-cli
 # or grab a release tarball from GitHub Releases
 ```
 
-If the binary is not on your `PATH`, point **oxo-flow: Executable Path**
-(`oxo-flow.executablePath`) at it. Without the CLI you still get syntax
+If the binary is not on your `PATH`, set the `oxo-flow.executablePath`
+setting to point at it. Without the CLI you still get syntax
 highlighting, snippets, completion, and hover docs.
 
 ## Extension Settings

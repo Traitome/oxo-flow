@@ -52,7 +52,7 @@ oxo-flow template 01_hello_world
 # Generate to a specific file
 oxo-flow template 06_rnaseq_quantification -o my_rnaseq.oxoflow
 
-# Generate into a specific directory  
+# Generate into a specific directory
 oxo-flow template 07_wgs_germline -o projects/wgs/
 ```
 

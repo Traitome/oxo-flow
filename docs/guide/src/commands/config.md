@@ -88,7 +88,7 @@ The `config stats` command reports a **dependencies** count. Here's how to inter
 
 ### Dependency Calculation Example
 
-A workflow with **10 rules** and **11 dependencies**:
+A workflow with **5 rules** and **5 dependencies**:
 
 ```
 Rule A ──► Rule B ──► Rule C

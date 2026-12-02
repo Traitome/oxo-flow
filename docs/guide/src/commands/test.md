@@ -101,11 +101,6 @@ the readiness check makes). Gates that reference `{sample}` wildcards or
 `{meta.*}` columns are decided per instance during expansion and cannot
 be judged on the raw workflow file, so those rules keep their findings.
 
-### Exit codes
-
-- `0` — no error-severity findings (warnings do not fail)
-- `1` — validation, lint, or a `D001` script-file finding
-
 ### Machine-readable output
 
 With `--json`, one combined JSON document is emitted on stdout — a `steps`
@@ -161,7 +156,7 @@ oxo-flow test pipeline.oxoflow --deep --json   # CI preflight gate
 
 ## Exit Codes
 
-- `0` — all checks passed
+- `0` — all checks passed (warnings do not fail)
 - `1` — validation, lint, or a `D001` deep-check finding (see above); a
   failed `--run` step or a missing `--output` file also exits `1`
 

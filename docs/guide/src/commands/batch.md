@@ -166,7 +166,6 @@ The `results` entries share the executed-mode shape — `exit_code` and
 - Environment spec format: `conda: env.yaml`, `mamba: env.yaml`, `docker: image:tag`, or `singularity: image.sif` (a bare `-e <name>` selects a conda environment by name)
 - In dry-run, the human-readable preview goes to stderr; with
   `--json-output`/`--json` the same preview is emitted as JSON on stdout
-
 - Generated workflows create one rule per item (`batch_item_1`, `batch_item_2`, ...)
 
 ## Exit Codes

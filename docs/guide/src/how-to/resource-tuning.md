@@ -201,8 +201,8 @@ the budget throttles how much runs at once instead.
 `max_threads`, `max_memory`, and `max_jobs` all cap a rule's *capability* —
 how many threads, how much memory, how many jobs at once. The optional
 `max_cost` table caps *spend* instead: it stops the engine from scheduling
-**new** ready rules once the run's accrued cost reaches the declared amount
-. It is built on the normalized resource ledger
+**new** ready rules once the run's accrued cost reaches the declared amount.
+It is built on the normalized resource ledger
 using **user-declared rates** — never vendor billing, and never a price
 catalog.
 
@@ -368,7 +368,7 @@ oxo-flow emits warnings when disk requirements exceed available space but cannot
 Timeout kills the rule's whole process tree on Unix systems: SIGTERM first,
 then SIGKILL after a 10-second grace window (deepest descendants first).
 
-Solution: Use wrapper script that manages its own cleanup:
+Solution: Use a wrapper script that manages its own cleanup:
 
 ```bash
 #!/bin/bash

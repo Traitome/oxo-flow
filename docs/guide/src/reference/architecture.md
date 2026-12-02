@@ -188,6 +188,13 @@ flowchart TB
     L4 --> L5
 ```
 
+### Layer 1 — Interfaces
+
+| Module | Responsibility |
+|---|---|
+| CLI commands | `run` · `resume` · `dry-run` · `validate` · `graph` · … — argument parsing and presentation only; no engine logic |
+| Web domain handlers | HTTP adapters over the same engine entry points the CLI calls |
+
 ### Layer 2 — Workflow definition
 
 | Module | Responsibility |
@@ -234,7 +241,10 @@ flowchart TB
 | `webhook.rs` | `workflow_started` / `completed` / `failed` notifications |
 | `git.rs` | Workflow-repo clone/pull with mirror fallback; git-ref-as-version |
 | `software_versions.rs` | Tool-version capture for reproducibility statements |
-| `result.rs`, `format.rs`, `plugin.rs`, `stage.rs` | Result registry, output formatting, plugin hooks, metro-map stage inference |
+| `result.rs` | Result registry |
+| `format.rs` | Output formatting |
+| `plugin.rs` | Plugin hooks |
+| `stage.rs` | Metro-map stage inference |
 
 ---
 

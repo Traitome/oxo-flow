@@ -47,7 +47,7 @@ move.
   on this fingerprint; it is an identity label for run-to-run comparison
   — re-deriving it at verify time would need the full invocation context —
   not a verified claim.
-- `oxo-flow provenance verify` now **re-checks the raw content digest**: it
+- `oxo-flow provenance verify` **re-checks the raw content digest**: it
   re-hashes the workflow file named in the checkpoint and compares it with
   the recorded `workflow_content_hash`. A workflow edited after the run is
   a verification finding (exit 1; JSON

@@ -246,7 +246,6 @@ oxo-flow is under active development. The current release (`v0.32.0`) includes t
 
 ---
 
-
 ## How to Cite
 
 If you use oxo-flow in academic research, please cite:

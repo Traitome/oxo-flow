@@ -360,7 +360,7 @@ oxo-flow resume .oxo-flow/checkpoint.json --json
   never pass the freshness gate. On a **cluster** checkpoint
   this holds only for rules whose scheduler job the re-attach could not
   reconcile; a job confirmed completed is adopted instead (see
-  [Cluster runs: re-attach or abandon](#cluster-runs-reattach-or-abandon)).
+  [Cluster runs: re-attach or abandon](#cluster-runs-re-attach-or-abandon)).
 - `--background` / `--detach` detaches the resumed run (see
   [run's Background runs section](run.md#background-runs-background)).
 

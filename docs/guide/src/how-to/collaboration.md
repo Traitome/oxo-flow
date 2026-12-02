@@ -65,7 +65,7 @@ curl -X POST http://localhost:8080/api/pipelines/pipeline-abc/share \
 {
   "share_url": "oxo+http://lab.example.com:8080/share/abc123",
   "access_token": "abc123",
-  "expires_at": "2024-02-12T00:00:00+00:00"
+  "expires_at": "2026-01-11T00:00:00+00:00"
 }
 ```
 
@@ -81,9 +81,12 @@ default, and `oxo+https://` only when you declare a public HTTPS origin:
 - URLs minted before this change (`oxo+https://…`) keep working — the
   import API accepts both schemes.
 
-**Visibility levels** (`link` / `public` — `public` is an alias of `link`)
-are stored on the share record; other values (e.g. `workspace`) are
-rejected with `UNSUPPORTED_VISIBILITY`.
+The share **request**'s `visibility` field accepts only `link` (or its
+alias `public`); any other value — including the pipeline's own
+`workspace` level — is rejected with `UNSUPPORTED_VISIBILITY`, because a
+share token is by construction an anonymous read link. (This is separate
+from the pipeline's own visibility, described under
+[Permissions Model](#permissions-model).)
 The share URL opens a public read-only landing page (see
 [Share Landing Pages](#share-landing-pages) below); programmatic consumption
 goes through the [import API](#import) below.
@@ -122,7 +125,7 @@ accepted on import.
 A simple three-state visibility model (`private`, `workspace`, `link`)
 plus an admin override — enforced by one server-side predicate
 (`domains::workflow::visibility::can_read_pipeline`), documented in the
-[Web API reference](../reference/web-api.md#visibility-policy-web-13-issue-1138):
+[Web API reference](../reference/web-api.md#visibility-policy):
 
 | Level | Access |
 |-------|--------|

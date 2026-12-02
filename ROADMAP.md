@@ -165,6 +165,7 @@ memory = "32G"
 **Goal**: Core library with DAG engine, basic execution, and CLI skeleton.
 
 ### Milestone 1.1: Project Setup
+
 - [x] Cargo workspace with multi-crate layout
 - [x] CI/CD pipeline (GitHub Actions: fmt, clippy, build, test)
 - [x] Apache 2.0 license
@@ -172,12 +173,14 @@ memory = "32G"
 - [x] ROADMAP.md and design documentation
 
 ### Milestone 1.2: Core Data Structures
+
 - [x] Rule definition types (inputs, outputs, shell, resources, environment)
 - [x] Wildcard pattern types and basic expansion
 - [x] Configuration data model (.oxoflow TOML parsing)
 - [x] Unified error types with `thiserror`
 
 ### Milestone 1.3: DAG Engine
+
 - [x] DAG construction from rule dependencies (output→input matching)
 - [x] Cycle detection (Kahn's algorithm or DFS-based)
 - [x] Topological sorting for execution order
@@ -185,12 +188,14 @@ memory = "32G"
 - [x] Dry-run simulation
 
 ### Milestone 1.4: Basic Executor
+
 - [x] Local process executor (shell command runner)
 - [x] Job status tracking (pending, running, success, failed, skipped)
 - [x] Parallel execution with configurable concurrency
 - [x] Basic logging with `tracing`
 
 ### Milestone 1.5: CLI Skeleton
+
 - [x] `oxo-flow run <workflow.oxoflow>` — execute pipeline
 - [x] `oxo-flow dry-run` — simulate execution
 - [x] `oxo-flow validate` — validate .oxoflow file
@@ -204,23 +209,27 @@ memory = "32G"
 **Goal**: Full support for all eight environment backends: conda, mamba, pixi, docker, singularity, venv, modules, system.
 
 ### Milestone 2.1: Environment Abstraction
+
 - [x] Environment trait with detect/create/activate/run interface
 - [x] Per-rule environment configuration in .oxoflow
 - [x] Async environment backend trait with setup/teardown lifecycle
 - [x] Environment resolver with priority-based backend selection
 
 ### Milestone 2.2: Conda/Pixi Support
+
 - [x] Conda environment creation from YAML specs
 - [x] Pixi environment support
 - [x] Environment caching and reuse
 
 ### Milestone 2.3: Container Support
+
 - [x] Docker execution backend with volume mounts
 - [x] Singularity/Apptainer execution backend
 - [x] Automatic bind mount detection
 - [x] Container image caching
 
 ### Milestone 2.4: Virtual Environment Support
+
 - [x] Python venv creation and activation
 - [x] pip requirements.txt installation
 - [ ] Poetry/uv support (not implemented — venv + `pip install -r requirements.txt` is the full Python venv surface)
@@ -232,17 +241,20 @@ memory = "32G"
 **Goal**: Resource-aware scheduling, cluster execution, and checkpointing.
 
 ### Milestone 3.1: Resource-Aware Scheduler
+
 - [x] CPU, memory, GPU, disk resource declarations
 - [x] Resource pool management
 - [x] Priority-based scheduling
 
 ### Milestone 3.2: Cluster Backends
+
 - [x] SLURM executor
 - [x] PBS/Torque executor
 - [x] SGE executor
 - [x] LSF executor
 
 ### Milestone 3.3: Execution Features
+
 - [x] Checkpointing and resume from failure
 - [x] File timestamp-based re-execution (like Make)
 - [x] Benchmark collection (time, memory, CPU usage per rule)
@@ -257,18 +269,21 @@ memory = "32G"
 qualification requires a separate evidence and governance program.
 
 ### Milestone 4.1: Report Engine
+
 - [x] Structured report generation from the run checkpoint (Tera templates were archived in the issue #83 redesign)
 - [x] HTML report output with embedded styles
 - [x] JSON structured report output
 - [x] Report builder pattern for composable reports
 
 ### Milestone 4.2: Report Components
+
 - [x] Generic QC content types (`QcStatus`/`QcIndicatorGroup`) with a MultiQC-JSON rollup adapter (rule-specific coverage/quality panels remain open)
 - [ ] Variant summary tables (no variant-specific section generator; generic table/metadata sections ship today)
 - [x] Execution provenance section
 - [x] Key-value metadata sections
 
 ### Milestone 4.3: Clinical Review Report Foundations
+
 - [x] Structured clinical report sections
 - [x] Audit trail and traceability
 - [x] Report metadata with timestamps and provenance
@@ -280,18 +295,21 @@ qualification requires a separate evidence and governance program.
 **Goal**: Full-featured web UI for building, running, and monitoring pipelines.
 
 ### Milestone 5.1: REST API
+
 - [x] Workflow CRUD endpoints (list, get, validate, create)
 - [x] Run management (start, status)
 - [x] Report retrieval
 - [x] Environment management endpoints (removed in the v0.8 legacy-handler refactor; environment info now flows through run/report and cluster endpoints)
 
 ### Milestone 5.2: Web UI
+
 - [x] DAG visualization endpoint
 - [x] Real-time execution status
 - [x] Health check and version info
 - [x] Workflow validation endpoint
 
 ### Milestone 5.3: Workflow Builder
+
 - [x] Workflow file upload and parsing
 - [x] Rule listing and inspection
 - [x] DAG export in DOT format
@@ -304,6 +322,7 @@ qualification requires a separate evidence and governance program.
 **Goal**: Package entire workflows into portable containers.
 
 ### Milestone 6.1: Workflow Packaging
+
 - [x] `oxo-flow package` command (merged into `export` as `-f compose`, issue #76)
 - [x] Dockerfile generation from .oxoflow
 - [x] Singularity definition file generation
@@ -311,6 +330,7 @@ qualification requires a separate evidence and governance program.
 - [x] Reference data bundling options
 
 ### Milestone 6.2: Portable Execution
+
 - [x] Self-contained container images
 - [x] Label metadata for OCI compliance
 - [x] Configurable base images
@@ -329,17 +349,20 @@ qualification requires a separate evidence and governance program.
 **Goal**: establish baseline packaging, documentation, and tests. Production readiness is governed by the evidence gates in Phase 12, not by this historical phase heading.
 
 ### Milestone 8.1: Testing
+
 - [x] Unit test coverage across all modules
 - [x] Integration tests for CLI commands
 - [x] Integration tests for web API endpoints
 - [x] Example workflow files with validation tests
 
 ### Milestone 8.2: Documentation
+
 - [x] Complete API documentation (rustdoc)
 - [x] Example workflow files
 - [x] ROADMAP with multi-expert evaluation
 
 ### Milestone 8.3: Distribution
+
 - [x] Cargo workspace with workspace dependencies
 - [x] CI/CD pipeline (GitHub Actions)
 - [x] Apache 2.0 license
@@ -352,6 +375,7 @@ qualification requires a separate evidence and governance program.
 framework extensibility, code quality, and documentation.
 
 ### Milestone 9.1: Core Framework Enhancements (Completed)
+
 - [x] `GpuSpec` with model, memory, compute capability fields (Expert 1.8, 21.3)
 - [x] `ResourceHint` for resource estimation and dynamic scheduling (Expert 2.1)
 - [x] `format_hint` on Rule parsed and schema-documented — parsed-but-inert: the engine performs no format-specific I/O and `lint` W038 flags every use (Expert 2.3, 5.1)
@@ -368,26 +392,31 @@ framework extensibility, code quality, and documentation.
 - [x] `Checkpoint` and `Integrity` error variants with context (Expert 6.6)
 
 ### Milestone 9.2: Wildcard Enhancements (Completed)
+
 - [x] `WildcardConstraints` for regex pattern validation (Expert 1.4)
 - [x] `pattern_to_regex` for file discovery with named captures (Expert 1.4)
 - [x] `discover_wildcards_from_pattern` directory scanner (Expert 1.4)
 
 ### Milestone 9.3: CLI Enhancements (Completed)
+
 - [x] `oxo-flow debug` subcommand for inspecting expanded commands (Expert 17.5)
 - [x] Project root detection for `.oxoflow` file discovery (Expert 16.8)
 
 ### Milestone 9.4: Code Quality (Completed)
+
 - [x] Enhanced rustdoc on lib.rs, error.rs, and public API types (Expert 6.10)
 - [x] New error variants with richer context (Expert 6.6)
 - [x] Additional re-exports from lib.rs for convenience (Expert 6)
 - [x] RuleBuilder complete with all field setters (Expert 6.8)
 
 ### Milestone 9.5: Documentation (Completed)
+
 - [x] Updated LIMITATIONS.md with all known limitations (Expert 24.7)
 - [x] Updated ROADMAP.md with expert evaluation response phases
 - [x] Troubleshooting guide in docs (Expert 29.7)
 
 ### Milestone 9.6: Future Work (Planned)
+
 - [x] Named inputs/outputs syntax for rules (e.g., `input.reads = [...]`)
 - [x] cargo-audit integration verified working (no security vulnerabilities found)
 - [x] Performance optimizations: LazyLock for interpreter map, serde_json for event logging
@@ -419,12 +448,14 @@ atomic run admission, immutable run snapshots, and lifecycle/lease recovery — 
 or live evidence (see Stage 12.1). Production scale and multi-host behavior remain unproven.
 
 ### Milestone 10.1: Persistence Layer
+
 - [x] SQLite integration with `sqlx`
 - [x] User management schema (Viewer/User/Admin)
 - [x] Execution history and job metadata persistence
 - [x] Audit log implementation for host-level actions
 
 ### Milestone 10.2: Identity & Multi-Tenancy
+
 - [x] Sudo/SSH execution plumbing exists
 - [x] User-scoped directory namespaces exist (`workspace/users/<name>/runs/<id>/`)
 - [x] Credential storage exists (SSH keys are sealed only when `OXO_FLOW_MASTER_KEY` is configured)
@@ -435,12 +466,14 @@ establish OS-level account binding for every execution path, resource isolation,
 credential scrubbing, or protection from untrusted workflow authors.
 
 ### Milestone 10.3: Resource Awareness
+
 - [x] Real-time host metrics via `sysinfo`
 - [x] HPC cluster polling (SLURM/PBS/SGE/LSF)
 - [x] Smart queuing/blocking based on resource availability
 - [x] Resource usage dashboards for Admins
 
 ### Milestone 10.4: Advanced Lifecycle UI
+
 - [x] Dynamic DAG status coloring (Live WebSocket/SSE)
 - [x] Real-time log streaming from backend to UI
 - [x] Interactive task control (Pause/Stop/Checkpoint Resume)
@@ -454,6 +487,7 @@ credential scrubbing, or protection from untrusted workflow authors.
 **Goal**: Refactor to a deterministic core with AI translation layer, collaboration primitives, and three-mode deployment.
 
 ### Phase 11.1: Deterministic Core
+
 - [x] Domain-driven module structure (8 domains + infra layer)
 - [x] `StorageBackend` trait + SQLite backend + PostgreSQL backend (feature-gated)
 - [x] Pipeline lifecycle API (parse, validate, prepare, DAG, format, lint, stats, diff, export, search)
@@ -469,6 +503,7 @@ credential scrubbing, or protection from untrusted workflow authors.
 - [x] License visibility (banner, web footer, API response header)
 
 ### Phase 11.2: AI Translation Layer
+
 - [x] `/api/ai/translate` — NL intent → validated .oxoflow pipeline
 - [x] `/api/ai/explain` — failure diagnosis with human-readable explanations
 - [x] `/api/ai/interpret` — result interpretation with caveats
@@ -477,6 +512,7 @@ credential scrubbing, or protection from untrusted workflow authors.
 - [x] AI service zero-write-permission enforcement
 
 ### Phase 11.3: Collaboration & Multi-Mode
+
 - [x] Fork, diff, share, import collaboration primitives
 - [x] `oxo+https://` import/export protocol
 - [x] HPC submission backend (SLURM, PBS)
