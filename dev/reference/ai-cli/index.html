@@ -6059,7 +6059,7 @@ unchanged.</p>
 <p>When a workflow fails, the AI diagnoses the error and proposes a fix:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow<span class="w"> </span>--ai-recover
 </span></code></pre></div>
-<p>The preflight BioType type-admission abort is covered as well (issue): when the gate rejects a workflow before any rule runs, that bail is
+<p>The preflight BioType type-admission abort is covered as well: when the gate rejects a workflow before any rule runs, that bail is
 routed through the same loop — diagnose, authorized patch, then an
 in-process re-admission that clears only once the patched workflow passes
 the type gate (no subprocess rerun, because nothing has executed yet).</p>

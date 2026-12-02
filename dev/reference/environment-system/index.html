@@ -5029,7 +5029,7 @@ identity against the pinned one:</p>
 <li>A changed spec file, module list, or image digest is <code>LOCK-004</code>.</li>
 </ul>
 <p>See <a href="../../commands/lock/"><code>lock</code></a> for the document format and drift codes,
-and <a href="../../commands/run/#workflow-lock---locked">run — Workflow lock</a> for
+and <a href="../../commands/run/#workflow-lock-locked">run — Workflow lock</a> for
 enforcement.</p>
 <h2 id="resolver-order">Resolver Order<a class="headerlink" href="#resolver-order" title="Permanent link">#</a></h2>
 <p>A rule resolves at most <strong>one</strong> backend, checked in this order:</p>
@@ -5165,7 +5165,7 @@ generate → execute → verify → use through production code. Tests:</p>
   once unreferenced and older than <code>--min-age-days</code>) → documented broken-link
   rebuild.</li>
 <li><code>batch_conda_environment_wraps_with_the_engine_created_env</code> — regression
-  test for the <code>batch -e "conda: …"</code> divergence fixed in.</li>
+  test for the <code>batch -e "conda: …"</code> divergence fixed in issue #1155.</li>
 </ul>
 <p>The in-process builder-equality test
 <code>environment::tests::conda_and_mamba_share_one_lifecycle_command_builder</code>

@@ -2909,10 +2909,9 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Examples">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
+</li>
+      
+        <li class="md-nav__item">
   <a href="#workflow-file-arguments" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2920,11 +2919,6 @@
       
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -4312,10 +4306,9 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Examples">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
+</li>
+      
+        <li class="md-nav__item">
   <a href="#workflow-file-arguments" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4323,11 +4316,6 @@
       
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -4547,7 +4535,7 @@ workdir lock/background pid and returns a structured exit status.</p>
 </span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>oxo-flow<span class="w"> </span>status<span class="w"> </span>--timing<span class="w"> </span>--json
 </span></code></pre></div>
 <hr />
-<h3 id="workflow-file-arguments">Workflow-file arguments<a class="headerlink" href="#workflow-file-arguments" title="Permanent link">#</a></h3>
+<h2 id="workflow-file-arguments">Workflow-file arguments<a class="headerlink" href="#workflow-file-arguments" title="Permanent link">#</a></h2>
 <p>Passing a workflow (<code>.oxoflow</code>) file instead of a checkpoint is a common
 mistake — especially mid-run, when the natural instinct is to point <code>status</code>
 at the pipeline definition. <code>status</code> handles it instead of rejecting it:</p>
@@ -4825,7 +4813,7 @@ document shape across <code>validate</code>, <code>lint</code>, <code>dry-run</c
 into every checkpoint. If the recorded version is <strong>newer</strong> than the running
 engine's, the checkpoint was written by a future build whose format this
 engine cannot prove it understands: <code>status</code> still shows the recorded listing
-(inspection is its purpose) but prints a trust warning, while the Execute
+(inspection is its purpose) but prints a trust warning, while the execution
 surfaces (<code>run</code>, <code>--resume-failed</code>, <code>resume</code>) refuse outright — see
 <a href="../resume/#checkpoint-format-version">Checkpoint format version</a>. A checkpoint
 without the marker predates it and is treated as compatible.</p>

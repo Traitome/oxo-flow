@@ -4371,7 +4371,6 @@ documented in <code>eval/review/METHODOLOGY.md</code>.</p>
 <p>The deterministic grounding half of the tool layer is additionally
 guarded in CI by <code>crates/oxo-flow-ai/tests/knowledge_grounding.rs</code> —
 no API key required, runs on every push.</p>
-<p>Capture manifests record git SHA, gold/knowledge hashes, provider/model identity, sampling settings, timestamps, and per-trial metadata so later analysis can be audited and reproduced.</p>
 <h2 id="frontier-benchmark-cross-path-qualitycost">Frontier benchmark (cross-path quality/cost)<a class="headerlink" href="#frontier-benchmark-cross-path-qualitycost" title="Permanent link">#</a></h2>
 <p><code>eval/frontier/</code> is a complementary, self-contained benchmark that measures
 the <strong>quality/cost frontier across generation paths</strong> rather than
@@ -4391,9 +4390,9 @@ with TOML/DAG syntax + structural feedback only), and <code>full-contract</code>
 (Arm C: the same path plus a feedback loop over the engine's blocking
 BioTypes, scientific-preflight, and <code>deep_check</code> contract findings, enabled
 by <code>--ai-contract-feedback</code>; advisory warnings — D003/D004, advisory
-TYPE-008/009/010, and operational SCI advisories — are not fed back, issue — and judges every
-artifact with cumulative deterministic layers: (a) the three static gates
-(<code>validate</code>, <code>dry-run</code>, <code>lint</code>; exit code only), (b) gates plus a
+TYPE-008/009/010, and operational SCI advisories — are not fed back, issue</p>
+<h1 id="1445-l3c-and-judges-every-artifact-with-cumulative-deterministic-layers-a-the-three-static-gates">1445 L3c) — and judges every artifact with cumulative deterministic layers: (a) the three static gates<a class="headerlink" href="#1445-l3c-and-judges-every-artifact-with-cumulative-deterministic-layers-a-the-three-static-gates" title="Permanent link">#</a></h1>
+<p>(<code>validate</code>, <code>dry-run</code>, <code>lint</code>; exit code only), (b) gates plus a
 normalized named-tool fidelity check, and (c) gates + fidelity plus the
 v2 method guard that rejects a declared wrong method (the audit-identified
 <code>bwa</code> for whole-genome bisulfite sequencing). Layer (c) is the primary

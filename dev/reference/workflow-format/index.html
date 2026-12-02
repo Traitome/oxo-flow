@@ -8892,7 +8892,7 @@ group (the group name reads as isolation while the shell gets the bare host).</p
 the winning spec onto each rule before scheduling, and <code>env list</code> / <code>env check</code>
 call the same resolver — so a rule declaring both an <code>env_group</code> and an inline
 <code>environment</code> is reported AND executed with the group's backend. (Before
- the listing honored the group while execution silently used the
+the listing honored the group while execution silently used the
 inline spec.) The web editor's rule summaries and DAG canvas resolve each
 rule's environment through the same <code>resolve_environment</code>, so
 the canvas paints the <code>env_group</code> backend the run executes rather than the
@@ -12655,8 +12655,7 @@ space recovers above the floor.</p>
 (<code>{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,
 "threshold_mb":…,"in_flight":…}</code>) when it engages, once per parked grace
 round, and as a heartbeat on each measurement tick while it persists — so
-a JSON monitor can distinguish a disk-stalled run from a wedged one
-.</p>
+a JSON monitor can distinguish a disk-stalled run from a wedged one.</p>
 <p>The abort message explains recovery: free space manually (delete
 intermediates or run <code>oxo-flow clean</code>), then <code>oxo-flow resume</code> from the
 checkpoint — or lower <code>min_free_disk</code>.</p>
@@ -12683,8 +12682,7 @@ that needs the outputs regenerates them first (lazy cascade-up). See
   be satisfied and is called out explicitly — still as a warning, because
   the same configured thresholds are the documented way to simulate a full
   disk in tests. <code>dry-run</code> prints the same feasibility preflight at its
-  base directory (named in the message) without changing its exit code
-.</li>
+  base directory (named in the message) without changing its exit code.</li>
 <li>The park/abort window is tunable via environment:
   <code>OXO_FLOW_DISK_TICK_SECS</code> (seconds between measurements while parked,
   default 60) and <code>OXO_FLOW_DISK_HOLD_ROUNDS</code> (grace park rounds before

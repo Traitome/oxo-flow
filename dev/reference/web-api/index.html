@@ -6376,7 +6376,7 @@ route contract:</p>
   template writes, quota and event-ticket requests). A failed write is
   logged as a warning and the request answers normally.</li>
 </ul>
-<p><strong>Write-ahead ordering .</strong> The audit row is
+<p><strong>Write-ahead ordering.</strong> The audit row is
 committed <strong>before</strong> the handler mutates state, then finalized with the
 observed outcome <strong>after</strong>: for every state-changing request the middleware
 first durably inserts the audit row with <code>result = "pending"</code>, runs the
@@ -6408,7 +6408,7 @@ behind the named <code>audit_required</code> / <code>audit_best_effort</code> he
 writes the table directly. The middleware emits a structured <code>audit</code> event
 for every mutation it handles, including when the database insert fails, so
 machine consumers still see the attempt.</p>
-<p>Successful sign-ins are the one handler-owned REQUIRED row : the middleware sees only the pre-auth request and would
+<p>Successful sign-ins are the one handler-owned REQUIRED row: the middleware sees only the pre-auth request and would
 misattribute the row to the <code>default</code> pseudo-user, so <code>POST /api/auth/login</code>
 records its own canonical <code>users.id</code> row. That write is REQUIRED, so a
 successful login on broken storage answers the same
@@ -6801,7 +6801,7 @@ backend-agnostic: if no storage backend is initialized at all, these
 endpoints return
 <code>503 {"code": "RUNS_REQUIRE_STORAGE_BACKEND", "message", "detail", "suggestion"}</code>.
 Team/HPC execution must not be exposed to untrusted workflow authors
-without the tenant boundary below. hardens
+without the tenant boundary below. The per-run execution boundary hardens
 the web spawn path along four axes: the child environment is allowlisted, so
 server secrets (<code>DATABASE_URL</code>, <code>OXO_FLOW_MASTER_KEY</code>, provider/MCP
 credentials) never reach a tenant-authored rule shell; operator-wide
@@ -6861,7 +6861,7 @@ admitted — parity with the spawned CLI, which would otherwise refuse the run
 after the web had already persisted it. Like every other admission gate it
 fails closed: no ghost <code>queued</code> row and no orphan <code>runs/&lt;uuid&gt;/</code> directory
 (see the fail-closed note below).</p>
-<p>The same admission pass applies the CLI's plan-time <strong>E024</strong> gate (issue): an engine-reserved placeholder the rule cannot bind on its surface
+<p>The same admission pass applies the CLI's plan-time <strong>E024</strong> gate: an engine-reserved placeholder the rule cannot bind on its surface
 is rejected with
 <code>400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}</code>
 before any run row is written. The predicate is the SAME core detector the
@@ -6918,8 +6918,8 @@ files (<code>POST /api/files</code> → <code>workspace/users/&lt;user&gt;/input
 working directory, so <code>metadata_file</code> and relative input paths resolve the
 same way they do on the CLI. Files already present in the workdir are never
 overwritten.</p>
-<p>Run creation fails <strong>closed</strong> before the executor is spawned (
-). A create whose pre-spawn staging cannot complete answers
+<p>Run creation fails <strong>closed</strong> before the executor is spawned.
+A create whose pre-spawn staging cannot complete answers
 non-2xx instead of starting a run with missing sources, and compensates so
 no ghost <code>queued</code> row survives:</p>
 <ul>
@@ -6976,7 +6976,7 @@ the TOML still comes from <code>toml_content</code>. Every run created through t
 endpoint, saved-pipeline or ad-hoc, gets its own immutable workdir
 (<code>workspace/users/&lt;user&gt;/runs/&lt;run_id&gt;/</code>): the workflow snapshot,
 <code>include_files</code>, staged inputs, checkpoint, logs, and outputs live there and
-are never shared with another create ). The run's <code>pipeline_snapshot</code> column stores the exact TOML it
+are never shared with another create. The run's <code>pipeline_snapshot</code> column stores the exact TOML it
 was created from, so later edits to the saved pipeline cannot change what an
 existing run executed or what <code>provenance verify</code> audits.</p>
 <p>Saved-pipeline runs are admitted <strong>one live run at a time</strong> per pipeline: a
@@ -7129,8 +7129,8 @@ Deterministic error analysis: <code>{ failed_nodes: [{ rule, error_pattern, like
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>GET /api/runs/{id}
 </span></code></pre></div>
 The full run row: <code>{ id, user_id, pipeline_id, workflow_name, pipeline_snapshot, duration_secs, status, phase, dry_run, workdir, artifacts_incomplete, cluster_id, started_at, finished_at, created_at }</code> — the identity other run endpoints key off. <code>workflow_name</code> and <code>duration_secs</code> are the same values list items carry (<code>duration_secs</code> is the elapsed time between <code>started_at</code> and <code>finished_at</code>, <code>null</code> until the run finishes). (<code>pipeline_id</code>/<code>pipeline_snapshot</code> may be <code>null</code> for legacy rows; no <code>pid</code> — the host process id stays engine-internal.) <code>dry_run</code> mirrors the creation request (<code>true</code> for preview runs spawned by <code>dry_run: true</code>) and appears in both the list and detail responses — legacy rows created before the column existed read as <code>false</code>.</p>
-<p><code>artifacts_incomplete</code> (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code). Such a run is <strong>never</strong> reported as <code>completed</code>: it is failed through the same non-success path a non-zero remote exit uses, so <code>status</code> reads <code>failed</code> with <code>phase</code> <code>failed</code> and the reason is both logged and persisted here for the UI ).</p>
-<p><code>cluster_id</code> (also on list items) records the cluster a run was routed to, persisted at dispatch. It is <code>null</code> for local runs and for runs that carry no web cluster-domain routing fact — retry re-executes locally, and a resume row also carries <code>null</code> even though the spawned CLI <code>resume</code> may re-attach through the checkpoint's recorded cluster profile. It is the durable source of truth for cancellation (see Cancel below): it survives a server restart, which the in-memory routing registry does not ).</p>
+<p><code>artifacts_incomplete</code> (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code). Such a run is <strong>never</strong> reported as <code>completed</code>: it is failed through the same non-success path a non-zero remote exit uses, so <code>status</code> reads <code>failed</code> with <code>phase</code> <code>failed</code> and the reason is both logged and persisted here for the UI.</p>
+<p><code>cluster_id</code> (also on list items) records the cluster a run was routed to, persisted at dispatch. It is <code>null</code> for local runs and for runs that carry no web cluster-domain routing fact — retry re-executes locally, and a resume row also carries <code>null</code> even though the spawned CLI <code>resume</code> may re-attach through the checkpoint's recorded cluster profile. It is the durable source of truth for cancellation (see Cancel below): it survives a server restart, which the in-memory routing registry does not.</p>
 <h3 id="run-preview">Run Preview<a class="headerlink" href="#run-preview" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>GET /api/runs/{id}/preview
 </span></code></pre></div>
@@ -7175,7 +7175,7 @@ Audit the output-file checksums a run recorded into its checkpoint (CLI→web pa
 <li><code>ok</code> — <code>true</code> only when <code>mismatched == 0 &amp;&amp; missing == 0</code> and the workflow content check is not <code>changed</code> (mirrors the CLI's exit 1 = drift policy; drift is a 200 finding here, not an HTTP error).</li>
 <li><code>note</code> — present only when the checkpoint carries no stored checksums (the run was created without <code>provenance: true</code>): the CLI's hint to re-run with <code>--provenance</code>, plus <code>matched: 0</code> and empty <code>entries</code> (<code>ok: true</code>).</li>
 </ul>
-<p>Checksum tracking is opt-in: pass <code>"provenance": true</code> on Create Run (forwarded as the CLI's <code>--provenance</code>) so the run records <code>sha256</code> checksums of its outputs into the checkpoint. The endpoint is <strong>read-only</strong> — verification never mutates the checkpoint. The checkpoint lives in the run's own workdir (<code>runs/&lt;run_id&gt;/.oxo-flow/checkpoint.json</code>), which no later run writes to, so a run's recorded checksums stay auditable for the life of the run tree ); only <code>retry</code> and <code>resume-checkpoint</code> continue in that directory, by design. Errors: <code>404 NOT_FOUND</code> (unknown/foreign run), <code>404 NO_WORKDIR</code> (run has no workdir), <code>404 NO_CHECKPOINT</code> (no checkpoint under the workdir), <code>400 INVALID_CHECKPOINT</code> (the CLI rejected the checkpoint as malformed), <code>500 PROVENANCE_VERIFY_ERROR</code> (CLI output unparseable — usually a stale binary; set <code>OXO_FLOW_BIN</code> to the current one), <code>503</code> when runs are not available on this backend.</p>
+<p>Checksum tracking is opt-in: pass <code>"provenance": true</code> on Create Run (forwarded as the CLI's <code>--provenance</code>) so the run records <code>sha256</code> checksums of its outputs into the checkpoint. The endpoint is <strong>read-only</strong> — verification never mutates the checkpoint. The checkpoint lives in the run's own workdir (<code>runs/&lt;run_id&gt;/.oxo-flow/checkpoint.json</code>), which no later run writes to, so a run's recorded checksums stay auditable for the life of the run tree; only <code>retry</code> and <code>resume-checkpoint</code> continue in that directory, by design. Errors: <code>404 NOT_FOUND</code> (unknown/foreign run), <code>404 NO_WORKDIR</code> (run has no workdir), <code>404 NO_CHECKPOINT</code> (no checkpoint under the workdir), <code>400 INVALID_CHECKPOINT</code> (the CLI rejected the checkpoint as malformed), <code>500 PROVENANCE_VERIFY_ERROR</code> (CLI output unparseable — usually a stale binary; set <code>OXO_FLOW_BIN</code> to the current one), <code>503</code> when runs are not available on this backend.</p>
 <h3 id="ai-status">AI Status<a class="headerlink" href="#ai-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>GET /api/runs/{id}/ai-status
 </span></code></pre></div>
@@ -7213,8 +7213,7 @@ exceeds the budget answers <code>429 RUN_RATE_LIMITED</code> / <code>QUOTA_EXCEE
 executes in the <strong>predecessor run's workdir</strong> (like <code>resume-checkpoint</code>):
 retry is an explicit continuation of one run lineage, not a new entry in run
 history, so it is the one path that writes into an existing run tree by
-design. A fresh <code>POST /api/runs</code> never does — it always gets its own workdir
-.
+design. A fresh <code>POST /api/runs</code> never does — it always gets its own workdir.
 The endpoint accepts <strong>no repair payload</strong>: the diagnostics <code>fix_action</code>
 shown by the monitor is advisory (placeholder values, nothing applies it),
 so the web UI labels its action "Retry unchanged" rather than claiming a
@@ -7378,7 +7377,7 @@ Cancels a running/pending run. The response is
 <p>A <strong>remote</strong> run is cancelled against the cluster recorded on its persisted
 <code>runs.cluster_id</code> column, so cancellation survives a server restart — the
 in-memory routing registry is consulted only as a fast path, not as the
-source of truth ). Because a routed job can outlive
+source of truth. Because a routed job can outlive
 the wrapper that launched it, the endpoint no longer reports a best-effort
 signal as an unqualified success: every job the cancel path signalled but
 could not <strong>confirm</strong> dead appears in <code>unresolved_jobs</code>, an array of
@@ -7794,7 +7793,7 @@ with a provider name); runtime-only configuration saves (<code>POST
 </span><span id="__span-70-2"><a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a>POST /api/chat/send/json   # Same, single JSON response
 </span><span id="__span-70-3"><a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions
 </span></code></pre></div>
-<p><strong>Chat session persistence is best-effort</strong> : a
+<p><strong>Chat session persistence is best-effort</strong>: a
 completed reply is persisted to the chat session store and the endpoint
 still succeeds if that write fails — the failure is logged as a warning.
 <code>GET /api/chat/sessions</code> returns an empty list when session storage is
@@ -8443,11 +8442,11 @@ absolute/<code>..</code> member paths and link targets that are absolute or cont
 any <code>..</code> component are rejected by name, every member is verified on disk,
 and <code>execution.log</code>, <code>.exit-code</code>, plus a run-specific completion record
 tarred <strong>after</strong> the result tree must be present — a truncated stream
-cannot carry the record ). If that pull fails,
+cannot carry the record. If that pull fails,
 the run is <strong>not</strong> finalized as a success — it is failed with the pull
 error and the run row records <code>artifacts_incomplete</code> (see
 <a href="#run-detail">Run Detail</a>), because the local workdir the downstream
-endpoints read may be missing or stale ).
+endpoints read may be missing or stale.
 A pulled run is finalized as a success only after its declared outputs are
 re-verified locally: once the transfer is intact, the server loads the run's
 resolved-snapshot workflow, expands its wildcards exactly as the remote CLI
@@ -8457,8 +8456,8 @@ so <code>{sample}</code> / <code>[[values]]</code> fan-out and <code>output_patt
 concretely). A completed rule whose declared output is absent from the pulled
 tree fails the run through the same path as a broken pull — it is failed and
 the row records <code>artifacts_incomplete</code> naming the rule and the missing path —
-so the remote engine's exit-0 is no longer the sole contract (
-). When the workflow or checkpoint cannot be resolved the
+so the remote engine's exit-0 is no longer the sole contract.
+When the workflow or checkpoint cannot be resolved the
 re-check is skipped rather than failing a legitimate run. Cancel kills the
 wrapper's recorded process group, so the remote CLI and rule subprocesses stop
 rather than being orphaned. See

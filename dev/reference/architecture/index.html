@@ -3215,6 +3215,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#layer-1-interfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layer 1 — Interfaces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#layer-2-workflow-definition" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4487,6 +4498,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#layer-1-interfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layer 1 — Interfaces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#layer-2-workflow-definition" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4991,6 +5013,25 @@ the execution layer knows the planning layer's outputs, never the reverse.</p>
     L2 --&gt; L3
     L3 --&gt; L4
     L4 --&gt; L5</code></pre>
+<h3 id="layer-1-interfaces">Layer 1 — Interfaces<a class="headerlink" href="#layer-1-interfaces" title="Permanent link">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLI commands</td>
+<td><code>run</code> · <code>resume</code> · <code>dry-run</code> · <code>validate</code> · <code>graph</code> · … — argument parsing and presentation only; no engine logic</td>
+</tr>
+<tr>
+<td>Web domain handlers</td>
+<td>HTTP adapters over the same engine entry points the CLI calls</td>
+</tr>
+</tbody>
+</table>
 <h3 id="layer-2-workflow-definition">Layer 2 — Workflow definition<a class="headerlink" href="#layer-2-workflow-definition" title="Permanent link">#</a></h3>
 <table>
 <thead>
@@ -5142,8 +5183,20 @@ the execution layer knows the planning layer's outputs, never the reverse.</p>
 <td>Tool-version capture for reproducibility statements</td>
 </tr>
 <tr>
-<td><code>result.rs</code>, <code>format.rs</code>, <code>plugin.rs</code>, <code>stage.rs</code></td>
-<td>Result registry, output formatting, plugin hooks, metro-map stage inference</td>
+<td><code>result.rs</code></td>
+<td>Result registry</td>
+</tr>
+<tr>
+<td><code>format.rs</code></td>
+<td>Output formatting</td>
+</tr>
+<tr>
+<td><code>plugin.rs</code></td>
+<td>Plugin hooks</td>
+</tr>
+<tr>
+<td><code>stage.rs</code></td>
+<td>Metro-map stage inference</td>
 </tr>
 </tbody>
 </table>

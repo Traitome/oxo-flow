@@ -5017,8 +5017,8 @@ the budget throttles how much runs at once instead.</p>
 <p><code>max_threads</code>, <code>max_memory</code>, and <code>max_jobs</code> all cap a rule's <em>capability</em> —
 how many threads, how much memory, how many jobs at once. The optional
 <code>max_cost</code> table caps <em>spend</em> instead: it stops the engine from scheduling
-<strong>new</strong> ready rules once the run's accrued cost reaches the declared amount
-. It is built on the normalized resource ledger
+<strong>new</strong> ready rules once the run's accrued cost reaches the declared amount.
+It is built on the normalized resource ledger
 using <strong>user-declared rates</strong> — never vendor billing, and never a price
 catalog.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">[resource_budget]</span>
@@ -5175,7 +5175,7 @@ variants in <strong>separate files</strong> (or give them distinct names):</p>
 <h3 id="timeout-killing-child-processes">Timeout Killing Child Processes<a class="headerlink" href="#timeout-killing-child-processes" title="Permanent link">#</a></h3>
 <p>Timeout kills the rule's whole process tree on Unix systems: SIGTERM first,
 then SIGKILL after a 10-second grace window (deepest descendants first).</p>
-<p>Solution: Use wrapper script that manages its own cleanup:</p>
+<p>Solution: Use a wrapper script that manages its own cleanup:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="ch">#!/bin/bash</span>
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>cleanup<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span><span class="nb">kill</span><span class="w"> </span><span class="k">$(</span><span class="nb">jobs</span><span class="w"> </span>-p<span class="k">)</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="p">;</span><span class="w"> </span><span class="o">}</span>
 </span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="nb">trap</span><span class="w"> </span>cleanup<span class="w"> </span>EXIT

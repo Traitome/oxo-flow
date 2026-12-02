@@ -5883,7 +5883,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--locked</code></td>
 <td>—</td>
 <td>—</td>
-<td>Enforce the workflow lock: verify <code>oxo-flow.lock</code> before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's <code>[engine] locked = true</code> key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see <a href="#workflow-lock---locked">Workflow lock</a>)</td>
+<td>Enforce the workflow lock: verify <code>oxo-flow.lock</code> before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's <code>[engine] locked = true</code> key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see <a href="#workflow-lock-locked">Workflow lock</a>)</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>
@@ -6237,11 +6237,9 @@ file is bounded without an external wrapper:</p>
 </span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">max_threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">16</span>
 </span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="n">max_memory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"32G"</span>
 </span></code></pre></div>
-<dl>
-<dt>The same section can cap <strong>spend</strong> with an optional <code>max_cost</code> table</dt>
-<dd>it accrues cost from the resource ledger using user-declared
-rates and stops scheduling new ready rules once the cap is reached.</dd>
-</dl>
+<p>The same section can cap <strong>spend</strong> with an optional <code>max_cost</code> table:
+it accrues cost from the resource ledger using user-declared
+rates and stops scheduling new ready rules once the cap is reached.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[resource_budget]</span>
 </span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">max_cost</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">amount</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">10.0</span><span class="p">,</span><span class="w"> </span><span class="n">currency</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"USD"</span><span class="p">,</span><span class="w"> </span><span class="n">cpu_second_rate</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">0.0001</span><span class="p">,</span><span class="w"> </span><span class="n">gb_second_rate</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">0.00002</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
@@ -6681,10 +6679,9 @@ to warn about, so the run aborts before the DAG is built. <code>validate</code> 
 <code>lint</code> surface the same problem as the static <a href="../../reference/glossary/#diagnostic-codes">E005</a> diagnostic, so the
 documented validate → dry-run → run path catches it first.</p>
 <h3 id="unbound-reserved-placeholders-fail-at-plan-time">Unbound reserved placeholders fail at plan time<a class="headerlink" href="#unbound-reserved-placeholders-fail-at-plan-time" title="Permanent link">#</a></h3>
-<dl>
-<dt><code>run</code> and <code>dry-run</code> also reject, <strong>before the DAG is built</strong>, a rule that</dt>
-<dt>references an engine-reserved placeholder it declares nothing for</dt>
-<dd><code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>, <code>{memory}</code> without
+<p><code>run</code> and <code>dry-run</code> also reject, <strong>before the DAG is built</strong>, a rule that
+references an engine-reserved placeholder it declares nothing for:
+<code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>, <code>{memory}</code> without
 memory, <code>{chunks}</code> outside a transform combine shell, or a
 <code>{values.&lt;name&gt;}</code> reference no <code>[[values]]</code> table or fan-out binding of
 the rule supplies (<code>envvars</code> values, string parameter values, and the
@@ -6705,8 +6702,7 @@ declared on just some <code>[[sample_groups]]</code>/<code>[[pairs]]</code> entr
 exempt for the instances that lack it (the model follows the combos that
 actually materialize, including a per-rule <code>when</code> filter). <code>validate</code>/<code>lint</code>
 report the same predicate as the static E024 error, and web admission
-rejects it with the same <code>400 RUN_ERROR</code>.</dd>
-</dl>
+rejects it with the same <code>400 RUN_ERROR</code>.</p>
 <p>Unlike the <a href="../../reference/glossary/#diagnostic-codes">E005</a> gate above, this one <strong>honors the migration escape
 hatch</strong>: with <code>[engine] strict_placeholders = false</code> (or
 <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code>) the plan-time gate prints warnings and
@@ -7063,7 +7059,7 @@ section lists one row per include. See
 <a href="../../reference/versioning/">Workflow Versioning</a> for the full model.</p>
 <h3 id="environment-lock-identity-in-the-checkpoint">Environment-lock identity in the checkpoint<a class="headerlink" href="#environment-lock-identity-in-the-checkpoint" title="Permanent link">#</a></h3>
 <p>Every run records a per-rule <strong>environment-lock identity</strong> in the checkpoint
-(<code>env_lock_identity</code>, keyed by rule name; ). It is a self-describing
+(<code>env_lock_identity</code>, keyed by rule name). It is a self-describing
 <code>"&lt;kind&gt;|&lt;value&gt;"</code> string a caller can compare across hosts:</p>
 <ul>
 <li>container backends (<code>docker</code>/<code>singularity</code>) record the resolved image
@@ -7384,16 +7380,14 @@ same report appears in <a href="../status/#orphaned-completions"><code>status</c
 <a href="../dry-run/#orphaned-sample_pattern-completions"><code>dry-run</code></a>, including
 their JSON forms.</p>
 <h3 id="output-manifests-and-strict-resume-verification">Output manifests and strict <code>resume</code> verification<a class="headerlink" href="#output-manifests-and-strict-resume-verification" title="Permanent link">#</a></h3>
-<dl>
-<dt>Every successful rule also records an <strong>output manifest</strong> in the checkpoint</dt>
-<dd>each expanded declared output path with its size and, for
+<p>Every successful rule also records an <strong>output manifest</strong> in the checkpoint:
+each expanded declared output path with its size and, for
 regular files up to <code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code> (default 64 MiB), a
 <code>sha256</code> content hash. It is written by both the local executor and the
 cluster settle hook and does <strong>not</strong> require <code>--provenance</code> — the previous
 default recorded output digests only when the run was explicitly opted in,
 and never for files above 64 MiB, so a plain run → interrupt → resume
-sequence could reuse a truncated artifact.</dd>
-</dl>
+sequence could reuse a truncated artifact.</p>
 <p><code>oxo-flow run</code> itself keeps the historical size+mtime freshness gate.
 <code>run --verify-outputs</code> opts a plain run (for example a retry wrapper) into
 the same strict check, and
@@ -7615,8 +7609,8 @@ implementation. Two caveats to note:</p>
   the submit host's environment into a job at all: a cloud job's environment
   is the container image's own <code>ENV</code>, the declared <code>envvars</code>, and the
   <code>OXO_FLOW_SENSITIVE_&lt;n&gt;</code> secret references — never the operator's ambient
-  environment (pinned per backend by the cloud-dispatch boundary tests,
-  ). A future change that adds env forwarding to any of them must
+  environment (pinned per backend by the cloud-dispatch boundary tests).
+  A future change that adds env forwarding to any of them must
   re-admit the declared variables through this same policy rather than
   passing the ambient environment through. Locally executed
   <code>docker</code>/<code>singularity</code> rules do run under the allowlist (their CLI wrapper
@@ -7788,8 +7782,8 @@ rerun — it only verifies the fix that was already authorized. <code>--no-ai-re
 also disables recovery for a normal invocation (including the <code>[ai] enabled</code>
 auto-detect).</p>
 <h2 id="reviewed-patch-repair-apply-patch">Reviewed-patch repair (<code>--apply-patch</code>)<a class="headerlink" href="#reviewed-patch-repair-apply-patch" title="Permanent link">#</a></h2>
-<p><code>--apply-patch &lt;FILE&gt;</code> is the <strong>surface-agnostic</strong> half of the repair loop
-. Where <code>--ai-recover</code> lets the model diagnose and propose a fix,
+<p><code>--apply-patch &lt;FILE&gt;</code> is the <strong>surface-agnostic</strong> half of the repair loop.
+Where <code>--ai-recover</code> lets the model diagnose and propose a fix,
 <code>--apply-patch</code> supplies the fix directly: <code>FILE</code> is a complete, already-repaired
 <code>.oxoflow</code> document (typically reviewed by a human or produced by another tool
 such as the web UI or an editor), and the CLI applies it verbatim. There is no

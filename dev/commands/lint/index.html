@@ -4541,8 +4541,14 @@ clusters and in CI artifacts. The repair is the declaration itself:</p>
 </span></code></pre></div>
 <p>Declared-sensitive keys are env-routed and masked on disk, so W032
 never flags them — see
-<a href="../../reference/workflow-format/#config-configuration-variables"><code>[config]</code> — Configuration Variables</a>.
-to declare the glob in <code>input = [...]</code> — glob inputs are compiled by
+<a href="../../reference/workflow-format/#config-configuration-variables"><code>[config]</code> — Configuration Variables</a>.</p>
+<p><a href="../../reference/glossary/#diagnostic-codes">W035</a> flags a command that
+reads a shell glob — e.g. <code>cat stats/*.count.txt</code> — in a rule that
+declares no inputs. The shell expands the glob at run time, so the DAG
+builder never sees the individual files: the rule gets no edges against
+the rules that produce them and can be scheduled before they exist,
+failing with <code>cat: 'stats/*.count.txt': No such file or directory</code>. The
+repair is to declare the glob in <code>input = [...]</code> — glob inputs are compiled by
 the DAG builder and linked to every matching producer output, so they
 create real edges — or, for gather/fan-in steps, to list the files via
 <code>expand_inputs</code>. Pattern arguments (<code>find data -name '*.tmp'</code>) and

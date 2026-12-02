@@ -5719,7 +5719,7 @@ checkpoint whose jobs span two schedulers is reconciled group by group rather
 than sending an id to the wrong scheduler. <code>--abandon-jobs</code> cancels the
 recorded live jobs through the backend that owns them, then reruns their
 rules. See
-<a href="../resume/#cluster-runs-reattach-or-abandon">resume → Cluster runs</a>.</p>
+<a href="../resume/#cluster-runs-re-attach-or-abandon">resume → Cluster runs</a>.</p>
 <p>A plain <code>run</code> is NOT a re-attach path: <code>run --profile</code> re-plans from the
 checkpoint's completion set and submits whatever is not complete, so after a
 crashed driver use <code>resume</code> rather than a fresh <code>run</code>. <code>oxo-flow cluster

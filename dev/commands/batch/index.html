@@ -4721,13 +4721,9 @@ way, so redirecting stdout always yields pure JSON:</p>
 <li>When no items provided and stdin has data, reads from pipe</li>
 <li><code>{}</code> is rush-compatible shorthand for <code>{item}</code></li>
 <li>Environment spec format: <code>conda: env.yaml</code>, <code>mamba: env.yaml</code>, <code>docker: image:tag</code>, or <code>singularity: image.sif</code> (a bare <code>-e &lt;name&gt;</code> selects a conda environment by name)</li>
-<li>
-<p>In dry-run, the human-readable preview goes to stderr; with
-  <code>--json-output</code>/<code>--json</code> the same preview is emitted as JSON on stdout</p>
-</li>
-<li>
-<p>Generated workflows create one rule per item (<code>batch_item_1</code>, <code>batch_item_2</code>, ...)</p>
-</li>
+<li>In dry-run, the human-readable preview goes to stderr; with
+  <code>--json-output</code>/<code>--json</code> the same preview is emitted as JSON on stdout</li>
+<li>Generated workflows create one rule per item (<code>batch_item_1</code>, <code>batch_item_2</code>, ...)</li>
 </ul>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">#</a></h2>
 <ul>

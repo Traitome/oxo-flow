@@ -4549,10 +4549,10 @@ be reachable over HTTP (stdio servers are not supported).</p>
   [y/N]</code>); non-interactive sessions (CI, redirected stdin, the web
   server surfaces) always refuse.</li>
 </ul>
-<p>Outbound network egress from a built-in tool is gated the same way. A model-initiated <code>fetch_url</code> is read-only in the
-local sense — it mutates nothing — but it ships data off the machine, so
-it is a <strong>data-release decision</strong> and never inherits the read-only
-auto-approval:</p>
+<p>Outbound network egress from a built-in tool is gated the same way. A
+model-initiated <code>fetch_url</code> is read-only in the local sense — it mutates
+nothing — but it ships data off the machine, so it is a <strong>data-release
+decision</strong> and never inherits the read-only auto-approval:</p>
 <ul>
 <li>In an interactive session the AI prompts for that specific call
   (<code>Allow execution? [y/N]</code>), showing the destination URL.</li>

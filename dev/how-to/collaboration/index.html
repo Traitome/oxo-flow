@@ -4414,7 +4414,7 @@ copy — changes to the original do not affect the fork, and vice versa.</p>
 </span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="o">{</span>
 </span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="s2">"share_url"</span>:<span class="w"> </span><span class="s2">"oxo+http://lab.example.com:8080/share/abc123"</span>,
 </span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span><span class="s2">"access_token"</span>:<span class="w"> </span><span class="s2">"abc123"</span>,
-</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span><span class="s2">"expires_at"</span>:<span class="w"> </span><span class="s2">"2024-02-12T00:00:00+00:00"</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span><span class="s2">"expires_at"</span>:<span class="w"> </span><span class="s2">"2026-01-11T00:00:00+00:00"</span>
 </span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="o">}</span>
 </span></code></pre></div>
 <p><strong>Share URL scheme</strong>: the web server has no native TLS — it speaks plain
@@ -4429,9 +4429,12 @@ default, and <code>oxo+https://</code> only when you declare a public HTTPS orig
 <li>URLs minted before this change (<code>oxo+https://…</code>) keep working — the
   import API accepts both schemes.</li>
 </ul>
-<p><strong>Visibility levels</strong> (<code>link</code> / <code>public</code> — <code>public</code> is an alias of <code>link</code>)
-are stored on the share record; other values (e.g. <code>workspace</code>) are
-rejected with <code>UNSUPPORTED_VISIBILITY</code>.
+<p>The share <strong>request</strong>'s <code>visibility</code> field accepts only <code>link</code> (or its
+alias <code>public</code>); any other value — including the pipeline's own
+<code>workspace</code> level — is rejected with <code>UNSUPPORTED_VISIBILITY</code>, because a
+share token is by construction an anonymous read link. (This is separate
+from the pipeline's own visibility, described under
+<a href="#permissions-model">Permissions Model</a>.)
 The share URL opens a public read-only landing page (see
 <a href="#share-landing-pages">Share Landing Pages</a> below); programmatic consumption
 goes through the <a href="#import">import API</a> below.</p>
@@ -4463,7 +4466,7 @@ accepted on import.</p>
 <p>A simple three-state visibility model (<code>private</code>, <code>workspace</code>, <code>link</code>)
 plus an admin override — enforced by one server-side predicate
 (<code>domains::workflow::visibility::can_read_pipeline</code>), documented in the
-<a href="../../reference/web-api/#visibility-policy-web-13-issue-1138">Web API reference</a>:</p>
+<a href="../../reference/web-api/#visibility-policy">Web API reference</a>:</p>
 <table>
 <thead>
 <tr>

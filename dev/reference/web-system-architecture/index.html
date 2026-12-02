@@ -4914,7 +4914,7 @@ predecessor's lineage and deliberately write into that predecessor's tree;
 they are not new run history. A saved pipeline's <code>pipeline_id</code>
 is an association (permissions, listing, admission ordering), never a
 workdir. This is what makes a run's recorded checksums and run history
-immutable ). Admission is a single guarded
+immutable (issue #1130 / audit RB-02). Admission is a single guarded
 <code>INSERT ... SELECT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING</code> keyed on
 <code>pipeline_id</code> for saved pipelines and on <code>workdir</code> for ad-hoc runs, backed by
 partial unique indexes (<code>idx_runs_live_pipeline</code>, <code>idx_runs_live_workdir</code>) on
@@ -4978,8 +4978,7 @@ validation, auth, and file download — while the core-flow, mobile, WCAG and
 Metro specs drive the real server. <code>make frontend-test</code> runs the suite
 locally; the CI <code>e2e</code> job runs the same <code>npx playwright test</code> with no AI
 provider environment (so the AI-disabled Dashboard/Settings states are the
-ones gated) after asserting the served bundle is the freshly built artifact
-.</p>
+ones gated) after asserting the served bundle is the freshly built artifact.</p>
 <table>
 <thead>
 <tr>
@@ -5012,7 +5011,7 @@ ones gated) after asserting the served bundle is the freshly built artifact
 <tr>
 <td style="text-align: left;">Keyboard graph navigation</td>
 <td style="text-align: left;"><code>metro-canvas.spec.ts</code></td>
-<td style="text-align: left;">Metro station keyboard access is owned by / ledger UX-06; that spec ships with the keyboard-access change. It is not duplicated here.</td>
+<td style="text-align: left;">Metro station keyboard access is owned by issue #1148 / ledger UX-06; that spec ships with the keyboard-access change. It is not duplicated here.</td>
 </tr>
 <tr>
 <td style="text-align: left;">Desktop (wry/tao) lifecycle</td>

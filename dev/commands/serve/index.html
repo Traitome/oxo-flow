@@ -3020,7 +3020,7 @@
   <a href="#security-configuring-authentication" class="md-nav__link">
     <span class="md-ellipsis">
       
-        ⚠️ Security: Configuring Authentication
+        Security: Configuring Authentication
       
     </span>
   </a>
@@ -4484,7 +4484,7 @@
   <a href="#security-configuring-authentication" class="md-nav__link">
     <span class="md-ellipsis">
       
-        ⚠️ Security: Configuring Authentication
+        Security: Configuring Authentication
       
     </span>
   </a>
@@ -4964,7 +4964,7 @@ not numbered pages. See the <a href="../../reference/web-api/#create-run">Web AP
 <li>The server is intended for development and internal use — for production deployments, place it behind a reverse proxy (nginx, Caddy)</li>
 <li>See the <a href="../../reference/web-api/">Web API reference</a> for complete endpoint and authentication documentation</li>
 </ul>
-<h2 id="security-configuring-authentication">⚠️ Security: Configuring Authentication<a class="headerlink" href="#security-configuring-authentication" title="Permanent link">#</a></h2>
+<h2 id="security-configuring-authentication">Security: Configuring Authentication<a class="headerlink" href="#security-configuring-authentication" title="Permanent link">#</a></h2>
 <p>By default, all user accounts are <strong>disabled</strong>.  You must set at least one of the
 following environment variables before starting the server, otherwise no logins
 will be accepted:</p>
@@ -4973,8 +4973,9 @@ will be accepted:</p>
 </span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_VIEWER_PASSWORD</span><span class="o">=</span><span class="s2">"&lt;strong-password&gt;"</span>
 </span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>oxo-flow<span class="w"> </span>serve
 </span></code></pre></div>
-<p><strong>Development mode</strong> (local testing only): set <code>OXO_FLOW_DEV_MODE=1</code> to re-enable
-the default weak passwords (<code>admin/admin</code>, <code>user/user</code>, <code>viewer/viewer</code>).  <strong>Never
+<p><strong>Development mode</strong> (local testing only): set <code>OXO_FLOW_DEV_MODE=1</code> to accept
+<code>password == username</code> logins for any user (<code>admin/admin</code>, <code>user/user</code>,
+<code>viewer/viewer</code>, …).  <strong>Never
 use <code>OXO_FLOW_DEV_MODE=1</code> in a production or multi-user environment.</strong></p>
 
 

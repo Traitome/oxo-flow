@@ -4700,7 +4700,7 @@ the <strong>Users</strong> page (or <code>POST /api/users</code>) carry a bcrypt
 the database and sign in through the same <code>/api/auth/login</code> endpoint.
 State-changing requests write an audit entry visible on the <strong>Audit</strong> page
 or through <code>GET /api/audit</code>, with the acting user and recorded outcome. The
-entry's durability is explicit per action :</p>
+entry's durability is explicit per action:</p>
 <ul>
 <li><strong>Security-relevant actions</strong> — authentication attempts, user/role
   changes, machine-key changes, run creation and lifecycle control,
@@ -4758,7 +4758,7 @@ chain is stored in the same database as <code>audit_logs</code>:</p>
   instances before treating verification as clean, or accept the findings as
   the honest record of un-chained writes.</li>
 </ul>
-<p>See <a href="../../reference/web-system-architecture/#hash-chained-audit-trail-issue-1372">Web System Architecture → Hash-chained audit trail</a>
+<p>See <a href="../../reference/web-system-architecture/#hash-chained-audit-trail">Web System Architecture → Hash-chained audit trail</a>
 and the <a href="../../commands/audit/"><code>audit</code> command reference</a>.</p>
 <p><strong>Workspace isolation</strong>:
 <div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>workspace/
@@ -4991,7 +4991,7 @@ server process's cwd):</p>
   (the spawned CLI runs here; the workflow snapshot, checkpoint, logs,
   outputs, and envs live under it). Every create request — including for a
   saved pipeline — gets a fresh directory, so a later run can never
-  overwrite an earlier run's artifacts ); only
+  overwrite an earlier run's artifacts); only
   <code>retry</code>/<code>resume-checkpoint</code> continue their predecessor's directory.</li>
 <li><code>users/&lt;username&gt;/pipelines/&lt;pipeline_id&gt;/</code> — legacy earlier run
   workdir. New creates no longer use it, but retrying or resuming a run

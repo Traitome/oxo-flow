@@ -4652,7 +4652,7 @@ title bar.</p>
 <td><code>oxo-flow ai</code></td>
 </tr>
 <tr>
-<td>Export JSON Schema</td>
+<td>Export JSON Schema (for Even Better TOML)</td>
 <td><code>oxo-flow schema &gt; oxo-flow-schema.json</code></td>
 </tr>
 <tr>
@@ -4669,7 +4669,7 @@ title bar.</p>
 </tr>
 </tbody>
 </table>
-<p>The core pipeline commands (Run Rule Targets…, Run At Target…, Dry Run,
+<p>The core pipeline commands (Run Pipeline, Run Rule Targets…, Dry Run,
 Validate, Lint, Format Document, Show DAG Graph) surface in the command palette only while an
 <code>.oxoflow</code> editor is active, so the palette stays quiet in other files; the
 remaining commands (Resume, Generate with AI, Clean, Status, AI Status,
@@ -4697,14 +4697,12 @@ the description; for <code>apply-repair</code>, the task runs
 <code>oxo-flow run &lt;workflow&gt; --apply-patch &lt;patch&gt; --workdir &lt;workdir&gt;</code> with the
 <code>patch</code> and <code>workdir</code> definition fields.</p>
 <h3 id="apply-reviewed-repair-remediation-continuity">Apply Reviewed Repair (remediation continuity)<a class="headerlink" href="#apply-reviewed-repair-remediation-continuity" title="Permanent link">#</a></h3>
-<dl>
-<dt><strong>Apply Reviewed Repair…</strong> closes the third surface of the self-healing loop</dt>
-<dd>a repair patch a human reviewed — or another surface produced —
+<p><strong>Apply Reviewed Repair…</strong> closes the third surface of the self-healing loop:
+a repair patch a human reviewed — or another surface produced —
 is applied through the SAME CLI verified-repair path everywhere, so the
 reviewed patch is the thing that actually runs, with the same
 <code>REPAIR_APPLIED</code> / <code>REPAIR_RERUN_*</code> narration and the same checkpoint
-<code>repair_record</code> on every surface. The command:</dd>
-</dl>
+<code>repair_record</code> on every surface. The command:</p>
 <ol>
 <li>Quick-picks a failed run's checkpoint (<code>**/.oxo-flow/checkpoint.json</code>).</li>
 <li>Resolves the workflow: the workdir's staged <code>workflow.oxoflow</code>

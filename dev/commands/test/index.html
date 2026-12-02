@@ -3019,17 +3019,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#exit-codes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Exit codes
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#machine-readable-output" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3107,7 +3096,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#exit-codes_1" class="md-nav__link">
+  <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
         Exit Codes
@@ -4360,17 +4349,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#exit-codes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Exit codes
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#machine-readable-output" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4448,7 +4426,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#exit-codes_1" class="md-nav__link">
+  <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
         Exit Codes
@@ -4681,11 +4659,6 @@ verdict comes from the engine's own condition evaluator, the same call
 the readiness check makes). Gates that reference <code>{sample}</code> wildcards or
 <code>{meta.*}</code> columns are decided per instance during expansion and cannot
 be judged on the raw workflow file, so those rules keep their findings.</p>
-<h3 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">#</a></h3>
-<ul>
-<li><code>0</code> — no error-severity findings (warnings do not fail)</li>
-<li><code>1</code> — validation, lint, or a <code>D001</code> script-file finding</li>
-</ul>
 <h3 id="machine-readable-output">Machine-readable output<a class="headerlink" href="#machine-readable-output" title="Permanent link">#</a></h3>
 <p>With <code>--json</code>, one combined JSON document is emitted on stdout — a <code>steps</code>
 array covering <strong>all</strong> steps (validate / lint / dry-run, <code>deep-check</code> when
@@ -4723,9 +4696,9 @@ machine-specific and should not gate.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>oxo-flow<span class="w"> </span><span class="nb">test</span><span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--deep
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>oxo-flow<span class="w"> </span><span class="nb">test</span><span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--deep<span class="w"> </span>--json<span class="w">   </span><span class="c1"># CI preflight gate</span>
 </span></code></pre></div>
-<h2 id="exit-codes_1">Exit Codes<a class="headerlink" href="#exit-codes_1" title="Permanent link">#</a></h2>
+<h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">#</a></h2>
 <ul>
-<li><code>0</code> — all checks passed</li>
+<li><code>0</code> — all checks passed (warnings do not fail)</li>
 <li><code>1</code> — validation, lint, or a <code>D001</code> deep-check finding (see above); a
   failed <code>--run</code> step or a missing <code>--output</code> file also exits <code>1</code></li>
 </ul>
