@@ -235,11 +235,12 @@ def rate_with_retry(
     }
 
 
-# Credentials shorter than this are never verbatim-replaced: a very short
-# "key" is likely to occur inside unrelated words and would corrupt evidence
-# text. URL and absolute-path patterns still apply, and the evidence records a
-# sanitization warning.
-_MIN_VERBATIM_SECRET = 8
+# API keys shorter than this are never verbatim-replaced: a very short key is
+# likely to occur inside unrelated words and would corrupt evidence text.
+# This threshold applies to the API key only; the endpoint URL is handled by
+# the scheme-URL pattern below. The evidence records a sanitization warning
+# for a short key and for a non-URL endpoint the pattern cannot cover.
+_MIN_VERBATIM_API_KEY = 8
 
 # Scheme URLs (including a port), Windows drive paths, and absolute POSIX
 # paths (single-component roots such as /root and /data included). URLs are
@@ -249,7 +250,6 @@ _WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\]\)\"'`,;]+")
 _POSIX_PATH_RE = re.compile(
     r"(?<![\w.])/(?:[A-Za-z0-9._-]+)(?:/[A-Za-z0-9._-]+)*"
 )
-_SECRET_KEYS = ("api_url", "api_key")
 
 
 def redact_text(text: str) -> str:
@@ -265,27 +265,36 @@ def sanitization_warnings(creds: dict | None) -> list[str]:
     """Evidence warnings for credentials the sanitizer cannot fully scrub.
 
     A short API key is deliberately not verbatim-replaced (it could corrupt
-    unrelated text); the warning makes that residual explicit in the evidence.
+    unrelated text). The endpoint URL is normally covered by the scheme-URL
+    pattern; a non-URL endpoint (for example ``localhost:8080``) is not, and
+    that residual is made explicit. Neither value is ever written to evidence.
     """
-    key = str((creds or {}).get("api_key") or "")
+    creds = creds or {}
     warnings = []
-    if 0 < len(key) < _MIN_VERBATIM_SECRET:
+    key = str(creds.get("api_key") or "")
+    if 0 < len(key) < _MIN_VERBATIM_API_KEY:
         warnings.append(
             "api_key is shorter than 8 characters and was not "
             "verbatim-redacted; URL and absolute-path patterns still apply"
+        )
+    api_url = str(creds.get("api_url") or "").strip()
+    if api_url and not _URL_RE.fullmatch(api_url):
+        warnings.append(
+            "api_url is not a scheme:// URL and is not covered by URL "
+            "redaction; it is never written to evidence, but a verbatim "
+            "echo in free text would not be redacted"
         )
     return warnings
 
 
 def sanitize_payload(payload: object, creds: dict | None = None) -> object:
-    """Recursively strip credentials, URLs, and absolute paths from evidence."""
-    secrets = [
-        str((creds or {}).get(key) or "") for key in _SECRET_KEYS
-    ]
-    secrets = [
-        secret for secret in secrets
-        if secret and len(secret) >= _MIN_VERBATIM_SECRET
-    ]
+    """Recursively strip the API key, URLs, and absolute paths from evidence.
+
+    The API key is verbatim-replaced only when it is long enough to be
+    unambiguous; the endpoint URL is always left to the scheme-URL pattern.
+    """
+    key = str((creds or {}).get("api_key") or "")
+    secrets = [key] if key and len(key) >= _MIN_VERBATIM_API_KEY else []
 
     def walk(value: object) -> object:
         if isinstance(value, str):

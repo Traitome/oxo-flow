@@ -290,4 +290,26 @@ class SanitizationHardeningTests(unittest.TestCase):
         self.assertIn("<redacted-credential>", clean["text"])
         self.assertEqual(rp.sanitization_warnings(CREDS), [])
 
+    def test_api_url_is_handled_by_the_url_pattern_not_verbatim(self):
+        # The endpoint is never subject to the short-key threshold.
+        creds = {
+            "api_key": "long-enough-key",
+            "api_url": "http://example.com:8080/v1",
+        }
+        # Act
+        clean = rp.sanitize_payload({"text": creds["api_url"]}, creds)
+        # Assert
+        self.assertEqual(clean["text"], "<redacted-url>")
+        self.assertEqual(rp.sanitization_warnings(creds), [])
+
+    def test_non_url_api_url_is_reported_as_a_warning(self):
+        # A non-scheme endpoint is not covered by the URL pattern.
+        creds = {"api_key": "long-enough-key", "api_url": "localhost:8080"}
+        # Act
+        warnings = rp.sanitization_warnings(creds)
+        # Assert
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("api_url", warnings[0])
+        self.assertIn("scheme://", warnings[0])
+
 

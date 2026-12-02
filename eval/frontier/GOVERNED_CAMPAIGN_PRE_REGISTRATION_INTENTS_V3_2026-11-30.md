@@ -782,16 +782,21 @@ provider-free and its tests make no network call.
   limitations. Evidence
   is serialized with `sort_keys` so identical inputs and responses yield
   byte-identical JSON; there are no timestamps. Absolute paths are
-  redacted and the provider endpoint/API key are never included. An
-  optional Markdown appendix renders the same sanitized evidence.
+  redacted; scheme URLs (including the provider endpoint) are redacted by
+  pattern; an API key shorter than 8 characters is not verbatim-replaced
+  and produces a sanitization warning. The provider endpoint and API key
+  are never included in evidence. An optional Markdown appendix renders
+  the same sanitized evidence.
 - **CLI overrides are sensitivity-only.** `--sample-seed`, `--order-seed`,
   `--bootstrap-seed`, and `--bootstrap-resamples` exist only for sensitivity
   analyses; the formal appendix must use the frozen defaults (`20261202`,
   `20261202`, `20261202`, 2000). The evidence records the actual values used
   in `protocol.sample_seed`, `protocol.order_seed`,
-  `protocol.bootstrap_seed`, and `protocol.bootstrap_resamples`, and the
-  sample manifest reflects the run's actual seed. The frozen 10-intent id
-  list and digest above are defined for the default seed.
+  `protocol.bootstrap_seed`, and `protocol.bootstrap_resamples`. The
+  sampling seed only selects the intent set and is recorded in
+  `protocol.sample_seed`; each sample-manifest entry's `seed` field is the
+  campaign seed (1), not the sampling seed. The frozen 10-intent id list
+  and digest above are defined for the default sampling seed.
 - **Fail-closed behavior.** A missing or non-directory results path, an
   empty results directory, a result row with unknown/missing fields, a
   non-v3 row (no `method_steps_pass`), an unknown intent id or variant, a
