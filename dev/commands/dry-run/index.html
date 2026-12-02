@@ -4999,8 +4999,12 @@ for CI scripts and tooling that today grep the colored text:</p>
 <code>reason</code> carries the status text. The human stderr output is unchanged
 by <code>--json</code>. <code>inputs</code>/<code>outputs</code> carry the declared patterns as written;
 <code>inputs_expanded</code>/<code>outputs_expanded</code> are the exact per-instance paths
-the engine will touch (with <code>{config.x}</code> resolved) — the same expansion
-the human listing shows. <code>missing_inputs</code> is the flattened, deduplicated
+the engine will touch — <code>{config.x}</code> values <strong>and</strong> the instance's own
+fan-out bindings (<code>[[sample_groups]]</code>/<code>[[pairs]]</code> metadata columns,
+<code>[[values]]</code>, scatter) resolved, the same scope the executor spawns the
+rule with and therefore the same expansion the human listing shows.
+<code>command</code> is the shell rendered from that same per-instance scope.
+<code>missing_inputs</code> is the flattened, deduplicated
 list behind the <code>input ✗</code> lines and <code>Sample readiness:</code> section — the same
 field and semantics <code>validate --json</code> reports, so a CI gate sees the static
 unproducible inputs without parsing the human text.</p>
