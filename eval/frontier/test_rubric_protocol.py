@@ -35,9 +35,13 @@ class FrozenProtocolConstantsTests(unittest.TestCase):
         self.assertEqual(rp.PASS_TOTAL_CUTOFF, 15)
         self.assertEqual(rst.KAPPA_FLOOR, 0.60)
         self.assertEqual(rst.ICC_FLOOR, 0.70)
-        self.assertEqual(rp.MAX_TOKENS, 512)
+        self.assertEqual(rp.MAX_TOKENS, 8192)
         self.assertEqual(rp.TIMEOUT_S, 300)
         self.assertEqual(rp.TEMPERATURE, 0.0)
+        self.assertEqual(rp.TRANSPORT_ATTEMPTS, 3)
+        self.assertEqual(rp.CONTENT_ATTEMPTS, 2)
+        self.assertEqual(rp.RETRY_BACKOFF_S, (2.0, 8.0))
+        self.assertEqual(rp.RATER_CALL_DELAY_S, 1.0)
         self.assertEqual(rsm.ALIASES, ("DeepSeek", "GLM", "Qwen"))
         self.assertEqual(rsm.CONTROL_RATERS, ("DeepSeek", "GLM"))
         self.assertEqual(rs.FORMAT, "oxo-flow.rubric-sensitivity/v1")
@@ -147,6 +151,15 @@ class ParsingTests(unittest.TestCase):
 
 
 class RetryTests(unittest.TestCase):
+    def setUp(self):
+        # Record the backoff/pacing waits instead of sleeping (provider-free).
+        self._orig_sleep = rp._sleep
+        self.sleeps: list[float] = []
+        rp._sleep = self.sleeps.append
+
+    def tearDown(self):
+        rp._sleep = self._orig_sleep
+
     def test_first_invalid_then_valid_scores_with_two_attempts(self):
         # Arrange
         chat = FakeChat(responses=[
@@ -164,6 +177,7 @@ class RetryTests(unittest.TestCase):
         self.assertTrue(
             all("reported_model" in attempt for attempt in outcome["attempts"])
         )
+        self.assertEqual(self.sleeps, [])
 
     def test_two_invalid_attempts_record_missing_and_never_impute(self):
         chat = FakeChat(responses=[
@@ -177,8 +191,10 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(outcome["error"], "invalid_json")
         self.assertEqual(len(outcome["attempts"]), 2)
         self.assertNotIn("total", outcome)
+        # Content retries never sleep: the backoff belongs to transport only.
+        self.assertEqual(self.sleeps, [])
 
-    def test_transport_error_is_retried_once_then_recorded(self):
+    def test_transport_error_is_retried_then_recorded(self):
         chat = FakeChat(responses=[
             (None, {}, "connection refused"),
             (VALID_RESPONSE, {}, None),
@@ -186,14 +202,56 @@ class RetryTests(unittest.TestCase):
         outcome = rp.rate_with_retry(chat, CREDS, "Qwen", "prompt")
         self.assertIsNotNone(outcome["score"])
         self.assertEqual(outcome["attempts"][0]["error"], "transport_error")
+        self.assertEqual(self.sleeps, [2.0])
 
         failing = FakeChat(responses=[
+            (None, {}, "connection refused"),
             (None, {}, "connection refused"),
             (None, {}, "connection refused"),
         ])
         missing = rp.rate_with_retry(failing, CREDS, "Qwen", "prompt")
         self.assertIsNone(missing["score"])
         self.assertEqual(missing["error"], "transport_error")
+        self.assertEqual(len(missing["attempts"]), 3)
+        self.assertEqual(self.sleeps, [2.0, 2.0, 8.0])
+
+    def test_transport_budget_recovers_on_the_third_attempt(self):
+        # Arrange: two 429-class transport failures, then a valid answer.
+        chat = FakeChat(responses=[
+            (None, {}, "HTTP Error 429: Too Many Requests"),
+            (None, {}, "HTTP Error 429: Too Many Requests"),
+            (VALID_RESPONSE, {"input": 2, "output": 1}, None),
+        ])
+        # Act
+        outcome = rp.rate_with_retry(chat, CREDS, "DeepSeek", "prompt")
+        # Assert
+        self.assertIsNotNone(outcome["score"])
+        self.assertEqual(len(outcome["attempts"]), 3)
+        self.assertEqual(
+            [attempt["error"] for attempt in outcome["attempts"]],
+            ["transport_error", "transport_error", None],
+        )
+        self.assertEqual(self.sleeps, [2.0, 8.0])
+
+    def test_content_budget_is_independent_of_the_transport_budget(self):
+        # Arrange: transport, then two invalid contents -> content budget
+        # exhausted (2), so the third transport attempt is never spent.
+        chat = FakeChat(responses=[
+            (None, {}, "HTTP Error 502: Bad Gateway"),
+            ("not json", {}, None),
+            ("not json", {}, None),
+        ])
+        # Act
+        outcome = rp.rate_with_retry(chat, CREDS, "GLM", "prompt")
+        # Assert
+        self.assertIsNone(outcome["score"])
+        self.assertEqual(outcome["error"], "invalid_json")
+        self.assertEqual(len(outcome["attempts"]), 3)
+        self.assertEqual(len(chat.calls), 3)
+
+    def test_pacing_sleeps_the_fixed_delay(self):
+        rp.pace()
+        self.assertEqual(self.sleeps, [rp.RATER_CALL_DELAY_S])
 
     def test_retry_uses_the_same_prompt(self):
         chat = FakeChat(responses=[
@@ -206,7 +264,7 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(chat.calls[0]["system"], chat.calls[1]["system"])
         self.assertEqual(chat.calls[0]["model"], chat.calls[1]["model"])
         self.assertEqual(chat.calls[0]["temperature"], 0.0)
-        self.assertEqual(chat.calls[0]["max_tokens"], 512)
+        self.assertEqual(chat.calls[0]["max_tokens"], 8192)
 
 
 class SanitizationTests(unittest.TestCase):

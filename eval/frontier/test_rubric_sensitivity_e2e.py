@@ -27,6 +27,18 @@ from rubric_test_support import (
 )
 
 
+def setUpModule():
+    # The tests script the provider; the production 1 s inter-call pacing
+    # would only make the suite slow (~190 calls per run_rubric).
+    global _ORIGINAL_PACING
+    _ORIGINAL_PACING = rp.RATER_CALL_DELAY_S
+    rp.RATER_CALL_DELAY_S = 0.0
+
+
+def tearDownModule():
+    rp.RATER_CALL_DELAY_S = _ORIGINAL_PACING
+
+
 class EndToEndTests(unittest.TestCase):
     def _run(self, results_dir, chat):
         return rs.run_rubric(

@@ -817,3 +817,46 @@ provider-free and its tests make no network call.
   tests are provider-free. The §12 pins are unchanged (harness
   `abd7b27a…`, instrument `4de00d2b…`, fixture `5c7d882a…`, cell plan
   `c270e581…`).
+
+## 17. Pre-rubric-data amendment — rater output budget and transport retry policy (2026-12-02)
+
+**Status: pre-rubric-data.** No rubric score exists and no rater call has
+been made against the sample or the controls. The primary campaign
+completed on 2026-12-02 and is analyzed separately; this section touches
+only the rubric appendix's call mechanics. A feasibility probe on
+2026-12-02 ran the frozen §10 prompt against a synthetic, non-sample
+workflow:
+
+- At `max_tokens = 512` a thinking-style backend can spend the entire
+  budget on reasoning and return empty content (Qwen: 512 output tokens,
+  empty text), which the strict parser correctly rejects. At
+  `max_tokens = 8192` the same prompt returned parseable strict JSON
+  (Qwen: 217 output tokens; GLM: 2110), so the budget, not the output
+  contract, was the failure.
+- Rapid consecutive calls returned `HTTP 429: Too Many Requests` for two
+  aliases, so one same-prompt retry cannot reliably distinguish a
+  throttled call from a missing rating.
+
+**Changes (call mechanics only; no scoring semantics).**
+
+- Rater calls use `MAX_TOKENS = 8192` (was 512). The output contract is
+  unchanged (five criteria plus a rationale); the larger ceiling is inert
+  for backends that stop early and prevents reasoning from truncating the
+  answer.
+- Transport failures (HTTP 429/5xx, timeouts, connection errors) get up
+  to `TRANSPORT_ATTEMPTS = 3` attempts with 2 s / 8 s backoff;
+  invalid/empty content keeps the §16 one-retry policy
+  (`CONTENT_ATTEMPTS = 2`). Scores are still never imputed: a
+  still-failing workflow x rater is recorded missing with its error
+  category.
+- Consecutive rater calls are paced by 1 s (`RATER_CALL_DELAY_S`) to stay
+  under the free service's rate limit. Every attempt, its usage, and its
+  error category are recorded in the evidence; the probe calls are
+  discarded and contribute no score.
+
+**Unchanged.** Criteria, anchors, the frozen prompt and system hashes
+(`28880e0c…`, `532717ac…`), the sample (10 intents, `9641a25e…`),
+cross-alias raters, control separation bounds, the kappa/ICC estimators,
+the reliability floor, the analysis plan, and every §12 pin. No
+primary-campaign parameter or analysis changes; the primary result is
+unaffected.
