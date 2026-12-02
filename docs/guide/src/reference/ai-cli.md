@@ -788,15 +788,15 @@ whether it is auto-updated or manually curated:
 {
   "sources": {
     "bioconda_tools": {
-      "count": 6688,
+      "count": 6821,
       "url": "https://conda.anaconda.org/bioconda/channeldata.json",
-      "excluded": 6225,
+      "excluded": 6231,
       "data_file": "bioconda_tools.jsonl",
-      "generated_at": "2026-11-16T10:44:43Z",
+      "generated_at": "2026-12-01T20:33:50Z",
       "auto": true
     }
   },
-  "generated_at": "2026-11-16T11:04:56Z"
+  "generated_at": "2026-12-01T20:54:33Z"
 }
 ```
 

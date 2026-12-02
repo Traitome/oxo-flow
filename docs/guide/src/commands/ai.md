@@ -52,15 +52,15 @@ days, and whether the source is auto-updated (`auto`) or manually curated
 (`manual`):
 
 ```text
-Knowledge freshness (example output from the 2026-11-16 knowledge refresh):
-  bioconda_tools (auto) 6688 records, generated 2026-11-16 (1 day)
-  biotools_overlay (auto) 1943 records, generated 2026-11-16 (1 day)
-  commercial_tools (auto) 25 records, generated 2026-11-16 (1 day)
-  edam_terms (auto) 839 records, generated 2026-11-16 (1 day)
-  nfcore_modules (auto) 2151 records, generated 2026-11-16 (1 day)
-  pipeline_graph (auto) 543 records, generated 2026-11-16 (1 day)
-  skillgraph_docs (auto) 77 records, generated 2026-11-16 (1 day)
-  skills_index (auto) 562 records, generated 2026-11-16 (1 day)
+Knowledge freshness (example output from the 2026-12-01 knowledge refresh):
+  bioconda_tools (auto) 6821 records, generated 2026-12-01 (1 day)
+  biotools_overlay (auto) 1942 records, generated 2026-12-01 (1 day)
+  commercial_tools (auto) 25 records, generated 2026-12-01 (1 day)
+  edam_terms (auto) 839 records, generated 2026-12-01 (1 day)
+  nfcore_modules (auto) 2175 records, generated 2026-12-01 (1 day)
+  pipeline_graph (auto) 543 records, generated 2026-12-01 (1 day)
+  skillgraph_docs (auto) 77 records, generated 2026-12-01 (1 day)
+  skills_index (auto) 562 records, generated 2026-12-01 (1 day)
 ```
 
 - Auto-updated sources older than 60 days are flagged `STALE` — the same
