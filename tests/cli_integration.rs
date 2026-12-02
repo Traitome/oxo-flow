@@ -13511,6 +13511,136 @@ fn transform_map_combine_carry_fanout_bindings() {
     }
 }
 
+/// Issue #1472: every per-rule preview surface renders from the executor's
+/// exact placeholder scope — the workflow-wide `{config.*}` values PLUS the
+/// instance's fan-out bindings (`[[sample_groups]]`/`[[pairs]]` metadata,
+/// `[[values]]`, scatter). The expansion pass bakes bare `{key}` tokens into
+/// the instance text, but `{wildcard.<key>}` is a render-time alias resolved
+/// from the per-instance bindings, so it exposes any surface that skipped the
+/// fan-out half: `dry-run --json` and `debug` printed the literal
+/// `{wildcard.log}` while the human stderr plan printed `sample-log`, and
+/// `debug` feeds that same text to its AI analysis. All of them now share
+/// `rule_placeholder_values`.
+#[test]
+fn preview_surfaces_resolve_instance_fanout_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = dir.path().join("group");
+    fs::create_dir_all(group.join("raw")).unwrap();
+    fs::write(group.join("raw/S1.txt"), "hi\n").unwrap();
+    let wf = group.join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"preview-scope\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\
+         metadata = { log = \"sample-log\" }\n\n\
+         [[rules]]\nname = \"merge_cohort\"\ninput = [\"raw/{sample}.txt\"]\n\
+         output = [\"merged/{sample}.txt\"]\n\
+         transform = { split = { by = \"part\", values = [\"a\"] }, \
+         map = \"echo {wildcard.log} > {output}\", \
+         combine = { shell = \"echo {wildcard.log} > {output}\" } }\n",
+    )
+    .unwrap();
+
+    // The human stderr plan is the reference rendering.
+    let out = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap()])
+        .current_dir(&group)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("command: echo sample-log"),
+        "the human plan must render the per-instance binding: {stderr}"
+    );
+    assert!(
+        !stderr.contains("command: echo {wildcard.log}"),
+        "the human plan must not print the residual alias: {stderr}"
+    );
+
+    // `dry-run --json` is the documented structured mirror of that plan.
+    let out = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap(), "--json"])
+        .current_dir(&group)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "dry-run --json failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let document: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("dry-run --json stdout must be JSON");
+    let plan = document["plan"].as_array().expect("plan array");
+    for suffix in ["_a", "_combine"] {
+        let command = plan
+            .iter()
+            .find(|entry| {
+                entry["name"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with(suffix))
+            })
+            .and_then(|entry| entry["command"].as_str())
+            .unwrap_or_else(|| panic!("no transform {suffix} entry in the plan"));
+        assert!(
+            command.contains("sample-log"),
+            "the --json plan command for the transform {suffix} stage must render the per-instance binding: {command}"
+        );
+        assert!(
+            !command.contains('{'),
+            "the --json plan must not print a residual placeholder: {command}"
+        );
+    }
+
+    // `debug` renders the same expanded text for its human dump, and the
+    // identical text is what its AI analysis is fed.
+    let out = oxo_flow_cmd()
+        .args(["debug", wf.to_str().unwrap()])
+        .current_dir(&group)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "debug failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Shell (expanded): echo sample-log >"),
+        "debug must render the per-instance binding: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Shell (expanded): echo {wildcard.log}"),
+        "debug must not print the residual alias: {stderr}"
+    );
+
+    // Execution resolves the alias through the same bindings — the preview
+    // above is not promising a command `run` cannot execute.
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(&group)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for file in [".oxo-flow/chunks/part/a.txt", "merged/S1.txt"] {
+        let content = fs::read_to_string(group.join(file))
+            .unwrap_or_else(|err| panic!("{file} was not produced: {err}"));
+        assert_eq!(
+            content.trim(),
+            "sample-log",
+            "{file} must render the fan-out binding, got {content:?}"
+        );
+    }
+}
+
 /// Issue #1477: a `[[values]]` table referenced ONLY from the transform
 /// stages must bind there. Both `{values.lane}` and bare `{lane}` render the
 /// value into the chunk and combine outputs (the combine stage keeps its own

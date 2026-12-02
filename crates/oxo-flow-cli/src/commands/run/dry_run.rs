@@ -536,11 +536,9 @@ async fn dry_run_command_inner(
         // the preview renders the command that will actually run — a
         // transform map/combine shell keeps its authored metadata tokens
         // ({log}, …) and resolves them from the carried combo
-        // (issue #1470).
-        let mut rule_scope = wildcard_values.clone();
-        for (key, value) in config.instance_bindings(rule_name) {
-            rule_scope.insert(key, value);
-        }
+        // (issue #1470). The same helper backs the `--json` plan entries
+        // and `debug`, so no preview surface can drift (issue #1472).
+        let rule_scope = rule_placeholder_values(&config, rule_name, &wildcard_values);
         let status_text = preview
             .plan
             .iter()
@@ -887,11 +885,17 @@ async fn dry_run_command_inner(
                     // set, so this branch is unreachable; keep it loud.
                     None => ("unknown", "unknown".to_string(), None),
                 };
+                // The same per-rule scope the human stderr listing renders
+                // from (issue #1472): a transform map/combine shell's
+                // carried metadata token (`{log}`, …) resolves here too, so
+                // the structured mirror never prints a residual token the
+                // executor would substitute.
+                let rule_scope = rule_placeholder_values(&config, name, &wildcard_values);
                 let expanded_shell = rule.shell.as_ref().map(|cmd| {
                     oxo_flow_core::executor::process::render_shell_command(
                         cmd,
                         rule,
-                        &wildcard_values,
+                        &rule_scope,
                         preview_limits,
                     )
                 });
@@ -904,10 +908,7 @@ async fn dry_run_command_inner(
                     .to_vec()
                     .iter()
                     .map(|p| {
-                        oxo_flow_core::executor::checkpoint::expand_config_in_path(
-                            p,
-                            &wildcard_values,
-                        )
+                        oxo_flow_core::executor::checkpoint::expand_config_in_path(p, &rule_scope)
                     })
                     .collect();
                 let outputs_expanded: Vec<String> = rule
@@ -915,10 +916,7 @@ async fn dry_run_command_inner(
                     .to_vec()
                     .iter()
                     .map(|p| {
-                        oxo_flow_core::executor::checkpoint::expand_config_in_path(
-                            p,
-                            &wildcard_values,
-                        )
+                        oxo_flow_core::executor::checkpoint::expand_config_in_path(p, &rule_scope)
                     })
                     .collect();
                 Some(serde_json::json!({

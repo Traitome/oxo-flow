@@ -20,7 +20,10 @@ pub async fn debug_command(workflow: PathBuf, rule_name: Option<String>, ai: boo
 
     // One placeholder map shared by every consumer below (AI analysis, DAG
     // build, rule dump) — all expand from the same config, so they must see
-    // the same values.
+    // the same values. Per-rule rendering adds the instance's own fan-out
+    // bindings through `rule_placeholder_values` (the executor's exact
+    // scope), so a transform stage's carried metadata token resolves here
+    // like it does in `run` (issue #1472).
     let wildcard_values = config_placeholder_values(&config.config);
 
     // AI: auto-detect from workflow [ai] or explicit --ai flag
@@ -30,10 +33,11 @@ pub async fn debug_command(workflow: PathBuf, rule_name: Option<String>, ai: boo
             .iter()
             .map(|r| {
                 let shell_cmd = r.shell.as_deref().unwrap_or("(no shell command)");
+                let rule_scope = rule_placeholder_values(&config, &r.name, &wildcard_values);
                 let shell = oxo_flow_core::executor::process::render_shell_command(
                     shell_cmd,
                     r,
-                    &wildcard_values,
+                    &rule_scope,
                     oxo_flow_core::scheduler::detect_system_limits(),
                 );
                 format!(
@@ -163,6 +167,10 @@ logical errors. Output format per rule:
     for rule in &rules_to_show {
         eprintln!("{}", format!("── Rule: {} ──", rule.name).bold().cyan());
 
+        // The executor's exact per-instance scope: workflow-wide
+        // `{config.*}` values plus this instance's fan-out bindings.
+        let rule_scope = rule_placeholder_values(&config, &rule.name, &wildcard_values);
+
         if let Some(ref desc) = rule.description {
             eprintln!("  {} {}", "Description:".dimmed(), desc);
         }
@@ -171,9 +179,7 @@ logical errors. Output format per rule:
             let expanded_outputs: Vec<String> = rule
                 .output
                 .iter()
-                .map(|o| {
-                    oxo_flow_core::executor::checkpoint::expand_config_in_path(o, &wildcard_values)
-                })
+                .map(|o| oxo_flow_core::executor::checkpoint::expand_config_in_path(o, &rule_scope))
                 .collect();
             eprintln!("  {} {:?}", "Outputs:".dimmed(), expanded_outputs);
         }
@@ -182,7 +188,7 @@ logical errors. Output format per rule:
             let expanded = oxo_flow_core::executor::process::render_shell_command(
                 cmd,
                 rule,
-                &wildcard_values,
+                &rule_scope,
                 oxo_flow_core::scheduler::detect_system_limits(),
             );
             eprintln!("  {} {}", "Shell (expanded):".dimmed(), expanded);
