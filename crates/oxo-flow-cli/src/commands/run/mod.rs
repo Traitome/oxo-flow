@@ -99,6 +99,28 @@ pub(crate) fn config_placeholder_values(
     oxo_flow_core::config_impact::config_placeholder_map(config)
 }
 
+/// Per-rule placeholder scope: the workflow-wide `{config.*}` values plus
+/// this instance's own fan-out bindings (`[[values]]`, scatter, the
+/// `[[pairs]]`/`[[sample_groups]]` combo with its metadata columns).
+///
+/// This is the ONE merge every per-rule rendering surface must use — the
+/// executor spawns a rule with exactly this scope
+/// (`execute_rule_with_bindings`), so a preview that resolves only
+/// [`config_placeholder_values`] leaves render-time aliases such as
+/// `{wildcard.<column>}` literal while `run` substitutes them (issue
+/// #1472).
+pub(crate) fn rule_placeholder_values(
+    config: &WorkflowConfig,
+    rule_name: &str,
+    wildcard_values: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut scope = wildcard_values.clone();
+    for (key, value) in config.instance_bindings(rule_name) {
+        scope.insert(key, value);
+    }
+    scope
+}
+
 /// One distinct scientific-preflight finding with its instance count —
 /// the (code, message, suggestion) grouping from the issue #441 pilot
 /// summary, extracted so run-mode surfacing reports the same shape

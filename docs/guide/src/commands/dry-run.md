@@ -382,8 +382,12 @@ for CI scripts and tooling that today grep the colored text:
 `reason` carries the status text. The human stderr output is unchanged
 by `--json`. `inputs`/`outputs` carry the declared patterns as written;
 `inputs_expanded`/`outputs_expanded` are the exact per-instance paths
-the engine will touch (with `{config.x}` resolved) — the same expansion
-the human listing shows. `missing_inputs` is the flattened, deduplicated
+the engine will touch — `{config.x}` values **and** the instance's own
+fan-out bindings (`[[sample_groups]]`/`[[pairs]]` metadata columns,
+`[[values]]`, scatter) resolved, the same scope the executor spawns the
+rule with and therefore the same expansion the human listing shows.
+`command` is the shell rendered from that same per-instance scope.
+`missing_inputs` is the flattened, deduplicated
 list behind the `input ✗` lines and `Sample readiness:` section — the same
 field and semantics `validate --json` reports, so a CI gate sees the static
 unproducible inputs without parsing the human text.
