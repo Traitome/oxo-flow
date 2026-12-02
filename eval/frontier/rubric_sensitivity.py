@@ -470,6 +470,7 @@ def run_rubric(
         "controls": control_evidence,
         "analysis": analysis,
         "analysis_skipped_reason": "; ".join(skipped_reasons) or None,
+        "sanitization_warnings": protocol.sanitization_warnings(creds),
         "limitations": list(LIMITATIONS),
     }
     return protocol.sanitize_payload(evidence, creds)

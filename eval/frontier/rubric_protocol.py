@@ -43,7 +43,6 @@ def sha256_text(text: str) -> str:
 CRITERIA = tuple(f"criterion_{i}" for i in range(1, 6))
 MIN_CRITERION = 0
 MAX_CRITERION = 5
-MAX_TOTAL = MAX_CRITERION * len(CRITERIA)
 PASS_TOTAL_CUTOFF = 15
 MAX_TOKENS = 512
 TIMEOUT_S = 300
@@ -236,29 +235,57 @@ def rate_with_retry(
     }
 
 
-# POSIX absolute paths with at least two components (``/Users/alice/run``) and
-# Windows drive paths. Rationale text is redacted before it enters evidence;
-# the evidence never carries campaign paths or credentials.
-_ABS_PATH_RE = re.compile(
-    r"(?:[A-Za-z]:\\[^\s\]\)\"'`,;]+)"
-    r"|(?:(?<![A-Za-z0-9])(?:/[A-Za-z0-9._-]+){2,})"
+# Credentials shorter than this are never verbatim-replaced: a very short
+# "key" is likely to occur inside unrelated words and would corrupt evidence
+# text. URL and absolute-path patterns still apply, and the evidence records a
+# sanitization warning.
+_MIN_VERBATIM_SECRET = 8
+
+# Scheme URLs (including a port), Windows drive paths, and absolute POSIX
+# paths (single-component roots such as /root and /data included). URLs are
+# redacted first so their path components are not double-handled.
+_URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]}\"'`,;]+")
+_WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\]\)\"'`,;]+")
+_POSIX_PATH_RE = re.compile(
+    r"(?<![\w.])/(?:[A-Za-z0-9._-]+)(?:/[A-Za-z0-9._-]+)*"
 )
 _SECRET_KEYS = ("api_url", "api_key")
 
 
 def redact_text(text: str) -> str:
-    """Redact absolute paths from a free-text field."""
+    """Redact URLs and absolute paths from a free-text field."""
     if not isinstance(text, str):
         return text
-    return _ABS_PATH_RE.sub("<redacted-path>", text)
+    out = _URL_RE.sub("<redacted-url>", text)
+    out = _WIN_PATH_RE.sub("<redacted-path>", out)
+    return _POSIX_PATH_RE.sub("<redacted-path>", out)
+
+
+def sanitization_warnings(creds: dict | None) -> list[str]:
+    """Evidence warnings for credentials the sanitizer cannot fully scrub.
+
+    A short API key is deliberately not verbatim-replaced (it could corrupt
+    unrelated text); the warning makes that residual explicit in the evidence.
+    """
+    key = str((creds or {}).get("api_key") or "")
+    warnings = []
+    if 0 < len(key) < _MIN_VERBATIM_SECRET:
+        warnings.append(
+            "api_key is shorter than 8 characters and was not "
+            "verbatim-redacted; URL and absolute-path patterns still apply"
+        )
+    return warnings
 
 
 def sanitize_payload(payload: object, creds: dict | None = None) -> object:
-    """Recursively strip credentials and absolute paths from evidence."""
+    """Recursively strip credentials, URLs, and absolute paths from evidence."""
     secrets = [
         str((creds or {}).get(key) or "") for key in _SECRET_KEYS
     ]
-    secrets = [secret for secret in secrets if secret]
+    secrets = [
+        secret for secret in secrets
+        if secret and len(secret) >= _MIN_VERBATIM_SECRET
+    ]
 
     def walk(value: object) -> object:
         if isinstance(value, str):

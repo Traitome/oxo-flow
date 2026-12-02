@@ -74,6 +74,10 @@ def _read_json(path: Path, what: str) -> object:
         return json.loads(Path(path).read_text())
     except OSError as exc:
         raise RubricError(f"cannot read {what} {Path(path).name}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise RubricError(
+            f"cannot decode {what} {Path(path).name} as UTF-8: {exc}"
+        ) from exc
     except json.JSONDecodeError as exc:
         raise RubricError(
             f"cannot parse {what} {Path(path).name}: {exc.msg}"
@@ -415,25 +419,36 @@ def blinding_leak(
 ) -> str | None:
     """Return the category of the first arm-identifying leak, else None.
 
-    Only campaign-controlled metadata is checked; paths written inside the
-    artifact itself are legitimate workflow content and are not sanitized.
-    The results-directory name is deliberately not checked: it is never
-    inserted into the prompt, and a generic directory name (``results``)
-    would false-positive on ordinary workflow text.
+    Matching is case-insensitive and word-boundary aware, so a legitimate
+    token such as ``glmFit`` does not trip the ``GLM`` alias check. A
+    statistical use of the exact token ``GLM`` can still be flagged; that
+    residual is documented in §16. Only campaign-controlled metadata is
+    checked; paths written inside the artifact itself are legitimate workflow
+    content and are not sanitized. The results-directory name is deliberately
+    not checked: it is never inserted into the prompt, and a generic directory
+    name (``results``) would false-positive on ordinary workflow text.
     """
     checks = (
         ("generator_alias", generator),
         ("arm_label", arm),
         ("cell_dir", cell),
     )
-    haystack = prompt.lower()
     for category, token in checks:
-        if token and token.lower() in haystack:
+        if _token_present(prompt, token):
             return category
     for token in VERDICT_TOKENS:
-        if token.lower() in haystack:
+        if _token_present(prompt, token):
             return "layer_d_verdict"
     return None
+
+
+def _token_present(text: str, token: str) -> bool:
+    """Case-insensitive word-boundary token match (``\\bGLM\\b``)."""
+    if not token:
+        return False
+    return re.search(
+        rf"\b{re.escape(token)}\b", text, flags=re.IGNORECASE
+    ) is not None
 
 
 def workflow_key(intent_id: str, arm: str, generator: str) -> str:
