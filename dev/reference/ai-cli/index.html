@@ -5595,13 +5595,11 @@ Scientist Team roles around it:</p>
 </tbody>
 </table>
 <p>Enable it per call with <code>template --ai --ai-team-profile full</code>, or per
-project with <code>[ai] team_profile = "full"</code>. The review pass is engineered to
-be unable to regress the outcome (a regeneration replaces the draft only if
-it also validates) and approves by default — on the measured ablation it
-triggers on ~7% of runs. Full stays slightly below compact on aggregate
-gate pass while rescuing scattered hard-tier cells; compact remains the
-default and the full measurement record lives in <code>eval/frontier/</code> in the
-repository.</p>
+project with <code>[ai] team_profile = "full"</code>. A regeneration replaces the draft
+only if it also validates; on the measured ablation it triggers on ~7% of
+runs and stays slightly below compact on aggregate gate pass while rescuing
+scattered hard-tier cells. Compact remains the default; the measurement
+record is in <code>eval/frontier/</code>.</p>
 <h3 id="environment-variables">Environment Variables<a class="headerlink" href="#environment-variables" title="Permanent link">#</a></h3>
 <table>
 <thead>
@@ -6205,7 +6203,7 @@ workflow, merge its PR, and re-dispatch the release.</p>
 <tr>
 <td>Phase 3</td>
 <td>AI error recovery (<code>--ai-recover</code>)</td>
-<td>Prototype / partial-file replacement refused and fix written atomically with a <code>.bak</code> guard; rerun still unverified</td>
+<td>Prototype; the verified-repair loop (atomic patch, <code>--resume-failed</code> rerun, checkpoint <code>repair_record</code>) and its 6/13 seeded-campaign result are documented in the Vision/ROADMAP</td>
 </tr>
 <tr>
 <td>Phase 4</td>

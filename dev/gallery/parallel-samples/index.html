@@ -4468,7 +4468,7 @@
 </span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">    </span>-<span class="w"> </span>analysis/sampleB.stats.txt
 </span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">    </span>-<span class="w"> </span>analysis/sampleC.stats.txt
 </span></code></pre></div>
-<p>The <code>✓</code> line is what matters — validate exits 0 and the workflow is well-formed. The warning is expected here: <code>aggregate</code> lists its fan-in inputs as literal paths (<code>analysis/sampleA.stats.txt</code>, …), and at validate time oxo-flow compares them against rules' <em>unexpanded</em> output templates (<code>analysis/{sample}.stats.txt</code>), so the match isn't visible yet. At run time the wildcards expand to exactly those concrete paths and the run proceeds normally. Validate only warns for missing inputs; a genuinely missing <em>source</em> file (no rule produces it) fails the run at start — see <a href="../../how-to/troubleshooting/#missing-required-source-input-fail-fast-at-run-start">the troubleshooting entry</a>.</p>
+<p>The <code>✓</code> line is what matters — validate exits 0 and the workflow is well-formed; missing-input warnings are expected until data is staged (<a href="../#reading-the-example-output">details</a>).</p>
 <h3 id="dag-structure">DAG Structure<a class="headerlink" href="#dag-structure" title="Permanent link">#</a></h3>
 <pre class="mermaid"><code>graph TD
     A1[preprocess&lt;br/&gt;sample=sampleA] --&gt; B1[analyze&lt;br/&gt;sample=sampleA]

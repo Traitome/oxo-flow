@@ -4267,7 +4267,9 @@
 and <code>ai explain</code>) are evaluated with a self-contained benchmark in the
 <code>eval/</code> directory of the repository; <code>report --ai</code> interpretation has its
 own seeded-failure benchmark under <code>eval/interpretation/</code>. <code>--ai-recover</code>
-repair application remains prototype/blocked (ROADMAP Stage 12.3). The
+repair is prototype-grade: the verified-repair loop (atomic patch,
+<code>--resume-failed</code> rerun, checkpoint <code>repair_record</code>) and its 6/13
+seeded-campaign result are documented in the Vision and ROADMAP (Stage 12.3). The
 judge is oxo-flow's own fresh knowledge base plus its own validators
 (<code>validate</code>, <code>lint</code>) — a closed loop an external MCQ benchmark cannot
 provide.</p>
@@ -4395,8 +4397,9 @@ TYPE-008/009/010, and operational SCI advisories — are not fed back, issue</p>
 <p>(<code>validate</code>, <code>dry-run</code>, <code>lint</code>; exit code only), (b) gates plus a
 normalized named-tool fidelity check, and (c) gates + fidelity plus the
 v2 method guard that rejects a declared wrong method (the audit-identified
-<code>bwa</code> for whole-genome bisulfite sequencing). Layer (c) is the primary
-outcome; no LLM judge is used, and none of the layers certifies scientific
+<code>bwa</code> for whole-genome bisulfite sequencing). For the v2 fixture, layer (c) was the primary outcome; the v3 fixture adds
+layer (d) (<code>gates_fidelity_method_steps_method_guard</code>), which is its primary
+outcome. No LLM judge is used, and none of the layers certifies scientific
 or execution correctness. Arm B and Arm C differ by the engine feedback
 toggle, not a label.</p>
 <p>Per-run token usage comes from the AI session archives (the
@@ -4410,6 +4413,12 @@ tiers.</p>
 </span></code></pre></div>
 <p>See <code>eval/frontier/README.md</code> for the full method, price-table
 configuration, and known limitations.</p>
+<h3 id="campaign-results">Campaign results<a class="headerlink" href="#campaign-results" title="Permanent link">#</a></h3>
+<ul>
+<li>v1 development set (2026-11-28): Arm A <code>unconstrained</code> 0/108, Arm B <code>syntax-only</code> 92/108, Arm C <code>full-contract</code> 49/108; the C failures were one provider outage, and the intents are not held out (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-governed-2026-11-28.md">report</a>).</li>
+<li>v2 development set (2026-11-29/30): A 0/99, B 72/99, C 71/99 at layer (c); B vs C exact p = 1.0 (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md">report</a>).</li>
+<li>v3 held out, three providers (2026-12-01/02, 648 cells): A 0/198, B 89/198, C 74/198 at layer (d); no per-provider B-vs-C contrast was significant (Holm), the pooled secondary was p = 0.0315, and engine-arm failures were dominated by provider infrastructure, so these are not capability estimates (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md">report</a>, <a href="https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md">stable-provider plan</a>).</li>
+</ul>
 
 
 

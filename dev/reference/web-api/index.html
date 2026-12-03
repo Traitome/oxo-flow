@@ -6429,12 +6429,11 @@ a one-row <code>audit_chain_head</code> cursor (<code>seq</code>, <code>hash</co
 serialized — SQLite inside <code>BEGIN IMMEDIATE</code>, PostgreSQL behind a
 <code>SELECT … FOR UPDATE</code> on the head row — so the sequence is gapless and
 monotonic under concurrent writers. This is true by construction (the lock is
-the serialization point). The measured PostgreSQL evidence is one host: two
-instances on that host and two instances in separate Linux network namespaces
-produced byte-identical 40- and 70-event exports, an asymmetric partition and
-a <code>SIGKILL</code> crash during an uncommitted transaction both left a verifiable
-chain, and a connection-exhaustion run verified (<a href="../../../superpowers/audits/postgres-two-instance-2026-11-26.md">campaign</a>). Separate
-physical hosts, production-scale concurrency, database media corruption, and
+the serialization point). The measured PostgreSQL evidence is one host: two instances (including
+separate network namespaces) produced byte-identical 40/70-event exports, and
+an asymmetric partition plus a <code>SIGKILL</code> crash both left a verifiable chain
+(<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md">campaign</a>).
+Separate physical hosts, production-scale concurrency, media corruption, and
 cross-host clock skew remain unmeasured. The
 <code>(audit_id, phase)</code> unique index makes a retried finalize idempotent; the
 first terminal outcome wins and a conflicting later outcome appends nothing.</p>
@@ -6784,19 +6783,14 @@ weak <code>W/"7"</code> form, a multi-token list, or <code>*</code> — is rejec
 <blockquote>
 <p><strong>Database Backends</strong>: run-record persistence and lifecycle routing use
 the unified <code>StorageBackend</code>, with SQLite and feature-gated PostgreSQL
-implementations. A CI smoke test against a live PostgreSQL container
-verifies the schema bootstrap and the core <code>StorageBackend</code> CRUD surface,
-and the storage contract was live-verified against <code>postgres:16</code>
-(dated 2026-11-05 historical evidence: full contract round-trip passed,
-the web suite passed 554 tests / 0 failed with the <code>postgres</code> feature);
-these exact totals are not presented as current CI evidence. The
-2026-11-26 campaign measured two instances on one host and in
-separate Linux network namespaces, full and asymmetric outbound
-partitions, connection exhaustion, a clean restart, a <code>SIGKILL</code> crash
-during an uncommitted transaction, and per-user quota isolation
-(<a href="../../../superpowers/audits/postgres-two-instance-2026-11-26.md">campaign report</a>);
-separate physical hosts, production scale, per-query network timeouts, and
-database media corruption remain unvalidated. The runs gate is
+implementations. CI smoke-verifies schema bootstrap and core CRUD against a
+live PostgreSQL container; a 2026-11-05 historical run also passed a full
+contract round-trip and 554 web tests (not current CI evidence). The
+<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md">2026-11-26 campaign</a>
+measured two instances, partitions, connection exhaustion, clean/crash
+restarts, and per-user quota on one host; separate physical hosts,
+production scale, per-query timeouts, and media corruption remain
+unvalidated. The runs gate is
 backend-agnostic: if no storage backend is initialized at all, these
 endpoints return
 <code>503 {"code": "RUNS_REQUIRE_STORAGE_BACKEND", "message", "detail", "suggestion"}</code>.

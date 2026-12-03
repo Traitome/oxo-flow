@@ -4925,7 +4925,7 @@ and only <code>ON CONFLICT</code> decides the loser (zero rows affected → the 
 not per user, so a <code>workspace</code>-shared pipeline admits one live run across all
 its readers. <code>retry</code> and <code>resume-checkpoint</code> are the only paths that
 deliberately continue a predecessor's workdir.</p>
-<p>Backend-equivalent admission is now asserted, not assumed (<code>tests/admission_backend_parity.rs</code>): one shared scenario driver runs the SAME claims through the SAME <code>claim_run_row</code> helper against BOTH backends and compares each backend's verdict vector to one canonical contract (workdir-serialized claim; pipeline-serialized claim; concurrent double-claim admits exactly one; a terminal predecessor releases the guard; a zero-affected-rows rejection is <code>Ok(false)</code> — the exact input the retry/resume arms map to <code>409 RUN_NOT_TERMINAL</code> — never a storage error). The SQLite arm runs unconditionally; the PostgreSQL arm gates on <code>OXO_PG_TEST_URL</code> and skips when unset. This proves backend-equal admission VERDICTS for these scenarios in a single process on a single host. The 2026-11-26 campaign then measured the operational dimensions on one host: two instances on that host and in separate Linux network namespaces shared admission and the audit chain, a full and an asymmetric outbound partition were survived, connection exhaustion produced bounded structured errors, a clean restart and a <code>SIGKILL</code> crash during an uncommitted transaction both recovered, and per-user quota was isolated (<a href="../../../superpowers/audits/postgres-two-instance-2026-11-26.md">campaign report</a>). Separate physical hosts, production-scale load, per-query network timeouts, database media corruption, and cross-host clock skew remain unmeasured, so no production-parity claim follows.</p>
+<p>Backend-equivalent admission is now asserted, not assumed (<code>tests/admission_backend_parity.rs</code>): one shared scenario driver runs the SAME claims through the SAME <code>claim_run_row</code> helper against BOTH backends and compares each backend's verdict vector to one canonical contract (workdir-serialized claim; pipeline-serialized claim; concurrent double-claim admits exactly one; a terminal predecessor releases the guard; a zero-affected-rows rejection is <code>Ok(false)</code> — the exact input the retry/resume arms map to <code>409 RUN_NOT_TERMINAL</code> — never a storage error). The SQLite arm runs unconditionally; the PostgreSQL arm gates on <code>OXO_PG_TEST_URL</code> and skips when unset. This proves backend-equal admission VERDICTS for these scenarios in a single process on a single host. The <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md">2026-11-26 campaign</a> measured the operational dimensions on one host: two instances in separate network namespaces shared admission and the audit chain, full and asymmetric partitions were survived, connection exhaustion produced bounded structured errors, clean and <code>SIGKILL</code> restarts recovered, and per-user quota was isolated. Separate physical hosts, production-scale load, per-query timeouts, database media corruption, and cross-host clock skew remain unmeasured, so no production-parity claim follows.</p>
 <p>Runs also carry an <strong>owner lease</strong>: the inserting web process
 records <code>owner_instance</code> and <code>heartbeat_at</code>. The executor guard
 (<code>RunMonitorGuard</code>) is created at claim time in the request handler —
@@ -5137,15 +5137,13 @@ write lock is taken before the head is read), PostgreSQL takes <code>SELECT …
 FOR UPDATE</code> on the head row as the first statement of every chain write. Both
 orders are identical across <code>begin</code>/<code>finalize</code>/<code>record</code>, so appends cannot
 deadlock and cannot produce a gap or duplicate <code>seq</code>. That is true <strong>by
-construction</strong> — the write lock / row lock is the serialization point. The
-measured PostgreSQL evidence is one host: two instances on that host and two
-instances in separate Linux network namespaces produced byte-identical
-40- and 70-event exports; an asymmetric partition and a <code>SIGKILL</code> crash
-during an uncommitted transaction both left a verifiable chain; and a
-connection-exhaustion run verified (<a href="../../../superpowers/audits/postgres-two-instance-2026-11-26.md">campaign
+construction</strong> — the write lock / row lock is the serialization point. The measured PostgreSQL evidence is one host: two instances (including
+separate network namespaces) produced byte-identical 40/70-event exports;
+an asymmetric partition and a <code>SIGKILL</code> crash during an uncommitted
+transaction both left a verifiable chain (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md">campaign
 report</a>).
-Separate physical hosts, remote/networked databases, production scale,
-database media corruption, and cross-host clock skew remain unmeasured.
+Separate physical hosts, remote databases, production scale, media
+corruption, and cross-host clock skew remain unmeasured.
 (SQLite serializes processes sharing the file on one host; a SQLite file on a
 network filesystem is not a supported deployment.) A finalize is idempotent:
 the <code>(audit_id, phase)</code> unique index admits one terminal event, a repeated

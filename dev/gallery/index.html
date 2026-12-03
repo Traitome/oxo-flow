@@ -4091,6 +4091,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#reading-the-example-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the example output
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#skill-progression" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4331,6 +4342,11 @@ instances and their concrete dependencies. For gallery workflows with
 <code>[[sample_groups]]</code>, <code>scatter</code>, or <code>expand_inputs</code>, the two views differ.</p>
 </div>
 <hr />
+<h2 id="reading-the-example-output">Reading the example output<a class="headerlink" href="#reading-the-example-output" title="Permanent link">#</a></h2>
+<ul>
+<li><strong>Input data and environments.</strong> Paths such as <code>/data/references/...</code> and <code>raw/</code> in the examples are placeholders; replace them with your own data. <code>validate</code> and <code>dry-run</code> warn about the missing inputs until real data is staged, which is expected. The <code>examples/envs/*.yaml</code> environment specs ship in <a href="https://github.com/Traitome/oxo-flow/tree/main/examples/envs"><code>examples/envs/</code></a>.</li>
+<li><strong>Reading <code>validate</code> output.</strong> The <code>✓</code> line is what matters — <code>validate</code> exits 0 and the workflow is well-formed. Warnings about missing <code>raw/</code> files or output directories are expected until data is staged.</li>
+</ul>
 <h2 id="skill-progression">Skill Progression<a class="headerlink" href="#skill-progression" title="Permanent link">#</a></h2>
 <h3 id="beginner-workflows-0102">Beginner (Workflows 01–02)<a class="headerlink" href="#beginner-workflows-0102" title="Permanent link">#</a></h3>
 <p>Learn the fundamental building blocks: rules, shell commands, inputs, outputs, and how oxo-flow resolves dependencies automatically from file paths.</p>

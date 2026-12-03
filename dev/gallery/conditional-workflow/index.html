@@ -4490,7 +4490,7 @@
 </span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span>-<span class="w"> </span>raw/sample_R2.fq.gz
 </span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span>-<span class="w"> </span>qc/
 </span></code></pre></div>
-<p>The <code>✓</code> line is what matters — validate exits 0 and the workflow is well-formed. The warnings are expected here: the <code>raw/</code> FASTQs and the <code>qc/</code> directory don't exist until you stage real data (see the note at the bottom of this page).</p>
+<p>The <code>✓</code> line is what matters — validate exits 0 and the workflow is well-formed; missing-input warnings are expected until data is staged (<a href="../#reading-the-example-output">details</a>).</p>
 <h3 id="dry-run">Dry-Run<a class="headerlink" href="#dry-run" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>examples/gallery/11_conditional_workflow.oxoflow
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>Plan:<span class="w"> </span>would<span class="w"> </span>run:<span class="w"> </span><span class="m">6</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>skip:<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>completed:<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">(</span>DAG<span class="w"> </span>size:<span class="w"> </span><span class="m">7</span><span class="o">)</span>
@@ -4556,11 +4556,7 @@
 </ul>
 <div class="admonition note">
 <p class="admonition-title">Input data and environments</p>
-<p>Input paths under <code>/data/references/...</code> and <code>raw/</code> are placeholders —
-replace them with your own data. The <code>validate</code> warnings about missing
-<code>raw/</code> files and the <code>qc/</code> directory are expected until real data is
-staged. The referenced <code>envs/*.yaml</code> specs ship in
-<a href="https://github.com/Traitome/oxo-flow/tree/main/examples/envs"><code>examples/envs/</code></a>.</p>
+<p><code>/data/references/...</code> and <code>raw/</code> are placeholders; see <a href="../#reading-the-example-output">Reading the example output</a>.</p>
 </div>
 
 

@@ -4482,58 +4482,71 @@ run's <code>force_rules</code> — the same bypass set the local executor receiv
 <code>run</code> has already applied and persisted its invalidation analysis by the time
 the cluster path runs. <code>tests/cluster_run_profile.rs</code> pins that combination to
 what the local executor actually executes from identical state.</p>
-<p>Historical scheduler evidence includes containerized SLURM, SGE (Son of
-Grid Engine 8.1.9), and OpenPBS 23.06 runs from the harness in
-<code>scripts/real-cluster-matrix/</code>. Those artifacts demonstrate that parts of
-the adapter paths executed; they are not a current commit-bound campaign,
-a designated-host qualification, or proof of production behavior. LSF
-cannot be stood up the same way (the community edition is IBMid-gated);
-its directive and status semantics are cross-checked against IBM's bsub
-reference and the jokergoo/bsub client.</p>
+<p>Backend maturity (details and audit links are indexed in
+<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/README.md"><code>docs/superpowers/README.md</code></a>):</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Backend</th>
+<th style="text-align: left;">Status</th>
+<th style="text-align: left;">Live evidence</th>
+<th style="text-align: left;">Gaps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Kubernetes</td>
+<td style="text-align: left;">live-qualified for the tested scope</td>
+<td style="text-align: left;">single-node k3s (2026-11-24) and two-node k3s + NFS (2026-11-26; Indexed array per element, resource-forced placement, <code>provenance verify</code> 3/3)</td>
+<td style="text-align: left;">PVC provisioning, HA, cloud volumes, image + multi-node volume, cancel reconciliation, crash recovery; re-attach is mock-tested only</td>
+</tr>
+<tr>
+<td style="text-align: left;">Tencent Batch</td>
+<td style="text-align: left;">Prototype</td>
+<td style="text-align: left;">2026-11-26: named compute environment submit reached <code>SUCCEED</code>; poll, <code>DescribeTaskLogs</code>, and <code>TerminateJob</code> verified</td>
+<td style="text-align: left;">no live array or artifact-pull campaign</td>
+</tr>
+<tr>
+<td style="text-align: left;">AWS Batch</td>
+<td style="text-align: left;">Prototype</td>
+<td style="text-align: left;">CLI wrapper, mock/wire tests only</td>
+<td style="text-align: left;">live campaign not run (no credentials); #1390 closed as not planned</td>
+</tr>
+<tr>
+<td style="text-align: left;">GCP Batch</td>
+<td style="text-align: left;">Prototype</td>
+<td style="text-align: left;">CLI wrapper, mock/wire tests only</td>
+<td style="text-align: left;">live campaign not run (endpoint unreachable); #1390 closed as not planned</td>
+</tr>
+<tr>
+<td style="text-align: left;">SLURM / PBS / SGE</td>
+<td style="text-align: left;">Supported</td>
+<td style="text-align: left;">point-in-time real-scheduler matrix (OpenPBS 23.06, SoGE 8.1.9; 2026-09)</td>
+<td style="text-align: left;">not re-run per commit</td>
+</tr>
+<tr>
+<td style="text-align: left;">LSF</td>
+<td style="text-align: left;">Experimental</td>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;">community edition IBMid-gated; semantics cross-checked against IBM's bsub</td>
+</tr>
+</tbody>
+</table>
 <p>Per-element settlement is implemented for every backend that exposes
-element-level status: SLURM polls <code>{base}_{index}</code> ids, a Kubernetes
-Indexed Job is resolved from its completed/failed completion indexes, AWS
-Batch array elements are their real child job ids, and GCP Batch elements
-are task indexes read with <code>gcloud batch tasks list</code>. PBS/LSF/SGE are
-polled by the array base id in this adapter (issue #136 H4); their
-expanded element records carry the aggregate verdict's provenance in
-<code>skip_reason</code> and no base-level exit code or resource numbers, so an
-array-level verdict is never presented as an independently observed
-element outcome. Missing accounting/status data is reported as unknown:
-a Completed job with no accounting record has <code>exit_code: null</code>, never
-<code>0</code>. Cloud backends remain <strong>Prototype</strong> until the per-backend
-submit/queue/run/cancel/fail/retry/artifact campaign is
-complete, and the evidence differs by backend. <strong>Kubernetes</strong> is
-live-qualified for the tested scope: single-node k3s campaigns
-(2026-11-24: submit/status/artifacts/logs/SIGINT cancel and image-based
-environment rendering) and a two-node k3s + NFS campaign (2026-11-26:
-Indexed array settling per element across both nodes, a dependent rule
-forced onto the second node by resource fit, outputs returned through the
-shared volume, <code>provenance verify</code> 3/3). Its remaining gaps are PVC
-provisioning, HA/multi-control-plane, cloud-provider volumes, image mode
-combined with a multi-node <code>[cluster.volume]</code>, cancellation reconciliation
-across process restarts, and crash recovery. Re-attach to in-flight jobs is
-implemented engine-level (<code>resume</code> polls the checkpoint's
-recorded job ids, adopts verified successes, and fails closed on an
-unconfirmable scheduler) and covered by mock-scheduler tests, but it has not
-been live-qualified on Kubernetes. <strong>Tencent Batch</strong> has a 2026-11-26 live campaign: a named-env submit reached
-<code>SUCCEED</code>, state polling, <code>DescribeTaskLogs</code> decoding, and <code>TerminateJob</code>
-cancel were verified, and a single-rule engine run exposed the submit-host
-<code>cd</code> defect fixed in PR #1421 (cloud commands are stripped or mapped onto
-<code>[cluster.volume].mount_root</code>; arrays fail closed without the volume).
-Array and artifact-pull evidence remains outstanding — see
-<a href="../../../superpowers/audits/tencent-batch-live-2026-11-26.md"><code>tencent-batch-live-2026-11-26.md</code></a>.
-<strong>AWS Batch</strong> and <strong>GCP Batch</strong> are blocked at CLI wrappers with
-mock/wire tests only: the live campaign was not run (no AWS credentials;
-the GCP endpoint was unreachable from the qualification host), #1390 is
-closed as not planned for live, and the prerequisites/protocol are in
-<a href="../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md"><code>cloud-live-campaigns-todo-2026-11-26.md</code></a>.
+element-level status (SLURM <code>{base}_{index}</code> ids, Kubernetes Indexed
+completion indexes, AWS Batch child ids, GCP Batch task indexes). PBS/LSF/SGE
+and Tencent arrays are polled by the array base id; their element records
+name the aggregate verdict's provenance in <code>skip_reason</code> and invent no
+base-level exit code or resource numbers. Missing accounting data is
+unknown (<code>exit_code: null</code>), never <code>0</code>.</p>
+<p>The cloud backend family (AWS/GCP/Tencent Batch) is prototyped behind CLI
+wrappers; AWS Batch and GCP Batch are blocked at that layer and their live
+campaign prerequisites are in
+<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md"><code>cloud-live-campaigns-todo-2026-11-26.md</code></a>.
 See the audit ledger before describing any backend as production-ready.</p>
-<p>Freshness note (2026-11-07): this evidence is a point-in-time campaign —
-the harness landed 2026-09-23 and nothing re-runs it on a
-schedule. Before citing these artifacts against current behavior, re-run
-<code>scripts/real-cluster-matrix/</code> locally (its runners now propagate case
-failures, so a rotted backend can no longer pass silently).</p>
+<p>Freshness note: the real-scheduler matrix is a point-in-time campaign. Before
+citing it against current behavior, re-run <code>scripts/real-cluster-matrix/</code>
+locally (its runners propagate case failures).</p>
 <p>Accounting is read once per job as it settles, not once per poll, and feeds
 both the run directory and the checkpoint benchmarks — see
 <a href="../../commands/run/#what-a-finished-job-records">what a finished job records</a>.
