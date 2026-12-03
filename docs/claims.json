@@ -104,10 +104,6 @@
       },
       "checks": [
         {
-          "path": "README.md",
-          "contains": "{value} curated `SCI-*` scientific preflight rules"
-        },
-        {
           "path": "ROADMAP.md",
           "contains": "all {value} curated `SCI-*` rules"
         },
@@ -126,10 +122,6 @@
         "regex": "pub const TYPE_[0-9]{3}: &str = \"(TYPE-[0-9]{3})\";"
       },
       "checks": [
-        {
-          "path": "README.md",
-          "contains": "{first}`–`{last}"
-        },
         {
           "path": "docs/guide/src/vision.md",
           "contains": ["{first}", "{last}"]
@@ -174,9 +166,8 @@
       },
       "checks": [
         {
-          "path": "README.md",
-          "contains": ["{value} independently-authored cases", "diagnostic codes {value}/{value}"],
-          "not_contains": ["53 independently-authored cases", "55 independently-authored cases"]
+          "path": "docs/superpowers/audits/biotype-truth-set-2026-11-20.md",
+          "contains": ["{value}-case", "codes {value}/{value}"]
         }
       ]
     },
@@ -190,11 +181,6 @@
         "must_equal_len_of": "cases"
       },
       "checks": [
-        {
-          "path": "README.md",
-          "contains": ["{value} sealed cases"],
-          "not_contains": ["115 sealed cases", "117 sealed cases"]
-        },
         {
           "path": "ROADMAP.md",
           "contains": ["{value} sealed cases"],
@@ -231,14 +217,6 @@
             "Result: {false_accepts}/{denominator} false accepts, exact 95% upper bound {upper} ≤ `τ_FA = {tau}`",
             "**{category} (pre-sign-off)**",
             "The result is not confirmatory and not publication-ready"
-          ]
-        },
-        {
-          "path": "README.md",
-          "contains": [
-            "{category} (pre-sign-off) on the {denominator}-case post-freeze expected-reject set",
-            "exact two-sided 95% upper bound on the false-accept rate is {upper2}, within `τ_FA`",
-            "not confirmatory"
           ]
         },
         {
@@ -292,17 +270,6 @@
         ]
       },
       "checks": [
-        {
-          "path": "README.md",
-          "contains": [
-            "**{identical}/{total} artifacts SHA-256 identical** ({proportion_pct0}, exact 95% CI [{lower_pct}, {upper_pct0}])",
-            "category **{category} (pre-sign-off)**",
-            "the {total} artifacts come from {wf_n} workflows and {class_n} classes",
-            "the all-identical exact 95% lower bound is {wf_lower} at workflow level and {class_lower} at class level",
-            "both below `τ_ARCH = {tau_arch}`; the POSITIVE therefore depends on the pre-registered artifact-level unit",
-            "not a confirmatory result"
-          ]
-        },
         {
           "path": "ROADMAP.md",
           "contains": [
@@ -378,16 +345,6 @@
         ]
       },
       "checks": [
-        {
-          "path": "README.md",
-          "contains": [
-            "Arm A `unconstrained` {a_pass}/{total}, Arm B `syntax-only` {b_pass}/{total}, and Arm C `full-contract` {c_pass}/{total}",
-            "(raw B vs C exact p = {p_bc_e1}, Holm-adjusted p {holm_bc}; Edwards sensitivity raw p = {p_bc_edw_e1})",
-            "session-level subset is C {sess_c}/{sess_n} vs B {sess_b}/{sess_n} (exact p = {sess_p4})",
-            "**not held out**",
-            "no publication claim is made"
-          ]
-        },
         {
           "path": "ROADMAP.md",
           "contains": [
@@ -502,14 +459,6 @@
       },
       "checks": [
         {
-          "path": "README.md",
-          "contains": [
-            "over all {fixture_count} `tests/fixtures/import/**` fixtures the real importer matched {matched}/{accepted} accepted workflows",
-            "and rejected {rejected}",
-            "**declared-artifact** level"
-          ]
-        },
-        {
           "path": "ROADMAP.md",
           "contains": [
             "(matched {matched} / drifted {drifted} / importer-rejected {rejected} / not-attempted {not_attempted}"
@@ -544,11 +493,6 @@
         ]
       },
       "checks": [
-        {
-          "path": "README.md",
-          "contains": ["closes {applied}/{total} cases end-to-end", "{infra_applied}/{infra_cases} infrastructure faults", "{admission_applied}/{admission_cases} admission-abort cases"],
-          "not_contains": ["3/10 applied", "3/10 verified", "3/10 cases end-to-end", "all 3 repairable seeded cases", "all 3 repairable infra faults"]
-        },
         {
           "path": "docs/guide/src/vision.md",
           "contains": ["at {applied}/{total} applied, {verified}/{total} verified, and {rerun}/{total} rerun successfully", "closes {applied}/{total} cases end-to-end", "{infra_applied}/{infra_cases} infrastructure"],
@@ -797,11 +741,6 @@
         {
           "path": "docs/superpowers/preregistration/PR-05-reviewer-signoff.md",
           "contains": ["Governed pre-sign-off data collection", "governed pre-sign-off measurement", "PRE-SIGN-OFF DATA SEEN", "No automatic promotion"]
-        },
-        {
-          "path": "README.md",
-          "contains": ["Governed pre-sign-off measurement (2026-11-27, #1396)", "POSITIVE (pre-sign-off)"],
-          "not_contains": ["governed confirmatory data", "publication-ready confirmatory result"]
         },
         {
           "path": "ROADMAP.md",
@@ -1158,14 +1097,6 @@
         ]
       },
       "checks": [
-        {
-          "path": "README.md",
-          "contains": [
-            "Arm A {a_pass}/{n}, Arm B {b_pass}/{n}, Arm C {c_pass}/{n}",
-            "exact p = {ds_p} / {glm_p} / {qwen_p}",
-            "a pooled secondary favoring B (p = {pooled_p})"
-          ]
-        },
         {
           "path": "ROADMAP.md",
           "contains": [
