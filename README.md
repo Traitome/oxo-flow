@@ -36,6 +36,7 @@ oxo-flow is a high-performance bioinformatics pipeline engine built in Rust. It 
 - 📊 **Reporting designed for clinical review** — Deterministic HTML, JSON, Markdown, and PDF reports generated from checkpoint data; real tool QC metric parsing (fastp, STAR, bcftools, etc.), R-friendly TSV export (`--r-data`), and automated run snapshots. Clinical qualification is a separate evidence and governance process.
 - 🗄️ **Checkpoint resume** — JSON-persisted execution state; resume interrupted workflows from the last checkpointed rule, with reuse governed by recorded freshness, output-manifest content verification, and provenance checks.
 - 🚀 **Three deployment modes** — Personal workstation, team server with OAuth2 (ORCID/GitHub), or HPC cluster submit panel — all from the exact same binary.
+- 📚 **Evidence-backed research** — biological type contracts, self-healing runs, workflow transpiling, and run provenance each have a canonical report; the [record index](docs/superpowers/README.md) maps them.
 
 ### Architecture at a glance
 
@@ -123,15 +124,6 @@ These are structural comparisons, not measured benchmarks; generation quality an
 oxo-flow's answer runs in three moves: **collapse the input side** (natural language in, engine-validated `.oxoflow` out — `template --ai` output must pass the engine's own gates), **standardize the intermediate representation** (`.oxoflow` is a deterministic, schema-gated IR from which the DAG, environment plan, and evidence record are all derived), and **raise the output side** (biological type contracts, scientific preflight, structured diagnostics, cryptographic provenance — the engine carries the checkable part of correctness, not the user's scientific judgment).
 
 The trade-off is stated honestly: dynamic DSLs remain unmatched for free-form programmatic logic, and the ecosystem's domain knowledge (nf-core, community rules) is real. The full paradigm analysis, the scientific thesis behind these moves, and their explicit maturity labels live in the [Vision](docs/guide/src/vision.md) page.
-
-## The research program
-
-oxo-flow measures four research bets, each with a canonical report:
-
-- [BioTypes](docs/superpowers/audits/biotype-truth-set-governed-2026-11-27.md): declared file contracts are checked before a run; a sealed truth set produced no false accepts, and the result is pre-sign-off rather than confirmatory.
-- [Self-healing runs](docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md): AI-assisted diagnosis and repair plus scientific preflight; seeded-fault testing verifies 6 of 13 repair cases end to end.
-- [Workflow transpiling](docs/superpowers/audits/import-execution-realworld-2026-11-27.md): import and export for a documented Nextflow and Snakemake subset; coverage is prototype-grade.
-- [Run provenance](docs/superpowers/audits/cross-arch-provenance-governed-2026-11-27.md): output checksums, workflow identity, and signed attestations; a cross-architecture campaign produced identical declared outputs.
 
 ## Design Principles
 
