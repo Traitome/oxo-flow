@@ -555,7 +555,7 @@
     },
     {
       "id": "docs.landing_gallery_count",
-      "description": "Gallery cards linked from the landing page. The nav/footer labels and the section copy must match the cards the page actually shows; the landing page follows the released gallery (16) and gains the dev guide's 17th page with the next release.",
+      "description": "Gallery cards linked from the landing page. The nav/footer labels and the section copy must match the cards the page actually shows; the landing page follows the released gallery (17 since v0.32.0).",
       "source": {
         "kind": "file_regex_count",
         "path": "docs/index.html",
