@@ -69,21 +69,40 @@ recorded evidence for A as well, only not as a per-cell argv trace. The
 §14 pre-data routing amendment is therefore verified in the live
 execution, not inferred from labels.
 
-### 2.3 Outages and failure modes
+### 2.3 Outages, failure modes, and the recording gap
 
 The campaign completed all cells; no early stopping was used. Transport
 and rate-limit events are retained in the ITT primary and only the frozen,
 conservative per-protocol rule (generated=false AND input=output=0 AND a
 transport/timeout/HTTP-status error string) excludes a cell.
 
-| Event | Cells | Notes |
-| :--- | :---: | :--- |
-| HTTP 429 rate limit | 23 | all Qwen; 18 at 03:21–04:26 UTC, 2 at 07:28 UTC, 3 at 10:08–10:10 UTC |
-| Generation timeouts | 15 | 900 s harness ceiling |
-| `Remote end closed connection` | 15 | transient proxy resets |
-| HTTP 504 | 3 | proxy gateway timeout |
-| DNS failure | 2 | transient |
-| Zero-output cells | 123 | 19.0% of 648; Arm A 43 / B 34 / C 46, including Arm A content failures and the events above |
+**The harness's generic engine-arm error hides the real cause.** An
+engine-arm generation failure is recorded as `template exited 1`; the
+terminal cause lives in the cell's `cli.log`. Counting only the top-level
+`results.json` error strings therefore counts Arm A's transport failures
+faithfully but hides the engine arms' much larger transport share. The
+post-hoc diagnosis (§2.4; `…-mechanism.json`) recovers the true causes from
+the per-cell logs:
+
+| Terminal cause | Arm A | Arm B | Arm C | Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| Success (workflow produced) | 81 | 113 | 100 | |
+| HTTP 504 gateway timeout | 3 | 48 | 55 | proxy cut the long generation |
+| Rate limited by the provider | – | 33 | 36 | the CLI's own retry reported it |
+| Request-send network failure | – | 14 | 13 | connection errors |
+| Harness timeout (900 s) | – | 5 | 10 | zero tokens |
+| Bad-gateway empty body | – | 1 | – | |
+| HTTP 429 (Arm A direct) | 23 | – | – | Qwen only |
+| Connection closed / DNS | 15 + 2 | – | – | Arm A only |
+| Max-round exhaustion | – | 2 | 2 | product loop, not transport |
+| No extractable TOML | 92 | 0 | 0 | Arm A; many at the 8192-token cap |
+
+The zero-output count is 123/648 (19.0%; Arm A 43 / B 34 / C 46). Every
+engine-arm generation failure is infrastructure (transport, rate limit, or
+the harness timeout) except two max-round exhaustions per arm; there are
+**zero extraction failures** among engine-arm generation failures. Arm C
+carried more infrastructure failures than Arm B: **114 vs 101** (per
+provider DeepSeek 38 vs 30, GLM 39 vs 36, Qwen 37 vs 35).
 
 The Qwen phase shows a rate-limit pattern: the 18-cell cluster at
 03:21–04:26 UTC, a 2-cell cluster at 07:28 UTC, and a 3-cell tail at
@@ -95,7 +114,7 @@ its window (23 of its 72 cells returned 429, and only 1 generated a
 workflow at all — which still failed the gates). The per-protocol
 sensitivity below drops only cells that meet the frozen zero-token +
 transport predicate; engine-arm cells that partially streamed before a
-throttle are counted as content failures. The interleaved order bounds
+throttle remain failures in the ITT primary. The interleaved order bounds
 the arm-level damage: each intent's three arms ran adjacently, and the
 paired tests use matched cells only.
 
@@ -106,6 +125,48 @@ calls are remote), but they may inflate `wall_s` for cells finishing in
 those windows. Wall time is a secondary resource measure; tokens are
 provider-reported and unaffected. Arm comparisons are paired within intent,
 and the three arms of an intent ran adjacently.
+
+### 2.4 Post-hoc mechanism diagnosis (exploratory; not the primary)
+
+`eval/frontier/v3_mechanism_analysis.py` (provider-free tests) recovers the
+terminal cause of every cell from the raw archive and writes
+`docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-mechanism.json`.
+It produces two exploratory views, both labelled and neither replacing the
+pre-registered primary:
+
+**No-infrastructure paired B vs C** (specified intents; a pair is dropped
+when either cell is infrastructure, including partially streamed transport
+failures that the frozen rule keeps):
+
+| Provider | Pairs | Dropped | B-only pass | C-only pass |
+| :--- | :---: | :---: | :---: | :---: |
+| DeepSeek | 27 | 39 | 2 | 1 |
+| GLM | 26 | 40 | 4 | 2 |
+| Qwen | 30 | 36 | 6 | 3 |
+| **Pooled** | **83** | **115** | **12** | **6** |
+
+Pooled exact p = 0.2379. The direction still favors B, but it is not
+significant and the surviving sample is less than half of the
+pre-registered 198 pairs.
+
+**Generated-only layer (d)** (conditional on producing a workflow):
+
+| Provider | Arm B | Arm C |
+| :--- | :---: | :---: |
+| DeepSeek | 38/42 (90.5%) | 31/34 (91.2%) |
+| GLM | 30/35 (85.7%) | 26/32 (81.2%) |
+| Qwen | 33/36 (91.7%) | 26/34 (76.5%) |
+
+Interpretation: the raw ITT gap (B 89 vs C 74) is partly infrastructure.
+Arm C lost more cells to the proxy/provider than Arm B (114 vs 101), so the
+raw B-over-C direction is confounded; among cells that actually produced a
+workflow, C is at or near B on DeepSeek and GLM and worse on Qwen. The
+pre-registered primary is null either way, and the absolute pass rates must
+**not** be read as model-capability estimates: more than 45% of engine-arm
+cells never completed a model turn for infrastructure reasons. Measuring
+capability cleanly requires a stable-provider rerun; the plan is
+`eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`
+(not pre-registered; a plan for the operator's later use).
 
 ## 3. Results
 
@@ -122,11 +183,13 @@ three-provider family, α = 0.05.
 | **Qwen** | 30/66 (45.5%) | 25/66 (37.9%) | 5 / 10 | 0.3018 | 0.6035 | NO |
 
 **No pre-registered primary contrast is significant.** The raw direction
-is consistent across all three aliases (C below B) and the discordant
-pairs also lean that way (B-pass/C-fail vs C-pass/B-fail: 3/9, 6/10,
-5/10), but each provider's 66-cell stratum is underpowered and the
-Holm-adjusted p-values are far from 0.05. This is a **no detected
-difference** result, not an equivalence or superiority claim.
+is consistent across all three aliases (C below B). The instrument prints
+the pair as `b / c` with the `(B, C)` argument order, so **b counts C-only
+discordant pairs and c counts B-only pairs**; the B-only:C-only counts are
+9:3, 10:6 and 10:5, matching the pass-rate direction. Each provider's
+66-cell stratum is underpowered and the Holm-adjusted p-values are far
+from 0.05. This is a **no detected difference** result, not an equivalence
+or superiority claim.
 
 ### 3.2 Secondary — pooled provider-stratified exact sign test
 
@@ -138,10 +201,12 @@ difference** result, not an equivalence or superiority claim.
 | **Pooled** | **14** | **29** |
 
 Equal-per-pair-weight exact two-sided p = **0.0315**; van Elteren-weighted
-sensitivity p = 0.0187; asymptotic paired χ² p = 0.0222. This secondary
-analysis is descriptive and does not replace the per-provider primary;
-it is consistent with a small, provider-homogeneous B-over-C difference
-that no single provider stratum can resolve at this sample size.
+sensitivity p = 0.0187; asymptotic paired χ² p = 0.0222. (Instrument
+convention for this contrast: b = C-only discordant, c = B-only
+discordant.) This secondary analysis is descriptive and does not replace
+the per-provider primary; it is consistent with a small,
+provider-homogeneous B-over-C difference that no single provider stratum
+can resolve at this sample size.
 
 ### 3.3 Exploratory — provider × arm interaction
 
@@ -267,6 +332,23 @@ a text proxy, not scientific or execution correctness; the default
 
 Campaign-specific additions:
 
+- **Infrastructure contamination (the dominant limitation).** More than
+  45% of engine-arm cells never completed a model turn: 101 Arm B / 114
+  Arm C cells failed at the transport/rate-limit/harness-timeout layer
+  (§2.3), and the harness's generic `template exited 1` hid this from the
+  top-level error counts. The ITT estimates are therefore lower bounds on
+  conditional capability, and the raw B-over-C direction is confounded by
+  Arm C carrying 13 more infrastructure failures than Arm B. The
+  exploratory no-infrastructure view is also non-significant (12 B-only vs
+  6 C-only, p=0.2379, §2.4) and the generated-only rates put C at or near B
+  on DeepSeek/GLM. **No arm-capability claim is supported by this
+  campaign**; the v3 result is about the pre-registered product-contrast
+  estimand under a degraded provider, not about model capability.
+- **Harness recording gap.** `run_eval.py` records the engine-arm terminal
+  error as `template exited 1`; the true cause is only in `cli.log`, which
+  is gitignored. The post-hoc script recovers it, but future campaigns
+  should record a sanitized terminal-cause category per cell in
+  `result.json`/`results.json` (specified in the systematic-test plan).
 - **Rate-limit confound.** 23 HTTP 429 cells (all Qwen) and a tail
   cascade degraded the Qwen Arm A stratum and part of the Qwen engine-arm
   tail. The frozen per-protocol rule excludes only zero-token transport
@@ -278,6 +360,8 @@ Campaign-specific additions:
   involving that window are descriptive only.
 - **Small per-provider N.** 66 paired cells per provider cannot resolve
   a single-digit percentage-point difference; the CIs above are wide.
+  A clean capability measurement needs a stable-provider rerun (plan:
+  `eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`).
 
 ## 6. Rubric sensitivity appendix
 
@@ -343,6 +427,16 @@ Committed under `docs/superpowers/audits/data/`:
   instrument output (2,000 bootstrap resamples; per-provider primary,
   pooled secondary, interaction, tiers, per-protocol, vague/all-cells,
   intent-level sensitivities, limitations)
+- `ai-synthesis-ablation-v3-20261201-010115-rubric.json` / `.md` — rubric
+  appendix evidence (sample manifest, raw scores/rationales, reliability,
+  controls, failure reasons)
+- `ai-synthesis-ablation-v3-20261201-010115-mechanism.json` — post-hoc
+  terminal-cause classification and the exploratory no-infrastructure /
+  generated-only analyses (§2.4), produced by
+  `eval/frontier/v3_mechanism_analysis.py` (provider-free tests)
+
+The future stable-provider systematic test plan (not pre-registered, not
+executed) is `eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`.
 
 Raw per-cell artifacts (workflows, gate JSON, `cli.log`, `session.json`,
 `argv.json`) stay under the gitignored `eval/frontier/results/` directory
