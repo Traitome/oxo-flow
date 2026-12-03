@@ -50,6 +50,13 @@ regexes = [
 ]
 
 [[allowlists]]
+description = "CHANGELOG entry: a docs-directory path false-arms the generic key heuristic next to a product name; same class as the skills_index allowlist above"
+paths = ['''CHANGELOG\.md$''']
+regexes = [
+  '''docs/professionalism''',
+]
+
+[[allowlists]]
 description = "azure.rs SharedKey golden-vector HMAC assertions: fake account 'acct'/fake key test vectors, not credentials"
 paths = ['''oxo-flow-core/src/storage/azure\.rs$''']
 regexes = [
