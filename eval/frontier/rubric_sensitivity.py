@@ -121,6 +121,7 @@ def execute_ratings(
                 texts[entry["intent_id"]], workflow_texts[key]
             )
             outcome = protocol.rate_with_retry(call, creds, rater, prompt)
+            protocol.pace()
             intent_id, arm, generator = sample.split_workflow_key(key)
             base = {
                 "intent_id": intent_id,
@@ -183,6 +184,7 @@ def score_controls(controls: list[dict], call, creds: dict) -> dict:
         ratings = []
         for rater in sample.CONTROL_RATERS:
             outcome = protocol.rate_with_retry(call, creds, rater, prompt)
+            protocol.pace()
             record = {
                 "rater": rater,
                 "usage": outcome["usage"],

@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -44,10 +45,27 @@ CRITERIA = tuple(f"criterion_{i}" for i in range(1, 6))
 MIN_CRITERION = 0
 MAX_CRITERION = 5
 PASS_TOTAL_CUTOFF = 15
-MAX_TOKENS = 512
+# The service's thinking-style backends count reasoning against `max_tokens`;
+# a pre-rubric-data feasibility probe (2026-12-02, §17) found 512 tokens can
+# be consumed entirely by reasoning with an empty answer, while the output
+# contract itself is a small JSON object. 8192 is inert for backends that
+# stop early and prevents truncation for the ones that think first.
+MAX_TOKENS = 8192
 TIMEOUT_S = 300
 TEMPERATURE = 0.0
 MAX_RATIONALE_WORDS = 80
+
+# Retry budgets (§17, pre-rubric-data): transport failures (including HTTP
+# 429/5xx and timeouts) get TRANSPORT_ATTEMPTS attempts with the fixed
+# RETRY_BACKOFF_S delays; empty/invalid content gets CONTENT_ATTEMPTS
+# attempts (the original one-retry policy). Scores are never imputed.
+TRANSPORT_ATTEMPTS = 3
+CONTENT_ATTEMPTS = 2
+RETRY_BACKOFF_S = (2.0, 8.0)
+
+# Fixed pacing between consecutive rater calls, to stay under the free
+# service's rate limit during the ~190-call appendix run.
+RATER_CALL_DELAY_S = 1.0
 
 # The frozen rater prompt is the §10 blockquote, unwrapped to one paragraph
 # with the Markdown code-span backticks removed (they are formatting, not
@@ -152,20 +170,36 @@ def coerce_int(value: object) -> int:
     return number if number > 0 else 0
 
 
+def _sleep(seconds: float) -> None:
+    """Sleep seam: provider-free tests patch this to record waits without waiting."""
+    time.sleep(seconds)
+
+
+def pace() -> None:
+    """Fixed inter-call pacing that reduces the provider's rate-limit bursts."""
+    _sleep(RATER_CALL_DELAY_S)
+
+
 def rate_with_retry(
     call, creds: dict, rater: str, prompt: str
 ) -> dict:
-    """One rubric call with exactly one retry of the SAME prompt.
+    """One rubric call with budgeted retries of the SAME prompt.
 
-    A transport error, an empty response, invalid JSON, or a schema drift
-    triggers the retry; a second failure records the workflow x rater as
-    missing with an error category. Scores are never imputed.
+    Transport failures (including HTTP 429/5xx and timeouts) get up to
+    ``TRANSPORT_ATTEMPTS`` attempts with the fixed ``RETRY_BACKOFF_S``
+    delays; an empty response, invalid JSON, or a schema drift gets up to
+    ``CONTENT_ATTEMPTS`` attempts (the original one-retry policy). A still
+    failing workflow x rater is recorded as missing with an error category;
+    scores are never imputed.
     """
     attempts: list[dict] = []
     usage_total = {"input": 0, "output": 0}
     reported_model = None
     last_error = None
-    for attempt_no in (1, 2):
+    transport_used = 0
+    content_used = 0
+    while transport_used < TRANSPORT_ATTEMPTS and content_used < CONTENT_ATTEMPTS:
+        attempt_no = len(attempts) + 1
         try:
             text, usage, error = call(
                 creds,
@@ -192,6 +226,7 @@ def rate_with_retry(
             if usage.get("reported_model") is not None else None
         )
         if error:
+            transport_used += 1
             category = "transport_error"
             attempts.append({
                 "attempt": attempt_no,
@@ -200,10 +235,16 @@ def rate_with_retry(
                 "error": category,
             })
             last_error = category
+            if transport_used < TRANSPORT_ATTEMPTS:
+                backoff = RETRY_BACKOFF_S[
+                    min(transport_used - 1, len(RETRY_BACKOFF_S) - 1)
+                ]
+                _sleep(backoff)
             continue
         try:
             score = parse_rubric_response(text)
         except RubricParseError as exc:
+            content_used += 1
             category = exc.category
             attempts.append({
                 "attempt": attempt_no,
