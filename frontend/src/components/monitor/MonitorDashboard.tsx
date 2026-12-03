@@ -55,6 +55,7 @@ export default function MonitorDashboard({
     // the artifacts-incomplete marker the list endpoint carries.
     const selectedRun = selId ? runs.find((r) => r.id === selId) : undefined;
     const artifactsIncomplete = selectedRun?.artifacts_incomplete === true;
+    const isTerminal = isTerminalRunStatus(selectedRun?.status ?? monitorStatus.overall);
 
     return (
       <div>
@@ -79,29 +80,23 @@ export default function MonitorDashboard({
             </span>
           )}
           {/* Pause/Resume/Retry buttons */}
-          {(() => {
-            const selectedRun = runs.find((r) => r.id === selId);
-            const isTerminal = selectedRun ? isTerminalRunStatus(selectedRun.status) : false;
-            return (
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
-                <button className="btn-sm" disabled={isTerminal} onClick={pause} title={t('monitor.pause')} aria-label={t('monitor.pause')}><Pause size={14} /></button>
-                <button className="btn-sm" disabled={isTerminal} onClick={resume} title={t('monitor.resume')} aria-label={t('monitor.resume')}><Play size={14} /></button>
-                <button className="btn-sm" onClick={retry} title={t('monitor.retry')} aria-label={t('monitor.retry')}><RotateCcw size={14} /></button>
-                <button className="btn-sm" disabled={isTerminal} style={{ color: 'var(--color-error)', borderColor: 'var(--color-error)' }}
-                  onClick={cancel} title={t('monitor.cancel')} aria-label={t('monitor.cancel')}><Ban size={14} /></button>
-                <button className="btn-sm" title={t('monitor.resumeCheckpoint')}
-                  aria-label={t('monitor.resumeCheckpoint')}
-                  onClick={resumeCheckpoint}>
-                  <StepForward size={14} />
-                </button>
-                <button className="btn-sm" title={t('monitor.cleanWorkdir')}
-                  aria-label={t('monitor.cleanWorkdir')}
-                  onClick={clean}>
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            );
-          })()}
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
+            <button className="btn-sm" disabled={isTerminal} onClick={pause} title={t('monitor.pause')} aria-label={t('monitor.pause')}><Pause size={14} /></button>
+            <button className="btn-sm" disabled={isTerminal} onClick={resume} title={t('monitor.resume')} aria-label={t('monitor.resume')}><Play size={14} /></button>
+            <button className="btn-sm" onClick={retry} title={t('monitor.retry')} aria-label={t('monitor.retry')}><RotateCcw size={14} /></button>
+            <button className="btn-sm" disabled={isTerminal} style={{ color: 'var(--color-error)', borderColor: 'var(--color-error)' }}
+              onClick={cancel} title={t('monitor.cancel')} aria-label={t('monitor.cancel')}><Ban size={14} /></button>
+            <button className="btn-sm" title={t('monitor.resumeCheckpoint')}
+              aria-label={t('monitor.resumeCheckpoint')}
+              onClick={resumeCheckpoint}>
+              <StepForward size={14} />
+            </button>
+            <button className="btn-sm" title={t('monitor.cleanWorkdir')}
+              aria-label={t('monitor.cleanWorkdir')}
+              onClick={clean}>
+              <Trash2 size={14} />
+            </button>
+          </div>
         </div>
 
         {/* AI Alert Cards */}

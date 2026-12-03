@@ -702,11 +702,12 @@ it, not from a saved pipeline); `max_jobs`, `dry_run`, `keep_going`,
 `pipeline_id`, `cluster_id`, `samples`, `targets`, `include_files`,
 `config_overrides`, and `allow_protected_drift` are top-level fields
 (not nested under a `config` object). Outside `personal` mode, the `viewer`
-role is strictly read-only (`403 ACCESS_DENIED` on run mutations, pipeline
-and template CRUD, fork/share/import, multipart file uploads, and billable
-AI/chat endpoints; only `PUT /api/ai/config/user` remains writable for a
-caller's own preference), and a `pipeline_id` must be readable by the acting
-user. This flat shape is the typed
+role is read-only on persistent workflow and run resources (`403 ACCESS_DENIED`
+on run mutations, pipeline and template CRUD including rollback,
+fork/share/import, multipart file uploads, and billable AI/chat endpoints;
+viewers may still manage their own API keys, SSE tickets, and personal AI
+preferences via `PUT /api/ai/config/user`), and a `pipeline_id` must be readable
+by the acting user. This flat shape is the typed
 `CreateRunRequest` schema — the OpenAPI spec declares it as the endpoint's
 `requestBody`, and the handler parses exactly that type, so the spec, the
 server, and the TypeScript client stay in lockstep. Returns

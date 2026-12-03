@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-use sysinfo::{Disks, ProcessesToUpdate, System};
+use sysinfo::{ProcessesToUpdate, System};
 
 static SYS: LazyLock<Mutex<Option<System>>> = LazyLock::new(|| Mutex::new(System::new_all().ok()));
 
@@ -51,27 +51,48 @@ pub fn get_host_resources() -> HostResources {
     }
 }
 
+/// Walk `path` up to its nearest existing ancestor (relative paths anchor to
+/// cwd first), falling back to `/`.
+fn nearest_existing_ancestor(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(path)
+    };
+    let mut cur = abs.as_path();
+    while !cur.exists() {
+        match cur.parent() {
+            Some(parent) if parent != cur => cur = parent,
+            _ => return PathBuf::from("/"),
+        }
+    }
+    cur.to_path_buf()
+}
+
 /// Disk utilization percentage (`0.0..=100.0`) for the volume containing `path`
-/// (longest matching mount point). Returns `0.0` when no disk matches or the
-/// volume reports zero total bytes.
+/// (measuring its nearest existing ancestor via a single-path `statvfs` call so
+/// unrelated or stalled mounts are never touched). Returns `0.0` when the
+/// measurement is unavailable or reports zero total capacity.
 pub fn disk_used_percent(path: &Path) -> f64 {
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let Ok(disks) = Disks::new_with_refreshed_list() else {
+    let target = nearest_existing_ancestor(path);
+    let (Some(total_mb), Some(avail_mb)) = (
+        oxo_flow_core::scheduler::check_total_disk_mb(&target),
+        oxo_flow_core::scheduler::check_available_disk_mb(&target),
+    ) else {
         return 0.0;
     };
-    let best = disks
-        .iter()
-        .filter(|d| canonical.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len());
-    let Some(disk) = best else {
-        return 0.0;
-    };
-    let total = disk.total_space();
-    if total == 0 {
+    if total_mb == 0 {
         return 0.0;
     }
-    let used = total.saturating_sub(disk.available_space());
-    ((used as f64 / total as f64) * 100.0 * 10.0).round() / 10.0
+    let used_mb = total_mb.saturating_sub(avail_mb);
+    let pct = ((used_mb as f64 / total_mb as f64) * 100.0 * 10.0).round() / 10.0;
+    if pct.is_finite() {
+        pct.clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
 }
 
 /// Aggregate memory/cpu/process-count of a process tree rooted at
@@ -146,6 +167,12 @@ mod tests {
         assert!(
             (0.0..=100.0).contains(&pct),
             "disk_used_percent must be in 0..=100, got {pct}"
+        );
+        // Non-existent nested path walks up to its nearest existing ancestor.
+        let nested = disk_used_percent(Path::new("/tmp/oxo-flow-nonexistent-audit-path/sub/dir"));
+        assert!(
+            (0.0..=100.0).contains(&nested),
+            "non-existent nested path must stay in 0..=100, got {nested}"
         );
     }
 }

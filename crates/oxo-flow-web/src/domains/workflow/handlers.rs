@@ -1705,6 +1705,11 @@ pub async fn rollback_pipeline(
     ApiJson(req): ApiJson<serde_json::Value>,
 ) -> PipelineResult {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to modify pipelines",
+    )?;
     let backend = get_backend()?;
     let expected_revision = if_match_revision(&headers)?;
 

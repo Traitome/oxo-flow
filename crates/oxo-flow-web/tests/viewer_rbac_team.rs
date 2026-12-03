@@ -138,6 +138,11 @@ shell = "echo hi > {output[0]}"
         (Method::DELETE, format!("/api/pipelines/{pid}"), None),
         (
             Method::POST,
+            format!("/api/pipelines/{pid}/rollback"),
+            Some(json!({"revision_id": "nonexistent"})),
+        ),
+        (
+            Method::POST,
             "/api/templates".into(),
             Some(json!({"name": "vtpl", "toml_content": minimal_wf})),
         ),

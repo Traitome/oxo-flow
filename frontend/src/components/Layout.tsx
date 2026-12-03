@@ -425,9 +425,9 @@ export default function Layout() {
             </>
           ) : serverMode === 'personal' ? (
             <span className="header-user">{t('nav.personalMode')}</span>
-          ) : (
+          ) : serverMode !== null ? (
             <Link to="/login" className="header-user">{t('nav.guest')}</Link>
-          )}
+          ) : null}
         </div>
       </header>
 

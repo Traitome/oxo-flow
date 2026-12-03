@@ -137,3 +137,41 @@ fn total_miss_has_no_suggestion_suffix() {
         "no candidates fit — the suggestion clause must be absent:\n{stderr}"
     );
 }
+
+#[test]
+fn debug_masks_sensitive_config_values_in_envvars_and_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = "super-secret-token-value-98765";
+    std::fs::write(
+        dir.path().join("secret.oxoflow"),
+        format!(
+            r#"
+[workflow]
+name = "debug-secret-demo"
+version = "1.0.0"
+
+[config]
+api_token = {{ default = "{secret}", sensitive = true }}
+public_label = "visible-label"
+
+[[rules]]
+name = "fetch"
+output = ["out/data.txt"]
+envvars = {{ API_TOKEN = "{{config.api_token}}", LABEL = "{{config.public_label}}" }}
+shell = "echo {{config.api_token}} {{config.public_label}} > {{output[0]}}"
+"#
+        ),
+    )
+    .unwrap();
+
+    let (ok, stdout, stderr) = run_cli(dir.path(), "debug", &["secret.oxoflow"]);
+    assert!(ok, "debug failed:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        !stdout.contains(secret) && !stderr.contains(secret),
+        "sensitive config value must never appear in debug output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Envvars:") && stderr.contains("visible-label"),
+        "non-sensitive envvars must still be printed:\n{stderr}"
+    );
+}
