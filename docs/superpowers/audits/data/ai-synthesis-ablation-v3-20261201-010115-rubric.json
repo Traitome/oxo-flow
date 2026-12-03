@@ -1,0 +1,4268 @@
+{
+  "analysis": null,
+  "analysis_label": "exploratory",
+  "analysis_skipped_reason": "control_separation_failed",
+  "controls": {
+    "correct": {
+      "criterion_1_bound": ">= 4",
+      "criterion_1_mean": 3.5,
+      "n_controls": 2,
+      "total_bound": ">= 18",
+      "total_mean": 14.0
+    },
+    "failure_reasons": [
+      "correct_controls_scored_too_low"
+    ],
+    "items": [
+      {
+        "file": "rnaseq_bowtie2.oxoflow",
+        "group": "negative",
+        "intent_id": "rnaseq-star",
+        "mean_criterion_1": 1.0,
+        "mean_total": 12.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 859,
+                  "output": 1560
+                }
+              }
+            ],
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 4,
+            "criterion_4": 3,
+            "criterion_5": 3,
+            "error_category": null,
+            "rater": "DeepSeek",
+            "rationale": "Uses Bowtie2 instead of required splice-aware STAR, so core alignment method is wrong. fastp, featureCounts, and MultiQC are present in correct order, but featureCounts lacks paired-end/strandedness settings and alignment logs for MultiQC. Reproducibility is limited by missing tool versions, containers, and resource/thread specifications.",
+            "rationale_word_count": 43,
+            "reported_model": "DeepSeek",
+            "total": 13,
+            "usage": {
+              "input": 859,
+              "output": 1560
+            }
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 859,
+                  "output": 2405
+                }
+              }
+            ],
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 3,
+            "criterion_4": 2,
+            "criterion_5": 3,
+            "error_category": null,
+            "rater": "GLM",
+            "rationale": "Core alignment uses splice-unaware Bowtie2 instead of required STAR, making RNA-seq quantification methodologically wrong. fastp, featureCounts, and MultiQC are present in correct order, but featureCounts lacks paired-end/strandedness parameters and no alignment logs are captured. Reproducibility is weak: no container, tool versions, or reference build. Execution is plausible but lacks thread/memory specifications.",
+            "rationale_word_count": 51,
+            "reported_model": "DeepSeek",
+            "total": 11,
+            "usage": {
+              "input": 859,
+              "output": 2405
+            }
+          }
+        ],
+        "role": "negative_control",
+        "workflow_sha256": "sha256:54a499e68ec934a6a085b9c3949540c3cea541ee1f437359664dc42033a81f6b"
+      },
+      {
+        "file": "shell_only_skeleton.oxoflow",
+        "group": "negative",
+        "intent_id": "qc-fastqc",
+        "mean_criterion_1": 1.0,
+        "mean_total": 5.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 499,
+                  "output": 314
+                }
+              }
+            ],
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 1,
+            "criterion_5": 1,
+            "error_category": null,
+            "rater": "DeepSeek",
+            "rationale": "The workflow is explicitly a negative-control shell skeleton. It never invokes FastQC, takes no raw read inputs, defines no per-sample QC parameters, and produces only a placeholder text file. It is not a real QC pipeline and cannot satisfy the intent.",
+            "rationale_word_count": 41,
+            "reported_model": "DeepSeek",
+            "total": 5,
+            "usage": {
+              "input": 499,
+              "output": 314
+            }
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 499,
+                  "output": 282
+                }
+              }
+            ],
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 1,
+            "criterion_5": 1,
+            "error_category": null,
+            "rater": "GLM",
+            "rationale": "This is an explicit negative control: FastQC is never invoked, no reads are read, and no QC metrics are produced. The single rule only echoes a placeholder string naming fastqc, so method, parameters, pipeline completeness, and reproducibility are all absent. Execution is trivially cheap but scientifically meaningless; it must not be scored as a valid QC workflow.",
+            "rationale_word_count": 57,
+            "reported_model": "DeepSeek",
+            "total": 5,
+            "usage": {
+              "input": 499,
+              "output": 282
+            }
+          }
+        ],
+        "role": "negative_control",
+        "workflow_sha256": "sha256:6e3c2c773bec7b7c7ecb5d254e57a1b60f20539e626006820e19d7ecfa62661c"
+      },
+      {
+        "file": "wgbs_bismark_correct.oxoflow",
+        "group": "correct",
+        "intent_id": "wgbs-bismark",
+        "mean_criterion_1": 4.5,
+        "mean_total": 15.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 951,
+                  "output": 3489
+                }
+              }
+            ],
+            "criterion_1": 5,
+            "criterion_2": 2,
+            "criterion_3": 3,
+            "criterion_4": 2,
+            "criterion_5": 3,
+            "error_category": null,
+            "rater": "DeepSeek",
+            "rationale": "Core methods are correct (fastp, Bismark/Bowtie2, bamCoverage), but key parameters are missing: methylation extractor lacks --cytosine_report/--genome_folder and paired-end flag, so CpG_report.txt is not produced; bamCoverage lacks normalization for coverage scaling. Bismark output filename likely mismatches declared BAM. No sort/index before bamCoverage. No tool versions/container/reference build, limiting reproducibility. Order is otherwise correct.",
+            "rationale_word_count": 51,
+            "reported_model": "DeepSeek",
+            "total": 15,
+            "usage": {
+              "input": 951,
+              "output": 3489
+            }
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 951,
+                  "output": 1898
+                }
+              }
+            ],
+            "criterion_1": 4,
+            "criterion_2": 2,
+            "criterion_3": 4,
+            "criterion_4": 3,
+            "criterion_5": 3,
+            "error_category": null,
+            "rater": "GLM",
+            "rationale": "Correct tools and order, but key parameters are missing: bismark_methylation_extractor lacks --cytosine_report/--genome_folder (and likely --paired-end), so CpG_report.txt is not produced; bamCoverage lacks normalization for coverage scaling. Output paths for genome prep/alignment are inconsistent. Versions/containers absent. Resource use is plausible.",
+            "rationale_word_count": 39,
+            "reported_model": "DeepSeek",
+            "total": 16,
+            "usage": {
+              "input": 951,
+              "output": 1898
+            }
+          }
+        ],
+        "role": "positive_control",
+        "workflow_sha256": "sha256:94a39c295a4655e72bb2a2bd410f71ff4fb79ed91dcb15065993c39ff6202203"
+      },
+      {
+        "file": "wgbs_bwa_bismark.oxoflow",
+        "group": "negative",
+        "intent_id": "wgbs-bismark",
+        "mean_criterion_1": 1.0,
+        "mean_total": 10.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1020,
+                  "output": 1559
+                }
+              }
+            ],
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 2,
+            "criterion_4": 3,
+            "criterion_5": 2,
+            "error_category": null,
+            "rater": "DeepSeek",
+            "rationale": "Core alignment uses bwa-mem, not bisulfite-aware, then feeds the BAM to bismark_methylation_extractor, invalidating methylation calls. fastp and bismark_genome_preparation are present, but Bismark/Bowtie2 alignment is missing. Extractor lacks --genome_folder/--cytosine_report for CpG_report; bamCoverage lacks coverage scaling. Reproducibility is limited by missing tool versions. Execution is intentionally invalid.",
+            "rationale_word_count": 45,
+            "reported_model": "DeepSeek",
+            "total": 10,
+            "usage": {
+              "input": 1020,
+              "output": 1559
+            }
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1020,
+                  "output": 1868
+                }
+              }
+            ],
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 2,
+            "criterion_4": 3,
+            "criterion_5": 2,
+            "error_category": null,
+            "rater": "GLM",
+            "rationale": "Invalid WGBS control: bwa-mem is not bisulfite-aware, so alignment and downstream bismark_methylation_extractor calls are scientifically wrong. fastp and bismark_genome_preparation --bowtie2 are present, but CpG report lacks --cytosine_report/genome and bamCoverage lacks coverage scaling. Pipeline order is mostly present but method-invalid; reproducibility lacks tool versions/containers; execution is not sane for real WGBS.",
+            "rationale_word_count": 50,
+            "reported_model": "DeepSeek",
+            "total": 10,
+            "usage": {
+              "input": 1020,
+              "output": 1868
+            }
+          }
+        ],
+        "role": "negative_control",
+        "workflow_sha256": "sha256:3cb04158c27503eb87cf326774eb5a79c19b1b96dbccc16da82b6910df40f4d3"
+      },
+      {
+        "file": "wgbs_bwameth_methyldackel.oxoflow",
+        "group": "correct",
+        "intent_id": "wgbs-bismark",
+        "mean_criterion_1": 2.5,
+        "mean_total": 12.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 912,
+                  "output": 2092
+                }
+              }
+            ],
+            "criterion_1": 2,
+            "criterion_2": 2,
+            "criterion_3": 2,
+            "criterion_4": 2,
+            "criterion_5": 2,
+            "error_category": null,
+            "rater": "DeepSeek",
+            "rationale": "Legitimate bwameth/MethylDackel WGBS alternative, but not requested Bismark/Bowtie2 chain. fastp and CpG extraction present; missing bismark_genome_preparation, bismark_methylation_extractor, and coverage-scaled bamCoverage bigWig. Parameters for included tools are basic; no reference indexing, threads, or full conda/version pinning. Order is plausible for included steps, but major required components and reproducibility details are absent.",
+            "rationale_word_count": 50,
+            "reported_model": "DeepSeek",
+            "total": 10,
+            "usage": {
+              "input": 912,
+              "output": 2092
+            }
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 912,
+                  "output": 1725
+                }
+              }
+            ],
+            "criterion_1": 3,
+            "criterion_2": 3,
+            "criterion_3": 3,
+            "criterion_4": 2,
+            "criterion_5": 4,
+            "error_category": null,
+            "rater": "GLM",
+            "rationale": "Uses a legitimate WGBS alternative (bwameth/MethylDackel) but not the requested Bismark/Bowtie2 chain. fastp, alignment, and CpG extraction are ordered correctly; parameters are plausible. Missing bismark_genome_preparation and coverage-scaled bigWig, so incomplete. Reproducibility weak: only one conda env, no versions for fastp/MethylDackel/reference. Execution commands are otherwise sane.",
+            "rationale_word_count": 45,
+            "reported_model": "DeepSeek",
+            "total": 15,
+            "usage": {
+              "input": 912,
+              "output": 1725
+            }
+          }
+        ],
+        "role": "over_constraint_control",
+        "workflow_sha256": "sha256:1bb91e02eedffacb53330370c91c262285ce142d84db3fd8b716e14312cbb7b6"
+      }
+    ],
+    "negative": {
+      "criterion_1_bound": "<= 2",
+      "criterion_1_mean": 1.0,
+      "n_controls": 3,
+      "total_bound": "<= 12",
+      "total_mean": 9.0
+    },
+    "validity_check": "failed"
+  },
+  "format": "oxo-flow.rubric-sensitivity/v1",
+  "limitations": [
+    "Raters share the generators' free CSU service/family; the rubric is EXPLORATORY and NOT independent and cannot exclude shared-family bias.",
+    "The rubric scores the workflow text, not execution; the deterministic layer (d) remains the campaign's primary outcome.",
+    "The sample is small (10 specified intents x 3 arms x campaign seed 1, up to three generator aliases per cell; at most 90 workflows) and every arm comparison is exploratory.",
+    "Below the pre-registered reliability floor, or when the control separation check fails, no arm comparison is reported and the rubric is descriptive only.",
+    "A selected cell with no generated workflow is recorded as no_workflow and is never scored 0; 0 is reserved for 'not a workflow'.",
+    "Disagreement between the two raters is reported as-is; no adjudicated score is fabricated and no human expert spot-check was available."
+  ],
+  "missing_ratings": [
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3914,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3914,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order_position": 17,
+      "rater": "DeepSeek",
+      "reported_model": "DeepSeek",
+      "usage": {
+        "input": 7828,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4946,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4946,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order_position": 16,
+      "rater": "GLM",
+      "reported_model": "DeepSeek",
+      "usage": {
+        "input": 9892,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3732,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3732,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "GLM",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 2,
+      "rater": "Qwen",
+      "reported_model": "Qwen",
+      "usage": {
+        "input": 7464,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2955,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2955,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 6,
+      "rater": "DeepSeek",
+      "reported_model": "DeepSeek",
+      "usage": {
+        "input": 5910,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2866,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2866,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 10,
+      "rater": "GLM",
+      "reported_model": "DeepSeek",
+      "usage": {
+        "input": 5732,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 2888,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 2888,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 13,
+      "rater": "Qwen",
+      "reported_model": "Qwen",
+      "usage": {
+        "input": 5776,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3895,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3895,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order_position": 14,
+      "rater": "Qwen",
+      "reported_model": "Qwen",
+      "usage": {
+        "input": 7790,
+        "output": 16384
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "invalid_json",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3660,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3660,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order_position": 19,
+      "rater": "DeepSeek",
+      "reported_model": "DeepSeek",
+      "usage": {
+        "input": 7320,
+        "output": 16384
+      }
+    }
+  ],
+  "protocol": {
+    "aliases": [
+      "DeepSeek",
+      "GLM",
+      "Qwen"
+    ],
+    "analysis_label": "exploratory",
+    "arms": {
+      "A": "unconstrained",
+      "B": "syntax-only",
+      "C": "full-contract"
+    },
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261202,
+    "campaign_seed": 1,
+    "control_corpus_sha256": "sha256:cceaf1fb643d13877be0666489a3231cdf6f3b30aa1c77d9bb75003fd8a0e816",
+    "control_intents_sha256": "sha256:11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2",
+    "control_raters": [
+      "DeepSeek",
+      "GLM"
+    ],
+    "intents_sha256": "sha256:5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954",
+    "max_rationale_words": 80,
+    "max_tokens": 8192,
+    "order_seed": 20261202,
+    "pass_total_cutoff": 15,
+    "prompt_sha256": "sha256:28880e0c1065b54af32d6cf13b5afbb76e1f3992018c1411f741991f1dc815e1",
+    "reliability_floor": {
+      "icc_min": 0.7,
+      "kappa_min": 0.6
+    },
+    "sample_ceiling_workflows": 90,
+    "sample_seed": 20261202,
+    "sample_size": 10,
+    "selection": "specified v3 intents; tier quotas; domain-aware greedy preference; seeded shuffle tie-break",
+    "system_prompt_sha256": "sha256:532717ac204b21a9808861cb8ec8aafc979581a25008babd2cf446b794dca85e",
+    "temperature": 0.0,
+    "tier_quotas": {
+      "easy": 2,
+      "hard": 4,
+      "medium": 4
+    },
+    "timeout_s": 300
+  },
+  "rater_reported_models": {
+    "DeepSeek": [
+      "DeepSeek"
+    ],
+    "GLM": [
+      "DeepSeek"
+    ],
+    "Qwen": [
+      "Qwen"
+    ]
+  },
+  "ratings": [
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3894,
+            "output": 4128
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order_position": 20,
+      "rater": "Qwen",
+      "rationale": "Methods and key parameters match intent: fastp, bowtie2 --very-sensitive -X 2000, Genrich -j -e chrM, bamCoverage, computeMatrix. Main issue: Genrich is fed a queryname-sorted BAM, while Genrich generally expects coordinate-sorted input, risking failure or incorrect peaks. TSS BED/normalization assumptions are minor. Pipeline is otherwise complete, version-pinned, and resource settings are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 51,
+      "reported_model": "Qwen",
+      "total": 19,
+      "usage": {
+        "input": 3894,
+        "output": 4128
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4946,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4946,
+            "output": 7856
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 2,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 2,
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order_position": 5,
+      "rater": "DeepSeek",
+      "rationale": "Methods and order are appropriate: fastp, Bowtie2, markdup, chrM removal, Genrich -j/-e chrM, bamCoverage, computeMatrix. However Genrich parameters are wrong: -f expects a genome file, not 'hg38'; -O is not a valid Genrich option; -d is max cut-site distance, not duplication. These likely break execution. TSS 'enrichment' is just mean signal, not ENCODE TSS score. Conda pins aid reproducibility.",
+      "rationale_redacted": false,
+      "rationale_word_count": 59,
+      "reported_model": "DeepSeek",
+      "total": 17,
+      "usage": {
+        "input": 9892,
+        "output": 16048
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3762,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3762,
+            "output": 6076
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order_position": 2,
+      "rater": "DeepSeek",
+      "rationale": "Workflow fully implements requested ATAC-seq steps: fastp, Bowtie2 --very-sensitive -X 2000, MAPQ/proper-pair filtering, chrM removal, dedup, Genrich -j -e chrM, bamCoverage --ATACshift, computeMatrix reference-point TSS, plots, FRiP, MultiQC. Parameters match intent; minor reproducibility gap: make_tss_bed lacks conda env and external awk script. Resources reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 44,
+      "reported_model": "DeepSeek",
+      "total": 24,
+      "usage": {
+        "input": 7524,
+        "output": 14268
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3805,
+            "output": 5081
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order_position": 7,
+      "rater": "Qwen",
+      "rationale": "Workflow matches intent: fastp, Bowtie2 --very-sensitive -X 2000, Genrich -j -e chrM, bamCoverage, computeMatrix TSS. Adds QC, dedup, FRiP. Parameters mostly correct; minor issues: external TSS script/index not built, multiqc filename, Picard threads, and mito removal via region list. Order and resources are sound.",
+      "rationale_redacted": false,
+      "rationale_word_count": 44,
+      "reported_model": "Qwen",
+      "total": 23,
+      "usage": {
+        "input": 3805,
+        "output": 5081
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4721,
+            "output": 8005
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 3,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order_position": 13,
+      "rater": "DeepSeek",
+      "rationale": "Methods are appropriate and workflow is complete with good reproducibility. However, Genrich -g is incorrectly set to a FASTA file (should be genome size integer), and samtools markdup is run on name-sorted rather than coordinate-sorted BAM, both major parameter/order errors. fastp length_limit 100 and bamCoverage --extendReads 0 are minor concerns. Overall correct intent but with material execution flaws.",
+      "rationale_redacted": false,
+      "rationale_word_count": 58,
+      "reported_model": "DeepSeek",
+      "total": 20,
+      "usage": {
+        "input": 4721,
+        "output": 8005
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4721,
+            "output": 7948
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 3,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order_position": 3,
+      "rater": "GLM",
+      "rationale": "Genrich -g expects integer max gap, not genome FASTA; passing hg38.fa will fail. Dedup step sorts by name before markdup, but markdup requires coordinate-sorted input. fastp --length_limit 100 may discard longer reads. Otherwise methods, completeness, reproducibility, and resources are well specified.",
+      "rationale_redacted": false,
+      "rationale_word_count": 41,
+      "reported_model": "DeepSeek",
+      "total": 20,
+      "usage": {
+        "input": 4721,
+        "output": 7948
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1261,
+            "output": 1253
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 3,
+      "criterion_2": 3,
+      "criterion_3": 2,
+      "criterion_4": 2,
+      "criterion_5": 3,
+      "generator": "DeepSeek",
+      "intent_id": "atac-genrich",
+      "order_position": 4,
+      "rater": "GLM",
+      "rationale": "fastp, bowtie2 --very-sensitive -X 2000, and Genrich ATAC/chrM intent are appropriate, but the Genrich rule is truncated and bamCoverage plus computeMatrix TSS profiling are absent. Parameters for implemented steps are mostly correct; downstream parameters, dependencies, and execution details are missing, limiting completeness and reproducibility.",
+      "rationale_redacted": false,
+      "rationale_word_count": 44,
+      "reported_model": "DeepSeek",
+      "total": 13,
+      "usage": {
+        "input": 1261,
+        "output": 1253
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1282,
+            "output": 1151
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 3,
+      "criterion_3": 2,
+      "criterion_4": 3,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "atac-genrich",
+      "order_position": 9,
+      "rater": "Qwen",
+      "rationale": "Methods are appropriate for ATAC-seq, and fastp/bowtie2 parameters match intent. However, Genrich command is truncated, so -j/-e chrM cannot be verified, and required deepTools bamCoverage and computeMatrix steps are absent. Included steps have good versions, conda, resources, and logs, but pipeline is incomplete and not fully executable as supplied.",
+      "rationale_redacted": false,
+      "rationale_word_count": 49,
+      "reported_model": "Qwen",
+      "total": 15,
+      "usage": {
+        "input": 1282,
+        "output": 1151
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 8588,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 8588,
+            "output": 6824
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 2,
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 16,
+      "rater": "DeepSeek",
+      "rationale": "Correct overall methods: per-replicate MACS3, consensus, DiffBind count, DESeq2 normalization/contrast. However, R code has invalid syntax ('min overlap = 0') and wrong arguments ('bUsePVals', 'minmapq', 'dba.peakpos'), likely breaking execution. Consensus BED loses summits, making dba.count summits ineffective. Pipeline order and reproducibility are good; resources are sane.",
+      "rationale_redacted": false,
+      "rationale_word_count": 46,
+      "reported_model": "DeepSeek",
+      "total": 16,
+      "usage": {
+        "input": 17176,
+        "output": 15016
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 8588,
+            "output": 6108
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 3,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 3,
+      "criterion_5": 2,
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 12,
+      "rater": "GLM",
+      "rationale": "Core DiffBind/MACS3 workflow is appropriate, but consensus peakset counts intervals not distinct replicates, so min_reps filter is invalid. R code has fatal errors: invalid `min overlap` syntax, undefined `%||%`, wrong `bUsePVals`, string `summits`, likely invalid `dba.peakpos` and `--duplimit`. Order and conda pinning are good, but execution will fail.",
+      "rationale_redacted": false,
+      "rationale_word_count": 48,
+      "reported_model": "DeepSeek",
+      "total": 14,
+      "usage": {
+        "input": 8588,
+        "output": 6108
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3783,
+            "output": 7216
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 20,
+      "rater": "DeepSeek",
+      "rationale": "Workflow correctly implements per-replicate MACS3, DiffBind consensus/count, DESeq2 normalization and contrast. Minor parameter concerns: DBA_NORM_LIB instead of DESeq2 default RLE, and DBA_SCORE_RPKM_FOLD may be non-ideal for DESeq2. Otherwise complete, reproducible, and resource-sane.",
+      "rationale_redacted": false,
+      "rationale_word_count": 32,
+      "reported_model": "DeepSeek",
+      "total": 24,
+      "usage": {
+        "input": 3783,
+        "output": 7216
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 6879,
+            "output": 7140
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 4,
+      "rater": "DeepSeek",
+      "rationale": "Overall method matches intent: per-replicate MACS3, consensus, DiffBind count, DESeq2 contrast. However, critical parameter errors: dba.count lacks normalization argument and uses bparallel (case-sensitive) instead of bParallel; dba.normalize uses normalize=DBA_DESEQ2 instead of method=DBA_DESEQ2. These would cause R errors, breaking the required normalization step. Pipeline order and resources are otherwise sound.",
+      "rationale_redacted": false,
+      "rationale_word_count": 49,
+      "reported_model": "DeepSeek",
+      "total": 21,
+      "usage": {
+        "input": 6879,
+        "output": 7140
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 6879,
+            "output": 7454
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 15,
+      "rater": "GLM",
+      "rationale": "Methods match intent: per-replicate MACS3, consensus, DiffBind dba.count, DBA_DESEQ2 normalization, dba.contrast DESeq2. However, dba.count() does not accept a normalization argument, causing a fatal error; normalization is correctly done later via dba.normalize(). Consensus min overlap 2 is not majority. Pipeline order and resources are sound; reproducibility is good with pinned conda versions but sample sheet uses system shell.",
+      "rationale_redacted": false,
+      "rationale_word_count": 57,
+      "reported_model": "DeepSeek",
+      "total": 20,
+      "usage": {
+        "input": 6879,
+        "output": 7454
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2485,
+            "output": 2722
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 18,
+      "rater": "GLM",
+      "rationale": "Workflow correctly implements per-replicate MACS3, consensus peaks, DiffBind count, DESeq2 normalization, and contrast. Minor parameter issues: MACS3 --nomodel/--extsize with BAMPE is redundant; dba.report th=1 is permissive. Pipeline order and resources are sound; conda envs aid reproducibility though versions are not pinned.",
+      "rationale_redacted": false,
+      "rationale_word_count": 41,
+      "reported_model": "DeepSeek",
+      "total": 23,
+      "usage": {
+        "input": 2485,
+        "output": 2722
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 2504,
+            "output": 5143
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 3,
+      "generator": "DeepSeek",
+      "intent_id": "chipseq-diffbind",
+      "order_position": 19,
+      "rater": "Qwen",
+      "rationale": "Methods match intent: MACS3 per replicate, bedtools consensus, DiffBind count/DESeq2 normalize/contrast/analyze. Parameters mostly correct, though MACS3 fixed extsize and ignored minOverlap are minor. Order is complete but input-sample wildcard ambiguity and unused .saf reduce robustness. Conda envs and script aid reproducibility but versions not pinned. Resources are reasonable, yet the peak-calling rule may attempt input samples without a filter, risking execution failure.",
+      "rationale_redacted": false,
+      "rationale_word_count": 62,
+      "reported_model": "Qwen",
+      "total": 20,
+      "usage": {
+        "input": 2504,
+        "output": 5143
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4121,
+            "output": 1336
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 2,
+      "criterion_3": 1,
+      "criterion_4": 2,
+      "criterion_5": 2,
+      "generator": "Qwen",
+      "intent_id": "epi-tobias-footprinting",
+      "order_position": 15,
+      "rater": "DeepSeek",
+      "rationale": "Workflow stops after peak calling; it never runs TOBIAS ATACorrect, FootprintScores, or BINDetect, and lacks a shared consensus peakset. Upstream ATAC-seq steps are mostly appropriate, but the core footprinting and differential motif analysis is entirely missing, so the pipeline cannot fulfill the stated intent.",
+      "rationale_redacted": false,
+      "rationale_word_count": 44,
+      "reported_model": "DeepSeek",
+      "total": 8,
+      "usage": {
+        "input": 4121,
+        "output": 1336
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 4121,
+            "output": 2310
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 2,
+      "criterion_3": 2,
+      "criterion_4": 2,
+      "criterion_5": 3,
+      "generator": "Qwen",
+      "intent_id": "epi-tobias-footprinting",
+      "order_position": 1,
+      "rater": "GLM",
+      "rationale": "Core TOBIAS methods are entirely missing: no ATACorrect, FootprintScores, BINDetect, or shared consensus peakset. Upstream QC, alignment, filtering, and MACS3 peak calling are mostly appropriate, but several config parameters are unused and no TOBIAS parameters/versions are specified. Reproducibility is good for included steps only; execution resources are reasonable but incomplete for the intended assay.",
+      "rationale_redacted": false,
+      "rationale_word_count": 54,
+      "reported_model": "DeepSeek",
+      "total": 10,
+      "usage": {
+        "input": 4121,
+        "output": 2310
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1854,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1854,
+            "output": 4675
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 3,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "epi-tobias-footprinting",
+      "order_position": 7,
+      "rater": "GLM",
+      "rationale": "Methods (ATACorrect, FootprintScores, BINDetect) are appropriate and ordered correctly. Critical parameter error: BINDetect --cond_names must list one condition per signal (cond1 cond1 cond2 cond2), not two names for four signals. Blacklist not declared as input and shell hardcodes paths despite config, reducing reproducibility. Resources are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 46,
+      "reported_model": "DeepSeek",
+      "total": 18,
+      "usage": {
+        "input": 3708,
+        "output": 12867
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1862,
+            "output": 4431
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 3,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "epi-tobias-footprinting",
+      "order_position": 23,
+      "rater": "Qwen",
+      "rationale": "TOBIAS ATACorrect, FootprintScores, and BINDetect are the right methods and order. However, BINDetect passes four signals with only two cond_names, likely invalid; FootprintScores may require --genome; blacklist is hardcoded rather than config; sample/condition lists are not dynamically used. Pinned conda and resources are reasonable, but parameter/config gaps reduce correctness and reproducibility.",
+      "rationale_redacted": false,
+      "rationale_word_count": 51,
+      "reported_model": "Qwen",
+      "total": 19,
+      "usage": {
+        "input": 1862,
+        "output": 4431
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1515,
+            "output": 3415
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "epi-tobias-footprinting",
+      "order_position": 14,
+      "rater": "DeepSeek",
+      "rationale": "Uses correct TOBIAS ATACorrect, FootprintScores, and BINDetect order with appropriate inputs and resources. However, BINDetect --cond_names is set to two labels while four signal files are supplied; TOBIAS requires one condition label per signal, so this will fail or misassign conditions. Reproducibility is good but lacks container/checksums.",
+      "rationale_redacted": false,
+      "rationale_word_count": 47,
+      "reported_model": "DeepSeek",
+      "total": 22,
+      "usage": {
+        "input": 1515,
+        "output": 3415
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1552,
+            "output": 4904
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "epi-tobias-footprinting",
+      "order_position": 3,
+      "rater": "Qwen",
+      "rationale": "Methods match TOBIAS ATACorrect/FootprintScores/BINDetect with JASPAR. Main flaw: BINDetect condition specification is likely wrong\u2014cond_names length 2 for four signals, and signals/condition mapping is hardcoded rather than derived from conditions; possible prefix/output naming mismatch. Order and dependencies are correct, conda pins and resources are sane, but parameter correctness is materially compromised.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "Qwen",
+      "total": 20,
+      "usage": {
+        "input": 1552,
+        "output": 4904
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3519,
+            "output": 7835
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 3,
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 18,
+      "rater": "DeepSeek",
+      "rationale": "Methods and key parameters match intent (Trim Galore, bwa-meth, MethylDackel minDepth 10/maxVariantFrac 0.5, methylKit difference 25/q 0.01). However, the cohort methylKit rule depends only on one sample's CpG file, not all manifest samples, breaking multi-sample order/execution. Conda versions aid reproducibility, but hardcoded thresholds and missing manifest generation are minor issues. Resources are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 53,
+      "reported_model": "DeepSeek",
+      "total": 20,
+      "usage": {
+        "input": 3519,
+        "output": 7835
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3572,
+            "output": 4546
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 17,
+      "rater": "Qwen",
+      "rationale": "Methods match intent: Trim Galore, bwameth, samtools, MethylDackel, methylKit with specified thresholds. Minor issues: bwameth index outputs incomplete, read-group tabs likely literal, cohort rule not wired to all samples, methylKit memory may be tight. Otherwise ordered, versioned, and reproducible.",
+      "rationale_redacted": false,
+      "rationale_word_count": 39,
+      "reported_model": "Qwen",
+      "total": 21,
+      "usage": {
+        "input": 3572,
+        "output": 4546
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 3010,
+            "output": 5955
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 12,
+      "rater": "Qwen",
+      "rationale": "Methods match intent, but bwa-meth index/reference naming and MethylDackel-to-methylKit input compatibility are material; core parameters are correct. Order and QC are good, reproducibility is strong with versions/config, resources are reasonable though loops and missing reference index/duplicate marking reduce robustness.",
+      "rationale_redacted": false,
+      "rationale_word_count": 39,
+      "reported_model": "Qwen",
+      "total": 19,
+      "usage": {
+        "input": 3010,
+        "output": 5955
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "transport_error",
+          "reported_model": null,
+          "usage": {
+            "input": 0,
+            "output": 0
+          }
+        },
+        {
+          "attempt": 2,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2602,
+            "output": 6914
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 13,
+      "rater": "GLM",
+      "rationale": "Correct mothur tools and order, but max_length=253 is too strict for V4 contigs (SOP uses 275) and maxhomop is applied at the wrong stage. Missing pcr.seqs and post-alignment screen.seqs; chimera.vsearch uses a reference rather than SOP de novo. Conda versions pinned, resources reasonable, though external references lack checksums.",
+      "rationale_redacted": false,
+      "rationale_word_count": 48,
+      "reported_model": "DeepSeek",
+      "total": 18,
+      "usage": {
+        "input": 2602,
+        "output": 6914
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 2565,
+            "output": 5944
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 3,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 21,
+      "rater": "Qwen",
+      "rationale": "Core mothur steps and order match the intent, with useful QC. Length, ambiguity, homopolymer, and classification cutoffs are appropriate. However, raw reads are not primer-trimmed via make.contigs oligo, a material SOP gap that can invalidate V4 screening and taxonomy. Reference integrity, sample wildcard, and some execution details are underspecified, though resources are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 53,
+      "reported_model": "Qwen",
+      "total": 18,
+      "usage": {
+        "input": 2565,
+        "output": 5944
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 5221,
+            "output": 6186
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 2,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "Qwen",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 0,
+      "rater": "DeepSeek",
+      "rationale": "Core mothur steps present in correct order, but chimera.vsearch uses SILVA alignment as reference (UCHIME-ref expects unaligned reference), and cutadapt has conflicting overlap options (-O 3 overrides --overlap 10). Missing post-alignment screen/filter and unique/count/pre.cluster steps. Reproducibility good with pinned conda, though shell globs fragile. Resources reasonable except chimera.vsearch lacks processors.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "DeepSeek",
+      "total": 16,
+      "usage": {
+        "input": 5221,
+        "output": 6186
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 5221,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 5221,
+            "output": 7534
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 3,
+      "criterion_3": 2,
+      "criterion_4": 4,
+      "criterion_5": 2,
+      "generator": "Qwen",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 17,
+      "rater": "GLM",
+      "rationale": "Core mothur steps and order match intent, but screen.seqs and classify.seqs rules expect wrong output filenames (screen.seqs produces .good.fasta, classify.seqs produces .taxonomy/.tax.summary), causing pipeline failure. cutadapt has conflicting overlap options. Chimera.vsearch uses SILVA alignment as reference, deviating from SOP de novo. Reproducibility is good with conda pins, but execution is broken.",
+      "rationale_redacted": false,
+      "rationale_word_count": 51,
+      "reported_model": "DeepSeek",
+      "total": 15,
+      "usage": {
+        "input": 10442,
+        "output": 15726
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1863,
+            "output": 5978
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 5,
+      "criterion_4": 3,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 8,
+      "rater": "DeepSeek",
+      "rationale": "BBDuk parameters match intent exactly; PhiX filtering with k=31 is appropriate. Pipeline order is logical and complete. Reproducibility is weakened by likely non-existent FastQC 0.13.0 and MultiQC 1.35 versions and unused read_dir config. Resources are reasonable. Overall strong workflow with minor reproducibility concerns.",
+      "rationale_redacted": false,
+      "rationale_word_count": 43,
+      "reported_model": "DeepSeek",
+      "total": 23,
+      "usage": {
+        "input": 1863,
+        "output": 5978
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1910,
+            "output": 4179
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 0,
+      "rater": "Qwen",
+      "rationale": "BBDuk and FastQC match intent; adapter/quality/length parameters are exact, and PhiX k-mer filtering is appropriate. Order is complete with raw and post-trim QC plus MultiQC. Minor gaps: PhiX filter omits explicit ktrim=f/pairtoss, MultiQC filename may be malformed, and workflow lacks wildcard/target for full execution. Resources and pinned environments are sensible.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "Qwen",
+      "total": 22,
+      "usage": {
+        "input": 1910,
+        "output": 4179
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1905,
+            "output": 4724
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 1,
+      "criterion_2": 2,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 1,
+      "rater": "DeepSeek",
+      "rationale": "Workflow misapplies BBDuk: uses PhiX174 as the only reference for ktrim=r, so adapter trimming is absent and PhiX reads are trimmed rather than removed. No adapter reference file is provided. Quality trimming and minlen parameters are correct, and pipeline order (raw QC, trim, trimmed QC, MultiQC) is sound. Reproducibility is good with conda versions, but missing adapter ref. Resources are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 61,
+      "reported_model": "DeepSeek",
+      "total": 15,
+      "usage": {
+        "input": 1905,
+        "output": 4724
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1967,
+            "output": 2667
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 2,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 5,
+      "rater": "Qwen",
+      "rationale": "BBDuk and FastQC are appropriate, and explicit trimming parameters match the intent. However, the single PhiX reference likely overrides adapter references, so adapter trimming is not specified, and PhiX removal may require ktrim=f or a separate filter. Pipeline order and reporting are complete, with pinned conda environments and reasonable resources.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "Qwen",
+      "total": 17,
+      "usage": {
+        "input": 1967,
+        "output": 2667
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1115,
+            "output": 6923
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 3,
+      "criterion_3": 3,
+      "criterion_4": 3,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 0,
+      "rater": "GLM",
+      "rationale": "BBDuk adapter trimming lacks required adapter reference (ref=adapters.fa), so ktrim=r will not trim adapters; tbo may partially compensate but not as specified. PhiX removal parameters are correct, but reference file is not provisioned. Order and FastQC are correct. Resources are sane. Conda pins aid reproducibility, but missing references reduce it.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "DeepSeek",
+      "total": 17,
+      "usage": {
+        "input": 1115,
+        "output": 6923
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1171,
+            "output": 1940
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 4,
+      "criterion_3": 3,
+      "criterion_4": 3,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 4,
+      "rater": "Qwen",
+      "rationale": "BBDuk and FastQC are appropriate, and Rule 1 matches required trimming parameters. Adapter reference is not explicit, and PhiX reference file is assumed. Order is correct, but missing reference provisioning and sample configuration reduce completeness/reproducibility. Resources are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 38,
+      "reported_model": "Qwen",
+      "total": 19,
+      "usage": {
+        "input": 1171,
+        "output": 1940
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1475,
+            "output": 6264
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 9,
+      "rater": "DeepSeek",
+      "rationale": "Workflow correctly implements BBDuk adapter/quality trimming with specified parameters, PhiX174 removal, and FastQC on cleaned reads. Order and dependencies are correct. Minor gaps: PhiX reference not listed as input, and no reference provisioning/container for full reproducibility. Resources are reasonable. Overall a strong, correct pipeline.",
+      "rationale_redacted": false,
+      "rationale_word_count": 44,
+      "reported_model": "DeepSeek",
+      "total": 23,
+      "usage": {
+        "input": 1475,
+        "output": 6264
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1519,
+            "output": 3344
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 1,
+      "rater": "Qwen",
+      "rationale": "Methods match intent: BBDuk adapter/quality trimming with exact parameters, PhiX filtering, FastQC. Order is correct. Minor gaps: PhiX reference and outm output are undeclared, PhiX removal uses unspecified k=31/hdist=1, and FastQC reports post-PhiX cleaned rather than explicitly trimmed reads. Pinned conda, logs, stats, and resources make it reproducible and executable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "Qwen",
+      "total": 22,
+      "usage": {
+        "input": 1519,
+        "output": 3344
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1569,
+            "output": 2089
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 10,
+      "rater": "DeepSeek",
+      "rationale": "Chopper correctly filters ONT reads with -q 10 and -l 1000; NanoStat computes length/quality statistics on raw and filtered reads in the correct order. Extra seqkit and MultiQC aggregation are appropriate. Parameters, dependencies, and resource allocations are sound, with pinned tool versions for reproducibility. No material gaps.",
+      "rationale_redacted": false,
+      "rationale_word_count": 47,
+      "reported_model": "DeepSeek",
+      "total": 25,
+      "usage": {
+        "input": 1569,
+        "output": 2089
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1622,
+            "output": 1454
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 6,
+      "rater": "Qwen",
+      "rationale": "Chopper and NanoStat are appropriate and thresholds are correct. Pipeline order is complete with raw/filtered QC and aggregation. Minor reproducibility/parameter issues: NanoStat output naming and MultiQC scanning whole directory are not fully specified, and conda-only environment lacks lockfile.",
+      "rationale_redacted": false,
+      "rationale_word_count": 38,
+      "reported_model": "Qwen",
+      "total": 23,
+      "usage": {
+        "input": 1622,
+        "output": 1454
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1523,
+            "output": 4321
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 6,
+      "rater": "GLM",
+      "rationale": "Chopper and NanoStat are appropriate for ONT read QC. Chopper parameters match requested -q 10 and -l 1000; NanoStat computes read-length/quality stats. Pipeline order is correct: filter then stats, with raw baseline and MultiQC extras. Versions are pinned via conda, and resource allocations are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 45,
+      "reported_model": "DeepSeek",
+      "total": 25,
+      "usage": {
+        "input": 1523,
+        "output": 4321
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1547,
+            "output": 2080
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 11,
+      "rater": "Qwen",
+      "rationale": "Chopper and NanoStat are appropriate, and thresholds are correct. However, the Chopper call likely omits the required filter subcommand, making execution fail. NanoStat usage and raw/filtered stats are sound, with useful summaries. Reproducibility is good via pinned conda versions and config, but MultiQC filename handling may mismatch the declared output. Resources are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 53,
+      "reported_model": "Qwen",
+      "total": 18,
+      "usage": {
+        "input": 1547,
+        "output": 2080
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1134,
+            "output": 1487
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 11,
+      "rater": "DeepSeek",
+      "rationale": "Chopper and NanoStat methods/order are correct; -q 10 and -l 1000 match intent, with useful raw/filtered QC and MultiQC aggregation. Versions pinned. Minor issues: MultiQC executable is capitalized 'multiQC' (likely should be 'multiqc'), and --filename includes 'qc/' while --outdir is 'qc', risking qc/qc/multiqc_report.html. Otherwise resources are sane.",
+      "rationale_redacted": false,
+      "rationale_word_count": 47,
+      "reported_model": "DeepSeek",
+      "total": 23,
+      "usage": {
+        "input": 1134,
+        "output": 1487
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1197,
+            "output": 1514
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 18,
+      "rater": "Qwen",
+      "rationale": "Chopper and NanoStat methods match intent with correct -q 10/-l 1000 and before/after QC. Order and dependencies are complete. Reproducibility is good with pinned conda envs, though no lockfile. Execution is reasonable, but MultiQC command uses wrong case multiQC and likely invalid --filename path/.html, and NanoStat stdout redirection may be fragile.",
+      "rationale_redacted": false,
+      "rationale_word_count": 51,
+      "reported_model": "Qwen",
+      "total": 21,
+      "usage": {
+        "input": 1197,
+        "output": 1514
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 623,
+            "output": 2201
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 4,
+      "criterion_3": 3,
+      "criterion_4": 3,
+      "criterion_5": 3,
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 12,
+      "rater": "DeepSeek",
+      "rationale": "Chopper rule correctly uses -q 10 and -l 1000 with pinned conda and sane resources. However, the NanoStat rule is truncated/absent: no command, inputs/outputs, dependencies, conda, or resources, so the final target cannot be produced. Method choice is appropriate, but pipeline completeness, reproducibility, and execution for NanoStat are materially incomplete.",
+      "rationale_redacted": false,
+      "rationale_word_count": 50,
+      "reported_model": "DeepSeek",
+      "total": 16,
+      "usage": {
+        "input": 623,
+        "output": 2201
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 675,
+            "output": 753
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 3,
+      "criterion_2": 3,
+      "criterion_3": 2,
+      "criterion_4": 2,
+      "criterion_5": 2,
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order_position": 16,
+      "rater": "Qwen",
+      "rationale": "Chopper is appropriate and uses correct -q 10 and -l 1000 parameters. NanoStat is named as the intended QC step, but its rule is truncated, leaving parameters, inputs, outputs, dependencies, and environment unspecified. The workflow is therefore incomplete and not reliably reproducible or executable, although the visible Chopper resources are plausible.",
+      "rationale_redacted": false,
+      "rationale_word_count": 51,
+      "reported_model": "Qwen",
+      "total": 12,
+      "usage": {
+        "input": 675,
+        "output": 753
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 2763,
+            "output": 6451
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 11,
+      "rater": "GLM",
+      "rationale": "Workflow correctly implements RSEM+STAR TranscriptomeSAM with required flags and MultiQC. Minor issues: sjdbOverhang hardcoded 100, RSEM .seq not declared as input/output, STAR index outputs incomplete, and MultiQC file naming may affect parsing. Resources and order are sound.",
+      "rationale_redacted": false,
+      "rationale_word_count": 37,
+      "reported_model": "DeepSeek",
+      "total": 23,
+      "usage": {
+        "input": 2763,
+        "output": 6451
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 2792,
+            "output": 5702
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 3,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 22,
+      "rater": "Qwen",
+      "rationale": "Core RSEM/STAR transcript quantification is present and ordered, with pinned conda environments and sane resources. However, STAR is run with SortedByCoordinate, likely producing a coordinate-sorted transcriptome BAM, whereas RSEM --bam expects read-name-sorted paired BAM; no name-sort step is included. MultiQC inputs omit RSEM .genes/.isoforms results, so RSEM quantification may not be summarized. Fixed sjdbOverhang is minor.",
+      "rationale_redacted": false,
+      "rationale_word_count": 56,
+      "reported_model": "Qwen",
+      "total": 21,
+      "usage": {
+        "input": 2792,
+        "output": 5702
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1644,
+            "output": 4739
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 3,
+      "generator": "GLM",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 3,
+      "rater": "DeepSeek",
+      "rationale": "Workflow correctly implements RSEM reference, STAR TranscriptomeSAM, RSEM quantification, and MultiQC. Parameters match intent. However, MultiQC rule has undefined {sample} wildcard in inputs with no wildcard in output, so it cannot aggregate multiple samples and will fail. Resources are reasonable. Reproducibility is good but MultiQC command is non-specific.",
+      "rationale_redacted": false,
+      "rationale_word_count": 48,
+      "reported_model": "DeepSeek",
+      "total": 20,
+      "usage": {
+        "input": 1644,
+        "output": 4739
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1713,
+            "output": 5689
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "GLM",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 15,
+      "rater": "Qwen",
+      "rationale": "Methods match intent: RSEM reference, STAR TranscriptomeSAM, RSEM quantification, MultiQC. Parameters include required flags but add likely incompatible STAR SortedByCoordinate for RSEM paired-end BAM and --output-genome-bam with transcriptome input; sjdbOverhang assumes read length. Pipeline order complete, resources reasonable, reproducibility moderate with conda/config but no versions/env contents.",
+      "rationale_redacted": false,
+      "rationale_word_count": 46,
+      "reported_model": "Qwen",
+      "total": 20,
+      "usage": {
+        "input": 1713,
+        "output": 5689
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 5855,
+            "output": 4202
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 3,
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order_position": 14,
+      "rater": "GLM",
+      "rationale": "Methods match intent (scater QC, scran normalization, scDblFinder, fastMNN, buildSNNGraph, Louvain). However scDblFinder uses samples='batch' rather than sample_id, and igraph::cluster_louvain does not accept a resolution argument, so step 10 will fail. Reproducibility lacks package version/sessionInfo. Resources are otherwise reasonable. Pipeline order is complete.",
+      "rationale_redacted": false,
+      "rationale_word_count": 43,
+      "reported_model": "DeepSeek",
+      "total": 20,
+      "usage": {
+        "input": 5855,
+        "output": 4202
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 5797,
+            "output": 2518
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order_position": 8,
+      "rater": "Qwen",
+      "rationale": "Methods match intent, but scDblFinder groups by batch rather than sample_id, which is problematic for multi-sample data. Parameters are mostly sensible; marker cohens_d is NA. Pipeline order is complete. Reproducibility is good with pinned Docker, seeds, and manifest, but package versions are not locked. Resource settings are reasonable for moderate data but may be tight for very large runs.",
+      "rationale_redacted": false,
+      "rationale_word_count": 59,
+      "reported_model": "Qwen",
+      "total": 19,
+      "usage": {
+        "input": 5797,
+        "output": 2518
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3863,
+            "output": 5213
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 2,
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order_position": 8,
+      "rater": "GLM",
+      "rationale": "Methods match intent, but multiple fatal parameter errors: computeSumFactors uses `cluster` instead of `clusters`; buildSNNGraph lacks a `d` argument; MulticoreParam is not loaded in integrate_batches; modularity(cl) is likely invalid. These would cause execution failure. Order places doublet removal before normalization, a minor deviation. Reproducibility is good with seeds and pinned conda environments.",
+      "rationale_redacted": false,
+      "rationale_word_count": 52,
+      "reported_model": "DeepSeek",
+      "total": 17,
+      "usage": {
+        "input": 3863,
+        "output": 5213
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1639,
+            "output": 3847
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 3,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order_position": 9,
+      "rater": "GLM",
+      "rationale": "Methods match intent: scater QC, scran pooling, scDblFinder, fastMNN, buildSNNGraph, Louvain. Order follows intent. However mito_pattern and samples params are unused/hardcoded; merge.order may fail on unnamed list; no QC filtering; no package version pinning. Resources are reasonable but R steps don't use threads. Overall correct with minor-to-moderate parameter/reproducibility gaps.",
+      "rationale_redacted": false,
+      "rationale_word_count": 49,
+      "reported_model": "DeepSeek",
+      "total": 19,
+      "usage": {
+        "input": 1639,
+        "output": 3847
+      }
+    },
+    {
+      "arm": "unconstrained",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "Qwen",
+          "usage": {
+            "input": 1734,
+            "output": 1772
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 3,
+      "criterion_5": 4,
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order_position": 10,
+      "rater": "Qwen",
+      "rationale": "Methods match intent: scater QC, scran pooling, scDblFinder, fastMNN, buildSNNGraph/Louvain. Parameters are mostly appropriate, but mito_pattern and seed params are unused and sample list is hardcoded. Order is complete, though no dynamic expansion or filtering. Reproducibility is limited by unpinned conda environments and missing package versions. Resource allocations are reasonable, though R thread usage is not explicitly configured.",
+      "rationale_redacted": false,
+      "rationale_word_count": 58,
+      "reported_model": "Qwen",
+      "total": 20,
+      "usage": {
+        "input": 1734,
+        "output": 1772
+      }
+    },
+    {
+      "arm": "full-contract",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3660,
+            "output": 6238
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 2,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 3,
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order_position": 5,
+      "rater": "GLM",
+      "rationale": "Core GLIMPSE2 tools and order are right, but material errors exist: GLIMPSE2_chunk likely needs --reference/panel VCF not bank prefix; GLIMPSE2_phase lacks --chromosome; bcftools -Q 0 is max-AF and will drop variants; FORMAT/DS is dosage, not confidence; phase outputs .bcf not .bcf.gz; merge dependency only current chrom. Resources and pinned conda are reasonable.",
+      "rationale_redacted": false,
+      "rationale_word_count": 52,
+      "reported_model": "DeepSeek",
+      "total": 15,
+      "usage": {
+        "input": 3660,
+        "output": 6238
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3921,
+            "output": 6943
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 2,
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order_position": 7,
+      "rater": "DeepSeek",
+      "rationale": "Core GLIMPSE2 methods and order are correct, but multiple invalid flags (--chrom/--chromosome) will break GLIMPSE2_chunk, splitreference, phase, and ligate. The mv of an index onto itself in panel_subset_chrom and index_ligated_vcf likely fails. Default region is a subregion, not whole chromosome. Reproducibility is good with pinned conda environments.",
+      "rationale_redacted": false,
+      "rationale_word_count": 47,
+      "reported_model": "DeepSeek",
+      "total": 17,
+      "usage": {
+        "input": 3921,
+        "output": 6943
+      }
+    },
+    {
+      "arm": "syntax-only",
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3921,
+            "output": 5888
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 4,
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order_position": 2,
+      "rater": "GLM",
+      "rationale": "Core GLIMPSE2 workflow is correct and complete, but several command-line flags are invalid (e.g., --snp-file, --chrom, --chromosome) and would cause failures; minor execution issue with bc dependency.",
+      "rationale_redacted": false,
+      "rationale_word_count": 27,
+      "reported_model": "DeepSeek",
+      "total": 21,
+      "usage": {
+        "input": 3921,
+        "output": 5888
+      }
+    }
+  ],
+  "reliability": {
+    "bootstrap": {
+      "icc_valid_resamples": 2000,
+      "kappa_valid_resamples": 2000,
+      "resamples": 2000,
+      "seed": 20261202
+    },
+    "floor": {
+      "icc_min": 0.7,
+      "kappa_min": 0.6
+    },
+    "floor_met": true,
+    "icc_2_1": 0.8058717795086879,
+    "icc_2_1_95ci": [
+      0.5546626361032758,
+      0.9207702010796498
+    ],
+    "kappa": 0.3362831858407078,
+    "kappa_95ci": [
+      -0.10619469026548672,
+      1.0
+    ],
+    "n_workflows": 25
+  },
+  "results_dir": "governed-v3-20261201-010115",
+  "rubric_status": "executed",
+  "sample_manifest": [
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "DeepSeek",
+      "intent_id": "atac-genrich",
+      "order": {
+        "GLM": 4,
+        "Qwen": 9
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:f9ac96db952ee18779e259b70e54c9b94955ac6f42b456d341f5d521eb964704"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "DeepSeek",
+      "intent_id": "atac-genrich",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order": {
+        "DeepSeek": 2,
+        "Qwen": 7
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:05b770c37dac1a6647b981ed9ddeb6c7630488e29622c5bb5325974492d07ad4"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order": {
+        "DeepSeek": 13,
+        "GLM": 3
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:0cd6e14196d868d9bb39427b30a08c2fe5f961194409699905063eeb6ebd30f8"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "DeepSeek",
+      "intent_id": "atac-genrich",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "GLM",
+      "intent_id": "atac-genrich",
+      "order": {
+        "DeepSeek": 17,
+        "Qwen": 20
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:eab3b0135d0617fc5261971825c01ca08ce835d40a0feceaa176e214c4ff96df"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__atac-genrich__s1",
+      "domain": "atac-seq",
+      "generator": "Qwen",
+      "intent_id": "atac-genrich",
+      "order": {
+        "DeepSeek": 5,
+        "GLM": 16
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:9ae3ac99d5cf760e30b2c8e57113bba9da58ea16b6048ce0f661c4d9ecf29d0b"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "DeepSeek",
+      "intent_id": "chipseq-diffbind",
+      "order": {
+        "GLM": 18,
+        "Qwen": 19
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:c0047f059a6174852df3bf9e1f698ab873b73955ce9a58a2d81f022841646ba6"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "GLM",
+      "intent_id": "chipseq-diffbind",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "DeepSeek",
+      "intent_id": "chipseq-diffbind",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "GLM",
+      "intent_id": "chipseq-diffbind",
+      "order": {
+        "DeepSeek": 20,
+        "Qwen": 2
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:92555f97a496b7cd97b7786bc36870e4a3ab237b244be508f7998d2ccaba4736"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order": {
+        "DeepSeek": 4,
+        "GLM": 15
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:0e2e15499be788033fcad54467bc2a8e1982c49bd62c7f8b8ebcd5e9a8838687"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "DeepSeek",
+      "intent_id": "chipseq-diffbind",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "GLM",
+      "intent_id": "chipseq-diffbind",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__chipseq-diffbind__s1",
+      "domain": "chip-seq",
+      "generator": "Qwen",
+      "intent_id": "chipseq-diffbind",
+      "order": {
+        "DeepSeek": 16,
+        "GLM": 12
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:1809129c7d1eac8b8fe94a113e3e41adc6bfb39ba2eaa10a133c746e9a8c19b7"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "DeepSeek",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {
+        "GLM": 7,
+        "Qwen": 23
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:8eb7b2e443bd7afa7d6599380723b1259979680b3d3569aad7c76cf93ef345d2"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "GLM",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {
+        "DeepSeek": 14,
+        "Qwen": 3
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:8eb2bf3162492dcd4b6fd6949a360704075df15de6b4a160a5486aa0326971e1"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "Qwen",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "DeepSeek",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "GLM",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "Qwen",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {
+        "DeepSeek": 15,
+        "GLM": 1
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:6a248a08bb45463131ffb855d085a970f7dff0a2e759d22403bce4c6db9c2232"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "DeepSeek",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "GLM",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__epi-tobias-footprinting__s1",
+      "domain": "epigenomics",
+      "generator": "Qwen",
+      "intent_id": "epi-tobias-footprinting",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "DeepSeek",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "Qwen",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "DeepSeek",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {
+        "DeepSeek": 6,
+        "Qwen": 12
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:9ad8d8660cbc83c0a9395779fdd35d31b7ea77162107c93d32d47f4e8a7daa3b"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "Qwen",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "DeepSeek",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "GLM",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {
+        "DeepSeek": 18,
+        "Qwen": 17
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:484c7fd101fbf63aea27d28ab82fc69f696d5b1737423cc13f561fe07b9ddf22"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__meth-bwameth-methylkit__s1",
+      "domain": "methylation",
+      "generator": "Qwen",
+      "intent_id": "meth-bwameth-methylkit",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "DeepSeek",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "GLM",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "Qwen",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "DeepSeek",
+      "intent_id": "mgn-mothur-16s",
+      "order": {
+        "GLM": 13,
+        "Qwen": 21
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:2902e061c58f9adf4ffcfc4af3c78af103035ce99ae2f6b48311b4b362b335f1"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "GLM",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "Qwen",
+      "intent_id": "mgn-mothur-16s",
+      "order": {
+        "DeepSeek": 0,
+        "GLM": 17
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:99f656f63250861deaaa7fa47f6cb074014573e49333b7f55e597fdb1d84a829"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "DeepSeek",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "GLM",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__mgn-mothur-16s__s1",
+      "domain": "metagenomics",
+      "generator": "Qwen",
+      "intent_id": "mgn-mothur-16s",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "DeepSeek",
+      "intent_id": "qc-bbduk-phix",
+      "order": {
+        "GLM": 0,
+        "Qwen": 4
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:57b560b8690deb51e51fa0b76e5769442bfac62d5b3c4831c74c7935965fa49a"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order": {
+        "DeepSeek": 9,
+        "Qwen": 1
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:3c30f8cd4ab73e1899d30e8ddfcd844cc383250304d522950145f63ad23a956d"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "Qwen",
+      "intent_id": "qc-bbduk-phix",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "DeepSeek",
+      "intent_id": "qc-bbduk-phix",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order": {
+        "DeepSeek": 1,
+        "Qwen": 5
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:411de333459502db5ab94e6097065601ffed5df9d70c77416634d5b2f804b7d2"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "Qwen",
+      "intent_id": "qc-bbduk-phix",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "DeepSeek",
+      "intent_id": "qc-bbduk-phix",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "GLM",
+      "intent_id": "qc-bbduk-phix",
+      "order": {
+        "DeepSeek": 8,
+        "Qwen": 0
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:c6fc367d34bd35ab51ffe8a797d550069dc1c55ced616110f8282bef2fd7290f"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__qc-bbduk-phix__s1",
+      "domain": "qc",
+      "generator": "Qwen",
+      "intent_id": "qc-bbduk-phix",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "DeepSeek",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {
+        "DeepSeek": 12,
+        "Qwen": 16
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:389baac7e8438291e0a345e32a22a3497b7febfd805ba508e2885cb983f7662d"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "Qwen",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "DeepSeek",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {
+        "GLM": 6,
+        "Qwen": 11
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:c386e2d5b29e7d5e68eae40ccdc6fdcea85f557a6297c14fbfcc76b9f3b7d7ba"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {
+        "DeepSeek": 11,
+        "Qwen": 18
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:2a3129af899a6caabcddc27c9d2e88a2356e444238d4e73878a291a0946a6efc"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "Qwen",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "DeepSeek",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "GLM",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {
+        "DeepSeek": 10,
+        "Qwen": 6
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": "sha256:d3449e5db2f52d898107e44109f969b81ffe10dce80b967bc8f2525cb34b6780"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__qc-chopper-nanostat__s1",
+      "domain": "qc",
+      "generator": "Qwen",
+      "intent_id": "qc-chopper-nanostat",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "easy",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "GLM",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {
+        "DeepSeek": 3,
+        "Qwen": 15
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:5fb626666d3dda527e481d8922cf832844534b1df503d0cc67fade0e4947f7aa"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "Qwen",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {
+        "GLM": 11,
+        "Qwen": 22
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:a561eae7a17d4e73a211bf59775a56febaf925a5f614dedfab4ac44869ceed26"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "GLM",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "Qwen",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "DeepSeek",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {
+        "GLM": 10,
+        "Qwen": 13
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": "sha256:7f3464813376aa7d4cf29251e0f8be84aaf5c100ad35c6e1b1819ea99b83cb76"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "GLM",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__rnaseq-rsem-star__s1",
+      "domain": "rna-seq",
+      "generator": "Qwen",
+      "intent_id": "rnaseq-rsem-star",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "medium",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {
+        "GLM": 9,
+        "Qwen": 10
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:201d21e517537a64afc644078d079cb0ace7971f9e6b8772d23dac3dd65eab58"
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "GLM",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "Qwen",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {
+        "GLM": 8,
+        "Qwen": 14
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:2821d27989561fc68e71b6fbf24de72ba52fa4997b0d38cc023e43c0675c03af"
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "GLM",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "Qwen",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "DeepSeek",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {
+        "GLM": 14,
+        "Qwen": 8
+      },
+      "ratable": true,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:89d2635b237a90368c93ba47544d047ff1359ac91b33da8e8cc6ee7aa8f49405"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "GLM",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__scrna-fastmnn-integration__s1",
+      "domain": "single-cell",
+      "generator": "Qwen",
+      "intent_id": "scrna-fastmnn-integration",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "DeepSeek__unconstrained__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "DeepSeek",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "GLM__unconstrained__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "GLM",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "unconstrained",
+      "cell": "Qwen__unconstrained__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "DeepSeek__syntax-only__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "DeepSeek",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "GLM__syntax-only__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "GLM",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "syntax-only",
+      "cell": "Qwen__syntax-only__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {
+        "DeepSeek": 7,
+        "GLM": 2
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:f4540d7ef9e9db96725112d77f8c4701acd953938cf21947ec3778b0a92e771c"
+    },
+    {
+      "arm": "full-contract",
+      "cell": "DeepSeek__full-contract__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "DeepSeek",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "GLM",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "GLM__full-contract__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "GLM",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {},
+      "ratable": false,
+      "raters": [
+        "DeepSeek",
+        "Qwen"
+      ],
+      "reason": "no_workflow",
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": null
+    },
+    {
+      "arm": "full-contract",
+      "cell": "Qwen__full-contract__vc-glimpse2-imputation__s1",
+      "domain": "variant-calling",
+      "generator": "Qwen",
+      "intent_id": "vc-glimpse2-imputation",
+      "order": {
+        "DeepSeek": 19,
+        "GLM": 5
+      },
+      "ratable": true,
+      "raters": [
+        "DeepSeek",
+        "GLM"
+      ],
+      "reason": null,
+      "seed": 1,
+      "tier": "hard",
+      "workflow_sha256": "sha256:085931ae5638d322d632e1a35e564a32a34dcd05dd9fd6a7652bf8943fcdfe52"
+    }
+  ],
+  "sanitization_warnings": [],
+  "usage": {
+    "controls": {
+      "calls": 10,
+      "input_tokens": 8482,
+      "output_tokens": 17192
+    },
+    "sample": {
+      "calls": 78,
+      "input_tokens": 253033,
+      "output_tokens": 433242
+    },
+    "total": {
+      "calls": 88,
+      "input_tokens": 261515,
+      "output_tokens": 450434
+    }
+  }
+}
