@@ -1094,6 +1094,97 @@
           ]
         }
       ]
+    },
+    {
+      "id": "evidence.v3_ablation",
+      "description": "Held-out multi-provider v3 AI-synthesis ablation numbers cited by README/ROADMAP/AGENTS, derived from the committed frozen-instrument statistics.",
+      "source": {
+        "kind": "json_fields",
+        "fields": [
+          {
+            "name": "a_pass",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "metrics.arm_a.pass_count"
+          },
+          {
+            "name": "b_pass",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "metrics.arm_b.pass_count"
+          },
+          {
+            "name": "c_pass",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "metrics.arm_c.pass_count"
+          },
+          {
+            "name": "n",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "metrics.arm_b.total_samples"
+          },
+          {
+            "name": "ds_p",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "provider_analysis.primary.by_provider.DeepSeek.p_value_exact",
+            "format": "fixed4"
+          },
+          {
+            "name": "glm_p",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "provider_analysis.primary.by_provider.GLM.p_value_exact",
+            "format": "fixed4"
+          },
+          {
+            "name": "qwen_p",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "provider_analysis.primary.by_provider.Qwen.p_value_exact",
+            "format": "fixed4"
+          },
+          {
+            "name": "pooled_p",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "provider_analysis.pooled_provider_stratified.p_value_exact",
+            "format": "fixed4"
+          },
+          {
+            "name": "pooled_b",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "provider_analysis.pooled_provider_stratified.b"
+          },
+          {
+            "name": "pooled_c",
+            "path": "docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json",
+            "key": "provider_analysis.pooled_provider_stratified.c"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "path": "README.md",
+          "contains": [
+            "Arm A {a_pass}/{n}, Arm B {b_pass}/{n}, Arm C {c_pass}/{n}",
+            "exact p = {ds_p} / {glm_p} / {qwen_p}",
+            "a pooled secondary favoring B (p = {pooled_p})"
+          ]
+        },
+        {
+          "path": "ROADMAP.md",
+          "contains": [
+            "Arm A {a_pass}/{n}, Arm B {b_pass}/{n}, Arm C {c_pass}/{n}",
+            "exact p={ds_p} / {glm_p} / {qwen_p}",
+            "pooled secondary p={pooled_p} (b={pooled_b}/c={pooled_c})"
+          ]
+        },
+        {
+          "path": "AGENTS.md",
+          "contains": [
+            "Arm A passed {a_pass}/{n} specified cells",
+            "Arm B {b_pass}/{n}",
+            "Arm C {c_pass}/{n}",
+            "exact p = {ds_p} / {glm_p} / {qwen_p}",
+            "pooled provider-stratified exact test leans B (b={pooled_b}/c={pooled_c}, p={pooled_p})"
+          ]
+        }
+      ]
     }
   ]
 }
