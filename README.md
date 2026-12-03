@@ -126,9 +126,12 @@ The trade-off is stated honestly: dynamic DSLs remain unmatched for free-form pr
 
 ## The research program
 
-The project measures four research bets. Biological type checks validate declared file contracts before a run starts; a sealed truth set produced no false accepts, and the result is pre-sign-off rather than confirmatory. Self-healing runs combine AI-assisted diagnosis and repair with scientific preflight rules; seeded-fault testing verifies repair end to end in 6 of 13 cases. Workflow transpiling imports and exports a documented subset of Nextflow and Snakemake, with prototype-grade coverage. Run provenance records output checksums, workflow identity, and signed attestations; a cross-architecture campaign produced identical declared outputs.
+oxo-flow measures four research bets, each with a canonical report:
 
-None of this is peer-reviewed evidence. The full reports, maturity labels, and exit criteria are indexed in docs/superpowers/README.md and summarized in the roadmap.
+- [BioTypes](docs/superpowers/audits/biotype-truth-set-governed-2026-11-27.md): declared file contracts are checked before a run; a sealed truth set produced no false accepts, and the result is pre-sign-off rather than confirmatory.
+- [Self-healing runs](docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md): AI-assisted diagnosis and repair plus scientific preflight; seeded-fault testing verifies 6 of 13 repair cases end to end.
+- [Workflow transpiling](docs/superpowers/audits/import-execution-realworld-2026-11-27.md): import and export for a documented Nextflow and Snakemake subset; coverage is prototype-grade.
+- [Run provenance](docs/superpowers/audits/cross-arch-provenance-governed-2026-11-27.md): output checksums, workflow identity, and signed attestations; a cross-architecture campaign produced identical declared outputs.
 
 ## Design Principles
 
