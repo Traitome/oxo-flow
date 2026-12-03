@@ -138,60 +138,35 @@ run's `force_rules` — the same bypass set the local executor receives, since
 the cluster path runs. `tests/cluster_run_profile.rs` pins that combination to
 what the local executor actually executes from identical state.
 
-Historical scheduler evidence includes containerized SLURM, SGE (Son of
-Grid Engine 8.1.9), and OpenPBS 23.06 runs from the harness in
-`scripts/real-cluster-matrix/`. Those artifacts demonstrate that parts of
-the adapter paths executed; they are not a current commit-bound campaign,
-a designated-host qualification, or proof of production behavior. LSF
-cannot be stood up the same way (the community edition is IBMid-gated);
-its directive and status semantics are cross-checked against IBM's bsub
-reference and the jokergoo/bsub client.
+Backend maturity (details and audit links are indexed in
+[`docs/superpowers/README.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/README.md)):
+
+| Backend | Status | Live evidence | Gaps |
+| :--- | :--- | :--- | :--- |
+| Kubernetes | live-qualified for the tested scope | single-node k3s (2026-11-24) and two-node k3s + NFS (2026-11-26; Indexed array per element, resource-forced placement, `provenance verify` 3/3) | PVC provisioning, HA, cloud volumes, image + multi-node volume, cancel reconciliation, crash recovery; re-attach is mock-tested only |
+| Tencent Batch | Prototype | 2026-11-26: named compute environment submit reached `SUCCEED`; poll, `DescribeTaskLogs`, and `TerminateJob` verified | no live array or artifact-pull campaign |
+| AWS Batch | Prototype | CLI wrapper, mock/wire tests only | live campaign not run (no credentials); #1390 closed as not planned |
+| GCP Batch | Prototype | CLI wrapper, mock/wire tests only | live campaign not run (endpoint unreachable); #1390 closed as not planned |
+| SLURM / PBS / SGE | Supported | point-in-time real-scheduler matrix (OpenPBS 23.06, SoGE 8.1.9; 2026-09) | not re-run per commit |
+| LSF | Experimental | none | community edition IBMid-gated; semantics cross-checked against IBM's bsub |
 
 Per-element settlement is implemented for every backend that exposes
-element-level status: SLURM polls `{base}_{index}` ids, a Kubernetes
-Indexed Job is resolved from its completed/failed completion indexes, AWS
-Batch array elements are their real child job ids, and GCP Batch elements
-are task indexes read with `gcloud batch tasks list`. PBS/LSF/SGE are
-polled by the array base id in this adapter (issue #136 H4); their
-expanded element records carry the aggregate verdict's provenance in
-`skip_reason` and no base-level exit code or resource numbers, so an
-array-level verdict is never presented as an independently observed
-element outcome. Missing accounting/status data is reported as unknown:
-a Completed job with no accounting record has `exit_code: null`, never
-`0`. Cloud backends remain **Prototype** until the per-backend
-submit/queue/run/cancel/fail/retry/artifact campaign is
-complete, and the evidence differs by backend. **Kubernetes** is
-live-qualified for the tested scope: single-node k3s campaigns
-(2026-11-24: submit/status/artifacts/logs/SIGINT cancel and image-based
-environment rendering) and a two-node k3s + NFS campaign (2026-11-26:
-Indexed array settling per element across both nodes, a dependent rule
-forced onto the second node by resource fit, outputs returned through the
-shared volume, `provenance verify` 3/3). Its remaining gaps are PVC
-provisioning, HA/multi-control-plane, cloud-provider volumes, image mode
-combined with a multi-node `[cluster.volume]`, cancellation reconciliation
-across process restarts, and crash recovery. Re-attach to in-flight jobs is
-implemented engine-level (`resume` polls the checkpoint's
-recorded job ids, adopts verified successes, and fails closed on an
-unconfirmable scheduler) and covered by mock-scheduler tests, but it has not
-been live-qualified on Kubernetes. **Tencent Batch** has a 2026-11-26 live campaign: a named-env submit reached
-`SUCCEED`, state polling, `DescribeTaskLogs` decoding, and `TerminateJob`
-cancel were verified, and a single-rule engine run exposed the submit-host
-`cd` defect fixed in PR #1421 (cloud commands are stripped or mapped onto
-`[cluster.volume].mount_root`; arrays fail closed without the volume).
-Array and artifact-pull evidence remains outstanding — see
-[`tencent-batch-live-2026-11-26.md`](../../../superpowers/audits/tencent-batch-live-2026-11-26.md).
-**AWS Batch** and **GCP Batch** are blocked at CLI wrappers with
-mock/wire tests only: the live campaign was not run (no AWS credentials;
-the GCP endpoint was unreachable from the qualification host), #1390 is
-closed as not planned for live, and the prerequisites/protocol are in
-[`cloud-live-campaigns-todo-2026-11-26.md`](../../../superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md).
+element-level status (SLURM `{base}_{index}` ids, Kubernetes Indexed
+completion indexes, AWS Batch child ids, GCP Batch task indexes). PBS/LSF/SGE
+and Tencent arrays are polled by the array base id; their element records
+name the aggregate verdict's provenance in `skip_reason` and invent no
+base-level exit code or resource numbers. Missing accounting data is
+unknown (`exit_code: null`), never `0`.
+
+The cloud backend family (AWS/GCP/Tencent Batch) is prototyped behind CLI
+wrappers; AWS Batch and GCP Batch are blocked at that layer and their live
+campaign prerequisites are in
+[`cloud-live-campaigns-todo-2026-11-26.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md).
 See the audit ledger before describing any backend as production-ready.
 
-Freshness note (2026-11-07): this evidence is a point-in-time campaign —
-the harness landed 2026-09-23 and nothing re-runs it on a
-schedule. Before citing these artifacts against current behavior, re-run
-`scripts/real-cluster-matrix/` locally (its runners now propagate case
-failures, so a rotted backend can no longer pass silently).
+Freshness note: the real-scheduler matrix is a point-in-time campaign. Before
+citing it against current behavior, re-run `scripts/real-cluster-matrix/`
+locally (its runners propagate case failures).
 
 Accounting is read once per job as it settles, not once per poll, and feeds
 both the run directory and the checkpoint benchmarks — see

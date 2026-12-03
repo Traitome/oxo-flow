@@ -59,6 +59,11 @@ oxo-flow lint examples/gallery/07_wgs_germline.oxoflow
 
 ---
 
+## Reading the example output
+
+- **Input data and environments.** Paths such as `/data/references/...` and `raw/` in the examples are placeholders; replace them with your own data. `validate` and `dry-run` warn about the missing inputs until real data is staged, which is expected. The `examples/envs/*.yaml` environment specs ship in [`examples/envs/`](https://github.com/Traitome/oxo-flow/tree/main/examples/envs).
+- **Reading `validate` output.** The `✓` line is what matters — `validate` exits 0 and the workflow is well-formed. Warnings about missing `raw/` files or output directories are expected until data is staged.
+
 ## Skill Progression
 
 ### Beginner (Workflows 01–02)

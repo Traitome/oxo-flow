@@ -50,7 +50,7 @@ $ oxo-flow validate examples/gallery/14_paired_experiment_control.oxoflow
     - raw/CTRL_01_R2.fq.gz
 ```
 
-The `✓` line is what matters — validate exits 0 and the workflow is well-formed. The warnings are expected here: the `raw/` FASTQs don't exist until you stage real data (see the note at the bottom of this page).
+The `✓` line is what matters — validate exits 0 and the workflow is well-formed; missing-input warnings are expected until data is staged ([details](index.md#reading-the-example-output)).
 
 ### Dry-Run
 
@@ -104,8 +104,4 @@ Critical path: fastp_control → bwa_mem2_control → markdup_control → bqsr_c
 
 !!! note "Input data and environments"
 
-    Input paths under `/data/references/...` and `raw/` are placeholders —
-    replace them with your own data. The `validate` warnings about missing
-    `raw/` files are expected until real data is staged. The referenced
-    `envs/*.yaml` specs ship in
-    [`examples/envs/`](https://github.com/Traitome/oxo-flow/tree/main/examples/envs).
+    `/data/references/...` and `raw/` are placeholders; see [Reading the example output](index.md#reading-the-example-output).

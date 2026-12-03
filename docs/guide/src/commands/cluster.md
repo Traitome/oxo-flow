@@ -628,7 +628,7 @@ Live evidence: a two-node k3s cluster (separate kernels) with a network
 NFSv4.2 export, the run workdir inside the export, an Indexed array
 settling per element across both nodes, and a dependent rule forced onto
 the second node by resource fit — see
-[`kubernetes-multinode-2026-11-26.md`](../../../superpowers/audits/kubernetes-multinode-2026-11-26.md).
+[`kubernetes-multinode-2026-11-26.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md).
 `kind = "nfs"` is live-qualified in that drill; `kind = "pvc"` remains
 render-tested only, and `kind = "hostpath"` keeps its single-node
 semantics.

@@ -61,7 +61,7 @@ $ oxo-flow validate examples/gallery/03_parallel_samples.oxoflow
     - analysis/sampleC.stats.txt
 ```
 
-The `✓` line is what matters — validate exits 0 and the workflow is well-formed. The warning is expected here: `aggregate` lists its fan-in inputs as literal paths (`analysis/sampleA.stats.txt`, …), and at validate time oxo-flow compares them against rules' *unexpanded* output templates (`analysis/{sample}.stats.txt`), so the match isn't visible yet. At run time the wildcards expand to exactly those concrete paths and the run proceeds normally. Validate only warns for missing inputs; a genuinely missing *source* file (no rule produces it) fails the run at start — see [the troubleshooting entry](../how-to/troubleshooting.md#missing-required-source-input-fail-fast-at-run-start).
+The `✓` line is what matters — validate exits 0 and the workflow is well-formed; missing-input warnings are expected until data is staged ([details](index.md#reading-the-example-output)).
 
 ### DAG Structure
 

@@ -771,7 +771,7 @@ jobs, and dependencies are chained per instance. The run submits at most
 tracks them to completion, and writes the checkpoint exactly as a local run
 does. The checkpoint also records the run's profile/backend/queue and each
 accepted job's scheduler id, removed as the job settles — the evidence
-[`resume`](resume.md#cluster-runs-reattach-or-abandon) uses to re-attach to a
+[`resume`](resume.md#cluster-runs-re-attach-or-abandon) uses to re-attach to a
 crashed run's live jobs (or to abandon them) instead of executing them again.
 
 The full story — the `[cluster]` TOML reference and driver-default fallbacks,
@@ -1234,7 +1234,7 @@ recorded profile, waits for the recorded jobs to settle, adopts verified
 terminal successes, and re-runs only proven failures — or, with
 `--abandon-jobs`, cancels the recorded jobs first. Without a usable profile it
 fails closed, naming the jobs. A plain `oxo-flow run` does not reconcile; use
-[`resume`](resume.md#cluster-runs-reattach-or-abandon) after a crashed or
+[`resume`](resume.md#cluster-runs-re-attach-or-abandon) after a crashed or
 interrupted cluster run.
 
 ### Variant checkpoints (`--checkpoint`)

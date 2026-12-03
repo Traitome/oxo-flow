@@ -102,3 +102,30 @@ Engineering release gates are green on the audited tree; the residual list
 above is the honest boundary. **Release-ready from the engineering-gate
 perspective, with scientific claims limited to what the evidence supports.
 No tag was created.**
+
+## Documentation consolidation (2026-12-03)
+
+- **README:** the research-program and design-principles sections were
+  compressed from ~16 KB of dense prose to ~1.5 KB of summary plus links;
+  every numeric claim remains present and is bound by `claims-check`.
+- **Record index:** `docs/superpowers/README.md` is the single index of
+  canonical records. Eighteen superseded May–August 2026 plans/specs and
+  the superseded provider-verification record were removed from the tree;
+  git history retains them, and the index lists the removals.
+- **Guide hygiene:** 18 out-of-tree audit links now use absolute GitHub
+  URLs, four broken anchors were fixed, and `mkdocs build --strict` exits
+  0. A stale `:0.29` example and the inert-plugin note were corrected.
+- **Accuracy:** the v3 results were added to `vision.md`, `ai-eval.md`
+  (with the layer-(d) definition), and the stale `eval/frontier/README.md`
+  claim that "no v3 campaign has run" was removed; the repair-status
+  contradictions in `ai-eval.md`/`ai-cli.md` were corrected to the
+  verified-repair loop.
+- **Verbosity:** the cluster-backend table, execution-backends,
+  PostgreSQL campaign narratives (deploy modes / web architecture / web
+  API), import, diagnostics, template, AI-CLI, and gallery boilerplate
+  were condensed to one canonical statement plus links.
+
+**Release state.** The tree is release-ready; the v0.32.0 tag and
+publication are the maintainer's action (this audit creates neither). The
+guide's v0.32.0 download URLs become valid when that tag is pushed; the
+landing-page gallery follows the released set at that point.

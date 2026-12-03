@@ -19,7 +19,7 @@ Two catalogs exist and both ship inside the binary:
   summary, whether it is auto-fixable, the config path that fixes it (when
   any), and the tool exit codes it covers.
 - **scientific** — the 55 `SCI-*` scientific-preflight rules the
-  [Scientific Preflight Engine](../reference/diagnostics-engine.md#scientific-preflight--biological-contract-catalog)
+  [Scientific Preflight Engine](../reference/diagnostics-engine.md#scientific-preflight-biological-contract-catalog)
   emits while inspecting a DAG before execution. Each entry reports its
   stable code and one-line summary.
 
