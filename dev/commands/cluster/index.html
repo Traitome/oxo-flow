@@ -5194,9 +5194,11 @@ rather than on every sample's.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># Write the scripts without submitting anything</span>
 </span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>submit<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-b<span class="w"> </span>slurm<span class="w"> </span>-q<span class="w"> </span>compute<span class="w"> </span>--dry-run
 </span></code></pre></div>
-<p><code>--dry-run</code> still writes every script to the output directory — it prints
+<p><code>--dry-run</code> still writes every script/manifest to the output directory — it prints
 <code>(dry-run) generating … job scripts … nothing is submitted</code> and ends with the
-submission line to review, e.g. <code>sbatch cluster_scripts/*.sh</code>.</p>
+submission line to review, e.g. <code>sbatch cluster_scripts/*.sh</code> for HPC schedulers
+(<code>.sh</code> scripts for SLURM/PBS/SGE/LSF; <code>.json</code> job manifests for Kubernetes,
+AWS Batch, GCP Batch, and Tencent Batch).</p>
 <h3 id="check-job-status">Check job status<a class="headerlink" href="#check-job-status" title="Permanent link">#</a></h3>
 <p>In a workflow directory that has run through <code>run --profile &lt;cluster&gt;</code>,
 <code>status</code> reads the newest run directory (<code>.oxo-flow/runs/latest</code>, or
