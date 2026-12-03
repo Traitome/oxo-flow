@@ -1,0 +1,147 @@
+{
+  "campaign": {
+    "cells": 648,
+    "intents_sha256": "sha256:5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954",
+    "results_dir": "<campaign-dir>"
+  },
+  "classifier": {
+    "arm_a_source": "result.json error",
+    "engine_source": "the last `Error:` line of the cell cli.log, falling back to result.json when no log exists",
+    "infrastructure_causes": [
+      "rate_limited",
+      "transport_429",
+      "transport_504",
+      "transport_closed",
+      "transport_dns",
+      "transport_other",
+      "transport_send",
+      "transport_timeout"
+    ],
+    "layer_d": "all_gates_pass && fidelity_pass && method_guard_pass && method_steps_pass",
+    "product_causes": [
+      "max_rounds"
+    ]
+  },
+  "exploratory_no_infrastructure": {
+    "label": "post-hoc exploratory; NOT the pre-registered primary",
+    "per_provider": {
+      "DeepSeek": {
+        "b_only_pass": 2,
+        "c_only_pass": 1,
+        "dropped_infrastructure": 39,
+        "pairs": 27
+      },
+      "GLM": {
+        "b_only_pass": 4,
+        "c_only_pass": 2,
+        "dropped_infrastructure": 40,
+        "pairs": 26
+      },
+      "Qwen": {
+        "b_only_pass": 6,
+        "c_only_pass": 3,
+        "dropped_infrastructure": 36,
+        "pairs": 30
+      }
+    },
+    "pooled": {
+      "b_only_pass": 12,
+      "c_only_pass": 6,
+      "dropped_infrastructure": 115,
+      "exact_p": 0.237884521484375,
+      "pairs": 83
+    }
+  },
+  "format": "oxo-flow.v3-mechanism/v1",
+  "generated_only_layer_d": {
+    "DeepSeek": {
+      "arm_b": {
+        "generated": 42,
+        "layer_d_pass": 38
+      },
+      "arm_c": {
+        "generated": 34,
+        "layer_d_pass": 31
+      }
+    },
+    "GLM": {
+      "arm_b": {
+        "generated": 35,
+        "layer_d_pass": 30
+      },
+      "arm_c": {
+        "generated": 32,
+        "layer_d_pass": 26
+      }
+    },
+    "Qwen": {
+      "arm_b": {
+        "generated": 36,
+        "layer_d_pass": 33
+      },
+      "arm_c": {
+        "generated": 34,
+        "layer_d_pass": 26
+      }
+    }
+  },
+  "infrastructure_by_provider_and_arm": {
+    "DeepSeek": {
+      "arm_b": 30,
+      "arm_c": 38
+    },
+    "GLM": {
+      "arm_b": 36,
+      "arm_c": 39
+    },
+    "Qwen": {
+      "arm_b": 35,
+      "arm_c": 37
+    }
+  },
+  "notes": [
+    "Post-hoc, exploratory, not the pre-registered instrument.",
+    "Engine-arm generation failures are recorded by the harness as `template exited 1`; this script recovers the real terminal cause from the per-cell cli.log.",
+    "A pair is dropped from the exploratory analysis when either cell's cause is infrastructure; max-round exhaustion is a product failure and is retained.",
+    "Generated-only pass rates are conditional on a workflow being produced and are therefore not an ITT estimand."
+  ],
+  "totals": {
+    "arm_a": {
+      "causes": {
+        "content_no_toml": 92,
+        "ok": 81,
+        "transport_429": 23,
+        "transport_504": 3,
+        "transport_closed": 15,
+        "transport_dns": 2
+      },
+      "cells": 216,
+      "generated": 81
+    },
+    "arm_b": {
+      "causes": {
+        "max_rounds": 2,
+        "ok": 113,
+        "rate_limited": 33,
+        "transport_504": 48,
+        "transport_other": 1,
+        "transport_send": 14,
+        "transport_timeout": 5
+      },
+      "cells": 216,
+      "generated": 113
+    },
+    "arm_c": {
+      "causes": {
+        "max_rounds": 2,
+        "ok": 100,
+        "rate_limited": 36,
+        "transport_504": 55,
+        "transport_send": 13,
+        "transport_timeout": 10
+      },
+      "cells": 216,
+      "generated": 100
+    }
+  }
+}
