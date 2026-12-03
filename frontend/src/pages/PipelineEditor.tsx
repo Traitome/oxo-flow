@@ -504,6 +504,17 @@ export default function PipelineEditor() {
       </Suspense>
       )}
 
+      {session.state.lastRunResult && (
+        <div
+          className={`result-bar ${session.state.lastRunResult.type}`}
+          style={{ cursor: 'pointer' }}
+          onClick={() => session.setRunResult(null)}
+        >
+          {session.state.lastRunResult.message}
+          <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>{t('common.dismiss')}</span>
+        </div>
+      )}
+
       {showRunDialog && (
         <RunDialog
           onClose={() => setShowRunDialog(false)}
