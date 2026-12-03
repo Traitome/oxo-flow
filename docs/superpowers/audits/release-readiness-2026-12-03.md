@@ -101,7 +101,8 @@ from memory.
 Engineering release gates are green on the audited tree; the residual list
 above is the honest boundary. **Release-ready from the engineering-gate
 perspective, with scientific claims limited to what the evidence supports.
-No tag was created.**
+The tag v0.32.0 was created and released after
+this audit (see the release-state note above).**
 
 ## Documentation consolidation (2026-12-03)
 
@@ -125,7 +126,9 @@ No tag was created.**
   API), import, diagnostics, template, AI-CLI, and gallery boilerplate
   were condensed to one canonical statement plus links.
 
-**Release state.** The tree is release-ready; the v0.32.0 tag and
-publication are the maintainer's action (this audit creates neither). The
-guide's v0.32.0 download URLs become valid when that tag is pushed; the
-landing-page gallery follows the released set at that point.
+**Release state.** v0.32.0 was tagged and released on 2026-12-03 after
+this audit (release run `47123321086`, all jobs green). Verified channels:
+the GitHub Release carries 28 assets, crates.io reports 0.32.0 for
+`oxo-flow-core` / `oxo-flow-ai` / `oxo-flow-web` / `oxo-flow-cli`, Open VSX
+reports 0.32.0, the GHCR release images published, and the versioned docs
+deployed with the 17-card landing page.
