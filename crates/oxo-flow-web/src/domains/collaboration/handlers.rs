@@ -31,6 +31,11 @@ pub async fn fork_pipeline(
     // Ownership comes from the session, never from the request body
     // (issue #82 P0-4: client-supplied user ids were trusted before).
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to fork pipelines",
+    )?;
 
     // Fetch the source pipeline
     let source = backend
@@ -113,6 +118,11 @@ pub async fn share_pipeline(
 ) -> ApiResult<ShareResponse> {
     let backend = get_backend()?;
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to share pipelines",
+    )?;
 
     // Verify pipeline exists and the caller may share it (owner or admin).
     let pipeline = backend
@@ -215,6 +225,12 @@ pub async fn import_pipeline(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(body): ApiJson<ImportRequest>,
 ) -> ApiResult<ImportResponse> {
+    let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to import pipelines",
+    )?;
     // Validate URL format (both schemes accepted: the share handler mints
     // oxo+http:// by default and oxo+https:// behind a public HTTPS origin)
     if !body.url.starts_with("oxo+https://") && !body.url.starts_with("oxo+http://") {
@@ -230,7 +246,6 @@ pub async fn import_pipeline(
     let token = body.url.rsplit('/').next().unwrap_or("").to_string();
 
     let backend = get_backend()?;
-    let user = resolve(authenticated.as_ref());
 
     // Look up the share by token
     let share = backend

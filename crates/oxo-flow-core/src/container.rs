@@ -210,27 +210,25 @@ fn write_oxo_flow_install(dockerfile: &mut String, config: &PackageConfig) {
             dockerfile.push_str(&install_line);
         }
     } else {
-        // Default: cargo install from git tag + GitHub release fallback
-        let cargo_install = format!(
-            "RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \\\n\
-             && . $HOME/.cargo/env \\\n\
-             && cargo install --git https://github.com/Traitome/oxo-flow.git --tag v{version} oxo-flow-cli \\\n\
-             && cp $HOME/.cargo/bin/oxo-flow /usr/local/bin/oxo-flow \\\n\
-             && rm -rf $HOME/.cargo\n"
-        );
-        dockerfile.push_str(&cargo_install);
-        // Fallback: GitHub release download if cargo install failed
-        let release_fallback = format!(
-            "# Fallback: if cargo install failed, try GitHub release\n\
-             RUN if [ ! -f /usr/local/bin/oxo-flow ]; then \\\n\
-             \x20   curl -fsSL https://github.com/Traitome/oxo-flow/releases/download/v{version}/oxo-flow-cli-x86_64-unknown-linux-gnu.tar.gz \\\n\
-             \x20       -o /tmp/oxo-flow.tar.gz \\\n\
-             \x20       && tar -xzf /tmp/oxo-flow.tar.gz -C /usr/local/bin/ \\\n\
-             \x20       && chmod +x /usr/local/bin/oxo-flow \\\n\
-             \x20       && rm /tmp/oxo-flow.tar.gz; \\\n\
+        // Default: cargo install from git tag with a reachable GitHub release
+        // tarball fallback (the tarball name matches ci.yml's release assets:
+        // `oxo-flow-v{version}-{arch}-unknown-linux-gnu.tar.gz`).
+        let install_block = format!(
+            "RUN (curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \\\n\
+             \x20    && . $HOME/.cargo/env \\\n\
+             \x20    && cargo install --git https://github.com/Traitome/oxo-flow.git --tag v{version} oxo-flow-cli \\\n\
+             \x20    && cp $HOME/.cargo/bin/oxo-flow /usr/local/bin/oxo-flow) || true; \\\n\
+             \x20   rm -rf $HOME/.cargo $HOME/.rustup; \\\n\
+             \x20   if [ ! -f /usr/local/bin/oxo-flow ]; then \\\n\
+             \x20       case \"$(uname -m)\" in aarch64|arm64) ARCH=aarch64;; *) ARCH=x86_64;; esac; \\\n\
+             \x20       curl -fsSL \"https://github.com/Traitome/oxo-flow/releases/download/v{version}/oxo-flow-v{version}-${{ARCH}}-unknown-linux-gnu.tar.gz\" \\\n\
+             \x20           -o /tmp/oxo-flow.tar.gz \\\n\
+             \x20           && tar -xzf /tmp/oxo-flow.tar.gz -C /usr/local/bin/ \\\n\
+             \x20           && chmod +x /usr/local/bin/oxo-flow \\\n\
+             \x20           && rm /tmp/oxo-flow.tar.gz; \\\n\
              \x20   fi\n"
         );
-        dockerfile.push_str(&release_fallback);
+        dockerfile.push_str(&install_block);
     }
     dockerfile.push('\n');
 }
@@ -659,28 +657,32 @@ pub fn generate_singularity_def(
             def.push_str("    chmod +x /usr/local/bin/oxo-flow\n");
         }
     } else {
-        // Default: try cargo install first, fall back to GitHub releases
+        // Default: try cargo install first, fall back to GitHub releases.
+        // Apptainer/Singularity runs `%post` with `set -e`, so the primary
+        // cargo install chain must be grouped with `|| true` for the release
+        // fallback to be reachable.
         let version = &config.oxo_flow_version;
         def.push_str(&format!(
             "    # Primary: install via cargo from git tag v{version}\n"
         ));
         def.push_str(
-            "    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\n",
+            "    (curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \\\n",
         );
-        def.push_str("    . $HOME/.cargo/env\n");
+        def.push_str("        && . $HOME/.cargo/env \\\n");
         def.push_str(&format!(
-            "    cargo install --git https://github.com/Traitome/oxo-flow.git --tag v{version} oxo-flow-cli\n"
+            "        && cargo install --git https://github.com/Traitome/oxo-flow.git --tag v{version} oxo-flow-cli \\\n"
         ));
-        def.push_str(
-            "    cp $HOME/.cargo/bin/oxo-flow /usr/local/bin/oxo-flow 2>/dev/null || true\n",
-        );
+        def.push_str("        && cp $HOME/.cargo/bin/oxo-flow /usr/local/bin/oxo-flow) || true\n");
         def.push_str("    rm -rf $HOME/.cargo $HOME/.rustup\n");
         def.push_str(
             "    # Fallback: download from GitHub releases if cargo install not available\n",
         );
         def.push_str("    if [ ! -f /usr/local/bin/oxo-flow ]; then\n");
+        def.push_str(
+            "        case \"$(uname -m)\" in aarch64|arm64) ARCH=aarch64;; *) ARCH=x86_64;; esac\n",
+        );
         def.push_str(&format!(
-            "        curl -fsSL https://github.com/Traitome/oxo-flow/releases/download/v{version}/oxo-flow-cli-x86_64-unknown-linux-gnu.tar.gz -o /tmp/oxo-flow.tar.gz\n"
+            "        curl -fsSL \"https://github.com/Traitome/oxo-flow/releases/download/v{version}/oxo-flow-v{version}-${{ARCH}}-unknown-linux-gnu.tar.gz\" -o /tmp/oxo-flow.tar.gz\n"
         ));
         def.push_str("        tar -xzf /tmp/oxo-flow.tar.gz -C /usr/local/bin/\n");
         def.push_str("        chmod +x /usr/local/bin/oxo-flow\n");
@@ -1038,6 +1040,16 @@ mod tests {
             dockerfile.contains("cargo install") || dockerfile.contains("oxo-flow-cli"),
             "Dockerfile should install oxo-flow binary"
         );
+        let version = env!("CARGO_PKG_VERSION");
+        let expected_asset = format!("oxo-flow-v{version}-${{ARCH}}-unknown-linux-gnu.tar.gz");
+        assert!(
+            dockerfile.contains(&expected_asset) && dockerfile.contains("uname -m"),
+            "Dockerfile fallback should reference the real CI release asset {expected_asset}"
+        );
+        assert!(
+            dockerfile.contains("|| true") && dockerfile.contains("$HOME/.rustup"),
+            "Dockerfile cargo install should allow fallback to run and clean up rustup"
+        );
     }
 
     #[test]
@@ -1063,6 +1075,16 @@ mod tests {
         assert!(
             def.contains("Install oxo-flow"),
             "Singularity def should contain oxo-flow installation step"
+        );
+        let version = env!("CARGO_PKG_VERSION");
+        let expected_asset = format!("oxo-flow-v{version}-${{ARCH}}-unknown-linux-gnu.tar.gz");
+        assert!(
+            def.contains(&expected_asset) && def.contains("uname -m"),
+            "Singularity fallback should reference the real CI release asset {expected_asset}"
+        );
+        assert!(
+            def.contains("|| true") && def.contains("$HOME/.rustup"),
+            "Singularity %post cargo install should allow fallback to run under set -e"
         );
     }
 

@@ -453,20 +453,17 @@ async fn dry_run_command_inner(
     };
     {
         let p = &preview;
-        let modified = p
-            .checkpoint_modified
-            .map(|t| {
-                chrono::DateTime::<chrono::Local>::from(t)
-                    .format("%Y-%m-%d %H:%M:%S")
-                    .to_string()
-            })
-            .unwrap_or_else(|| "unknown time".to_string());
-        eprintln!(
-            "{} {} (modified {})",
-            "Checkpoint:".bold().cyan(),
-            p.checkpoint_path.display(),
-            modified.dimmed()
-        );
+        if let Some(t) = p.checkpoint_modified {
+            let modified = chrono::DateTime::<chrono::Local>::from(t)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            eprintln!(
+                "{} {} (modified {})",
+                "Checkpoint:".bold().cyan(),
+                p.checkpoint_path.display(),
+                modified.dimmed()
+            );
+        }
         // Issue #432(b): the headline must answer "what happens next", not
         // "how big is the DAG". `order.len()` is DAG size — shown, but
         // labelled as such and secondary to the run/skip/completed split.

@@ -387,6 +387,16 @@ fn rule_uses_config(rule: &Rule, key: &str) -> bool {
     let paths_use = |paths: &[String]| paths.iter().any(|path| path.contains(&braced));
     if rule.shell.as_deref().is_some_and(|s| s.contains(&braced))
         || rule.script.as_deref().is_some_and(|s| s.contains(&braced))
+        || rule.log.as_deref().is_some_and(|s| s.contains(&braced))
+        || rule
+            .benchmark
+            .as_deref()
+            .is_some_and(|s| s.contains(&braced))
+        || rule.envvars.values().any(|v| v.contains(&braced))
+        || rule
+            .params
+            .values()
+            .any(|v| v.as_str().is_some_and(|s| s.contains(&braced)))
         || paths_use(&rule.input.to_vec())
         || paths_use(&rule.output.to_vec())
         || rule
@@ -1123,6 +1133,35 @@ shell = "cp {input} {output}"
                 },
             ])
         );
+    }
+
+    #[test]
+    fn derive_meta_config_used_by_envvars() {
+        let toml = r#"
+[workflow]
+name = "envvars-info"
+
+[config]
+greeting = "hi"
+unused = "nope"
+
+[[rules]]
+name = "hello"
+output = ["out.txt"]
+envvars = { GREETING = "{config.greeting}" }
+shell = "echo \"$GREETING\" > {output[0]}"
+"#;
+        let cfg = WorkflowConfig::parse(toml).unwrap();
+        let meta = derive_meta(
+            Path::new("envvars.oxoflow"),
+            &cfg,
+            &extract_config_descriptions(toml),
+        );
+        let records = meta["config"].as_array().unwrap();
+        let greeting = records.iter().find(|r| r["key"] == "greeting").unwrap();
+        assert_eq!(greeting["used_by"], json!(["hello"]));
+        let unused = records.iter().find(|r| r["key"] == "unused").unwrap();
+        assert_eq!(unused["used_by"], json!([]));
     }
 
     #[test]

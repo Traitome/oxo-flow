@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use sysinfo::{ProcessesToUpdate, System};
 
@@ -47,6 +48,50 @@ pub fn get_host_resources() -> HostResources {
         used_memory_mb,
         total_swap_mb,
         used_swap_mb,
+    }
+}
+
+/// Walk `path` up to its nearest existing ancestor (relative paths anchor to
+/// cwd first), falling back to `/`.
+fn nearest_existing_ancestor(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(path)
+    };
+    let mut cur = abs.as_path();
+    while !cur.exists() {
+        match cur.parent() {
+            Some(parent) if parent != cur => cur = parent,
+            _ => return PathBuf::from("/"),
+        }
+    }
+    cur.to_path_buf()
+}
+
+/// Disk utilization percentage (`0.0..=100.0`) for the volume containing `path`
+/// (measuring its nearest existing ancestor via a single-path `statvfs` call so
+/// unrelated or stalled mounts are never touched). Returns `0.0` when the
+/// measurement is unavailable or reports zero total capacity.
+pub fn disk_used_percent(path: &Path) -> f64 {
+    let target = nearest_existing_ancestor(path);
+    let (Some(total_mb), Some(avail_mb)) = (
+        oxo_flow_core::scheduler::check_total_disk_mb(&target),
+        oxo_flow_core::scheduler::check_available_disk_mb(&target),
+    ) else {
+        return 0.0;
+    };
+    if total_mb == 0 {
+        return 0.0;
+    }
+    let used_mb = total_mb.saturating_sub(avail_mb);
+    let pct = ((used_mb as f64 / total_mb as f64) * 100.0 * 10.0).round() / 10.0;
+    if pct.is_finite() {
+        pct.clamp(0.0, 100.0)
+    } else {
+        0.0
     }
 }
 
@@ -114,5 +159,20 @@ mod tests {
         assert!(json.contains("total_memory_mb"));
         let parsed: HostResources = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.total_memory_mb, resources.total_memory_mb);
+    }
+
+    #[test]
+    fn disk_used_percent_reports_valid_range() {
+        let pct = disk_used_percent(Path::new("/"));
+        assert!(
+            (0.0..=100.0).contains(&pct),
+            "disk_used_percent must be in 0..=100, got {pct}"
+        );
+        // Non-existent nested path walks up to its nearest existing ancestor.
+        let nested = disk_used_percent(Path::new("/tmp/oxo-flow-nonexistent-audit-path/sub/dir"));
+        assert!(
+            (0.0..=100.0).contains(&nested),
+            "non-existent nested path must stay in 0..=100, got {nested}"
+        );
     }
 }

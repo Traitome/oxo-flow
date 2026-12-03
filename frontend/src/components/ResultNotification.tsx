@@ -1,14 +1,18 @@
 import { usePipelineSession } from '../context/PipelineSession';
 import { X, ExternalLink } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../context/I18n';
 
 export default function ResultNotification() {
   const session = usePipelineSession();
   const navigate = useNavigate();
+  const location = useLocation();
   const { t } = useI18n();
   const result = session.state.lastRunResult;
-  if (!result) return null;
+  // PipelineEditor renders its own inline `.result-bar` for `lastRunResult`;
+  // skip the global top banner on `/editor` so the same notice is never
+  // displayed twice.
+  if (!result || location.pathname === '/editor') return null;
 
   const bg = result.type === 'success' ? 'var(--color-success-bg)'
     : result.type === 'error' ? 'var(--color-error-bg)'

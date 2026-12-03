@@ -409,7 +409,8 @@ fn submit_renders_container_environments_as_kubernetes_pod_images() {
     .unwrap();
     run(submit_action(workflow, scripts.clone(), "kubernetes", true)).unwrap();
     let manifest: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(scripts.join("align.sh")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(scripts.join("align.json")).unwrap())
+            .unwrap();
     let container = &manifest["spec"]["template"]["spec"]["containers"][0];
     assert_eq!(container["image"], "quay.io/x/bwa:1");
     assert_eq!(
@@ -451,7 +452,7 @@ fn submit_renders_container_environments_as_kubernetes_pod_images() {
     ))
     .unwrap();
     let manifest: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(conda_scripts.join("qc.sh")).unwrap())
+        serde_json::from_str(&std::fs::read_to_string(conda_scripts.join("qc.json")).unwrap())
             .unwrap();
     let submitted = executed(&manifest);
     assert!(

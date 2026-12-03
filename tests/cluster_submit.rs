@@ -458,7 +458,7 @@ gpu = 1
     );
 
     let payload =
-        std::fs::read_to_string(dir.path().join("cluster_scripts/train.sh")).expect("payload");
+        std::fs::read_to_string(dir.path().join("cluster_scripts/train.json")).expect("payload");
     assert!(
         !payload.to_ascii_lowercase().contains("gpu"),
         "the payload must not invent a GPU field:\n{payload}"

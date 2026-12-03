@@ -30,6 +30,16 @@ fn require_ai_admin(user: &CurrentUser) -> Result<(), (StatusCode, Json<ApiError
     )
 }
 
+/// Interactive/billable AI invocations require the `user` role or above
+/// outside personal mode (issue #1510): `viewer` is read-only.
+fn require_ai_writer(user: &CurrentUser) -> Result<(), (StatusCode, Json<ApiError>)> {
+    current_user::require_role_outside_personal(
+        user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to run AI actions",
+    )
+}
+
 /// Whether the caller may see provider endpoint/model metadata.
 ///
 /// Personal mode is loopback single-user (no roles), so its local operator
@@ -233,6 +243,7 @@ pub async fn translate(
     ApiJson(req): ApiJson<TranslateRequest>,
 ) -> ApiResult<TranslateResponse> {
     let user = resolve(authenticated.as_ref());
+    require_ai_writer(&user)?;
     // Boundary checks before any I/O: an empty intent would otherwise come
     // back as a fully hallucinated pipeline.
     if req.intent.trim().is_empty() {
@@ -303,10 +314,14 @@ pub async fn translate(
 pub async fn translate_sse(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<TranslateRequest>,
-) -> Sse<impl tokio_stream::Stream<Item = Result<Event, std::convert::Infallible>>> {
+) -> Result<
+    Sse<impl tokio_stream::Stream<Item = Result<Event, std::convert::Infallible>>>,
+    (StatusCode, Json<ApiError>),
+> {
     use std::convert::Infallible;
 
     let user = resolve(authenticated.as_ref());
+    require_ai_writer(&user)?;
     // Boundary check before any I/O: an empty intent must fail cheaply
     // instead of paying for a hallucinated pipeline.
     let invalid_intent = req.intent.trim().is_empty();
@@ -378,11 +393,11 @@ pub async fn translate_sse(
         }
     };
 
-    Sse::new(stream).keep_alive(
+    Ok(Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(std::time::Duration::from_secs(15))
             .text("ping"),
-    )
+    ))
 }
 
 #[utoipa::path(
@@ -403,6 +418,7 @@ pub async fn explain(
     ApiJson(req): ApiJson<ExplainRequest>,
 ) -> ApiResult<ExplainResponse> {
     let user = resolve(authenticated.as_ref());
+    require_ai_writer(&user)?;
     let provider = crate::ai_provider::provider_for(&user.id).await;
 
     // Try to look up run diagnostics from DB. Ownership is enforced exactly
@@ -498,6 +514,7 @@ pub async fn interpret(
     ApiJson(req): ApiJson<InterpretRequest>,
 ) -> ApiResult<InterpretResponse> {
     let user = resolve(authenticated.as_ref());
+    require_ai_writer(&user)?;
     let provider = crate::ai_provider::provider_for(&user.id).await;
 
     // Try to get output summary from run. Ownership is enforced exactly
@@ -571,6 +588,7 @@ pub async fn optimize(
     ApiJson(req): ApiJson<OptimizeRequest>,
 ) -> ApiResult<OptimizeResponse> {
     let user = resolve(authenticated.as_ref());
+    require_ai_writer(&user)?;
     let provider = crate::ai_provider::provider_for(&user.id).await;
 
     // Use provided TOML, or load from DB. A `pipeline_id` lookup enforces

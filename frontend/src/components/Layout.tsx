@@ -147,6 +147,7 @@ export default function Layout() {
     .filter((section) => section.items.length > 0);
 
   const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
+  const [serverMode, setServerMode] = useState<string | null>(null);
   const session = usePipelineSession();
   const location = useLocation();
 
@@ -306,6 +307,7 @@ export default function Layout() {
       const res = await fetchServerHealth(fresh);
       if (!cancelled) {
         setServerStatus(res === null ? 'down' : res.status === 'ok' ? 'ok' : res.status === 'degraded' ? 'degraded' : 'down');
+        setServerMode(res?.mode ?? null);
       }
     };
     check(false);
@@ -421,9 +423,11 @@ export default function Layout() {
                 {t('nav.signOut')}
               </button>
             </>
-          ) : (
+          ) : serverMode === 'personal' ? (
+            <span className="header-user">{t('nav.personalMode')}</span>
+          ) : serverMode !== null ? (
             <Link to="/login" className="header-user">{t('nav.guest')}</Link>
-          )}
+          ) : null}
         </div>
       </header>
 

@@ -25,6 +25,7 @@ pub async fn debug_command(workflow: PathBuf, rule_name: Option<String>, ai: boo
     // scope), so a transform stage's carried metadata token resolves here
     // like it does in `run` (issue #1472).
     let wildcard_values = config_placeholder_values(&config.config);
+    let sensitive_values = sensitive_values_of(&config);
 
     // AI: auto-detect from workflow [ai] or explicit --ai flag
     if let Some(provider) = crate::commands::ai_template::try_resolve_ai(Some(&workflow), ai) {
@@ -179,9 +180,32 @@ logical errors. Output format per rule:
             let expanded_outputs: Vec<String> = rule
                 .output
                 .iter()
-                .map(|o| oxo_flow_core::executor::checkpoint::expand_config_in_path(o, &rule_scope))
+                .map(|o| {
+                    let expanded =
+                        oxo_flow_core::executor::checkpoint::expand_config_in_path(o, &rule_scope);
+                    oxo_flow_core::executor::process::mask_sensitive(&expanded, &sensitive_values)
+                })
                 .collect();
             eprintln!("  {} {:?}", "Outputs:".dimmed(), expanded_outputs);
+        }
+
+        if !rule.envvars.is_empty() {
+            let expanded_env: std::collections::BTreeMap<&str, String> = rule
+                .envvars
+                .iter()
+                .map(|(k, v)| {
+                    let expanded =
+                        oxo_flow_core::executor::checkpoint::expand_config_in_path(v, &rule_scope);
+                    (
+                        k.as_str(),
+                        oxo_flow_core::executor::process::mask_sensitive(
+                            &expanded,
+                            &sensitive_values,
+                        ),
+                    )
+                })
+                .collect();
+            eprintln!("  {} {:?}", "Envvars:".dimmed(), expanded_env);
         }
 
         if let Some(ref cmd) = rule.shell {
@@ -191,7 +215,9 @@ logical errors. Output format per rule:
                 &rule_scope,
                 oxo_flow_core::scheduler::detect_system_limits(),
             );
-            eprintln!("  {} {}", "Shell (expanded):".dimmed(), expanded);
+            let masked =
+                oxo_flow_core::executor::process::mask_sensitive(&expanded, &sensitive_values);
+            eprintln!("  {} {}", "Shell (expanded):".dimmed(), masked);
         }
 
         if let Ok(deps) = dag.dependencies(&rule.name)

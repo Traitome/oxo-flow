@@ -59,7 +59,7 @@ pub(super) fn generate_submit_helper(backend: &ClusterBackend, selector: Option<
                 .map(|loc| format!(" --location '{}'", quote(loc)))
                 .unwrap_or_default();
             format!(
-                "  id=\"oxoflow-$(basename \"$1\" .sh | tr '[:upper:]_' '[:lower:]-' | \
+                "  id=\"oxoflow-$(basename \"$1\" .json | tr '[:upper:]_' '[:lower:]-' | \
                  sed 's/[^a-z0-9-]//g' | cut -c1-41)-$(date +%s)\"\n\
                  \x20 out=$(gcloud batch jobs submit \"$id\" --config \"$1\"{location}) || return $?\n"
             )
@@ -121,8 +121,9 @@ pub(super) fn generate_submit_wrapper(
     script.push_str(&generate_submit_helper(backend, selector));
 
     // Generate submit commands for each rule in order
+    let ext = oxo_flow_core::cluster::job_file_extension(backend);
     for rule_name in order {
-        let script_name = format!("{}.sh", rule_name);
+        let script_name = format!("{rule_name}.{ext}");
         let script_path = output_dir.join(&script_name);
 
         // Get dependencies for this rule

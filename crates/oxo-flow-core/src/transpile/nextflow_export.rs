@@ -773,10 +773,7 @@ fn comment_text(text: &str) -> String {
 /// Header comments carry the workflow context the importer re-derives
 /// (name/version) or infers (sample_pattern) — context, not claims.
 fn push_header(out: &mut String, config: &WorkflowConfig) {
-    let _ = writeln!(
-        out,
-        "// Exported from oxo-flow by `oxo-flow export-dsl` (issue #1319)."
-    );
+    let _ = writeln!(out, "// Exported from oxo-flow by `oxo-flow export-dsl`.");
     let _ = writeln!(
         out,
         "// Workflow '{}' v{}.",
