@@ -804,6 +804,13 @@ pub async fn upload_files(
     mut multipart: Multipart,
 ) -> Response {
     let user = resolve(authenticated.as_ref());
+    if let Err(denied) = crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to upload files",
+    ) {
+        return denied.into_response();
+    }
     let mut subdir = String::new();
     let mut saved: Vec<serde_json::Value> = Vec::new();
 

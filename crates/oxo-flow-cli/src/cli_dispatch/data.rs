@@ -62,7 +62,10 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
         Commands::VerifyData { tree, from } => verify_data_command(tree, from, global_json)?,
         Commands::Schema => {
             let schema = include_str!("../../schema/oxoflow-v1.schema.json");
-            println!("{schema}");
+            print!("{schema}");
+            if !schema.ends_with('\n') {
+                println!();
+            }
         }
         Commands::Lock {
             workflow,

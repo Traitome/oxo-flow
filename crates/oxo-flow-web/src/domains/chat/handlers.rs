@@ -79,8 +79,16 @@ async fn persist_assistant_message(user: &CurrentUser, session_id: &str, content
 pub async fn chat_send(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<ChatRequest>,
-) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+) -> Result<
+    Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>,
+    (StatusCode, Json<ApiError>),
+> {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to send chat messages",
+    )?;
     let message = req.message.clone();
     let context = req.context.clone();
     let session_id = req
@@ -294,11 +302,11 @@ pub async fn chat_send(
         }
     };
 
-    Sse::new(stream).keep_alive(
+    Ok(Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(std::time::Duration::from_secs(SSE_KEEPALIVE_SECS))
             .text("ping"),
-    )
+    ))
 }
 
 #[utoipa::path(
@@ -323,6 +331,11 @@ pub async fn chat_send_json(
     ApiJson(req): ApiJson<ChatRequest>,
 ) -> ApiResult<serde_json::Value> {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to send chat messages",
+    )?;
     // Boundary check before any I/O: an empty message must fail cheaply
     // instead of writing junk history rows and paying for a hallucinated
     // pipeline.

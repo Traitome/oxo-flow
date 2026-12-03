@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 /// `OXO_FLOW_WORKSPACE` overrides it — deployments that keep data on a
 /// separate volume, and integration tests that must not write into the source
 /// tree, both need a relocatable root.
-fn base_workspace() -> PathBuf {
+pub fn base_workspace() -> PathBuf {
     std::env::var("OXO_FLOW_WORKSPACE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("workspace"))

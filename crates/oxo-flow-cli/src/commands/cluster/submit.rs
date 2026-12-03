@@ -392,7 +392,8 @@ pub(super) fn submit_command(
         };
         let script = executor.render_script(&scheduled)?;
 
-        let script_path = output.join(format!("{rule_name}.sh"));
+        let ext = oxo_flow_core::cluster::job_file_extension(&cluster_backend);
+        let script_path = output.join(format!("{rule_name}.{ext}"));
         std::fs::write(&script_path, &script)?;
         eprintln!("  {} {}", "✓".green(), script_path.display());
     }

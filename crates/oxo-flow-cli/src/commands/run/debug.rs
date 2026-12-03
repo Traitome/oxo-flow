@@ -184,6 +184,20 @@ logical errors. Output format per rule:
             eprintln!("  {} {:?}", "Outputs:".dimmed(), expanded_outputs);
         }
 
+        if !rule.envvars.is_empty() {
+            let expanded_env: std::collections::BTreeMap<&str, String> = rule
+                .envvars
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.as_str(),
+                        oxo_flow_core::executor::checkpoint::expand_config_in_path(v, &rule_scope),
+                    )
+                })
+                .collect();
+            eprintln!("  {} {:?}", "Envvars:".dimmed(), expanded_env);
+        }
+
         if let Some(ref cmd) = rule.shell {
             let expanded = oxo_flow_core::executor::process::render_shell_command(
                 cmd,

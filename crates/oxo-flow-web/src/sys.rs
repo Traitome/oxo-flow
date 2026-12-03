@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{Disks, ProcessesToUpdate, System};
 
 static SYS: LazyLock<Mutex<Option<System>>> = LazyLock::new(|| Mutex::new(System::new_all().ok()));
 
@@ -48,6 +49,29 @@ pub fn get_host_resources() -> HostResources {
         total_swap_mb,
         used_swap_mb,
     }
+}
+
+/// Disk utilization percentage (`0.0..=100.0`) for the volume containing `path`
+/// (longest matching mount point). Returns `0.0` when no disk matches or the
+/// volume reports zero total bytes.
+pub fn disk_used_percent(path: &Path) -> f64 {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Ok(disks) = Disks::new_with_refreshed_list() else {
+        return 0.0;
+    };
+    let best = disks
+        .iter()
+        .filter(|d| canonical.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len());
+    let Some(disk) = best else {
+        return 0.0;
+    };
+    let total = disk.total_space();
+    if total == 0 {
+        return 0.0;
+    }
+    let used = total.saturating_sub(disk.available_space());
+    ((used as f64 / total as f64) * 100.0 * 10.0).round() / 10.0
 }
 
 /// Aggregate memory/cpu/process-count of a process tree rooted at
@@ -114,5 +138,14 @@ mod tests {
         assert!(json.contains("total_memory_mb"));
         let parsed: HostResources = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.total_memory_mb, resources.total_memory_mb);
+    }
+
+    #[test]
+    fn disk_used_percent_reports_valid_range() {
+        let pct = disk_used_percent(Path::new("/"));
+        assert!(
+            (0.0..=100.0).contains(&pct),
+            "disk_used_percent must be in 0..=100, got {pct}"
+        );
     }
 }

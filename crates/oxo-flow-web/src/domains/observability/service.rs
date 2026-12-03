@@ -159,10 +159,27 @@ fn build_health(
             },
             engine,
         },
-        resources: ResourceInfo {
-            cpu_pct: 0.0,
-            memory_used_pct: 0.0,
-            disk_used_pct: 0.0,
+        resources: {
+            let host = crate::sys::get_host_resources();
+            let memory_used_pct = if host.total_memory_mb > 0 {
+                ((host.used_memory_mb as f64 / host.total_memory_mb as f64) * 100.0 * 10.0).round()
+                    / 10.0
+            } else {
+                0.0
+            };
+            let cpu_pct = ((host.cpu_usage_percent as f64) * 10.0).round() / 10.0;
+            let workspace_root = crate::workspace::base_workspace();
+            let disk_path = if workspace_root.exists() {
+                workspace_root
+            } else {
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"))
+            };
+            let disk_used_pct = crate::sys::disk_used_percent(&disk_path);
+            ResourceInfo {
+                cpu_pct,
+                memory_used_pct,
+                disk_used_pct,
+            }
         },
         license: LicenseInfo {
             license_type: "academic".into(),

@@ -573,6 +573,12 @@ pub async fn save_pipeline(
     authenticated: Option<axum::Extension<CurrentUser>>,
     ApiJson(req): ApiJson<serde_json::Value>,
 ) -> PipelineResult {
+    let user = crate::domains::auth::current_user::resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to modify pipelines",
+    )?;
     let toml_content = req
         .get("toml_content")
         .and_then(|v| v.as_str())
@@ -602,7 +608,7 @@ pub async fn save_pipeline(
     // 'default' pseudo-user (personal mode). The auth middleware resolves
     // the session into a canonical users.id; client-supplied user ids are
     // never trusted (issue #82 P0-4).
-    let user_id = crate::domains::auth::current_user::resolve(authenticated.as_ref()).id;
+    let user_id = user.id;
 
     // One parse drives both derived columns: the rule count and the version.
     // TOML is the truth — an explicit `version` JSON field is no longer
@@ -775,6 +781,11 @@ pub async fn update_pipeline(
     ApiJson(req): ApiJson<serde_json::Value>,
 ) -> PipelineResult {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to modify pipelines",
+    )?;
     let backend = get_backend()?;
     let expected_revision = if_match_revision(&headers)?;
 
@@ -912,6 +923,11 @@ pub async fn delete_pipeline(
     Path(id): Path<String>,
 ) -> ApiResult<serde_json::Value> {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to modify pipelines",
+    )?;
     let backend = get_backend()?;
 
     let existing = backend
@@ -1060,6 +1076,11 @@ pub async fn save_template(
     ApiJson(req): ApiJson<serde_json::Value>,
 ) -> ApiResult<Template> {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to modify templates",
+    )?;
 
     let name = req
         .get("name")
@@ -1194,6 +1215,11 @@ pub async fn delete_template(
     Path(id): Path<String>,
 ) -> ApiResult<serde_json::Value> {
     let user = resolve(authenticated.as_ref());
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        "Viewer role is read-only — the user role (or admin) is required to modify templates",
+    )?;
     let backend = get_backend()?;
 
     let existing = backend

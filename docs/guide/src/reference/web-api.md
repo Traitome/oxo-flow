@@ -701,10 +701,12 @@ Content-Type: application/json
 it, not from a saved pipeline); `max_jobs`, `dry_run`, `keep_going`,
 `pipeline_id`, `cluster_id`, `samples`, `targets`, `include_files`,
 `config_overrides`, and `allow_protected_drift` are top-level fields
-(not nested under a `config` object). Run-mutating endpoints
-(create/cancel/pause/resume/retry/clean/resume-checkpoint/apply-repair) require the
-`user` role or above — the viewer role is read-only — and a `pipeline_id`
-must be readable by the acting user. This flat shape is the typed
+(not nested under a `config` object). Outside `personal` mode, the `viewer`
+role is strictly read-only (`403 ACCESS_DENIED` on run mutations, pipeline
+and template CRUD, fork/share/import, multipart file uploads, and billable
+AI/chat endpoints; only `PUT /api/ai/config/user` remains writable for a
+caller's own preference), and a `pipeline_id` must be readable by the acting
+user. This flat shape is the typed
 `CreateRunRequest` schema — the OpenAPI spec declares it as the endpoint's
 `requestBody`, and the handler parses exactly that type, so the spec, the
 server, and the TypeScript client stay in lockstep. Returns

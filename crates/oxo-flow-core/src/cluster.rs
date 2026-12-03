@@ -439,18 +439,36 @@ pub const SUPPORTED_BACKENDS_HINT: &str = "slurm, pbs, sge, lsf, kubernetes (k8s
 /// one to address the submission: the GCP location (a bare `--config` path
 /// plus job id still needs `--location` unless gcloud defaults carry one)
 /// and the Tencent placement zone (whose derived region scopes tccli).
+/// File extension for rendered per-rule job files written by `cluster submit`:
+/// shell schedulers emit bash scripts (`.sh`), whereas cloud/container backends
+/// emit JSON job manifests (`.json`).
+pub fn job_file_extension(backend: &ClusterBackend) -> &'static str {
+    match backend {
+        ClusterBackend::Slurm | ClusterBackend::Pbs | ClusterBackend::Sge | ClusterBackend::Lsf => {
+            "sh"
+        }
+        ClusterBackend::Kubernetes
+        | ClusterBackend::AwsBatch
+        | ClusterBackend::GcpBatch
+        | ClusterBackend::TencentBatch => "json",
+    }
+}
+
+/// Manual-submit hint printed by `oxo-flow cluster submit` after writing
+/// per-rule scripts/manifests into `dir`.
 pub fn submit_invocation_hint(
     backend: &ClusterBackend,
     dir: &str,
     selector: Option<&str>,
 ) -> String {
+    let ext = job_file_extension(backend);
     match backend {
-        ClusterBackend::Slurm => format!("sbatch --parsable {dir}/*.sh"),
-        ClusterBackend::Pbs | ClusterBackend::Sge => format!("qsub {dir}/*.sh"),
-        ClusterBackend::Lsf => format!("bsub {dir}/*.sh"),
-        ClusterBackend::Kubernetes => format!("kubectl create -f {dir}/*.sh"),
+        ClusterBackend::Slurm => format!("sbatch --parsable {dir}/*.{ext}"),
+        ClusterBackend::Pbs | ClusterBackend::Sge => format!("qsub {dir}/*.{ext}"),
+        ClusterBackend::Lsf => format!("bsub {dir}/*.{ext}"),
+        ClusterBackend::Kubernetes => format!("kubectl create -f {dir}/*.{ext}"),
         ClusterBackend::AwsBatch => format!(
-            "for f in {dir}/*.sh; do aws batch submit-job --cli-input-json \"file://$f\"; done"
+            "for f in {dir}/*.{ext}; do aws batch submit-job --cli-input-json \"file://$f\"; done"
         ),
         ClusterBackend::TencentBatch => {
             let region = selector
@@ -464,7 +482,7 @@ pub fn submit_invocation_hint(
                 })
                 .unwrap_or_default();
             format!(
-                "for f in {dir}/*.sh; do tccli batch SubmitJob --cli-input-json \"file://$f\" \
+                "for f in {dir}/*.{ext}; do tccli batch SubmitJob --cli-input-json \"file://$f\" \
                  --output json{region}; done"
             )
         }
@@ -484,7 +502,7 @@ pub fn submit_invocation_hint(
                 })
                 .unwrap_or_default();
             format!(
-                "for f in {dir}/*.sh; do n=$(basename \"$f\" .sh | tr '[:upper:]_' '[:lower:]-' | \
+                "for f in {dir}/*.{ext}; do n=$(basename \"$f\" .{ext} | tr '[:upper:]_' '[:lower:]-' | \
                  sed 's/[^a-z0-9-]//g' | cut -c1-41); gcloud batch jobs submit \
                  \"oxoflow-$n-$(date +%s)\" --config \"$f\"{location}; done"
             )

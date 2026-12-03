@@ -161,9 +161,11 @@ oxo-flow cluster submit pipeline.oxoflow -b slurm -q compute -t align -t call_va
 oxo-flow cluster submit pipeline.oxoflow -b slurm -q compute --dry-run
 ```
 
-`--dry-run` still writes every script to the output directory — it prints
+`--dry-run` still writes every script/manifest to the output directory — it prints
 `(dry-run) generating … job scripts … nothing is submitted` and ends with the
-submission line to review, e.g. `sbatch cluster_scripts/*.sh`.
+submission line to review, e.g. `sbatch cluster_scripts/*.sh` for HPC schedulers
+(`.sh` scripts for SLURM/PBS/SGE/LSF; `.json` job manifests for Kubernetes,
+AWS Batch, GCP Batch, and Tencent Batch).
 
 ### Check job status
 

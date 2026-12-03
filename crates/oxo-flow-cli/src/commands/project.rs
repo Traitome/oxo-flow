@@ -60,8 +60,8 @@ version = "0.1.0"
 description = "A new oxo-flow pipeline"
 author = ""
 
+# Variables defined in [config] are interpolated as {{config.key}}
 [config]
-# Variables defined here are used in shell commands as {{config.key}}
 sample_name = "example"
 greeting = "Hello from oxo-flow!"
 
@@ -82,10 +82,9 @@ memory = "1G"
 name = "hello_world"
 description = "A minimal rule that writes a greeting"
 output = ["results/{{config.sample_name}}_output.txt"]
-# NOTE: the value is passed via the environment, not spliced into the shell —
-# a greeting containing an apostrophe or quote cannot break the command
-# (audit #276 P4-2: the historical `echo '{{config.greeting}}'` broke on any
-# apostrophe in the config value). `--arg greeting=...` overrides the default.
+# NOTE: the value is passed via the environment rather than spliced into the
+# shell string so values containing quotes or apostrophes stay shell-safe.
+# Pass `--arg greeting=...` at run time to override the default.
 envvars = {{ GREETING = "{{config.greeting}}" }}
 shell = "echo \"$GREETING\" > {{output[0]}}"
 
@@ -591,7 +590,29 @@ fn list_templates() -> Result<()> {
     let mut entries: Vec<(&str, String, String)> = EMBEDDED_GALLERY
         .iter()
         .map(|(stem, content)| {
-            let (title, description) = parse_template_header(content);
+            let (mut title, mut description) = parse_template_header(content);
+            // Gallery files that open directly with prose (no `NN — Title`
+            // heading, e.g. stamped fixtures whose bytes are frozen) get a
+            // consistent `NN — <first sentence>` heading so every template
+            // entry aligns cleanly.
+            if !title.is_empty()
+                && !title.contains('—')
+                && let Some((prefix, _)) = stem.split_once('_')
+                && prefix.chars().all(|c| c.is_ascii_digit())
+            {
+                let (lead, rest) = match title.split_once(". ") {
+                    Some((first, tail)) => (first.trim().to_string(), tail.trim().to_string()),
+                    None => (title.clone(), String::new()),
+                };
+                if !rest.is_empty() {
+                    description = if description.is_empty() {
+                        rest
+                    } else {
+                        format!("{rest} {description}")
+                    };
+                }
+                title = format!("{prefix} — {lead}");
+            }
             (*stem, title, description)
         })
         .collect();

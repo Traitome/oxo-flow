@@ -206,8 +206,8 @@ pub enum Commands {
         ai_recover: bool,
         /// Disable AI error recovery for this invocation, including the
         /// workflow's `[ai] enabled` auto-detect. The verified-repair loop
-        /// (issue #1164) passes this to its verification rerun so a fixed
-        /// run can never start another repair cycle.
+        /// passes this to its verification rerun so a fixed run can never start
+        /// another repair cycle.
         #[arg(long)]
         no_ai_recover: bool,
         /// Maximum AI attempts for recovery when a call fails (default: 1;
@@ -253,16 +253,16 @@ pub enum Commands {
             help = "Detach execution into a background process (see long help)"
         )]
         background: bool,
-        /// Proceed despite protected-tree drift (issue #935): the engine
-        /// section's protected_data_trees baseline differs from the current
-        /// tree. Without this flag `run` refuses to execute.
+        /// Proceed despite protected-tree drift: the engine section's
+        /// protected_data_trees baseline differs from the current tree. Without
+        /// this flag `run` refuses to execute.
         #[arg(long)]
         allow_protected_drift: bool,
-        /// Strict environment mode (issue #1011): a stale pixi.lock install
-        /// failure hard-fails instead of gracefully re-solving from the
-        /// manifest (re-solve is the default for reproducibility-sensitive
-        /// GxP-style deployments that must never proceed on a divergent
-        /// solution).
+        /// Strict environment mode: a stale pixi.lock install failure
+        /// hard-fails instead of gracefully re-solving from the manifest
+        /// (re-solve is the default; enable this flag for reproducibility-
+        /// sensitive GxP-style deployments that must never proceed on a
+        /// divergent solution).
         #[arg(long)]
         strict_envs: bool,
         /// Apply a repaired workflow document from FILE when a rule fails:
@@ -270,17 +270,17 @@ pub enum Commands {
         /// applied through the identical verified-repair path the AI-decided
         /// fix uses (validate -> archive -> atomic write -> ONE verification
         /// rerun -> REPAIR_APPLIED / REPAIR_RERUN_* checkpoint contract).
-        /// Surface-agnostic remediation (issue #1302): a human or another
-        /// tool can review a patch and hand it to the engine. Mutually
-        /// exclusive with `--ai-recover` (fail closed).
+        /// Surface-agnostic remediation: a human or another tool can review a
+        /// patch and hand it to the engine. Mutually exclusive with
+        /// `--ai-recover` (fail closed).
         #[arg(long = "apply-patch", value_name = "FILE")]
         apply_patch: Option<PathBuf>,
-        /// Enforce `oxo-flow.lock` (issue #1399): verify the lock before any
-        /// rule executes and fail closed on a missing, stale, or malformed
-        /// lock. The workflow's `[engine] locked = true` key is the
-        /// persistent form (it also covers web-spawned/queued runs); this
-        /// flag is the explicit per-invocation form and wins. Without
-        /// either, no lock is read and behavior is unchanged.
+        /// Enforce `oxo-flow.lock`: verify the lock before any rule executes
+        /// and fail closed on a missing, stale, or malformed lock. The
+        /// workflow's `[engine] locked = true` key is the persistent form (it
+        /// also covers web-spawned/queued runs); this flag is the explicit
+        /// per-invocation form and wins. Without either, no lock is read and
+        /// behavior is unchanged.
         #[arg(long)]
         locked: bool,
     },
@@ -420,8 +420,8 @@ pub enum Commands {
         #[arg(long)]
         skip_ref_build: bool,
         /// Directory for caching environment setup state — mirrors the run
-        /// flag so run→dry-run transcription is 1:1 (issue #441); the
-        /// preview reads no env cache, so it is accepted and ignored.
+        /// flag so run→dry-run transcription is 1:1; the preview reads no env
+        /// cache, so it is accepted and ignored.
         #[arg(long, value_name = "PATH")]
         cache_dir: Option<PathBuf>,
         /// Set a workflow config value (overrides `[config]` defaults).
@@ -605,14 +605,13 @@ pub enum Commands {
         /// wins, so later attempts are only paid when earlier ones fail).
         #[arg(long = "ai-attempts", value_name = "N", default_value_t = 1)]
         ai_attempts: u32,
-        /// Arm C contract feedback for the AI generation loop (issue #1315):
-        /// feed blocking BioTypes (`TYPE-*`), scientific preflight (`SCI-*`),
-        /// and deep check (`D00*`) findings back to the model, so the
-        /// generation enforces the same biological/scientific contracts the
-        /// run gate does. Advisory findings (deep-check warnings such as
-        /// D003/D004, advisory TYPE-008/009/010, operational SCI advisories)
-        /// are not fed back (issue #1445 L3c). Off by default (syntax/
-        /// structural feedback only) — a harness-scoped opt-in for the
+        /// Contract feedback for the AI generation loop: feed blocking BioTypes
+        /// (`TYPE-*`), scientific preflight (`SCI-*`), and deep check (`D00*`)
+        /// findings back to the model, so the generation enforces the same
+        /// biological/scientific contracts the run gate does. Advisory findings
+        /// (deep-check warnings such as D003/D004, advisory TYPE-008/009/010,
+        /// operational SCI advisories) are not fed back. Off by default
+        /// (syntax/structural feedback only) — a harness-scoped opt-in for the
         /// pre-registered matched ablation.
         #[arg(long = "ai-contract-feedback")]
         ai_contract_feedback: bool,
@@ -786,7 +785,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: EnvAction,
     },
-    /// Manage per-run workspace trees created by web runs (issue #1228).
+    /// Manage per-run workspace trees created by web runs.
     ///
     /// Web create-run materializes an immutable tree per run under
     /// `workspace/users/<user_id>/runs/<run_id>/` (workflow snapshot,
@@ -797,7 +796,9 @@ pub enum Commands {
         #[command(subcommand)]
         action: RunsAction,
     },
-    /// Reformat a .oxoflow file into canonical TOML form (in place by default).
+    /// Reformat a .oxoflow file into canonical TOML form (rewrites in place by
+    /// default; strips comments and sorts sections alphabetically — pass -o to
+    /// write to another path or --check to verify without modifying).
     Format {
         #[arg(value_name = "WORKFLOW", help = "Path to the .oxoflow workflow file")]
         workflow: PathBuf,
@@ -1213,20 +1214,14 @@ pub enum EnvAction {
     List {
         #[arg(value_name = "WORKFLOW", help = "Path to the .oxoflow workflow file")]
         workflow: Option<PathBuf>,
-        #[arg(
-            long,
-            help = "Emit a machine-readable JSON document instead of text (issue #1336)"
-        )]
+        #[arg(long, help = "Emit a machine-readable JSON document instead of text")]
         json: bool,
     },
     /// Check whether a workflow's environments are ready to use.
     Check {
         #[arg(value_name = "WORKFLOW", help = "Path to the .oxoflow workflow file")]
         workflow: Option<PathBuf>,
-        #[arg(
-            long,
-            help = "Emit a machine-readable JSON document instead of text (issue #1336)"
-        )]
+        #[arg(long, help = "Emit a machine-readable JSON document instead of text")]
         json: bool,
     },
     /// Create a new environment from a spec file.
@@ -1250,16 +1245,15 @@ pub enum EnvAction {
         )]
         backend: Option<String>,
     },
-    /// Inspect and clean up the shared environment store (issue #904).
+    /// Inspect and clean up the shared environment store.
     ///
     /// OPT-IN: set OXO_FLOW_ENV_STORE to a non-empty path to activate the
     /// store. When enabled, pixi/venv environments materialize once per
     /// content key under the store root and workflow trees hold symlinks
     /// into it. GC never deletes a store dir that a checkpoint in the
-    /// CURRENT workflow directory still references (the #893 lesson) —
-    /// runs in other worktrees are protected only by the age gate, so
-    /// check --dry-run output before a real run when several worktrees
-    /// share one store.
+    /// CURRENT workflow directory still references — runs in other worktrees
+    /// are protected only by the age gate, so check --dry-run output before a
+    /// real run when several worktrees share one store.
     Gc {
         /// Only delete unreferenced store dirs untouched for at least this
         /// many days (default: 90). Store dirs referenced by checkpoints in
@@ -1281,8 +1275,7 @@ const RUNS_GC_DEFAULT_MIN_AGE_DAYS: u64 = 90;
 
 #[derive(Subcommand, Debug)]
 pub enum RunsAction {
-    /// Reclaim stale per-run workspace trees under the web workspace
-    /// (issue #1228).
+    /// Reclaim stale per-run workspace trees under the web workspace.
     ///
     /// A web run's tree is `workspace/users/<user_id>/runs/<run_id>/`.
     /// This sweeps trees whose run is terminal
@@ -1497,8 +1490,8 @@ pub enum ProvenanceAction {
         checkpoint: PathBuf,
         #[arg(
             long,
-            value_name = "KEY",
-            help = "Ed25519 signing key (64 hex characters or 32 raw bytes); required with --sign"
+            value_name = "FILE",
+            help = "Path to Ed25519 signing key file (64 hex characters or 32 raw bytes); required with --sign"
         )]
         key: Option<PathBuf>,
         #[arg(long, help = "Sign the attestation (requires --key)")]
@@ -1520,8 +1513,8 @@ pub enum ProvenanceAction {
         file: PathBuf,
         #[arg(
             long,
-            value_name = "KEY",
-            help = "Ed25519 seed file the caller trusts; a different signer is a mismatch"
+            value_name = "FILE",
+            help = "Path to Ed25519 seed file the caller trusts; a different signer is a mismatch"
         )]
         key: Option<PathBuf>,
     },

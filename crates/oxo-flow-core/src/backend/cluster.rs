@@ -5447,7 +5447,11 @@ ru_maxrss 262144\ncpu 164\n";
         );
         assert_eq!(
             crate::cluster::submit_invocation_hint(&ClusterBackend::Kubernetes, dir, None),
-            "kubectl create -f out/*.sh"
+            "kubectl create -f out/*.json"
+        );
+        assert!(
+            crate::cluster::submit_invocation_hint(&ClusterBackend::AwsBatch, dir, None)
+                .contains("for f in out/*.json")
         );
         assert!(
             crate::cluster::submit_invocation_hint(&ClusterBackend::AwsBatch, dir, None)
