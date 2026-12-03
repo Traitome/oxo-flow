@@ -56,7 +56,7 @@ open http://localhost:8080
 |---------|-------|
 | Network | `127.0.0.1:8080` by default — pass `--host 0.0.0.0` to bind all interfaces |
 | Database | SQLite (default) or PostgreSQL — see [Database Selection](#database-selection-database_url) |
-| Run execution | Backend-routed code exists for SQLite and PostgreSQL; schema bootstrap + core CRUD are CI-smoke-verified on live PostgreSQL, and a 2026-11-26 campaign measured two instances (same host and separate network namespaces), partitions, connection exhaustion, clean/crash restarts, per-user quota, and owner-lease ghost-run reconciliation. Separate physical hosts, production scale, per-query network timeouts, and database media corruption remain unvalidated. Team mode's OS-level tenant boundary is opt-in and fail-closed when requested (`OXO_FLOW_WEB_SANDBOX=landlock` for filesystem/TCP, `OXO_FLOW_WEB_ISOLATION=userns` for a per-run user + PID namespace); with neither mode set, expose it only to fully trusted workflow authors |
+| Run execution | Backend-routed code exists for SQLite and PostgreSQL; CI smoke-verifies schema bootstrap + core CRUD on live PostgreSQL. A 2026-11-26 campaign measured two instances, partitions, connection exhaustion, restarts, quota, and owner-lease recovery on one host; separate hosts, production scale, per-query timeouts, and media corruption remain unvalidated. Team mode's OS-level tenant boundary is opt-in and fail-closed (`OXO_FLOW_WEB_SANDBOX=landlock`, `OXO_FLOW_WEB_ISOLATION=userns`); with neither mode set, expose it only to fully trusted workflow authors |
 | Auth | Password env vars (`OXO_FLOW_ADMIN_PASSWORD` / `OXO_FLOW_USER_PASSWORD` / `OXO_FLOW_VIEWER_PASSWORD`) + optional ORCID/GitHub OAuth |
 | Workspace | `workspace/users/<username>/runs/<run_id>` |
 
@@ -232,22 +232,15 @@ Two constraints apply:
   image). On a build without the feature, a `postgres://` `DATABASE_URL`
   aborts startup with a clear error instead of silently falling back.
 - **Run execution**: the `StorageBackend` trait has PostgreSQL code paths
-  for run-record persistence. CI runs a live-PostgreSQL smoke test (a
-  `services: postgres` container) that verifies the schema bootstrap and
-  the core `StorageBackend` CRUD surface — users, runs, run nodes, audit
-  logs, webhook config, chat sessions — against a real server. The
-  2026-11-26 campaign additionally measured two instances on one host
-  and in separate Linux network namespaces, full and asymmetric partitions,
-  connection exhaustion, clean and crash restarts, per-user quota, and the
-  owner-lease reconciliation of a `kill -9` ghost run
-  (`docs/superpowers/audits/postgres-two-instance-2026-11-26.md`). That still
-  does NOT extend to production parity: separate physical hosts, production
-  scale, per-query network timeouts, and database media corruption remain
-  unvalidated, so test them before relying on PostgreSQL for execution
-  metadata. The runs gate is
-  backend-agnostic in behavior — any initialized storage backend passes
-  — and answers `503 RUNS_REQUIRE_STORAGE_BACKEND` only when no backend
-  was initialized at all.
+  for run-record persistence, and CI smoke-verifies schema bootstrap + core
+  CRUD against a live server. The
+  [2026-11-26 campaign](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md)
+  measured two instances, partitions, connection exhaustion, clean/crash
+  restarts, per-user quota, and owner-lease reconciliation on one host;
+  separate physical hosts, production scale, per-query timeouts, and media
+  corruption remain unvalidated. The runs gate is backend-agnostic — any
+  initialized backend passes, and `503 RUNS_REQUIRE_STORAGE_BACKEND` means no
+  backend was initialized.
 - **Tenant safety**: team/HPC authorization is not an OS or container
   execution boundary. A normal workflow can run shell commands under the
   server account and may access server environment secrets. Do not

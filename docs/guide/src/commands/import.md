@@ -195,13 +195,11 @@ As of 2026-11-27, two real-world fixtures execute on both arms and match:
 
 Both arms used the pinned `htslib_samtools:1.25` image and produced a
 byte-identical `.fai` (SHA-256 `696683592f087bb9aa2bf8cb2b9bd85df1b482c809c3770d86c9450d629d6cfe`).
-Over the eight supported fixtures the measured tally was executed 2 /
-matched 2 / drifted 0 / skipped 6. The six skips: four name a missing backend
-(three conda/mamba, one HPC modules), one source fixture is not valid DSL2 for
-the installed Nextflow engine, and one (`samtools_sort.ok.nf`) is an imported
-arm whose wildcard expansion finds no planted BAM (its source arm exits 0
-without a declared artifact). No skip is counted as a match. See
-[`import-execution-realworld-2026-11-27.md`](../../../superpowers/audits/import-execution-realworld-2026-11-27.md).
+The measured tally over the eight supported fixtures was executed 2 /
+matched 2 / drifted 0 / skipped 6; every skip is explained in the report
+(missing backends, one non-DSL2 source, one imported arm without a planted
+BAM), and no skip is counted as a match. See
+[`import-execution-realworld-2026-11-27.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/import-execution-realworld-2026-11-27.md).
 
 ```bash
 # source vs imported on identical inputs (engine binaries must be on PATH)

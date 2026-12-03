@@ -352,7 +352,7 @@ Reads are bounded: at most 1 MiB from the front of a `.fai`, BAM, or Matrix Mark
 
 All three surfaces inspect the **template** config: a path that still contains a fan-out placeholder (`{sample}.bam`) names no concrete file and is unknown. Evidence resolves relative to the workflow file's directory on the host running the command — for a cluster profile that is the submit host; remote nodes are not inspected — and not relative to `--workdir`. A path absent on that host is unknown.
 
-The per-rule provenance (authority citation, positive fixture, and mention-only negative fixture) recorded in the 2026-11 audit pins 51 rules; the adversarial fixture table now runs for all 55 rules, with the four #1471 Waves 1–2 data-inspecting advisories covered by committed synthetic fixtures and the format specifications cited above — their per-rule provenance audit is still pending. The fixture table lives in `crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs`; the historical audit is [`docs/superpowers/audits/scientific-preflight-2026-11.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md).
+The 2026-11 provenance audit pins 51 rules; the adversarial fixture table now runs for all 55 rules (the four #1471 data-inspecting advisories use committed synthetic fixtures and the cited format specifications), and their per-rule provenance audit is pending. Fixture table: `crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs`; historical audit: [`docs/superpowers/audits/scientific-preflight-2026-11.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md).
 
 #### 8. Cohort Replication Guidance (informational, no code)
 

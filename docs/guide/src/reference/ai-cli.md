@@ -454,13 +454,11 @@ Scientist Team roles around it:
 | Independent review | after generation | one small low-temperature call | a fresh evaluator instance judges the artifact against the contract; a `request_changes` verdict triggers exactly one regeneration pass with the findings |
 
 Enable it per call with `template --ai --ai-team-profile full`, or per
-project with `[ai] team_profile = "full"`. The review pass is engineered to
-be unable to regress the outcome (a regeneration replaces the draft only if
-it also validates) and approves by default — on the measured ablation it
-triggers on ~7% of runs. Full stays slightly below compact on aggregate
-gate pass while rescuing scattered hard-tier cells; compact remains the
-default and the full measurement record lives in `eval/frontier/` in the
-repository.
+project with `[ai] team_profile = "full"`. A regeneration replaces the draft
+only if it also validates; on the measured ablation it triggers on ~7% of
+runs and stays slightly below compact on aggregate gate pass while rescuing
+scattered hard-tier cells. Compact remains the default; the measurement
+record is in `eval/frontier/`.
 
 ### Environment Variables
 
@@ -867,7 +865,7 @@ If you see rate limit errors, wait a few seconds and retry. For production use, 
 |-------|----------|--------|
 | Phase 1 | AI template generation | Implemented but unproven |
 | Phase 2 | AI dry-run + validate analysis | Implemented but unproven |
-| Phase 3 | AI error recovery (`--ai-recover`) | Prototype / partial-file replacement refused and fix written atomically with a `.bak` guard; rerun still unverified |
+| Phase 3 | AI error recovery (`--ai-recover`) | Prototype; the verified-repair loop (atomic patch, `--resume-failed` rerun, checkpoint `repair_record`) and its 6/13 seeded-campaign result are documented in the Vision/ROADMAP |
 | Phase 4 | Scope-level AI config, AI plugin types (trait surface only — no loader, see `oxo_flow_ai::plugin`) | Prototype / workflow-scoped policy is not fully enforced |
 | Phase 5 | MCP/Skill ecosystem | Prototype / generic MCP token release is origin-gated via `OXO_FLOW_MCP_TRUSTED_ORIGINS` and model-initiated outbound fetches require a data-release decision (`OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS` pre-authorizes exact origins; non-interactive sessions refuse) (see [custom skills](custom-skills.md)) |
 | Phase 6 | Workflow explanation (`ai explain`) | Implemented but unproven |

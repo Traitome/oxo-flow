@@ -4,7 +4,9 @@ oxo-flow's AI surfaces (tool lookup, `template --ai` workflow generation,
 and `ai explain`) are evaluated with a self-contained benchmark in the
 `eval/` directory of the repository; `report --ai` interpretation has its
 own seeded-failure benchmark under `eval/interpretation/`. `--ai-recover`
-repair application remains prototype/blocked (ROADMAP Stage 12.3). The
+repair is prototype-grade: the verified-repair loop (atomic patch,
+`--resume-failed` rerun, checkpoint `repair_record`) and its 6/13
+seeded-campaign result are documented in the Vision and ROADMAP (Stage 12.3). The
 judge is oxo-flow's own fresh knowledge base plus its own validators
 (`validate`, `lint`) — a closed loop an external MCQ benchmark cannot
 provide.
@@ -128,8 +130,9 @@ TYPE-008/009/010, and operational SCI advisories — are not fed back, issue
 (`validate`, `dry-run`, `lint`; exit code only), (b) gates plus a
 normalized named-tool fidelity check, and (c) gates + fidelity plus the
 v2 method guard that rejects a declared wrong method (the audit-identified
-`bwa` for whole-genome bisulfite sequencing). Layer (c) is the primary
-outcome; no LLM judge is used, and none of the layers certifies scientific
+`bwa` for whole-genome bisulfite sequencing). For the v2 fixture, layer (c) was the primary outcome; the v3 fixture adds
+layer (d) (`gates_fidelity_method_steps_method_guard`), which is its primary
+outcome. No LLM judge is used, and none of the layers certifies scientific
 or execution correctness. Arm B and Arm C differ by the engine feedback
 toggle, not a label.
 
@@ -147,3 +150,9 @@ python3 eval/frontier/run_eval.py --variants unconstrained,syntax-only,full-cont
 
 See `eval/frontier/README.md` for the full method, price-table
 configuration, and known limitations.
+
+### Campaign results
+
+- v1 development set (2026-11-28): Arm A `unconstrained` 0/108, Arm B `syntax-only` 92/108, Arm C `full-contract` 49/108; the C failures were one provider outage, and the intents are not held out ([report](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-governed-2026-11-28.md)).
+- v2 development set (2026-11-29/30): A 0/99, B 72/99, C 71/99 at layer (c); B vs C exact p = 1.0 ([report](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md)).
+- v3 held out, three providers (2026-12-01/02, 648 cells): A 0/198, B 89/198, C 74/198 at layer (d); no per-provider B-vs-C contrast was significant (Holm), the pooled secondary was p = 0.0315, and engine-arm failures were dominated by provider infrastructure, so these are not capability estimates ([report](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md), [stable-provider plan](https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md)).

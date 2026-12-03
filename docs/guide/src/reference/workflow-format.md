@@ -58,7 +58,7 @@ reference_dir = "..."   # Optional: base directory for auto-derived reference pa
 [[reference_db]]    # Optional: tracked reference database versions
 [citation]          # Optional: citation metadata (DOI, authors, etc.)
 [ai]                # Optional: AI companion settings (provider, model, skills activation — see the AI CLI reference)
-[plugins]           # Optional: plugin configuration
+[plugins]           # Optional: plugin configuration (parsed but not executed in v0.32.0; see Plugin System)
 [webhook]           # Optional: workflow-level webhook notifications
 [engine]            # Optional: disk-pressure guard + scratch routing + protected data trees + placeholder gate
 ```

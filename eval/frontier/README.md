@@ -263,7 +263,7 @@ success layer is layer (d) `gates_fidelity_method_steps_method_guard`
 (named-tool fidelity + the declared method steps + the narrow method
 guard); the v3 freeze is
 [`GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md`](GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md).
-**No v3 campaign has run yet.**
+The v3 campaign completed on 2026-12-02 (648 cells): the per-provider Arm B vs Arm C primary was null (exact p = 0.1460 / 0.4545 / 0.3018, Holm non-significant), and its engine-arm failures were dominated by provider infrastructure, so the ITT rates are not capability estimates. The report is `docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md`; a stable-provider rerun is planned in `GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`.
 
 The default for new campaigns is intent set **v2**
 ([`intents-v2.json`](intents-v2.json)); [`intents.json`](intents.json) is
