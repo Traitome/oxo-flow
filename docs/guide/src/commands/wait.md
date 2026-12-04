@@ -78,7 +78,7 @@ present) is `"running"`, `"succeeded"`, `"failed"`, or `"unknown"`.
 - An empty (zero-byte) checkpoint is not a run: `wait` reports no-run (4)
   rather than success.
 - Checkpoint reads are stat-first and size-capped
-  (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 256 MiB): a non-regular file at
+  (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a non-regular file at
   the checkpoint path (FIFO/socket/device) is refused without being opened,
   so a pre-planted FIFO cannot hang the poll loop; an over-cap file surfaces
   as a `CHECKPOINT` error like any other unreadable checkpoint.
