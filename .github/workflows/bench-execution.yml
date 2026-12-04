@@ -16,9 +16,8 @@ name: Bench Execution
 # the same runner instance, so a wall-time comparison is never contaminated
 # by runner-to-runner hardware variation. Cross-run baseline artifacts are
 # deliberately not supported here: a downloaded result was measured on
-# another host, and the policy treats that comparison as report-only — with
-# only ~12 cells per side there is no reason to cache a baseline that cannot
-# gate.
+# another host and must not gate — with only ~12 cells per side there is
+# nothing worth caching that cannot be re-measured in-job.
 #
 # The gate evaluates benches/execution/thresholds.json: structural guards
 # (non-vacuity, negative control, reported ratio) gate whenever the job
@@ -104,13 +103,11 @@ jobs:
           else
             BASELINE_REF_RESOLVED="$BASELINE_REF"
           fi
-          REPORT_ONLY_EFF="${REPORT_ONLY:-false}"
           if [ -z "$BASELINE_REF_RESOLVED" ]; then
-            echo "::warning::No v* release tag reachable from the candidate; measuring the candidate against itself as a report-only noise-floor run."
+            echo "::warning::No v* release tag reachable from the candidate; a noise-floor candidate-only run (regression entries report as SKIPPED)."
             BASELINE_REF_RESOLVED="$CANDIDATE_REF (same commit)"
             BASELINE_SHA="$CANDIDATE_SHA"
             SAME_COMMIT=true
-            REPORT_ONLY_EFF=true
           else
             BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF_RESOLVED}^{commit}")
             SAME_COMMIT=false
@@ -122,7 +119,6 @@ jobs:
             echo "baseline_short=${BASELINE_SHA:0:12}"
             echo "baseline_ref=$BASELINE_REF_RESOLVED"
             echo "same_commit=$SAME_COMMIT"
-            echo "report_only=$REPORT_ONLY_EFF"
           } >> "$GITHUB_OUTPUT"
           echo "candidate: $CANDIDATE_REF @ $CANDIDATE_SHA"
           echo "baseline: $BASELINE_REF_RESOLVED @ $BASELINE_SHA"
@@ -137,22 +133,26 @@ jobs:
           ./bench-execution-candidate-oxo-flow --version
 
       - name: Check out the baseline
+        if: steps.refs.outputs.same_commit != 'true'
         run: |
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/baseline-src" "${{ steps.refs.outputs.baseline_sha }}"
 
       - name: Build the baseline release binary
         id: baseline_build
+        # A same-commit noise-floor run has no separate baseline to build.
+        if: steps.refs.outputs.same_commit != 'true'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
         run: |
           set -euo pipefail
           # A tag that predates the harness or the CLI crate cannot provide a
-          # baseline; the comparison degrades to report-only with a warning,
+          # baseline; the job then measures the candidate only, structural
+          # guards still gate, and the regression entries report as SKIPPED —
           # mirroring how bench.yml's inventory simply measures fewer targets
           # on older tags.
           if [ ! -f "$RUNNER_TEMP/baseline-src/benches/execution/suite.py" ]; then
-            echo "::warning::Baseline ${{ steps.refs.outputs.baseline_ref }} predates benches/execution; no execution-scaling baseline exists. Report-only run."
+            echo "::warning::Baseline ${{ steps.refs.outputs.baseline_ref }} predates benches/execution; no execution-scaling baseline exists. Candidate-only run (regression entries SKIPPED)."
             echo "available=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
