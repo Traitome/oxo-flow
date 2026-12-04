@@ -910,6 +910,12 @@ def evaluate_assertion(
                 "detail": f"{cell['name']}.{field} is absent (unknown, never zero)",
             }
         limit = assertion.get("max_bytes", assertion.get("max_ms"))
+        if limit is None:
+            return {
+                "id": aid,
+                "status": "FAIL",
+                "detail": f"{kind} needs max_bytes or max_ms",
+            }
         if value > limit:
             return {
                 "id": aid,
