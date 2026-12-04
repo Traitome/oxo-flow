@@ -23,12 +23,20 @@
       "note": "The N=1000/N=100 per-rule ratio is the documented superlinear observation (issue #1520); it must stay reported, not hidden."
     },
     {
-      "id": "opt02-noisy-checkpoint-cap-EXAMPLE-DISABLED",
+      "id": "opt02-noisy-checkpoint-cap",
       "type": "checkpoint_bytes_max",
-      "cell": "chain-noisy-N200",
-      "max_bytes": 1200000,
-      "enabled": false,
-      "note": "OPT-02 hook (inline tails make this ~13.4 MB at N=200 today): with sidecar tails the noisy checkpoint should approach the quiet baseline (~0.25 MB at N=200) plus <=4 KiB per-rule inline excerpts. Enable and re-pin when OPT-02 lands."
+      "cell": "chain-noisy-N1000",
+      "max_bytes": 6000000,
+      "enabled": true,
+      "note": "OPT-02 acceptance (issue #1520): the noisy 1000-rule checkpoint must stay at the quiet baseline (~1.2 MB) plus the <=4 KiB/rule inline excerpt; measured 3.52 MB with the sidecar fix on the OPT-02 evidence host, versus ~64-128 MB projected inline. The full 64 KiB/rule tails live in per-run sidecars under .oxo-flow/rule-logs/ (bounded by 2 x rules x OXO_FLOW_OUTPUT_TAIL_BYTES)."
+    },
+    {
+      "id": "opt02-noisy-per-rule-wall-cap",
+      "type": "per_rule_ms_max",
+      "cell": "chain-noisy-N1000",
+      "max_ms": 100,
+      "enabled": true,
+      "note": "OPT-02 acceptance: per-rule cost of the noisy chain must stay within ~2x the quiet chain at N=1000 (measured 56.8 ms vs 48.1 ms quiet = 1.18x on the OPT-02 evidence host; the pin is ~2x quiet plus same-host noise)."
     },
     {
       "id": "opt03-quiet-per-rule-wall-EXAMPLE-DISABLED",
@@ -71,7 +79,7 @@
       "id": "noisy-per-rule-wall-vs-baseline",
       "type": "regression_max_ratio",
       "metric": "per_rule_ms",
-      "cells": ["chain-noisy-N100", "chain-noisy-N200"],
+      "cells": ["chain-noisy-N100", "chain-noisy-N200", "chain-noisy-N1000"],
       "max_ratio": 1.75
     },
     {

@@ -117,12 +117,13 @@ MATRIX: list[Cell] = [
     Cell("fanout-N1000-j1", "fanout", 1000, 1),
     Cell("fanout-N1000-j4", "fanout", 1000, 4),
     Cell("fanout-N1000-j8", "fanout", 1000, 8),
-    # Noisy variant: 64 KiB stderr per rule — the OPT-02 workload. N is
-    # deliberately bounded to {100, 200}, the issue's own [synthetic]
-    # baseline shapes (OPT-02: "N=100 27.63 s vs 3.47 s; N=200 105.00 s vs
-    # 8.46 s"); the inline-tail write amplification is quadratic, so an
-    # N=1000 noisy cell would dominate the whole matrix and is left to the
-    # OPT-02 PR to add once the sidecar fix lands.
+    # Noisy variant: 64 KiB stderr per rule — the OPT-02 workload. N=100/200
+    # are the issue's own [synthetic] baseline shapes (OPT-02: "N=100
+    # 27.63 s vs 3.47 s; N=200 105.00 s vs 8.46 s"). N=1000 was added by the
+    # OPT-02 PR (sidecar tails): with inline 64 KiB tails the checkpoint
+    # alone projected to ~64–128 MB and the cell dominated the matrix, so it
+    # was deliberately withheld until the sidecar fix landed — it is now
+    # the cell the OPT-02 acceptance assertion pins.
     Cell(
         "chain-noisy-N100",
         "noisy",
@@ -136,6 +137,13 @@ MATRIX: list[Cell] = [
         200,
         1,
         note="64 KiB stderr per rule; issue #1520 OPT-02 workload",
+    ),
+    Cell(
+        "chain-noisy-N1000",
+        "noisy",
+        1000,
+        1,
+        note="64 KiB stderr per rule; OPT-02 acceptance cell (sidecar tails)",
     ),
     # 8 MiB-intermediate variant: every rule writes an 8 MiB file. Bounded
     # to N in {100, 200} (~0.8 GB / ~1.6 GB of scratch) per the issue's
