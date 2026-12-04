@@ -1600,17 +1600,12 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
         };
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
         ticker.tick().await; // fire immediately, then every 5s
-        // The sampler is the only writer of metrics.jsonl, so counting the
-        // pre-existing lines once lets append_metrics skip the O(file)
-        // read+rewrite on every tick and only trim at the 2000-line cap.
-        let mut metrics_lines: usize = tokio::fs::read_to_string(workdir.join("metrics.jsonl"))
-            .await
-            .map(|content| content.lines().count())
-            .unwrap_or(0);
         // The workdir is rule-writable: a pre-planted FIFO at metrics.jsonl
-        // must not hang the sampler's opens below (issue #735) — the file
-        // is only ever written by this sampler, so bail if it exists as a
-        // non-regular file.
+        // must not hang the sampler's reads/opens below (issue #735) — the
+        // file is only ever written by this sampler, so stat it FIRST and
+        // bail if it exists as a non-regular file. This gate must precede the
+        // line-count read below, which would itself block on a writer-less
+        // FIFO (issue #1520 OPT-05).
         if tokio::fs::metadata(workdir.join("metrics.jsonl"))
             .await
             .map(|m| !m.is_file())
@@ -1621,6 +1616,24 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
             );
             return;
         }
+        // The sampler is the only writer of metrics.jsonl, so counting the
+        // pre-existing lines once lets append_metrics skip the O(file)
+        // read+rewrite on every tick and only trim at the 2000-line cap.
+        // The stat gate above already screened out non-regular files; the
+        // size check here bounds the read (issue #1520 OPT-05): a retry
+        // deliberately reuses the predecessor workdir, so a rule-planted
+        // oversized *regular* metrics.jsonl must not be slurped whole at
+        // startup. Anything larger than the trim window is counted at-cap,
+        // which sends the first append straight down the bounded trim path
+        // (newest MAX_METRICS_LINES lines inside the window) instead.
+        let metrics_path = workdir.join("metrics.jsonl");
+        let mut metrics_lines: usize = match tokio::fs::metadata(&metrics_path).await {
+            Ok(meta) if meta.len() > METRICS_WINDOW_BYTES => MAX_METRICS_LINES,
+            _ => tokio::fs::read_to_string(&metrics_path)
+                .await
+                .map(|content| content.lines().count())
+                .unwrap_or(0),
+        };
         loop {
             ticker.tick().await;
             // Resolved once at spawn (same backend as the log tailer).
@@ -1648,15 +1661,25 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
     });
 }
 
+/// Sampler cap: at most the newest 2000 samples (≈2.7 h at 5 s ticks) are
+/// kept in `metrics.jsonl` so long runs cannot grow the file unboundedly.
+const MAX_METRICS_LINES: usize = 2000;
+
+/// Read bound for `metrics.jsonl` (issue #1520 OPT-05): the tail window
+/// [`append_metrics`] trims from, and the startup line-count read bound in
+/// [`spawn_resource_sampler`]. Far larger than [`MAX_METRICS_LINES`] sample
+/// lines (~90 B each) can occupy, so the newest [`MAX_METRICS_LINES`] lines
+/// are always inside it.
+const METRICS_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
+
 /// Append one sample to `workdir/metrics.jsonl`, keeping at most the last
-/// 2000 lines (≈2.7 h at 5 s ticks) so long runs cannot grow the file
-/// unboundedly. Returns the number of lines now in the file.
+/// [`MAX_METRICS_LINES`] lines (≈2.7 h at 5 s ticks) so long runs cannot grow
+/// the file unboundedly. Returns the number of lines now in the file.
 ///
 /// `existing_lines` is the caller's running count (the sampler is the sole
 /// writer): below the cap this is an O(1) append; the read +
 /// truncate-rewrite only runs once the cap is actually reached.
 async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: usize) -> usize {
-    const MAX_METRICS_LINES: usize = 2000;
     let path = workdir.join("metrics.jsonl");
 
     // Gate every tick, not just sampler startup: a rule could swap a
@@ -1701,7 +1724,15 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
     }
 
     // Over the cap: trim to the newest MAX_METRICS_LINES and rewrite once.
-    let content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    // Bound the read (issue #1520 OPT-05): the workdir is rule-writable, so a
+    // pre-planted oversized regular file at metrics.jsonl must not be
+    // buffered whole here. The METRICS_WINDOW_BYTES tail window is far
+    // larger than MAX_METRICS_LINES sample lines (~90 B each) can occupy, so
+    // the newest MAX_METRICS_LINES are always inside it; a non-regular file
+    // was already screened out by the gate above, and read_tail_bounded also
+    // gates on is_regular_file. Reuses the existing bounded tail reader (no
+    // retype).
+    let content = checkpoint_status::read_tail_bounded(&path, METRICS_WINDOW_BYTES);
     let mut lines: Vec<&str> = content.lines().collect();
     lines.push(line);
     let keep = if lines.len() > MAX_METRICS_LINES {

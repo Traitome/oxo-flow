@@ -129,10 +129,14 @@ pub async fn notify_terminal(run_id: &str, final_state: &str) {
     let workflow_name = workflow_name.unwrap_or_else(|| "pipeline".to_string());
 
     // Rule counts from the engine's checkpoint (single source of truth).
+    // Webhook delivery is best-effort, so a missing or unreadable checkpoint
+    // degrades to zero counts rather than failing the notification
+    // (issue #1520 OPT-05).
     let nodes = crate::domains::execution::checkpoint_status::load_node_statuses(
         std::path::Path::new(workdir.as_deref().unwrap_or("")),
         &run_status,
-    );
+    )
+    .unwrap_or_default();
     let succeeded = nodes
         .iter()
         .filter(|n| n.status == crate::domains::execution::types::NodeStatus::Success)

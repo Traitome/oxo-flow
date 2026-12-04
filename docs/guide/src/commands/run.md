@@ -1227,6 +1227,16 @@ instead of being reported up to date (`run --verify-outputs` applies the same
 check to a plain run).
 See [Output manifests and strict resume verification](#output-manifests-and-strict-resume-verification).
 
+Reading the checkpoint back is stat-first and size-capped
+(`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 256 MiB): a path that exists but is
+not a regular file — a FIFO, socket, or device, where opening a writer-less
+FIFO would block forever — is refused without being opened, and a regular
+file over the cap is rejected with its size and the cap named instead of
+being buffered whole only to fail parsing. A missing checkpoint keeps its
+historical behavior. Every checkpoint reader shares the gate: `run`/`resume`
+replay, `status`, `wait`, `report`, `repair`, and the web run-monitor
+endpoints.
+
 On a **cluster** run the checkpoint also carries each accepted scheduler job
 id plus the run's profile/backend, so `oxo-flow resume` does not blindly
 re-run a rule whose job may still be live: it re-attaches through the

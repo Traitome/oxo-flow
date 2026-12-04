@@ -329,6 +329,13 @@ carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
 document shape across `validate`, `lint`, `dry-run`, and `status`.
 
+The read itself is stat-first and size-capped
+(`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 256 MiB): a path that exists but is
+not a regular file (a FIFO, socket, or device — opening a writer-less FIFO
+would block forever) is refused without being opened, and a regular file over
+the cap is rejected with its size and the cap named — each as a `CHECKPOINT`
+error, never a hang or a whole-file slurp.
+
 ---
 
 ## Checkpoint File Format
