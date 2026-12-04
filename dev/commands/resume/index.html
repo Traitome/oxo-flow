@@ -4797,6 +4797,11 @@ empty stdout.</p>
 <ul>
 <li>The checkpoint stores a reference to the original workflow file path.
   If the workflow was moved or renamed, resume will fail with a clear error.</li>
+<li>Checkpoint reads are stat-first and size-capped
+  (<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 256 MiB): a path that exists but
+  is not a regular file (a FIFO, socket, or device) is refused without being
+  opened, and an over-cap file is rejected with its size and the cap named —
+  never buffered whole just to fail parsing.</li>
 <li>The recorded working directory is shown as <code>Workdir:</code> before execution.
   <code>--workdir</code> overrides it (e.g. when the project directory was moved).</li>
 <li><code>oxo-flow run</code> automatically resumes from the checkpoint if one exists.

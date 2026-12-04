@@ -4383,6 +4383,11 @@ present) is <code>"running"</code>, <code>"succeeded"</code>, <code>"failed"</co
   entries are reported as <code>stale_failed</code>, not failures.</li>
 <li>An empty (zero-byte) checkpoint is not a run: <code>wait</code> reports no-run (4)
   rather than success.</li>
+<li>Checkpoint reads are stat-first and size-capped
+  (<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 256 MiB): a non-regular file at
+  the checkpoint path (FIFO/socket/device) is refused without being opened,
+  so a pre-planted FIFO cannot hang the poll loop; an over-cap file surfaces
+  as a <code>CHECKPOINT</code> error like any other unreadable checkpoint.</li>
 <li>For legacy runs without a status file, the checkpoint supplies the
   rule-level reconciliation: a checkpoint whose <code>running</code> set is non-empty
   means the run died before completing those rules; a <code>failed_rules</code> entry

@@ -4010,6 +4010,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#checkpoint-read-gates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint read gates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#report-visualization" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5643,6 +5654,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#checkpoint-read-gates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint read gates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#report-visualization" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7112,7 +7134,7 @@ page. Each item carries <code>dry_run</code> — see <a href="#run-detail">Run D
 <h3 id="run-status">Run Status<a class="headerlink" href="#run-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>GET /api/runs/{id}/status
 </span></code></pre></div>
-Real-time status: <code>{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }</code>. A rule that did not run — when-gated off (<code>when_verdicts == false</code>) or abort-cancelled (<code>rule_runs</code> status <code>cancelled</code>, which records no set membership) — is surfaced as <code>skipped</code>, never as a forever-<code>pending</code> node.</p>
+Real-time status: <code>{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }</code>. A rule that did not run — when-gated off (<code>when_verdicts == false</code>) or abort-cancelled (<code>rule_runs</code> status <code>cancelled</code>, which records no set membership) — is surfaced as <code>skipped</code>, never as a forever-<code>pending</code> node. An existing-but-unreadable checkpoint answers <code>400 INVALID_CHECKPOINT</code> — see <a href="#checkpoint-read-gates">Checkpoint read gates</a>.</p>
 <p>Timing guarantees for <code>nodes[]</code>: a terminal node that actually executed (<code>success</code>, <code>failed</code>, or run-level <code>cancelled</code>) reports <code>started_at</code> (RFC 3339 UTC) and <code>duration_ms</code> from the checkpoint's <code>rule_runs</code> start/end pair — completed rules pair the recorded start with their benchmark wall time; failed and cancelled rules derive the duration from the pair. Both fields are <code>null</code> when the underlying data genuinely does not exist: <code>pending</code>, <code>running</code>, <code>skipped</code>, synthetic "outputs up-to-date" completions (the rule did not execute in this run), and checkpoints written by engines predating the timestamp fields. The one legacy exception is a <code>success</code> node from an old checkpoint that recorded a benchmark but no start: it keeps the real <code>duration_ms</code> with <code>started_at: null</code> rather than fabricating a start.</p>
 <h3 id="dag-status">DAG Status<a class="headerlink" href="#dag-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>GET /api/runs/{id}/dag-status
@@ -7191,6 +7213,30 @@ The deterministic report object the report page renders: run identity, node stat
 Answers from the deterministic report (pattern matching over failed nodes, durations, file tree) — not an LLM call. Returns the answer string. On a failed run, EVERY question answers from the failure data (rule, exit code, bounded stderr excerpt — falling back to the stdout tail when stderr is empty) — never a completion claim.</p>
 <h3 id="run-status-exit-codes-and-failure-tails">Run Status exit codes and failure tails<a class="headerlink" href="#run-status-exit-codes-and-failure-tails" title="Permanent link">#</a></h3>
 <p><code>GET /api/runs/{id}/status</code>, <code>/dag-status</code>, and <code>/instances</code> populate <code>exit_code</code> and the terminal timing fields from the checkpoint's <code>rule_runs</code> records: a rule whose record carries a code (a completed rule's <code>0</code>, or a failure's recorded code) reports it, plus bounded <code>stderr_tail</code> and <code>stdout_tail</code> on failed nodes (some tools print their root cause on stdout). A rule the engine settled <strong>without</strong> an accounting record — a synthetic up-to-date row, a pre-upgrade checkpoint, or cluster accounting a backend could not settle — reports <code>exit_code: null</code>: unknown is never rendered as a fabricated <code>0</code>, and the monitor shows <code>-</code>. The AI monitor (<code>/ai-status</code>) receives the same tails and classifies failures through the shared <code>DiagnosticsEngine</code> pattern table before falling back to exit-code-only signatures; its alerts carry a stable <code>alert_id</code> for cross-poll dedup. The AI chat <code>get_run_status</code> tool carries the same fields.</p>
+<h3 id="checkpoint-read-gates">Checkpoint read gates<a class="headerlink" href="#checkpoint-read-gates" title="Permanent link">#</a></h3>
+<p>Every run-monitor endpoint loads the run's checkpoint through the engine's
+stat-first, size-capped reader (cap <code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default
+256 MiB). A checkpoint that <strong>does not exist</strong> is a run that never started
+and keeps the historical contract: <code>/status</code>, <code>/dag-status</code>, and the other
+read endpoints answer their normal empty 200. A checkpoint that <strong>exists but
+cannot be trusted</strong> is never opened or buffered: a non-regular file (a
+pre-planted FIFO, socket, or device — <code>open</code> on a writer-less FIFO would
+block a polled endpoint forever), a file over the read cap, and corrupt JSON
+all answer <code>400 INVALID_CHECKPOINT</code> with the message
+<code>run checkpoint could not be read: …</code> (the structured
+<code>{code, message, detail, suggestion}</code> format). The mapping applies to
+<code>GET /api/runs/{id}/status</code>, <code>/dag-status</code>, <code>/diagnostics</code>, <code>/instances</code>,
+<code>/ai-status</code>, <code>POST /api/runs/{id}/report/visualize</code>,
+<code>POST /api/runs/{id}/retry</code>, and <code>POST /api/ai/explain</code>; the AI chat
+<code>get_run_status</code> tool raises the same condition as a tool error. Two consumers deliberately degrade instead of
+failing: the run report (an unreadable checkpoint contributes empty
+diagnostics — the report stays infallible) and terminal webhook delivery
+(best-effort; rule counts fall back to zero). The resolved-workflow snapshot
+read behind the monitor endpoints
+(<code>&lt;workdir&gt;/.oxo-flow/resolved-workflow.oxoflow</code>) is gated the same way
+(regular file, 16 MiB cap) but falls back <strong>silently</strong>: a non-regular or
+oversized snapshot makes the endpoint use the run row's host snapshot — the
+documented source for staged-include runs — instead of erroring.</p>
 <h3 id="report-visualization">Report Visualization<a class="headerlink" href="#report-visualization" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/visualize
 </span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>Content-Type: application/json
