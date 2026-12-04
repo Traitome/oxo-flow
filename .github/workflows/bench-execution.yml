@@ -1,0 +1,227 @@
+name: Bench Execution
+
+# Real-execution scaling gate (issue #1520 OPT-01): benches/execution/suite.py
+# drives the RELEASE oxo-flow binary over a frozen matrix (quiet chain,
+# fan-out x -j, noisy stderr tails, 8 MiB intermediates, all-skipped negative
+# control) and records wall/user/sys, peak RSS, checkpoint size, the
+# .oxo-flow/ footprint, and the per-rule N-large/N-small ratios.
+#
+# Deliberately NOT part of per-PR CI (same policy as bench.yml): the full
+# matrix takes minutes of wall-clock measurement on top of two release
+# builds, and shared-hosted runners make wall times noisy. It runs weekly
+# and on demand.
+#
+# Same-host baseline policy (mirrors bench.yml): the baseline (latest v*
+# release tag) and the candidate are built AND measured in the SAME job on
+# the same runner instance, so a wall-time comparison is never contaminated
+# by runner-to-runner hardware variation. Cross-run baseline artifacts are
+# deliberately not supported here: a downloaded result was measured on
+# another host and must not gate — with only ~12 cells per side there is
+# nothing worth caching that cannot be re-measured in-job.
+#
+# The gate evaluates benches/execution/thresholds.json: structural guards
+# (non-vacuity, negative control, reported ratio) gate whenever the job
+# runs; regression entries compare candidate per-rule wall against the
+# same-job baseline and are reported as SKIPPED (not failures) when no
+# baseline exists — a baseline tag that predates the harness, or a
+# same-commit noise-floor run. An explicit report_only dispatch input
+# downgrades the whole check to report-only.
+
+on:
+  schedule:
+    # Weekly, Monday 05:51 UTC (offset from bench.yml's 04:17).
+    - cron: "51 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      candidate_ref:
+        description: "Candidate git ref (branch, tag, or SHA) to benchmark"
+        required: false
+        default: main
+      baseline_ref:
+        description: "Baseline git ref. Empty = latest v* release tag reachable from the candidate"
+        required: false
+        default: ""
+      report_only:
+        description: "Compute and report without failing the job"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-execution-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CANDIDATE_REF: ${{ github.event.inputs.candidate_ref || 'main' }}
+  BASELINE_REF: ${{ github.event.inputs.baseline_ref || '' }}
+  REPORT_ONLY: ${{ github.event.inputs.report_only || 'false' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  execution-scaling:
+    name: Real-execution scaling matrix
+    runs-on: ubuntu-latest
+    # Two release builds + two matrix runs; generous but bounded.
+    timeout-minutes: 150
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE_REF }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install the candidate's pinned Rust toolchain
+        # Both sides build and run under the SAME toolchain (the candidate's
+        # rust-toolchain.toml channel), mirroring bench.yml.
+        run: |
+          set -euo pipefail
+          TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | head -1)
+          if [ -z "$TOOLCHAIN" ]; then
+            echo "::error::rust-toolchain.toml has no channel"
+            exit 1
+          fi
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "Pinned toolchain for both sides: $TOOLCHAIN"
+
+      - name: Resolve candidate and baseline refs
+        id: refs
+        run: |
+          set -euo pipefail
+          CANDIDATE_SHA=$(git rev-parse HEAD)
+          if [ -z "${BASELINE_REF:-}" ]; then
+            BASELINE_REF_RESOLVED=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          else
+            BASELINE_REF_RESOLVED="$BASELINE_REF"
+          fi
+          if [ -z "$BASELINE_REF_RESOLVED" ]; then
+            echo "::warning::No v* release tag reachable from the candidate; a noise-floor candidate-only run (regression entries report as SKIPPED)."
+            BASELINE_REF_RESOLVED="$CANDIDATE_REF (same commit)"
+            BASELINE_SHA="$CANDIDATE_SHA"
+            SAME_COMMIT=true
+          else
+            BASELINE_SHA=$(git rev-parse --verify "${BASELINE_REF_RESOLVED}^{commit}")
+            SAME_COMMIT=false
+          fi
+          {
+            echo "candidate_sha=$CANDIDATE_SHA"
+            echo "candidate_short=${CANDIDATE_SHA:0:12}"
+            echo "baseline_sha=$BASELINE_SHA"
+            echo "baseline_short=${BASELINE_SHA:0:12}"
+            echo "baseline_ref=$BASELINE_REF_RESOLVED"
+            echo "same_commit=$SAME_COMMIT"
+          } >> "$GITHUB_OUTPUT"
+          echo "candidate: $CANDIDATE_REF @ $CANDIDATE_SHA"
+          echo "baseline: $BASELINE_REF_RESOLVED @ $BASELINE_SHA"
+
+      - name: Build the candidate release binary
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p oxo-flow-cli
+          cp "${CARGO_TARGET_DIR}/release/oxo-flow" bench-execution-candidate-oxo-flow
+          ./bench-execution-candidate-oxo-flow --version
+
+      - name: Check out the baseline
+        if: steps.refs.outputs.same_commit != 'true'
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/baseline-src" "${{ steps.refs.outputs.baseline_sha }}"
+
+      - name: Build the baseline release binary
+        id: baseline_build
+        # A same-commit noise-floor run has no separate baseline to build.
+        if: steps.refs.outputs.same_commit != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench-target
+        run: |
+          set -euo pipefail
+          # A tag that predates the harness or the CLI crate cannot provide a
+          # baseline; the job then measures the candidate only, structural
+          # guards still gate, and the regression entries report as SKIPPED —
+          # mirroring how bench.yml's inventory simply measures fewer targets
+          # on older tags.
+          if [ ! -f "$RUNNER_TEMP/baseline-src/benches/execution/suite.py" ]; then
+            echo "::warning::Baseline ${{ steps.refs.outputs.baseline_ref }} predates benches/execution; no execution-scaling baseline exists. Candidate-only run (regression entries SKIPPED)."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -f "$RUNNER_TEMP/baseline-src/crates/oxo-flow-cli/Cargo.toml" ]; then
+            echo "::warning::Baseline has no oxo-flow-cli crate; cannot build a baseline binary."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          (cd "$RUNNER_TEMP/baseline-src" && cargo build --locked --release -p oxo-flow-cli)
+          cp "${CARGO_TARGET_DIR}/release/oxo-flow" bench-execution-baseline-oxo-flow
+          ./bench-execution-baseline-oxo-flow --version
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Measure the candidate matrix
+        run: |
+          set -euo pipefail
+          mkdir -p bench-results
+          python3 benches/execution/suite.py run \
+            --oxo-flow bench-execution-candidate-oxo-flow \
+            --output bench-results/candidate.json
+
+      - name: Measure the baseline matrix
+        # Same-commit noise-floor runs skip the second matrix: regression
+        # entries then report as SKIPPED instead of self-comparing.
+        if: steps.baseline_build.outputs.available == 'true' && steps.refs.outputs.same_commit != 'true'
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/baseline-src/benches/execution/suite.py" run \
+            --oxo-flow bench-execution-baseline-oxo-flow \
+            --output bench-results/baseline.json
+
+      - name: Apply the thresholds policy
+        # Structural guards (non-vacuity, negative control, reported ratio)
+        # gate whenever the job runs; only the regression entries depend on
+        # a measured baseline, and `check` reports them as SKIPPED when no
+        # baseline exists. --report-only comes solely from the dispatch
+        # input.
+        env:
+          BASELINE_MEASURED: ${{ steps.baseline_build.outputs.available }}
+          SAME_COMMIT_BASELINE: ${{ steps.refs.outputs.same_commit }}
+        run: |
+          set -euo pipefail
+          baseline_args=()
+          if [ "${BASELINE_MEASURED:-false}" = "true" ] && [ "${SAME_COMMIT_BASELINE:-false}" != "true" ]; then
+            baseline_args+=(--baseline bench-results/baseline.json)
+          fi
+          extra=()
+          if [ "${REPORT_ONLY:-false}" = "true" ]; then
+            extra+=(--report-only)
+          fi
+          set +e
+          python3 benches/execution/suite.py check \
+            --results bench-results/candidate.json \
+            "${baseline_args[@]}" \
+            "${extra[@]}" > bench-results/report.md 2>&1
+          status=$?
+          set -e
+          cat bench-results/report.md
+          cat bench-results/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload results and report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-execution-${{ steps.refs.outputs.candidate_short }}
+          path: |
+            bench-results/candidate.json
+            bench-results/baseline.json
+            bench-results/report.md
+          if-no-files-found: warn
+          retention-days: 90

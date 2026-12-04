@@ -1,4 +1,4 @@
-.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
+.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
 ## Run all local CI quality-gate checks. Same gates as the "Test" job in
 ## ci.yml, but the invocations are not identical: `test` runs single-threaded
@@ -343,6 +343,30 @@ bench-comparative:
 	  ./benches/comparative/run_comparison.sh 10 target/release/oxo-flow
 	NXF_VER=$(BENCH_NXF_VER) NXF_OFFLINE=true \
 	  ./benches/comparative/run_comparison.sh 100 target/release/oxo-flow
+
+## Real-execution scaling benchmark over a frozen matrix (issue #1520
+## OPT-01): drives the RELEASE binary and records wall/user/sys, peak RSS,
+## checkpoint size, .oxo-flow footprint, the N-large/N-small per-rule ratio,
+## and an all-skipped negative control. Not part of per-PR CI — the
+## weekly/dispatch gate is .github/workflows/bench-execution.yml with the
+## same-host baseline policy as bench.yml. Matrix and honest limits:
+## benches/execution/README.md. The default output is a gitignored scratch
+## name; committed evidence uses dated file names (results/README.md).
+BENCH_EXECUTION_RESULTS ?= benches/execution/results/execution-latest.json
+BENCH_EXECUTION_BASELINE ?=
+bench-execution:
+	cargo build --release -p oxo-flow-cli
+	python3 benches/execution/suite.py run \
+		--oxo-flow target/release/oxo-flow \
+		--output $(BENCH_EXECUTION_RESULTS)
+
+## Evaluate benches/execution/thresholds.json against a result document
+## (structural guards always; regression entries need a same-host baseline
+## via BENCH_EXECUTION_BASELINE). Exit 1 on a failed assertion, 2 malformed.
+bench-execution-check:
+	python3 benches/execution/suite.py check \
+		--results $(BENCH_EXECUTION_RESULTS) \
+		$(if $(BENCH_EXECUTION_BASELINE),--baseline $(BENCH_EXECUTION_BASELINE),)
 
 ## Build the frontend SPA from source.
 frontend-build:
