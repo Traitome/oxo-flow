@@ -61,7 +61,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -446,6 +446,7 @@ class CellResult:
     oxoflow_dir_files: int | None = None
     per_rule_ms: float | None = None
     error: str | None = None
+    guard_exit: int | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items()}
@@ -581,6 +582,7 @@ def measure_cell(
     if fresh:
         if result.exit_code != 0:
             result.error = f"run exited {result.exit_code}"
+            result.guard_exit = EXIT_USAGE
         elif result.executed_rules != cell.rules:
             # A cached/no-op run is rejected, never timed (the comparative
             # harness's non-vacuity guard).
@@ -588,16 +590,20 @@ def measure_cell(
                 f"non-vacuity: expected {cell.rules} executed rules, "
                 f"saw {result.executed_rules}"
             )
+            result.guard_exit = EXIT_NONVACUITY
         elif result.status_failed_rules:
             result.error = f"status reports {result.status_failed_rules} failed rules"
+            result.guard_exit = EXIT_USAGE
     else:
         if result.exit_code != 0:
             result.error = f"re-run exited {result.exit_code}"
+            result.guard_exit = EXIT_NEGATIVE_CONTROL
         elif result.executed_rules != 0:
             result.error = (
                 f"negative control: expected 0 executed rules, "
                 f"saw {result.executed_rules}"
             )
+            result.guard_exit = EXIT_NEGATIVE_CONTROL
     return result, cell_dir
 
 
@@ -707,9 +713,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     cell_results: list[dict[str, Any]] = []
     failures: list[str] = []
+    guard_codes: set[int] = set()
     for index, cell in enumerate(cells, start=1):
         print(
-            f"[{index}/{len(cells)}] {cell.name} (shape={cell.shape} N={cell.rules} -j={cell.jobs}) …",
+            f"[{index}/{len(cells)}] {cell.name} (shape={cell.shape} N={cell.rules} -j={cell.jobs})...",
             flush=True,
         )
         result, cell_dir = measure_cell(
@@ -719,15 +726,17 @@ def cmd_run(args: argparse.Namespace) -> int:
         _print_cell(result)
         if result.error:
             failures.append(f"{result.name}: {result.error}")
+            guard_codes.add(result.guard_exit or EXIT_USAGE)
 
         if cell.negative_control and not result.error:
-            control, control_dir = measure_cell(
+            control, _ = measure_cell(
                 binary, cell, workroot, args.timeout, fresh=False
             )
             cell_results.append(control.to_json())
             _print_cell(control)
             if control.error:
                 failures.append(f"{control.name}: {control.error}")
+                guard_codes.add(control.guard_exit or EXIT_NEGATIVE_CONTROL)
 
         if args.keep:
             print(f"    kept workdir: {cell_dir}")
@@ -761,8 +770,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     if failures:
         for failure in failures:
             print(f"GUARD FAILURE {failure}", file=sys.stderr)
-        codes = {EXIT_NONVACUITY if "non-vacuity" in f else EXIT_NEGATIVE_CONTROL for f in failures}
-        code = EXIT_NONVACUITY if EXIT_NONVACUITY in codes else sorted(codes)[0]
+        code = (
+            EXIT_NONVACUITY if EXIT_NONVACUITY in guard_codes
+            else EXIT_NEGATIVE_CONTROL if EXIT_NEGATIVE_CONTROL in guard_codes
+            else EXIT_USAGE
+        )
         print(f"exit {code}: {'; '.join(failures)}", file=sys.stderr)
         return code
     return 0
