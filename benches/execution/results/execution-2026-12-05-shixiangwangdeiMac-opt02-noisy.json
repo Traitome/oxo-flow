@@ -1,0 +1,237 @@
+{
+  "schema": "oxo-flow.bench-execution/v1",
+  "suite": "bench-execution",
+  "date_utc": "2026-12-04T16:03:41Z",
+  "matrix": {
+    "note": "frozen matrix; committed generation contract via `suite.py generate` (no committed workflow TOMLs)",
+    "cells": [
+      {
+        "name": "chain-quiet-N100",
+        "shape": "chain",
+        "rules": 100,
+        "jobs": 1
+      },
+      {
+        "name": "chain-quiet-N1000",
+        "shape": "chain",
+        "rules": 1000,
+        "jobs": 1
+      },
+      {
+        "name": "chain-noisy-N100",
+        "shape": "noisy",
+        "rules": 100,
+        "jobs": 1
+      },
+      {
+        "name": "chain-noisy-N200",
+        "shape": "noisy",
+        "rules": 200,
+        "jobs": 1
+      },
+      {
+        "name": "chain-noisy-N1000",
+        "shape": "noisy",
+        "rules": 1000,
+        "jobs": 1
+      }
+    ]
+  },
+  "binary": {
+    "path": "target/release/oxo-flow",
+    "sha256": "358b9c326e03b1185c76875d9f37231f53672ab075c5b20fe815037387f2c800",
+    "bytes": 30638976,
+    "version_output": "oxo-flow 0.32.0"
+  },
+  "git": {
+    "commit": "8b8b31e4db1ca5687fc7127c3e42dbd6acf1727b",
+    "dirty": false
+  },
+  "host": {
+    "name": "shixiangwangdeiMac.local",
+    "os": "Darwin 25.6.0",
+    "machine": "arm64",
+    "cpu_count": 8,
+    "mem_bytes": null
+  },
+  "tools": {
+    "python": "3.12.4"
+  },
+  "env": {
+    "OXO_FLOW_OUTPUT_TAIL_BYTES": "65536",
+    "OXO_FLOW_AI_PROVIDER": "disabled",
+    "NO_COLOR": "1"
+  },
+  "workroot": "/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/oxo-bench-execution-xphom1ja",
+  "kept_workdirs": false,
+  "cells": [
+    {
+      "name": "chain-quiet-N100",
+      "shape": "chain",
+      "rules": 100,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "",
+      "workflow_sha256": "e8f3925cfca0b8f51184688c52a1708d08d28f895aad2a55fd3016f8f1ebca36",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 2.597,
+      "user_sec": 0.3016,
+      "sys_sec": 1.4834,
+      "peak_rss_bytes": 25051136,
+      "executed_rules": 100,
+      "declared_rules": 100,
+      "status_completed_rules": 100,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 123723,
+      "oxoflow_dir_bytes": 256216,
+      "oxoflow_dir_files": 6,
+      "per_rule_ms": 25.97,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "chain-quiet-N1000",
+      "shape": "chain",
+      "rules": 1000,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "",
+      "workflow_sha256": "059bfd08e91f4fbbf2953266d2dbb710eb8488a98f1def8af92c98bf447b5dee",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 48.1262,
+      "user_sec": 22.2436,
+      "sys_sec": 17.7262,
+      "peak_rss_bytes": 48693248,
+      "executed_rules": 1000,
+      "declared_rules": 1000,
+      "status_completed_rules": 1000,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 1244211,
+      "oxoflow_dir_bytes": 2517147,
+      "oxoflow_dir_files": 6,
+      "per_rule_ms": 48.1262,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "chain-quiet-N1000-rerun",
+      "shape": "chain",
+      "rules": 1000,
+      "jobs": 1,
+      "role": "negative_control",
+      "note": "",
+      "workflow_sha256": "059bfd08e91f4fbbf2953266d2dbb710eb8488a98f1def8af92c98bf447b5dee",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 0.2845,
+      "user_sec": 0.1391,
+      "sys_sec": 0.1029,
+      "peak_rss_bytes": 48578560,
+      "executed_rules": 0,
+      "declared_rules": 1000,
+      "status_completed_rules": 1000,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 1282129,
+      "oxoflow_dir_bytes": 3525007,
+      "oxoflow_dir_files": 8,
+      "per_rule_ms": null,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "chain-noisy-N100",
+      "shape": "noisy",
+      "rules": 100,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "64 KiB stderr per rule; issue #1520 OPT-02 workload",
+      "workflow_sha256": "dd4e45f3ce368363c4f057f24107cb550844485fd202141a7eb47e28897435ac",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 3.2679,
+      "user_sec": 0.4698,
+      "sys_sec": 1.9249,
+      "peak_rss_bytes": 32260096,
+      "executed_rules": 100,
+      "declared_rules": 100,
+      "status_completed_rules": 100,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 350864,
+      "oxoflow_dir_bytes": 7046456,
+      "oxoflow_dir_files": 106,
+      "per_rule_ms": 32.679,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "chain-noisy-N200",
+      "shape": "noisy",
+      "rules": 200,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "64 KiB stderr per rule; issue #1520 OPT-02 workload",
+      "workflow_sha256": "5881c2ac1325b78cb0e4114a5b73a282baa62368a48558611dc8d763a4a15c94",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 6.8369,
+      "user_sec": 1.1246,
+      "sys_sec": 3.9803,
+      "peak_rss_bytes": 41844736,
+      "executed_rules": 200,
+      "declared_rules": 200,
+      "status_completed_rules": 200,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 702616,
+      "oxoflow_dir_bytes": 14087902,
+      "oxoflow_dir_files": 206,
+      "per_rule_ms": 34.1845,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "chain-noisy-N1000",
+      "shape": "noisy",
+      "rules": 1000,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "64 KiB stderr per rule; OPT-02 acceptance cell (sidecar tails)",
+      "workflow_sha256": "739484f2a07e200f928a9102c1a289e35f1f9e8f01df85862cebaa866eae38f5",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 56.5592,
+      "user_sec": 24.6433,
+      "sys_sec": 22.2959,
+      "peak_rss_bytes": 124321792,
+      "executed_rules": 1000,
+      "declared_rules": 1000,
+      "status_completed_rules": 1000,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 3516463,
+      "oxoflow_dir_bytes": 70420382,
+      "oxoflow_dir_files": 1006,
+      "per_rule_ms": 56.5592,
+      "error": null,
+      "guard_exit": null
+    }
+  ],
+  "derived": {
+    "per_rule_ms_by_cell": {
+      "chain-quiet-N100": 25.97,
+      "chain-quiet-N1000": 48.1262,
+      "chain-noisy-N100": 32.679,
+      "chain-noisy-N200": 34.1845,
+      "chain-noisy-N1000": 56.5592
+    },
+    "chain_j1_per_rule_ratio_N1000_over_N100": 1.8531,
+    "noisy_j1_per_rule_ratio_N1000_over_N100": 1.7308,
+    "noisy_over_quiet_per_rule_multiplier_N100": 1.2583,
+    "noisy_over_quiet_per_rule_multiplier_N1000": 1.1752,
+    "negative_control_executed_rules": {
+      "chain-quiet-N1000-rerun": 0
+    }
+  },
+  "shape_note": "Per-rule wall = cell wall / executed rules. Ratios are reported, not hidden: chain-quiet's N-large/N-small per-rule ratio documents the superlinear per-rule execution/bookkeeping cost under investigation (issue #1520).",
+  "failures": []
+}
