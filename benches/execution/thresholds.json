@@ -1,0 +1,85 @@
+{
+  "schema": "oxo-flow.bench-execution-thresholds/v1",
+  "comment": "bench-execution assertions (issue #1520 OPT-01). `suite.py check` evaluates every entry against a results document; OPT-02/03/04 land their acceptance criteria here as new entries (or by flipping a disabled hook on and re-pinning its number). Unknown/typo'd assertion types FAIL, never silently pass. Regression entries compare per-rule wall against a same-host baseline (one CI job measures both sides); hosted-runner wall noise is why the multipliers are generous.",
+  "assertions": [
+    {
+      "id": "fresh-cells-execute-whole-matrix",
+      "type": "executed_rules",
+      "apply": "measurement",
+      "expect": "declared",
+      "note": "Non-vacuity guard: a fresh cell must execute every rule; a cached no-op is rejected, never timed."
+    },
+    {
+      "id": "negative-control-is-a-no-op",
+      "type": "executed_rules",
+      "apply": "negative_control",
+      "expect": 0,
+      "note": "The all-skipped re-run must execute zero rules so a cached no-op cannot masquerade as a measurement."
+    },
+    {
+      "id": "chain-quiet-scaling-ratio-is-reported",
+      "type": "derived_reported",
+      "key": "chain_j1_per_rule_ratio_N1000_over_N100",
+      "note": "The N=1000/N=100 per-rule ratio is the documented superlinear observation (issue #1520); it must stay reported, not hidden."
+    },
+    {
+      "id": "opt02-noisy-checkpoint-cap-EXAMPLE-DISABLED",
+      "type": "checkpoint_bytes_max",
+      "cell": "chain-noisy-N200",
+      "max_bytes": 1200000,
+      "enabled": false,
+      "note": "OPT-02 hook (inline tails make this ~13.4 MB at N=200 today): with sidecar tails the noisy checkpoint should approach the quiet baseline (~0.25 MB at N=200) plus <=4 KiB per-rule inline excerpts. Enable and re-pin when OPT-02 lands."
+    },
+    {
+      "id": "opt03-quiet-per-rule-wall-EXAMPLE-DISABLED",
+      "type": "per_rule_ms_max",
+      "cell": "chain-quiet-N1000",
+      "max_ms": 100,
+      "enabled": false,
+      "note": "OPT-03 hook (checkpoint write amplification): pin from the OPT-01 baseline and tighten as the batching/journal work lands."
+    },
+    {
+      "id": "opt04-bigfile-per-rule-wall-EXAMPLE-DISABLED",
+      "type": "per_rule_ms_max",
+      "cell": "chain-bigfile-N200",
+      "max_ms": 250,
+      "enabled": false,
+      "note": "OPT-04 hook (per-completion hashing of the 8 MiB intermediates): pin from the OPT-01 baseline and tighten when hash reuse lands."
+    }
+  ],
+  "regression": [
+    {
+      "id": "chain-quiet-per-rule-wall-vs-baseline",
+      "type": "regression_max_ratio",
+      "metric": "per_rule_ms",
+      "cells": ["chain-quiet-N100", "chain-quiet-N1000"],
+      "max_ratio": 1.5
+    },
+    {
+      "id": "fanout-per-rule-wall-vs-baseline",
+      "type": "regression_max_ratio",
+      "metric": "per_rule_ms",
+      "cells": [
+        "fanout-N100-j1",
+        "fanout-N1000-j1",
+        "fanout-N1000-j4",
+        "fanout-N1000-j8"
+      ],
+      "max_ratio": 1.75
+    },
+    {
+      "id": "noisy-per-rule-wall-vs-baseline",
+      "type": "regression_max_ratio",
+      "metric": "per_rule_ms",
+      "cells": ["chain-noisy-N100", "chain-noisy-N200"],
+      "max_ratio": 1.75
+    },
+    {
+      "id": "bigfile-per-rule-wall-vs-baseline",
+      "type": "regression_max_ratio",
+      "metric": "per_rule_ms",
+      "cells": ["chain-bigfile-N100", "chain-bigfile-N200"],
+      "max_ratio": 2.0
+    }
+  ]
+}
