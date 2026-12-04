@@ -352,6 +352,7 @@ bench-comparative:
 ## same-host baseline policy as bench.yml. Matrix and honest limits:
 ## benches/execution/README.md. The default output is a gitignored scratch
 ## name; committed evidence uses dated file names (results/README.md).
+BENCH_EXECUTION_RESULTS ?= benches/execution/results/execution-latest.json
 BENCH_EXECUTION_BASELINE ?=
 bench-execution:
 	cargo build --release -p oxo-flow-cli

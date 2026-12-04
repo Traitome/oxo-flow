@@ -15,6 +15,12 @@ python3 benches/execution/suite.py check \
 # add --baseline <other-file>.json for the regression entries (same host only)
 ```
 
+A `--cells` subset that omits the N-large negative control exits 1 ("no
+cells with role=negative_control") — fail-closed by design, so a partial
+view can never masquerade as a guarded result. The committed evidence's
+`binary.path` is host-local (recorded before the harness switched to
+repo-relative paths); the `sha256` + `bytes` fields are the provenance pin.
+
 ## `execution-2026-12-04-shixiangwangdeiMac.json` (issue #1520 OPT-01 baseline)
 
 - Session: 2026-12-04T14:10:02Z, macOS (Darwin 25.6.0), Apple silicon iMac,

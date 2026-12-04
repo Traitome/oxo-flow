@@ -390,10 +390,23 @@ def binary_version(binary: Path) -> str | None:
     return text.splitlines()[0] if text else None
 
 
+def _provenance_path(binary: Path) -> str:
+    resolved = binary.resolve()
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        return str(resolved.relative_to(repo_root))
+    except ValueError:
+        return str(resolved)
+
+
 def tool_environment(binary: Path) -> dict[str, Any]:
     return {
         "binary": {
-            "path": str(binary.resolve()),
+            # Repo-relative when the binary lives under the repo (the usual
+            # target/release case): committed evidence should not embed the
+            # operator's absolute home path. The sha256 + bytes above are the
+            # real provenance pin; the path is a convenience.
+            "path": _provenance_path(binary),
             "sha256": sha256_of(binary),
             "bytes": binary.stat().st_size,
             "version_output": binary_version(binary),
@@ -630,7 +643,11 @@ def derive_blocks(cells: list[dict[str, Any]]) -> dict[str, Any]:
         if small["per_rule_ms"]:
             derived[key] = round(large["per_rule_ms"] / small["per_rule_ms"], 4)
 
-    quiet = {c["rules"]: c["per_rule_ms"] for c in cells if c["shape"] == "chain"}
+    quiet = {
+        c["rules"]: c["per_rule_ms"]
+        for c in cells
+        if c["shape"] == "chain" and c.get("role") == "measurement"
+    }
     for c in cells:
         if c["shape"] == "noisy" and c.get("per_rule_ms") and quiet.get(c["rules"]):
             derived[f"noisy_over_quiet_per_rule_multiplier_N{c['rules']}"] = round(
