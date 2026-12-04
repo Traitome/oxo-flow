@@ -124,6 +124,51 @@ pub fn output_manifest_hash_max_bytes() -> u64 {
     })
 }
 
+/// Upper bound on the on-disk size of a checkpoint file the loader will read
+/// (issue #1520 OPT-05). A checkpoint is a machine-written JSON snapshot; a
+/// multi-hundred-megabyte file at that path is far more likely to be a wrong
+/// path or a corrupt/hostile artifact than a real checkpoint, and slurping it
+/// into memory only to fail to parse it is pure waste.
+pub const DEFAULT_CHECKPOINT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Override for the checkpoint read-side size cap (issue #1520 OPT-05). An
+/// invalid or zero value falls back to [`DEFAULT_CHECKPOINT_MAX_BYTES`] with a
+/// warning — a typo must never silently disable the gate.
+pub const CHECKPOINT_MAX_BYTES_ENV: &str = "OXO_FLOW_CHECKPOINT_MAX_BYTES";
+
+/// Resolve the checkpoint read-side size cap from
+/// [`CHECKPOINT_MAX_BYTES_ENV`] (issue #1520 OPT-05). See
+/// [`parse_checkpoint_max_bytes`] for the value semantics. Resolved once per
+/// process via `OnceLock` — same as [`output_manifest_hash_max_bytes`] — so
+/// an invalid value warns once, not once per polled read.
+pub fn checkpoint_max_bytes_from_env() -> u64 {
+    static RESOLVED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RESOLVED.get_or_init(|| {
+        parse_checkpoint_max_bytes(std::env::var(CHECKPOINT_MAX_BYTES_ENV).ok().as_deref())
+    })
+}
+
+/// Parse the [`CHECKPOINT_MAX_BYTES_ENV`] value. `None` (unset) yields
+/// [`DEFAULT_CHECKPOINT_MAX_BYTES`]; an unparsable or zero value falls back to
+/// the default with a warning. Extracted as a pure function so the fallback
+/// matrix is testable without mutating the process environment (the crate is
+/// edition 2024, where `std::env::set_var` is unsafe and forbidden).
+pub fn parse_checkpoint_max_bytes(raw: Option<&str>) -> u64 {
+    match raw {
+        Some(raw) => match raw.trim().parse::<u64>() {
+            Ok(0) | Err(_) => {
+                tracing::warn!(
+                    value = %raw,
+                    "invalid {CHECKPOINT_MAX_BYTES_ENV}, using the default checkpoint read cap"
+                );
+                DEFAULT_CHECKPOINT_MAX_BYTES
+            }
+            Ok(bytes) => bytes,
+        },
+        None => DEFAULT_CHECKPOINT_MAX_BYTES,
+    }
+}
+
 /// Sorted, deduplicated snapshot of a rule's resolved input files.
 pub type InputManifest = Vec<InputManifestEntry>;
 
@@ -1940,7 +1985,73 @@ impl CheckpointState {
     }
 
     /// Load checkpoint state from a file.
+    ///
+    /// A stat-first gate (issue #1520 OPT-05) runs before any read:
+    ///
+    /// - A path that does not exist keeps the historical contract — the read
+    ///   fails and the error is mapped to [`OxoFlowError::Config`].
+    /// - A path that exists but is **not a regular file** (FIFO, socket,
+    ///   device, directory) is rejected with a typed error *without opening
+    ///   it*: `File::open` on a writer-less FIFO blocks forever, which is the
+    ///   FIFO-hang family #695/#706/#713/#714/#735. The regular-file test is
+    ///   the same `Metadata::is_file` predicate
+    ///   [`crate::result::is_regular_file`] applies, applied to the one stat
+    ///   this gate already took. A file swapped in between the stat and the
+    ///   open is the documented residual of every stat-then-open reader in
+    ///   this family (see the sampler's per-tick gate note).
+    /// - A regular file larger than the read-side cap is rejected. The cap
+    ///   defaults to [`DEFAULT_CHECKPOINT_MAX_BYTES`] (256 MiB) and is
+    ///   overridable with the `OXO_FLOW_CHECKPOINT_MAX_BYTES` environment
+    ///   variable ([`CHECKPOINT_MAX_BYTES_ENV`]).
     pub fn load_from_file(path: &Path) -> Result<Self> {
+        Self::load_from_file_with_cap(path, checkpoint_max_bytes_from_env())
+    }
+
+    /// [`Self::load_from_file`] with an explicit size cap. The cap is a
+    /// parameter (rather than only an env read) so tests can exercise the
+    /// oversized-rejection path without a multi-hundred-megabyte fixture and
+    /// without mutating the process environment.
+    fn load_from_file_with_cap(path: &Path, max_bytes: u64) -> Result<Self> {
+        // Stat before opening. A metadata error means "missing / unreadable"
+        // and preserves the historical read-failure path; a successful stat
+        // of a non-regular file is an explicit rejection (read never
+        // happens). One stat serves both the regular-file predicate and the
+        // size check.
+        match std::fs::metadata(path) {
+            Err(_) => {}
+            Ok(meta) if !meta.is_file() => {
+                tracing::error!(
+                    path = %path.display(),
+                    "refusing to read a non-regular checkpoint path (FIFO/socket/device can block forever)"
+                );
+                return Err(OxoFlowError::Config {
+                    message: format!(
+                        "checkpoint path {} is not a regular file; refusing to read \
+                         (FIFO/socket/device can block forever)",
+                        path.display()
+                    ),
+                });
+            }
+            Ok(meta) => {
+                let size = meta.len();
+                if size > max_bytes {
+                    tracing::error!(
+                        path = %path.display(),
+                        size_bytes = size,
+                        cap_bytes = max_bytes,
+                        "refusing to read an oversized checkpoint file"
+                    );
+                    return Err(OxoFlowError::Config {
+                        message: format!(
+                            "checkpoint file {} is {size} bytes, which exceeds the {max_bytes}-byte \
+                             read cap; raise or clear {CHECKPOINT_MAX_BYTES_ENV} to allow larger \
+                             checkpoints",
+                            path.display()
+                        ),
+                    });
+                }
+            }
+        }
         let json = std::fs::read_to_string(path).map_err(|e| OxoFlowError::Config {
             message: format!("failed to read checkpoint from {}: {e}", path.display()),
         })?;
@@ -3946,6 +4057,94 @@ mod tests {
         let loaded = CheckpointState::load_from_file(&path).unwrap();
         assert!(loaded.completed_rules.contains("rule_b"));
         assert!(!dir_has_staged_tmp(dir.path()));
+    }
+
+    #[test]
+    fn parse_checkpoint_max_bytes_fallback_matrix() {
+        // issue #1520 OPT-05: unset -> default; invalid/zero -> default (with a
+        // warning the test cannot observe, but the value must be the default);
+        // a valid positive integer is honored, whitespace-trimmed.
+        assert_eq!(
+            parse_checkpoint_max_bytes(None),
+            DEFAULT_CHECKPOINT_MAX_BYTES
+        );
+        assert_eq!(
+            parse_checkpoint_max_bytes(Some("0")),
+            DEFAULT_CHECKPOINT_MAX_BYTES
+        );
+        assert_eq!(
+            parse_checkpoint_max_bytes(Some("not-a-number")),
+            DEFAULT_CHECKPOINT_MAX_BYTES
+        );
+        assert_eq!(
+            parse_checkpoint_max_bytes(Some("  ")),
+            DEFAULT_CHECKPOINT_MAX_BYTES
+        );
+        assert_eq!(parse_checkpoint_max_bytes(Some("1048576")), 1_048_576);
+        assert_eq!(parse_checkpoint_max_bytes(Some("  4096  ")), 4096);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_from_file_rejects_fifo_without_hanging() {
+        // issue #1520 OPT-05 / FIFO-hang family #695/#706/#713/#714/#735: a
+        // writer-less FIFO at the checkpoint path must be rejected by the
+        // stat-first gate. If the gate were removed, `std::fs::read_to_string`
+        // would block on `open(2)` forever and this test would hang.
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("checkpoint.json");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo must exist on unix");
+        assert!(status.success(), "mkfifo failed");
+
+        let err = CheckpointState::load_from_file(&fifo)
+            .expect_err("a FIFO must be rejected, not opened");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not a regular file"),
+            "error must name the non-regular rejection: {msg}"
+        );
+    }
+
+    #[test]
+    fn load_from_file_rejects_oversized_regular_file() {
+        // issue #1520 OPT-05: a regular file over the cap is rejected with an
+        // error naming the size and the cap. The cap is injected directly so
+        // the test never writes a 256 MiB fixture.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("checkpoint.json");
+        write_file(dir.path(), "checkpoint.json", "0123456789");
+        let err = CheckpointState::load_from_file_with_cap(&path, 4)
+            .expect_err("a file over the cap must be rejected");
+        let msg = err.to_string();
+        assert!(msg.contains("10 bytes"), "error must name the size: {msg}");
+        assert!(msg.contains("4-byte"), "error must name the cap: {msg}");
+        assert!(
+            msg.contains(CHECKPOINT_MAX_BYTES_ENV),
+            "error must name the override env var: {msg}"
+        );
+    }
+
+    #[test]
+    fn load_from_file_preserves_missing_and_valid_contracts() {
+        // issue #1520 OPT-05: the gate must not change the historical contract.
+        // A missing path still fails the read (Config error); a valid regular
+        // file still loads.
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("absent.json");
+        assert!(
+            CheckpointState::load_from_file(&missing).is_err(),
+            "a missing checkpoint must still error (unchanged contract)"
+        );
+
+        let path = dir.path().join("checkpoint.json");
+        let mut ck = CheckpointState::default();
+        ck.completed_rules.insert("rule_x".to_string());
+        ck.save_to_file(&path).unwrap();
+        let loaded = CheckpointState::load_from_file(&path).unwrap();
+        assert!(loaded.completed_rules.contains("rule_x"));
     }
 
     /// Any leftover `*.tmp` sibling (staged names are unique per call now,

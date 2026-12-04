@@ -29,8 +29,9 @@ type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
 /// `read_tail_bounded` fully parse checkpoint.json through `std::fs`, and
 /// the polling endpoints call them on every request. A `JoinError` here can
 /// only mean the closure panicked — resume the original panic instead of
-/// fabricating an empty result.
-async fn blocking_checkpoint_io<T, F>(f: F) -> T
+/// fabricating an empty result. Shared with the AI surface (`explain`),
+/// which reads the same checkpoint.
+pub(crate) async fn blocking_checkpoint_io<T, F>(f: F) -> T
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -39,6 +40,21 @@ where
         Ok(value) => value,
         Err(join_err) => std::panic::resume_unwind(join_err.into_panic()),
     }
+}
+
+/// Map a checkpoint-load failure into a structured API error (issue #1520
+/// OPT-05). A MISSING checkpoint never reaches here — `load_node_statuses`
+/// normalizes "run never started" to an empty status — so anything that does
+/// is a real, untrustworthy checkpoint (a FIFO/socket/device, an
+/// oversized/corrupt file, or a read error) that must surface as a structured
+/// failure rather than a misleading empty 200. Shared with the AI surface
+/// (`explain`), which answers the same contract.
+pub(crate) fn checkpoint_load_err(e: oxo_flow_core::OxoFlowError) -> (StatusCode, Json<ApiError>) {
+    err(
+        StatusCode::BAD_REQUEST,
+        "INVALID_CHECKPOINT",
+        format!("run checkpoint could not be read: {e}"),
+    )
 }
 
 /// Write `content` to `path` through the workspace's single staged-write
@@ -236,6 +252,12 @@ pub(crate) fn run_resolved_snapshot_path(workdir: &std::path::Path) -> std::path
     workdir.join(".oxo-flow").join("resolved-workflow.oxoflow")
 }
 
+/// Upper bound on the resolved-workflow snapshot read by [`load_run_workflow`]
+/// (issue #1520 OPT-05). Same order as the resolved-workflow preview window
+/// ([`MAX_PREVIEW_BYTES`]); a snapshot larger than this is not a real workflow
+/// and must not be slurped whole on a polled endpoint.
+const RESOLVED_SNAPSHOT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Load the workflow a run actually executes.
 ///
 /// The run row's `pipeline_snapshot` keeps the host document exactly as
@@ -260,7 +282,7 @@ pub(crate) fn load_run_workflow(
 ) -> Option<oxo_flow_core::config::WorkflowConfig> {
     let workdir = workdir.map(std::path::Path::new);
     if let Some(wd) = workdir
-        && let Ok(content) = std::fs::read_to_string(run_resolved_snapshot_path(wd))
+        && let Some(content) = load_resolved_snapshot(wd)
         && let Ok(wf) = oxo_flow_core::config::WorkflowConfig::parse(&content)
     {
         return Some(wf);
@@ -273,6 +295,26 @@ pub(crate) fn load_run_workflow(
     workdir.and_then(|wd| {
         oxo_flow_core::config::WorkflowConfig::from_file(&wd.join("workflow.oxoflow")).ok()
     })
+}
+
+/// Read the resolved-workflow snapshot only when it is a regular file within
+/// [`RESOLVED_SNAPSHOT_MAX_BYTES`] (issue #1520 OPT-05).
+///
+/// Stat first: a pre-planted FIFO at the snapshot path would block
+/// `read_to_string` forever, and an oversized file must not be slurped whole
+/// on a polled endpoint. One stat serves both the regular-file predicate
+/// (the same `Metadata::is_file` test `oxo_flow_core::result::is_regular_file`
+/// applies) and the size check. A non-regular or oversized path yields
+/// `None`, letting [`load_run_workflow`] fall through to its documented
+/// sources. A file swapped in between the stat and the read is the documented
+/// residual of stat-then-open readers in this family.
+fn load_resolved_snapshot(workdir: &std::path::Path) -> Option<String> {
+    let path = run_resolved_snapshot_path(workdir);
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > RESOLVED_SNAPSHOT_MAX_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(&path).ok()
 }
 
 /// Light shape gate for `config_overrides` (full semantics live in the
@@ -1546,6 +1588,7 @@ pub async fn get_run(
     tag = "runs",
     responses(
         (status = 200, description = "Success", body = RunStatusResponse),
+        (status = 400, description = "Error", body = ApiError),
         (status = 404, description = "Error", body = ApiError),
     )
 )]
@@ -1578,18 +1621,19 @@ pub async fn get_run_status(
             .and_then(|wf| dag_for_config(&wf));
         let node_items =
             checkpoint_status::load_node_statuses(std::path::Path::new(&workdir), &run_status);
-        let node_items = match &dag {
-            Some(d) => checkpoint_status::with_all_rules(
-                node_items,
+        let node_items = match (&dag, node_items) {
+            (Some(d), Ok(items)) => Ok(checkpoint_status::with_all_rules(
+                items,
                 &d.execution_order().unwrap_or_default(),
-            ),
-            None => node_items,
+            )),
+            (_, other) => other,
         };
         let metrics =
             checkpoint_status::load_metrics_bounded(std::path::Path::new(&workdir), 256 * 1024);
         (node_items, metrics)
     })
     .await;
+    let node_items = node_items.map_err(checkpoint_load_err)?;
 
     let overall = service::compute_overall_status(&node_items, Some(&run.status));
 
@@ -1632,6 +1676,7 @@ pub async fn get_run_status(
     tag = "runs",
     responses(
         (status = 200, description = "Success", body = DagStatusResponse),
+        (status = 400, description = "Error", body = ApiError),
         (status = 404, description = "Error", body = ApiError),
     )
 )]
@@ -1655,14 +1700,17 @@ pub async fn get_dag_status(
     // Node status comes from the engine's checkpoint state, merged with the
     // full rule list so unrun rules show as pending. The checkpoint read is
     // synchronous file I/O and this endpoint is polled — run it on the
-    // blocking pool (#268 item 4). The DAG parse itself only consumes the
-    // in-memory snapshot string, so it stays on the async path.
+    // blocking pool (#268 item 4). The DAG source read above is stat-first
+    // (regular-file + size gate, issue #1520 OPT-05) so it cannot hang on a
+    // pre-planted FIFO, and the DAG parse itself only consumes the resulting
+    // in-memory snapshot string.
     let workdir = run.workdir.clone().unwrap_or_default();
     let run_status = run.status.clone();
     let node_items = blocking_checkpoint_io(move || {
         checkpoint_status::load_node_statuses(std::path::Path::new(&workdir), &run_status)
     })
     .await;
+    let node_items = node_items.map_err(checkpoint_load_err)?;
     let node_items = match &dag {
         Some(d) => {
             checkpoint_status::with_all_rules(node_items, &d.execution_order().unwrap_or_default())
@@ -1804,6 +1852,7 @@ pub async fn get_dag_status(
     tag = "runs",
     responses(
         (status = 200, description = "Success", body = Vec<serde_json::Value>),
+        (status = 400, description = "Error", body = ApiError),
         (status = 404, description = "Error", body = ApiError),
     )
 )]
@@ -1828,6 +1877,7 @@ pub async fn get_run_instances(
         checkpoint_status::load_node_statuses(std::path::Path::new(&workdir), &run_status)
     })
     .await;
+    let items = items.map_err(checkpoint_load_err)?;
     // Instance attribution uses the rules the run actually executed —
     // include-contributed rules were missing from the host-only snapshot
     // (issue #1152 review, MEDIUM).
@@ -1886,6 +1936,7 @@ pub async fn get_run_instances(
     tag = "runs",
     responses(
         (status = 200, description = "Success", body = DiagnosticsResponse),
+        (status = 400, description = "Error", body = ApiError),
         (status = 404, description = "Error", body = ApiError),
     )
 )]
@@ -1923,6 +1974,11 @@ pub async fn get_diagnostics(
         (node_items, log_output, benchmarks)
     })
     .await;
+    let (node_items, log_output, benchmarks) = (
+        node_items.map_err(checkpoint_load_err)?,
+        log_output,
+        benchmarks,
+    );
 
     let diagnostics = service::diagnose_run(&node_items, &log_output, &benchmarks);
     Ok(Json(diagnostics))
@@ -2105,10 +2161,17 @@ pub async fn retry_run(
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
-    let node_items = checkpoint_status::load_node_statuses(
-        std::path::Path::new(run.workdir.as_deref().unwrap_or("")),
-        &run.status,
-    );
+    // The checkpoint read is synchronous file I/O — run it on the blocking
+    // pool (#268 item 4). A missing checkpoint normalizes to empty; a
+    // non-regular/corrupt one surfaces as a structured error (issue #1520
+    // OPT-05).
+    let retry_workdir = run.workdir.clone().unwrap_or_default();
+    let retry_status = run.status.clone();
+    let node_items = blocking_checkpoint_io(move || {
+        checkpoint_status::load_node_statuses(std::path::Path::new(&retry_workdir), &retry_status)
+    })
+    .await
+    .map_err(checkpoint_load_err)?;
 
     // Reconstruct the DAG from the workflow the run actually executed. The
     // host-only snapshot does not parse for a staged-include run whose rule
@@ -3061,6 +3124,7 @@ pub async fn get_run_protected_drift(
     tag = "runs",
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
+        (status = 400, description = "Error", body = ApiError),
         (status = 404, description = "Error", body = ApiError),
     )
 )]
@@ -3080,19 +3144,23 @@ pub async fn get_ai_status(
     let run_status = _run.status.clone();
     let (exec_nodes, metrics) = blocking_checkpoint_io(move || {
         let dir = workdir.clone().unwrap_or_default();
-        let exec_nodes: Vec<NodeExecutionStatus> =
-            checkpoint_status::load_node_statuses(std::path::Path::new(&dir), &run_status)
-                .iter()
-                .map(|n| NodeExecutionStatus {
-                    rule: n.rule.clone(),
-                    status: n.status.to_string(),
-                    duration_ms: n.duration_ms.map(|d| d as i64),
-                    exit_code: n.exit_code,
-                    started_at: n.started_at.clone(),
-                    stderr_tail: n.stderr_tail.clone(),
-                    stdout_tail: n.stdout_tail.clone(),
-                })
-                .collect();
+        let exec_nodes: oxo_flow_core::Result<Vec<NodeExecutionStatus>> =
+            checkpoint_status::load_node_statuses(std::path::Path::new(&dir), &run_status).map(
+                |nodes| {
+                    nodes
+                        .iter()
+                        .map(|n| NodeExecutionStatus {
+                            rule: n.rule.clone(),
+                            status: n.status.to_string(),
+                            duration_ms: n.duration_ms.map(|d| d as i64),
+                            exit_code: n.exit_code,
+                            started_at: n.started_at.clone(),
+                            stderr_tail: n.stderr_tail.clone(),
+                            stdout_tail: n.stdout_tail.clone(),
+                        })
+                        .collect()
+                },
+            );
 
         // Real telemetry (issue #82 P1-2): memory/CPU of the run's process
         // tree, sampled by the executor; the trend timeline travels in the
@@ -3102,6 +3170,7 @@ pub async fn get_ai_status(
         (exec_nodes, metrics)
     })
     .await;
+    let exec_nodes = exec_nodes.map_err(checkpoint_load_err)?;
     let last = metrics.last();
     let host = crate::sys::get_host_resources();
     let resources = ResourceUsage {
@@ -3220,7 +3289,12 @@ async fn build_report_for_run(
     let diagnostics: Vec<String> = match run.workdir.as_deref() {
         Some(wd) => {
             let dir = std::path::Path::new(wd);
-            let node_items = checkpoint_status::load_node_statuses(dir, &run.status);
+            // Report generation is infallible and already tolerates a bad or
+            // missing checkpoint elsewhere in this fn, so a checkpoint load
+            // failure degrades to empty diagnostics rather than failing the
+            // whole report (issue #1520 OPT-05).
+            let node_items =
+                checkpoint_status::load_node_statuses(dir, &run.status).unwrap_or_default();
             let benchmarks = checkpoint_status::load_benchmarks(dir);
             let diag = service::diagnose_run(&node_items, &log_summary, &benchmarks);
             diag.failed_nodes
@@ -3345,6 +3419,7 @@ pub async fn visualize_report(
             std::path::Path::new(run.workdir.as_deref().unwrap_or("")),
             &run.status,
         )
+        .map_err(checkpoint_load_err)?
         .into_iter()
         .map(|n| {
             serde_json::json!({
@@ -4686,6 +4761,32 @@ mod staging_tests {
             .expect("lifecycle loader must read the resolved snapshot");
         assert_eq!(loaded.rules.len(), 1);
         assert_eq!(loaded.rules[0].name, "merged");
+    }
+
+    /// A pre-planted FIFO at the resolved-snapshot path must never hang the
+    /// lifecycle loader (issue #1520 OPT-05): the stat-first gate refuses the
+    /// non-regular file and the loader falls through to the next source
+    /// (here, the in-memory host snapshot) instead of blocking on a
+    /// writer-less FIFO `open`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolved_snapshot_fifo_falls_through_without_hanging() {
+        let run_dir = tempfile::tempdir().unwrap();
+        let snapshot_path = run_resolved_snapshot_path(run_dir.path());
+        std::fs::create_dir_all(snapshot_path.parent().unwrap()).unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(&snapshot_path)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(status.success());
+
+        // Host snapshot parses standalone; the FIFO snapshot must be skipped
+        // (not opened) and the loader must return the in-memory workflow.
+        let host = "[workflow]\nname = \"host\"\n";
+        let loaded = load_run_workflow(host, Some(run_dir.path().to_str().unwrap()))
+            .expect("loader must fall through the FIFO to the in-memory snapshot");
+        assert_eq!(loaded.workflow.name, "host");
+        assert!(loaded.rules.is_empty());
     }
 
     /// Retry/resume budget from the workflow the run executed, not the

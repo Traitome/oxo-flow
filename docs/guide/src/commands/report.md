@@ -89,6 +89,11 @@ PATH` replaces it — that file is loaded instead):
 - No workflow found suggests passing `WORKFLOW` explicitly or using
   `--plan` for a template-only report.
 
+A checkpoint that exists but cannot be read — a non-regular file
+(FIFO/socket/device) or one over the `OXO_FLOW_CHECKPOINT_MAX_BYTES` read cap
+(default 256 MiB) — is refused up front with a clear error instead of being
+opened or buffered whole.
+
 With `--plan`, no checkpoint is loaded at all: discovery goes straight to
 the workflow scan, and the report shows template-level data only, without
 the usual "no checkpoint" warning.

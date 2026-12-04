@@ -998,7 +998,7 @@ page. Each item carries `dry_run` — see [Run Detail](#run-detail).
 ```
 GET /api/runs/{id}/status
 ```
-Real-time status: `{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }`. A rule that did not run — when-gated off (`when_verdicts == false`) or abort-cancelled (`rule_runs` status `cancelled`, which records no set membership) — is surfaced as `skipped`, never as a forever-`pending` node.
+Real-time status: `{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }`. A rule that did not run — when-gated off (`when_verdicts == false`) or abort-cancelled (`rule_runs` status `cancelled`, which records no set membership) — is surfaced as `skipped`, never as a forever-`pending` node. An existing-but-unreadable checkpoint answers `400 INVALID_CHECKPOINT` — see [Checkpoint read gates](#checkpoint-read-gates).
 
 Timing guarantees for `nodes[]`: a terminal node that actually executed (`success`, `failed`, or run-level `cancelled`) reports `started_at` (RFC 3339 UTC) and `duration_ms` from the checkpoint's `rule_runs` start/end pair — completed rules pair the recorded start with their benchmark wall time; failed and cancelled rules derive the duration from the pair. Both fields are `null` when the underlying data genuinely does not exist: `pending`, `running`, `skipped`, synthetic "outputs up-to-date" completions (the rule did not execute in this run), and checkpoints written by engines predating the timestamp fields. The one legacy exception is a `success` node from an old checkpoint that recorded a benchmark but no start: it keeps the real `duration_ms` with `started_at: null` rather than fabricating a start.
 
@@ -1104,6 +1104,32 @@ Answers from the deterministic report (pattern matching over failed nodes, durat
 
 ### Run Status exit codes and failure tails
 `GET /api/runs/{id}/status`, `/dag-status`, and `/instances` populate `exit_code` and the terminal timing fields from the checkpoint's `rule_runs` records: a rule whose record carries a code (a completed rule's `0`, or a failure's recorded code) reports it, plus bounded `stderr_tail` and `stdout_tail` on failed nodes (some tools print their root cause on stdout). A rule the engine settled **without** an accounting record — a synthetic up-to-date row, a pre-upgrade checkpoint, or cluster accounting a backend could not settle — reports `exit_code: null`: unknown is never rendered as a fabricated `0`, and the monitor shows `-`. The AI monitor (`/ai-status`) receives the same tails and classifies failures through the shared `DiagnosticsEngine` pattern table before falling back to exit-code-only signatures; its alerts carry a stable `alert_id` for cross-poll dedup. The AI chat `get_run_status` tool carries the same fields.
+
+### Checkpoint read gates
+
+Every run-monitor endpoint loads the run's checkpoint through the engine's
+stat-first, size-capped reader (cap `OXO_FLOW_CHECKPOINT_MAX_BYTES`, default
+256 MiB). A checkpoint that **does not exist** is a run that never started
+and keeps the historical contract: `/status`, `/dag-status`, and the other
+read endpoints answer their normal empty 200. A checkpoint that **exists but
+cannot be trusted** is never opened or buffered: a non-regular file (a
+pre-planted FIFO, socket, or device — `open` on a writer-less FIFO would
+block a polled endpoint forever), a file over the read cap, and corrupt JSON
+all answer `400 INVALID_CHECKPOINT` with the message
+`run checkpoint could not be read: …` (the structured
+`{code, message, detail, suggestion}` format). The mapping applies to
+`GET /api/runs/{id}/status`, `/dag-status`, `/diagnostics`, `/instances`,
+`/ai-status`, `POST /api/runs/{id}/report/visualize`,
+`POST /api/runs/{id}/retry`, and `POST /api/ai/explain`; the AI chat
+`get_run_status` tool raises the same condition as a tool error. Two consumers deliberately degrade instead of
+failing: the run report (an unreadable checkpoint contributes empty
+diagnostics — the report stays infallible) and terminal webhook delivery
+(best-effort; rule counts fall back to zero). The resolved-workflow snapshot
+read behind the monitor endpoints
+(`<workdir>/.oxo-flow/resolved-workflow.oxoflow`) is gated the same way
+(regular file, 16 MiB cap) but falls back **silently**: a non-regular or
+oversized snapshot makes the endpoint use the run row's host snapshot — the
+documented source for staged-include runs — instead of erroring.
 
 ### Report Visualization
 ```

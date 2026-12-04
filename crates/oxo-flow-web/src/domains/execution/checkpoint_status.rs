@@ -32,6 +32,26 @@ fn recorded_timing(record: Option<&RuleRunRecord>) -> (Option<String>, Option<u6
     (started_at, duration_ms)
 }
 
+/// Read the run's checkpoint, distinguishing "no checkpoint yet" from "a
+/// checkpoint that cannot be trusted" (issue #1520 OPT-05).
+///
+/// `CheckpointState::load_from_file` is stat-first and size-capped; it
+/// returns an error both for a MISSING file and for a non-regular/oversized/
+/// corrupt one. A run that never started legitimately has no checkpoint and
+/// must keep reporting empty status — so the missing case is normalized to a
+/// fresh default here, while every other failure is surfaced to the caller as
+/// the typed core error. `Path::exists` is what separates the two: a missing
+/// path (or broken symlink) is "no checkpoint yet", while a pre-planted FIFO/
+/// socket/device exists and is refused by the stat-first reader, never opened.
+fn load_checkpoint(run_dir: &Path) -> oxo_flow_core::Result<CheckpointState> {
+    let path = CheckpointState::default_path(run_dir);
+    if !path.exists() {
+        // Nothing has been written yet (run not started): empty status, 200.
+        return Ok(CheckpointState::new());
+    }
+    CheckpointState::load_from_file(&path)
+}
+
 /// Derive node statuses from the run's checkpoint file.
 ///
 /// `run_status` is the run record's own terminal/runtime status and drives
@@ -42,11 +62,18 @@ fn recorded_timing(record: Option<&RuleRunRecord>) -> (Option<String>, Option<u6
 /// rule failure. A rule with a recorded exit code
 /// keeps `Failed` even in a cancelled run: that is a genuine failure that
 /// happened before the cancel.
-pub fn load_node_statuses(run_dir: &Path, run_status: &str) -> Vec<NodeStatusItem> {
+///
+/// A missing checkpoint is a run that never started — `Ok(empty)`. An
+/// existing-but-unreadable checkpoint (FIFO/socket/device, oversized, or
+/// corrupt JSON) is surfaced as the typed error so the caller can answer a
+/// structured failure instead of a misleading empty 200 (issue #1520 OPT-05).
+pub fn load_node_statuses(
+    run_dir: &Path,
+    run_status: &str,
+) -> oxo_flow_core::Result<Vec<NodeStatusItem>> {
     let is_running = run_status == "running";
     let run_cancelled = run_status == "cancelled";
-    let checkpoint = CheckpointState::load_from_file(&CheckpointState::default_path(run_dir))
-        .unwrap_or_else(|_| CheckpointState::new());
+    let checkpoint = load_checkpoint(run_dir)?;
 
     let mut running: Vec<String> = Vec::new();
     if is_running {
@@ -279,7 +306,7 @@ pub fn load_node_statuses(run_dir: &Path, run_status: &str) -> Vec<NodeStatusIte
             stdout_tail: None,
         });
     }
-    items
+    Ok(items)
 }
 
 /// Merge checkpoint-derived statuses with the full rule list, so rules that
@@ -393,7 +420,7 @@ mod tests {
                 "benchmarks": {"fastqc": {"rule": "fastqc", "wall_time_secs": 1.5, "retries": 0}}
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         assert_eq!(items.len(), 2);
         let fastqc = items.iter().find(|i| i.rule == "fastqc").unwrap();
         assert!(matches!(fastqc.status, NodeStatus::Success));
@@ -429,7 +456,7 @@ mod tests {
                 }
             }"#,
         );
-        let items = load_node_statuses(&dir, "running");
+        let items = load_node_statuses(&dir, "running").unwrap();
         let fastqc = items.iter().find(|i| i.rule == "fastqc").unwrap();
         assert_eq!(
             fastqc.started_at.as_deref(),
@@ -488,13 +515,13 @@ mod tests {
             "Running: align\n✓ fastqc (0.1s)\n",
         )
         .unwrap();
-        let items = load_node_statuses(&dir, "running");
+        let items = load_node_statuses(&dir, "running").unwrap();
         let align = items.iter().find(|i| i.rule == "align").unwrap();
         assert!(matches!(align.status, NodeStatus::Running));
         // Without a live run, the same log must not claim anything is running.
         // Pending rules are expressed by absence — the caller merges with the
         // full rule list from the pipeline snapshot.
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         assert!(!items.iter().any(|i| i.rule == "align"));
     }
 
@@ -523,7 +550,7 @@ mod tests {
                 }
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let trim = items.iter().find(|i| i.rule == "trim").unwrap();
         assert!(matches!(trim.status, NodeStatus::Failed));
         assert_eq!(trim.exit_code, Some(-1));
@@ -563,7 +590,7 @@ mod tests {
                 }
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
 
         let settled = items.iter().find(|i| i.rule == "settled").unwrap();
         assert_eq!(
@@ -606,7 +633,7 @@ mod tests {
                 "rule_runs": {"cached": {"exit_code": 0}}
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let cached = items.iter().find(|i| i.rule == "cached").unwrap();
         assert!(matches!(cached.status, NodeStatus::Success));
         assert_eq!(
@@ -621,7 +648,45 @@ mod tests {
         let dir = std::env::temp_dir().join("cp-test-3");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        assert!(load_node_statuses(&dir, "completed").is_empty());
+        assert!(load_node_statuses(&dir, "completed").unwrap().is_empty());
+    }
+
+    /// A pre-planted FIFO at the checkpoint path must produce a structured
+    /// error, never a hang or an empty 200 (issue #1520 OPT-05): the stat-first
+    /// core reader refuses a non-regular file before opening it, and this
+    /// module surfaces that refusal instead of swallowing it.
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_checkpoint_is_a_structured_error() {
+        let dir = std::env::temp_dir().join("cp-fifo-checkpoint");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".oxo-flow")).unwrap();
+        let fifo = CheckpointState::default_path(&dir);
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(status.success());
+        // The call must return (not hang on a writer-less FIFO open) with an
+        // error the handler can map to a structured failure.
+        assert!(
+            load_node_statuses(&dir, "running").is_err(),
+            "a non-regular checkpoint must surface as an error, not empty Ok"
+        );
+    }
+
+    /// A corrupt (existing, regular) checkpoint surfaces the parse error too
+    /// — the same structured-failure contract as the FIFO case.
+    #[test]
+    fn corrupt_checkpoint_is_a_structured_error() {
+        let dir = std::env::temp_dir().join("cp-corrupt-checkpoint");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        write_checkpoint(&dir, "{ not valid json ");
+        assert!(
+            load_node_statuses(&dir, "running").is_err(),
+            "a corrupt checkpoint must surface as an error, not empty Ok"
+        );
     }
 
     #[test]
@@ -692,7 +757,7 @@ mod tests {
                 }
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let align = items
             .iter()
             .find(|i| i.rule == "align")
@@ -726,7 +791,7 @@ mod tests {
                 }
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let align = items.iter().find(|i| i.rule == "align").unwrap();
         assert!(
             matches!(align.status, NodeStatus::Skipped),
@@ -753,7 +818,7 @@ mod tests {
                 "when_verdicts": {"qc": false}
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let qc = items
             .iter()
             .find(|i| i.rule == "qc")
@@ -784,7 +849,7 @@ mod tests {
             "Running: align\n✓ align\nRunning: samtools_sort\n",
         )
         .unwrap();
-        let items = load_node_statuses(&dir, "running");
+        let items = load_node_statuses(&dir, "running").unwrap();
         let align = items.iter().find(|i| i.rule == "align").unwrap();
         assert!(
             matches!(align.status, NodeStatus::Success),
@@ -829,7 +894,7 @@ mod tests {
                 "benchmarks": {}
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let gated = items
             .iter()
             .find(|i| i.rule == "primers_map_primers")
@@ -848,7 +913,7 @@ mod tests {
             &dir,
             r#"{"completed_rules": ["a"], "failed_rules": [], "benchmarks": {}}"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let all = with_all_rules(items, &["a".into(), "b".into(), "c".into()]);
         assert_eq!(all.len(), 3);
         let statuses: Vec<&NodeStatus> = all.iter().map(|i| &i.status).collect();
@@ -874,7 +939,7 @@ mod tests {
                 "benchmarks": {}
             }"#,
         );
-        let items = load_node_statuses(&dir, "completed");
+        let items = load_node_statuses(&dir, "completed").unwrap();
         let align = items.iter().find(|i| i.rule == "align").unwrap();
         assert!(matches!(align.status, NodeStatus::Skipped));
         let real_fail = items.iter().find(|i| i.rule == "real_fail").unwrap();
@@ -900,7 +965,7 @@ mod tests {
                 "rule_runs": {"sleep": {}}
             }"#,
         );
-        let items = load_node_statuses(&dir, "cancelled");
+        let items = load_node_statuses(&dir, "cancelled").unwrap();
         let killed = items.iter().find(|i| i.rule == "sleep").unwrap();
         assert!(
             matches!(killed.status, NodeStatus::Cancelled),
@@ -929,7 +994,7 @@ mod tests {
                 "rule_runs": {"align": {"exit_code": 1, "stderr_tail": "boom"}}
             }"#,
         );
-        let items = load_node_statuses(&dir, "cancelled");
+        let items = load_node_statuses(&dir, "cancelled").unwrap();
         let failed = items.iter().find(|i| i.rule == "align").unwrap();
         assert!(
             matches!(failed.status, NodeStatus::Failed),
@@ -962,12 +1027,12 @@ mod tests {
                 }
             }"#,
         );
-        let cancelled = load_node_statuses(&dir, "cancelled");
+        let cancelled = load_node_statuses(&dir, "cancelled").unwrap();
         let align = cancelled.iter().find(|i| i.rule == "align").unwrap();
         assert!(matches!(align.status, NodeStatus::Cancelled));
         // Same checkpoint on a FAILED run: abort collateral stays Skipped,
         // so the failed-run view does not grow a cancelled vocabulary.
-        let failed = load_node_statuses(&dir, "failed");
+        let failed = load_node_statuses(&dir, "failed").unwrap();
         let align = failed.iter().find(|i| i.rule == "align").unwrap();
         assert!(matches!(align.status, NodeStatus::Skipped));
     }

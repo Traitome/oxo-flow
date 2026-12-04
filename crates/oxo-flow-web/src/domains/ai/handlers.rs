@@ -433,27 +433,32 @@ pub async fn explain(
         .await?;
 
         // Node status comes from the engine's checkpoint state. The
-        // checkpoint/log reads are synchronous file I/O — run the
-        // combined block on the blocking pool (#268 item 4, web minor).
+        // checkpoint/log reads are synchronous file I/O — run the combined
+        // block through the shared blocking-pool helper (#268 item 4, web
+        // minor).
         let workdir = run.workdir.clone();
         let run_status = run.status.clone();
-        let (node_items, log, benchmarks) = tokio::task::spawn_blocking(move || {
-            let wd = workdir.as_deref().unwrap_or("");
-            let node_items = crate::domains::execution::checkpoint_status::load_node_statuses(
-                std::path::Path::new(wd),
-                &run_status,
-            );
-            let log = crate::domains::execution::checkpoint_status::read_tail_bounded(
-                std::path::Path::new(&format!("{wd}/execution.log")),
-                1024 * 1024,
-            );
-            let benchmarks = crate::domains::execution::checkpoint_status::load_benchmarks(
-                std::path::Path::new(wd),
-            );
-            (node_items, log, benchmarks)
-        })
-        .await
-        .unwrap_or_default();
+        let (node_items, log, benchmarks) =
+            crate::domains::execution::handlers::blocking_checkpoint_io(move || {
+                let wd = workdir.as_deref().unwrap_or("");
+                let node_items = crate::domains::execution::checkpoint_status::load_node_statuses(
+                    std::path::Path::new(wd),
+                    &run_status,
+                );
+                let log = crate::domains::execution::checkpoint_status::read_tail_bounded(
+                    std::path::Path::new(&format!("{wd}/execution.log")),
+                    1024 * 1024,
+                );
+                let benchmarks = crate::domains::execution::checkpoint_status::load_benchmarks(
+                    std::path::Path::new(wd),
+                );
+                (node_items, log, benchmarks)
+            })
+            .await;
+        // A missing checkpoint normalizes to empty; a non-regular/corrupt one
+        // surfaces as a structured error (issue #1520 OPT-05).
+        let node_items =
+            node_items.map_err(crate::domains::execution::handlers::checkpoint_load_err)?;
         let diagnostics =
             crate::domains::execution::service::diagnose_run(&node_items, &log, &benchmarks);
         (diagnostics, log)
