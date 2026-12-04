@@ -2900,6 +2900,13 @@ impl ReportSectionGenerator for AiRepairGenerator {
     }
 }
 
+/// Accessor for one stream's recorded tail fields (inline text, sidecar
+/// reference, sidecar byte length) — keeps the OPT-02 resolve closure's
+/// signature readable.
+type TailFieldRefs = fn(
+    &crate::executor::checkpoint::RuleRunRecord,
+) -> (&Option<String>, &Option<String>, &Option<u64>);
+
 /// Failure diagnosis — the first screen of a failed run's report: per failed
 /// rule, the exit code, affected downstream rules, a stderr excerpt when
 /// available, and a suggested next step (issue #83 P0-4).
@@ -2937,11 +2944,7 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
         // the evidence.
         let sidecar_workdir =
             crate::executor::rule_logs::checkpoint_sidecar_workdir(cp, ctx.checkpoint_path);
-        let resolve = |stream: fn(
-            &crate::executor::checkpoint::RuleRunRecord,
-        ) -> (&Option<String>, &Option<String>, &Option<u64>),
-                       rule: &str|
-         -> (Option<String>, bool) {
+        let resolve = |stream: TailFieldRefs, rule: &str| -> (Option<String>, bool) {
             let Some(run) = cp.rule_runs.get(rule) else {
                 return (None, false);
             };

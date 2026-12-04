@@ -2227,28 +2227,28 @@ fn build_interpretation_prompt(
                         )
                     }
                 };
-                // Newest-content-first: a full tail's head is the head of
-                // its last-`OUTPUT_TAIL_BYTES` window (what the prompt has
-                // always quoted); an excerpt-only fallback puts the newest
-                // half (its tail) first instead, since its head half is the
-                // stream's oldest bytes.
-                let text = full.text()?;
+                // The prompt quotes the NEWEST `max_chars` of the resolved
+                // tail: stack traces and error lines live at the end, and
+                // the historical first-N-chars-of-the-tail window could cut
+                // a short rule's final error off entirely. Sidecar, legacy
+                // inline tail, and degraded excerpt all resolve through the
+                // same newest-chars window, and an unknown sidecar never
+                // removes the text that IS available.
+                let text = full.text().unwrap_or_else(|| inline.unwrap_or(""));
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     return None;
                 }
-                let newest_first = match full {
-                    oxo_flow_core::executor::rule_logs::FullTail::Inline(_)
-                        if text.contains('\u{2026}') =>
-                    {
-                        trimmed
-                            .rsplit_once('\u{2026}')
-                            .map(|(_, tail)| tail.trim_start())
-                            .unwrap_or(trimmed)
-                    }
-                    _ => trimmed,
-                };
-                Some(newest_first.chars().take(max_chars).collect())
+                Some(
+                    trimmed
+                        .chars()
+                        .rev()
+                        .take(max_chars)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect(),
+                )
             };
             if let Some(stderr) = resolve(
                 run.stderr_tail.as_deref(),
@@ -2385,6 +2385,68 @@ mod tests {
         assert!(user.contains("Reads processed: 0 (input missing)"));
         // The model must be told to quote evidence, not guess.
         assert!(system.contains("Diagnosis rules"));
+    }
+
+    #[test]
+    fn interpretation_prompt_reads_the_full_tail_from_the_sidecar() {
+        // OPT-02: the prompt wants the NEWEST output. A record whose inline
+        // tail is a 2 KiB excerpt and whose sidecar holds the full capped
+        // tail feeds the model the sidecar text; a record whose sidecar is
+        // MISSING falls back to the excerpt's newest half — never to
+        // nothing, and never to the excerpt's oldest bytes.
+        let config = config_for(
+            "[workflow]\nname = \"t\"\nversion = \"0.1\"\n\n[[rules]]\nname = \"align\"\noutput = [\"out/x.txt\"]\nshell = \"true\"\n",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".oxo-flow").join("rule-logs")).unwrap();
+        let full_tail: String = (0..200)
+            .map(|i| format!("old progress line {i}\n"))
+            .collect();
+        let full_tail = format!("{full_tail}bwa: ERROR — index mismatch at the very end\n");
+        std::fs::write(
+            dir.path()
+                .join(".oxo-flow")
+                .join("rule-logs")
+                .join("align.stderr.tail"),
+            &full_tail,
+        )
+        .unwrap();
+        let excerpt = format!(
+            "old progress line 0\n\u{2026}\n{}",
+            full_tail.lines().last().unwrap()
+        );
+        let mut cp = oxo_flow_core::executor::CheckpointState::new();
+        cp.workdir = Some(dir.path().display().to_string());
+        cp.failed_rules.insert("align".into());
+        cp.rule_runs.insert(
+            "align".into(),
+            oxo_flow_core::executor::checkpoint::RuleRunRecord {
+                exit_code: Some(2),
+                stderr_tail: Some(excerpt.clone()),
+                stderr_tail_sidecar: Some(".oxo-flow/rule-logs/align.stderr.tail".into()),
+                stderr_tail_sidecar_bytes: Some(full_tail.len() as u64),
+                ..Default::default()
+            },
+        );
+        let (_, user) = build_interpretation_prompt(&config, Some(&cp));
+        // The sidecar's END reached the prompt.
+        assert!(
+            user.contains("index mismatch at the very end"),
+            "the full sidecar tail must reach the model"
+        );
+        // And a missing sidecar degrades to the excerpt's newest half.
+        std::fs::remove_file(
+            dir.path()
+                .join(".oxo-flow")
+                .join("rule-logs")
+                .join("align.stderr.tail"),
+        )
+        .unwrap();
+        let (_, user) = build_interpretation_prompt(&config, Some(&cp));
+        assert!(
+            user.contains("index mismatch at the very end"),
+            "the excerpt's newest half must reach the model when the sidecar is gone"
+        );
     }
 
     #[test]

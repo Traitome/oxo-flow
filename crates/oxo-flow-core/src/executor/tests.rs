@@ -877,6 +877,67 @@ fn checkpoint_stdout_excerpt_is_bounded_and_masking_ready() {
 }
 
 #[test]
+fn checkpoint_sidecar_refs_round_trip_through_json() {
+    // Schema-additive persistence (issue #1309 discipline): the sidecar
+    // reference and its exact byte length survive save/load, and a record
+    // WITHOUT them (legacy checkpoint) loads with None — the reader falls
+    // back to the inline text.
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = CheckpointState::new();
+    let record = JobRecord {
+        resources: None,
+        signal: None,
+        rule: "trim:fastq".to_string(),
+        status: JobStatus::Failed,
+        enqueued_at: None,
+        started_at: None,
+        finished_at: None,
+        exit_code: Some(2),
+        stdout: None,
+        stderr: Some("e".repeat(4096)),
+        command: None,
+        retries: 0,
+        skip_reason: None,
+        max_rss_mb: None,
+        cpu_seconds: None,
+        caption: None,
+    };
+    state.record_run(
+        &record,
+        &TailCapture {
+            excerpt_bytes: 64,
+            full_bytes: 1024,
+            workdir: Some(dir.path().to_path_buf()),
+        },
+    );
+    let json = state.to_json().unwrap();
+    let restored = CheckpointState::from_json(&json).unwrap();
+    let run = restored.rule_runs.get("trim:fastq").unwrap();
+    assert_eq!(
+        run.stderr_tail_sidecar.as_deref(),
+        Some(".oxo-flow/rule-logs/trim%3Afastq.stderr.tail")
+    );
+    let sidecar =
+        std::fs::read_to_string(dir.path().join(run.stderr_tail_sidecar.as_deref().unwrap()))
+            .unwrap();
+    assert_eq!(run.stderr_tail_sidecar_bytes, Some(sidecar.len() as u64));
+    // The excerpt round-trips too.
+    assert!(run.stderr_tail.as_deref().unwrap().len() <= 64 + 4);
+
+    // A legacy record (no sidecar fields at all) loads with None.
+    let legacy: CheckpointState = serde_json::from_str(
+        r#"{"completed_rules": [], "failed_rules": [], "benchmarks": {},
+            "rule_runs": {"old": {"exit_code": 1, "stderr_tail": "full legacy tail"}}}"#,
+    )
+    .unwrap();
+    let old = legacy.rule_runs.get("old").unwrap();
+    assert_eq!(old.stderr_tail.as_deref(), Some("full legacy tail"));
+    assert!(old.stderr_tail_sidecar.is_none());
+    assert!(old.stderr_tail_sidecar_bytes.is_none());
+    assert!(old.stdout_tail_sidecar.is_none());
+}
+
+#[test]
 fn checkpoint_excerpt_configurable_small_and_multi_byte() {
     // The excerpt bound is a configuration input, not a hardcoded constant:
     // a small bound still truncates with the ellipsis marker, and the byte
