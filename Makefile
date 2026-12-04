@@ -350,8 +350,8 @@ bench-comparative:
 ## and an all-skipped negative control. Not part of per-PR CI — the
 ## weekly/dispatch gate is .github/workflows/bench-execution.yml with the
 ## same-host baseline policy as bench.yml. Matrix and honest limits:
-## benches/execution/README.md.
-BENCH_EXECUTION_RESULTS ?= benches/execution/results/execution-latest.json
+## benches/execution/README.md. The default output is a gitignored scratch
+## name; committed evidence uses dated file names (results/README.md).
 BENCH_EXECUTION_BASELINE ?=
 bench-execution:
 	cargo build --release -p oxo-flow-cli

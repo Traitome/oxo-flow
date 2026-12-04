@@ -97,6 +97,10 @@ __pycache__/
 # Local benchmark outputs (machine-specific)
 benches/macro/results/*.json
 !benches/macro/results/.gitkeep
+# bench-execution: dated evidence files ARE committed; execution-latest.json
+# is the local scratch default of `make bench-execution` (see
+# benches/execution/results/README.md).
+benches/execution/results/execution-latest.json
 
 # Frontier benchmark outputs (machine-specific, issue #342)
 eval/frontier/results/
