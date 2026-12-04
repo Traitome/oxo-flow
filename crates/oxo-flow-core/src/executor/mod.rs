@@ -16,6 +16,7 @@ pub mod pixi_lock_fallback;
 pub mod placeholder_gate;
 pub mod process;
 pub mod rss;
+pub mod rule_logs;
 pub mod security;
 pub mod staging;
 pub mod timeout;
@@ -85,6 +86,10 @@ pub use checkpoint::{
 pub use process::{
     CONTAINER_DAEMON_ENV_VARS, ExecutionEvent, ExecutorConfig, JobRecord, JobStatus, LocalExecutor,
     RuleEnvCommand, apply_rule_env_allowlist, insert_tmpdir_vars, parse_env_passthrough,
+};
+pub use rule_logs::{
+    DEFAULT_TAIL_EXCERPT_BYTES, TAIL_EXCERPT_BYTES_ENV, TailCapture, TailRead,
+    tail_excerpt_bytes_from_env,
 };
 pub use security::{
     sanitize_shell_command, validate_shell_safety, validate_shell_safety_in_workdir,
