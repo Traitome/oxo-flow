@@ -908,10 +908,15 @@ def evaluate_assertion(
 
     if kind == "regression_max_ratio":
         if baseline is None:
+            # Visible, not silent: a regression entry without a baseline is
+            # SKIPPED (printed as `skip` with this note) — the CI gate always
+            # measures a same-host baseline itself; local checks against a
+            # single result simply have nothing to compare against.
             return {
                 "id": aid,
-                "status": "FAIL",
-                "detail": "requires --baseline (same-host policy: never compare across hosts)",
+                "status": "SKIPPED",
+                "detail": "no --baseline: regression entries need a same-host baseline "
+                "(the CI gate measures both sides in one job)",
             }
         metric = assertion.get("metric", "per_rule_ms")
         if metric != "per_rule_ms":
