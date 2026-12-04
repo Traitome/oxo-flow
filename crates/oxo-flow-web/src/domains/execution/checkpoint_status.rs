@@ -1196,37 +1196,12 @@ pub fn read_head_bounded(path: &Path, max_bytes: u64) -> String {
 /// consumers only ever see whole lines. A missing, unreadable, or
 /// non-regular file (FIFO/socket/device — `File::open` would block on a
 /// writer-less FIFO, #695 family) yields an empty string.
+///
+/// A thin alias over the shared core reader
+/// ([`oxo_flow_core::result::read_tail_bounded`]): the implementation moved
+/// there in issue #1520 OPT-02 so core (sidecar readers) and web (log
+/// windows) share one stat-first bounded read instead of retyping it. The
+/// web call sites keep this name.
 pub fn read_tail_bounded(path: &Path, max_bytes: u64) -> String {
-    // Stat first: `exists()` never blocks but does not exclude special
-    // files, and opening those can hang the request.
-    if !oxo_flow_core::result::is_regular_file(path) {
-        return String::new();
-    }
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return String::new();
-    };
-    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let skip = file_len.saturating_sub(max_bytes);
-    // Seek near the end first so we never read the whole file into memory.
-    if skip > 0 && std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(skip)).is_err() {
-        return String::new();
-    }
-    let mut content = String::new();
-    {
-        use std::io::Read;
-        if std::io::BufReader::new(file)
-            .take(max_bytes)
-            .read_to_string(&mut content)
-            .is_err()
-        {
-            return String::new();
-        }
-    }
-    // Drop the first line when we skipped into the middle of one.
-    let start = if skip > 0 {
-        content.find('\n').map(|i| i + 1).unwrap_or(content.len())
-    } else {
-        0
-    };
-    content[start..].to_owned()
+    oxo_flow_core::result::read_tail_bounded(path, max_bytes)
 }

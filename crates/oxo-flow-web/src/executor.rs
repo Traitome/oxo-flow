@@ -332,6 +332,10 @@ const WEB_SPAWN_ENV_ALLOWLIST: &[&str] = &[
     // Execution-time limits the operator may have tuned.
     "OXO_FLOW_HOOK_TIMEOUT_SECS",
     "OXO_FLOW_OUTPUT_TAIL_BYTES",
+    // Inline tail-excerpt cap (#1520 OPT-02) — the sidecar/inline split must
+    // resolve identically on web-spawned runs and direct CLI runs, the same
+    // contract the full-tail cap above is forwarded for.
+    "OXO_FLOW_TAIL_EXCERPT_BYTES",
     "OXO_FLOW_STRICT_PLACEHOLDERS",
     "OXO_FLOW_DISK_TICK_SECS",
     "OXO_FLOW_DISK_HOLD_ROUNDS",
@@ -2147,6 +2151,22 @@ mod tests {
         assert!(
             WEB_SPAWN_ENV_ALLOWLIST.contains(&"OXO_FLOW_MAX_GPUS"),
             "the web spawn allowlist must forward the local GPU capacity"
+        );
+    }
+
+    #[test]
+    fn web_spawn_env_allowlist_forwards_both_tail_caps() {
+        // Issue #1520 OPT-02: the full-tail cap and the inline-excerpt cap
+        // must resolve identically on a web-spawned run and a direct CLI
+        // run — otherwise the same noisy workflow produces a different
+        // checkpoint/sidecar split on the two surfaces.
+        assert!(
+            WEB_SPAWN_ENV_ALLOWLIST.contains(&"OXO_FLOW_OUTPUT_TAIL_BYTES"),
+            "the web spawn allowlist must forward the full-tail (sidecar) cap"
+        );
+        assert!(
+            WEB_SPAWN_ENV_ALLOWLIST.contains(&"OXO_FLOW_TAIL_EXCERPT_BYTES"),
+            "the web spawn allowlist must forward the inline-excerpt cap"
         );
     }
 

@@ -38,7 +38,7 @@ use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::executor::checkpoint::{
     BenchmarkRecord, CheckpointState, ClusterRunRecord, rule_outputs_exist,
 };
-use oxo_flow_core::executor::{JobRecord, JobStatus};
+use oxo_flow_core::executor::{JobRecord, JobStatus, TailCapture};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Duration;
@@ -386,7 +386,11 @@ async fn reconcile_recorded_jobs(
     let total = pending.len();
     let mut outcome = ClusterReconcileOutcome::default();
     let wildcard_values = config_placeholder_values(&config.config);
-    let tail_bytes = oxo_flow_core::executor::output_tail_bytes_from_env();
+    // The reconciled records carry no captured streams, so no sidecar is
+    // written here — but the resolved policy (inline excerpt cap, full
+    // sidecar cap) still travels with the records for uniform bookkeeping
+    // (issue #1520 OPT-02).
+    let tails = oxo_flow_core::executor::TailCapture::from_env(workdir);
     let mut cancelled_targets: BTreeSet<String> = BTreeSet::new();
     let mut round: u32 = 0;
 
@@ -413,7 +417,7 @@ async fn reconcile_recorded_jobs(
                 Verdict::Live => {
                     if abandon {
                         cancel_one(probe, &query, route, &mut cancelled_targets).await?;
-                        record_abandoned(checkpoint, &query, tail_bytes, &mut outcome);
+                        record_abandoned(checkpoint, &query, &tails, &mut outcome);
                     } else {
                         still_live.push(query);
                     }
@@ -428,7 +432,7 @@ async fn reconcile_recorded_jobs(
                             record.as_deref(),
                             &wildcard_values,
                             trust_mtime,
-                            tail_bytes,
+                            &tails,
                             &mut outcome,
                         )
                         .await
@@ -436,7 +440,7 @@ async fn reconcile_recorded_jobs(
                     // A cancelled job is not a success and not a self-caused
                     // failure — but resume must re-run it either way.
                     BackendJobStatus::Failed | BackendJobStatus::Cancelled => {
-                        record_failed(checkpoint, &query, status, record.as_deref(), tail_bytes);
+                        record_failed(checkpoint, &query, status, record.as_deref(), &tails);
                         outcome.failed.push(query.rule.clone());
                     }
                     _ => unreachable!("resolve_verdict only returns terminal states here"),
@@ -447,7 +451,7 @@ async fn reconcile_recorded_jobs(
                         // scheduler either confirms it or the reconciliation
                         // fails closed naming the job.
                         cancel_one(probe, &query, route, &mut cancelled_targets).await?;
-                        record_abandoned(checkpoint, &query, tail_bytes, &mut outcome);
+                        record_abandoned(checkpoint, &query, &tails, &mut outcome);
                     } else {
                         return Err(unknown_job_error(&query, route));
                     }
@@ -515,7 +519,7 @@ async fn cancel_one(
 fn record_abandoned(
     checkpoint: &mut CheckpointState,
     query: &RecordedQuery,
-    tail_bytes: usize,
+    tails: &TailCapture,
     outcome: &mut ClusterReconcileOutcome,
 ) {
     eprintln!(
@@ -535,7 +539,7 @@ fn record_abandoned(
                 query.job.backend, query.job.job_id
             )),
         ),
-        tail_bytes,
+        tails,
     );
     checkpoint.mark_failed(&query.rule);
     checkpoint.clear_cluster_job(&query.rule);
@@ -547,7 +551,7 @@ fn record_failed(
     query: &RecordedQuery,
     status: BackendJobStatus,
     record: Option<&TerminalRecord>,
-    tail_bytes: usize,
+    tails: &TailCapture,
 ) {
     let job_status = match status {
         BackendJobStatus::Cancelled => JobStatus::Cancelled,
@@ -572,7 +576,7 @@ fn record_failed(
                 status.label()
             )),
         ),
-        tail_bytes,
+        tails,
     );
     checkpoint.mark_failed(&query.rule);
     checkpoint.clear_cluster_job(&query.rule);
@@ -587,7 +591,7 @@ async fn adopt_completed(
     record: Option<&TerminalRecord>,
     wildcard_values: &HashMap<String, String>,
     trust_mtime: bool,
-    tail_bytes: usize,
+    tails: &TailCapture,
     outcome: &mut ClusterReconcileOutcome,
 ) {
     let rule = query.rule.as_str();
@@ -606,7 +610,7 @@ async fn adopt_completed(
                 "cluster job {} succeeded but rule '{rule}' is not in the current workflow",
                 query.job.job_id
             ),
-            tail_bytes,
+            tails,
         );
         outcome.failed.push(rule.to_string());
         return;
@@ -626,7 +630,7 @@ async fn adopt_completed(
                 "cluster job {} succeeded but the rule's declared outputs are missing — re-running",
                 query.job.job_id
             ),
-            tail_bytes,
+            tails,
         );
         outcome.failed.push(rule.to_string());
         return;
@@ -668,7 +672,7 @@ async fn adopt_completed(
                 "cluster job {} succeeded but its outputs failed strict verification — re-running",
                 query.job.job_id
             ),
-            tail_bytes,
+            tails,
         );
         outcome.failed.push(rule.to_string());
         return;
@@ -697,7 +701,7 @@ async fn adopt_completed(
             cpu_seconds: per_element.and_then(|r| r.cpu_seconds).map(|s| s as f64),
             caption: None,
         },
-        tail_bytes,
+        tails,
     );
     // Wall time is only known when the accounting store reported it. A
     // status-only record must not become a synthetic 0.0 s measurement:
@@ -770,11 +774,11 @@ fn record_unadoptable(
     checkpoint: &mut CheckpointState,
     query: &RecordedQuery,
     reason: String,
-    tail_bytes: usize,
+    tails: &TailCapture,
 ) {
     checkpoint.record_run(
         &terminal_job_record(query, JobStatus::Failed, None, Some(reason)),
-        tail_bytes,
+        tails,
     );
     checkpoint.mark_failed(&query.rule);
     checkpoint.clear_cluster_job(&query.rule);

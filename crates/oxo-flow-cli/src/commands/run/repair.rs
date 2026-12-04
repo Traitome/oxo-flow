@@ -1083,6 +1083,7 @@ mod tests {
                 status: None,
                 skip_reason: None,
                 signal: None,
+                ..Default::default()
             },
         );
         child_final.save_to_file_async(&ck_path).await.unwrap();

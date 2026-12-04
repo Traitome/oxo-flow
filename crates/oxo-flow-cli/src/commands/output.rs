@@ -2185,6 +2185,13 @@ fn build_interpretation_prompt(
 
     let mut per_rule: Vec<String> = Vec::new();
     if let Some(cp) = checkpoint {
+        // OPT-02: the inline tails are bounded excerpts now; the diagnosis
+        // prompt wants the newest output, so read the per-run sidecars
+        // (gated reader) and fall back to the excerpt when no sidecar or
+        // sidecar workdir exists. An unreadable sidecar degrades to the
+        // excerpt's newest half — never to nothing.
+        let sidecar_workdir =
+            oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(cp, None);
         let mut names: Vec<&String> = cp.rule_runs.keys().collect();
         names.sort_unstable();
         for name in names.into_iter().take(INTERPRET_MAX_RULES) {
@@ -2200,19 +2207,64 @@ fn build_interpretation_prompt(
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "?".into())
             ));
-            if let Some(stderr) = run.stderr_tail.as_deref() {
-                let stderr = stderr.trim();
-                if !stderr.is_empty() {
-                    let snippet: String = stderr.chars().take(INTERPRET_STDERR_CHARS).collect();
-                    per_rule.push(format!("  stderr: {snippet}"));
+            let resolve = |inline: Option<&str>,
+                           sidecar: Option<&String>,
+                           sidecar_bytes: Option<u64>,
+                           max_chars: usize|
+             -> Option<String> {
+                let full = match (&sidecar_workdir, sidecar) {
+                    (Some(workdir), Some(rel)) => {
+                        oxo_flow_core::executor::rule_logs::resolve_full_tail(
+                            workdir,
+                            inline,
+                            Some(rel),
+                            sidecar_bytes,
+                        )
+                    }
+                    (None, Some(_)) | (_, None) => {
+                        oxo_flow_core::executor::rule_logs::FullTail::Inline(
+                            inline.unwrap_or_default().to_string(),
+                        )
+                    }
+                };
+                // Newest-content-first: a full tail's head is the head of
+                // its last-`OUTPUT_TAIL_BYTES` window (what the prompt has
+                // always quoted); an excerpt-only fallback puts the newest
+                // half (its tail) first instead, since its head half is the
+                // stream's oldest bytes.
+                let text = full.text()?;
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return None;
                 }
+                let newest_first = match full {
+                    oxo_flow_core::executor::rule_logs::FullTail::Inline(_)
+                        if text.contains('\u{2026}') =>
+                    {
+                        trimmed
+                            .rsplit_once('\u{2026}')
+                            .map(|(_, tail)| tail.trim_start())
+                            .unwrap_or(trimmed)
+                    }
+                    _ => trimmed,
+                };
+                Some(newest_first.chars().take(max_chars).collect())
+            };
+            if let Some(stderr) = resolve(
+                run.stderr_tail.as_deref(),
+                run.stderr_tail_sidecar.as_ref(),
+                run.stderr_tail_sidecar_bytes,
+                INTERPRET_STDERR_CHARS,
+            ) {
+                per_rule.push(format!("  stderr: {stderr}"));
             }
-            if let Some(stdout) = run.stdout_tail.as_deref() {
-                let stdout = stdout.trim();
-                if !stdout.is_empty() {
-                    let snippet: String = stdout.chars().take(INTERPRET_STDOUT_CHARS).collect();
-                    per_rule.push(format!("  stdout: {snippet}"));
-                }
+            if let Some(stdout) = resolve(
+                run.stdout_tail.as_deref(),
+                run.stdout_tail_sidecar.as_ref(),
+                run.stdout_tail_sidecar_bytes,
+                INTERPRET_STDOUT_CHARS,
+            ) {
+                per_rule.push(format!("  stdout: {stdout}"));
             }
         }
     }
@@ -2323,6 +2375,7 @@ mod tests {
                 ),
                 stdout_tail: Some("Reads processed: 0 (input missing)\n".into()),
                 caption: None,
+                ..Default::default()
             },
         );
         let (system, user) = build_interpretation_prompt(&config, Some(&cp));
@@ -2354,6 +2407,7 @@ mod tests {
                 stderr_tail: None,
                 stdout_tail: None,
                 caption: None,
+                ..Default::default()
             },
         );
         let (_, user) = build_interpretation_prompt(&config, Some(&cp));
@@ -2680,6 +2734,7 @@ mod tests {
                 status: Some("success".to_string()),
                 skip_reason: None,
                 signal: None,
+                ..Default::default()
             },
         );
         cp.resource_usage.insert(

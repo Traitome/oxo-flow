@@ -124,7 +124,14 @@ pub(crate) async fn terminate_on_signal(
             cpu_seconds: None,
             caption: None,
         };
-        ck.record_run(&record, output_tail_bytes_from_env());
+        // The interrupt record carries no captured streams, so no sidecar
+        // can exist for it: inline-only keeps this path sidecar-free
+        // without deriving the run workdir from a caller-chosen
+        // checkpoint path.
+        ck.record_run(
+            &record,
+            &oxo_flow_core::executor::TailCapture::inline_only(),
+        );
         ck.mark_failed(rule);
     }
     if let Err(e) = ck.save_to_file(checkpoint_path) {
