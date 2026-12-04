@@ -71,8 +71,10 @@ python3 benches/execution/suite.py check \
 python3 benches/execution/suite.py run --cells chain-quiet-N100,chain-quiet-N1000
 ```
 
-Make targets: `make bench-execution` (build + full matrix) and
-`make bench-execution-check RESULTS=…` (thresholds). The weekly/dispatch CI
+Make targets: `make bench-execution` (build + full matrix, writing the
+gitignored `results/execution-latest.json` scratch name) and
+`make bench-execution-check` with `BENCH_EXECUTION_RESULTS=<file>` /
+`BENCH_EXECUTION_BASELINE=<file>` (thresholds). The weekly/dispatch CI
 gate is `.github/workflows/bench-execution.yml` — deliberately **not** part
 of per-PR `make ci`, with the same-host baseline policy as `bench.yml`
 (candidate and baseline release binaries are built and measured in the same
