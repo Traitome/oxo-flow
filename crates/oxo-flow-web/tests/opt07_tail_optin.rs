@@ -288,6 +288,45 @@ async fn node_tail_serves_the_sidecar_full_tail() {
 }
 
 #[tokio::test]
+async fn node_tail_resolves_a_colon_bearing_instance_name() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    // A rule name carrying `:` (valid in `[rules] name`) is the exact shape
+    // the sidecar encoder percent-encodes (`trim%3Afastq.stderr.tail`) to
+    // keep two distinct instances from colliding on one sidecar file.
+    let instance = "trim:fastq";
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+    ck.failed_rules.insert(instance.to_string());
+    let rel = rule_logs::sidecar_rel_path(instance, SidecarStream::Stderr);
+    let full = "colon-bearing full tail\n".to_string();
+    let path = tmp.path().join(&rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &full).unwrap();
+    ck.rule_runs.insert(
+        instance.to_string(),
+        RuleRunRecord {
+            exit_code: Some(1),
+            stderr_tail: Some("colon excerpt".to_string()),
+            stderr_tail_sidecar: Some(rel),
+            stderr_tail_sidecar_bytes: Some(full.len() as u64),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+        .unwrap();
+    seed_failed_run("opt07-tail-colon", tmp.path()).await;
+
+    // The client percent-encodes `:` in the URL; the handler must receive
+    // the DECODED instance name (`trim:fastq`) and resolve the sidecar.
+    let (status, body) = get("/api/runs/opt07-tail-colon/nodes/trim%3Afastq/tail").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rule"], instance, "{body}");
+    assert_eq!(body["source"], "sidecar", "{body}");
+    assert_eq!(body["tail"], Value::String(full));
+}
+
+#[tokio::test]
 async fn node_tail_serves_the_legacy_inline_full_tail() {
     common::ensure_db().await;
     let tmp = tempfile::tempdir().unwrap();
