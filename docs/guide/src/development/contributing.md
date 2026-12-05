@@ -137,7 +137,7 @@ All required checks must pass:
 - [x] `truthset-stamp` (BioType truth-set evidence is reproducible from its stamped commit)
 - [x] `secrets` scan
 - [x] `docs` build (rustdoc with warnings denied)
-- [x] `docs-lint` (MD032 blank-line-before-list gate)
+- [x] `docs-lint` (MD032 blank-line-before-list + MD056 table-column-count gate over `docs/guide/src/**/*.md` and the root `README.md`/`ROADMAP.md`/`AGENTS.md`; pinned markdownlint-cli2, rules config `docs/md032-md056.jsonc`)
 - [x] `frontend-lint` (eslint + `tsc -b` SPA typecheck)
 - [x] `eval-tests` (deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene)
 - [x] `eval-lint`

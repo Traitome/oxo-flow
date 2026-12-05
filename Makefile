@@ -129,8 +129,17 @@ docs:
 ## OPTIONS object (needs a "config" wrapper), and process-substitution paths
 ## are rejected (no recognized extension). Pinned so an upstream release
 ## cannot flip the gate with no change in this repository.
+##
+## #1520 OPT-16: MD056 (table column count) joined the gate because a merged
+## `||` table row in ROADMAP.md silently dropped a whole maturity row ("Cohort
+## and hardware scalability" — an extra cell's data is discarded by every GFM
+## renderer without any error). Scope widened from the guide tree to the three
+## root docs an agent or a claims gate reads first (README.md, ROADMAP.md,
+## AGENTS.md); docs/superpowers/** stays OUT of scope on purpose — it is a
+## 300+-file historical audit archive and linting it wholesale is a separate,
+## larger cleanup.
 docs-lint:
-	npx --yes markdownlint-cli2@0.24.0 --config docs/md032.jsonc "docs/guide/src/**/*.md"
+	npx --yes markdownlint-cli2@0.24.0 --config docs/md032-md056.jsonc "docs/guide/src/**/*.md" "README.md" "ROADMAP.md" "AGENTS.md"
 
 ## Lint and type-check the frontend SPA: eslint plus the same `tsc -b`
 ## typecheck the CI "Frontend (lint + build assets)" job runs inside
