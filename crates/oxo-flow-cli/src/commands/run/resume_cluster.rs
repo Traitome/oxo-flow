@@ -391,6 +391,12 @@ async fn reconcile_recorded_jobs(
     // sidecar cap) still travels with the records for uniform bookkeeping
     // (issue #1520 OPT-02).
     let tails = oxo_flow_core::executor::TailCapture::from_env(workdir);
+    // OPT-04 (issue #1520): one content-hash memo per resume process —
+    // adopted rules' input manifests and output records share it; it dies
+    // with this process, so hashes are never reused across runs.
+    let content_memo = std::sync::Arc::new(
+        oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new(),
+    );
     let mut cancelled_targets: BTreeSet<String> = BTreeSet::new();
     let mut round: u32 = 0;
 
@@ -434,6 +440,7 @@ async fn reconcile_recorded_jobs(
                             trust_mtime,
                             &tails,
                             &mut outcome,
+                            &content_memo,
                         )
                         .await
                     }
@@ -593,6 +600,7 @@ async fn adopt_completed(
     trust_mtime: bool,
     tails: &TailCapture,
     outcome: &mut ClusterReconcileOutcome,
+    content_memo: &std::sync::Arc<oxo_flow_core::executor::content_hash_memo::ContentHashMemo>,
 ) {
     let rule = query.rule.as_str();
     let Some(rule_def) = config.get_rule(rule) else {
@@ -733,13 +741,18 @@ async fn adopt_completed(
     }
     // Same input manifest a normal cluster settle records (fold_record), so a
     // later run's input-change detection treats the adopted completion
-    // exactly like an observed one.
-    if let Ok(Some(manifest)) = oxo_flow_core::executor::checkpoint::snapshot_input_manifest(
-        rule_def,
-        workdir,
-        wildcard_values,
-        &crate::commands::run_preview::storage_resolver(),
-    ) {
+    // exactly like an observed one. Hashing runs on the blocking pool with
+    // this process's memo (issue #1520 OPT-04).
+    if let Ok(Some(manifest)) =
+        oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
+            rule_def,
+            workdir,
+            wildcard_values,
+            &crate::commands::run_preview::storage_resolver(),
+            Some(content_memo.clone()),
+        )
+        .await
+    {
         checkpoint.record_input_manifest(rule, manifest);
     }
     // Record the adopted rule's output manifest (issue #1426) so the next
@@ -753,6 +766,7 @@ async fn adopt_completed(
         workdir.to_path_buf(),
         scope,
         oxo_flow_core::executor::checkpoint::output_manifest_hash_max_bytes(),
+        Some(content_memo.clone()),
     )
     .await;
     checkpoint.record_output_manifest(rule, manifest);

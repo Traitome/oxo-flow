@@ -64,6 +64,12 @@ pub(crate) struct TaskContext {
     /// client filters unsubscribed events, so `Some` configs that only
     /// subscribe to workflow-level events cost nothing per rule.
     pub webhook: Option<oxo_flow_core::webhook::WebhookConfig>,
+    /// In-run content-hash memo (issue #1520 OPT-04): created with this
+    /// run's context and dropped with it — hashes are never reused across
+    /// runs. The producer's output manifest populates it; input snapshots
+    /// and provenance reuse it, so the producer→consumer→provenance path
+    /// performs at most one content read per artifact.
+    pub content_memo: std::sync::Arc<oxo_flow_core::executor::content_hash_memo::ContentHashMemo>,
     pub workflow_name: String,
 }
 
@@ -113,6 +119,7 @@ pub(crate) async fn execute_rule_task(
             ctx.workdir_actual.as_ref(),
             &wildcard_values,
             &crate::commands::run_preview::storage_resolver(),
+            Some(ctx.content_memo.clone()),
         )
         .await
         {
@@ -299,12 +306,26 @@ pub(crate) async fn execute_rule_task(
                 // then sees the mismatch and re-executes this
                 // rule instead of serving outputs built from a
                 // mixed file state.
+                // OPT-04 (issue #1520): this re-snapshot goes
+                // through the run's content-hash memo, so an
+                // input whose stat identity is unchanged since
+                // the pre-run snapshot resolves to the SAME
+                // digest without a second read. A rewrite that
+                // changes size or mtime is a new identity and
+                // still hashes fresh (detected); a rewrite that
+                // preserves size AND nanosecond mtime is no
+                // longer detected here (documented weaker
+                // guarantee, run.md/resume.md) — the next run's
+                // fresh-hash comparison still re-executes the
+                // rule, so reuse never silently trusts stale
+                // content.
                 let post_result =
                     oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
                         &rule,
                         ctx.workdir_actual.as_ref(),
                         &wildcard_values,
                         &crate::commands::run_preview::storage_resolver(),
+                        Some(ctx.content_memo.clone()),
                     )
                     .await;
                 let post_manifest = match post_result {
@@ -359,6 +380,9 @@ pub(crate) async fn execute_rule_task(
                 // Collected before the checkpoint lock is taken; the shared
                 // async helper hashes on the blocking pool, so this never
                 // serializes other rule completions behind the fsync.
+                // OPT-04 (issue #1520): the computed digests populate the
+                // run's content memo — the consumer side of the ≤1-read
+                // path.
                 let mut wildcard_scope: HashMap<String, String> = (*wildcard_values).clone();
                 for (key, value) in &instance_bindings {
                     wildcard_scope.insert(key.clone(), value.clone());
@@ -369,8 +393,32 @@ pub(crate) async fn execute_rule_task(
                         ctx.workdir_actual.as_ref().to_path_buf(),
                         wildcard_scope.clone(),
                         oxo_flow_core::executor::checkpoint::output_manifest_hash_max_bytes(),
+                        Some(ctx.content_memo.clone()),
                     )
                     .await;
+                // Provenance/checksum collection (issue #1093 + #1520 OPT-04):
+                // MOVED OFF the checkpoint mutex — it used to run inline
+                // while this task held `ctx.checkpoint`, so every concurrent
+                // completion paused behind one rule's output hashing.
+                // Collection now runs on the blocking pool BEFORE the lock
+                // is taken (the same shape the cluster settle path already
+                // had), and the critical section below only records the
+                // pre-computed entries. SHA-256 reuses the memoized manifest
+                // digest under the same cap; an explicit `md5` hashes fresh.
+                let provenance_entries = if ctx.provenance || rule.checksum.is_some() {
+                    Some(
+                        oxo_flow_core::executor::output_checksums::collect_output_checksums_async(
+                            rule.clone(),
+                            ctx.workdir_actual.as_ref().to_path_buf(),
+                            wildcard_scope.clone(),
+                            Some(ctx.content_memo.clone()),
+                            oxo_flow_core::executor::checkpoint::output_manifest_hash_max_bytes(),
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                };
 
                 let mut ck = ctx.checkpoint.lock().await;
                 ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
@@ -386,7 +434,7 @@ pub(crate) async fn execute_rule_task(
                     ck.record_input_manifest(&rule_name, manifest.clone());
                 }
                 ck.record_output_manifest(&rule_name, output_manifest);
-                if ctx.provenance || rule.checksum.is_some() {
+                if let Some(entries) = provenance_entries {
                     // Collection lives in `executor::output_checksums` so
                     // the cluster path records the SAME entries — same
                     // expanded keys, same algorithms (issue #1093). The
@@ -399,12 +447,6 @@ pub(crate) async fn execute_rule_task(
                     // expansion map — the same merge the executor performs
                     // for its own path handling (and the same scope the
                     // output manifest above used).
-                    let entries =
-                        oxo_flow_core::executor::output_checksums::collect_output_checksums(
-                            &rule,
-                            ctx.workdir_actual.as_ref(),
-                            &wildcard_scope,
-                        );
                     for (path, checksum) in &entries {
                         ck.record_checksum(path, checksum.clone());
                     }
