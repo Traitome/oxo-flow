@@ -137,6 +137,25 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
         failed: ctx.fail_count,
         skipped: ctx.skipped_count,
     });
+
+    // Final checkpoint flush (issue #1520 OPT-03 stage 2): terminal records
+    // buffer in memory under the debounced-save protocol, so the run's LAST
+    // durable write happens here — before the report snapshot reads the
+    // state and before the process can exit. Gated on dirty so an
+    // already-flushed state (e.g. the all-skipped rerun, whose pre-skip
+    // round save is its last write) pays nothing.
+    if ctx.checkpoint.dirty_count() > 0
+        && let Err(e) = ctx.checkpoint.save_to_file(ctx.checkpoint_path)
+    {
+        tracing::warn!(error = %e, "failed to write the final checkpoint save");
+        progress_narrate(
+            format_args!(
+                "  {} final checkpoint save failed: {e} (resume re-runs unrecorded rules)",
+                "⚠".yellow()
+            ),
+            ctx.run_log,
+        );
+    }
     if ctx.non_required_fail_count > 0 {
         progress_narrate(
             format_args!(
