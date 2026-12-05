@@ -484,6 +484,10 @@ fn build_router_with_limiter(
             "/api/runs/{id}/instances",
             get(execution::handlers::get_run_instances),
         )
+        .route(
+            "/api/runs/{id}/nodes/{rule}/tail",
+            get(execution::handlers::get_node_tail),
+        )
         .route("/api/runs/{id}/clean", post(execution::handlers::clean_run))
         .route(
             "/api/runs/{id}/resume-checkpoint",

@@ -332,13 +332,65 @@ pub struct NodeStatusItem {
     /// Bounded stderr tail of a failed rule, straight from the checkpoint's
     /// `rule_runs` record (issue #758) — lets the monitor and the AI
     /// assistant show WHY a rule failed without opening the raw log.
+    ///
+    /// NOT shipped by default on the polled status/DAG/instance responses
+    /// (issue #1520 OPT-07): no SPA component reads it there, and a
+    /// 1000-failed-node cohort multiplied the payload for every poller.
+    /// Present only when the request opts in with `?include=tails`; the
+    /// full recorded tail lives at
+    /// `GET /api/runs/{id}/nodes/{rule}/tail`. Internal consumers (the AI
+    /// monitor classification, the chat status tool) receive the tails
+    /// regardless — only the external response boundary strips them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_tail: Option<String>,
     /// Bounded stdout tail of a failed rule (issue #765) — some tools print
     /// their root cause on stdout, which #691 persisted for exactly this
-    /// reason; the web surfaces it alongside stderr.
+    /// reason; the web surfaces it alongside stderr. Same default-omission
+    /// and `?include=tails` opt-in as [`Self::stderr_tail`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdout_tail: Option<String>,
+}
+
+/// One stream's full recorded tail for a single rule instance
+/// (`GET /api/runs/{id}/nodes/{rule}/tail`, issue #1520 OPT-07).
+///
+/// Resolved through the OPT-02 gated reader
+/// (`oxo_flow_core::executor::rule_logs::resolve_full_tail`): the full
+/// capped tail comes from the per-run sidecar when the record references
+/// one, else the record's inline text IS the whole recorded tail (legacy
+/// pre-OPT-02 checkpoints, output that fit the excerpt, or a degraded
+/// write). Unknown is never zero: an untrusted sidecar degrades to the
+/// inline excerpt plus an explicit `note`, never to a silent empty success.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct NodeTailResponse {
+    /// The rule instance name exactly as requested (the checkpoint's
+    /// expanded instance name, e.g. `trim_S1`).
+    pub rule: String,
+    /// Which stream was read: `stderr` or `stdout`.
+    pub stream: String,
+    /// Where the returned text came from:
+    /// - `sidecar` — the full capped tail, read from the run's per-rule
+    ///   sidecar under `<workdir>/.oxo-flow/rule-logs/`;
+    /// - `inline` — the record's inline text is the whole recorded tail
+    ///   (legacy checkpoint, output that fit the excerpt, or no sidecar
+    ///   was written);
+    /// - `excerpt` — the referenced sidecar could NOT be trusted (missing,
+    ///   non-regular, truncated, oversized, unreadable): the inline excerpt
+    ///   ships as the best available evidence and `note` says so;
+    /// - `not_recorded` — nothing was recorded for this stream (the rule
+    ///   produced no output on it).
+    pub source: String,
+    /// The tail text. `null` only for `not_recorded` (nothing was ever
+    /// captured) — never for an unreadable sidecar, which degrades to the
+    /// excerpt instead of an empty success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+    /// Present when the recorded evidence could not be fully honored
+    /// (`source: "excerpt"`): names what happened to the sidecar so a
+    /// consumer can distinguish "the tool was quiet" from "the tail is
+    /// unavailable".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -391,10 +443,15 @@ pub struct DagNode {
     pub exit_code: Option<i32>,
     /// Bounded stderr tail of a failed rule (issue #758) — the DAG canvas
     /// uses it to show WHY a node failed without opening the raw log.
+    ///
+    /// NOT shipped by default on this polled response (issue #1520 OPT-07):
+    /// omitted unless the request opts in with `?include=tails`; the full
+    /// recorded tail lives at `GET /api/runs/{id}/nodes/{rule}/tail`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_tail: Option<String>,
     /// Bounded stdout tail of a failed rule (issue #765) — some tools print
-    /// their root cause on stdout; surfaced alongside stderr.
+    /// their root cause on stdout; surfaced alongside stderr. Same
+    /// default-omission and `?include=tails` opt-in as `stderr_tail`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdout_tail: Option<String>,
     /// Environment the run wraps the rule in (issue #1149), resolved from

@@ -1582,10 +1582,38 @@ pub async fn get_run(
     })))
 }
 
+/// Query parameters shared by the polled checkpoint-derived status endpoints
+/// (`/status`, `/dag-status`, `/instances`) — issue #1520 OPT-07.
+///
+/// `include=tails` opts the caller back INTO the per-node
+/// `stdout_tail`/`stderr_tail` excerpts the default payload omits. The value
+/// is a comma-separated token list (mirroring `?include=a,b` conventions) so
+/// future opt-in fields do not need a second parameter; any other token is
+/// ignored rather than rejected, because the endpoint has nothing else to
+/// opt into today and a strict list would break forward-compatible clients.
+#[derive(serde::Deserialize, Default, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct StatusIncludeQuery {
+    /// Comma-separated opt-in fields. `tails` re-adds the bounded
+    /// stdout/stderr excerpts on failed nodes; the default payload omits
+    /// them. The full recorded tail is served per node by
+    /// `GET /api/runs/{id}/nodes/{rule}/tail`.
+    pub include: Option<String>,
+}
+
+/// `true` when the caller opted into the tails token (issue #1520 OPT-07).
+fn include_tails(params: &StatusIncludeQuery) -> bool {
+    params.include.as_deref().is_some_and(|v| {
+        v.split(',')
+            .any(|tok| tok.trim().eq_ignore_ascii_case("tails"))
+    })
+}
+
 #[utoipa::path(
     get,
     path = "/api/runs/{id}/status",
     tag = "runs",
+    params(StatusIncludeQuery),
     responses(
         (status = 200, description = "Success", body = RunStatusResponse),
         (status = 400, description = "Error", body = ApiError),
@@ -1596,6 +1624,7 @@ pub async fn get_run(
 pub async fn get_run_status(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
+    ApiQuery(params): ApiQuery<StatusIncludeQuery>,
 ) -> ApiResult<RunStatusResponse> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -1634,6 +1663,17 @@ pub async fn get_run_status(
     })
     .await;
     let node_items = node_items.map_err(checkpoint_load_err)?;
+    // Issue #1520 OPT-07: the polled default payload omits the per-node
+    // tails (no SPA component reads them here); `?include=tails` ships the
+    // bounded excerpts. Internal consumers are untouched — the strip below
+    // happens only on the response path, and `diagnose_run` classifies from
+    // execution.log + exit codes, never from these fields.
+    let tails_requested = include_tails(&params);
+    let node_items = if tails_requested {
+        node_items
+    } else {
+        checkpoint_status::strip_tails(node_items)
+    };
 
     let overall = service::compute_overall_status(&node_items, Some(&run.status));
 
@@ -1674,6 +1714,7 @@ pub async fn get_run_status(
     get,
     path = "/api/runs/{id}/dag-status",
     tag = "runs",
+    params(StatusIncludeQuery),
     responses(
         (status = 200, description = "Success", body = DagStatusResponse),
         (status = 400, description = "Error", body = ApiError),
@@ -1684,6 +1725,7 @@ pub async fn get_run_status(
 pub async fn get_dag_status(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
+    ApiQuery(params): ApiQuery<StatusIncludeQuery>,
 ) -> ApiResult<DagStatusResponse> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -1753,6 +1795,14 @@ pub async fn get_dag_status(
                 NodeStatus::Cancelled | NodeStatus::Skipped => "gray",
                 NodeStatus::Pending => "lightgray",
             };
+            // Issue #1520 OPT-07: the tails ride only on an explicit
+            // `?include=tails` request — the polled DAG canvas payload
+            // omits them by default.
+            let (stderr_tail, stdout_tail) = if include_tails(&params) {
+                (n.stderr_tail.clone(), n.stdout_tail.clone())
+            } else {
+                (None, None)
+            };
             DagNode {
                 id: n.rule.clone(),
                 label: n.rule.clone(),
@@ -1761,8 +1811,8 @@ pub async fn get_dag_status(
                 started_at: n.started_at.clone(),
                 duration_ms: n.duration_ms,
                 exit_code: n.exit_code,
-                stderr_tail: n.stderr_tail.clone(),
-                stdout_tail: n.stdout_tail.clone(),
+                stderr_tail,
+                stdout_tail,
                 environment: env_by_rule.get(&n.rule).cloned(),
             }
         })
@@ -1850,6 +1900,7 @@ pub async fn get_dag_status(
     get,
     path = "/api/runs/{id}/instances",
     tag = "runs",
+    params(StatusIncludeQuery),
     responses(
         (status = 200, description = "Success", body = Vec<serde_json::Value>),
         (status = 400, description = "Error", body = ApiError),
@@ -1864,6 +1915,7 @@ pub async fn get_dag_status(
 pub async fn get_run_instances(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
+    ApiQuery(params): ApiQuery<StatusIncludeQuery>,
 ) -> ApiResult<Vec<serde_json::Value>> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -1912,7 +1964,9 @@ pub async fn get_run_instances(
                 },
                 None => (None, None),
             };
-            serde_json::json!({
+            // Issue #1520 OPT-07: tails are opt-in on the polled instance
+            // table too — `?include=tails` re-adds them.
+            let mut row = serde_json::json!({
                 "instance": n.rule,
                 "rule": base,
                 "sample": sample,
@@ -1921,9 +1975,12 @@ pub async fn get_run_instances(
                 "started_at": n.started_at,
                 "duration_ms": n.duration_ms,
                 "exit_code": n.exit_code,
-                "stderr_tail": n.stderr_tail,
-                "stdout_tail": n.stdout_tail,
-            })
+            });
+            if include_tails(&params) {
+                row["stderr_tail"] = serde_json::json!(n.stderr_tail);
+                row["stdout_tail"] = serde_json::json!(n.stdout_tail);
+            }
+            row
         })
         .collect();
 
@@ -2036,6 +2093,195 @@ pub async fn get_run_logs(
     };
 
     Ok(Json(log_content))
+}
+
+/// Query parameters of `GET /api/runs/{id}/nodes/{rule}/tail`.
+#[derive(serde::Deserialize, Default, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NodeTailQuery {
+    /// Which captured stream to read: `stderr` (default) or `stdout`.
+    pub stream: Option<String>,
+}
+
+/// Outcome of a per-node tail read: either the response, or a rule the
+/// checkpoint simply has no execution record for (a distinct 404 from the
+/// INVALID_CHECKPOINT mapping — the checkpoint itself was fine).
+enum NodeTailOutcome {
+    Response(NodeTailResponse),
+    RuleNotRecorded,
+}
+
+/// One captured stream of a rule record, keyed the way the checkpoint
+/// stores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TailStream {
+    Stderr,
+    Stdout,
+}
+
+impl TailStream {
+    fn parse(raw: Option<&str>) -> Result<Self, (StatusCode, Json<ApiError>)> {
+        match raw.map(str::trim).unwrap_or("stderr") {
+            s if s.eq_ignore_ascii_case("stderr") => Ok(Self::Stderr),
+            s if s.eq_ignore_ascii_case("stdout") => Ok(Self::Stdout),
+            other => Err(err(
+                StatusCode::BAD_REQUEST,
+                "INVALID_TAIL_STREAM",
+                format!("unknown tail stream '{other}'"),
+            )),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stderr => "stderr",
+            Self::Stdout => "stdout",
+        }
+    }
+
+    /// The record's inline text, sidecar reference, and recorded sidecar
+    /// byte length for this stream.
+    fn refs(
+        self,
+        record: &oxo_flow_core::executor::checkpoint::RuleRunRecord,
+    ) -> (Option<&str>, Option<&str>, Option<u64>) {
+        match self {
+            Self::Stderr => (
+                record.stderr_tail.as_deref(),
+                record.stderr_tail_sidecar.as_deref(),
+                record.stderr_tail_sidecar_bytes,
+            ),
+            Self::Stdout => (
+                record.stdout_tail.as_deref(),
+                record.stdout_tail_sidecar.as_deref(),
+                record.stdout_tail_sidecar_bytes,
+            ),
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/runs/{id}/nodes/{rule}/tail",
+    tag = "runs",
+    params(NodeTailQuery),
+    responses(
+        (status = 200, description = "Success", body = NodeTailResponse),
+        (status = 400, description = "Error", body = ApiError),
+        (status = 404, description = "Error", body = ApiError),
+    )
+)]
+/// GET /api/runs/{id}/nodes/{rule}/tail — the full recorded stdout/stderr
+/// tail of ONE rule instance (issue #1520 OPT-07).
+///
+/// The polled status/DAG/instance responses omit the per-node tails by
+/// default (OPT-07); this is where an external consumer reads the full
+/// evidence instead. The tail is resolved through the OPT-02 gated reader
+/// (`oxo_flow_core::executor::rule_logs::resolve_full_tail`): a record with
+/// a sidecar reference reads the sidecar (stat-first regular-file + exact
+/// length gate), a record without one answers its inline text — which for a
+/// legacy pre-OPT-02 checkpoint IS the full tail. An untrusted sidecar
+/// (missing, truncated, oversized) degrades to the inline excerpt plus an
+/// explicit `note` — unknown is never rendered as an empty success.
+pub async fn get_node_tail(
+    authenticated: Option<Extension<CurrentUser>>,
+    Path((id, rule)): Path<(String, String)>,
+    ApiQuery(params): ApiQuery<NodeTailQuery>,
+) -> ApiResult<NodeTailResponse> {
+    let stream = TailStream::parse(params.stream.as_deref())?;
+    let backend = get_backend()?;
+    let user = current_user::resolve(authenticated.as_ref());
+    let run = load_owned_run(backend.as_ref(), &user, &id).await?;
+
+    let workdir = run.workdir.clone().ok_or_else(|| {
+        err(
+            StatusCode::NOT_FOUND,
+            "NO_WORKDIR",
+            "Run has no workdir".into(),
+        )
+    })?;
+    // Same default checkpoint path the provenance-verify endpoint resolves.
+    let checkpoint = std::path::Path::new(&workdir)
+        .join(".oxo-flow")
+        .join("checkpoint.json");
+    if !checkpoint.exists() {
+        return Err(err(
+            StatusCode::NOT_FOUND,
+            "NO_CHECKPOINT",
+            format!("No checkpoint at {}", checkpoint.display()),
+        ));
+    }
+
+    // The sidecar read is file I/O on a diagnostic path — keep it off the
+    // async workers like every other checkpoint read (#268 item 4).
+    let rule_for_closure = rule.clone();
+    let result = blocking_checkpoint_io(move || -> oxo_flow_core::Result<NodeTailOutcome> {
+        let rule = rule_for_closure;
+        let cp = oxo_flow_core::executor::CheckpointState::load_from_file(&checkpoint)?;
+        let Some(record) = cp.rule_runs.get(&rule) else {
+            // Not an untrustworthy checkpoint — the rule simply has no
+            // execution record (never ran, or the name does not match an
+            // expanded instance). Its own 404 code below.
+            return Ok(NodeTailOutcome::RuleNotRecorded);
+        };
+        let (inline, sidecar, sidecar_bytes) = stream.refs(record);
+        // Reuse the core resolver and its workdir derivation — the same
+        // precedence (recorded workdir, else derived from the checkpoint
+        // path) the CLI report uses (AGENTS.md "Reuse, never retype").
+        let sidecar_workdir =
+            oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(&cp, Some(&checkpoint));
+        let resolved = match (&sidecar_workdir, sidecar) {
+            (Some(dir), Some(rel)) => oxo_flow_core::executor::rule_logs::resolve_full_tail(
+                dir,
+                inline,
+                Some(rel),
+                sidecar_bytes,
+            ),
+            // No derivable workdir (foreign checkpoint layout): the sidecar
+            // cannot be trusted to be what the record says — same verdict
+            // the CLI report renders for this shape.
+            (None, Some(_)) => oxo_flow_core::executor::rule_logs::FullTail::Unknown,
+            (None, None) | (Some(_), None) => oxo_flow_core::executor::rule_logs::FullTail::Inline(
+                inline.unwrap_or("").to_string(),
+            ),
+        };
+        use oxo_flow_core::executor::rule_logs::FullTail;
+        let (source, tail, note) = match resolved {
+            FullTail::Sidecar(text) => ("sidecar", Some(text), None),
+            FullTail::Inline(text) if text.is_empty() => ("not_recorded", None, None),
+            FullTail::Inline(text) => ("inline", Some(text), None),
+            FullTail::Unknown => (
+                "excerpt",
+                inline.map(str::to_string),
+                Some(format!(
+                    "the recorded full {} tail could not be read (the sidecar is missing, \
+                     truncated, oversized, or not a regular file); showing the inline excerpt \
+                     instead",
+                    stream.name()
+                )),
+            ),
+        };
+        Ok(NodeTailOutcome::Response(NodeTailResponse {
+            rule,
+            stream: stream.name().to_string(),
+            source: source.to_string(),
+            tail,
+            note,
+        }))
+    })
+    .await;
+
+    match result {
+        Ok(NodeTailOutcome::Response(response)) => Ok(Json(response)),
+        Ok(NodeTailOutcome::RuleNotRecorded) => Err(err(
+            StatusCode::NOT_FOUND,
+            "NODE_NOT_FOUND",
+            format!("rule '{rule}' has no execution record in this run's checkpoint"),
+        )),
+        // Every checkpoint-load failure is the structured
+        // INVALID_CHECKPOINT mapping the read-gates section documents.
+        Err(e) => Err(checkpoint_load_err(e)),
+    }
 }
 
 #[utoipa::path(
