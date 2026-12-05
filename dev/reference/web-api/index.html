@@ -4023,6 +4023,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#poll-path-caching" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Poll-path caching
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#report-visualization" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5717,6 +5728,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#poll-path-caching" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Poll-path caching
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#report-visualization" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7311,6 +7333,35 @@ read behind the monitor endpoints
 (regular file, 16 MiB cap) but falls back <strong>silently</strong>: a non-regular or
 oversized snapshot makes the endpoint use the run row's host snapshot — the
 documented source for staged-include runs — instead of erroring.</p>
+<h3 id="poll-path-caching">Poll-path caching<a class="headerlink" href="#poll-path-caching" title="Permanent link">#</a></h3>
+<p>The polled monitor endpoints (<code>/status</code>, <code>/dag-status</code>, <code>/instances</code>,
+<code>/ai-status</code>) cache the parsed checkpoint, the derived node vector, the
+resolved workflow/DAG state, and the metrics window behind each file's stat
+identity (<code>dev + ino + size + mtime_ns</code> on Unix), so an unchanged
+checkpoint answers from memory instead of re-parsing on every request
+(issue #1520 OPT-06). Semantics a consumer can rely on:</p>
+<ul>
+<li><strong>Freshness</strong>: the engine writes every checkpoint through the staged
+  atomic-write protocol (temp file + rename), so a rewrite is a new inode
+  and a new key — a poll after a write reflects the new content
+  immediately, never a stale cached answer. The cache additionally carries
+  a 1 s TTL as a backstop for coarse-timestamp filesystems (NFS), where a
+  same-size rewrite could alias the old key; on local filesystems the
+  nanosecond identity invalidates first.</li>
+<li><strong>Byte identity</strong>: for an unchanged checkpoint the checkpoint-derived
+  <code>nodes</code> payloads are byte-identical across polls; the <code>timeline</code> and
+  <code>resources</code> fields are live and excluded from that guarantee.</li>
+<li><strong>Failures are never cached</strong>: a FIFO/socket/device or oversized
+  checkpoint answers <code>400 INVALID_CHECKPOINT</code> on every poll (the read
+  gates above stay upstream of the cache), and a missing checkpoint keeps
+  its empty-200 contract per poll.</li>
+<li><strong>Bound</strong>: at most 8 entries per kind (parsed checkpoint, node vector,
+  merged vector, workflow/DAG state, metrics window), least-recently-used
+  evicted; entries live in the server process only and die with it, so
+  different runs never share cached state.</li>
+</ul>
+<p>Cancel/retry/resume are unaffected: they re-read through the same
+stat-keyed readers, and the checkpoint they just wrote has a new identity.</p>
 <h3 id="report-visualization">Report Visualization<a class="headerlink" href="#report-visualization" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/visualize
 </span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>Content-Type: application/json
