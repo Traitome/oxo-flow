@@ -4850,7 +4850,7 @@ the window before adding retries.</p>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>truthset-stamp</code> (BioType truth-set evidence is reproducible from its stamped commit)</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>secrets</code> scan</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs</code> build (rustdoc with warnings denied)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-lint</code> (MD032 blank-line-before-list gate)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-lint</code> (MD032 blank-line-before-list + MD056 table-column-count gate over <code>docs/guide/src/**/*.md</code> and the root <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code>; pinned markdownlint-cli2, rules config <code>docs/md032-md056.jsonc</code>)</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>frontend-lint</code> (eslint + <code>tsc -b</code> SPA typecheck)</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-tests</code> (deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene)</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-lint</code></li>
@@ -4957,6 +4957,16 @@ and confirm the matching scenario turns red before reverting.</p>
 <li>API docs: <code>cargo doc --workspace --open</code></li>
 <li>When CLI behavior changes, update the corresponding command reference page</li>
 </ul>
+<p>The docs build is a hard gate (issue #1520 OPT-16): <code>mkdocs.yml</code> sets
+<code>strict: true</code>, so broken relative links, dead anchors, and bad nav entries
+abort the build everywhere — locally, the PR CI <code>docs-strict</code> job
+(<code>mkdocs build --strict</code> with the same pinned <code>docs/guide/requirements.txt</code>
+toolchain the <code>deploy-pages</code> mike job installs), and the main-branch deploy
+itself. Markdown structure is gated separately by <code>make docs-lint</code>
+(MD032 + MD056 over the guide tree and the root <code>README.md</code>/<code>ROADMAP.md</code>/
+<code>AGENTS.md</code>): a merged <code>||</code> table row silently drops the extra cells in
+every renderer, which is how a whole ROADMAP maturity row once stopped
+rendering.</p>
 <p>The header version/stars widget is rendered <strong>at build time</strong> from
 <code>extra.source</code> (see <code>overrides/partials/source.html</code> and the <code>Inject docs
 source facts</code> step in the <code>deploy-pages</code> CI job), not fetched from
