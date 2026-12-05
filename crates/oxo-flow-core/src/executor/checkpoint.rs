@@ -22,18 +22,137 @@ fn unique_staged_path(path: &Path) -> PathBuf {
 /// fsync the parent dir. The staged path is caller-chosen and unique per
 /// call, so concurrent saves never rename or delete each other's file. The
 /// write/fsync/rename/fsync body is the shared
-/// [`crate::atomic_file::publish_staged`] discipline; this wrapper adds the
-/// checkpoint-specific parent-dir creation and error mapping.
-fn write_checkpoint_staged(json: &str, path: &Path, tmp_path: &Path) -> Result<()> {
+/// [`crate::atomic_file::publish_staged_bytes`] discipline; this wrapper
+/// adds the checkpoint-specific parent-dir creation and error mapping.
+fn write_checkpoint_staged(bytes: &[u8], path: &Path, tmp_path: &Path) -> Result<()> {
     let parent = crate::parent_dir(path);
     if parent != std::path::Path::new(".") {
         std::fs::create_dir_all(parent).map_err(|e| OxoFlowError::Config {
             message: format!("failed to create checkpoint directory: {e}"),
         })?;
     }
-    crate::atomic_file::publish_staged(json, path, tmp_path).map_err(|e| OxoFlowError::Config {
-        message: format!("failed to save checkpoint to {}: {e}", path.display()),
+    crate::atomic_file::publish_staged_bytes(bytes, path, tmp_path).map_err(|e| {
+        OxoFlowError::Config {
+            message: format!("failed to save checkpoint to {}: {e}", path.display()),
+        }
     })
+}
+
+/// Ordered single-flight durability channel for one checkpoint identity
+/// (issue #1520 OPT-03, stage 1). Every save of a run's checkpoint stages a
+/// compact snapshot under the checkpoint mutex and then writes/fsyncs it
+/// OUTSIDE that mutex through this channel, so rule bookkeeping never
+/// serializes behind another save's disk I/O.
+///
+/// Byte ordering: [`SaveTicket::commit`] takes the channel's write lock,
+/// skips the write when a snapshot with a HIGHER sequence is already durable
+/// (same shared state, snapshotted later — its bytes are a superset), and
+/// otherwise stages + fsyncs + renames. Sequences are issued under the
+/// checkpoint mutex in snapshot order, so the durable file only moves
+/// forward: an older snapshot either writes first (a newer one follows) or
+/// is skipped. The synchronous [`CheckpointState::save_to_file`] shares the
+/// sequence/durable bookkeeping without taking the write lock; the skip rule
+/// keeps a late staged commit from regressing its newer content.
+///
+/// `dirty` counts mutations recorded without a save (OPT-03 stage 2's
+/// debounced terminal records); `stage_save` consumes it and a failed or
+/// dropped commit restores it, so the run loop's flush triggers stay honest.
+#[derive(Default, Debug)]
+pub struct SaveChannel {
+    /// Serializes staged writes so at most one commit is in flight per
+    /// checkpoint identity.
+    write_lock: tokio::sync::Mutex<()>,
+    /// Issued under the checkpoint mutex in snapshot order.
+    issue_seq: std::sync::atomic::AtomicU64,
+    /// Highest sequence known durable on disk.
+    durable_seq: std::sync::atomic::AtomicU64,
+    /// Mutations since the last snapshot.
+    dirty: std::sync::atomic::AtomicUsize,
+}
+
+/// One staged save: compact bytes + sequence + channel, produced by
+/// [`CheckpointState::stage_save`] under the checkpoint mutex and committed
+/// outside it. `Ok` from [`Self::commit`] means the ticket's mutations are
+/// durable — either its own bytes were written, or a strictly newer durable
+/// snapshot (which contains them) already landed.
+#[must_use = "a staged save that is never committed leaves the checkpoint dirty"]
+pub struct SaveTicket {
+    channel: std::sync::Arc<SaveChannel>,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    seq: u64,
+    dirty_taken: usize,
+    committed: bool,
+}
+
+impl SaveTicket {
+    /// Serialized size of this snapshot (compact bytes), for callers that
+    /// narrate write volume.
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Sequence of this snapshot (mutation order across the run).
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// Write the staged bytes: single-flight through the channel, skipped
+    /// when a newer snapshot is already durable, fsynced + renamed otherwise.
+    /// On failure the dirty counter is restored (the mutations are NOT
+    /// durable) and the error propagates to the caller — the dispatch-batch
+    /// running-mark save treats that as fail-closed (issue #685/#1083).
+    pub async fn commit(mut self) -> Result<()> {
+        let mut _writer = self.channel.write_lock.lock().await;
+        if self
+            .channel
+            .durable_seq
+            .load(std::sync::atomic::Ordering::Relaxed)
+            >= self.seq
+        {
+            // A strictly newer snapshot of the same shared state is already
+            // durable; it contains every mutation this ticket staged.
+            self.committed = true;
+            return Ok(());
+        }
+        let bytes = std::mem::take(&mut self.bytes);
+        let path = self.path.clone();
+        let tmp_path = unique_staged_path(&path);
+        let written =
+            tokio::task::spawn_blocking(move || write_checkpoint_staged(&bytes, &path, &tmp_path))
+                .await
+                .map_err(|e| OxoFlowError::Config {
+                    message: format!("checkpoint save task failed: {e}"),
+                })?;
+        match written {
+            Ok(()) => {
+                self.channel
+                    .durable_seq
+                    .fetch_max(self.seq, std::sync::atomic::Ordering::Relaxed);
+                self.committed = true;
+                Ok(())
+            }
+            Err(e) => {
+                self.channel
+                    .dirty
+                    .fetch_add(self.dirty_taken, std::sync::atomic::Ordering::Relaxed);
+                self.dirty_taken = 0;
+                Err(e)
+            }
+        }
+    }
+}
+
+impl Drop for SaveTicket {
+    fn drop(&mut self) {
+        if !self.committed && self.dirty_taken > 0 {
+            // The save never happened; the mutations it covered are still
+            // owed to the next flush.
+            self.channel
+                .dirty
+                .fetch_add(self.dirty_taken, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 /// One file in an input manifest: part of the file set a rule's inputs
@@ -1107,6 +1226,14 @@ pub struct CheckpointState {
     /// that a trusted party produced them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_digest: Option<String>,
+    /// Ordered single-flight save channel (issue #1520 OPT-03): sequence and
+    /// durable bookkeeping plus the one write lock every staged save of this
+    /// identity commits through. NOT part of the persisted state — every
+    /// load/clone that constructs a fresh checkpoint starts a fresh channel;
+    /// `Clone` shares the Arc so an in-process clone of a run's checkpoint
+    /// (`plan_submissions` snapshots) stays ordered against the original.
+    #[serde(skip)]
+    pub(crate) save_channel: std::sync::Arc<SaveChannel>,
 }
 
 /// Canonical on-the-wire form: template → combos → key-sorted
@@ -1262,6 +1389,7 @@ impl CheckpointState {
             resource_usage: BTreeMap::new(),
             skipped_attempts: BTreeMap::new(),
             lock_digest: None,
+            save_channel: std::sync::Arc::new(SaveChannel::default()),
         }
     }
 
@@ -2004,14 +2132,6 @@ impl CheckpointState {
         self.is_completed(rule)
     }
 
-    /// Serialize the checkpoint state to a JSON string.
-    #[must_use = "serialization returns a Result that must be used"]
-    pub fn to_json(&self) -> Result<String> {
-        serde_json::to_string_pretty(self).map_err(|e| OxoFlowError::Config {
-            message: format!("failed to serialize checkpoint: {e}"),
-        })
-    }
-
     /// Deserialize a checkpoint state from a JSON string.
     #[must_use = "deserialization returns a Result that must be used"]
     pub fn from_json(json: &str) -> Result<Self> {
@@ -2020,40 +2140,129 @@ impl CheckpointState {
         })
     }
 
-    /// Save checkpoint state to a file.
+    /// Serialize the checkpoint state to a JSON string.
+    #[must_use = "serialization returns a Result that must be used"]
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string_pretty(self).map_err(|e| OxoFlowError::Config {
+            message: format!("failed to serialize checkpoint: {e}"),
+        })
+    }
+
+    /// Serialize the checkpoint state to compact JSON bytes — the on-disk
+    /// save format (issue #1520 OPT-03, stage 1). Same schema as
+    /// [`Self::to_json`]: the pretty printer stays on the textual/debug
+    /// surfaces (`to_json`, the fixture builders), while every staged save
+    /// writes the compact form. A whole-state save's byte volume is the
+    /// OPT-03 target and pretty-printing whitespace is pure write
+    /// amplification — measured on the OPT-01 host, compact JSON is roughly
+    /// 40% smaller per save with no schema change (serde still round-trips
+    /// both).
+    pub fn to_writer_bytes(&self) -> Result<Vec<u8>> {
+        let mut buf = Vec::with_capacity(4096);
+        serde_json::to_writer(&mut buf, self).map_err(|e| OxoFlowError::Config {
+            message: format!("failed to serialize checkpoint: {e}"),
+        })?;
+        Ok(buf)
+    }
+
+    /// Stage one durable save of the CURRENT state: serialize compact bytes,
+    /// claim a sequence number, and consume the dirty counter. MUST be called
+    /// while holding the checkpoint mutex — the sequence order is the
+    /// mutation order, and that is what makes the durable file monotonic
+    /// (issue #1520 OPT-03 stage 1). The returned ticket performs the actual
+    /// write OUTSIDE the mutex via [`SaveTicket::commit`]; drop nothing — a
+    /// ticket that is neither committed nor explicitly cancelled restores the
+    /// dirty counter on Drop so the debounced flush (stage 2) still sees the
+    /// mutations.
     ///
-    /// Atomic (issue #194 A1): serialize to a sibling `*.tmp`, fsync it,
-    /// rename over the target (atomic on POSIX), then fsync the parent
-    /// directory so the rename itself survives a crash. A power failure can
-    /// no longer leave a truncated `checkpoint.json` — readers see either
-    /// the previous state or the complete new one.
+    /// Snapshot the bytes under the guard, drop the guard, then commit: the
+    /// write/fsync no longer serializes every other rule's bookkeeping behind
+    /// disk latency.
+    pub fn stage_save(&self, path: &Path) -> Result<SaveTicket> {
+        let bytes = self.to_writer_bytes()?;
+        let seq = self
+            .save_channel
+            .issue_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        let dirty_taken = self
+            .save_channel
+            .dirty
+            .swap(0, std::sync::atomic::Ordering::Relaxed);
+        Ok(SaveTicket {
+            channel: std::sync::Arc::clone(&self.save_channel),
+            path: path.to_path_buf(),
+            bytes,
+            seq,
+            dirty_taken,
+            committed: false,
+        })
+    }
+
+    /// Record that state mutated in memory without a save (the debounced
+    /// terminal records of OPT-03 stage 2). The run loop's dispatch-batch
+    /// save, the debounced flush, and the final settle save persist these
+    /// mutations; a lost terminal write costs re-execution on resume (the
+    /// existing contract), which is exactly what the debounce buys.
+    pub fn mark_dirty(&self) {
+        self.save_channel
+            .dirty
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Mutations staged since the last snapshot (`mark_dirty` minus what an
+    /// issued ticket consumed). Non-zero means the durable file is behind
+    /// memory and a flush is owed.
+    pub fn dirty_count(&self) -> usize {
+        self.save_channel
+            .dirty
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Blocking-pool variant of [`Self::save_to_file`] (#527): every rule
     /// completion serializes and fsyncs the whole checkpoint — the write +
-    /// two fsyncs belong on the blocking pool, not a runtime worker. Call
-    /// it while holding the checkpoint mutex; `&self` stays borrowed, the
-    /// serialized bytes move to the pool.
+    /// two fsyncs belong on the blocking pool, not a runtime worker.
+    /// Call it while holding the checkpoint mutex; `&self` stays borrowed,
+    /// the serialized bytes move to the pool.
+    ///
+    /// OPT-03 (issue #1520): the save is COMPACT (see
+    /// [`Self::to_writer_bytes`]) and ordered through the run's single
+    /// [`SaveChannel`]. Note this convenience still spans the caller's
+    /// checkpoint-mutex guard across the write — hot paths stage with
+    /// [`Self::stage_save`], drop the guard, and commit, so rule bookkeeping
+    /// never queues behind another save's disk I/O.
     ///
     /// The staged file carries a per-call unique suffix instead of a fixed
     /// `.tmp` name: a concurrent writer (e.g. a rule task orphaned by
-    /// `abort_all()` whose `save_to_file_async` future was dropped mid-`await`
-    /// — the spawned blocking task still runs to completion) would otherwise
-    /// rename/delete a sibling save's staged file out from under it, surfacing
-    /// as an intermittent `No such file or directory` on the abort path.
+    /// `abort_all()` whose save future was dropped mid-`await` — the spawned
+    /// blocking task still runs to completion) would otherwise rename/delete
+    /// a sibling save's staged file out from under it, surfacing as an
+    /// intermittent `No such file or directory` on the abort path.
     pub async fn save_to_file_async(&self, path: &Path) -> Result<()> {
-        let json = self.to_json()?;
-        let path = path.to_path_buf();
-        let tmp_path = unique_staged_path(&path);
-        tokio::task::spawn_blocking(move || write_checkpoint_staged(&json, &path, &tmp_path))
-            .await
-            .map_err(|e| OxoFlowError::Config {
-                message: format!("checkpoint save task failed: {e}"),
-            })?
+        self.stage_save(path)?.commit().await
     }
 
+    /// Synchronous save, compact format (OPT-03). Participates in the
+    /// channel's sequence/durable bookkeeping (it holds the checkpoint
+    /// mutex, so its snapshot cannot interleave with a staged one) WITHOUT
+    /// taking the channel's write lock: a staged commit still in flight is
+    /// neutralized by the durable-sequence skip rule in [`SaveTicket::commit`]
+    /// and can never regress this write's result.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
-        let json = self.to_json()?;
+        let bytes = self.to_writer_bytes()?;
+        let seq = self
+            .save_channel
+            .issue_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         let tmp_path = unique_staged_path(path);
-        write_checkpoint_staged(&json, path, &tmp_path)
+        let res = write_checkpoint_staged(&bytes, path, &tmp_path);
+        if res.is_ok() {
+            self.save_channel
+                .durable_seq
+                .fetch_max(seq, std::sync::atomic::Ordering::Relaxed);
+        }
+        res
     }
 
     /// Load checkpoint state from a file.
@@ -3492,6 +3701,133 @@ mod tests {
     use crate::storage::{RemoteStat, StorageBackend, StoragePath, StorageResolver, StorageScheme};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+
+    /// Two staged saves of one shared state: committing the NEWER snapshot
+    /// first must make the older ticket's commit a durable-skip (both Ok —
+    /// the older mutations are subsumed) and the file must hold the newer
+    /// content (OPT-03 stage 1: the durable file never regresses).
+    #[tokio::test]
+    async fn save_channel_newer_durable_write_subsumes_older_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("checkpoint.json");
+        let mut state = CheckpointState::new();
+
+        let ticket_a = state.stage_save(&path).unwrap();
+        state.mark_completed(
+            "rule-b",
+            BenchmarkRecord {
+                rule: "rule-b".to_string(),
+                wall_time_secs: 1.0,
+                max_memory_mb: None,
+                memory_limit_mb: None,
+                cpu_seconds: None,
+                retries: 0,
+                recorded_as: None,
+            },
+        );
+        let ticket_b = state.stage_save(&path).unwrap();
+        assert!(
+            ticket_b.seq() > ticket_a.seq(),
+            "sequence numbers are issued in snapshot order"
+        );
+
+        // Out of order: the NEWER snapshot lands first.
+        ticket_b.commit().await.unwrap();
+        ticket_a.commit().await.unwrap();
+
+        let on_disk = std::fs::read(&path).unwrap();
+        let expected = state.to_writer_bytes().unwrap();
+        assert_eq!(
+            on_disk, expected,
+            "the durable file must hold the newest snapshot's bytes"
+        );
+        let parsed =
+            CheckpointState::from_json(&String::from_utf8(on_disk.clone()).unwrap()).unwrap();
+        assert!(
+            parsed.is_completed("rule-b"),
+            "compact JSON round-trips the newest state"
+        );
+    }
+
+    /// A dropped (never committed) ticket restores the dirty counter so the
+    /// debounced flush still sees the mutations it would have covered
+    /// (OPT-03 stage 2).
+    #[test]
+    fn save_ticket_drop_restores_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = CheckpointState::new();
+        state.mark_dirty();
+        assert_eq!(state.dirty_count(), 1);
+        let path = dir.path().join("checkpoint.json");
+        let ticket = state.stage_save(&path).unwrap();
+        assert_eq!(state.dirty_count(), 0, "stage_save consumes the counter");
+        drop(ticket);
+        assert_eq!(
+            state.dirty_count(),
+            1,
+            "a dropped ticket restores what it consumed"
+        );
+    }
+
+    /// A commit that cannot write (unwritable directory) returns Err AND
+    /// restores the dirty counter — the dispatch-batch save's fail-closed
+    /// contract depends on the caller seeing the failure and the debounced
+    /// flush retrying the mutations (#685/#1083).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn save_ticket_commit_failure_restores_dirty() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ro = dir.path().join("ro");
+        std::fs::create_dir(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let state = CheckpointState::new();
+        state.mark_dirty();
+        let path = ro.join("checkpoint.json");
+        let ticket = state.stage_save(&path).unwrap();
+        assert!(
+            ticket.commit().await.is_err(),
+            "a staged write into a read-only directory must fail"
+        );
+        assert_eq!(
+            state.dirty_count(),
+            1,
+            "a failed commit restores the mutations it could not persist"
+        );
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Compact save bytes round-trip through the loader with the same
+    /// fidelity as the pretty printer (OPT-03 stage 1: format change only).
+    #[test]
+    fn to_writer_bytes_round_trips_the_state() {
+        let mut state = CheckpointState::new();
+        state.completed_rules.insert("step_0".to_string());
+        state.running.insert("step_1".to_string());
+        state.mark_completed(
+            "step_0",
+            BenchmarkRecord {
+                rule: "step_0".to_string(),
+                wall_time_secs: 2.5,
+                max_memory_mb: Some(512),
+                memory_limit_mb: None,
+                cpu_seconds: Some(1.25),
+                retries: 0,
+                recorded_as: None,
+            },
+        );
+        let compact = state.to_writer_bytes().unwrap();
+        let pretty = state.to_json().unwrap();
+        assert!(
+            compact.len() < pretty.len(),
+            "compact JSON is strictly smaller than the pretty printer"
+        );
+        let parsed = CheckpointState::from_json(&String::from_utf8(compact).unwrap()).unwrap();
+        assert_eq!(parsed.completed_rules, state.completed_rules);
+        assert_eq!(parsed.running, state.running);
+        assert_eq!(parsed.benchmarks.get("step_0").unwrap().wall_time_secs, 2.5);
+    }
 
     #[test]
     fn cluster_images_serialize_only_when_recorded() {

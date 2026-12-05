@@ -285,6 +285,25 @@ impl SchedulerState {
         self.records.insert(record.rule.clone(), record);
     }
 
+    /// Free a dispatched rule's running-count slot at CHILD EXIT, before its
+    /// task's post-run bookkeeping (input re-snapshot, output manifests,
+    /// checkpoint record) runs (issue #1520 OPT-03 stage 1). The rule keeps
+    /// its `Running` STATUS — [`Self::ready_rules`] still refuses its
+    /// dependents until [`Self::mark_completed`] lands the terminal verdict —
+    /// so the dispatch cap (`jobs.saturating_sub(running_count)`) turns the
+    /// slot over while bookkeeping continues off the -j path.
+    ///
+    /// Crash ordering is unchanged: a dependent is admitted only by
+    /// `mark_completed`, which the run loop reaches after the task returned,
+    /// and a child whose terminal checkpoint record is not yet durable re-runs
+    /// on restart (the documented kill-window contract) with its dependents
+    /// invalidated by the freshness gate — never silently trusted.
+    ///
+    /// Unknown rules are a no-op (mirrors [`Self::reset_to_pending`]).
+    pub fn mark_child_exited(&mut self, rule: &str) {
+        self.running.remove(rule);
+    }
+
     /// Check if the scheduler is in a deadlock state.
     ///
     /// A deadlock occurs if there are pending rules but none are ready to run,
@@ -2531,6 +2550,63 @@ output = ["out/{sample}/{assembler}.txt"]
         state.reset_to_pending("missing");
         assert_eq!(state.status("missing"), None);
         assert_eq!(state.running_count(), 0);
+    }
+
+    #[test]
+    fn scheduler_mark_child_exited_frees_slot_but_holds_dependents() {
+        // OPT-03 (issue #1520): the -j dispatch slot turns over at child
+        // exit, while the Running STATUS — and therefore dependent
+        // admission — stays held until mark_completed lands the verdict.
+        let rules = make_rules();
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut state = SchedulerState::new(&["a", "b"]);
+
+        state.mark_running("a");
+        assert_eq!(state.running_count(), 1);
+        assert_eq!(state.status("a"), Some(JobStatus::Running));
+        assert!(state.ready_rules(&dag).unwrap().is_empty());
+
+        state.mark_child_exited("a");
+        // Slot freed for the dispatch cap…
+        assert_eq!(state.running_count(), 0);
+        assert!(state.running_rules().is_empty());
+        // …but the status is still Running, so dependent "b" is NOT ready,
+        // and the rule is neither pending nor complete.
+        assert_eq!(state.status("a"), Some(JobStatus::Running));
+        assert!(state.ready_rules(&dag).unwrap().is_empty());
+        assert!(!state.is_complete());
+
+        // The later terminal verdict clears the same slot idempotently and
+        // admits the dependent.
+        state.mark_completed(JobRecord {
+            resources: None,
+            signal: None,
+            rule: "a".to_string(),
+            status: JobStatus::Success,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: None,
+            exit_code: Some(0),
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: None,
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+        });
+        assert_eq!(state.running_count(), 0);
+        assert_eq!(state.ready_rules(&dag).unwrap(), vec!["b"]);
+        assert!(!state.is_complete());
+    }
+
+    #[test]
+    fn scheduler_mark_child_exited_unknown_rule_is_noop() {
+        let mut state = SchedulerState::new(&["a"]);
+        state.mark_child_exited("missing");
+        assert_eq!(state.running_count(), 0);
+        assert_eq!(state.status("missing"), None);
     }
 
     #[test]
