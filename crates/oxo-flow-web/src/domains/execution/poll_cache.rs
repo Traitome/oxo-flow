@@ -5,7 +5,8 @@
 //! request: stat + read + serde-parse `.oxo-flow/checkpoint.json` (3.17 MB
 //! on a noisy N=1000 run after OPT-02/03), derive the node-status vector,
 //! read + parse the resolved workflow snapshot and build a full
-//! [`WorkflowDag`], and (for `/ai-status`) re-run monitor analysis. This
+//! [`oxo_flow_core::dag::WorkflowDag`], and (for `/ai-status`) re-run
+//! monitor analysis. This
 //! module caches those parsed/derived artifacts behind the files' stat
 //! identity so an unchanged checkpoint answers from memory.
 //!
@@ -51,7 +52,7 @@
 //!   set): the derived vector then depends on `execution.log`, which can
 //!   change without the checkpoint changing — that shape is derived fresh
 //!   per poll and flagged un-cacheable to the merged layer too.
-//! - A failed workflow/DAG parse: [`dag_state_cached`] returns `None`
+//! - A failed workflow/DAG parse: `dag_state_cached` returns `None`
 //!   without inserting, so a broken snapshot re-parses per poll exactly
 //!   like the uncached path.
 //!
