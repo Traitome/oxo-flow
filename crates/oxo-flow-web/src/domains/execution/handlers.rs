@@ -1977,8 +1977,14 @@ pub async fn get_run_instances(
                 "exit_code": n.exit_code,
             });
             if include_tails(&params) {
-                row["stderr_tail"] = serde_json::json!(n.stderr_tail);
-                row["stdout_tail"] = serde_json::json!(n.stdout_tail);
+                // Match the typed /status response's omission contract: a
+                // non-failed node carries no tail keys at all (never null).
+                if let Some(stderr) = &n.stderr_tail {
+                    row["stderr_tail"] = serde_json::json!(stderr);
+                }
+                if let Some(stdout) = &n.stdout_tail {
+                    row["stdout_tail"] = serde_json::json!(stdout);
+                }
             }
             row
         })

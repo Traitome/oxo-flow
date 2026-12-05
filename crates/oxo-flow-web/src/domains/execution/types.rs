@@ -380,9 +380,12 @@ pub struct NodeTailResponse {
     /// - `not_recorded` — nothing was recorded for this stream (the rule
     ///   produced no output on it).
     pub source: String,
-    /// The tail text. `null` only for `not_recorded` (nothing was ever
-    /// captured) — never for an unreadable sidecar, which degrades to the
-    /// excerpt instead of an empty success.
+    /// The tail text. Absent (serialized as `null` in JSON terms) for
+    /// `not_recorded` (nothing was ever captured) and for the rare
+    /// `source: "excerpt"` shape with no inline excerpt either
+    /// (`OXO_FLOW_TAIL_EXCERPT_BYTES=0` records are sidecar-only; if that
+    /// sidecar is then unreadable there is no excerpt to fall back to — the
+    /// `note` field names it). Never a fabricated success.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<String>,
     /// Present when the recorded evidence could not be fully honored
