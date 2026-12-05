@@ -77,6 +77,9 @@ oxo-flow-ai = { workspace = true, features = ["test-scripted"] }
 # Independent verifier for the documented `X-OxoFlow-Signature` header in
 # the webhook mock-receiver tests (the production signer lives in core).
 hmac = { workspace = true }
+# Deterministic mtimes for the OPT-06 poll-cache freshness tests (the same
+# test-only role it plays in oxo-flow-core); never linked into the server.
+filetime = "0.2.29"
 
 # Criterion bench over the REAL response types: a bench file without an entry
 # here compiles against the libtest harness and reports "0 tests" instead of

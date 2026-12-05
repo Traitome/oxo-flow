@@ -1131,6 +1131,37 @@ read behind the monitor endpoints
 oversized snapshot makes the endpoint use the run row's host snapshot — the
 documented source for staged-include runs — instead of erroring.
 
+### Poll-path caching
+
+The polled monitor endpoints (`/status`, `/dag-status`, `/instances`,
+`/ai-status`) cache the parsed checkpoint, the derived node vector, the
+resolved workflow/DAG state, and the metrics window behind each file's stat
+identity (`dev + ino + size + mtime_ns` on Unix), so an unchanged
+checkpoint answers from memory instead of re-parsing on every request
+(issue #1520 OPT-06). Semantics a consumer can rely on:
+
+- **Freshness**: the engine writes every checkpoint through the staged
+  atomic-write protocol (temp file + rename), so a rewrite is a new inode
+  and a new key — a poll after a write reflects the new content
+  immediately, never a stale cached answer. The cache additionally carries
+  a 1 s TTL as a backstop for coarse-timestamp filesystems (NFS), where a
+  same-size rewrite could alias the old key; on local filesystems the
+  nanosecond identity invalidates first.
+- **Byte identity**: for an unchanged checkpoint the checkpoint-derived
+  `nodes` payloads are byte-identical across polls; the `timeline` and
+  `resources` fields are live and excluded from that guarantee.
+- **Failures are never cached**: a FIFO/socket/device or oversized
+  checkpoint answers `400 INVALID_CHECKPOINT` on every poll (the read
+  gates above stay upstream of the cache), and a missing checkpoint keeps
+  its empty-200 contract per poll.
+- **Bound**: at most 8 entries per kind (parsed checkpoint, node vector,
+  merged vector, workflow/DAG state, metrics window), least-recently-used
+  evicted; entries live in the server process only and die with it, so
+  different runs never share cached state.
+
+Cancel/retry/resume are unaffected: they re-read through the same
+stat-keyed readers, and the checkpoint they just wrote has a new identity.
+
 ### Report Visualization
 ```
 POST /api/runs/{id}/report/visualize

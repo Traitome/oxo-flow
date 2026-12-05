@@ -14,6 +14,7 @@ use std::sync::Arc;
 use crate::extract::ApiQuery;
 
 use super::checkpoint_status;
+use super::poll_cache;
 use super::run_limit::RunRateLimiter;
 use super::service;
 use super::types::*;
@@ -236,7 +237,7 @@ fn quota_usage_for_run(run: &models::RunRow) -> (u32, u64) {
 
 /// DAG construction with `{config.*}` expansion — the same call every
 /// run-path derivation makes (issue #707).
-fn dag_for_config(
+pub(crate) fn dag_for_config(
     wf: &oxo_flow_core::config::WorkflowConfig,
 ) -> Option<oxo_flow_core::dag::WorkflowDag> {
     oxo_flow_core::dag::WorkflowDag::from_rules_with_config(
@@ -255,8 +256,9 @@ pub(crate) fn run_resolved_snapshot_path(workdir: &std::path::Path) -> std::path
 /// Upper bound on the resolved-workflow snapshot read by [`load_run_workflow`]
 /// (issue #1520 OPT-05). Same order as the resolved-workflow preview window
 /// ([`MAX_PREVIEW_BYTES`]); a snapshot larger than this is not a real workflow
-/// and must not be slurped whole on a polled endpoint.
-const RESOLVED_SNAPSHOT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// and must not be slurped whole on a polled endpoint. The OPT-06 poll cache
+/// applies the SAME bound when keying on the snapshot's stat identity.
+pub(crate) const RESOLVED_SNAPSHOT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Load the workflow a run actually executes.
 ///
@@ -280,20 +282,47 @@ pub(crate) fn load_run_workflow(
     snapshot: &str,
     workdir: Option<&str>,
 ) -> Option<oxo_flow_core::config::WorkflowConfig> {
+    load_run_workflow_sourced(snapshot, workdir).map(|(wf, _)| wf)
+}
+
+/// WHICH source satisfied [`load_run_workflow`] — the poll cache
+/// (issue #1520 OPT-06) keys its entries on the file identities behind
+/// `ResolvedSnapshot`/`WorkdirFile` so a rewrite invalidates immediately.
+#[derive(Debug, Clone)]
+pub(crate) enum WorkflowSource {
+    /// The resolved snapshot persisted in the run workdir.
+    ResolvedSnapshot,
+    /// The run row's host snapshot (no `[[include]]`s — complete on its
+    /// own).
+    HostSnapshot,
+    /// `workflow.oxoflow` in the run workdir (legacy last resort).
+    WorkdirFile,
+}
+
+/// [`load_run_workflow`] plus the identity of the source it used. The
+/// precedence, the stat-first gates, and the parse-failure fall-throughs
+/// live ONLY here; the poll cache consumes the pair without re-implementing
+/// any of it.
+pub(crate) fn load_run_workflow_sourced(
+    snapshot: &str,
+    workdir: Option<&str>,
+) -> Option<(oxo_flow_core::config::WorkflowConfig, WorkflowSource)> {
     let workdir = workdir.map(std::path::Path::new);
     if let Some(wd) = workdir
         && let Some(content) = load_resolved_snapshot(wd)
         && let Ok(wf) = oxo_flow_core::config::WorkflowConfig::parse(&content)
     {
-        return Some(wf);
+        return Some((wf, WorkflowSource::ResolvedSnapshot));
     }
     if let Ok(wf) = oxo_flow_core::config::WorkflowConfig::parse(snapshot)
         && wf.includes.is_empty()
     {
-        return Some(wf);
+        return Some((wf, WorkflowSource::HostSnapshot));
     }
     workdir.and_then(|wd| {
-        oxo_flow_core::config::WorkflowConfig::from_file(&wd.join("workflow.oxoflow")).ok()
+        oxo_flow_core::config::WorkflowConfig::from_file(&wd.join("workflow.oxoflow"))
+            .ok()
+            .map(|wf| (wf, WorkflowSource::WorkdirFile))
     })
 }
 
@@ -1636,6 +1665,9 @@ pub async fn get_run_status(
     // producer/consumer pairs only match after placeholder expansion.
     // The checkpoint reads are synchronous file I/O and this endpoint is
     // polled — run the combined block on the blocking pool (#268 item 4).
+    // Issue #1520 OPT-06: the parse/merge work is cached behind the files'
+    // stat identities, so an unchanged checkpoint answers from memory
+    // (`poll_cache`); a rewrite is visible on the next poll.
     let workdir = run.workdir.clone().unwrap_or_default();
     // Optional form for the workflow loader: a run without a workdir must
     // not resolve relative paths against the server's cwd.
@@ -1643,36 +1675,29 @@ pub async fn get_run_status(
     let run_status = run.status.clone();
     let snapshot = run.pipeline_snapshot.clone();
     let (node_items, metrics) = blocking_checkpoint_io(move || {
-        // Same sources every run-lifecycle endpoint uses: the persisted
-        // resolved snapshot first, then the host snapshot for single-file
-        // workflows (issue #1152 review, MEDIUM).
-        let dag = load_run_workflow(&snapshot, workflow_workdir.as_deref())
-            .and_then(|wf| dag_for_config(&wf));
-        let node_items =
-            checkpoint_status::load_node_statuses(std::path::Path::new(&workdir), &run_status);
-        let node_items = match (&dag, node_items) {
-            (Some(d), Ok(items)) => Ok(checkpoint_status::with_all_rules(
-                items,
-                &d.execution_order().unwrap_or_default(),
-            )),
-            (_, other) => other,
-        };
-        let metrics =
-            checkpoint_status::load_metrics_bounded(std::path::Path::new(&workdir), 256 * 1024);
+        let node_items = poll_cache::cached_merged_nodes(
+            std::path::Path::new(&workdir),
+            &run_status,
+            &snapshot,
+            workflow_workdir.as_deref(),
+        );
+        let metrics = poll_cache::cached_metrics(std::path::Path::new(&workdir));
         (node_items, metrics)
     })
     .await;
-    let node_items = node_items.map_err(checkpoint_load_err)?;
+    let merged_items = node_items.map_err(checkpoint_load_err)?;
     // Issue #1520 OPT-07: the polled default payload omits the per-node
     // tails (no SPA component reads them here); `?include=tails` ships the
     // bounded excerpts. Internal consumers are untouched — the strip below
     // happens only on the response path, and `diagnose_run` classifies from
-    // execution.log + exit codes, never from these fields.
+    // execution.log + exit codes, never from these fields. The cached
+    // vector is shared, so both shapes build the response vec from the
+    // borrowed items (issue #1520 OPT-06).
     let tails_requested = include_tails(&params);
     let node_items = if tails_requested {
-        node_items
+        (*merged_items).clone()
     } else {
-        checkpoint_status::strip_tails(node_items)
+        checkpoint_status::strip_tails(&merged_items)
     };
 
     let overall = service::compute_overall_status(&node_items, Some(&run.status));
@@ -1735,30 +1760,27 @@ pub async fn get_dag_status(
     // issue #707) and the per-rule environment labels (issue #1149). ONE
     // load feeds both — a second parse could disagree with the first. The
     // host-only snapshot omitted include-contributed rules (issue #1152
-    // review, MEDIUM).
-    let mut workflow = load_run_workflow(&run.pipeline_snapshot, run.workdir.as_deref());
-    let dag = workflow.as_ref().and_then(dag_for_config);
-
-    // Node status comes from the engine's checkpoint state, merged with the
-    // full rule list so unrun rules show as pending. The checkpoint read is
-    // synchronous file I/O and this endpoint is polled — run it on the
-    // blocking pool (#268 item 4). The DAG source read above is stat-first
-    // (regular-file + size gate, issue #1520 OPT-05) so it cannot hang on a
-    // pre-planted FIFO, and the DAG parse itself only consumes the resulting
-    // in-memory snapshot string.
+    // review, MEDIUM). Issue #1520 OPT-06: the parsed workflow/DAG state is
+    // cached behind the snapshot files' stat identities, so an unchanged
+    // run answers from memory; the cached products are the same folds the
+    // uncached path performed (env labels via `apply_defaults`, DAG from
+    // the as-parsed config).
     let workdir = run.workdir.clone().unwrap_or_default();
     let run_status = run.status.clone();
-    let node_items = blocking_checkpoint_io(move || {
-        checkpoint_status::load_node_statuses(std::path::Path::new(&workdir), &run_status)
+    let snapshot = run.pipeline_snapshot.clone();
+    let workflow_workdir = run.workdir.clone();
+    let (node_items, dag_state) = blocking_checkpoint_io(move || {
+        let node_items = poll_cache::cached_merged_nodes(
+            std::path::Path::new(&workdir),
+            &run_status,
+            &snapshot,
+            workflow_workdir.as_deref(),
+        );
+        let dag_state = poll_cache::dag_state_cached(&snapshot, workflow_workdir.as_deref());
+        (node_items, dag_state)
     })
     .await;
     let node_items = node_items.map_err(checkpoint_load_err)?;
-    let node_items = match &dag {
-        Some(d) => {
-            checkpoint_status::with_all_rules(node_items, &d.execution_order().unwrap_or_default())
-        }
-        None => node_items,
-    };
     // Per-rule environment from the run's own snapshot (issue #1149),
     // mirroring the RUN path exactly rather than a prettier intent: the
     // shared `WorkflowConfig::apply_defaults` (the same call `run`/
@@ -1770,17 +1792,9 @@ pub async fn get_dag_status(
     // rule names (`with_all_rules` aggregates instance statuses), so this
     // map covers every normal node; an orphan keeps `None` instead of a
     // fabricated `system`.
-    if let Some(wf) = workflow.as_mut() {
-        wf.apply_defaults();
-    }
-    let env_by_rule: std::collections::HashMap<String, String> = workflow
+    let env_by_rule: std::collections::HashMap<String, String> = dag_state
         .as_ref()
-        .map(|wf| {
-            wf.rules
-                .iter()
-                .map(|rule| (rule.name.clone(), rule.environment.kind().to_string()))
-                .collect()
-        })
+        .map(|state| (*state.env_by_rule).clone())
         .unwrap_or_default();
 
     let dag_nodes: Vec<DagNode> = node_items
@@ -1818,21 +1832,16 @@ pub async fn get_dag_status(
         })
         .collect();
 
-    let edges: Vec<DagEdge> = dag
+    // Issue #1520 OPT-06: the edges/groups/path products come from the
+    // cached DAG state (same computation, built once per snapshot).
+    let (edges, parallel_groups, critical_path) = dag_state
         .as_ref()
-        .map(|d| {
-            let mut edge_list = Vec::new();
-            for node_name in d.execution_order().unwrap_or_default() {
-                if let Ok(deps) = d.dependencies(&node_name) {
-                    for dep in deps {
-                        edge_list.push(DagEdge {
-                            source: dep,
-                            target: node_name.clone(),
-                        });
-                    }
-                }
-            }
-            edge_list
+        .map(|state| {
+            (
+                (*state.edges).clone(),
+                (*state.parallel_groups).clone(),
+                (*state.critical_path).clone(),
+            )
         })
         .unwrap_or_default();
 
@@ -1870,14 +1879,8 @@ pub async fn get_dag_status(
     Ok(Json(DagStatusResponse {
         nodes: dag_nodes,
         edges,
-        parallel_groups: dag
-            .as_ref()
-            .and_then(|d| d.parallel_groups().ok())
-            .unwrap_or_default(),
-        critical_path: dag
-            .as_ref()
-            .and_then(|d| d.critical_path().ok())
-            .unwrap_or_default(),
+        parallel_groups,
+        critical_path,
         metrics: DagMetrics {
             total_nodes: failed_nodes
                 + running_nodes
@@ -1922,32 +1925,44 @@ pub async fn get_run_instances(
     let run = load_owned_run(backend.as_ref(), &user, &id).await?;
 
     // The checkpoint read is synchronous file I/O and this endpoint is
-    // polled — run it on the blocking pool (#268 item 4).
+    // polled — run it on the blocking pool (#268 item 4). Issue #1520
+    // OPT-06: the derived node vector and the workflow order come from the
+    // poll cache; the attribution below is unchanged.
     let workdir = run.workdir.clone().unwrap_or_default();
     let run_status = run.status.clone();
-    let items = blocking_checkpoint_io(move || {
-        checkpoint_status::load_node_statuses(std::path::Path::new(&workdir), &run_status)
+    let snapshot = run.pipeline_snapshot.clone();
+    let workflow_workdir = run.workdir.clone();
+    let (items, dag_state) = blocking_checkpoint_io(move || {
+        let items = poll_cache::cached_node_statuses(std::path::Path::new(&workdir), &run_status);
+        let dag_state = poll_cache::dag_state_cached(&snapshot, workflow_workdir.as_deref());
+        (items, dag_state)
     })
     .await;
-    let items = items.map_err(checkpoint_load_err)?;
+    let items = items.map_err(checkpoint_load_err)?.items;
     // Instance attribution uses the rules the run actually executed —
     // include-contributed rules were missing from the host-only snapshot
     // (issue #1152 review, MEDIUM).
-    let dag = load_run_workflow(&run.pipeline_snapshot, run.workdir.as_deref())
-        .and_then(|wf| dag_for_config(&wf));
-    let rules: Vec<String> = dag
-        .as_ref()
-        .and_then(|d| d.execution_order().ok())
+    let rules: Vec<String> = dag_state
+        .map(|state| (*state.order).clone())
         .unwrap_or_default();
+    // Base-name prefixes allocated once per rule (issue #1520 OPT-06) —
+    // the per-(item, rule) `format!("{r}_")` allocated O(items × rules)
+    // strings on a 1000-instance run; comparison semantics unchanged.
+    let prefixes: Vec<(&str, String)> = rules
+        .iter()
+        .map(|r| (r.as_str(), format!("{r}_")))
+        .collect();
 
     let instances: Vec<serde_json::Value> = items
         .iter()
         .map(|n| {
-            let base = rules
+            let base = prefixes
                 .iter()
-                .filter(|r| n.rule == **r || n.rule.starts_with(&format!("{r}_")))
-                .max_by_key(|r| r.len())
-                .cloned()
+                .filter(|(name, prefix)| n.rule == *name || n.rule.starts_with(prefix.as_str()))
+                .map(|(name, _)| name)
+                .max_by_key(|name| name.len())
+                .copied()
+                .map(str::to_string)
                 .unwrap_or_else(|| n.rule.clone());
             // Instance names embed the sample group:
             // `qc_auto-discovered_S1` → base `qc`, sample `S1`. The sample
@@ -3391,15 +3406,21 @@ pub async fn get_ai_status(
 
     // The checkpoint reads are synchronous file I/O and this endpoint is
     // polled every 5s while the monitor tab is visible — run the combined
-    // block on the blocking pool (#268 item 4).
+    // block on the blocking pool (#268 item 4). Issue #1520 OPT-06: the
+    // parsed checkpoint / derived node vector and the metrics window come
+    // from the poll cache, so the monitor re-runs on a cached parse but
+    // still sees fresh data on the next checkpoint rewrite; the tail
+    // excerpts stay in the cached items because the failure classification
+    // consumes them (OPT-07 boundary).
     let workdir = _run.workdir.clone();
     let run_status = _run.status.clone();
     let (exec_nodes, metrics) = blocking_checkpoint_io(move || {
         let dir = workdir.clone().unwrap_or_default();
         let exec_nodes: oxo_flow_core::Result<Vec<NodeExecutionStatus>> =
-            checkpoint_status::load_node_statuses(std::path::Path::new(&dir), &run_status).map(
+            poll_cache::cached_node_statuses(std::path::Path::new(&dir), &run_status).map(
                 |nodes| {
                     nodes
+                        .items
                         .iter()
                         .map(|n| NodeExecutionStatus {
                             rule: n.rule.clone(),
@@ -3417,8 +3438,7 @@ pub async fn get_ai_status(
         // Real telemetry (issue #82 P1-2): memory/CPU of the run's process
         // tree, sampled by the executor; the trend timeline travels in the
         // response alongside the derived analysis.
-        let metrics =
-            checkpoint_status::load_metrics_bounded(std::path::Path::new(&dir), 256 * 1024);
+        let metrics = poll_cache::cached_metrics(std::path::Path::new(&dir));
         (exec_nodes, metrics)
     })
     .await;
