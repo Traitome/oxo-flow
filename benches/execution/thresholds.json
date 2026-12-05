@@ -55,12 +55,12 @@
       "note": "OPT-03: compact JSON snapshots pin the quiet N=1000 checkpoint at 0.91 MB (pretty was 1.24 MB); the pin is measured x ~1.5. Whole-run write VOLUME (bytes per executed rule) is the fuller metric — traced at 563 KB/rule vs 1469 KB/rule before, growth exponent ~1.0 (see results/…-opt03-isolation.md); the harness records final footprint, not issued bytes."
     },
     {
-      "id": "opt04-bigfile-per-rule-wall-EXAMPLE-DISABLED",
+      "id": "opt04-bigfile-per-rule-wall",
       "type": "per_rule_ms_max",
       "cell": "chain-bigfile-N200",
-      "max_ms": 250,
-      "enabled": false,
-      "note": "OPT-04 hook (per-completion hashing of the 8 MiB intermediates): pin from the OPT-01 baseline and tighten when hash reuse lands."
+      "max_ms": 35,
+      "enabled": true,
+      "note": "OPT-04 acceptance (issue #1520): the per-run content-hash memo deduplicated the producer output-manifest hash out of every consumer's pre/post input snapshots, taking chain-bigfile-N200 from 54.66 ms/rule (OPT-01 baseline, same host) to 22.88 ms/rule (-58%) on the OPT-04 evidence host; the pin is measured x ~1.5. Hashing a removed entry (e.g. dropping the memo) lands back near the baseline and fails this pin."
     }
   ],
   "regression": [
