@@ -157,6 +157,7 @@ fn operation_security(path: &str, method: &str) -> Vec<SecurityRequirement> {
         crate::domains::execution::handlers::get_dag_status,
         crate::domains::execution::handlers::get_diagnostics,
         crate::domains::execution::handlers::get_run_instances,
+        crate::domains::execution::handlers::get_node_tail,
         crate::domains::execution::handlers::clean_run,
         crate::domains::execution::handlers::resume_checkpoint,
         crate::domains::execution::handlers::apply_repair_run,

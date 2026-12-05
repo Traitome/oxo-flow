@@ -309,6 +309,28 @@ pub fn load_node_statuses(
     Ok(items)
 }
 
+/// Strip the per-node `stdout_tail`/`stderr_tail` fields from already-built
+/// node items (issue #1520 OPT-07).
+///
+/// [`load_node_statuses`] keeps filling the tails because INTERNAL consumers
+/// need them: the AI monitor's failure classification
+/// (`monitor_agent::classify_failure` runs the shared `DiagnosticsEngine`
+/// over the persisted tails before falling back to exit-code-only
+/// signatures) and the chat `get_run_status` tool, which answers "why did my
+/// rule fail?" from exactly this data. The polled status/DAG/instance
+/// RESPONSES, however, shipped the same text to every external poller even
+/// though no SPA component ever read it — so the boundary strips the fields
+/// unless the caller explicitly opted in with `?include=tails`. The
+/// serialized `Option`s already `skip_serializing_if = "Option::is_none"`,
+/// so a stripped item simply omits the keys from the JSON payload.
+pub fn strip_tails(mut items: Vec<NodeStatusItem>) -> Vec<NodeStatusItem> {
+    for item in &mut items {
+        item.stderr_tail = None;
+        item.stdout_tail = None;
+    }
+    items
+}
+
 /// Merge checkpoint-derived statuses with the full rule list, so rules that
 /// have not run yet appear as `Pending` instead of being absent.
 ///

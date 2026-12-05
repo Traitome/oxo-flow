@@ -49,6 +49,7 @@ const ALL_ROUTES: &[&str] = &[
     "/api/runs/{id}/dag-status",
     "/api/runs/{id}/diagnostics",
     "/api/runs/{id}/instances",
+    "/api/runs/{id}/nodes/{rule}/tail",
     "/api/runs/{id}/clean",
     "/api/runs/{id}/resume-checkpoint",
     "/api/runs/{id}/apply-repair",

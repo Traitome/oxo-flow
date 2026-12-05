@@ -3,10 +3,14 @@
 //! Serialises the web crate's REAL `RunStatusResponse` and `DagStatusResponse`
 //! (`oxo_flow_web::domains::execution::types`) with `serde_json::to_vec`, the
 //! path Axum's `Json` responder (`IntoResponse`) uses for
-//! `GET /api/runs/{id}/status` and `GET /api/runs/{id}/dag-status`. Every field
-//! is populated: the resource snapshot, per-node `progress_pct`, `started_at`,
-//! exit codes, bounded stdout/stderr tails on failed nodes, DAG environment
-//! labels, and the full skipped/cancelled-aware `DagMetrics` partition.
+//! `GET /api/runs/{id}/status?include=tails` and
+//! `GET /api/runs/{id}/dag-status?include=tails`. Every field is populated:
+//! the resource snapshot, per-node `progress_pct`, `started_at`, exit codes,
+//! bounded stdout/stderr tails on failed nodes, DAG environment labels, and
+//! the full skipped/cancelled-aware `DagMetrics` partition. Since issue #1520
+//! OPT-07 the DEFAULT polled payload omits the tails, so this bench models
+//! the (larger) opt-in payload — the heavier of the two shapes the endpoint
+//! can answer with.
 //!
 //! Measured sizes: 10, 200, and 1000 nodes, each with 100 timeline metric
 //! events and ~2 KiB stdout/stderr tails on failed nodes. Criterion reports a
