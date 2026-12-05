@@ -76,7 +76,7 @@ pub fn tail_excerpt_bytes_from_env() -> usize {
 #[derive(Debug, Clone)]
 pub struct TailCapture {
     /// Inline excerpt cap per stream (first/last halves). Typically
-    /// [`TailExcerpt::BYTES`].
+    /// [`DEFAULT_TAIL_EXCERPT_BYTES`].
     pub excerpt_bytes: usize,
     /// Full-tail cap per stream — the sidecar size cap. Typically
     /// [`crate::executor::checkpoint::DEFAULT_OUTPUT_TAIL_BYTES`].
