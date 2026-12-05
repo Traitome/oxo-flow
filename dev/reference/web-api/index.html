@@ -16,7 +16,7 @@
         <link rel="prev" href="../webhook/">
       
       
-        <link rel="next" href="../web-system-architecture/">
+        <link rel="next" href="../ga4gh-wes/">
       
       
         
@@ -3063,6 +3063,8 @@
       
         
       
+        
+      
     
     
     
@@ -4596,6 +4598,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#ga4gh-wes-110-surface-stage-1-partial" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GA4GH WES 1.1.0 Surface (Stage 1, Partial)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#see-also" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4610,6 +4623,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ga4gh-wes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GA4GH WES Surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -6244,6 +6285,17 @@
     <span class="md-ellipsis">
       
         DAG Editing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ga4gh-wes-110-surface-stage-1-partial" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GA4GH WES 1.1.0 Surface (Stage 1, Partial)
       
     </span>
   </a>
@@ -8575,6 +8627,21 @@ recorded transition is applied only when it matches that state exactly.</p>
 </ul>
 <p>See <a href="../dag-edit-api/">DAG Edit API</a> for the full command reference.</p>
 <hr />
+<h2 id="ga4gh-wes-110-surface-stage-1-partial">GA4GH WES 1.1.0 Surface (Stage 1, Partial)<a class="headerlink" href="#ga4gh-wes-110-surface-stage-1-partial" title="Permanent link">#</a></h2>
+<p>The server mounts the GA4GH Workflow Execution Service 1.1.0 run operations
+under <code>/ga4gh/wes/v1/...</code>: <code>GetServiceInfo</code>, <code>ListRuns</code>, <code>RunWorkflow</code>
+(multipart form; <code>workflow_type</code> must be <code>OXO-FLOW</code> — CWL/WDL documents are
+refused with a structured 400), <code>GetRunLog</code>, <code>GetRunStatus</code>, and
+<code>CancelRun</code>. The routes inherit the bearer/X-API-Key authentication and the
+structured <code>{code, message, detail, suggestion}</code> error envelope of every
+other route on this page, and a run submitted through WES is a normal
+oxo-flow run (same admission, quota, staging, and spawned CLI pipeline as
+<code>POST /api/runs</code>). <code>ListTasks</code>/<code>GetTask</code> are not implemented — the surface
+is documented as a PARTIAL stage-1 implementation, never as
+"WES-compliant". See <a href="../ga4gh-wes/">GA4GH WES Surface</a> for the full
+mapping contracts (state table, request mapping, log aggregation, and
+pagination).</p>
+<hr />
 <h2 id="see-also">See Also<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>
 <li><a href="../architecture/">System Architecture</a> — Domain-driven module structure</li>
@@ -8637,13 +8704,13 @@ recorded transition is applied only when it matches that state exactly.</p>
         
         
           
-          <a href="../web-system-architecture/" class="md-footer__link md-footer__link--next" aria-label="Next: Web System Architecture">
+          <a href="../ga4gh-wes/" class="md-footer__link md-footer__link--next" aria-label="Next: GA4GH WES Surface">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Web System Architecture
+                GA4GH WES Surface
               </div>
             </div>
             <div class="md-footer__button md-icon">
