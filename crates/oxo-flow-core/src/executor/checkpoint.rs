@@ -2749,7 +2749,13 @@ pub async fn snapshot_input_manifest_async(
     let wildcard_values = wildcard_values.clone();
     let resolver = resolver.clone();
     tokio::task::spawn_blocking(move || {
-        snapshot_input_manifest(&owned_rule, &workdir, &wildcard_values, &resolver, memo.as_deref())
+        snapshot_input_manifest(
+            &owned_rule,
+            &workdir,
+            &wildcard_values,
+            &resolver,
+            memo.as_deref(),
+        )
     })
     .await
     .map_err(|e| crate::error::OxoFlowError::Execution {
@@ -2877,9 +2883,13 @@ pub fn snapshot_input_manifest(
             }
             continue;
         }
-        if let Err(e) =
-            collect_pattern_entries(&expanded, dir_filter.as_deref(), workdir, &mut entries, memo)
-        {
+        if let Err(e) = collect_pattern_entries(
+            &expanded,
+            dir_filter.as_deref(),
+            workdir,
+            &mut entries,
+            memo,
+        ) {
             if rule.optional.is_optional() {
                 // Optional rule (`optional = true`/`"any"`, issue #633): a
                 // permanently-absent declared input — its producer was never
@@ -2969,8 +2979,14 @@ pub fn missing_input_patterns(
     let mut missing = Vec::new();
     for expanded in rendered_input_patterns(rule, wildcard_values) {
         let mut entries = std::collections::BTreeMap::new();
-        if collect_pattern_entries(&expanded, dir_filter.as_deref(), workdir, &mut entries, None)
-            .is_err()
+        if collect_pattern_entries(
+            &expanded,
+            dir_filter.as_deref(),
+            workdir,
+            &mut entries,
+            None,
+        )
+        .is_err()
         {
             missing.push(expanded);
         }
@@ -5772,8 +5788,8 @@ mod tests {
 
         rule.expand_inputs_baked
             .insert("results/star_salmon/log/S1.bowtie2.log".to_string());
-        let snapshot =
-            snapshot_input_manifest(&rule, &wd, &HashMap::new(), &resolver, None).expect("tolerated");
+        let snapshot = snapshot_input_manifest(&rule, &wd, &HashMap::new(), &resolver, None)
+            .expect("tolerated");
         let manifest = snapshot.expect("existing subset recorded");
         assert_eq!(manifest.len(), 1, "only the existing input recorded");
         assert_eq!(manifest[0].path, "data/a.txt");
@@ -5799,9 +5815,14 @@ mod tests {
         wildcard_values.insert("config.annotation_gtf".to_string(), String::new());
         let rule = list_rule("get_annotation", &["{config.annotation_gtf}"]);
 
-        let manifest =
-            snapshot_input_manifest(&rule, &wd, &wildcard_values, &StorageResolver::with_local(), None)
-                .unwrap();
+        let manifest = snapshot_input_manifest(
+            &rule,
+            &wd,
+            &wildcard_values,
+            &StorageResolver::with_local(),
+            None,
+        )
+        .unwrap();
         // The empty pattern is not a resolvable input: no manifest at all —
         // NOT a workdir-wide entry list.
         assert!(
@@ -5821,7 +5842,8 @@ mod tests {
             "refs/genes.gtf".to_string(),
         );
         let manifest =
-            snapshot_input_manifest(&rule, &wd, &filled, &StorageResolver::with_local(), None).unwrap();
+            snapshot_input_manifest(&rule, &wd, &filled, &StorageResolver::with_local(), None)
+                .unwrap();
         assert_eq!(manifest.as_ref().map(|m| m.len()), Some(1));
         assert_eq!(manifest.unwrap()[0].path, "refs/genes.gtf");
         let _ = std::fs::remove_dir_all(&wd);
@@ -5928,8 +5950,14 @@ mod tests {
         let wd = temp_workdir("missing");
         let rule = list_rule("r", &["data/nope.txt"]);
         assert!(
-            snapshot_input_manifest(&rule, &wd, &HashMap::new(), &StorageResolver::with_local(), None)
-                .is_err()
+            snapshot_input_manifest(
+                &rule,
+                &wd,
+                &HashMap::new(),
+                &StorageResolver::with_local(),
+                None
+            )
+            .is_err()
         );
         let _ = std::fs::remove_dir_all(&wd);
     }
@@ -5945,9 +5973,14 @@ mod tests {
         write_file(&wd, "data/a.txt", "a");
         let mut rule = list_rule("r", &["data/a.txt", "data/never_produced.txt"]);
         rule.optional = crate::rule::OptionalMode::Any;
-        let manifest =
-            snapshot_input_manifest(&rule, &wd, &HashMap::new(), &StorageResolver::with_local(), None)
-                .expect("optional rule with an absent input still snapshots");
+        let manifest = snapshot_input_manifest(
+            &rule,
+            &wd,
+            &HashMap::new(),
+            &StorageResolver::with_local(),
+            None,
+        )
+        .expect("optional rule with an absent input still snapshots");
         let paths: Vec<&str> = manifest
             .as_deref()
             .unwrap_or_default()
@@ -6036,9 +6069,10 @@ mod tests {
         let rule = list_rule("r", &["{config.results_dir}/x.txt"]);
         let mut values = HashMap::new();
         values.insert("config.results_dir".to_string(), "out".to_string());
-        let manifest = snapshot_input_manifest(&rule, &wd, &values, &StorageResolver::with_local(), None)
-            .unwrap()
-            .unwrap();
+        let manifest =
+            snapshot_input_manifest(&rule, &wd, &values, &StorageResolver::with_local(), None)
+                .unwrap()
+                .unwrap();
         assert_eq!(manifest[0].path, "out/x.txt");
         let _ = std::fs::remove_dir_all(&wd);
     }

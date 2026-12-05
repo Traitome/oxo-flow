@@ -649,27 +649,25 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     // second fold a stat-only resolution with no second read.
     let input_manifest = if record.status == JobStatus::Success {
         match args.config.get_rule(&record.rule) {
-            Some(rule) => {
-                match oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
-                    rule,
-                    args.workdir,
-                    args.wildcard_values,
-                    &crate::commands::run_preview::storage_resolver(),
-                    Some(args.provenance.content_memo.clone()),
-                )
-                .await
-                {
-                    Ok(manifest) => manifest,
-                    Err(e) => {
-                        tracing::warn!(
-                            rule = %record.rule,
-                            error = %e,
-                            "could not snapshot inputs of completed rule — no input manifest recorded (later runs may re-execute it)"
-                        );
-                        None
-                    }
+            Some(rule) => match oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
+                rule,
+                args.workdir,
+                args.wildcard_values,
+                &crate::commands::run_preview::storage_resolver(),
+                Some(args.provenance.content_memo.clone()),
+            )
+            .await
+            {
+                Ok(manifest) => manifest,
+                Err(e) => {
+                    tracing::warn!(
+                        rule = %record.rule,
+                        error = %e,
+                        "could not snapshot inputs of completed rule — no input manifest recorded (later runs may re-execute it)"
+                    );
+                    None
                 }
-            }
+            },
             None => None,
         }
     } else {

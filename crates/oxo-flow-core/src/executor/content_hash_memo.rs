@@ -34,7 +34,7 @@
 //! format). An `md5` provenance record is a different digest by design and
 //! is always computed fresh; it never consults or populates the memo.
 
-use crate::executor::checkpoint::{compute_file_checksum, MANIFEST_HASH_MAX_BYTES};
+use crate::executor::checkpoint::{MANIFEST_HASH_MAX_BYTES, compute_file_checksum};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -60,7 +60,10 @@ pub struct ContentStatIdentity {
 impl ContentStatIdentity {
     /// The identity of the file `md` describes. `path` is used only on
     /// platforms without portable inode metadata.
-    pub fn of(#[cfg_attr(unix, allow(unused_variables))] path: &Path, md: &std::fs::Metadata) -> Self {
+    pub fn of(
+        #[cfg_attr(unix, allow(unused_variables))] path: &Path,
+        md: &std::fs::Metadata,
+    ) -> Self {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -116,15 +119,17 @@ impl ContentHashMemo {
     /// file is a regular file at most `max_bytes` AND a hash for its exact
     /// stat identity was already recorded. Eligibility is re-checked on
     /// every call, so a memo can never widen a caller's hashing policy.
-    pub fn sha256_under(&self, path: &Path, md: &std::fs::Metadata, max_bytes: u64) -> Option<String> {
+    pub fn sha256_under(
+        &self,
+        path: &Path,
+        md: &std::fs::Metadata,
+        max_bytes: u64,
+    ) -> Option<String> {
         if !md.is_file() || md.len() > max_bytes {
             return None;
         }
         let id = ContentStatIdentity::of(path, md);
-        self.entries
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&id).cloned())
+        self.entries.lock().ok().and_then(|m| m.get(&id).cloned())
     }
 
     /// Record `sha256_prefixed` as the hash of the file `md` describes.
@@ -222,7 +227,10 @@ mod tests {
         std::fs::write(&path, b"BBBBBBBB").unwrap();
         let post = memo.manifest_sha256(&path, &md_of(&path)).unwrap();
 
-        assert_ne!(pre, post, "a rewritten file must hash fresh, not from the memo");
+        assert_ne!(
+            pre, post,
+            "a rewritten file must hash fresh, not from the memo"
+        );
         assert_eq!(memo.len(), 2, "two identities, two entries");
         // The rewritten value is the real content's digest, not the stale one.
         let expected = compute_file_checksum(&path).unwrap();
@@ -245,7 +253,11 @@ mod tests {
         // Same size (8 B), same mtime: a stat-preserving forgery.
         write_preserving_mtime(&path, b"BBBBBBBB", &mtime);
         let post_md = md_of(&path);
-        assert_eq!(post_md.modified().unwrap(), mtime, "test must preserve mtime");
+        assert_eq!(
+            post_md.modified().unwrap(),
+            mtime,
+            "test must preserve mtime"
+        );
         let post = memo.manifest_sha256(&path, &post_md).unwrap();
         assert_eq!(pre, post, "stat-identical rewrite resolves to the memo");
     }
@@ -267,7 +279,10 @@ mod tests {
         // shared memo would leak run one's digest.
         write_preserving_mtime(&path, b"PAYLOAD", &mtime);
         let run_two = ContentHashMemo::new();
-        assert!(run_two.is_empty(), "a new run starts with no memoized hashes");
+        assert!(
+            run_two.is_empty(),
+            "a new run starts with no memoized hashes"
+        );
         let hash_two = run_two.manifest_sha256(&path, &md_of(&path)).unwrap();
         assert_ne!(hash_one, hash_two, "fresh run must hash fresh content");
         assert_eq!(hash_two, compute_file_checksum(&path).unwrap());
@@ -284,7 +299,10 @@ mod tests {
         let memo = ContentHashMemo::new();
         // Above the cap: no hash, no entry — the policy is unchanged.
         assert!(memo.manifest_sha256(&path, &md_of(&path)).is_none());
-        assert!(memo.sha256_under(&path, &md_of(&path), MANIFEST_HASH_MAX_BYTES).is_none());
+        assert!(
+            memo.sha256_under(&path, &md_of(&path), MANIFEST_HASH_MAX_BYTES)
+                .is_none()
+        );
         assert!(memo.is_empty());
 
         // A small file hashes and records; a lookup without a prior record
@@ -293,9 +311,16 @@ mod tests {
         let small = dir.path().join("small.bin");
         std::fs::write(&small, vec![0u8; 64]).unwrap();
         assert!(memo.sha256_under(&small, &md_of(&small), 8).is_none());
-        memo.record(&small, &md_of(&small), &compute_file_checksum(&small).unwrap());
+        memo.record(
+            &small,
+            &md_of(&small),
+            &compute_file_checksum(&small).unwrap(),
+        );
         assert!(memo.sha256_under(&small, &md_of(&small), 1024).is_some());
-        assert!(memo.sha256_under(&small, &md_of(&small), 8).is_none(), "over the caller's cap the memo never answers");
+        assert!(
+            memo.sha256_under(&small, &md_of(&small), 8).is_none(),
+            "over the caller's cap the memo never answers"
+        );
     }
 
     #[test]
@@ -344,7 +369,14 @@ mod tests {
         let pre = snapshot_input_manifest(&rule, dir.path(), &empty, &resolver, Some(&memo))
             .unwrap()
             .expect("input resolves");
-        assert_eq!(pre[0].hash.as_deref(), Some(memo.manifest_sha256(&input, &md_of(&input)).unwrap().as_str()));
+        assert_eq!(
+            pre[0].hash.as_deref(),
+            Some(
+                memo.manifest_sha256(&input, &md_of(&input))
+                    .unwrap()
+                    .as_str()
+            )
+        );
 
         // Same size (8 B), new mtime: a normal mid-run rewrite.
         std::thread::sleep(Duration::from_millis(5));

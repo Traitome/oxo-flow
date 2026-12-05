@@ -76,7 +76,9 @@ pub fn collect_output_checksums(
                     let reuse = std::fs::metadata(&output_path)
                         .ok()
                         .and_then(|md| memo.sha256_under(&output_path, &md, reuse_cap));
-                    reuse.map(Ok).unwrap_or_else(|| compute_file_checksum(&output_path))
+                    reuse
+                        .map(Ok)
+                        .unwrap_or_else(|| compute_file_checksum(&output_path))
                 }
                 None => compute_file_checksum(&output_path),
             },
@@ -161,7 +163,13 @@ pub async fn collect_output_manifest_async(
     memo: Option<std::sync::Arc<ContentHashMemo>>,
 ) -> Vec<OutputManifestEntry> {
     match tokio::task::spawn_blocking(move || {
-        collect_output_manifest(&rule, &workdir, &wildcard_scope, hash_max_bytes, memo.as_deref())
+        collect_output_manifest(
+            &rule,
+            &workdir,
+            &wildcard_scope,
+            hash_max_bytes,
+            memo.as_deref(),
+        )
     })
     .await
     {
@@ -210,10 +218,12 @@ pub async fn collect_output_checksums_async(
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_output_checksums, collect_output_checksums_async, collect_output_manifest};
+    use super::{
+        collect_output_checksums, collect_output_checksums_async, collect_output_manifest,
+    };
     use crate::config::WorkflowConfig;
-    use crate::executor::content_hash_memo::ContentHashMemo;
     use crate::executor::checkpoint::MANIFEST_HASH_MAX_BYTES;
+    use crate::executor::content_hash_memo::ContentHashMemo;
     use std::collections::HashMap;
 
     fn rule_from(toml: &str, name: &str) -> crate::rule::Rule {
@@ -442,7 +452,10 @@ mod tests {
             Some(&memo),
             MANIFEST_HASH_MAX_BYTES,
         );
-        assert_eq!(checksums[0].1, recorded, "provenance must reuse the memoized digest");
+        assert_eq!(
+            checksums[0].1, recorded,
+            "provenance must reuse the memoized digest"
+        );
         assert_eq!(memo.len(), 1, "no new identity was created");
     }
 
@@ -500,10 +513,9 @@ mod tests {
         );
         let memo = ContentHashMemo::new();
         let entries = collect_output_checksums(&rule, dir.path(), &HashMap::new(), Some(&memo), 8);
-        let expected = crate::executor::checkpoint::compute_file_checksum(
-            &dir.path().join("big.bin"),
-        )
-        .unwrap();
+        let expected =
+            crate::executor::checkpoint::compute_file_checksum(&dir.path().join("big.bin"))
+                .unwrap();
         assert_eq!(entries[0].1, expected);
         assert!(memo.is_empty(), "an over-cap digest never enters the memo");
     }

@@ -394,9 +394,8 @@ async fn reconcile_recorded_jobs(
     // OPT-04 (issue #1520): one content-hash memo per resume process —
     // adopted rules' input manifests and output records share it; it dies
     // with this process, so hashes are never reused across runs.
-    let content_memo = std::sync::Arc::new(
-        oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new(),
-    );
+    let content_memo =
+        std::sync::Arc::new(oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new());
     let mut cancelled_targets: BTreeSet<String> = BTreeSet::new();
     let mut round: u32 = 0;
 
@@ -743,15 +742,14 @@ async fn adopt_completed(
     // later run's input-change detection treats the adopted completion
     // exactly like an observed one. Hashing runs on the blocking pool with
     // this process's memo (issue #1520 OPT-04).
-    if let Ok(Some(manifest)) =
-        oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
-            rule_def,
-            workdir,
-            wildcard_values,
-            &crate::commands::run_preview::storage_resolver(),
-            Some(content_memo.clone()),
-        )
-        .await
+    if let Ok(Some(manifest)) = oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
+        rule_def,
+        workdir,
+        wildcard_values,
+        &crate::commands::run_preview::storage_resolver(),
+        Some(content_memo.clone()),
+    )
+    .await
     {
         checkpoint.record_input_manifest(rule, manifest);
     }

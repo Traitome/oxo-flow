@@ -435,9 +435,8 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     let exited_children: std::sync::Arc<tokio::sync::Mutex<Vec<String>>> = Default::default();
     // OPT-04 (issue #1520): one content-hash memo per run — strictly this
     // run's lifetime, so hashes are never reused across runs.
-    let content_memo = std::sync::Arc::new(
-        oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new(),
-    );
+    let content_memo =
+        std::sync::Arc::new(oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new());
     let task_ctx = Arc::new(TaskContext {
         executor: executor.clone(),
         checkpoint: checkpoint.clone(),
