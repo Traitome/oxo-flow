@@ -8,6 +8,15 @@ edit_uri: edit/main/docs/guide/src/
 docs_dir: src
 site_dir: site
 
+# #1520 OPT-16: warning-failures (broken relative links/anchors, bad nav
+# entries, failed template renders) abort the build instead of shipping a
+# page with dead content. Applies to EVERY build of this config — the local
+# `mkdocs serve`, the PR CI gate, and the mike deploy in ci.yml
+# (deploy-pages), which previously built non-strict on main only. The CI
+# job also passes `--strict` explicitly so the gate stays visible even if
+# this key is ever removed.
+strict: true
+
 theme:
   name: material
   logo: assets/logo.svg
