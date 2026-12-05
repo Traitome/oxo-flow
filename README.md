@@ -75,7 +75,7 @@ The same engine serves both audiences — an agent calls the same gates a person
 
 - One engine, four first-party surfaces: the CLI (with an embedded web server), the React 19 Web Studio (interactive DAG canvas + TOML editor), the VS Code extension, and a native desktop shell.
 - Guided static gates — `validate` → `dry-run` → `lint` — with stable `E`/`W` diagnostic codes and remediation suggestions, before any compute.
-- Readable execution: checkpoint resume, provenance records (`--provenance`, `provenance verify`), and HTML/JSON/Markdown/PDF reports generated from checkpoint data.
+- Readable execution: checkpoint resume, provenance records (`--provenance`, `provenance verify`, `provenance export-crate` for Workflow Run RO-Crate 0.6), and HTML/JSON/Markdown/PDF reports generated from checkpoint data.
 - Physically grounded runtime: 8 environment backends, disk-pressure guard (`min_free_disk` / `reclaim_free_disk`), scratch isolation (`tmp_dir`), and content-addressed invalidation.
 
 **For agents**
