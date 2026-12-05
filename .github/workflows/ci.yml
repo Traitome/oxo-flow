@@ -2229,6 +2229,26 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      # Issue #1520 OPT-17: static/index.html (and the SVGs copied verbatim
+      # from frontend/public/) are tracked in git while static/assets/* is
+      # gitignored, so this job is the only place that sees the committed
+      # files and a fresh build side by side. Diff them, or a stale
+      # committed index.html — the SPA white-screen trap — reaches main
+      # unchecked (spa_asset_drift skips its existence check in CI because
+      # the checkout has no assets/; it remains the local guard).
+      - name: Verify committed SPA files match the fresh build
+        run: |
+          if ! git diff --exit-code -- \
+            crates/oxo-flow-web/static/index.html \
+            crates/oxo-flow-web/static/favicon.svg \
+            crates/oxo-flow-web/static/icons.svg \
+            crates/oxo-flow-web/static/logo.svg \
+            crates/oxo-flow-web/static/logo-light.svg
+          then
+            echo '::error::committed crates/oxo-flow-web/static/ files are stale — the fresh frontend build differs from git. Run `npm run build` in frontend/ and commit the regenerated files.'
+            exit 1
+          fi
+
       - name: Pack built frontend assets
         run: tar -C crates/oxo-flow-web -czf /tmp/frontend-static.tar.gz static
 
