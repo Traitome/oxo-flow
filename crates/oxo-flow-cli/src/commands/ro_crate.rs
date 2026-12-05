@@ -978,9 +978,12 @@ fn parse_container_reference(kind: &str, reference: &str) -> Option<ContainerPar
     if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
+    // `resolved_digest` is a docker RepoDigest for every kind this engine
+    // resolves today (local_container_digest implements docker only), so
+    // labeling a singularity-kind record SIFImage would assert a container
+    // format the digest does not prove — omit additionalType there.
     let additional_type = match kind {
         "docker" => Some("https://w3id.org/ro/terms/workflow-run#DockerImage"),
-        "singularity" | "apptainer" => Some("https://w3id.org/ro/terms/workflow-run#SIFImage"),
         _ => None,
     };
     // Registry split follows the docker reference convention: the first
@@ -2083,16 +2086,24 @@ mod tests {
             // ro-crate-rs-cli 0.6.0's deserializer is stricter than the
             // RO-Crate 1.3 / wfrun 0.6 specifications: it REJECTS the
             // profile's own published example crate
-            // (`rocraters validate basic -t <example>` → "missing field
-            // `name`" on the metadata descriptor, and `datePublished` on
-            // the profile CreativeWorks — fields the spec's examples omit;
-            // see docs/guide/src/commands/provenance.md). Meeting it would
-            // mean minting profile release dates we cannot all verify —
-            // fabricated metadata — so the crate stays example-conformant
-            // and this probe records the known incompatibility. Any OTHER
-            // failure is a real regression and still fails the test.
+            // (`rocraters validate basic -t <example>` demands, on OUR crate:
+            // `name` on the ROOT DATASET (`./`) — not the metadata descriptor
+            // — then `datePublished` root-first and across entities, then
+            // `license`, and finally refuses ANY engine-specific extension
+            // key outright ("Invalid keys: workflow_content_hash, …"), so
+            // carrying the recorded identity digests at all is incompatible
+            // with this validator; see docs/guide/src/commands/provenance.md).
+            // Meeting it would mean minting dates/licenses we cannot verify
+            // and DELETING recorded evidence — fabricated metadata — so the
+            // crate stays example-conformant and this probe records the
+            // known incompatibility. The accepted failure is pinned to those
+            // observed field demands so a future missing-`name`-class defect
+            // on OUR entities is NOT silently classified as the limitation;
+            // any other failure is a real regression and still fails.
             let known_limitation = output_text.contains("Crate not valid")
-                && output_text.contains("JsonError: Failed to deserialize: missing field");
+                && (output_text.contains("datePublished")
+                    || output_text.contains("license")
+                    || output_text.contains("Invalid keys"));
             assert!(
                 known_limitation,
                 "rocraters validate ({}) failed with an unexpected error: {output_text}",

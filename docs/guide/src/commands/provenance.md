@@ -542,16 +542,22 @@ document on stdout (without `-o`, stdout is the metadata document itself).
 
 `ro-crate-rs-cli` 0.6.0 (`rocraters validate basic -t <metadata.json>`)
 implements a deserializer **stricter than the RO-Crate 1.3 and Workflow Run
-Crate 0.6 specifications**: it rejects the profiles' own published example
-crate (`missing field 'name'` on the metadata descriptor) and demands
-`datePublished` on the profile descriptor entities — fields the
-specification's examples deliberately omit. Making this export pass that
-tool would require minting unverified `datePublished` values for referenced
-profiles, i.e. fabricating metadata. The crate is therefore built to the
-**published profile examples** (the authority used by its structural tests),
-and the round-trip through a spec-conformant validator is recorded as a
-follow-up. `rocraters` findings other than that known deserializer
-limitation still fail the export's own round-trip probe.
+Crate 0.6 specifications**. Verified empirically against this export and
+the profiles' own published examples: it rejects the published workflow
+profile example (`missing field 'name'` on the ROOT DATASET `./`, not the
+metadata descriptor); on this export it demands `datePublished` (root
+Dataset first, then across entities), then `license`, and finally refuses
+**any engine-specific extension key outright** (`Invalid keys:
+workflow_content_hash, workflow_path, workflow_resolved_hash, …`) — so
+carrying the recorded identity digests at all is incompatible with this
+validator. Meeting it would require minting unverified `datePublished`/
+`license` values AND deleting recorded evidence — fabricating metadata on
+both counts. The crate is therefore built to the **published profile
+examples** (the authority used by its structural tests), and the
+round-trip through a spec-conformant validator is recorded as a follow-up.
+The export's own round-trip probe pins the accepted failure to exactly
+those observed demands (`datePublished`/`license`/`Invalid keys`);
+`rocraters` findings outside that set still fail the probe.
 
 ## See Also
 
