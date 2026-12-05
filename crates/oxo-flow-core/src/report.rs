@@ -2900,6 +2900,13 @@ impl ReportSectionGenerator for AiRepairGenerator {
     }
 }
 
+/// Accessor for one stream's recorded tail fields (inline text, sidecar
+/// reference, sidecar byte length) — keeps the OPT-02 resolve closure's
+/// signature readable.
+type TailFieldRefs = fn(
+    &crate::executor::checkpoint::RuleRunRecord,
+) -> (&Option<String>, &Option<String>, &Option<u64>);
+
 /// Failure diagnosis — the first screen of a failed run's report: per failed
 /// rule, the exit code, affected downstream rules, a stderr excerpt when
 /// available, and a suggested next step (issue #83 P0-4).
@@ -2928,6 +2935,39 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
         let Some(cp) = ctx.checkpoint.as_ref() else {
             return Vec::new();
         };
+        // OPT-02: the inline tails are excerpts now; the failure diagnosis
+        // is the surface that needs the full recorded tail, so it reads the
+        // per-run sidecars through the gated reader. A record without a
+        // sidecar reference (legacy checkpoint, sidecar-less record) falls
+        // back to its inline text; an unreadable sidecar degrades to the
+        // excerpt plus an explicit unknown note — never a silent shrink of
+        // the evidence.
+        let sidecar_workdir =
+            crate::executor::rule_logs::checkpoint_sidecar_workdir(cp, ctx.checkpoint_path);
+        let resolve = |stream: TailFieldRefs, rule: &str| -> (Option<String>, bool) {
+            let Some(run) = cp.rule_runs.get(rule) else {
+                return (None, false);
+            };
+            let (inline, sidecar, sidecar_bytes) = stream(run);
+            match (&sidecar_workdir, sidecar) {
+                (Some(workdir), Some(rel)) => {
+                    let full = crate::executor::rule_logs::resolve_full_tail(
+                        workdir,
+                        inline.as_deref(),
+                        Some(rel),
+                        *sidecar_bytes,
+                    );
+                    // An untrusted sidecar degrades to the inline excerpt
+                    // (plus the unavailable note) — never to nothing.
+                    (
+                        full.text().map(str::to_string).or_else(|| inline.clone()),
+                        full.is_unknown(),
+                    )
+                }
+                (None, Some(_)) => (inline.clone(), true),
+                (None, None) | (Some(_), None) => (inline.clone(), false),
+            }
+        };
         let mut failed: Vec<&String> = cp
             .failed_rules
             .iter()
@@ -2940,8 +2980,28 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
         for rule in &failed {
             let run = cp.rule_runs.get(*rule);
             let exit = run.and_then(|r| r.exit_code);
-            let tail = run.and_then(|r| r.stderr_tail.as_deref());
-            let stdout_tail = run.and_then(|r| r.stdout_tail.as_deref());
+            let (tail, stderr_unknown) = resolve(
+                |r| {
+                    (
+                        &r.stderr_tail,
+                        &r.stderr_tail_sidecar,
+                        &r.stderr_tail_sidecar_bytes,
+                    )
+                },
+                rule,
+            );
+            let (stdout_tail, stdout_unknown) = resolve(
+                |r| {
+                    (
+                        &r.stdout_tail,
+                        &r.stdout_tail_sidecar,
+                        &r.stdout_tail_sidecar_bytes,
+                    )
+                },
+                rule,
+            );
+            let tail_ref = tail.as_deref();
+            let stdout_ref = stdout_tail.as_deref().filter(|t| !t.is_empty());
 
             let cascade = affected_downstream(rule, dag.as_ref());
             let cascade_text = if cascade.is_empty() {
@@ -2963,7 +3023,7 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
                 ("Affected Downstream".into(), cascade_text),
                 (
                     "Suggested Next Step".into(),
-                    failure_suggestion(exit, tail.or(stdout_tail)),
+                    failure_suggestion(exit, tail_ref.filter(|t| !t.is_empty()).or(stdout_ref)),
                 ),
             ];
 
@@ -2973,7 +3033,7 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
                 content: ReportContent::KeyValue { pairs },
                 subsections: vec![],
             }];
-            if let Some(tail) = tail {
+            if let Some(tail) = tail_ref.filter(|t| !t.is_empty()) {
                 details.push(ReportSection {
                     title: "Stderr Excerpt".into(),
                     id: format!("failure-{}-stderr", sanitize_id(rule)),
@@ -2983,15 +3043,50 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
                     subsections: vec![],
                 });
             }
+            if stderr_unknown {
+                details.push(ReportSection {
+                    title: "Stderr Tail Unavailable".into(),
+                    id: format!("failure-{}-stderr-sidecar", sanitize_id(rule)),
+                    content: ReportContent::Text {
+                        text: "the full recorded stderr tail lives in a per-run sidecar under \
+                               .oxo-flow/rule-logs/ that is missing, truncated, or unreadable — \
+                               only the excerpt above is available"
+                            .into(),
+                    },
+                    subsections: vec![],
+                });
+            }
             // Some tools print their root cause on stdout (issue #691): a
             // rule whose stderr is empty but whose stdout ends in an error
             // would otherwise get no excerpt at all.
-            if let Some(stdout) = stdout_tail {
+            if let Some(stdout) = stdout_ref {
                 details.push(ReportSection {
                     title: "Stdout Excerpt".into(),
                     id: format!("failure-{}-stdout", sanitize_id(rule)),
                     content: ReportContent::Markdown {
                         markdown: stdout.to_string(),
+                    },
+                    subsections: vec![],
+                });
+            }
+            // Mirrors the stderr note: an unknown stdout sidecar renders
+            // even when the excerpt is empty/absent, so an unreadable
+            // sidecar never reads as "the tool produced no stdout".
+            if stdout_unknown {
+                let tail_text = if stdout_ref.is_some() {
+                    "the full recorded stdout tail lives in a per-run sidecar under \
+                     .oxo-flow/rule-logs/ that is missing, truncated, or unreadable \
+                     — only the excerpt above is available"
+                } else {
+                    "the full recorded stdout tail lives in a per-run sidecar under \
+                     .oxo-flow/rule-logs/ that is missing, truncated, or unreadable \
+                     — no stdout excerpt is available either"
+                };
+                details.push(ReportSection {
+                    title: "Stdout Tail Unavailable".into(),
+                    id: format!("failure-{}-stdout-sidecar", sanitize_id(rule)),
+                    content: ReportContent::Text {
+                        text: tail_text.into(),
                     },
                     subsections: vec![],
                 });
@@ -3662,6 +3757,7 @@ mod tests {
                 stderr_tail: Some("gatk: command not found".to_string()),
                 stdout_tail: None,
                 caption: None,
+                ..Default::default()
             },
         );
         cp.checksums
@@ -3944,6 +4040,7 @@ input = ["out.bam"]
                 stderr_tail: Some("Killed".to_string()),
                 stdout_tail: None,
                 caption: None,
+                ..Default::default()
             },
         );
         let ctx = ctx_for(&config, Some(&cp), None);
@@ -3958,6 +4055,128 @@ input = ["out.bam"]
         assert!(html.contains("call"));
         assert!(html.contains("memory"));
         assert!(html.contains("137"));
+    }
+
+    #[test]
+    fn failure_diagnosis_renders_the_full_tail_from_the_sidecar() {
+        // OPT-02: a record whose stderr_tail is an excerpt and whose
+        // sidecar holds the full capped tail — the failure diagnosis is the
+        // surface that reads the sidecar back.
+        let config = workflow_config(
+            r#"[[rules]]
+name = "trim"
+shell = "trimmomatic"
+output = ["trim.fq"]
+"#,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let full_tail = "first line of a long error\n…\nboom: the actual root cause\n";
+        std::fs::create_dir_all(dir.path().join(".oxo-flow").join("rule-logs")).unwrap();
+        std::fs::write(
+            dir.path()
+                .join(".oxo-flow")
+                .join("rule-logs")
+                .join("trim.stderr.tail"),
+            full_tail,
+        )
+        .unwrap();
+        let mut cp = CheckpointState::new();
+        cp.workdir = Some(dir.path().display().to_string());
+        cp.failed_rules.insert("trim".to_string());
+        cp.rule_runs.insert(
+            "trim".to_string(),
+            crate::executor::checkpoint::RuleRunRecord {
+                exit_code: Some(1),
+                stderr_tail: Some("first line of a long error\n…\nboom: the actual root".into()),
+                stderr_tail_sidecar: Some(".oxo-flow/rule-logs/trim.stderr.tail".into()),
+                stderr_tail_sidecar_bytes: Some(full_tail.len() as u64),
+                ..Default::default()
+            },
+        );
+        let ctx = ctx_for(&config, Some(&cp), None);
+        let sections = SectionRegistry::with_defaults().generate(&ctx, None);
+        let diag = sections
+            .iter()
+            .find(|s| s.id == "failure-diagnosis")
+            .unwrap();
+        let mut html = String::new();
+        render_section_html(&mut html, diag, 2);
+        // The FULL sidecar tail renders (the tail-end bytes the excerpt cut).
+        assert!(html.contains("the actual root cause"));
+        // No unknown note: the sidecar read cleanly.
+        assert!(!html.contains("Stderr Tail Unavailable"));
+    }
+
+    #[test]
+    fn failure_diagnosis_renders_legacy_inline_tails_without_sidecars() {
+        // A pre-OPT-02 checkpoint carries the full tail inline and no
+        // sidecar reference: rendered verbatim, no unavailable note.
+        let config = workflow_config(
+            r#"[[rules]]
+name = "trim"
+shell = "trimmomatic"
+output = ["trim.fq"]
+"#,
+        );
+        let mut cp = CheckpointState::new();
+        cp.failed_rules.insert("trim".to_string());
+        cp.rule_runs.insert(
+            "trim".to_string(),
+            crate::executor::checkpoint::RuleRunRecord {
+                exit_code: Some(1),
+                stderr_tail: Some("gatk: command not found".into()),
+                ..Default::default()
+            },
+        );
+        let ctx = ctx_for(&config, Some(&cp), None);
+        let sections = SectionRegistry::with_defaults().generate(&ctx, None);
+        let diag = sections
+            .iter()
+            .find(|s| s.id == "failure-diagnosis")
+            .unwrap();
+        let mut html = String::new();
+        render_section_html(&mut html, diag, 2);
+        assert!(html.contains("gatk: command not found"));
+        assert!(!html.contains("Stderr Tail Unavailable"));
+    }
+
+    #[test]
+    fn failure_diagnosis_reports_an_unreadable_sidecar_as_unknown() {
+        // Missing/truncated/oversized sidecar: the excerpt still renders,
+        // plus an explicit unavailable note — never a silent empty success.
+        let config = workflow_config(
+            r#"[[rules]]
+name = "trim"
+shell = "trimmomatic"
+output = ["trim.fq"]
+"#,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut cp = CheckpointState::new();
+        cp.workdir = Some(dir.path().display().to_string());
+        cp.failed_rules.insert("trim".to_string());
+        cp.rule_runs.insert(
+            "trim".to_string(),
+            crate::executor::checkpoint::RuleRunRecord {
+                exit_code: Some(1),
+                stderr_tail: Some("head half…\ntail half".into()),
+                stderr_tail_sidecar: Some(".oxo-flow/rule-logs/trim.stderr.tail".into()),
+                stderr_tail_sidecar_bytes: Some(4096),
+                ..Default::default()
+            },
+        );
+        let ctx = ctx_for(&config, Some(&cp), None);
+        let sections = SectionRegistry::with_defaults().generate(&ctx, None);
+        let diag = sections
+            .iter()
+            .find(|s| s.id == "failure-diagnosis")
+            .unwrap();
+        let mut html = String::new();
+        render_section_html(&mut html, diag, 2);
+        // The excerpt survives…
+        assert!(html.contains("tail half"));
+        // …and the missing sidecar is named, not swallowed.
+        assert!(html.contains("Stderr Tail Unavailable"));
     }
 
     #[test]
@@ -4232,6 +4451,7 @@ report = "Per-sample QC."
                 stderr_tail: None,
                 stdout_tail: None,
                 caption: Some("S1: 1M reads, Q30 0.95.".to_string()),
+                ..Default::default()
             },
         );
         cp.rule_runs.insert(
@@ -4247,6 +4467,7 @@ report = "Per-sample QC."
                 stderr_tail: None,
                 stdout_tail: None,
                 caption: None, // falls back to the declared annotation
+                ..Default::default()
             },
         );
         let ctx = ctx_for(&config, Some(&cp), None);
@@ -4888,6 +5109,7 @@ shell = "bwa mem"
                 stderr_tail: None,
                 stdout_tail: None,
                 caption: None,
+                ..Default::default()
             },
         );
         ck.rule_runs.insert(
@@ -4903,6 +5125,7 @@ shell = "bwa mem"
                 stderr_tail: None,
                 stdout_tail: None,
                 caption: None,
+                ..Default::default()
             },
         );
         let ctx = ctx_for(&config, Some(&ck), None);

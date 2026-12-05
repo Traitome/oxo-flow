@@ -1,5 +1,6 @@
 use super::checkpoint::*;
 use super::process::*;
+use super::rule_logs::TailCapture;
 use super::security::*;
 use crate::rule::{EnvironmentSpec, FilePatterns, Resources, Rule, RuleBuilder};
 use std::collections::HashMap;
@@ -227,7 +228,7 @@ async fn successful_rule_persists_sampled_io_bytes() {
 
     // The measurement survives the checkpoint → ledger path.
     let mut ck = CheckpointState::new();
-    ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+    ck.record_run(&record, &TailCapture::inline_only());
     let ledger = crate::resource_ledger::build_resource_ledger(&ck, None, None, None);
     assert_eq!(ledger.rules[0].status, "completed");
     assert_eq!(ledger.rules[0].io_write_bytes, Some(written));
@@ -259,7 +260,7 @@ async fn failed_rule_persists_sampled_cpu() {
     assert_eq!(resources.cpu_seconds, Some(cpu));
 
     let mut ck = CheckpointState::new();
-    ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+    ck.record_run(&record, &TailCapture::inline_only());
     ck.mark_failed("slow_fail");
     let ledger = crate::resource_ledger::build_resource_ledger(&ck, None, None, None);
     assert_eq!(ledger.rules[0].status, "failed");
@@ -700,7 +701,7 @@ fn checkpoint_record_run_persists_diagnostics() {
         cpu_seconds: None,
         caption: Some("GATK germline variant calling (issue #281 caption).".to_string()),
     };
-    state.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+    state.record_run(&record, &TailCapture::inline_only());
     state.mark_failed("call");
 
     // Round-trips through JSON so legacy/forward compatibility is covered.
@@ -725,9 +726,13 @@ fn checkpoint_record_run_persists_diagnostics() {
 }
 
 #[test]
-fn checkpoint_stderr_tail_is_bounded() {
+fn checkpoint_stderr_excerpt_is_bounded_and_sidecar_holds_the_full_tail() {
+    // OPT-02: the inline excerpt is bounded at the excerpt cap (first half +
+    // last half + the 4-byte "…\n" marker), while the FULL tail — bounded
+    // at the tail cap the old inline field used to carry — lives in the
+    // sidecar the record references.
+    let dir = tempfile::tempdir().unwrap();
     let mut state = CheckpointState::new();
-    // Above DEFAULT_OUTPUT_TAIL_BYTES so truncation actually engages.
     let long = "x".repeat(DEFAULT_OUTPUT_TAIL_BYTES + 1_000);
     let record = JobRecord {
         resources: None,
@@ -739,7 +744,7 @@ fn checkpoint_stderr_tail_is_bounded() {
         finished_at: None,
         exit_code: Some(1),
         stdout: None,
-        stderr: Some(long),
+        stderr: Some(long.clone()),
         command: None,
         retries: 0,
         skip_reason: None,
@@ -747,22 +752,48 @@ fn checkpoint_stderr_tail_is_bounded() {
         cpu_seconds: None,
         caption: None,
     };
-    state.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
-    let tail = state.rule_runs["noisy"].stderr_tail.as_deref().unwrap();
-    assert!(tail.starts_with('…'));
-    // DEFAULT_OUTPUT_TAIL_BYTES of content plus the 4-byte "…\n" marker.
+    let policy = TailCapture {
+        excerpt_bytes: 64,
+        full_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+        workdir: Some(dir.path().to_path_buf()),
+    };
+    state.record_run(&record, &policy);
+    let excerpt = state.rule_runs["noisy"].stderr_tail.as_deref().unwrap();
+    // The marker now sits between the head and tail halves, not at the front.
+    assert!(excerpt.contains('…'));
     assert!(
-        tail.len() <= DEFAULT_OUTPUT_TAIL_BYTES + 4,
-        "tail must stay bounded"
+        excerpt.len() <= 64 + 4,
+        "inline excerpt must stay bounded: {}",
+        excerpt.len()
     );
+    // The sidecar carries the full capped tail (≤ DEFAULT + 4 marker bytes),
+    // matching the recorded byte length exactly.
+    let rec = &state.rule_runs["noisy"];
+    let rel = rec.stderr_tail_sidecar.as_deref().unwrap();
+    assert_eq!(rel, ".oxo-flow/rule-logs/noisy.stderr.tail");
+    let sidecar = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+    assert!(sidecar.starts_with('…'), "the full tail is tail-truncated");
+    assert!(
+        sidecar.len() <= DEFAULT_OUTPUT_TAIL_BYTES + 4,
+        "full tail must stay bounded"
+    );
+    assert_eq!(
+        rec.stderr_tail_sidecar_bytes,
+        Some(sidecar.len() as u64),
+        "the recorded sidecar length matches the bytes on disk"
+    );
+    // And the sidecar reads back through the same gate report/AI use.
+    let read =
+        super::rule_logs::read_sidecar(dir.path(), rel, rec.stderr_tail_sidecar_bytes, u64::MAX);
+    assert!(matches!(read, super::rule_logs::TailRead::Tail(_)));
 }
 
 #[test]
-fn checkpoint_stdout_tail_is_bounded_and_masking_ready() {
-    // Issue #691: stdout persists with the same bounded-tail contract as
+fn checkpoint_stdout_excerpt_is_bounded_and_masking_ready() {
+    // Issue #691: stdout persists with the same excerpt+sidecar contract as
     // stderr; a rule with stdout-only diagnostics leaves a trail.
+    let dir = tempfile::tempdir().unwrap();
     let mut state = CheckpointState::new();
-    // Above DEFAULT_OUTPUT_TAIL_BYTES so truncation actually engages.
     let long = "y".repeat(DEFAULT_OUTPUT_TAIL_BYTES + 1_000);
     let record = JobRecord {
         resources: None,
@@ -782,14 +813,30 @@ fn checkpoint_stdout_tail_is_bounded_and_masking_ready() {
         cpu_seconds: None,
         caption: None,
     };
-    state.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
-    let tail = state.rule_runs["verbose"].stdout_tail.as_deref().unwrap();
-    assert!(tail.starts_with('…'));
+    let policy = TailCapture {
+        excerpt_bytes: 64,
+        full_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+        workdir: Some(dir.path().to_path_buf()),
+    };
+    state.record_run(&record, &policy);
+    let excerpt = state.rule_runs["verbose"].stdout_tail.as_deref().unwrap();
+    assert!(excerpt.contains('…'));
     assert!(
-        tail.len() <= DEFAULT_OUTPUT_TAIL_BYTES + 4,
-        "tail must stay bounded"
+        excerpt.len() <= 64 + 4,
+        "inline excerpt must stay bounded: {}",
+        excerpt.len()
     );
-    // And an empty-stdout rule persists no field.
+    let rel = state.rule_runs["verbose"]
+        .stdout_tail_sidecar
+        .as_deref()
+        .unwrap();
+    let sidecar = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+    assert!(
+        sidecar.len() <= DEFAULT_OUTPUT_TAIL_BYTES + 4,
+        "full tail must stay bounded"
+    );
+    // And an empty-stdout rule persists no field and no sidecar.
+    let quiet_dir = tempfile::tempdir().unwrap();
     let mut quiet = CheckpointState::new();
     let quiet_record = JobRecord {
         resources: None,
@@ -809,15 +856,93 @@ fn checkpoint_stdout_tail_is_bounded_and_masking_ready() {
         caption: None,
         signal: None,
     };
-    quiet.record_run(&quiet_record, DEFAULT_OUTPUT_TAIL_BYTES);
-    assert!(quiet.rule_runs["quiet"].stdout_tail.is_none());
+    quiet.record_run(
+        &quiet_record,
+        &TailCapture {
+            excerpt_bytes: 64,
+            full_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+            workdir: Some(quiet_dir.path().to_path_buf()),
+        },
+    );
+    let quiet_run = &quiet.rule_runs["quiet"];
+    assert!(quiet_run.stdout_tail.is_none());
+    assert!(quiet_run.stdout_tail_sidecar.is_none());
+    assert!(
+        !quiet_dir
+            .path()
+            .join(".oxo-flow")
+            .join("rule-logs")
+            .exists()
+    );
 }
 
 #[test]
-fn checkpoint_tail_configurable_small_and_multi_byte() {
-    // The tail bound is a configuration input, not a hardcoded constant:
+fn checkpoint_sidecar_refs_round_trip_through_json() {
+    // Schema-additive persistence (issue #1309 discipline): the sidecar
+    // reference and its exact byte length survive save/load, and a record
+    // WITHOUT them (legacy checkpoint) loads with None — the reader falls
+    // back to the inline text.
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = CheckpointState::new();
+    let record = JobRecord {
+        resources: None,
+        signal: None,
+        rule: "trim:fastq".to_string(),
+        status: JobStatus::Failed,
+        enqueued_at: None,
+        started_at: None,
+        finished_at: None,
+        exit_code: Some(2),
+        stdout: None,
+        stderr: Some("e".repeat(4096)),
+        command: None,
+        retries: 0,
+        skip_reason: None,
+        max_rss_mb: None,
+        cpu_seconds: None,
+        caption: None,
+    };
+    state.record_run(
+        &record,
+        &TailCapture {
+            excerpt_bytes: 64,
+            full_bytes: 1024,
+            workdir: Some(dir.path().to_path_buf()),
+        },
+    );
+    let json = state.to_json().unwrap();
+    let restored = CheckpointState::from_json(&json).unwrap();
+    let run = restored.rule_runs.get("trim:fastq").unwrap();
+    assert_eq!(
+        run.stderr_tail_sidecar.as_deref(),
+        Some(".oxo-flow/rule-logs/trim%3Afastq.stderr.tail")
+    );
+    let sidecar =
+        std::fs::read_to_string(dir.path().join(run.stderr_tail_sidecar.as_deref().unwrap()))
+            .unwrap();
+    assert_eq!(run.stderr_tail_sidecar_bytes, Some(sidecar.len() as u64));
+    // The excerpt round-trips too.
+    assert!(run.stderr_tail.as_deref().unwrap().len() <= 64 + 4);
+
+    // A legacy record (no sidecar fields at all) loads with None.
+    let legacy: CheckpointState = serde_json::from_str(
+        r#"{"completed_rules": [], "failed_rules": [], "benchmarks": {},
+            "rule_runs": {"old": {"exit_code": 1, "stderr_tail": "full legacy tail"}}}"#,
+    )
+    .unwrap();
+    let old = legacy.rule_runs.get("old").unwrap();
+    assert_eq!(old.stderr_tail.as_deref(), Some("full legacy tail"));
+    assert!(old.stderr_tail_sidecar.is_none());
+    assert!(old.stderr_tail_sidecar_bytes.is_none());
+    assert!(old.stdout_tail_sidecar.is_none());
+}
+
+#[test]
+fn checkpoint_excerpt_configurable_small_and_multi_byte() {
+    // The excerpt bound is a configuration input, not a hardcoded constant:
     // a small bound still truncates with the ellipsis marker, and the byte
     // cut never splits a multi-byte character.
+    let dir = tempfile::tempdir().unwrap();
     let mut state = CheckpointState::new();
     let record = JobRecord {
         resources: None,
@@ -838,39 +963,69 @@ fn checkpoint_tail_configurable_small_and_multi_byte() {
         cpu_seconds: None,
         caption: None,
     };
-    // Small tail: shorter than the stream, truncation marker present,
+    // Small excerpt: shorter than the stream, truncation marker present,
     // byte budget respected (the "…\n" marker is additive metadata, 4
     // UTF-8 bytes), result valid UTF-8 (no panic).
-    state.record_run(&record, 10);
-    let out = state.rule_runs["unicode"].stdout_tail.as_deref().unwrap();
-    assert!(out.starts_with("…\n"));
-    assert!(out.len() <= 10 + 4, "byte budget must hold");
-    // 10 bytes from the end cuts mid-character; the boundary walk-back
-    // rounds down to the last 9 bytes = 3 whole characters.
-    assert_eq!(
-        out.strip_prefix("…\n"),
-        Some("变变变"),
-        "content is the last whole chars"
+    state.record_run(
+        &record,
+        &TailCapture {
+            excerpt_bytes: 10,
+            full_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+            workdir: Some(dir.path().to_path_buf()),
+        },
     );
-    // The same 10-byte bound applies to stderr: "héllo wörld" is 13 bytes
-    // (é/ö are 2 bytes each), so it truncates too — and the cut lands on a
-    // char boundary (byte 3, after 'é').
+    let out = state.rule_runs["unicode"].stdout_tail.as_deref().unwrap();
+    assert!(out.contains("…\n"), "marker present: {out}");
+    assert!(out.len() <= 10 + 4, "byte budget must hold");
+    // Head half: 5 raw bytes cut mid-character; the boundary walk-back
+    // rounds down to the first whole character. The tail half rounds
+    // forward onto the last whole characters.
+    let head = out.split_once('\u{2026}').unwrap().0;
+    assert_eq!(head, "变", "head half is whole characters only");
+    let tail_half = out
+        .rsplit_once('\u{2026}')
+        .unwrap()
+        .1
+        .trim_start_matches('\n');
+    assert_eq!(tail_half, "变", "tail half is whole characters only");
+    // The stderr stream is 13 bytes, so it truncates too — head "héll"
+    // (byte 5 is the boundary before 'o'), tail "örld" (byte 8 starts ö).
     let err = state.rule_runs["unicode"].stderr_tail.as_deref().unwrap();
-    assert_eq!(err, "…\nllo wörld");
+    assert_eq!(err, "héll…\nörld");
 
-    // Larger tail than the whole stream: no truncation, no marker.
+    // A stream that fits the excerpt is kept whole; the tail cap above it
+    // adds nothing, so no sidecar exists.
     let mut state = CheckpointState::new();
-    state.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+    state.record_run(
+        &record,
+        &TailCapture {
+            excerpt_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+            full_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+            workdir: Some(dir.path().to_path_buf()),
+        },
+    );
     let out = state.rule_runs["unicode"].stdout_tail.as_deref().unwrap();
     assert_eq!(out, "变".repeat(200));
+    assert!(state.rule_runs["unicode"].stdout_tail_sidecar.is_none());
 
-    // Zero tail keeps only the marker.
+    // Zero excerpt records nothing inline; the sidecar still carries the
+    // full tail.
     let mut state = CheckpointState::new();
-    state.record_run(&record, 0);
-    assert_eq!(
-        state.rule_runs["unicode"].stdout_tail.as_deref(),
-        Some("…\n")
+    state.record_run(
+        &record,
+        &TailCapture {
+            excerpt_bytes: 0,
+            full_bytes: DEFAULT_OUTPUT_TAIL_BYTES,
+            workdir: Some(dir.path().to_path_buf()),
+        },
     );
+    assert_eq!(state.rule_runs["unicode"].stdout_tail, None);
+    let rel = state.rule_runs["unicode"]
+        .stdout_tail_sidecar
+        .as_deref()
+        .unwrap();
+    let sidecar = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+    assert_eq!(sidecar, "变".repeat(200));
 }
 
 #[test]

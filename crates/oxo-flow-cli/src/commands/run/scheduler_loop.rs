@@ -9,6 +9,7 @@ use colored::Colorize;
 use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::dag::WorkflowDag;
 use oxo_flow_core::executor::LocalExecutor;
+use oxo_flow_core::executor::TailCapture;
 use oxo_flow_core::executor::checkpoint::CheckpointState;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -104,7 +105,7 @@ async fn record_processing_failure(
     failed_rules_set.lock().await.insert(rule.to_string());
     {
         let mut ck = checkpoint.lock().await;
-        ck.record_run(&record, output_tail_bytes_from_env());
+        ck.record_run(&record, &TailCapture::from_env(workdir_actual));
         ck.mark_failed(rule);
         if let Err(save_err) = ck.save_to_file_async(checkpoint_path).await {
             tracing::warn!("Failed to save checkpoint: {save_err}");
@@ -1283,7 +1284,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     }),
                 };
                 let mut ck = checkpoint.lock().await;
-                ck.record_run(&record, output_tail_bytes_from_env());
+                ck.record_run(&record, &TailCapture::from_env(workdir_actual.as_ref()));
                 ck.mark_failed(&rule_name);
                 if let Err(save_err) = ck.save_to_file_async(checkpoint_path).await {
                     tracing::warn!("Failed to save checkpoint: {save_err}");

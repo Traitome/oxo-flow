@@ -1,5 +1,6 @@
 use crate::error::{OxoFlowError, Result};
 use crate::executor::JobRecord;
+use crate::executor::rule_logs::TailCapture;
 use crate::resource_ledger::{ResourceSource, ResourceUsage};
 use crate::rule::{FilePatterns, Rule};
 use chrono::{DateTime, Utc};
@@ -129,7 +130,18 @@ pub fn output_manifest_hash_max_bytes() -> u64 {
 /// multi-hundred-megabyte file at that path is far more likely to be a wrong
 /// path or a corrupt/hostile artifact than a real checkpoint, and slurping it
 /// into memory only to fail to parse it is pure waste.
-pub const DEFAULT_CHECKPOINT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+///
+/// Tightened from the initial generous 256 MiB once OPT-02 landed (issue
+/// #1520): the inline tails — the only thing that ever legitimately grew a
+/// checkpoint to hundreds of megabytes — moved into per-run sidecars, and
+/// the measured noisy 1000-rule chain collapses to a few megabytes
+/// (`benches/execution/results/`: ~1.2 MB quiet / ≤ ~6 MB noisy at N=1000).
+/// 64 MiB is ~10× that measured ceiling and still covers quiet
+/// ~100k-rule-class snapshots; a legitimate run beyond it raises
+/// [`CHECKPOINT_MAX_BYTES_ENV`] explicitly. Note a LEGACY pre-OPT-02
+/// checkpoint with inline tails can still exceed this cap — reading one
+/// needs the override (the error names it).
+pub const DEFAULT_CHECKPOINT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Override for the checkpoint read-side size cap (issue #1520 OPT-05). An
 /// invalid or zero value falls back to [`DEFAULT_CHECKPOINT_MAX_BYTES`] with a
@@ -516,7 +528,7 @@ pub struct BenchmarkRecord {
 /// Per-rule execution record persisted for reporting (issue #83 WS2):
 /// the exit code and expanded command that actually ran, plus a bounded
 /// stderr excerpt for failure diagnosis.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RuleRunRecord {
     /// Process exit code; `None` when the record predates execution or the
     /// rule was skipped.
@@ -539,16 +551,44 @@ pub struct RuleRunRecord {
     /// resolved). Absent in legacy checkpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    /// Tail of the rule's stderr (see [`DEFAULT_OUTPUT_TAIL_BYTES`]) for
-    /// failure diagnosis. Absent when the rule produced no stderr.
+    /// Tail of the rule's stderr for failure diagnosis. Since issue #1520
+    /// OPT-02 this is the bounded inline EXCERPT (first/last halves, at
+    /// most [`crate::executor::rule_logs::DEFAULT_TAIL_EXCERPT_BYTES`]);
+    /// checkpoints written before OPT-02 carry the full
+    /// [`DEFAULT_OUTPUT_TAIL_BYTES`] tail here instead, and readers fall
+    /// back to it when no sidecar reference is present. Absent when the
+    /// rule produced no stderr.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_tail: Option<String>,
-    /// Tail of the rule's stdout (see [`DEFAULT_OUTPUT_TAIL_BYTES`], issue
-    /// #691): some tools print their root cause or key diagnostics on
-    /// stdout, which used to be visible only live in the terminal. Absent
-    /// when the rule produced no stdout or the record predates the field.
+    /// Tail of the rule's stdout (issue #691): some tools print their root
+    /// cause or key diagnostics on stdout, which used to be visible only
+    /// live in the terminal. Same excerpt contract as [`Self::stderr_tail`]
+    /// since OPT-02. Absent when the rule produced no stdout or the record
+    /// predates the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdout_tail: Option<String>,
+    /// Workdir-relative path of the sidecar file holding the full capped
+    /// stderr tail (issue #1520 OPT-02), e.g.
+    /// `.oxo-flow/rule-logs/trim%3Afastq.stderr.tail`. Written only when
+    /// the full tail carries more than the inline excerpt; read through the
+    /// stat-first gate ([`crate::executor::rule_logs::read_sidecar`]) — a
+    /// missing, non-regular, truncated, or oversized sidecar is unknown,
+    /// never an empty success. Absent in legacy records and when the write
+    /// degraded to the excerpt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_tail_sidecar: Option<String>,
+    /// Exact byte length of the [`Self::stderr_tail_sidecar`] content as the
+    /// engine wrote it: a reader verifying length finds a shorter file
+    /// truncated and a longer one oversized — both unknown, never a silent
+    /// partial tail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_tail_sidecar_bytes: Option<u64>,
+    /// Sidecar for the stdout tail; see [`Self::stderr_tail_sidecar`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_tail_sidecar: Option<String>,
+    /// Exact byte length of the [`Self::stdout_tail_sidecar`] content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_tail_sidecar_bytes: Option<u64>,
     /// The rule's resolved report caption (inline text or the content of its
     /// `report.file`), captured at execution time (issue #281). Absent in
     /// legacy checkpoints.
@@ -1123,9 +1163,13 @@ fn deserialize_output_pattern_domains<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// Default bound on the stdout/stderr excerpt persisted per rule. The
-/// excerpt is the tail of the captured output: enough for failure
-/// diagnosis without growing unbounded on noisy tools. Override with
+/// Default bound on the FULL stdout/stderr tail kept per rule (issue #1520
+/// OPT-02): since the sidecar split this caps the per-run sidecar file
+/// (`.oxo-flow/rule-logs/<instance>.{stdout,stderr}.tail`), while the
+/// checkpoint's inline excerpt is bounded separately by
+/// [`crate::executor::rule_logs::DEFAULT_TAIL_EXCERPT_BYTES`]. The tail is
+/// the last bytes of the captured output: enough for failure diagnosis
+/// without growing unbounded on noisy tools. Override with
 /// `OXO_FLOW_OUTPUT_TAIL_BYTES` (see
 /// [`crate::executor::ExecutorConfig::output_tail_bytes`]).
 pub const DEFAULT_OUTPUT_TAIL_BYTES: usize = 64 * 1024;
@@ -1158,7 +1202,11 @@ pub fn output_tail_bytes_from_env() -> usize {
 /// `"…\n"` marker (4 UTF-8 bytes) is additive metadata — the content
 /// portion never exceeds `bytes`, so the persisted total is at most
 /// `bytes + 4`.
-fn stream_tail(stream: Option<&str>, bytes: usize) -> Option<String> {
+///
+/// This is the full-tail cap applied to the sidecar content (OPT-02);
+/// [`crate::executor::rule_logs::excerpt_tail`] layers the inline excerpt
+/// on top of it with the same marker convention.
+pub(crate) fn stream_tail(stream: Option<&str>, bytes: usize) -> Option<String> {
     let stream = stream?;
     if bytes == 0 {
         return Some(String::from("…\n"));
@@ -1749,8 +1797,19 @@ impl CheckpointState {
     /// Persist execution detail for reporting (issue #83 WS2): the exit
     /// code and expanded command that actually ran, plus a bounded excerpt
     /// of each output stream. Call at completion/failure time, before the
-    /// corresponding `mark_completed`/`mark_failed`. `tail_bytes` bounds
-    /// each excerpt (see [`DEFAULT_OUTPUT_TAIL_BYTES`]).
+    /// corresponding `mark_completed`/`mark_failed`. `tails` carries the
+    /// inline-excerpt cap, the full-tail (sidecar) cap, and the run workdir
+    /// the sidecars are written under (issue #1520 OPT-02).
+    ///
+    /// The inline excerpt is at most `tails.excerpt_bytes` per stream (first
+    /// half + last half — see
+    /// [`crate::executor::rule_logs::excerpt_tail`]); when the full capped
+    /// tail (at most `tails.full_bytes`, the historical
+    /// `OXO_FLOW_OUTPUT_TAIL_BYTES` contract) carries more than the
+    /// excerpt, it is written ONCE to a per-run sidecar under
+    /// `.oxo-flow/rule-logs/` and referenced from the record. Sidecar
+    /// writes are diagnostic-only: staged but not fsynced, best-effort — a
+    /// failure simply leaves no sidecar reference and the excerpt stands.
     ///
     /// Also persists the attempt's normalized resource measurements (issue
     /// #1371) into `resource_usage` — the one collection point both the
@@ -1770,7 +1829,7 @@ impl CheckpointState {
     /// record (the post-completion re-entry/output_pattern bookkeeping
     /// failure): the work really happened here. Unknown is never zero — and
     /// never a stale number either.
-    pub fn record_run(&mut self, record: &JobRecord, tail_bytes: usize) {
+    pub fn record_run(&mut self, record: &JobRecord, tails: &TailCapture) {
         match record.status {
             crate::executor::JobStatus::Skipped => {
                 self.record_skipped_attempt(
@@ -1841,6 +1900,7 @@ impl CheckpointState {
                 }
             }
         }
+        let tails_text = crate::executor::rule_logs::capture_tails(record, tails);
         self.rule_runs.insert(
             record.rule.clone(),
             RuleRunRecord {
@@ -1848,8 +1908,12 @@ impl CheckpointState {
                 started_at: record.started_at,
                 finished_at: record.finished_at,
                 command: record.command.clone(),
-                stderr_tail: stream_tail(record.stderr.as_deref(), tail_bytes),
-                stdout_tail: stream_tail(record.stdout.as_deref(), tail_bytes),
+                stderr_tail: tails_text.stderr_excerpt,
+                stdout_tail: tails_text.stdout_excerpt,
+                stderr_tail_sidecar: tails_text.stderr_sidecar,
+                stderr_tail_sidecar_bytes: tails_text.stderr_sidecar_bytes,
+                stdout_tail_sidecar: tails_text.stdout_sidecar,
+                stdout_tail_sidecar_bytes: tails_text.stdout_sidecar_bytes,
                 caption: record.caption.clone(),
                 status: Some(record.status.to_string()),
                 skip_reason: record.skip_reason.clone(),
@@ -1881,6 +1945,10 @@ impl CheckpointState {
             let command = existing.command.clone();
             let stderr_tail = existing.stderr_tail.clone();
             let stdout_tail = existing.stdout_tail.clone();
+            let stderr_tail_sidecar = existing.stderr_tail_sidecar.clone();
+            let stderr_tail_sidecar_bytes = existing.stderr_tail_sidecar_bytes;
+            let stdout_tail_sidecar = existing.stdout_tail_sidecar.clone();
+            let stdout_tail_sidecar_bytes = existing.stdout_tail_sidecar_bytes;
             let caption = existing.caption.clone();
             let signal = existing.signal;
             let started_at = existing.started_at;
@@ -1894,6 +1962,10 @@ impl CheckpointState {
                     command,
                     stderr_tail,
                     stdout_tail,
+                    stderr_tail_sidecar,
+                    stderr_tail_sidecar_bytes,
+                    stdout_tail_sidecar,
+                    stdout_tail_sidecar_bytes,
                     caption,
                     status: Some(crate::executor::JobStatus::Cancelled.to_string()),
                     skip_reason: Some(skip_reason),
@@ -2000,7 +2072,8 @@ impl CheckpointState {
     ///   open is the documented residual of every stat-then-open reader in
     ///   this family (see the sampler's per-tick gate note).
     /// - A regular file larger than the read-side cap is rejected. The cap
-    ///   defaults to [`DEFAULT_CHECKPOINT_MAX_BYTES`] (256 MiB) and is
+    ///   defaults to [`DEFAULT_CHECKPOINT_MAX_BYTES`] (64 MiB since OPT-02;
+    ///   256 MiB before) and is
     ///   overridable with the `OXO_FLOW_CHECKPOINT_MAX_BYTES` environment
     ///   variable ([`CHECKPOINT_MAX_BYTES_ENV`]).
     pub fn load_from_file(path: &Path) -> Result<Self> {
@@ -3663,7 +3736,7 @@ mod tests {
             caption: None,
             signal: Some(15),
         };
-        ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+        ck.record_run(&record, &TailCapture::inline_only());
         let r = &ck.rule_runs["slow_scan"];
         assert_eq!(r.status.as_deref(), Some("cancelled"));
         assert_eq!(r.skip_reason.as_deref(), Some("run aborted"));
@@ -3704,7 +3777,7 @@ mod tests {
             caption: None,
             signal: None,
         };
-        ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+        ck.record_run(&record, &TailCapture::inline_only());
         assert!(
             !ck.skipped_attempts.contains_key("fastqc"),
             "a real attempt clears the skip marker"
@@ -3712,7 +3785,7 @@ mod tests {
 
         record.status = crate::executor::JobStatus::Skipped;
         record.skip_reason = Some("outputs up-to-date".into());
-        ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+        ck.record_run(&record, &TailCapture::inline_only());
         assert_eq!(
             ck.skipped_attempts.get("fastqc").map(String::as_str),
             Some("outputs up-to-date")
@@ -3769,7 +3842,7 @@ mod tests {
             caption: None,
             signal: None,
         };
-        ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+        ck.record_run(&record, &TailCapture::inline_only());
         assert!(
             ck.skipped_attempts.contains_key("kept"),
             "a Running placeholder does not prove execution"
@@ -3777,7 +3850,7 @@ mod tests {
 
         // A terminal record does.
         record.status = crate::executor::JobStatus::Failed;
-        ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+        ck.record_run(&record, &TailCapture::inline_only());
         assert!(
             !ck.skipped_attempts.contains_key("kept"),
             "a terminal attempt clears the preserved marker"
@@ -3793,7 +3866,7 @@ mod tests {
         let mk = |record: JobRecord| {
             let mut ck = CheckpointState::default();
             ck.mark_failed(&record.rule);
-            ck.record_run(&record, DEFAULT_OUTPUT_TAIL_BYTES);
+            ck.record_run(&record, &TailCapture::inline_only());
             ck
         };
         let base = |status: crate::executor::JobStatus,
@@ -3856,6 +3929,7 @@ mod tests {
                 status: None,
                 skip_reason: None,
                 signal: None,
+                ..Default::default()
             },
         );
         assert!(!ck.demote_failed_to_cancelled("legacy", "run aborted".into()));
@@ -5062,6 +5136,7 @@ mod tests {
             status: status.map(str::to_string),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         }
     }
 

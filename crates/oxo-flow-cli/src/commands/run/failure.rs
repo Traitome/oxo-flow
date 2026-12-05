@@ -6,7 +6,7 @@ use colored::Colorize;
 use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::dag::WorkflowDag;
 use oxo_flow_core::executor::checkpoint::CheckpointState;
-use oxo_flow_core::executor::{JobRecord, JobStatus, LocalExecutor, output_tail_bytes_from_env};
+use oxo_flow_core::executor::{JobRecord, JobStatus, LocalExecutor, TailCapture};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
@@ -214,7 +214,7 @@ pub(crate) async fn handle_run_failure_abort(
                     cpu_seconds: None,
                     caption: None,
                 };
-                ck.record_run(&record, output_tail_bytes_from_env());
+                ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual));
                 if !ctx.is_tty {
                     diagnostic_narrate(
                         format_args!(

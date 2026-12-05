@@ -51,6 +51,7 @@ fn checkpoint() -> CheckpointState {
             status: Some("success".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     cp.rule_runs.insert(
@@ -66,6 +67,7 @@ fn checkpoint() -> CheckpointState {
             status: Some("success".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     cp.resource_usage.insert(
@@ -191,6 +193,7 @@ fn synthetic_records_are_not_measurements() {
             status: Some("success".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     let ledger = build_resource_ledger(&cp, None, None, None);
@@ -257,6 +260,7 @@ fn failed_rules_get_wall_time_from_run_records_only() {
             status: Some("failed".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     let ledger = build_resource_ledger(&cp, None, None, None);
@@ -300,6 +304,7 @@ fn failed_attempt_after_real_success_uses_only_the_failed_attempt() {
             status: Some("failed".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     cp.resource_usage.insert(
@@ -386,6 +391,7 @@ fn failed_attempt_after_synthetic_completion_counts_as_execution() {
             status: Some("failed".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     cp.resource_usage.insert(
@@ -462,6 +468,7 @@ fn pre_spawn_failure_replaces_previous_attempt_usage() {
             status: Some("success".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     cp.resource_usage.insert(
@@ -506,7 +513,7 @@ fn pre_spawn_failure_replaces_previous_attempt_usage() {
     };
     cp.record_run(
         &record,
-        crate::executor::checkpoint::DEFAULT_OUTPUT_TAIL_BYTES,
+        &crate::executor::rule_logs::TailCapture::inline_only(),
     );
     cp.mark_failed("align");
 
@@ -615,7 +622,7 @@ fn same_invocation_bookkeeping_failure_keeps_measured_usage() {
     };
     cp.record_run(
         &success,
-        crate::executor::checkpoint::DEFAULT_OUTPUT_TAIL_BYTES,
+        &crate::executor::rule_logs::TailCapture::inline_only(),
     );
     cp.mark_completed(
         "align",
@@ -649,7 +656,7 @@ fn same_invocation_bookkeeping_failure_keeps_measured_usage() {
     };
     cp.record_run(
         &failure,
-        crate::executor::checkpoint::DEFAULT_OUTPUT_TAIL_BYTES,
+        &crate::executor::rule_logs::TailCapture::inline_only(),
     );
     cp.mark_failed("align");
 
@@ -714,6 +721,7 @@ fn legacy_rule_runs_without_status_keep_benchmark_metrics() {
             status: None,
             skip_reason: None,
             signal: None,
+            ..Default::default()
         },
     );
     let ledger = build_resource_ledger(&cp, None, None, None);

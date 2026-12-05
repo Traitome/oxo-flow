@@ -4,7 +4,7 @@
 
 use super::*;
 use colored::Colorize;
-use oxo_flow_core::executor::{JobRecord, JobStatus, LocalExecutor, output_tail_bytes_from_env};
+use oxo_flow_core::executor::{JobRecord, JobStatus, LocalExecutor, TailCapture};
 use oxo_flow_core::rule::Rule;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -349,7 +349,7 @@ pub(crate) async fn execute_rule_task(
                     .await;
 
                 let mut ck = ctx.checkpoint.lock().await;
-                ck.record_run(&record, output_tail_bytes_from_env());
+                ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
                 ck.mark_completed(&rule_name, benchmark);
                 // #843: a rule re-executed via cascade-up has
                 // just regenerated its outputs — the old
@@ -506,7 +506,7 @@ pub(crate) async fn execute_rule_task(
                     frs.insert(rule_name.clone());
                 }
                 let mut ck = ctx.checkpoint.lock().await;
-                ck.record_run(&record, output_tail_bytes_from_env());
+                ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
                 ck.mark_failed(&rule_name);
                 if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
                     tracing::warn!("Failed to save checkpoint: {e}");
@@ -657,7 +657,7 @@ pub(crate) async fn execute_rule_task(
             )
             .await;
             let mut ck = ctx.checkpoint.lock().await;
-            ck.record_run(&record, output_tail_bytes_from_env());
+            ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
             ck.mark_failed(&rule_name);
             if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
                 tracing::warn!("Failed to save checkpoint: {e}");

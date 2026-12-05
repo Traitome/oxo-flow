@@ -346,7 +346,7 @@ oxo-flow resume .oxo-flow/checkpoint.json --json
 - The checkpoint stores a reference to the original workflow file path.
   If the workflow was moved or renamed, resume will fail with a clear error.
 - Checkpoint reads are stat-first and size-capped
-  (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 256 MiB): a path that exists but
+  (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but
   is not a regular file (a FIFO, socket, or device) is refused without being
   opened, and an over-cap file is rejected with its size and the cap named —
   never buffered whole just to fail parsing.

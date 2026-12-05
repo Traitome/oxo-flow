@@ -330,7 +330,7 @@ workflow-file-as-checkpoint mistake). Consumers can therefore parse one
 document shape across `validate`, `lint`, `dry-run`, and `status`.
 
 The read itself is stat-first and size-capped
-(`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 256 MiB): a path that exists but is
+(`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but is
 not a regular file (a FIFO, socket, or device — opening a writer-less FIFO
 would block forever) is refused without being opened, and a regular file over
 the cap is rejected with its size and the cap named — each as a `CHECKPOINT`
@@ -445,6 +445,25 @@ again (then it regenerates via cascade-up). `reentries` records checkpoint
 re-entry contributions (round, checkpoint rule, group, samples, pairs) so resumes
 replay them deterministically and revoke them when the rule is invalidated
 (see [Checkpoint re-entry](../reference/workflow-format.md#checkpoint-re-entry)).
+
+`rule_runs` records, per rule instance, what the last execution attempt
+actually did: exit code, expanded command, terminal `status`,
+`skip_reason`, `signal`, `started_at`/`finished_at`, and the captured
+output tails. Since issue #1520 OPT-02 the inline `stdout_tail` /
+`stderr_tail` are bounded **excerpts** — at most 2 KiB per stream
+(first 1 KiB + last 1 KiB, `OXO_FLOW_TAIL_EXCERPT_BYTES`), joined by a
+`…` marker — while the full capped tail (`OXO_FLOW_OUTPUT_TAIL_BYTES`,
+default 64 KiB per stream) lives in a per-run **sidecar** under
+`.oxo-flow/rule-logs/` beside the checkpoint, referenced by the record's
+`stdout_tail_sidecar` / `stderr_tail_sidecar` (a workdir-relative path with
+the instance name percent-encoded, e.g. `trim%3Afastq.stderr.tail`) plus
+its exact `*_tail_sidecar_bytes` length. A quiet rule whose output fits the
+excerpt records no sidecar at all; `report` and the AI surfaces that need
+the whole tail read the sidecar back through a stat-first gate, and a
+missing, non-regular, truncated, or oversized sidecar is reported as
+unknown (the excerpt plus an explicit unavailable note) — never as an
+empty success. Checkpoints written before OPT-02 carry the full tail
+inline and no sidecar reference, and remain readable as-is.
 
 Every key above is omitted from the JSON when empty — a minimal workflow
 with no `[config]` section, no temporaries, no when-gates, and no

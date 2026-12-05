@@ -2185,6 +2185,13 @@ fn build_interpretation_prompt(
 
     let mut per_rule: Vec<String> = Vec::new();
     if let Some(cp) = checkpoint {
+        // OPT-02: the inline tails are bounded excerpts now; the diagnosis
+        // prompt wants the newest output, so read the per-run sidecars
+        // (gated reader) and fall back to the excerpt when no sidecar or
+        // sidecar workdir exists. An unreadable sidecar degrades to the
+        // excerpt's newest half — never to nothing.
+        let sidecar_workdir =
+            oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(cp, None);
         let mut names: Vec<&String> = cp.rule_runs.keys().collect();
         names.sort_unstable();
         for name in names.into_iter().take(INTERPRET_MAX_RULES) {
@@ -2200,18 +2207,86 @@ fn build_interpretation_prompt(
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "?".into())
             ));
-            if let Some(stderr) = run.stderr_tail.as_deref() {
-                let stderr = stderr.trim();
-                if !stderr.is_empty() {
-                    let snippet: String = stderr.chars().take(INTERPRET_STDERR_CHARS).collect();
-                    per_rule.push(format!("  stderr: {snippet}"));
+            let resolve = |inline: Option<&str>,
+                           sidecar: Option<&String>,
+                           sidecar_bytes: Option<u64>,
+                           max_chars: usize|
+             -> Option<(Option<String>, bool)> {
+                let full = match (&sidecar_workdir, sidecar) {
+                    (Some(workdir), Some(rel)) => {
+                        oxo_flow_core::executor::rule_logs::resolve_full_tail(
+                            workdir,
+                            inline,
+                            Some(rel),
+                            sidecar_bytes,
+                        )
+                    }
+                    (None, Some(_)) | (_, None) => {
+                        oxo_flow_core::executor::rule_logs::FullTail::Inline(
+                            inline.unwrap_or_default().to_string(),
+                        )
+                    }
+                };
+                // The prompt quotes the NEWEST `max_chars` of the resolved
+                // tail: stack traces and error lines live at the end, and
+                // the historical first-N-chars-of-the-tail window could cut
+                // a short rule's final error off entirely. Sidecar, legacy
+                // inline tail, and degraded excerpt all resolve through the
+                // same newest-chars window, and an unknown sidecar never
+                // removes the text that IS available.
+                let unknown = full.is_unknown();
+                let text = full.text().unwrap_or_else(|| inline.unwrap_or(""));
+                let trimmed = text.trim();
+                if trimmed.is_empty() && !unknown {
+                    return None;
                 }
-            }
-            if let Some(stdout) = run.stdout_tail.as_deref() {
-                let stdout = stdout.trim();
-                if !stdout.is_empty() {
-                    let snippet: String = stdout.chars().take(INTERPRET_STDOUT_CHARS).collect();
-                    per_rule.push(format!("  stdout: {snippet}"));
+                let excerpt = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(
+                        trimmed
+                            .chars()
+                            .rev()
+                            .take(max_chars)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect::<String>(),
+                    )
+                };
+                Some((excerpt, unknown))
+            };
+            for (label, tail, sidecar, sidecar_bytes, max_chars) in [
+                (
+                    "stderr",
+                    run.stderr_tail.as_deref(),
+                    run.stderr_tail_sidecar.as_ref(),
+                    run.stderr_tail_sidecar_bytes,
+                    INTERPRET_STDERR_CHARS,
+                ),
+                (
+                    "stdout",
+                    run.stdout_tail.as_deref(),
+                    run.stdout_tail_sidecar.as_ref(),
+                    run.stdout_tail_sidecar_bytes,
+                    INTERPRET_STDOUT_CHARS,
+                ),
+            ] {
+                let Some((excerpt, unknown)) = resolve(tail, sidecar, sidecar_bytes, max_chars)
+                else {
+                    continue;
+                };
+                if let Some(text) = excerpt {
+                    per_rule.push(format!("  {label}: {text}"));
+                }
+                if unknown {
+                    // Never let an unreadable sidecar read as "the tool
+                    // produced no output": the excerpt (if any) stands, and
+                    // the model is told the full tail is unavailable.
+                    per_rule.push(format!(
+                        "  {label}: [the full recorded tail sidecar could not be read — \
+                         only the inline excerpt is available]"
+                    ));
                 }
             }
         }
@@ -2323,6 +2398,7 @@ mod tests {
                 ),
                 stdout_tail: Some("Reads processed: 0 (input missing)\n".into()),
                 caption: None,
+                ..Default::default()
             },
         );
         let (system, user) = build_interpretation_prompt(&config, Some(&cp));
@@ -2332,6 +2408,68 @@ mod tests {
         assert!(user.contains("Reads processed: 0 (input missing)"));
         // The model must be told to quote evidence, not guess.
         assert!(system.contains("Diagnosis rules"));
+    }
+
+    #[test]
+    fn interpretation_prompt_reads_the_full_tail_from_the_sidecar() {
+        // OPT-02: the prompt wants the NEWEST output. A record whose inline
+        // tail is a 2 KiB excerpt and whose sidecar holds the full capped
+        // tail feeds the model the sidecar text; a record whose sidecar is
+        // MISSING falls back to the excerpt's newest half — never to
+        // nothing, and never to the excerpt's oldest bytes.
+        let config = config_for(
+            "[workflow]\nname = \"t\"\nversion = \"0.1\"\n\n[[rules]]\nname = \"align\"\noutput = [\"out/x.txt\"]\nshell = \"true\"\n",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".oxo-flow").join("rule-logs")).unwrap();
+        let full_tail: String = (0..200)
+            .map(|i| format!("old progress line {i}\n"))
+            .collect();
+        let full_tail = format!("{full_tail}bwa: ERROR — index mismatch at the very end\n");
+        std::fs::write(
+            dir.path()
+                .join(".oxo-flow")
+                .join("rule-logs")
+                .join("align.stderr.tail"),
+            &full_tail,
+        )
+        .unwrap();
+        let excerpt = format!(
+            "old progress line 0\n\u{2026}\n{}",
+            full_tail.lines().last().unwrap()
+        );
+        let mut cp = oxo_flow_core::executor::CheckpointState::new();
+        cp.workdir = Some(dir.path().display().to_string());
+        cp.failed_rules.insert("align".into());
+        cp.rule_runs.insert(
+            "align".into(),
+            oxo_flow_core::executor::checkpoint::RuleRunRecord {
+                exit_code: Some(2),
+                stderr_tail: Some(excerpt.clone()),
+                stderr_tail_sidecar: Some(".oxo-flow/rule-logs/align.stderr.tail".into()),
+                stderr_tail_sidecar_bytes: Some(full_tail.len() as u64),
+                ..Default::default()
+            },
+        );
+        let (_, user) = build_interpretation_prompt(&config, Some(&cp));
+        // The sidecar's END reached the prompt.
+        assert!(
+            user.contains("index mismatch at the very end"),
+            "the full sidecar tail must reach the model"
+        );
+        // And a missing sidecar degrades to the excerpt's newest half.
+        std::fs::remove_file(
+            dir.path()
+                .join(".oxo-flow")
+                .join("rule-logs")
+                .join("align.stderr.tail"),
+        )
+        .unwrap();
+        let (_, user) = build_interpretation_prompt(&config, Some(&cp));
+        assert!(
+            user.contains("index mismatch at the very end"),
+            "the excerpt's newest half must reach the model when the sidecar is gone"
+        );
     }
 
     #[test]
@@ -2354,6 +2492,7 @@ mod tests {
                 stderr_tail: None,
                 stdout_tail: None,
                 caption: None,
+                ..Default::default()
             },
         );
         let (_, user) = build_interpretation_prompt(&config, Some(&cp));
@@ -2680,6 +2819,7 @@ mod tests {
                 status: Some("success".to_string()),
                 skip_reason: None,
                 signal: None,
+                ..Default::default()
             },
         );
         cp.resource_usage.insert(

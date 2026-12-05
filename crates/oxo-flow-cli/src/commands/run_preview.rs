@@ -1752,6 +1752,7 @@ version = "1.0"
                 status: Some("running".to_string()),
                 skip_reason: None,
                 signal: None,
+                ..Default::default()
             },
         );
 

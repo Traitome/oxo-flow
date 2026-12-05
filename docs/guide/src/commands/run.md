@@ -1228,14 +1228,17 @@ check to a plain run).
 See [Output manifests and strict resume verification](#output-manifests-and-strict-resume-verification).
 
 Reading the checkpoint back is stat-first and size-capped
-(`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 256 MiB): a path that exists but is
+(`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but is
 not a regular file — a FIFO, socket, or device, where opening a writer-less
 FIFO would block forever — is refused without being opened, and a regular
 file over the cap is rejected with its size and the cap named instead of
 being buffered whole only to fail parsing. A missing checkpoint keeps its
 historical behavior. Every checkpoint reader shares the gate: `run`/`resume`
 replay, `status`, `wait`, `report`, `repair`, and the web run-monitor
-endpoints.
+endpoints. The default was 256 MiB before the tails moved into per-run
+sidecars (issue #1520 OPT-02) — a **legacy** checkpoint that still carries
+full inline tails can exceed 64 MiB, and reading one needs
+`OXO_FLOW_CHECKPOINT_MAX_BYTES` raised.
 
 On a **cluster** run the checkpoint also carries each accepted scheduler job
 id plus the run's profile/backend, so `oxo-flow resume` does not blindly
@@ -1306,17 +1309,44 @@ split per job as `queue_wait_secs` in `jobs/<rule>/status.json` (see
 [What a finished job records](#what-a-finished-job-records)). `enqueued_at`
 remains in-memory only.
 
-The tails are truncated to the **last 64 KiB per stream by default** and
-prefixed with a `…` marker when cut. Set `OXO_FLOW_OUTPUT_TAIL_BYTES` to
-change the size (bytes; an invalid or zero value falls back to the default
-with a warning), e.g. `OXO_FLOW_OUTPUT_TAIL_BYTES=10485760` (10 MiB) for
-error-heavy tools whose message scrolls past the tail. The in-RAM capture
-window widens to match when the setting exceeds its 1 MiB floor — budget
-roughly 2 × (1 MiB + tail) of RAM per running job. Tails are
-bytes-bounded, so a multi-byte UTF-8 cut lands on the nearest character
-boundary (rounding down); older checkpoints that only carry the legacy
-2048-character tails remain readable (the new size applies from the next
-recorded run onward).
+The tails live in two places (issue #1520 OPT-02):
+
+- **Checkpoint inline excerpt** — at most **2 KiB per stream** (the first
+  1 KiB + the last 1 KiB, joined by the same `…` marker), stored in
+  `rule_runs[*].stdout_tail`/`stderr_tail`. This is what `status`, the web
+  monitor, and the AI diagnostics see: enough to classify a failure without
+  a noisy tool bloating every later checkpoint rewrite (a 64 KiB-per-rule
+  tail used to inflate a 100-rule noisy checkpoint 54×). Set
+  `OXO_FLOW_TAIL_EXCERPT_BYTES` to change it (bytes; `0` records no inline
+  excerpt at all — sidecar-only; an invalid value falls back to the default
+  with a warning).
+- **Per-run sidecar tail** — the full capped tail (at most **64 KiB per
+  stream by default**, exactly the old inline contract) is written once per
+  terminal attempt to `.oxo-flow/rule-logs/<instance>.{stdout,stderr}.tail`
+  beside the checkpoint, and referenced from the `rule_runs` record
+  (`*_tail_sidecar` path + exact byte length). Instance names are
+  percent-encoded for the filesystem (`:` → `%3A`), so `trim:fastq` and
+  `trim_fastq` can never share a file. A quiet rule whose output fits the
+  excerpt writes no sidecar at all. Sidecar writes are staged but **not
+  fsynced** and best-effort: a write failure simply leaves no sidecar and
+  the excerpt stands — a diagnostic never fails the rule. Sidecar bytes are
+  bounded by 2 × rules × `OXO_FLOW_OUTPUT_TAIL_BYTES` and die with the run
+  workdir.
+
+`OXO_FLOW_OUTPUT_TAIL_BYTES` remains the full-tail (sidecar) cap (bytes; an
+invalid or zero value falls back to the default with a warning), e.g.
+`OXO_FLOW_OUTPUT_TAIL_BYTES=10485760` (10 MiB) for error-heavy tools whose
+message scrolls past the tail. The in-RAM capture window widens to match
+when the setting exceeds its 1 MiB floor — budget roughly 2 × (1 MiB +
+tail) of RAM per running job. Tails are bytes-bounded, so a multi-byte
+UTF-8 cut lands on the nearest character boundary (rounding down).
+
+Readers resolve the full tail through a stat-first gate: a missing,
+non-regular (FIFO/socket/device), truncated, or oversized sidecar is
+reported as **unknown** — the excerpt still renders plus an explicit
+"unavailable" note — never as an empty success. Checkpoints written before
+OPT-02 carry the full tail inline with no sidecar reference and stay
+readable as-is.
 
 #### Declared `log` files vs captured tails
 

@@ -28,18 +28,21 @@ ratio, it does not hide it**.
 | :--- | :--- | ---: | ---: | :--- |
 | `chain-quiet-N100` / `-N1000` | dependent chain | 100 / 1000 | 1 | `echo i > out` (the comparative workload, reused via `benches.macro.suite.generate_hello`) |
 | `fanout-N{100,1000}-j{1,4,8}` | independent rules | 100 / 1000 | 1 / 4 / 8 | no dependencies, no input seed |
-| `chain-noisy-N100` / `-N200` | dependent chain | 100 / 200 | 1 | exactly 64 KiB stderr per rule (POSIX awk) — the OPT-02 workload |
+| `chain-noisy-N100` / `-N200` | dependent chain | 100 / 200 | 1 | exactly 64 KiB stderr per rule (POSIX awk) — the OPT-02 baseline shapes |
+| `chain-noisy-N1000` | dependent chain | 1000 | 1 | the OPT-02 acceptance cell (added with the sidecar-tail fix) |
 | `chain-bigfile-N100` / `-N200` | dependent chain | 100 / 200 | 1 | every rule writes an 8 MiB intermediate |
 | `chain-quiet-N1000-rerun` | negative control | — | — | immediate re-run in the unchanged directory; must execute 0 rules |
 
 The noisy and bigfile N ranges are deliberate bounds, not omissions:
 
 - The noisy N ∈ {100, 200} pair is the issue's own [synthetic] baseline
-  shapes (27.63 s vs 3.47 s at N=100, 105.00 s vs 8.46 s at N=200 — inline
-  64 KiB tails are quadratic, so an N=1000 noisy cell would dominate the
-  whole matrix with the current engine). The OPT-02 PR adds its noisy-N1000
-  acceptance cell here once the sidecar fix lands (`suite.py generate
-  --shape noisy --rules 1000` already emits that workflow).
+  shapes (27.63 s vs 3.47 s at N=100, 105.00 s vs 8.46 s at N=200 — with
+  inline 64 KiB tails the write amplification is quadratic). The
+  `chain-noisy-N1000` acceptance cell was deliberately withheld until the
+  OPT-02 sidecar fix landed (an inline-tail N=1000 run would have dominated
+  the whole matrix); `suite.py generate --shape noisy --rules 1000` emits
+  that workflow, and `thresholds.json` pins the noisy checkpoint cap on the
+  cell.
 - The 8 MiB variant is bounded to N ∈ {100, 200} (~0.8 GB / ~1.6 GB of
   scratch) per the issue's disk note (at N=1000 that would be ~8 GB). Each
   cell runs in an isolated workdir that is removed after measurement, so
@@ -111,15 +114,17 @@ config cannot change the workload.
 
 `thresholds.json` is data consumed by `suite.py check` (exit 0 pass, 1
 failed assertion, 2 malformed). Structural assertions (non-vacuity,
-negative-control shape, the reported ratio) are enabled. Each upcoming
-optimization lands its acceptance criterion here:
+negative-control shape, the reported ratio) are enabled. Each optimization
+lands its acceptance criterion here:
 
-- OPT-02 → `checkpoint_bytes_max` on a noisy cell (example hook present,
-  disabled: inline tails make N=200 ~13.4 MB today; the sidecar target is
-  quiet-baseline + ≤4 KiB per-rule excerpt),
+- OPT-02 → `checkpoint_bytes_max` on `chain-noisy-N1000` (ENABLED with the
+  sidecar fix: the noisy checkpoint must stay near the quiet baseline plus
+  the ≤4 KiB-per-rule inline excerpt, versus ~64–128 MB inline) and
+  `per_rule_ms_max` on the same cell (≤ ~2× the quiet chain),
 - OPT-03 → `per_rule_ms_max` / `oxoflow_dir_bytes_max` on the quiet chain
-  (write amplification),
-- OPT-04 → `per_rule_ms_max` on the bigfile chain (per-completion hashing).
+  (write amplification; hook present, disabled),
+- OPT-04 → `per_rule_ms_max` on the bigfile chain (per-completion hashing;
+  hook present, disabled).
 
 Disabled entries are printed as `skip` with their note, never silently
 dropped; unknown assertion types FAIL so a typo cannot weaken the gate.

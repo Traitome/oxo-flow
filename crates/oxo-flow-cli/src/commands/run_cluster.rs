@@ -619,9 +619,12 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
         .and_then(|f| record.started_at.map(|s| f.signed_duration_since(s)))
         .map(|d| d.num_milliseconds() as f64 / 1000.0)
         .unwrap_or(0.0);
-    // No ExecutorConfig on the cluster path — the tail size comes from the
-    // same env override the signal handler reads (issue #691).
-    let output_tail_bytes = oxo_flow_core::executor::output_tail_bytes_from_env();
+    // No ExecutorConfig on the cluster path — the tail policy (inline
+    // excerpt cap, full sidecar cap, the sidecar workdir) resolves from the
+    // same env overrides the signal handler reads (issue #691, #1520
+    // OPT-02). Sidecars land beside this checkpoint, on the same shared
+    // filesystem the jobs write their outputs to.
+    let output_tails = oxo_flow_core::executor::TailCapture::from_env(args.workdir);
     let mut ck = args.checkpoint.lock().await;
     match record.status {
         JobStatus::Success => {
@@ -643,7 +646,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
                 retries: record.retries,
                 recorded_as: None,
             };
-            ck.record_run(record, output_tail_bytes);
+            ck.record_run(record, &output_tails);
             ck.mark_completed(&record.rule, benchmark);
             if let Some(rule) = rule
                 && let Ok(Some(manifest)) =
@@ -667,7 +670,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
             }
         }
         JobStatus::Failed => {
-            ck.record_run(record, output_tail_bytes);
+            ck.record_run(record, &output_tails);
             ck.mark_failed(&record.rule);
         }
         // A signal-interrupted job arrives as Failed (handled above) — the
@@ -675,7 +678,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
         // itself reporting a cancelled job, which counts as neither success
         // nor failure but must still persist to the checkpoint.
         JobStatus::Cancelled => {
-            ck.record_run(record, output_tail_bytes);
+            ck.record_run(record, &output_tails);
             ck.mark_failed(&record.rule);
         }
         // Skipped records carry no completion credit — nothing to persist.
@@ -1221,7 +1224,6 @@ pub(crate) async fn run_on_cluster(
         let ck = submit_ck.clone();
         let path = submit_path.clone();
         let backend_name = backend_name.clone();
-        let output_tail_bytes = oxo_flow_core::executor::output_tail_bytes_from_env();
         Box::pin(async move {
             let mut ck = ck.lock().await;
             // The in-flight set is what the local scheduler consults
@@ -1257,7 +1259,9 @@ pub(crate) async fn run_on_cluster(
                     cpu_seconds: None,
                     caption: None,
                 },
-                output_tail_bytes,
+                // The submit placeholder carries no captured streams —
+                // inline-only keeps it sidecar-free (nothing to reference).
+                &oxo_flow_core::executor::TailCapture::inline_only(),
             );
             // M-7: this hook is awaited inline inside the driver's submit
             // loop — the blocking save would park the executor thread on
@@ -1825,6 +1829,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             status: Some("running".to_string()),
             skip_reason: None,
             signal: None,
+            ..Default::default()
         }
     }
 

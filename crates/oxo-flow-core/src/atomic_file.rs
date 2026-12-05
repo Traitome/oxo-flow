@@ -94,6 +94,32 @@ pub fn write_file_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     publish_staged(content, path, &tmp)
 }
 
+/// [`write_file_atomic`] without the fsyncs: the same staged temp +
+/// `rename` discipline (a crash leaves either the previous complete file or
+/// the new one, never a torn file) but no `sync_all` and no parent-dir
+/// fsync, so a power loss may lose the newest content while never exposing
+/// a partial write.
+///
+/// For DIAGNOSTIC artifacts only — the per-run rule-log sidecars (issue
+/// #1520 OPT-02). Anything whose loss or staleness changes a verdict (the
+/// checkpoint, the workflow lock, a recovered workflow) must use
+/// [`write_file_atomic`].
+pub fn write_file_staged(path: &Path, content: &str) -> std::io::Result<()> {
+    let tmp = staged_tmp_path(path);
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        drop(f);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Byte-exact [`write_file_atomic`] for payloads that must not be
 /// reinterpreted as UTF-8: stages a copy of `source` beside `destination`,
 /// fsyncs it, renames it over `destination`, then fsyncs the parent so a
