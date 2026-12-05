@@ -1,4 +1,4 @@
-.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
+.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check bench-poll bench-poll-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
 ## Run all local CI quality-gate checks. Same gates as the "Test" job in
 ## ci.yml, but the invocations are not identical: `test` runs single-threaded
@@ -325,6 +325,28 @@ bench-docs-write:
 ## Run macro-benchmarks (CLI-driven lifecycle, scaling, reliability).
 bench-macro:
 	python3 benches/macro/suite.py --oxo-flow target/debug/oxo-flow --output benches/macro/results
+
+## HTTP poll-path load harness (issue #1520 OPT-06): starts the release web
+## server against a real 1000-rule noisy run and measures p50/p95 + server
+## CPU for /status, /dag-status, /ai-status under 20 concurrent pollers.
+## Not part of per-PR CI. Committed evidence uses dated names under
+## benches/poll/results/ (results/README.md APPEND convention).
+BENCH_POLL_RESULTS ?= benches/poll/results/poll-latest.json
+BENCH_POLL_BASELINE ?=
+bench-poll:
+	cargo build --release -p oxo-flow-cli -p oxo-flow-web
+	python3 benches/poll/suite.py run \
+		--web target/release/oxo-flow-web \
+		--oxo-flow target/release/oxo-flow \
+		--output $(BENCH_POLL_RESULTS)
+
+## Evaluate benches/poll/thresholds.json (structural guards + pinned p95/CPU
+## bounds; the before/after ratio needs BENCH_POLL_BASELINE). Exit 1 on a
+## failed assertion, 2 malformed.
+bench-poll-check:
+	python3 benches/poll/suite.py check \
+		--results $(BENCH_POLL_RESULTS) \
+		$(if $(BENCH_POLL_BASELINE),--baseline $(BENCH_POLL_BASELINE),)
 
 ## Cross-engine comparative benchmark against Nextflow/Snakemake (requires
 ## tools). Renamed from `bench-compare` so that name can carry the criterion

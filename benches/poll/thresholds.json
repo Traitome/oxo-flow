@@ -1,0 +1,28 @@
+{
+  "schema": "oxo-flow.poll-thresholds/v1",
+  "suite": "bench-poll",
+  "issue": 1520,
+  "item": "OPT-06",
+  "shape": {
+    "workflow": "noisy-chain (web-adapted)",
+    "rules": 1000,
+    "pollers": 20,
+    "requests_per_poller": 100
+  },
+  "note": "Bounds pinned on the AFTER session of 2026-12-05 (macOS, shixiangwangdeiMac.local, noisy-chain N=1000 terminal run, 3.17 MB checkpoint) with ~2-3x headroom over the measured p95 / CPU-per-request. The issue's original '>= 10x p95 drop' acceptance predates OPT-02/03/07; the contract here is the honest absolute AFTER number. min_improvement_ratio is a regression guard against a same-host --baseline, not the acceptance headline.",
+  "max_p95_ms": {
+    "status": 20,
+    "dag_status": 30,
+    "ai_status": 12
+  },
+  "max_server_cpu_ms_per_request": {
+    "status": 3,
+    "dag_status": 4,
+    "ai_status": 1.5
+  },
+  "min_improvement_ratio": {
+    "status": 3,
+    "dag_status": 3,
+    "ai_status": 3
+  }
+}
