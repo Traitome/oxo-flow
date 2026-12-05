@@ -44,7 +44,7 @@
       "cell": "chain-quiet-N1000",
       "max_ms": 25,
       "enabled": true,
-      "note": "OPT-03 acceptance (issue #1520): the checkpoint write protocol (compact JSON + one ordered writer + dispatch-batch saves) plus the WorkflowDag eager-error fix brought chain-quiet-N1000 from 44.49 to 16.12 ms/rule on the OPT-03 evidence host (ratio N1000/N100 1.77 -> 1.13). The pin is measured x ~1.55 hosted-runner headroom; evaluating this assertion against the OPT-01/OPT-02 baseline files FAILS by contract (their 50.39/48.13 ms predate the fix)."
+      "note": "OPT-03 acceptance (issue #1520): the checkpoint write protocol (compact JSON + one ordered writer + dispatch-batch saves) plus the WorkflowDag eager-error fix brought chain-quiet-N1000 from 44.49 to 16.61 ms/rule on the OPT-03 evidence host (ratio N1000/N100 1.77 -> 1.05, per the committed AFTER-session JSON). The pin is measured x ~1.55 hosted-runner headroom; evaluating this assertion against the OPT-01/OPT-02 baseline files FAILS by contract (their 50.39/48.13 ms predate the fix)."
     },
     {
       "id": "opt03-quiet-checkpoint-bytes",

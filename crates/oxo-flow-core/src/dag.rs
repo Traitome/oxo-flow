@@ -3289,6 +3289,12 @@ mod tests {
             }
             .unwrap_err();
             let message = err.to_string();
+            // The laziness must not degrade the diagnostic: the message must
+            // still name the MISSING rule itself, not only the available set.
+            assert!(
+                message.contains("missing"),
+                "{query} error must name the queried rule 'missing': {message}"
+            );
             for name in ["alpha", "beta", "gamma"] {
                 assert!(
                     message.contains(name),

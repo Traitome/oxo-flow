@@ -123,7 +123,7 @@ lands its acceptance criterion here:
   `per_rule_ms_max` on the same cell (≤ ~2× the quiet chain),
 - OPT-03 → `per_rule_ms_max` + `checkpoint_bytes_max` on `chain-quiet-N1000`
   (ENABLED: compact JSON + one ordered writer + dispatch-batch saves + the
-  `WorkflowDag` eager-error fix; measured 16.12 ms/rule and 0.91 MB on the
+  `WorkflowDag` eager-error fix; measured 16.61 ms/rule and 0.91 MB on the
   evidence host, pins at 25 ms / 1.4 MB). Evaluating these against the
   OPT-01/OPT-02 baseline files FAILS by contract — they predate the fix.
   Whole-run write VOLUME (KB per executed rule) is traced in

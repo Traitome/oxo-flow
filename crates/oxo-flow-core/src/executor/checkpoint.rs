@@ -2245,9 +2245,18 @@ impl CheckpointState {
     /// Synchronous save, compact format (OPT-03). Participates in the
     /// channel's sequence/durable bookkeeping (it holds the checkpoint
     /// mutex, so its snapshot cannot interleave with a staged one) WITHOUT
-    /// taking the channel's write lock: a staged commit still in flight is
-    /// neutralized by the durable-sequence skip rule in [`SaveTicket::commit`]
-    /// and can never regress this write's result.
+    /// taking the channel's write lock.
+    ///
+    /// CALL-GRAPH CONSTRAINT (do not casually violate): the durable-sequence
+    /// skip rule only neutralizes tickets that START after `durable_seq`
+    /// advances — a ticket already past its check and inside its rename is
+    /// unconditional. This sync path is therefore only regression-safe
+    /// because no caller may save here while a staged commit can be in
+    /// flight: every staged commit lives in the scheduler loop body and is
+    /// awaited before the loop proceeds, and the one concurrent sync caller
+    /// (the signal handler's select arm) cannot overlap that await. Adding
+    /// a save outside the dispatch loop requires either taking the write
+    /// lock or re-proving this property.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
         let bytes = self.to_writer_bytes()?;
         let seq = self

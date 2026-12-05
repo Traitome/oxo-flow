@@ -1244,10 +1244,14 @@ mutex, so rule bookkeeping never queues behind another save's disk I/O
   completion records (success, failure, and every skip flavor) land in
   memory first; ONE durable write covers them together with the next
   dispatch batch's in-flight marks, immediately before any child of that
-  batch starts. When nothing dispatches, a debounced flush bounds the
-  window (16 unrecorded completions or 250 ms, whichever first), and the
-  run's final settlement — including the fail-fast abort path — always
-  flushes what is left before it reports.
+  batch starts. When nothing dispatches, a debounced flush fires once
+  16 unrecorded completions have accrued or 250 ms have passed — whichever
+  comes first — and the run's final settlement (including the fail-fast
+  abort path) always flushes what is left before it reports. The bound is
+  on flush *eligibility*, not wall-clock delivery: the flush condition is
+  evaluated per scheduler loop round, so an idle loop's earliest wakeup is
+  the ~30 s watchdog tick — a buffered terminal waits at most until the
+  next round (or the settlement), never silently past the run's end.
 
 The crash contract that follows (this is the documented kill-window
 behavior): a `kill` between a rule's terminal transition and the write that
@@ -1261,6 +1265,16 @@ checkpoint that cannot record them (a warning would hide exactly the
 crash-honesty hole #685/#1083 closed). A `SIGKILL` therefore costs at most
 re-execution of the rules whose records were still in flight — never
 silent reuse of unverified outputs.
+
+One diagnosability trade is deliberate: because the `-j` running-count slot
+is freed at child exit (before post-run bookkeeping), a rule whose child
+succeeded but whose bookkeeping then hangs (a blocked stat on a dead NFS
+mount, a stuck manifest hash) is no longer in the watchdog's running set —
+the pre-OPT-03 watchdog would have narrated it every 30 s and eventually
+re-queued the rule, which after a successful child meant killing a finished
+rule and re-running it wholesale. The hang now parks the run until the
+outer watchdog/deadlock boundaries instead; a stuck bookkeeping rule is
+visible in `status`/the run log, and the requeue regression is the price.
 
 Reading the checkpoint back is stat-first and size-capped
 (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but is

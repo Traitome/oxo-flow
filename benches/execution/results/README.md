@@ -23,7 +23,7 @@ the issue explicitly asked to be committed as dated evidence.
   evidence files recorded alongside it). Same-host BEFORE numbers live in
   the isolation notes file and in the OPT-01/OPT-02 sessions below.
 
-Headline numbers — the AFTER session (12 measurement cells + the quiet
+Headline numbers — the AFTER session (6 measurement cells + the quiet
 N=1000 negative control, 0/1000 executed in 0.261 s):
 
 | Cell | per-rule (before) | per-rule (after) | checkpoint (before) | checkpoint (after) |
