@@ -2733,11 +2733,15 @@ fn content_hash_if_small_with_algorithm(
 /// verify" and invalidate the rule rather than reuse it.
 /// Blocking-pool wrapper for [`snapshot_input_manifest`] (#527): the
 /// manifest hashes every (small) input file — keep it off the workers.
+/// `memo` is the run's in-run content-hash memo (issue #1520 OPT-04): pass
+/// `Some` so a producer-hash stat identity resolves without a second read;
+/// `None` keeps the always-recompute behavior.
 pub async fn snapshot_input_manifest_async(
     rule: &Rule,
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
     resolver: &crate::storage::StorageResolver,
+    memo: Option<std::sync::Arc<crate::executor::content_hash_memo::ContentHashMemo>>,
 ) -> Result<Option<InputManifest>> {
     let owned_rule = rule.clone();
     let rule_name = rule.name.clone();
@@ -2745,7 +2749,13 @@ pub async fn snapshot_input_manifest_async(
     let wildcard_values = wildcard_values.clone();
     let resolver = resolver.clone();
     tokio::task::spawn_blocking(move || {
-        snapshot_input_manifest(&owned_rule, &workdir, &wildcard_values, &resolver)
+        snapshot_input_manifest(
+            &owned_rule,
+            &workdir,
+            &wildcard_values,
+            &resolver,
+            memo.as_deref(),
+        )
     })
     .await
     .map_err(|e| crate::error::OxoFlowError::Execution {
@@ -2772,15 +2782,19 @@ pub fn snapshot_protected_tree(tree: &Path, workdir: &Path) -> Result<Option<Inp
         return Ok(None);
     }
     let mut entries = std::collections::BTreeMap::new();
-    insert_manifest_entry(tree, workdir, &mut entries)?;
+    insert_manifest_entry(tree, workdir, &mut entries, None)?;
     Ok(Some(entries.into_values().collect()))
 }
 
+/// Snapshot the file set a rule's inputs resolve to (issue #72), hashing
+/// each small input's content — or reusing the run's memoized hash when
+/// `memo` carries the file's exact stat identity (issue #1520 OPT-04).
 pub fn snapshot_input_manifest(
     rule: &Rule,
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
     resolver: &crate::storage::StorageResolver,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<Option<InputManifest>> {
     if rule.input.is_empty() {
         return Ok(None);
@@ -2869,9 +2883,13 @@ pub fn snapshot_input_manifest(
             }
             continue;
         }
-        if let Err(e) =
-            collect_pattern_entries(&expanded, dir_filter.as_deref(), workdir, &mut entries)
-        {
+        if let Err(e) = collect_pattern_entries(
+            &expanded,
+            dir_filter.as_deref(),
+            workdir,
+            &mut entries,
+            memo,
+        ) {
             if rule.optional.is_optional() {
                 // Optional rule (`optional = true`/`"any"`, issue #633): a
                 // permanently-absent declared input — its producer was never
@@ -2961,7 +2979,14 @@ pub fn missing_input_patterns(
     let mut missing = Vec::new();
     for expanded in rendered_input_patterns(rule, wildcard_values) {
         let mut entries = std::collections::BTreeMap::new();
-        if collect_pattern_entries(&expanded, dir_filter.as_deref(), workdir, &mut entries).is_err()
+        if collect_pattern_entries(
+            &expanded,
+            dir_filter.as_deref(),
+            workdir,
+            &mut entries,
+            None,
+        )
+        .is_err()
         {
             missing.push(expanded);
         }
@@ -3048,6 +3073,7 @@ fn collect_pattern_entries(
     dir_filter: Option<&str>,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<()> {
     let full = workdir.join(pattern);
 
@@ -3074,7 +3100,7 @@ fn collect_pattern_entries(
                 rule: String::new(),
                 message: format!("glob error: {}", e),
             })?;
-            insert_manifest_entry(&matched, workdir, entries)?;
+            insert_manifest_entry(&matched, workdir, entries, memo)?;
         }
         return Ok(());
     }
@@ -3088,13 +3114,13 @@ fn collect_pattern_entries(
                 rule: String::new(),
                 message: format!("glob error: {}", e),
             })?;
-            insert_manifest_entry(&matched, workdir, entries)?;
+            insert_manifest_entry(&matched, workdir, entries, memo)?;
         }
         // A glob matching nothing is a legitimate (if degenerate) input set.
         return Ok(());
     }
 
-    insert_manifest_entry(&full, workdir, entries)
+    insert_manifest_entry(&full, workdir, entries, memo)
 }
 
 /// Record one path (file or directory) in the manifest.
@@ -3107,13 +3133,14 @@ fn insert_manifest_entry(
     path: &Path,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<()> {
     let smd = std::fs::symlink_metadata(path).map_err(|e| OxoFlowError::Execution {
         rule: String::new(),
         message: format!("cannot stat input {}: {}", path.display(), e),
     })?;
     if smd.file_type().is_dir() {
-        return walk_dir(path, workdir, entries);
+        return walk_dir(path, workdir, entries, memo);
     }
     if smd.file_type().is_symlink() {
         // Stat the target (size/mtime) without traversing into it.
@@ -3121,10 +3148,10 @@ fn insert_manifest_entry(
             rule: String::new(),
             message: format!("cannot stat symlink target {}: {}", path.display(), e),
         })?;
-        record_manifest_file(path, workdir, &md, entries, symlink_target(path));
+        record_manifest_file(path, workdir, &md, entries, symlink_target(path), memo);
         return Ok(());
     }
-    record_manifest_file(path, workdir, &smd, entries, None);
+    record_manifest_file(path, workdir, &smd, entries, None, memo);
     Ok(())
 }
 
@@ -3133,6 +3160,7 @@ fn walk_dir(
     dir: &Path,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<()> {
     let rd = std::fs::read_dir(dir).map_err(|e| OxoFlowError::Execution {
         rule: String::new(),
@@ -3149,19 +3177,19 @@ fn walk_dir(
             message: format!("cannot stat {}: {}", path.display(), e),
         })?;
         if ft.is_dir() {
-            walk_dir(&path, workdir, entries)?;
+            walk_dir(&path, workdir, entries, memo)?;
         } else if ft.is_symlink() {
             let md = std::fs::metadata(&path).map_err(|e| OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!("cannot stat symlink target {}: {}", path.display(), e),
             })?;
-            record_manifest_file(&path, workdir, &md, entries, symlink_target(&path));
+            record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo);
         } else {
             let md = item.metadata().map_err(|e| OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!("cannot stat {}: {}", path.display(), e),
             })?;
-            record_manifest_file(&path, workdir, &md, entries, None);
+            record_manifest_file(&path, workdir, &md, entries, None, memo);
         }
     }
     Ok(())
@@ -3182,6 +3210,7 @@ fn record_manifest_file(
     md: &std::fs::Metadata,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     link_target: Option<String>,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) {
     let rel = path
         .strip_prefix(workdir)
@@ -3189,7 +3218,13 @@ fn record_manifest_file(
         .to_string_lossy()
         .to_string();
     let mtime = mtime_nanos(md);
-    let hash = content_hash_if_small(path, md);
+    // Same small-file policy as before (issue #1520 OPT-04): the memo only
+    // removes the redundant read when THIS run already hashed the same stat
+    // identity — `None` keeps the always-recompute behavior.
+    let hash = match memo {
+        Some(memo) => memo.manifest_sha256(path, md),
+        None => content_hash_if_small(path, md),
+    };
     entries.insert(
         rel.clone(),
         InputManifestEntry {
@@ -4330,6 +4365,7 @@ mod tests {
             dir.path(),
             &values,
             &crate::storage::StorageResolver::with_local(),
+            None,
         )
         .unwrap()
         .expect("manifest exists for the regular input");
@@ -4950,7 +4986,7 @@ mod tests {
     }
 
     fn snapshot_remote(rule: &Rule, resolver: &StorageResolver) -> Option<InputManifest> {
-        snapshot_input_manifest(rule, Path::new("."), &HashMap::new(), resolver).unwrap()
+        snapshot_input_manifest(rule, Path::new("."), &HashMap::new(), resolver, None).unwrap()
     }
 
     #[tokio::test]
@@ -5069,6 +5105,7 @@ mod tests {
             dir,
             &Default::default(),
             &StorageResolver::with_local(),
+            None,
         )
         .unwrap()
         .expect("small file input snapshots")
@@ -5106,6 +5143,7 @@ mod tests {
             dir.path(),
             &Default::default(),
             &StorageResolver::with_local(),
+            None,
         )
         .unwrap()
         .unwrap();
@@ -5591,6 +5629,7 @@ mod tests {
             workdir,
             &HashMap::new(),
             &StorageResolver::with_local(),
+            None,
         )
         .unwrap()
     }
@@ -5744,13 +5783,13 @@ mod tests {
             "r",
             &["data/a.txt", "results/star_salmon/log/S1.bowtie2.log"],
         );
-        let snapshot = snapshot_input_manifest(&rule, &wd, &HashMap::new(), &resolver);
+        let snapshot = snapshot_input_manifest(&rule, &wd, &HashMap::new(), &resolver, None);
         assert!(snapshot.is_err(), "non-baken missing input must error");
 
         rule.expand_inputs_baked
             .insert("results/star_salmon/log/S1.bowtie2.log".to_string());
-        let snapshot =
-            snapshot_input_manifest(&rule, &wd, &HashMap::new(), &resolver).expect("tolerated");
+        let snapshot = snapshot_input_manifest(&rule, &wd, &HashMap::new(), &resolver, None)
+            .expect("tolerated");
         let manifest = snapshot.expect("existing subset recorded");
         assert_eq!(manifest.len(), 1, "only the existing input recorded");
         assert_eq!(manifest[0].path, "data/a.txt");
@@ -5776,9 +5815,14 @@ mod tests {
         wildcard_values.insert("config.annotation_gtf".to_string(), String::new());
         let rule = list_rule("get_annotation", &["{config.annotation_gtf}"]);
 
-        let manifest =
-            snapshot_input_manifest(&rule, &wd, &wildcard_values, &StorageResolver::with_local())
-                .unwrap();
+        let manifest = snapshot_input_manifest(
+            &rule,
+            &wd,
+            &wildcard_values,
+            &StorageResolver::with_local(),
+            None,
+        )
+        .unwrap();
         // The empty pattern is not a resolvable input: no manifest at all —
         // NOT a workdir-wide entry list.
         assert!(
@@ -5798,7 +5842,8 @@ mod tests {
             "refs/genes.gtf".to_string(),
         );
         let manifest =
-            snapshot_input_manifest(&rule, &wd, &filled, &StorageResolver::with_local()).unwrap();
+            snapshot_input_manifest(&rule, &wd, &filled, &StorageResolver::with_local(), None)
+                .unwrap();
         assert_eq!(manifest.as_ref().map(|m| m.len()), Some(1));
         assert_eq!(manifest.unwrap()[0].path, "refs/genes.gtf");
         let _ = std::fs::remove_dir_all(&wd);
@@ -5905,8 +5950,14 @@ mod tests {
         let wd = temp_workdir("missing");
         let rule = list_rule("r", &["data/nope.txt"]);
         assert!(
-            snapshot_input_manifest(&rule, &wd, &HashMap::new(), &StorageResolver::with_local())
-                .is_err()
+            snapshot_input_manifest(
+                &rule,
+                &wd,
+                &HashMap::new(),
+                &StorageResolver::with_local(),
+                None
+            )
+            .is_err()
         );
         let _ = std::fs::remove_dir_all(&wd);
     }
@@ -5922,9 +5973,14 @@ mod tests {
         write_file(&wd, "data/a.txt", "a");
         let mut rule = list_rule("r", &["data/a.txt", "data/never_produced.txt"]);
         rule.optional = crate::rule::OptionalMode::Any;
-        let manifest =
-            snapshot_input_manifest(&rule, &wd, &HashMap::new(), &StorageResolver::with_local())
-                .expect("optional rule with an absent input still snapshots");
+        let manifest = snapshot_input_manifest(
+            &rule,
+            &wd,
+            &HashMap::new(),
+            &StorageResolver::with_local(),
+            None,
+        )
+        .expect("optional rule with an absent input still snapshots");
         let paths: Vec<&str> = manifest
             .as_deref()
             .unwrap_or_default()
@@ -5941,6 +5997,7 @@ mod tests {
             &wd,
             &HashMap::new(),
             &StorageResolver::with_local(),
+            None,
         )
         .unwrap();
         assert!(all_manifest.is_some());
@@ -5962,6 +6019,7 @@ mod tests {
                 &wd,
                 &HashMap::new(),
                 &StorageResolver::with_local(),
+                None,
             )
             .is_err()
         );
@@ -6011,9 +6069,10 @@ mod tests {
         let rule = list_rule("r", &["{config.results_dir}/x.txt"]);
         let mut values = HashMap::new();
         values.insert("config.results_dir".to_string(), "out".to_string());
-        let manifest = snapshot_input_manifest(&rule, &wd, &values, &StorageResolver::with_local())
-            .unwrap()
-            .unwrap();
+        let manifest =
+            snapshot_input_manifest(&rule, &wd, &values, &StorageResolver::with_local(), None)
+                .unwrap()
+                .unwrap();
         assert_eq!(manifest[0].path, "out/x.txt");
         let _ = std::fs::remove_dir_all(&wd);
     }

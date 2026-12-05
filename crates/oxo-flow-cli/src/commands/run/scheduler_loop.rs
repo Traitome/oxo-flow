@@ -433,6 +433,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     // instead of at task return.
     let bookkeeping = Arc::new(tokio::sync::Semaphore::new(jobs.max(1)));
     let exited_children: std::sync::Arc<tokio::sync::Mutex<Vec<String>>> = Default::default();
+    // OPT-04 (issue #1520): one content-hash memo per run — strictly this
+    // run's lifetime, so hashes are never reused across runs.
+    let content_memo =
+        std::sync::Arc::new(oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new());
     let task_ctx = Arc::new(TaskContext {
         executor: executor.clone(),
         checkpoint: checkpoint.clone(),
@@ -453,6 +457,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         bookkeeping: bookkeeping.clone(),
         exited_children: exited_children.clone(),
         webhook: config.webhook.clone(),
+        content_memo,
         workflow_name: config.workflow.name.clone(),
     });
 

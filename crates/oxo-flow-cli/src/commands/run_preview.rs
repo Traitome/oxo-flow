@@ -686,6 +686,8 @@ pub fn detect_input_manifest_invalidations(
             workdir,
             wildcard_values,
             &storage_resolver(),
+            // Preview estimates recompute every time; no run memo exists here.
+            None,
         ) {
             Ok(Some(current)) => {
                 // First-seen symlink notice (issue #926 P0 item 3): the
@@ -1373,7 +1375,7 @@ shell = "cat {input[0]} > {output[0]} && echo {config.ref}"
             ck.completed_rules.insert(name.clone());
             if let Some(rule) = config.get_rule(name)
                 && let Ok(Some(manifest)) =
-                    snapshot_input_manifest(rule, dir, wildcard_values, &storage_resolver())
+                    snapshot_input_manifest(rule, dir, wildcard_values, &storage_resolver(), None)
             {
                 ck.record_input_manifest(name, manifest);
             }

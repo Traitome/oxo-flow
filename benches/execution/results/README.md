@@ -13,6 +13,58 @@ exception to the `.json` naming: it is the OPT-03 step-0 isolation NOTES
 file (trace + no-save-control numbers from a throwaway instrumented build)
 the issue explicitly asked to be committed as dated evidence.
 
+## `execution-2026-12-05-shixiangwangdeiMac-opt04.json` (issue #1520 OPT-04)
+
+- Session: 2026-12-05T10:45 UTC, same macOS host as the OPT-01/02/03
+  evidence; python 3.12. One measurement pass; the runner waited out a
+  concurrent `make ci` session on the same host before starting (two
+  earlier passes measured mid-build and were discarded — the quiet-chain
+  cells move 2-3× under that contention, the bigfile cells barely move).
+- Commit: the OPT-04 branch tip (`5701b6ae…`, clean tree), release binary
+  sha256 `a00fc1018e7a516f…`, `oxo-flow 0.32.0`. Baselines: the committed
+  OPT-01 session (same host, same cells) and the OPT-03 AFTER session.
+
+Headline — the per-run content-hash memo (producer manifest → consumer
+input snapshots → provenance, ≤1 content read per artifact per run):
+
+| Cell | OPT-01 | OPT-04 after | delta |
+| :--- | ---: | ---: | ---: |
+| chain-bigfile-N100 (8 MiB intermediates) | 57.62 ms | 23.63 ms | -59% |
+| chain-bigfile-N200 | 54.66 ms | 22.88 ms | -58% |
+| chain-quiet-N1000 (guard) | 50.39 ms / 16.61 (OPT-03) | 15.22 ms | within OPT-03 pin |
+| chain-noisy-N1000 (guard) | 56.56 (OPT-02 session) | 20.54 ms | no regression |
+| chain-quiet-N1000-rerun (negative control) | 0/1000 | **0/1000** | pass |
+
+- The 8 MiB chain more than halved its per-rule cost: before OPT-04 every
+  intermediate was content-read twice per consumer (pre-run snapshot +
+  post-run re-snapshot) on top of the producer's manifest hash; the memo
+  resolves the unchanged stat identity (dev+ino+size+mtime_ns) from the
+  producer's digest. The new `opt04-bigfile-per-rule-wall` pin (35 ms, ~
+  measured × 1.5) fails if the memo is removed (back to ~38-42 ms — see
+  the attribution note below).
+- Attribution caveat (review): the -58% delta is measured against the
+  OPT-01 baseline, which PREDATES OPT-02/OPT-03 — roughly ~13 ms/rule of
+  checkpoint-write-protocol (OPT-03) and DAG-fix gains also accrue to this
+  chain. The memo-attributable share is plausibly ~-30-35% (removing ~2 of
+  the 3 content reads of an 8 MiB artifact); no same-commit bigfile
+  comparator exists because the OPT-03 session omitted the bigfile cells.
+- Guards hold: quiet N=1000 at 15.22 ms (opt03 pin ≤ 25), noisy checkpoint
+  3.17 MB (opt02 pin ≤ 6 MB), noisy per-rule 20.54 ms (opt02 pin ≤ 100),
+  negative control executed 0 rules. `suite.py check` on this file passes
+  all 8 enabled assertions.
+- Regression entries vs the OPT-01 baseline: quiet/fanout/bigfile within
+  policy (every cell improved). The noisy-N1000 regression entry cannot
+  evaluate against the OPT-01 file (the cell was added with the OPT-02
+  session); against the OPT-02 baseline it is within policy (3 cells).
+- Supplementary manual measurement (N=30 bigfile chain, fresh workdir per
+  run, both binaries built on this host the same day; ~1 s runs so noise
+  dominates the before-side provenance delta): whole-run wall BEFORE
+  0.95-1.10 s → AFTER 0.72-0.80 s; with `--provenance` the AFTER overhead
+  is no longer measurable (`after-prov` 0.72/0.72 s vs `after-plain`
+  0.74/0.80 s) — the sha256 provenance pass now reuses the manifest
+  digest instead of re-reading every output, and no longer runs under the
+  checkpoint write lock.
+
 ## `execution-2026-12-05-shixiangwangdeiMac-opt03.json` (issue #1520 OPT-03)
 
 - Session: 2026-12-05, same macOS host as the OPT-01/OPT-02 evidence;

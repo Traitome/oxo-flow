@@ -18,6 +18,7 @@ use crate::executor::checkpoint::{
     OutputChecksumAlgorithm, OutputManifestEntry, compute_file_checksum, expand_config_in_path,
     hash_file_with_algorithm,
 };
+use crate::executor::content_hash_memo::ContentHashMemo;
 use crate::rule::Rule;
 use std::collections::HashMap;
 use std::path::Path;
@@ -31,6 +32,14 @@ use std::path::Path;
 /// order; recorded values carry their algorithm prefix (`"sha256:<hex>"` /
 /// `"md5:<hex>"`).
 ///
+/// `memo` is the run's in-run content-hash memo (issue #1520 OPT-04): a
+/// `sha256` output whose stat identity the producer's output manifest
+/// already hashed resolves from the memo instead of a second read; `md5`
+/// is a different digest by design and is ALWAYS computed fresh (it never
+/// consults or populates the memo). `reuse_cap` bounds the memo reuse to
+/// the same cap the output manifest used — outputs above it hash fresh
+/// with no size cap, exactly the pre-OPT-04 provenance behavior.
+///
 /// Two shapes are skipped by design, matching the pre-existing local
 /// contract:
 /// - paths that still contain `{` after expansion are per-instance
@@ -42,6 +51,8 @@ pub fn collect_output_checksums(
     rule: &Rule,
     workdir: &Path,
     wildcard_scope: &HashMap<String, String>,
+    memo: Option<&ContentHashMemo>,
+    reuse_cap: u64,
 ) -> Vec<(String, String)> {
     let algorithm = rule
         .checksum
@@ -54,13 +65,23 @@ pub fn collect_output_checksums(
             continue; // per-instance wildcard: resolved only at fan-out
         }
         let output_path = workdir.join(&expanded);
-        if !output_path.exists() {
-            continue;
-        }
-        let checksum_result = if let Some(alg) = algorithm {
-            hash_file_with_algorithm(&output_path, alg)
-        } else {
-            compute_file_checksum(&output_path)
+        let checksum_result = match algorithm {
+            // Declared non-default algorithm: always fresh, never memoized.
+            Some(alg) => hash_file_with_algorithm(&output_path, alg),
+            None => match memo {
+                // Default sha256: reuse this run's memoized digest for the
+                // same stat identity under the manifest cap; compute (and
+                // record) on a miss.
+                Some(memo) => {
+                    let reuse = std::fs::metadata(&output_path)
+                        .ok()
+                        .and_then(|md| memo.sha256_under(&output_path, &md, reuse_cap));
+                    reuse
+                        .map(Ok)
+                        .unwrap_or_else(|| compute_file_checksum(&output_path))
+                }
+                None => compute_file_checksum(&output_path),
+            },
         };
         if let Ok(checksum) = checksum_result {
             entries.push((expanded, checksum));
@@ -82,12 +103,16 @@ pub fn collect_output_checksums(
 ///
 /// A regular file at or under `hash_max_bytes` records its
 /// `sha256:<hex>`; larger or non-regular outputs record size only, and
-/// strict resume treats such an entry as unverified.
+/// strict resume treats such an entry as unverified. With `memo`, every
+/// computed digest is recorded under the file's stat identity so the
+/// rule's consumers (and this rule's own provenance records) resolve
+/// without a second read (issue #1520 OPT-04).
 pub fn collect_output_manifest(
     rule: &Rule,
     workdir: &Path,
     wildcard_scope: &HashMap<String, String>,
     hash_max_bytes: u64,
+    memo: Option<&ContentHashMemo>,
 ) -> Vec<OutputManifestEntry> {
     let mut entries = Vec::new();
     for output in &rule.output {
@@ -100,7 +125,19 @@ pub fn collect_output_manifest(
             continue; // missing/unreadable: no verifiable entry to record
         };
         let sha256 = if md.is_file() && md.len() <= hash_max_bytes {
-            compute_file_checksum(&output_path).ok()
+            match memo {
+                Some(memo) => match memo.sha256_under(&output_path, &md, hash_max_bytes) {
+                    Some(hash) => Some(hash),
+                    None => {
+                        let hash = compute_file_checksum(&output_path).ok();
+                        if let Some(hash) = &hash {
+                            memo.record(&output_path, &md, hash);
+                        }
+                        hash
+                    }
+                },
+                None => compute_file_checksum(&output_path).ok(),
+            }
         } else {
             None
         };
@@ -123,9 +160,16 @@ pub async fn collect_output_manifest_async(
     workdir: std::path::PathBuf,
     wildcard_scope: HashMap<String, String>,
     hash_max_bytes: u64,
+    memo: Option<std::sync::Arc<ContentHashMemo>>,
 ) -> Vec<OutputManifestEntry> {
     match tokio::task::spawn_blocking(move || {
-        collect_output_manifest(&rule, &workdir, &wildcard_scope, hash_max_bytes)
+        collect_output_manifest(
+            &rule,
+            &workdir,
+            &wildcard_scope,
+            hash_max_bytes,
+            memo.as_deref(),
+        )
     })
     .await
     {
@@ -140,10 +184,46 @@ pub async fn collect_output_manifest_async(
     }
 }
 
+/// Blocking-pool wrapper for [`collect_output_checksums`] (issue #1520
+/// OPT-04): provenance hashing used to run inline UNDER the local run's
+/// checkpoint mutex — every concurrent completion paused behind one rule's
+/// output hashing. Collection now runs on the blocking pool BEFORE the
+/// mutex is taken (mirroring the cluster settle structure), so completions
+/// record pre-computed entries and never wait on hashing. A
+/// panicked/failed task degrades to no recorded entries with a warning —
+/// the freshness gate then degrades to the mtime path (never fails the
+/// run).
+pub async fn collect_output_checksums_async(
+    rule: Rule,
+    workdir: std::path::PathBuf,
+    wildcard_scope: HashMap<String, String>,
+    memo: Option<std::sync::Arc<ContentHashMemo>>,
+    reuse_cap: u64,
+) -> Vec<(String, String)> {
+    match tokio::task::spawn_blocking(move || {
+        collect_output_checksums(&rule, &workdir, &wildcard_scope, memo.as_deref(), reuse_cap)
+    })
+    .await
+    {
+        Ok(entries) => entries,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "provenance checksum collection task failed — this rule records no output checksums this run"
+            );
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{collect_output_checksums, collect_output_manifest};
+    use super::{
+        collect_output_checksums, collect_output_checksums_async, collect_output_manifest,
+    };
     use crate::config::WorkflowConfig;
+    use crate::executor::checkpoint::MANIFEST_HASH_MAX_BYTES;
+    use crate::executor::content_hash_memo::ContentHashMemo;
     use std::collections::HashMap;
 
     fn rule_from(toml: &str, name: &str) -> crate::rule::Rule {
@@ -163,7 +243,7 @@ mod tests {
              output = [\"out.txt\"]\nshell = \"true\"\n",
             "a",
         );
-        let entries = collect_output_checksums(&rule, dir.path(), &HashMap::new());
+        let entries = collect_output_checksums(&rule, dir.path(), &HashMap::new(), None, 64);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "out.txt");
         assert!(entries[0].1.starts_with("sha256:"));
@@ -178,7 +258,7 @@ mod tests {
              output = [\"out.txt\"]\nchecksum = \"md5\"\nshell = \"true\"\n",
             "a",
         );
-        let entries = collect_output_checksums(&rule, dir.path(), &HashMap::new());
+        let entries = collect_output_checksums(&rule, dir.path(), &HashMap::new(), None, 64);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].1.starts_with("md5:"));
     }
@@ -191,7 +271,7 @@ mod tests {
              output = [\"absent.txt\"]\nshell = \"true\"\n",
             "a",
         );
-        assert!(collect_output_checksums(&rule, dir.path(), &HashMap::new()).is_empty());
+        assert!(collect_output_checksums(&rule, dir.path(), &HashMap::new(), None, 64).is_empty());
     }
 
     #[test]
@@ -205,14 +285,14 @@ mod tests {
              output = [\"aln/{sample}.bam\"]\nshell = \"true\"\n",
             "a",
         );
-        assert!(collect_output_checksums(&rule, dir.path(), &HashMap::new()).is_empty());
+        assert!(collect_output_checksums(&rule, dir.path(), &HashMap::new(), None, 64).is_empty());
 
         // With the binding in scope the same output resolves and hashes.
         std::fs::create_dir_all(dir.path().join("aln")).unwrap();
         std::fs::write(dir.path().join("aln/S1.bam"), "bam").unwrap();
         let mut scope = HashMap::new();
         scope.insert("sample".to_string(), "S1".to_string());
-        let entries = collect_output_checksums(&rule, dir.path(), &scope);
+        let entries = collect_output_checksums(&rule, dir.path(), &scope, None, 64);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "aln/S1.bam");
     }
@@ -234,7 +314,7 @@ mod tests {
         // builds the map that way: `config.<key>` → value).
         let mut scope = HashMap::new();
         scope.insert("config.outdir".to_string(), "results".to_string());
-        let entries = collect_output_checksums(&rule, dir.path(), &scope);
+        let entries = collect_output_checksums(&rule, dir.path(), &scope, None, 64);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "results/out.txt");
     }
@@ -250,7 +330,7 @@ mod tests {
              output = [\"out.txt\"]\nshell = \"true\"\n",
             "a",
         );
-        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 64);
+        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 64, None);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "out.txt");
         assert_eq!(entries[0].size, 5);
@@ -274,7 +354,7 @@ mod tests {
              output = [\"big.bin\"]\nshell = \"true\"\n",
             "a",
         );
-        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 8);
+        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 8, None);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].size, 16);
         assert_eq!(
@@ -283,7 +363,7 @@ mod tests {
         );
 
         // A cap at/above the size records the hash (boundary: <=).
-        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 16);
+        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 16, None);
         assert!(entries[0].sha256.is_some());
     }
 
@@ -295,7 +375,7 @@ mod tests {
              output = [\"aln/{sample}.bam\", \"absent.txt\"]\nshell = \"true\"\n",
             "a",
         );
-        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 64);
+        let entries = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 64, None);
         assert!(
             entries.iter().all(|e| !e.path.contains('{')),
             "an unresolved template must never become a recorded key: {entries:?}"
@@ -306,7 +386,7 @@ mod tests {
         std::fs::write(dir.path().join("aln/S1.bam"), "bam").unwrap();
         let mut scope = HashMap::new();
         scope.insert("sample".to_string(), "S1".to_string());
-        let entries = collect_output_manifest(&rule, dir.path(), &scope, 64);
+        let entries = collect_output_manifest(&rule, dir.path(), &scope, 64, None);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "aln/S1.bam");
     }
@@ -327,8 +407,172 @@ mod tests {
         );
         let mut scope = HashMap::new();
         scope.insert("config.outdir".to_string(), "results".to_string());
-        let entries = collect_output_manifest(&rule, dir.path(), &scope, 64);
+        let entries = collect_output_manifest(&rule, dir.path(), &scope, 64, None);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "results/out.txt");
+    }
+
+    // ── Content-hash memo (issue #1520 OPT-04) ───────────────────────────
+
+    #[test]
+    fn manifest_populates_the_memo_and_provenance_reuses_it() {
+        // The producer→provenance leg of the ≤1-read path: the output
+        // manifest hashes the output once and records it in the memo; the
+        // provenance collector resolves the same stat identity from the
+        // memo. Proven by tampering content BEHIND a preserved stat
+        // identity — a re-read would return the new digest, the memo
+        // returns the recorded one.
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.txt");
+        std::fs::write(&out, b"original").unwrap();
+        let mtime = std::fs::metadata(&out).unwrap().modified().unwrap();
+        let rule = rule_from(
+            "[workflow]\nname = \"t\"\n[[rules]]\nname = \"a\"\n\
+             output = [\"out.txt\"]\nshell = \"true\"\n",
+            "a",
+        );
+        let memo = ContentHashMemo::new();
+        let manifest = collect_output_manifest(&rule, dir.path(), &HashMap::new(), 64, Some(&memo));
+        let recorded = manifest[0].sha256.clone().unwrap();
+        assert_eq!(memo.len(), 1);
+
+        // Stat-preserving rewrite: same size, same mtime, different content.
+        std::fs::write(&out, b"tampered").unwrap();
+        let past = mtime.duration_since(std::time::UNIX_EPOCH).unwrap();
+        filetime::set_file_mtime(
+            &out,
+            filetime::FileTime::from_unix_time(past.as_secs() as i64, past.subsec_nanos()),
+        )
+        .unwrap();
+
+        let checksums = collect_output_checksums(
+            &rule,
+            dir.path(),
+            &HashMap::new(),
+            Some(&memo),
+            MANIFEST_HASH_MAX_BYTES,
+        );
+        assert_eq!(
+            checksums[0].1, recorded,
+            "provenance must reuse the memoized digest"
+        );
+        assert_eq!(memo.len(), 1, "no new identity was created");
+    }
+
+    #[test]
+    fn md5_provenance_is_never_served_from_the_sha256_memo() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("out.txt"), "hello").unwrap();
+        let rule = rule_from(
+            "[workflow]\nname = \"t\"\n[[rules]]\nname = \"a\"\n\
+             output = [\"out.txt\"]\nchecksum = \"md5\"\nshell = \"true\"\n",
+            "a",
+        );
+        let memo = ContentHashMemo::new();
+        // Populate the memo with the file's sha256 (as an output manifest
+        // would).
+        let sha_rule = rule_from(
+            "[workflow]\nname = \"t\"\n[[rules]]\nname = \"a\"\n\
+             output = [\"out.txt\"]\nshell = \"true\"\n",
+            "a",
+        );
+        let _ = collect_output_manifest(&sha_rule, dir.path(), &HashMap::new(), 64, Some(&memo));
+        assert_eq!(memo.len(), 1, "sha256 population precondition");
+
+        // The md5 rule hashes fresh: the value is a real md5 of the
+        // content, NOT the memoized sha256 string — and it leaves no new
+        // memo entry (the memo stays sha256-only).
+        let entries = collect_output_checksums(
+            &rule,
+            dir.path(),
+            &HashMap::new(),
+            Some(&memo),
+            MANIFEST_HASH_MAX_BYTES,
+        );
+        assert!(entries[0].1.starts_with("md5:"));
+        let expected = crate::executor::checkpoint::hash_file_with_algorithm(
+            &dir.path().join("out.txt"),
+            crate::executor::checkpoint::OutputChecksumAlgorithm::Md5,
+        )
+        .unwrap();
+        assert_eq!(entries[0].1, expected);
+        assert_eq!(memo.len(), 1, "md5 never populates the memo");
+    }
+
+    #[test]
+    fn provenance_above_the_reuse_cap_hashes_fresh_without_a_cap() {
+        // Above the manifest cap there is no memoized digest: provenance
+        // hashes the file fresh with NO size cap (the pre-OPT-04 contract
+        // is unchanged) and records no memo entry for it.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("big.bin"), [0u8; 64]).unwrap();
+        let rule = rule_from(
+            "[workflow]\nname = \"t\"\n[[rules]]\nname = \"a\"\n\
+             output = [\"big.bin\"]\nshell = \"true\"\n",
+            "a",
+        );
+        let memo = ContentHashMemo::new();
+        let entries = collect_output_checksums(&rule, dir.path(), &HashMap::new(), Some(&memo), 8);
+        let expected =
+            crate::executor::checkpoint::compute_file_checksum(&dir.path().join("big.bin"))
+                .unwrap();
+        assert_eq!(entries[0].1, expected);
+        assert!(memo.is_empty(), "an over-cap digest never enters the memo");
+    }
+
+    /// The OPT-04 ordering property: provenance collection runs on the
+    /// blocking pool and takes NO checkpoint mutex, so a completion's
+    /// hashing cannot pause other completions behind the checkpoint lock
+    /// (the acceptance's "no longer pauses completions behind output
+    /// hashing"). The collection must finish while another task holds the
+    /// checkpoint lock for longer than hashing could take.
+    #[tokio::test]
+    async fn provenance_collection_does_not_wait_for_the_checkpoint_lock() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        // 8 MiB — enough that a fresh hash costs real milliseconds.
+        std::fs::write(dir.path().join("out.bin"), vec![7u8; 8 * 1024 * 1024]).unwrap();
+        let rule = rule_from(
+            "[workflow]\nname = \"t\"\n[[rules]]\nname = \"a\"\n\
+             output = [\"out.bin\"]\nshell = \"true\"\n",
+            "a",
+        );
+        let checkpoint = Arc::new(tokio::sync::Mutex::new(
+            crate::executor::CheckpointState::new(),
+        ));
+
+        // Hold the checkpoint lock for 500 ms — longer than hashing 8 MiB.
+        let ck = checkpoint.clone();
+        let holder = tokio::spawn(async move {
+            let _guard = ck.lock().await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await; // let the holder win the lock
+
+        let memo = Arc::new(ContentHashMemo::new());
+        let started = Instant::now();
+        let entries = collect_output_checksums_async(
+            rule,
+            dir.path().to_path_buf(),
+            HashMap::new(),
+            Some(memo),
+            MANIFEST_HASH_MAX_BYTES,
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].1.starts_with("sha256:"),
+            "collection must produce real digests"
+        );
+        assert!(
+            elapsed < Duration::from_millis(400),
+            "collection completed in {elapsed:?} while the checkpoint lock was held for 500 ms — \
+             it must not serialize behind the checkpoint mutex"
+        );
+        holder.await.unwrap();
     }
 }

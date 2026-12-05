@@ -296,6 +296,7 @@ fn local_run_and_backend_run_produce_same_checkpoint_semantics() {
                 dir_b.path(),
                 &values,
                 &oxo_flow_core::storage::StorageResolver::with_local(),
+                None,
             )
             .unwrap()
         {

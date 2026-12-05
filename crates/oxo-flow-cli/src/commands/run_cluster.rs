@@ -48,6 +48,12 @@ pub(crate) struct ClusterProvenance {
     recorded: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     rules_hashed: std::sync::Mutex<HashSet<String>>,
     pending: tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// In-run content-hash memo (issue #1520 OPT-04): created WITH this
+    /// run's provenance state and dropped with it — one artifact is read
+    /// at most once per run across the settle-time output manifest,
+    /// provenance digests, and the twice-invoked fold input snapshot.
+    /// Never shared across runs.
+    content_memo: std::sync::Arc<oxo_flow_core::executor::content_hash_memo::ContentHashMemo>,
 }
 
 impl ClusterProvenance {
@@ -57,6 +63,9 @@ impl ClusterProvenance {
             recorded: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             rules_hashed: std::sync::Mutex::new(HashSet::new()),
             pending: tokio::sync::Mutex::new(Vec::new()),
+            content_memo: std::sync::Arc::new(
+                oxo_flow_core::executor::content_hash_memo::ContentHashMemo::new(),
+            ),
         }
     }
 
@@ -539,6 +548,11 @@ async fn schedule_output_records(args: &ClusterRunArgs<'_>, rule: &Rule, rule_na
     let recorded = args.provenance.recorded.clone();
     let count = args.provenance.requested;
     let rule_name = rule_name.to_string();
+    // OPT-04 (issue #1520): the manifest digests populate this run's memo;
+    // the sha256 provenance pass below reuses them instead of re-reading
+    // every output (md5 always hashes fresh).
+    let content_memo = args.provenance.content_memo.clone();
+    let reuse_cap = oxo_flow_core::executor::checkpoint::output_manifest_hash_max_bytes();
     let handle = tokio::spawn(async move {
         // File I/O off the async workers: outputs are routinely tens of GB.
         let (manifest, entries) = match tokio::task::spawn_blocking(move || {
@@ -546,13 +560,16 @@ async fn schedule_output_records(args: &ClusterRunArgs<'_>, rule: &Rule, rule_na
                 &rule,
                 &workdir,
                 &wildcard_scope,
-                oxo_flow_core::executor::checkpoint::output_manifest_hash_max_bytes(),
+                reuse_cap,
+                Some(&content_memo),
             );
             let entries = if wants_checksums {
                 oxo_flow_core::executor::output_checksums::collect_output_checksums(
                     &rule,
                     &workdir,
                     &wildcard_scope,
+                    Some(&content_memo),
+                    reuse_cap,
                 )
             } else {
                 Vec::new()
@@ -625,6 +642,37 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     // OPT-02). Sidecars land beside this checkpoint, on the same shared
     // filesystem the jobs write their outputs to.
     let output_tails = oxo_flow_core::executor::TailCapture::from_env(args.workdir);
+    // OPT-04 (issue #1520): the completed rule's input manifest is
+    // snapshotted BEFORE the checkpoint mutex (and on the blocking pool) —
+    // it used to hash inputs inline while the lock was held, twice per
+    // record (settle hook + post-run fold). This run's memo makes the
+    // second fold a stat-only resolution with no second read.
+    let input_manifest = if record.status == JobStatus::Success {
+        match args.config.get_rule(&record.rule) {
+            Some(rule) => match oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
+                rule,
+                args.workdir,
+                args.wildcard_values,
+                &crate::commands::run_preview::storage_resolver(),
+                Some(args.provenance.content_memo.clone()),
+            )
+            .await
+            {
+                Ok(manifest) => manifest,
+                Err(e) => {
+                    tracing::warn!(
+                        rule = %record.rule,
+                        error = %e,
+                        "could not snapshot inputs of completed rule — no input manifest recorded (later runs may re-execute it)"
+                    );
+                    None
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
     let mut ck = args.checkpoint.lock().await;
     match record.status {
         JobStatus::Success => {
@@ -648,15 +696,8 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
             };
             ck.record_run(record, &output_tails);
             ck.mark_completed(&record.rule, benchmark);
-            if let Some(rule) = rule
-                && let Ok(Some(manifest)) =
-                    oxo_flow_core::executor::checkpoint::snapshot_input_manifest(
-                        rule,
-                        args.workdir,
-                        args.wildcard_values,
-                        &crate::commands::run_preview::storage_resolver(),
-                    )
-            {
+            // Snapshotted before the lock was taken (OPT-04, issue #1520).
+            if let Some(manifest) = input_manifest {
                 ck.record_input_manifest(&record.rule, manifest);
             }
             // Output records (issue #1093 F1 + #1426): the always-on output
