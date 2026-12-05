@@ -137,7 +137,7 @@ All required checks must pass:
 - [x] `truthset-stamp` (BioType truth-set evidence is reproducible from its stamped commit)
 - [x] `secrets` scan
 - [x] `docs` build (rustdoc with warnings denied)
-- [x] `docs-lint` (MD032 blank-line-before-list gate)
+- [x] `docs-lint` (MD032 blank-line-before-list + MD056 table-column-count gate over `docs/guide/src/**/*.md` and the root `README.md`/`ROADMAP.md`/`AGENTS.md`; pinned markdownlint-cli2, rules config `docs/md032-md056.jsonc`)
 - [x] `frontend-lint` (eslint + `tsc -b` SPA typecheck)
 - [x] `eval-tests` (deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene)
 - [x] `eval-lint`
@@ -238,6 +238,17 @@ and confirm the matching scenario turns red before reverting.
 - Build locally: `cd docs/guide && mkdocs serve`
 - API docs: `cargo doc --workspace --open`
 - When CLI behavior changes, update the corresponding command reference page
+
+The docs build is a hard gate (issue #1520 OPT-16): `mkdocs.yml` sets
+`strict: true`, so broken relative links, dead anchors, and bad nav entries
+abort the build everywhere — locally, the PR CI `docs-strict` job
+(`mkdocs build --strict` with the same pinned `docs/guide/requirements.txt`
+toolchain the `deploy-pages` mike job installs), and the main-branch deploy
+itself. Markdown structure is gated separately by `make docs-lint`
+(MD032 + MD056 over the guide tree and the root `README.md`/`ROADMAP.md`/
+`AGENTS.md`): a merged `||` table row silently drops the extra cells in
+every renderer, which is how a whole ROADMAP maturity row once stopped
+rendering.
 
 The header version/stars widget is rendered **at build time** from
 `extra.source` (see `overrides/partials/source.html` and the `Inject docs

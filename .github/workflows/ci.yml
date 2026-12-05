@@ -442,8 +442,8 @@ jobs:
       # main-branch deploy job, so a PR could merge a docs list error and turn
       # main red ("reference/ai-eval.md" did). Same pinned invocation through
       # the shared make target; the rules config is committed at
-      # docs/md032.jsonc.
-      - name: Lint docs lists (MD032)
+      # docs/md032-md056.jsonc (#1520 OPT-16 added MD056 and the root docs).
+      - name: Lint docs lists (MD032 + MD056)
         run: make docs-lint
 
       # Mirrors `make bench-docs-check`: the generated BENCHMARKS.md inventory
@@ -2382,6 +2382,39 @@ jobs:
       - name: Deploy smoke suite
         run: bash scripts/deploy-smoke.sh
 
+  # ─── Docs gate: strict MkDocs build on every PR ────────────────────────────
+  docs-strict:
+    name: Docs strict build (mkdocs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docs/guide/requirements.txt
+
+      # The SAME pinned install the deploy-pages mike job uses
+      # (docs/guide/requirements.txt: mkdocs-material==9.8.0, mike==2.2.0),
+      # so a PR validates the exact toolchain that will later deploy.
+      - name: Install MkDocs Material
+        run: pip install -r docs/guide/requirements.txt
+
+      # #1520 OPT-16: docs warnings (broken relative links/anchors, dead nav
+      # entries) used to surface only as a failed main-branch deploy — no
+      # strict build ran on PRs. mkdocs.yml also sets `strict: true`, so the
+      # mike deploy is strict too; the explicit flag here keeps the gate
+      # visible even if that config key is ever removed. The 2026-12 docs
+      # cleanup verified this build passes by hand; this job (plus the
+      # docs-lint MD056 root-docs scope) makes recurrence unmergeable.
+      - name: Build docs strictly
+        run: mkdocs build --strict
+        working-directory: docs/guide
+
   # ─── Deploy GitHub Pages (landing page + MkDocs documentation) ─────────────
   deploy-pages:
     name: Deploy versioned documentation (mike)
@@ -2417,8 +2450,9 @@ jobs:
       # markdown invariant (AGENTS.md "Markdown lists") — gated here and, since
       # #1385, in the Test job too (a PR that broke it used to turn main red
       # only after merge). One definition: the shared make target, whose rules
-      # config is the committed docs/md032.jsonc.
-      - name: Lint docs lists (MD032)
+      # config is the committed docs/md032-md056.jsonc (#1520 OPT-16 added
+      # MD056 and the root README/ROADMAP/AGENTS files).
+      - name: Lint docs lists (MD032 + MD056)
         run: make docs-lint
 
       - name: Configure git identity (mike pushes the gh-pages branch)
