@@ -4429,7 +4429,16 @@ only the affected rules and their downstream re-execute. See
 Input changes are detected the same way — glob, directory, and plain-file
 inputs are compared against the recorded manifests, and changed inputs
 re-execute the affected rules (see
-<a href="../run/#input-changes-and-manifest-invalidation">Input changes and manifest invalidation</a>).</p>
+<a href="../run/#input-changes-and-manifest-invalidation">Input changes and manifest invalidation</a>).
+Cross-run detection is unaffected by the per-run content-hash memo
+(issue #1520): resume recomputes fresh hashes for the current file set and
+compares them with the recorded ones, so a rule whose inputs were rewritten
+re-executes. One mid-run guarantee is weaker than earlier releases — a
+rewrite preserving BOTH size and nanosecond mtime is no longer caught by a
+rule's own post-run re-check within the same run (files ≤ 64 MiB; see the
+documented limitation in
+<a href="../run/#input-changes-and-manifest-invalidation">run</a>) — and the memo never
+carries hashes across runs, including across <code>resume</code> boundaries.</p>
 <p><code>resume</code> passes no CLI config overrides, so the effective config is the
 workflow's defaults. When the original run carried overrides (its recorded
 config snapshot differs), the resumed run prints a <strong>Config drift</strong> warning
