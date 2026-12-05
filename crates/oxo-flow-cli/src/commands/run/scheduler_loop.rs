@@ -427,10 +427,15 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     // only matters under contention — with free slots everything submits
     // immediately and the relative order is unchanged.
     const AGING_STEP: i32 = 1;
+    // OPT-03 (issue #1520): post-child bookkeeping runs under its own
+    // bounded limiter (same width as -j) and reports child exits to the run
+    // loop, which frees the scheduler's running-count slot at child exit
+    // instead of at task return.
+    let bookkeeping = Arc::new(tokio::sync::Semaphore::new(jobs.max(1)));
+    let exited_children: std::sync::Arc<tokio::sync::Mutex<Vec<String>>> = Default::default();
     let task_ctx = Arc::new(TaskContext {
         executor: executor.clone(),
         checkpoint: checkpoint.clone(),
-        checkpoint_path: checkpoint_path.to_path_buf(),
         workdir_actual: workdir_actual.clone(),
         task_run_log: Arc::clone(run_log),
         sensitive_values: sensitive_values.to_vec(),
@@ -445,6 +450,8 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         provenance,
         is_tty,
         semaphore: semaphore.clone(),
+        bookkeeping: bookkeeping.clone(),
+        exited_children: exited_children.clone(),
         webhook: config.webhook.clone(),
         workflow_name: config.workflow.name.clone(),
     });
@@ -495,6 +502,12 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     // attaches the detail so a terminal breach is never silent.
     let mut cost_breach: Option<oxo_flow_core::cost_budget::CostAccrual> = None;
 
+    // OPT-03 stage 2 (issue #1520): terminal records persist through the
+    // dispatch-batch save, this debounce window, and the final settle save.
+    const TERMINAL_FLUSH_K: usize = 16;
+    const TERMINAL_FLUSH_T: std::time::Duration = std::time::Duration::from_millis(250);
+    let mut last_terminal_save = std::time::Instant::now();
+
     // ---- main event loop -------------------------------------------------
 
     // Termination signals (audit C14): SIGINT/SIGTERM/SIGHUP stop the run
@@ -514,6 +527,44 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     });
 
     loop {
+        // OPT-03 (issue #1520 stage 1): free the scheduler's running-count
+        // slot for every rule whose CHILD exited but whose task is still
+        // bookkeeping. Status stays Running — dependents are admitted only
+        // by `sched.mark_completed`, which fires after the task returned, so
+        // the dispatch cap turns the slot over without changing the
+        // crash-ordering contract.
+        for exited in exited_children.lock().await.drain(..) {
+            sched.mark_child_exited(&exited);
+        }
+        // OPT-03 stage 2: debounced terminal flush. Terminal records buffer
+        // in memory (task paths no longer save per rule); a dispatch-batch
+        // save covers them when children are about to start, and this flush
+        // bounds the window to K completions / T ms when nothing dispatches
+        // (a long join wait, a parked run). Losing a terminal save costs
+        // re-execution on resume — the existing contract.
+        let flush_owed = {
+            let ck = checkpoint.lock().await;
+            let dirty = ck.dirty_count();
+            dirty > 0
+                && (dirty >= TERMINAL_FLUSH_K || last_terminal_save.elapsed() >= TERMINAL_FLUSH_T)
+        };
+        if flush_owed {
+            let ticket = {
+                let ck = checkpoint.lock().await;
+                ck.stage_save(checkpoint_path)
+            };
+            match ticket {
+                Ok(ticket) => {
+                    if let Err(e) = ticket.commit().await {
+                        tracing::warn!("Failed to flush checkpoint (debounced): {e}");
+                    } else {
+                        last_terminal_save = std::time::Instant::now();
+                    }
+                }
+                Err(e) => tracing::warn!("Failed to stage checkpoint flush: {e}"),
+            }
+        }
+
         // #843 disk-pressure gate — measure BEFORE any dispatch decision so
         // a floor crossing narrates once (crossing dedup inside the monitor)
         // and enforces its policy this round.
@@ -762,6 +813,25 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             }
         }
 
+        // OPT-03 (issue #1520) dispatch shape: pass 1 does the blocked-rule
+        // accounting and marks the whole batch running in memory; ONE durable
+        // save then covers the batch's running marks AND every terminal
+        // record buffered since the last save; pass 2 spawns the children.
+        // The durable write happens BEFORE any child of the batch starts
+        // (issue #685 ask 3 / #1083): a crash from here on leaves an honest
+        // in-flight set, and a FAILED save aborts dispatch fail-closed — a
+        // warning would let children run whose in-flight marks never reached
+        // disk. Because the save also persists the buffered terminal records
+        // of the previous round, a steady-state round costs one whole-state
+        // write instead of two (one per terminal + one per spawn mark).
+        struct SpawnPlan {
+            rule_name: String,
+            rule: oxo_flow_core::rule::Rule,
+            instance_bindings: HashMap<String, String>,
+            rule_caption: Option<String>,
+            when_gated_off: bool,
+        }
+        let mut spawn_batch: Vec<SpawnPlan> = Vec::new();
         for rule_name in &to_submit {
             // Skip rules blocked by a failed — or no-output-skipped — upstream
             // dependency. Optional rules are exempt: they evaluate their own
@@ -840,36 +910,9 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
 
             submitted.insert(rule_name.clone());
             sched.mark_running(rule_name);
-            // Spawn-time persistence (issue #685, ask 3): the checkpoint's
-            // running set is written when the rule actually enters flight,
-            // so a crashed run leaves an honest record for the next start.
-            {
-                let mut ck = checkpoint.lock().await;
-                ck.mark_running(rule_name);
-                if let Err(e) = ck.save_to_file_async(checkpoint_path).await {
-                    tracing::warn!("Failed to save checkpoint (running mark): {e}");
-                }
-            }
-            running_since.insert(rule_name.clone(), std::time::Instant::now());
-
-            // ---- spawn task via execute_rule_task (task.rs) -----
             let Some(rule) = config.get_rule(rule_name).cloned() else {
                 anyhow::bail!("rule '{rule_name}' not found in workflow");
             };
-            let instance_bindings = config.instance_bindings(rule_name);
-            progress.set_message(format!("executing {}", rule_name));
-            if !is_tty {
-                progress_narrate(
-                    format_args!("  {} {}", "Running:".bold().cyan(), rule_name),
-                    run_log,
-                );
-            }
-            emit_execution_event(oxo_flow_core::executor::ExecutionEvent::RuleStarted {
-                rule: rule_name.clone(),
-                command: None,
-            });
-
-            let typed_config = config.config.clone();
             let rule_caption = config.get_rule(rule_name).and_then(|r| {
                 oxo_flow_core::executor::process::rule_report_caption(r, workdir_actual.as_ref())
             });
@@ -885,6 +928,85 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                             Some(workdir_actual.as_ref().as_path()),
                         )
                 });
+            spawn_batch.push(SpawnPlan {
+                rule_name: rule_name.clone(),
+                rule,
+                instance_bindings: config.instance_bindings(rule_name),
+                rule_caption,
+                when_gated_off,
+            });
+        }
+
+        if !spawn_batch.is_empty() {
+            let ticket = {
+                let mut ck = checkpoint.lock().await;
+                for plan in &spawn_batch {
+                    ck.mark_running(&plan.rule_name);
+                }
+                ck.stage_save(checkpoint_path)
+            };
+            match ticket {
+                Ok(ticket) => {
+                    if let Err(e) = ticket.commit().await {
+                        // Fail closed (#685/#1083): children whose running
+                        // marks (and predecessors' terminal records) never
+                        // reached disk must not start under a checkpoint
+                        // that would claim they never ran. Abort dispatch;
+                        // a resume from the last durable state re-runs
+                        // everything this run has done since.
+                        progress.finish_and_clear();
+                        json_summary.emit(
+                            "failed",
+                            &RunCounts {
+                                succeeded: success_count.load(std::sync::atomic::Ordering::Relaxed),
+                                skipped: skipped_count.load(std::sync::atomic::Ordering::Relaxed),
+                                failed: fail_count.load(std::sync::atomic::Ordering::Relaxed),
+                                non_required_failed: non_required_fail_count
+                                    .load(std::sync::atomic::Ordering::Relaxed),
+                                blocked: blocked.lock().await.len(),
+                            },
+                            vec![],
+                        );
+                        anyhow::bail!(
+                            "dispatch aborted: the running-mark save failed and in-flight \
+                             state would not survive a crash ({e}); nothing new was started — \
+                             fix the checkpoint write (disk full? permissions?) and resume"
+                        );
+                    }
+                    last_terminal_save = std::time::Instant::now();
+                }
+                Err(e) => {
+                    progress.finish_and_clear();
+                    json_summary.emit("failed", &RunCounts::default(), vec![]);
+                    anyhow::bail!("dispatch aborted: could not stage the running-mark save ({e})");
+                }
+            }
+        }
+
+        for plan in spawn_batch {
+            let SpawnPlan {
+                rule_name,
+                rule,
+                instance_bindings,
+                rule_caption,
+                when_gated_off,
+            } = plan;
+            running_since.insert(rule_name.clone(), std::time::Instant::now());
+
+            // ---- spawn task via execute_rule_task (task.rs) -----
+            progress.set_message(format!("executing {}", rule_name));
+            if !is_tty {
+                progress_narrate(
+                    format_args!("  {} {}", "Running:".bold().cyan(), rule_name),
+                    run_log,
+                );
+            }
+            emit_execution_event(oxo_flow_core::executor::ExecutionEvent::RuleStarted {
+                rule: rule_name.clone(),
+                command: None,
+            });
+
+            let typed_config = config.config.clone();
             let task_rule_name = rule_name.clone();
             let handle = join_set.spawn(execute_rule_task(
                 TaskInvocation {

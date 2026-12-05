@@ -67,10 +67,18 @@ pub fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
 /// the recovered-workflow writer, and any future caller without each
 /// re-deriving the fsync/rename order.
 pub fn publish_staged(content: &str, path: &Path, tmp_path: &Path) -> std::io::Result<()> {
+    publish_staged_bytes(content.as_bytes(), path, tmp_path)
+}
+
+/// The byte-slice body of [`publish_staged`]: identical write + fsync +
+/// rename + parent-fsync discipline for already-serialized bytes. The
+/// checkpoint save (issue #1520 OPT-03) serializes compact JSON into a
+/// `Vec<u8>` so the staged write never re-copies through a `String`.
+pub fn publish_staged_bytes(content: &[u8], path: &Path, tmp_path: &Path) -> std::io::Result<()> {
     let result = (|| -> std::io::Result<()> {
         use std::io::Write as _;
         let mut f = std::fs::File::create(tmp_path)?;
-        f.write_all(content.as_bytes())?;
+        f.write_all(content)?;
         f.sync_all()?;
         drop(f);
         std::fs::rename(tmp_path, path)?;

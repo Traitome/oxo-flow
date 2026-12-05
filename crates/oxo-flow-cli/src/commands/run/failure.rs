@@ -470,6 +470,20 @@ pub(crate) async fn handle_run_failure_abort(
 
     // The plain-failure abort: emit the summary BEFORE returning,
     // mirroring the keep-going path's document (issue #142 H6).
+    //
+    // Final checkpoint flush first (issue #1520 OPT-03 stage 2): terminal
+    // records buffer in memory under the debounced-save protocol, and the
+    // whole point of the fail-fast abort is that resume sees exactly which
+    // rule died — the failing rule's record must reach disk before the
+    // process exits this path.
+    {
+        let ck = ctx.checkpoint.lock().await;
+        if ck.dirty_count() > 0
+            && let Err(e) = ck.save_to_file(ctx.checkpoint_path)
+        {
+            tracing::warn!(error = %e, "failed to write the final checkpoint save on abort");
+        }
+    }
     let ck = ctx.checkpoint.lock().await;
     ctx.json_summary.emit(
         "failed",

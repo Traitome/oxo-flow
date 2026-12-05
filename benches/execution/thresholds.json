@@ -39,12 +39,20 @@
       "note": "OPT-02 acceptance: per-rule cost of the noisy chain must stay within ~2x the quiet chain at N=1000 (measured 56.56 ms vs 48.13 ms quiet = 1.18x on the OPT-02 evidence host; the pin is ~2x quiet plus same-host noise)."
     },
     {
-      "id": "opt03-quiet-per-rule-wall-EXAMPLE-DISABLED",
+      "id": "opt03-quiet-per-rule-wall",
       "type": "per_rule_ms_max",
       "cell": "chain-quiet-N1000",
-      "max_ms": 100,
-      "enabled": false,
-      "note": "OPT-03 hook (checkpoint write amplification): pin from the OPT-01 baseline and tighten as the batching/journal work lands."
+      "max_ms": 25,
+      "enabled": true,
+      "note": "OPT-03 acceptance (issue #1520): the checkpoint write protocol (compact JSON + one ordered writer + dispatch-batch saves) plus the WorkflowDag eager-error fix brought chain-quiet-N1000 from 44.49 to 16.61 ms/rule on the OPT-03 evidence host (ratio N1000/N100 1.77 -> 1.05, per the committed AFTER-session JSON). The pin is measured x ~1.55 hosted-runner headroom; evaluating this assertion against the OPT-01/OPT-02 baseline files FAILS by contract (their 50.39/48.13 ms predate the fix)."
+    },
+    {
+      "id": "opt03-quiet-checkpoint-bytes",
+      "type": "checkpoint_bytes_max",
+      "cell": "chain-quiet-N1000",
+      "max_bytes": 1400000,
+      "enabled": true,
+      "note": "OPT-03: compact JSON snapshots pin the quiet N=1000 checkpoint at 0.91 MB (pretty was 1.24 MB); the pin is measured x ~1.5. Whole-run write VOLUME (bytes per executed rule) is the fuller metric — traced at 563 KB/rule vs 1469 KB/rule before, growth exponent ~1.0 (see results/…-opt03-isolation.md); the harness records final footprint, not issued bytes."
     },
     {
       "id": "opt04-bigfile-per-rule-wall-EXAMPLE-DISABLED",

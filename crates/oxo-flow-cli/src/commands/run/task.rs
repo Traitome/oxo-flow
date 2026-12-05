@@ -31,7 +31,6 @@ pub(crate) fn render_benchmark_json(
 pub(crate) struct TaskContext {
     pub executor: Arc<LocalExecutor>,
     pub checkpoint: Arc<Mutex<CheckpointState>>,
-    pub checkpoint_path: PathBuf,
     pub workdir_actual: Arc<PathBuf>,
     pub task_run_log: SharedRunLog,
     pub sensitive_values: Vec<String>,
@@ -46,6 +45,20 @@ pub(crate) struct TaskContext {
     pub provenance: bool,
     pub is_tty: bool,
     pub semaphore: Arc<tokio::sync::Semaphore>,
+    /// Post-child bookkeeping limiter (issue #1520 OPT-03 stage 1): the -j
+    /// permit is released when the child exits, so the post-run manifest /
+    /// checkpoint work of one rule must not consume another rule's dispatch
+    /// slot — but it is still bounded, independently of -j, so hashing
+    /// concurrency cannot multiply past the run's own width.
+    pub bookkeeping: Arc<tokio::sync::Semaphore>,
+    /// Rules whose CHILD process has exited (or never spawned) but whose task
+    /// is still bookkeeping. The run loop drains this each round into
+    /// `SchedulerState::mark_child_exited`, freeing the -j dispatch slot at
+    /// child exit instead of at task return. Status stays `Running` (the
+    /// terminal verdict still lands through `sched.mark_completed` after the
+    /// task returns), so dependents are never admitted early — the
+    /// crash-ordering invariant is unchanged.
+    pub exited_children: Arc<Mutex<Vec<String>>>,
     /// Per-rule webhook dispatch (`rule_completed`/`rule_failed`, issue
     /// #1013 H1): `None` when the workflow has no `[webhook]` table — the
     /// client filters unsubscribed events, so `Some` configs that only
@@ -77,7 +90,7 @@ pub(crate) async fn execute_rule_task(
     let wildcard_values = inv.wildcard_values;
     let typed_config = inv.typed_config;
 
-    let _permit = ctx.semaphore.acquire().await;
+    let permit = ctx.semaphore.acquire().await;
 
     // Snapshot the input file set BEFORE execution (issue #72):
     // the manifest records what the rule is about to consume, so
@@ -127,6 +140,17 @@ pub(crate) async fn execute_rule_task(
         .executor
         .execute_rule_with_bindings(&rule, &wildcard_values, &typed_config, &instance_bindings)
         .await;
+
+    // The child exited (or never spawned): free the -j permit AND — via the
+    // exited set the run loop drains into
+    // `SchedulerState::mark_child_exited` — the scheduler's running-count
+    // slot, BEFORE any post-run bookkeeping (issue #1520 OPT-03 stage 1).
+    // Everything below (input re-snapshot, output manifests, checkpoint
+    // record) runs under the bounded bookkeeping limiter instead of holding
+    // a dispatch slot.
+    drop(permit);
+    ctx.exited_children.lock().await.push(rule_name.clone());
+    let _bookkeeping_permit = ctx.bookkeeping.acquire().await;
 
     match result {
         Ok(mut record) => {
@@ -389,9 +413,15 @@ pub(crate) async fn execute_rule_task(
                             .fetch_add(entries.len(), std::sync::atomic::Ordering::Relaxed);
                     }
                 }
-                if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
-                    tracing::warn!("Failed to save checkpoint: {e}");
-                }
+                // OPT-03 stage 2 (issue #1520): the terminal record stays
+                // in memory — the run loop's dispatch-batch save (or the
+                // debounced flush / final settle save) persists it. A crash
+                // before that flush re-runs this rule on resume (the
+                // existing kill-window contract); its dependents are never
+                // admitted until `sched.mark_completed` fires after this
+                // task returns, and a resumed producer re-run invalidates
+                // them through the freshness gate — never silently trusted.
+                ck.mark_dirty();
                 (
                     rule_name,
                     oxo_flow_core::executor::JobStatus::Success,
@@ -418,9 +448,7 @@ pub(crate) async fn execute_rule_task(
                         record.skip_reason.as_deref().unwrap_or("skipped"),
                     );
                     ck.clear_running(&rule_name);
-                    if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
-                        tracing::warn!("Failed to save checkpoint (skip): {e}");
-                    }
+                    ck.mark_dirty();
                 }
                 if record.skip_reason.as_deref() == Some("optional inputs missing") {
                     // No outputs will exist — block non-optional
@@ -468,9 +496,7 @@ pub(crate) async fn execute_rule_task(
                     } else {
                         ck.mark_completed_quiet(&rule_name);
                     }
-                    if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
-                        tracing::warn!("Failed to save checkpoint: {e}");
-                    }
+                    ck.mark_dirty();
                 }
                 // Surface the executor's skip reason (condition
                 // false, optional inputs missing, outputs
@@ -508,9 +534,7 @@ pub(crate) async fn execute_rule_task(
                 let mut ck = ctx.checkpoint.lock().await;
                 ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
                 ck.mark_failed(&rule_name);
-                if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
-                    tracing::warn!("Failed to save checkpoint: {e}");
-                }
+                ck.mark_dirty();
                 let mut err_msg = format!("rule '{}' failed", rule_name);
                 if let Some(ref stderr) = record.stderr {
                     let trimmed = stderr.trim();
@@ -659,9 +683,7 @@ pub(crate) async fn execute_rule_task(
             let mut ck = ctx.checkpoint.lock().await;
             ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
             ck.mark_failed(&rule_name);
-            if let Err(e) = ck.save_to_file_async(&ctx.checkpoint_path).await {
-                tracing::warn!("Failed to save checkpoint: {e}");
-            }
+            ck.mark_dirty();
             // Narrate unconditionally, matching the executed-failure branch
             // above: the failure is real in either mode, and the abort path
             // (without --keep-going) narrates it again — duplicated there is

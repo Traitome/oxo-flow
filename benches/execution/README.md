@@ -121,8 +121,15 @@ lands its acceptance criterion here:
   sidecar fix: the noisy checkpoint must stay near the quiet baseline plus
   the ≤4 KiB-per-rule inline excerpt, versus ~64–128 MB inline) and
   `per_rule_ms_max` on the same cell (≤ ~2× the quiet chain),
-- OPT-03 → `per_rule_ms_max` / `oxoflow_dir_bytes_max` on the quiet chain
-  (write amplification; hook present, disabled),
+- OPT-03 → `per_rule_ms_max` + `checkpoint_bytes_max` on `chain-quiet-N1000`
+  (ENABLED: compact JSON + one ordered writer + dispatch-batch saves + the
+  `WorkflowDag` eager-error fix; measured 16.61 ms/rule and 0.91 MB on the
+  evidence host, pins at 25 ms / 1.4 MB). Evaluating these against the
+  OPT-01/OPT-02 baseline files FAILS by contract — they predate the fix.
+  Whole-run write VOLUME (KB per executed rule) is traced in
+  `results/…-opt03-isolation.md` (563 KB/rule at N=1000, exponent ~1.0);
+  the harness records final footprint, not issued bytes, so the volume
+  story stays a traced measurement rather than a threshold assertion,
 - OPT-04 → `per_rule_ms_max` on the bigfile chain (per-completion hashing;
   hook present, disabled).
 

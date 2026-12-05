@@ -21,6 +21,13 @@
 //!     banner), the read-only preview degrades, and `status` warns
 //!     (issue #1309; the one direction additive-serde cannot guard itself).
 //!   * checkpoint missing a required field — treated as corrupt → refuses.
+//!   * SIGKILL between a producer's child exit and its persisted terminal
+//!     save (issue #1520 OPT-03 crash-ordering invariant): the dependent is
+//!     never dispatched on a checkpoint that does not prove the producer
+//!     finished, and the resume re-runs the producer first.
+//!   * a failing dispatch-batch running-mark save aborts dispatch fail-closed
+//!     (#685/#1083): no child starts under a checkpoint that cannot persist
+//!     the in-flight set.
 //!
 //! See the `NOT_VALIDATED` list at the bottom for cases that cannot be
 //! exercised in CI.
@@ -464,3 +471,168 @@ fn resume_with_absent_version_marker_still_skips_completed_work() {
 //   * SIGTERM/SIGKILL arriving in the narrow window before signal handlers are
 //     installed (between process exec and `run`'s select). Covered in spirit
 //     by the SIGKILL case (which needs no handler) but not separately pinned.
+
+/// A producer whose post-run bookkeeping is slow enough to open a wide
+/// kill window (issue #1520 OPT-03): the declared 48 MiB input (under the
+/// 64 MiB manifest-hash cap) forces a real sha256 pass in the task's input
+/// re-snapshot after the child exits, so the exit-to-persist window spans
+/// hundreds of milliseconds on any host.
+fn write_slow_bookkeeping_workflow(dir: &Path) {
+    std::fs::write(
+        dir.join("wf.oxoflow"),
+        "[workflow]\nname = \"window\"\n\n\
+         [[rules]]\nname = \"producer\"\ninput = [\"big.bin\"]\noutput = [\"producer.done\"]\n\
+         shell = \"cat big.bin > /dev/null && echo p > producer.done\"\n\n\
+         [[rules]]\nname = \"dependent\"\ninput = [\"producer.done\"]\noutput = [\"dependent.done\"]\n\
+         shell = \"cat producer.done > dependent.done\"\n",
+    )
+    .unwrap();
+    let blob = vec![0u8; 48 * 1024 * 1024];
+    std::fs::write(dir.join("big.bin"), &blob).unwrap();
+}
+
+#[test]
+fn sigkill_between_producer_exit_and_terminal_save_never_trusts_dependent() {
+    // OPT-03 crash-ordering invariant (issue #1520): a dependent is
+    // dispatched only by a durable write that covers its producer's terminal
+    // record, so killing between the producer's child exit and its persisted
+    // save can never leave a trusted dependent behind. On resume the
+    // producer re-runs (the checkpoint still says `running`) and the
+    // dependent runs after it — the outputs are never silently accepted.
+    let dir = tempfile::tempdir().unwrap();
+    write_slow_bookkeeping_workflow(dir.path());
+
+    let mut child = Command::new(workspace_bin("oxo-flow"))
+        .args(["run", "wf.oxoflow", "-j", "2"])
+        .current_dir(dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    // Kill inside the window: producer.done exists on disk (child exited)
+    // while the checkpoint still shows the producer in `running` (terminal
+    // record not yet persisted).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut killed = false;
+    while std::time::Instant::now() < deadline {
+        let p_done = dir.path().join("producer.done").exists();
+        let ck = checkpoint_opt(dir.path());
+        if p_done && has(&ck, "running", "producer") && !has(&ck, "completed_rules", "producer") {
+            signal(&child, "-KILL");
+            killed = true;
+            break;
+        }
+        assert!(
+            !has(&ck, "completed_rules", "dependent"),
+            "dependent must never be dispatched before the producer's terminal \
+             record is durable: {ck}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        killed,
+        "never caught the producer's exit-to-persist window (hashing too fast?)"
+    );
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), None, "must die by SIGKILL: {status:?}");
+
+    // Crash state: the producer has no durable terminal record, and the
+    // dependent has nothing to trust.
+    let ck = checkpoint(dir.path());
+    assert!(
+        !has(&ck, "completed_rules", "producer"),
+        "producer without a durable terminal record must not be completed: {ck}"
+    );
+    assert!(
+        !has(&ck, "completed_rules", "dependent"),
+        "dependent must not be completed: {ck}"
+    );
+    assert!(
+        !dir.path().join("dependent.done").exists(),
+        "dependent must not have started before the producer's terminal record \
+         was durable"
+    );
+
+    // Resume: the producer re-runs, THEN the dependent runs.
+    let out = run_after_lock_release(dir.path(), &[]);
+    assert!(
+        out.status.success(),
+        "resume failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        dir.path().join("producer.done").exists(),
+        "producer must re-run on resume"
+    );
+    assert!(
+        dir.path().join("dependent.done").exists(),
+        "dependent must run after the resumed producer"
+    );
+}
+
+#[test]
+fn failing_running_mark_save_aborts_dispatch_fail_closed() {
+    // OPT-03 fail-closed contract (#685/#1083, issue #1520): the
+    // dispatch-batch running-mark save is the write that makes a crash
+    // honest. If it cannot persist, NO child of that batch starts — a
+    // warning would let children run under a checkpoint that claims they
+    // never ran.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        "[workflow]\nname = \"closed\"\n\n\
+         [[rules]]\nname = \"poison\"\noutput = [\"poison.done\"]\n\
+         shell = \"if [ ! -f poison.done ]; then chmod 555 .oxo-flow; fi; echo p > poison.done\"\n\n\
+         [[rules]]\nname = \"dependent\"\ninput = [\"poison.done\"]\noutput = [\"dependent.done\"]\n\
+         shell = \"cat poison.done > dependent.done\"\n",
+    )
+    .unwrap();
+
+    // The poison rule's shell makes .oxo-flow read-only before exiting, so
+    // the dependent's dispatch-batch save (which also carries the poison
+    // rule's terminal record) cannot stage its file.
+    let out = run(dir.path(), &[]);
+    assert!(
+        !out.status.success(),
+        "the run must abort when the running-mark save fails"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("running-mark save failed"),
+        "abort must name the failing running-mark save: {stderr}"
+    );
+    assert!(
+        !dir.path().join("dependent.done").exists(),
+        "the dependent must never start under a checkpoint that cannot persist \
+         in-flight marks"
+    );
+    let ck = checkpoint(dir.path());
+    assert!(
+        !has(&ck, "completed_rules", "dependent"),
+        "dependent must not be recorded completed: {ck}"
+    );
+
+    // Restore the directory. The producer's terminal was never durable, so
+    // the resume re-runs it (its shell skips the chmod because poison.done
+    // already exists), and the dependent finally runs.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            dir.path().join(".oxo-flow"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let out = run_after_lock_release(dir.path(), &[]);
+    assert!(
+        out.status.success(),
+        "resume failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        dir.path().join("dependent.done").exists(),
+        "the dependent must run once the checkpoint is writable again"
+    );
+}
