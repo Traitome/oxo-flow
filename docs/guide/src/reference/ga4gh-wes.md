@@ -164,8 +164,8 @@ terminal record (killed before any rule finished, or never started) carries
 NO stream text at all — never a fabricated one.
 
 `log.stdout` / `log.stderr` resolve through the same gated reader as the
-per-node tail endpoint: a sidecar reference is read stat-first (regular file
-+ exact recorded length); a missing, truncated, oversized, FIFO, or
+per-node tail endpoint: a sidecar reference is read stat-first (a regular
+file of exactly the recorded length); a missing, truncated, oversized, FIFO, or
 otherwise untrusted sidecar degrades to the inline excerpt AND adds an
 explicit `systemLogs` entry naming the degradation. Unknown is never an
 empty success. `log.exit_code` is `0` for `COMPLETE` (the engine attributes
