@@ -2998,6 +2998,10 @@ impl LocalExecutor {
                     &self.config.workdir,
                     wildcard_values,
                     &self.config.storage_resolver,
+                    // Content-cache identities are structural (issue #194
+                    // §2.3) and computed before any output exists — no run
+                    // memo can serve them yet.
+                    None,
                 )
                 .await
                 {
