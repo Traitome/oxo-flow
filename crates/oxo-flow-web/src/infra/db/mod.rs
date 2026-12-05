@@ -310,6 +310,16 @@ pub trait StorageBackend: Send + Sync {
     /// quota reservation has no FK and is released separately by the caller.
     async fn delete_run(&self, id: &str) -> Result<(), String>;
     async fn get_run_pid(&self, id: &str) -> Result<Option<i64>, String>;
+    /// Count the caller-visible run rows grouped by their stored status
+    /// (issue #1526): the WES `service-info` `systemStateCounts` field needs
+    /// aggregate counts, and a bounded page scan presented as a total would
+    /// fabricate them. `user_id: None` counts the whole fleet (admins);
+    /// otherwise only that user's rows — the same visibility scoping the
+    /// cursor list applies.
+    async fn count_runs_by_status(
+        &self,
+        user_id: Option<&str>,
+    ) -> Result<Vec<(String, i64)>, String>;
     async fn list_runs_cursor(
         &self,
         filters: &models::RunFilters,

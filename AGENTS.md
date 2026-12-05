@@ -12,7 +12,7 @@ CHANGE MANAGEMENT: any structural change (new crate, new subcommand, renamed fla
 - `crates/oxo-flow-core`: DAG engine, executor, environment management, config, scheduling, reporting
 - `crates/oxo-flow-ai`: AI companion — provider abstraction, skill system, agent orchestration, MCP
 - `crates/oxo-flow-cli`: CLI binary (`oxo-flow`) — 40 subcommands via clap derive. Agent-facing docs are embedded: `docs/guide/src/SKILL.md` is canonical, `crates/oxo-flow-cli/assets/SKILL.md` is the build-time copy (`make skill-drift` gate, `make sync-skill` refreshes), and `oxo-flow agent-docs` / `init --agent` scaffold `AGENTS.md` + `CLAUDE.md` + `SKILL.md` into a project
-- `crates/oxo-flow-web`: Axum web server + React 19 SPA, 100+ OpenAPI-documented operations across 9 domains
+- `crates/oxo-flow-web`: Axum web server + React 19 SPA, 100+ OpenAPI-documented operations across 10 domains
 - `crates/oxo-flow-desktop`: Native desktop shell (wry + tao) around the embedded web server. EXCLUDED from the workspace (`exclude` in the root Cargo.toml) because tao/wry need GUI toolchains headless CI must not pull in — build it with a separate `cargo build` invocation; its version is kept in lockstep by `scripts/bump-version.sh`. Windows is source-compatible only (not built, not tested — UX-09 decision, see desktop-app.md); `make desktop-smoke` is POSIX-only
 - `editors/vscode`: First-party VS Code extension (`traitome.oxo-flow`) — `.oxoflow` language (TextMate grammar), schema-generated completion/hover data, CLI-backed diagnostics/formatting, and run/dry-run/graph/resume/AI commands. Self-contained npm project (TypeScript, esbuild, **zero runtime dependencies**); its version is kept in lockstep by `scripts/bump-version.sh`. Released as a VSIX attached to every GitHub release and published to Open VSX (`OVSX_PAT`) and the VS Code Marketplace (`VSCE_PAT`) by the `publish-vsix` CI job. Fast gate: `make extension-test`; headless integration tests: `make extension-integration`. Completion/hover data is GENERATED from `docs/schema/oxoflow-v1.schema.json` by `editors/vscode/scripts/generate-completions.mjs` — after schema changes run `npm run generate` in that directory (CI drift-checks the committed output)
 - `examples/`: Reference `.oxoflow` (TOML-based) pipeline files
@@ -107,7 +107,7 @@ cd frontend && npm run build   # Outputs to crates/oxo-flow-web/static/
 
 ### Web Module Structure
 
-The web crate uses a domain-driven modular monolith with 9 domains:
+The web crate uses a domain-driven modular monolith with 10 domains:
 
 - `domains/workflow/` — Pipeline parsing, validation, DAG building, formatting
 - `domains/execution/` — Run lifecycle, diagnostics engine (31 patterns), retry logic
@@ -118,6 +118,7 @@ The web crate uses a domain-driven modular monolith with 9 domains:
 - `domains/dag/` — DAG-specific types and operations
 - `domains/chat/` — Real-time chat and SSE streaming
 - `domains/clusters/` — Cluster scheduler submission and monitoring
+- `domains/ga4gh/` — GA4GH WES 1.1.0 surface, stage 1 (six core run operations under `/ga4gh/wes/v1/...`; `OXO-FLOW` is the only accepted `workflow_type`; `ListTasks`/`GetTask` are stage 2 — see `docs/guide/src/reference/ga4gh-wes.md`)
 
 Each domain follows: `types.rs` (data) → `service.rs` (pure logic) → `handlers.rs` (HTTP adapters).
 

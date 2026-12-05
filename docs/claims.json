@@ -519,7 +519,7 @@
         {
           "path": "docs/guide/src/vision.md",
           "contains": "{paths} OpenAPI paths / {operations} operations",
-          "not_contains": ["91 OpenAPI paths", "94 OpenAPI paths", "106 operations", "109 operations"]
+          "not_contains": ["91 OpenAPI paths", "94 OpenAPI paths", "106 operations", "109 operations", "97 OpenAPI paths", "112 operations"]
         },
         {
           "path": "README.md",

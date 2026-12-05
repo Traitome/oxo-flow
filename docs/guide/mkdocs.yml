@@ -250,6 +250,7 @@ nav:
       - Reporting System: reference/reporting-system.md
       - Webhooks: reference/webhook.md
       - Web API: reference/web-api.md
+      - GA4GH WES Surface: reference/ga4gh-wes.md
       - Web System Architecture: reference/web-system-architecture.md
       - AI Translation Layer: reference/ai-translation.md
       - AI-Powered CLI: reference/ai-cli.md

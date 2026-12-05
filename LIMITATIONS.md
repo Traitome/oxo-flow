@@ -32,7 +32,13 @@ WDL, and no importers for those formats are currently available.
 ## Unsupported Features
 
 - **No native CWL/WDL import** — There is no built-in importer for Common
-  Workflow Language or Workflow Description Language files.
+  Workflow Language or Workflow Description Language files. This extends to
+  the GA4GH WES server surface (stage 1): `POST /ga4gh/wes/v1/runs` accepts
+  `workflow_type: "OXO-FLOW"` only — a `CWL`/`WDL` submission is refused
+  with a structured `400 UNSUPPORTED_WORKFLOW_TYPE`, never translated (see
+  `docs/guide/src/reference/ga4gh-wes.md`; the surface implements the six
+  core WES 1.1.0 run operations and is explicitly NOT claimed to be
+  WES-compliant).
 - **Nextflow/Snakemake import covers a deterministic subset, not semantic
   parity** — `oxo-flow import` translates the supported constructs in
   `docs/guide/src/commands/import.md` and **hard-fails, naming the construct (with a source line
