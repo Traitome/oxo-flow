@@ -115,6 +115,18 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                     std::process::exit(code);
                 }
             }
+            ProvenanceAction::ExportCrate {
+                checkpoint,
+                profile,
+                output,
+            } => {
+                crate::commands::ro_crate::export_crate_command(
+                    checkpoint,
+                    output,
+                    profile,
+                    global_json,
+                )?;
+            }
         },
         Commands::Audit { action } => match action {
             AuditAction::Verify { export } => {
