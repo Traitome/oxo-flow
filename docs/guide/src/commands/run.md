@@ -1755,6 +1755,25 @@ their outputs rebuild in the same run.
   not detected; use `--rerun` to force. Legacy checkpoints (entries written
   before hashing) keep comparing size+mtime instead of invalidating
   everything once.
+- **Within one run, an artifact is content-read at most once** (issue
+  #1520): a per-run memo keyed by the file's stat identity
+  (device + inode + size + nanosecond mtime) carries the producer's
+  manifest hash to every consumer's input snapshot, the post-run re-check,
+  and `--provenance` — without re-reading the file. This is a **weaker
+  mid-run guarantee than earlier releases**: a rule's post-run input
+  re-snapshot (the check that warns
+  `an input changed while this rule was running`) no longer re-hashes an
+  input whose size AND nanosecond mtime are unchanged since the pre-run
+  snapshot, so a rewrite of a file ≤ 64 MiB that preserves both is **not
+  detected within that run** — earlier releases caught it by re-reading
+  every input after every rule. This is deliberately NOT an extension of
+  the pre-existing > 64 MiB size+mtime policy (that policy concerns
+  cross-run detection); it narrows only the mid-run warning. A rewrite that
+  changes the size or the mtime still creates a new memo identity, hashes
+  fresh, and is detected immediately. Detection across runs is unchanged:
+  the next run computes fresh hashes and re-executes the rule, so stale
+  reuse is never silently trusted. The memo lives for exactly one run —
+  hashes are never carried across runs.
 - Only one glob level is tracked per input pattern; brace-expansion
   patterns (`*.{txt,log}`) are not expanded by the manifest scanner, so
   their matched set is not tracked (the shell still expands them at
@@ -1824,6 +1843,17 @@ cluster settle hook and does **not** require `--provenance` — the previous
 default recorded output digests only when the run was explicitly opted in,
 and never for files above 64 MiB, so a plain run → interrupt → resume
 sequence could reuse a truncated artifact.
+
+That manifest hash is also the one content read an artifact gets per run:
+the producing rule's manifest populates a per-run memo (keyed by size +
+nanosecond mtime identity), so the consumers' input snapshots, the post-run
+re-check, and a same-run `--provenance` pass reuse the digest instead of
+re-reading the file (issue #1520; see the guarantee and its one documented
+exception under
+[Input changes and manifest invalidation](#input-changes-and-manifest-invalidation)).
+Hashes never cross a run boundary, and `--provenance` hashing no longer
+runs under the checkpoint write lock — rule completions record
+pre-computed digests instead of pausing behind one rule's output hashing.
 
 `oxo-flow run` itself keeps the historical size+mtime freshness gate.
 `run --verify-outputs` opts a plain run (for example a retry wrapper) into
