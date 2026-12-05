@@ -514,11 +514,11 @@ pub fn capture_tails(
 
 /// The inline excerpt of a captured stream: at most `bytes` bytes per
 /// stream — the first `bytes`/2 and the last `bytes`/2, joined by the same
-/// `…\n` truncation marker [`crate::executor::checkpoint::stream_tail`]
-/// uses, so a reader can tell a truncated excerpt from a full one. The
-/// content portion never exceeds `bytes` (each half is walked back onto a
-/// UTF-8 character boundary by SHRINKING, so the persisted total is at most
-/// `bytes + 4`).
+/// `…\n` truncation marker the crate-private full-tail cutter
+/// (`checkpoint::stream_tail`) uses, so a reader can tell a truncated
+/// excerpt from a full one. The content portion never exceeds `bytes`
+/// (each half is walked back onto a UTF-8 character boundary by SHRINKING,
+/// so the persisted total is at most `bytes + 4`).
 ///
 /// A stream that fits within `bytes` is kept whole. `bytes == 0` records no
 /// excerpt at all (`None`) — the sidecar still carries the tail.
