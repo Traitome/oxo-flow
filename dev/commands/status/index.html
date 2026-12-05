@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">29</li>
+      <li class="md-source__fact md-source__fact--stars">30</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">29</li>
+      <li class="md-source__fact md-source__fact--stars">30</li>
     </ul>
     
   </div>
@@ -4750,7 +4750,7 @@ carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
 document shape across <code>validate</code>, <code>lint</code>, <code>dry-run</code>, and <code>status</code>.</p>
 <p>The read itself is stat-first and size-capped
-(<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 256 MiB): a path that exists but is
+(<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 64 MiB): a path that exists but is
 not a regular file (a FIFO, socket, or device — opening a writer-less FIFO
 would block forever) is refused without being opened, and a regular file over
 the cap is rejected with its size and the cap named — each as a <code>CHECKPOINT</code>
@@ -4858,6 +4858,24 @@ again (then it regenerates via cascade-up). <code>reentries</code> records check
 re-entry contributions (round, checkpoint rule, group, samples, pairs) so resumes
 replay them deterministically and revoke them when the rule is invalidated
 (see <a href="../../reference/workflow-format/#checkpoint-re-entry">Checkpoint re-entry</a>).</p>
+<p><code>rule_runs</code> records, per rule instance, what the last execution attempt
+actually did: exit code, expanded command, terminal <code>status</code>,
+<code>skip_reason</code>, <code>signal</code>, <code>started_at</code>/<code>finished_at</code>, and the captured
+output tails. Since issue #1520 OPT-02 the inline <code>stdout_tail</code> /
+<code>stderr_tail</code> are bounded <strong>excerpts</strong> — at most 2 KiB per stream
+(first 1 KiB + last 1 KiB, <code>OXO_FLOW_TAIL_EXCERPT_BYTES</code>), joined by a
+<code>…</code> marker — while the full capped tail (<code>OXO_FLOW_OUTPUT_TAIL_BYTES</code>,
+default 64 KiB per stream) lives in a per-run <strong>sidecar</strong> under
+<code>.oxo-flow/rule-logs/</code> beside the checkpoint, referenced by the record's
+<code>stdout_tail_sidecar</code> / <code>stderr_tail_sidecar</code> (a workdir-relative path with
+the instance name percent-encoded, e.g. <code>trim%3Afastq.stderr.tail</code>) plus
+its exact <code>*_tail_sidecar_bytes</code> length. A quiet rule whose output fits the
+excerpt records no sidecar at all; <code>report</code> and the AI surfaces that need
+the whole tail read the sidecar back through a stat-first gate, and a
+missing, non-regular, truncated, or oversized sidecar is reported as
+unknown (the excerpt plus an explicit unavailable note) — never as an
+empty success. Checkpoints written before OPT-02 carry the full tail
+inline and no sidecar reference, and remain readable as-is.</p>
 <p>Every key above is omitted from the JSON when empty — a minimal workflow
 with no <code>[config]</code> section, no temporaries, no when-gates, and no
 re-entries writes a much smaller checkpoint containing only

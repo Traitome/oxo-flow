@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">29</li>
+      <li class="md-source__fact md-source__fact--stars">30</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">29</li>
+      <li class="md-source__fact md-source__fact--stars">30</li>
     </ul>
     
   </div>
@@ -6930,14 +6930,17 @@ instead of being reported up to date (<code>run --verify-outputs</code> applies 
 check to a plain run).
 See <a href="#output-manifests-and-strict-resume-verification">Output manifests and strict resume verification</a>.</p>
 <p>Reading the checkpoint back is stat-first and size-capped
-(<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 256 MiB): a path that exists but is
+(<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 64 MiB): a path that exists but is
 not a regular file — a FIFO, socket, or device, where opening a writer-less
 FIFO would block forever — is refused without being opened, and a regular
 file over the cap is rejected with its size and the cap named instead of
 being buffered whole only to fail parsing. A missing checkpoint keeps its
 historical behavior. Every checkpoint reader shares the gate: <code>run</code>/<code>resume</code>
 replay, <code>status</code>, <code>wait</code>, <code>report</code>, <code>repair</code>, and the web run-monitor
-endpoints.</p>
+endpoints. The default was 256 MiB before the tails moved into per-run
+sidecars (issue #1520 OPT-02) — a <strong>legacy</strong> checkpoint that still carries
+full inline tails can exceed 64 MiB, and reading one needs
+<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code> raised.</p>
 <p>On a <strong>cluster</strong> run the checkpoint also carries each accepted scheduler job
 id plus the run's profile/backend, so <code>oxo-flow resume</code> does not blindly
 re-run a rule whose job may still be live: it re-attaches through the
@@ -6997,17 +7000,43 @@ the <code>rule_runs</code> entry itself (alongside the resulting wall time via
 split per job as <code>queue_wait_secs</code> in <code>jobs/&lt;rule&gt;/status.json</code> (see
 <a href="#what-a-finished-job-records">What a finished job records</a>). <code>enqueued_at</code>
 remains in-memory only.</p>
-<p>The tails are truncated to the <strong>last 64 KiB per stream by default</strong> and
-prefixed with a <code>…</code> marker when cut. Set <code>OXO_FLOW_OUTPUT_TAIL_BYTES</code> to
-change the size (bytes; an invalid or zero value falls back to the default
-with a warning), e.g. <code>OXO_FLOW_OUTPUT_TAIL_BYTES=10485760</code> (10 MiB) for
-error-heavy tools whose message scrolls past the tail. The in-RAM capture
-window widens to match when the setting exceeds its 1 MiB floor — budget
-roughly 2 × (1 MiB + tail) of RAM per running job. Tails are
-bytes-bounded, so a multi-byte UTF-8 cut lands on the nearest character
-boundary (rounding down); older checkpoints that only carry the legacy
-2048-character tails remain readable (the new size applies from the next
-recorded run onward).</p>
+<p>The tails live in two places (issue #1520 OPT-02):</p>
+<ul>
+<li><strong>Checkpoint inline excerpt</strong> — at most <strong>2 KiB per stream</strong> (the first
+  1 KiB + the last 1 KiB, joined by the same <code>…</code> marker), stored in
+  <code>rule_runs[*].stdout_tail</code>/<code>stderr_tail</code>. This is what <code>status</code>, the web
+  monitor, and the AI diagnostics see: enough to classify a failure without
+  a noisy tool bloating every later checkpoint rewrite (a 64 KiB-per-rule
+  tail used to inflate a 100-rule noisy checkpoint 54×). Set
+  <code>OXO_FLOW_TAIL_EXCERPT_BYTES</code> to change it (bytes; <code>0</code> records no inline
+  excerpt at all — sidecar-only; an invalid value falls back to the default
+  with a warning).</li>
+<li><strong>Per-run sidecar tail</strong> — the full capped tail (at most <strong>64 KiB per
+  stream by default</strong>, exactly the old inline contract) is written once per
+  terminal attempt to <code>.oxo-flow/rule-logs/&lt;instance&gt;.{stdout,stderr}.tail</code>
+  beside the checkpoint, and referenced from the <code>rule_runs</code> record
+  (<code>*_tail_sidecar</code> path + exact byte length). Instance names are
+  percent-encoded for the filesystem (<code>:</code> → <code>%3A</code>), so <code>trim:fastq</code> and
+  <code>trim_fastq</code> can never share a file. A quiet rule whose output fits the
+  excerpt writes no sidecar at all. Sidecar writes are staged but <strong>not
+  fsynced</strong> and best-effort: a write failure simply leaves no sidecar and
+  the excerpt stands — a diagnostic never fails the rule. Sidecar bytes are
+  bounded by 2 × rules × <code>OXO_FLOW_OUTPUT_TAIL_BYTES</code> and die with the run
+  workdir.</li>
+</ul>
+<p><code>OXO_FLOW_OUTPUT_TAIL_BYTES</code> remains the full-tail (sidecar) cap (bytes; an
+invalid or zero value falls back to the default with a warning), e.g.
+<code>OXO_FLOW_OUTPUT_TAIL_BYTES=10485760</code> (10 MiB) for error-heavy tools whose
+message scrolls past the tail. The in-RAM capture window widens to match
+when the setting exceeds its 1 MiB floor — budget roughly 2 × (1 MiB +
+tail) of RAM per running job. Tails are bytes-bounded, so a multi-byte
+UTF-8 cut lands on the nearest character boundary (rounding down).</p>
+<p>Readers resolve the full tail through a stat-first gate: a missing,
+non-regular (FIFO/socket/device), truncated, or oversized sidecar is
+reported as <strong>unknown</strong> — the excerpt still renders plus an explicit
+"unavailable" note — never as an empty success. Checkpoints written before
+OPT-02 carry the full tail inline with no sidecar reference and stay
+readable as-is.</p>
 <h4 id="declared-log-files-vs-captured-tails">Declared <code>log</code> files vs captured tails<a class="headerlink" href="#declared-log-files-vs-captured-tails" title="Permanent link">#</a></h4>
 <p>A rule's declared <code>log</code> path is separate from this capture: the engine
 creates the log's parent directory, but the file only gains content when
