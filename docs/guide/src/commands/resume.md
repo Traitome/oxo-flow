@@ -19,6 +19,16 @@ The checkpoint file (`.oxo-flow/checkpoint.json`) is automatically created by
 `oxo-flow run` and stores the completion status and benchmarks of each rule,
 plus a config snapshot and per-rule fingerprints for change detection.
 
+Checkpoint writes are batched (compact JSON through one ordered writer; a
+rule's terminal record persists with the next dispatch batch's in-flight
+marks, per issue #1520 OPT-03 — see
+[run: Checkpoint write protocol](run.md#checkpoint-write-protocol-debounced-saves)).
+For resume this means a `kill` between a rule's completion and the write
+that persists it is visible as a stale `running` entry: the rule re-runs,
+its dependents are invalidated by the freshness gate, and a dependent is
+never dispatched on a checkpoint that does not already prove its producer
+finished.
+
 The checkpoint also records the **working directory** the original run
 executed in, so `resume` re-runs from the same place even when invoked from
 another directory — completed rules' outputs resolve identically and stay

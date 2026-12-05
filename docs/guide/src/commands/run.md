@@ -1227,6 +1227,41 @@ instead of being reported up to date (`run --verify-outputs` applies the same
 check to a plain run).
 See [Output manifests and strict resume verification](#output-manifests-and-strict-resume-verification).
 
+### Checkpoint write protocol (debounced saves)
+
+The engine serializes the whole checkpoint state as compact JSON and
+persists it through a single ordered writer: a save stages its snapshot
+under the checkpoint mutex, then writes + fsyncs + renames it OUTSIDE the
+mutex, so rule bookkeeping never queues behind another save's disk I/O
+(issue #1520 OPT-03). Two properties are pinned by that design:
+
+- The durable file never regresses. Saves carry a sequence number issued in
+  mutation order; a save whose state a strictly newer durable snapshot
+  already contains is skipped, and every `Ok` from a save means the
+  caller's mutations are on disk. Legacy pretty-printed checkpoints load
+  unchanged — the compact form is a write-format change only.
+- Saves batch instead of writing whole-state twice per rule. Rule
+  completion records (success, failure, and every skip flavor) land in
+  memory first; ONE durable write covers them together with the next
+  dispatch batch's in-flight marks, immediately before any child of that
+  batch starts. When nothing dispatches, a debounced flush bounds the
+  window (16 unrecorded completions or 250 ms, whichever first), and the
+  run's final settlement — including the fail-fast abort path — always
+  flushes what is left before it reports.
+
+The crash contract that follows (this is the documented kill-window
+behavior): a `kill` between a rule's terminal transition and the write that
+persists it leaves the checkpoint showing the rule `running`, so the next
+run re-executes it — and never trusts its outputs. The same write covers
+the producer's terminal record and the dependent's in-flight mark *before*
+the dependent's child starts, so a dependent can never be dispatched on a
+checkpoint that does not already prove its producer finished; if that write
+fails, dispatch aborts fail-closed instead of starting children under a
+checkpoint that cannot record them (a warning would hide exactly the
+crash-honesty hole #685/#1083 closed). A `SIGKILL` therefore costs at most
+re-execution of the rules whose records were still in flight — never
+silent reuse of unverified outputs.
+
 Reading the checkpoint back is stat-first and size-capped
 (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but is
 not a regular file — a FIFO, socket, or device, where opening a writer-less
