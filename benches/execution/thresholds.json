@@ -60,7 +60,7 @@
       "cell": "chain-bigfile-N200",
       "max_ms": 35,
       "enabled": true,
-      "note": "OPT-04 acceptance (issue #1520): the per-run content-hash memo deduplicated the producer output-manifest hash out of every consumer's pre/post input snapshots, taking chain-bigfile-N200 from 54.66 ms/rule (OPT-01 baseline, same host) to 22.88 ms/rule (-58%) on the OPT-04 evidence host; the pin is measured x ~1.5. Hashing a removed entry (e.g. dropping the memo) lands back near the baseline and fails this pin."
+      "note": "OPT-04 acceptance (issue #1520): the per-run content-hash memo deduplicated the producer output-manifest hash out of every consumer's pre/post input snapshots, taking chain-bigfile-N200 from 54.66 ms/rule (OPT-01 baseline, same host — note the baseline predates OPT-02/OPT-03, whose write-protocol and DAG-fix gains also accrue here; the memo-attributable share is plausibly ~-30-35%) to 22.88 ms/rule on the OPT-04 evidence host; the pin is measured x ~1.5. Hashing a removed entry (e.g. dropping the memo) lands near 38-42 ms/rule and fails this pin."
     }
   ],
   "regression": [
@@ -68,7 +68,10 @@
       "id": "chain-quiet-per-rule-wall-vs-baseline",
       "type": "regression_max_ratio",
       "metric": "per_rule_ms",
-      "cells": ["chain-quiet-N100", "chain-quiet-N1000"],
+      "cells": [
+        "chain-quiet-N100",
+        "chain-quiet-N1000"
+      ],
       "max_ratio": 1.5
     },
     {
@@ -87,14 +90,21 @@
       "id": "noisy-per-rule-wall-vs-baseline",
       "type": "regression_max_ratio",
       "metric": "per_rule_ms",
-      "cells": ["chain-noisy-N100", "chain-noisy-N200", "chain-noisy-N1000"],
+      "cells": [
+        "chain-noisy-N100",
+        "chain-noisy-N200",
+        "chain-noisy-N1000"
+      ],
       "max_ratio": 1.75
     },
     {
       "id": "bigfile-per-rule-wall-vs-baseline",
       "type": "regression_max_ratio",
       "metric": "per_rule_ms",
-      "cells": ["chain-bigfile-N100", "chain-bigfile-N200"],
+      "cells": [
+        "chain-bigfile-N100",
+        "chain-bigfile-N200"
+      ],
       "max_ratio": 2.0
     }
   ]

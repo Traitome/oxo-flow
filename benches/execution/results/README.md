@@ -40,7 +40,14 @@ input snapshots → provenance, ≤1 content read per artifact per run):
   post-run re-snapshot) on top of the producer's manifest hash; the memo
   resolves the unchanged stat identity (dev+ino+size+mtime_ns) from the
   producer's digest. The new `opt04-bigfile-per-rule-wall` pin (35 ms, ~
-  measured × 1.5) fails if the memo is removed (back to ~55 ms).
+  measured × 1.5) fails if the memo is removed (back to ~38-42 ms — see
+  the attribution note below).
+- Attribution caveat (review): the -58% delta is measured against the
+  OPT-01 baseline, which PREDATES OPT-02/OPT-03 — roughly ~13 ms/rule of
+  checkpoint-write-protocol (OPT-03) and DAG-fix gains also accrue to this
+  chain. The memo-attributable share is plausibly ~-30-35% (removing ~2 of
+  the 3 content reads of an 8 MiB artifact); no same-commit bigfile
+  comparator exists because the OPT-03 session omitted the bigfile cells.
 - Guards hold: quiet N=1000 at 15.22 ms (opt03 pin ≤ 25), noisy checkpoint
   3.17 MB (opt02 pin ≤ 6 MB), noisy per-rule 20.54 ms (opt02 pin ≤ 100),
   negative control executed 0 rules. `suite.py check` on this file passes
