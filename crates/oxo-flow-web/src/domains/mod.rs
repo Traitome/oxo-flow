@@ -5,5 +5,6 @@ pub mod clusters;
 pub mod collaboration;
 pub mod dag;
 pub mod execution;
+pub mod ga4gh;
 pub mod observability;
 pub mod workflow;

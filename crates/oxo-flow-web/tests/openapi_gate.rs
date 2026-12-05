@@ -70,6 +70,12 @@ const ALL_ROUTES: &[&str] = &[
     // files
     "/api/runs/{id}/files",
     "/api/files",
+    // ga4gh — WES 1.1.0 stage 1 (issue #1526)
+    "/ga4gh/wes/v1/service-info",
+    "/ga4gh/wes/v1/runs",
+    "/ga4gh/wes/v1/runs/{run_id}",
+    "/ga4gh/wes/v1/runs/{run_id}/status",
+    "/ga4gh/wes/v1/runs/{run_id}/cancel",
     // data
     "/api/data/analyze",
     "/api/data/reference",
@@ -207,10 +213,12 @@ fn all_routes_matches_the_router_source() {
     );
 
     // API routes = literals under /api (static SPA assets are outside this
-    // gate's scope by design).
+    // gate's scope by design) plus the GA4GH WES surface (`/ga4gh/wes/v1/...`,
+    // issue #1526) — the spec's own `{basePath}/{apiVersion}` mount, not an
+    // SPA asset.
     let mut source_api: Vec<String> = literals
         .into_iter()
-        .filter(|p| p.starts_with("/api"))
+        .filter(|p| p.starts_with("/api") || p.starts_with("/ga4gh/"))
         .collect();
     source_api.sort();
     source_api.dedup();

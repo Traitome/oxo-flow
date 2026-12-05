@@ -1426,6 +1426,31 @@ impl StorageBackend for PostgresBackend {
         Ok(row.and_then(|r| r.0))
     }
 
+    async fn count_runs_by_status(
+        &self,
+        user_id: Option<&str>,
+    ) -> Result<Vec<(String, i64)>, String> {
+        // Same aggregate as the SQLite backend; only the placeholder shape
+        // differs.
+        let rows: Vec<(String, i64)> = match user_id {
+            Some(uid) => {
+                sqlx::query_as(
+                    "SELECT status, COUNT(*) FROM runs WHERE user_id = $1 GROUP BY status",
+                )
+                .bind(uid)
+                .fetch_all(&self.pool)
+                .await
+            }
+            None => {
+                sqlx::query_as("SELECT status, COUNT(*) FROM runs GROUP BY status")
+                    .fetch_all(&self.pool)
+                    .await
+            }
+        }
+        .map_err(|e| format!("count runs by status: {e}"))?;
+        Ok(rows)
+    }
+
     async fn list_runs_cursor(
         &self,
         filters: &models::RunFilters,

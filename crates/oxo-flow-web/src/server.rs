@@ -573,6 +573,43 @@ fn build_router_with_limiter(
         }
     }
 
+    // ---- GA4GH WES 1.1.0 routes (issue #1526, stage 1) ----
+    //
+    // The spec's `{basePath}/{apiVersion}` template with its defaults
+    // (`ga4gh/wes` + `v1`) mounts the six core run operations under
+    // `/ga4gh/wes/v1/...`. They are NOT public: the team/hpc auth middleware
+    // covers them exactly like the `/api/runs` family, and the run spawn
+    // surface inherits the same structured-503 storage-backend gate. The
+    // multipart run-submission body rides the same explicit upload cap as
+    // `POST /api/files` (axum's 2 MiB `DefaultBodyLimit` would otherwise
+    // truncate large attachments silently — audit finding C2).
+    let ga4gh_routes = Router::new()
+        .route(
+            "/ga4gh/wes/v1/service-info",
+            get(ga4gh::handlers::get_service_info),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs",
+            get(ga4gh::handlers::list_runs_wes)
+                .post(ga4gh::handlers::run_workflow)
+                .layer(DefaultBodyLimit::max(
+                    execution::files::MAX_UPLOAD_BODY_BYTES,
+                )),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}",
+            get(ga4gh::handlers::get_run_log),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}/status",
+            get(ga4gh::handlers::get_run_status_wes),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}/cancel",
+            post(ga4gh::handlers::cancel_run_wes),
+        )
+        .route_layer(axum::middleware::from_fn(require_storage_backend_for_runs));
+
     // ---- File service routes (issue #82 P0-1/P0-2) ----
     //
     // Uploads need an explicit body limit: axum's `Multipart` extractor
@@ -780,6 +817,7 @@ fn build_router_with_limiter(
         .merge(frontend_routes)
         .merge(workflow_routes)
         .merge(run_routes)
+        .merge(ga4gh_routes)
         .merge(data_routes)
         .merge(template_routes)
         .merge(auth_routes)
