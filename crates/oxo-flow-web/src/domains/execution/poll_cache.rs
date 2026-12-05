@@ -503,6 +503,9 @@ pub(crate) fn cached_merged_nodes(
         workflow: wf_key,
     };
     let items = nodes.items.clone();
+    // Lock-order invariant: `merged_nodes` may acquire `workflows` (its
+    // producer calls the workflow-key cache below), and the reverse order is
+    // never taken anywhere in this module — keep it that way or deadlock.
     Ok(lock(&POLL_CACHE.merged_nodes).get_or_insert(key, || {
         std::sync::Arc::new(merge_with_workflow(&items, snapshot, workdir))
     }))

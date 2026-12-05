@@ -28,7 +28,8 @@ read — still real per-request CPU at N=1000, but far smaller than the
 original extrapolation. This harness therefore pins **honest absolute
 after-numbers** (`thresholds.json`) instead of the stale ratio, and its
 `check` subcommand asserts them; a `--baseline` result document adds the
-measured before/after ratio as a reportable figure, not an acceptance gate.
+measured before/after ratio as a figure **and a regression guard** — a
+ratio below 3 fails `check` with exit 1 (pinned in `thresholds.json`).
 
 ## What it measures, exactly
 
