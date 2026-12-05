@@ -71,9 +71,50 @@ pub fn load_node_statuses(
     run_dir: &Path,
     run_status: &str,
 ) -> oxo_flow_core::Result<Vec<NodeStatusItem>> {
+    let checkpoint = load_checkpoint(run_dir)?;
+    // The bounded log tail is read ONLY when the legacy fallback can
+    // actually need it (status `running` + an empty persisted in-flight
+    // set); every other shape derives purely from the checkpoint.
+    let log = if run_status == "running" && checkpoint.running.is_empty() {
+        Some(read_tail_bounded(
+            &run_dir.join("execution.log"),
+            1024 * 1024,
+        ))
+    } else {
+        None
+    };
+    Ok(node_statuses_from_parts(
+        &checkpoint,
+        run_status,
+        log.as_deref(),
+    ))
+}
+
+/// Derive node statuses from an ALREADY-LOADED checkpoint without touching
+/// the run log (issue #1520 OPT-06 poll cache).
+///
+/// Only valid when the derivation cannot need the legacy log fallback —
+/// i.e. `run_status != "running"` or the checkpoint carries a non-empty
+/// in-flight set; the poll cache guards that predicate before calling.
+/// The output is field-identical to what [`load_node_statuses`] produces
+/// for the same checkpoint and status.
+pub(crate) fn node_statuses_from_checkpoint(
+    checkpoint: &CheckpointState,
+    run_status: &str,
+) -> Vec<NodeStatusItem> {
+    node_statuses_from_parts(checkpoint, run_status, None)
+}
+
+/// The shared derivation: `log` is the bounded `execution.log` tail when
+/// the legacy in-flight fallback needs it (`Some`) and must not be
+/// consulted (`None`) otherwise.
+fn node_statuses_from_parts(
+    checkpoint: &CheckpointState,
+    run_status: &str,
+    log: Option<&str>,
+) -> Vec<NodeStatusItem> {
     let is_running = run_status == "running";
     let run_cancelled = run_status == "cancelled";
-    let checkpoint = load_checkpoint(run_dir)?;
 
     let mut running: Vec<String> = Vec::new();
     if is_running {
@@ -90,8 +131,11 @@ pub fn load_node_statuses(
             // execution.log must not hang the poll on a planted FIFO
             // (#695/#734). Rules already completed or failed are skipped,
             // so their stale `Running:` lines cannot resurrect as phantom
-            // Running nodes.
-            let log = read_tail_bounded(&run_dir.join("execution.log"), 1024 * 1024);
+            // Running nodes. `load_node_statuses` supplies the bounded
+            // tail exactly when this branch can run.
+            let Some(log) = log else {
+                return Vec::new();
+            };
             for line in log.lines() {
                 if let Some(rest) = line.strip_prefix("Running: ") {
                     let name = rest.trim();
@@ -306,7 +350,7 @@ pub fn load_node_statuses(
             stdout_tail: None,
         });
     }
-    Ok(items)
+    items
 }
 
 /// Strip the per-node `stdout_tail`/`stderr_tail` fields from already-built
@@ -323,12 +367,19 @@ pub fn load_node_statuses(
 /// unless the caller explicitly opted in with `?include=tails`. The
 /// serialized `Option`s already `skip_serializing_if = "Option::is_none"`,
 /// so a stripped item simply omits the keys from the JSON payload.
-pub fn strip_tails(mut items: Vec<NodeStatusItem>) -> Vec<NodeStatusItem> {
-    for item in &mut items {
-        item.stderr_tail = None;
-        item.stdout_tail = None;
-    }
+///
+/// Borrows since OPT-06: the poll cache serves the derived vector as a
+/// shared `Arc`, so the response boundary maps a fresh stripped vector
+/// instead of mutating the cached one in place.
+pub fn strip_tails(items: &[NodeStatusItem]) -> Vec<NodeStatusItem> {
     items
+        .iter()
+        .map(|item| NodeStatusItem {
+            stderr_tail: None,
+            stdout_tail: None,
+            ..item.clone()
+        })
+        .collect()
 }
 
 /// Merge checkpoint-derived statuses with the full rule list, so rules that
@@ -342,15 +393,36 @@ pub fn strip_tails(mut items: Vec<NodeStatusItem>) -> Vec<NodeStatusItem> {
 /// is attributed to `qc_fast`, never to a shorter `qc`; instances of rules
 /// absent from the snapshot are surfaced under their own names.
 pub fn with_all_rules(items: Vec<NodeStatusItem>, all_rules: &[String]) -> Vec<NodeStatusItem> {
+    with_all_rules_slice(&items, all_rules)
+}
+
+/// Borrowing twin of [`with_all_rules`] (issue #1520 OPT-06): the poll
+/// cache serves the derived vector as a shared `Arc`, so the merge maps
+/// over a slice instead of consuming it.
+///
+/// The base-name prefixes are allocated once per rule up front — the
+/// previous per-(item, rule) `format!("{r}_")` allocated a million strings
+/// on a 1000-instance × 1000-rule run; the comparison semantics are
+/// unchanged.
+pub(crate) fn with_all_rules_slice(
+    items: &[NodeStatusItem],
+    all_rules: &[String],
+) -> Vec<NodeStatusItem> {
+    let prefixes: Vec<(&str, String)> = all_rules
+        .iter()
+        .map(|r| (r.as_str(), format!("{r}_")))
+        .collect();
     let mut groups: HashMap<String, Vec<NodeStatusItem>> = HashMap::new();
     for item in items {
-        let base = all_rules
+        let base = prefixes
             .iter()
-            .filter(|r| item.rule == **r || item.rule.starts_with(&format!("{r}_")))
-            .max_by_key(|r| r.len())
-            .cloned()
+            .filter(|(name, prefix)| item.rule == *name || item.rule.starts_with(prefix.as_str()))
+            .map(|(name, _)| name)
+            .max_by_key(|name| name.len())
+            .copied()
+            .map(str::to_string)
             .unwrap_or_else(|| item.rule.clone());
-        groups.entry(base).or_default().push(item);
+        groups.entry(base).or_default().push(item.clone());
     }
 
     let mut out = Vec::with_capacity(all_rules.len());

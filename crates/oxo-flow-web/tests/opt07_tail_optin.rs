@@ -492,7 +492,7 @@ async fn thousand_failed_nodes_default_status_stays_under_2mb() {
     let opt_in_bytes = serde_json::to_vec(&response).unwrap().len();
 
     let stripped = oxo_flow_web::domains::execution::checkpoint_status::strip_tails(
-        load_node_statuses(tmp.path(), "failed").unwrap(),
+        &load_node_statuses(tmp.path(), "failed").unwrap(),
     );
     let default_response = RunStatusResponse {
         status: RunStatus::Failed,
@@ -548,7 +548,7 @@ async fn diagnostics_are_identical_with_tails_stripped() {
     }];
     let log = "slurmstepd: error: job 42 killed due to out of memory\n";
     let with_tails = diagnose_run(&items, log, &Default::default());
-    let stripped = diagnose_run(&strip_tails(items), log, &Default::default());
+    let stripped = diagnose_run(&strip_tails(&items), log, &Default::default());
     assert_eq!(
         serde_json::to_value(&with_tails).unwrap(),
         serde_json::to_value(&stripped).unwrap(),

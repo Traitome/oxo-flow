@@ -101,6 +101,10 @@ benches/macro/results/*.json
 # is the local scratch default of `make bench-execution` (see
 # benches/execution/results/README.md).
 benches/execution/results/execution-latest.json
+# bench-poll (issue #1520 OPT-06): same convention — dated evidence files
+# are committed; poll-latest.json is the local scratch default of
+# `make bench-poll` (see benches/poll/results/README.md).
+benches/poll/results/poll-latest.json
 
 # Frontier benchmark outputs (machine-specific, issue #342)
 eval/frontier/results/

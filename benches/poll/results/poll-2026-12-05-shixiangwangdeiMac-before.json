@@ -1,0 +1,94 @@
+{
+  "schema": "oxo-flow.poll-bench/v1",
+  "suite": "bench-poll",
+  "date_utc": "2026-12-05T13:00:32Z",
+  "phase": "before",
+  "host": {
+    "node": "shixiangwangdeiMac.local",
+    "system": "Darwin",
+    "release": "25.6.0",
+    "python": "3.12.4"
+  },
+  "git_commit": "acd02dbe0e037086255a1cf910edc6e1e8909e8e",
+  "binaries": {
+    "web": {
+      "path": "/Users/wsx/Documents/GitHub/oxo-flow/target/release/oxo-flow-web",
+      "sha256": "4932d79a1e210767733feb1a63fcbc5c27ff6c2bdc3a0b70b1d62b724914b61a",
+      "version": "oxo-flow-web oxo-flow v0.32.0\noxo-flow-core, oxo-flow-cli: Apache 2.0\noxo-flow-web: Dual license (LICENSE-ACADEMIC / LICENSE-COMMERCIAL)\nContact: Shixiang Wang <w_shixiang@163.com>"
+    },
+    "oxo_flow": {
+      "path": "/Users/wsx/Documents/GitHub/oxo-flow/target/release/oxo-flow",
+      "sha256": "78487f7238484f6cc5cd7ac329856c2ed426636cbedf7aced2cd09ce90734a56",
+      "version": "oxo-flow 0.32.0"
+    }
+  },
+  "shape": {
+    "workflow": "noisy-chain (web-adapted)",
+    "rules": 1000
+  },
+  "load": {
+    "pollers": 20,
+    "requests": 100
+  },
+  "server": {
+    "port": 18478,
+    "rate_limit_disabled": true
+  },
+  "endpoints": {
+    "status": {
+      "requests_total": 2000,
+      "ok": 2000,
+      "errors": 0,
+      "error_kinds": [],
+      "wall_secs": 34.887,
+      "p50_ms": 346.224,
+      "p95_ms": 425.096,
+      "p99_ms": 471.97,
+      "max_ms": 569.729,
+      "mean_ms": 345.933,
+      "path": "/api/runs/8c9b16d3-f5ae-45ff-aaab-220196f0926d/status",
+      "server_cpu_secs": 177.41,
+      "server_cpu_ms_per_request": 88.705
+    },
+    "dag_status": {
+      "requests_total": 2000,
+      "ok": 2000,
+      "errors": 0,
+      "error_kinds": [],
+      "wall_secs": 36.544,
+      "p50_ms": 356.558,
+      "p95_ms": 464.858,
+      "p99_ms": 541.272,
+      "max_ms": 704.741,
+      "mean_ms": 360.896,
+      "path": "/api/runs/8c9b16d3-f5ae-45ff-aaab-220196f0926d/dag-status",
+      "server_cpu_secs": 179.89,
+      "server_cpu_ms_per_request": 89.945
+    },
+    "ai_status": {
+      "requests_total": 2000,
+      "ok": 2000,
+      "errors": 0,
+      "error_kinds": [],
+      "wall_secs": 3.011,
+      "p50_ms": 27.62,
+      "p95_ms": 53.209,
+      "p99_ms": 72.807,
+      "max_ms": 106.544,
+      "mean_ms": 29.244,
+      "path": "/api/runs/8c9b16d3-f5ae-45ff-aaab-220196f0926d/ai-status",
+      "server_cpu_secs": 14.0,
+      "server_cpu_ms_per_request": 7.0
+    }
+  },
+  "guards": {
+    "byte_identity_status": true,
+    "byte_identity_dag_status": true,
+    "all_200": true,
+    "non_vacuity": true
+  },
+  "notes": [],
+  "run_id": "8c9b16d3-f5ae-45ff-aaab-220196f0926d",
+  "run_status": "completed",
+  "checkpoint_bytes": 3179162
+}
