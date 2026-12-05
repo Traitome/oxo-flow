@@ -52,8 +52,19 @@ pub const TAIL_EXCERPT_BYTES_ENV: &str = "OXO_FLOW_TAIL_EXCERPT_BYTES";
 /// not silently change the diagnostic contract).
 #[must_use]
 pub fn tail_excerpt_bytes_from_env() -> usize {
-    match std::env::var(TAIL_EXCERPT_BYTES_ENV) {
-        Ok(raw) => match raw.trim().parse::<usize>() {
+    parse_tail_excerpt_bytes(std::env::var(TAIL_EXCERPT_BYTES_ENV).ok().as_deref())
+}
+
+/// Parse the [`TAIL_EXCERPT_BYTES_ENV`] value. `None` (unset) yields
+/// [`DEFAULT_TAIL_EXCERPT_BYTES`]; `0` is a valid setting (no inline
+/// excerpt — sidecar-only records); an unparsable value falls back to the
+/// default with a warning. Extracted as a pure function so the fallback
+/// matrix is testable without mutating the process environment (the crate
+/// is edition 2024, where `std::env::set_var` is unsafe and forbidden).
+#[must_use]
+fn parse_tail_excerpt_bytes(raw: Option<&str>) -> usize {
+    match raw {
+        Some(raw) => match raw.trim().parse::<usize>() {
             Ok(bytes) => bytes,
             Err(_) => {
                 tracing::warn!(
@@ -63,16 +74,17 @@ pub fn tail_excerpt_bytes_from_env() -> usize {
                 DEFAULT_TAIL_EXCERPT_BYTES
             }
         },
-        Err(_) => DEFAULT_TAIL_EXCERPT_BYTES,
+        None => DEFAULT_TAIL_EXCERPT_BYTES,
     }
 }
 
 /// The resolved tail policy for one run: the inline excerpt cap, the
 /// full-tail (sidecar) cap, and the workdir the sidecars are written under.
 ///
-/// Paths construct this ONCE per engine invocation (the environment reads
-/// are trivial but per-rule resolution would still be waste) and hand
-/// `&TailCapture` to [`crate::executor::CheckpointState::record_run`].
+/// `TailCapture::from_env` resolves the env-derived caps; call sites
+/// construct one per `record_run` (the env reads are trivial and match the
+/// historical per-record resolution of `output_tail_bytes_from_env`), and
+/// hand `&TailCapture` to [`crate::executor::CheckpointState::record_run`].
 #[derive(Debug, Clone)]
 pub struct TailCapture {
     /// Inline excerpt cap per stream (first/last halves). Typically
@@ -389,6 +401,15 @@ impl FullTail {
 /// Resolve one stream's full tail for a record. `inline` is the record's
 /// `stdout_tail`/`stderr_tail` (excerpt or legacy full tail), `sidecar` its
 /// workdir-relative reference and recorded byte length.
+///
+/// The gate is **length equality, not content identity**: a sidecar rewritten
+/// with different content at the same recorded length is indistinguishable
+/// from the recorded tail. Sidecars are diagnostic evidence, never a verified
+/// manifest (checksums live in the output manifests, issue #1426). A record
+/// that references a sidecar without a recorded length (foreign/hand-edited
+/// writer) is read bounded by the configured full-tail cap
+/// ([`crate::executor::checkpoint::output_tail_bytes_from_env`]) — a larger
+/// file is reported as unknown, never slurped unbounded.
 #[must_use]
 pub fn resolve_full_tail(
     workdir: &Path,
@@ -401,10 +422,15 @@ pub fn resolve_full_tail(
             Some(text) => FullTail::Inline(text.to_string()),
             None => FullTail::Inline(String::new()),
         },
-        Some(rel) => match read_sidecar(workdir, rel, sidecar_bytes, u64::MAX) {
-            TailRead::Tail(text) => FullTail::Sidecar(text),
-            TailRead::Unknown => FullTail::Unknown,
-        },
+        Some(rel) => {
+            let cap = sidecar_bytes.unwrap_or_else(|| {
+                crate::executor::checkpoint::output_tail_bytes_from_env() as u64
+            });
+            match read_sidecar(workdir, rel, sidecar_bytes, cap) {
+                TailRead::Tail(text) => FullTail::Sidecar(text),
+                TailRead::Unknown => FullTail::Unknown,
+            }
+        }
     }
 }
 

@@ -390,3 +390,83 @@ fn untrusted_sidecar_refs_are_unknown() {
     ));
     assert!(is_valid_sidecar_ref(".oxo-flow/rule-logs/trim.stdout.tail"));
 }
+
+#[test]
+fn excerpt_env_parse_fallback_matrix() {
+    // issue #1520 OPT-02 review NIT: unset -> default; `0` is a VALID
+    // setting (sidecar-only records), unlike the checkpoint-cap parser;
+    // unparsable -> default with a warning the test cannot observe;
+    // whitespace-trimmed values are honored.
+    assert_eq!(parse_tail_excerpt_bytes(None), DEFAULT_TAIL_EXCERPT_BYTES);
+    assert_eq!(parse_tail_excerpt_bytes(Some("0")), 0);
+    assert_eq!(
+        parse_tail_excerpt_bytes(Some("not-a-number")),
+        DEFAULT_TAIL_EXCERPT_BYTES
+    );
+    assert_eq!(parse_tail_excerpt_bytes(Some("4096")), 4096);
+    assert_eq!(parse_tail_excerpt_bytes(Some("  8192  ")), 8192);
+}
+
+#[test]
+fn excerpt_degenerate_byte_caps_stay_valid() {
+    // bytes in {1, 2, 3} leave `half` at 0 or 1: the excerpt degenerates to
+    // the marker alone (bytes=1) or a 1-char head/tail pair, but must never
+    // panic, split a char, or exceed the cap + marker budget.
+    for bytes in [1usize, 2, 3] {
+        for content in ["0123456789", "abcde\u{4e2d}\u{6587}x"] {
+            let excerpt = excerpt_tail(Some(content), bytes)
+                .expect("an over-cap stream always yields an excerpt");
+            // The marker is the only additive metadata; the content halves
+            // are each at most bytes/2, so the total is at most bytes + 4.
+            assert!(
+                excerpt.len() <= bytes + 4,
+                "excerpt for bytes={bytes} exceeds the cap+marker budget: {excerpt:?}"
+            );
+            assert!(excerpt.contains('\u{2026}'), "truncation marker missing");
+        }
+        // A fitting stream is kept whole regardless of the degenerate cap
+        // only when it fits — bytes=1 with a 1-byte stream stays whole.
+        assert_eq!(excerpt_tail(Some("x"), bytes), Some("x".to_string()));
+    }
+    // bytes=1 over an over-cap stream: content-free marker excerpt.
+    assert_eq!(
+        excerpt_tail(Some("0123456789"), 1),
+        Some("\u{2026}\n".to_string())
+    );
+}
+
+#[test]
+fn byteless_sidecar_ref_is_capped_by_the_tail_cap() {
+    // A record that references a sidecar WITHOUT a recorded byte length
+    // (foreign/hand-edited writer) must not be read unbounded: the file is
+    // capped by the configured full-tail cap, and anything larger is
+    // unknown — never a whole-file slurp.
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join(".oxo-flow").join("rule-logs");
+    std::fs::create_dir_all(&logs).unwrap();
+
+    let big = logs.join("big.stderr.tail");
+    std::fs::write(&big, "x".repeat(65_537)).unwrap();
+    assert!(
+        resolve_full_tail(
+            dir.path(),
+            None,
+            Some(".oxo-flow/rule-logs/big.stderr.tail"),
+            None,
+        )
+        .is_unknown(),
+        "a byte-less ref over the full-tail cap must be unknown"
+    );
+
+    let small = logs.join("small.stderr.tail");
+    std::fs::write(&small, "within cap\n").unwrap();
+    match resolve_full_tail(
+        dir.path(),
+        None,
+        Some(".oxo-flow/rule-logs/small.stderr.tail"),
+        None,
+    ) {
+        FullTail::Sidecar(text) => assert_eq!(text, "within cap\n"),
+        other => panic!("a byte-less ref within the cap must resolve: {other:?}"),
+    }
+}

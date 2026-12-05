@@ -3068,19 +3068,28 @@ impl ReportSectionGenerator for FailureDiagnosisGenerator {
                     },
                     subsections: vec![],
                 });
-                if stdout_unknown {
-                    details.push(ReportSection {
-                        title: "Stdout Tail Unavailable".into(),
-                        id: format!("failure-{}-stdout-sidecar", sanitize_id(rule)),
-                        content: ReportContent::Text {
-                            text: "the full recorded stdout tail lives in a per-run sidecar under \
-                                   .oxo-flow/rule-logs/ that is missing, truncated, or unreadable \
-                                   — only the excerpt above is available"
-                                .into(),
-                        },
-                        subsections: vec![],
-                    });
-                }
+            }
+            // Mirrors the stderr note: an unknown stdout sidecar renders
+            // even when the excerpt is empty/absent, so an unreadable
+            // sidecar never reads as "the tool produced no stdout".
+            if stdout_unknown {
+                let tail_text = if stdout_ref.is_some() {
+                    "the full recorded stdout tail lives in a per-run sidecar under \
+                     .oxo-flow/rule-logs/ that is missing, truncated, or unreadable \
+                     — only the excerpt above is available"
+                } else {
+                    "the full recorded stdout tail lives in a per-run sidecar under \
+                     .oxo-flow/rule-logs/ that is missing, truncated, or unreadable \
+                     — no stdout excerpt is available either"
+                };
+                details.push(ReportSection {
+                    title: "Stdout Tail Unavailable".into(),
+                    id: format!("failure-{}-stdout-sidecar", sanitize_id(rule)),
+                    content: ReportContent::Text {
+                        text: tail_text.into(),
+                    },
+                    subsections: vec![],
+                });
             }
             subsections.push(ReportSection {
                 title: (*rule).clone(),

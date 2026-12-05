@@ -36,7 +36,7 @@
       "cell": "chain-noisy-N1000",
       "max_ms": 100,
       "enabled": true,
-      "note": "OPT-02 acceptance: per-rule cost of the noisy chain must stay within ~2x the quiet chain at N=1000 (measured 56.8 ms vs 48.1 ms quiet = 1.18x on the OPT-02 evidence host; the pin is ~2x quiet plus same-host noise)."
+      "note": "OPT-02 acceptance: per-rule cost of the noisy chain must stay within ~2x the quiet chain at N=1000 (measured 56.56 ms vs 48.13 ms quiet = 1.18x on the OPT-02 evidence host; the pin is ~2x quiet plus same-host noise)."
     },
     {
       "id": "opt03-quiet-per-rule-wall-EXAMPLE-DISABLED",

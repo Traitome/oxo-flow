@@ -2211,7 +2211,7 @@ fn build_interpretation_prompt(
                            sidecar: Option<&String>,
                            sidecar_bytes: Option<u64>,
                            max_chars: usize|
-             -> Option<String> {
+             -> Option<(Option<String>, bool)> {
                 let full = match (&sidecar_workdir, sidecar) {
                     (Some(workdir), Some(rel)) => {
                         oxo_flow_core::executor::rule_logs::resolve_full_tail(
@@ -2234,37 +2234,60 @@ fn build_interpretation_prompt(
                 // inline tail, and degraded excerpt all resolve through the
                 // same newest-chars window, and an unknown sidecar never
                 // removes the text that IS available.
+                let unknown = full.is_unknown();
                 let text = full.text().unwrap_or_else(|| inline.unwrap_or(""));
                 let trimmed = text.trim();
-                if trimmed.is_empty() {
+                if trimmed.is_empty() && !unknown {
                     return None;
                 }
-                Some(
-                    trimmed
-                        .chars()
-                        .rev()
-                        .take(max_chars)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect(),
-                )
+                let excerpt = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(
+                        trimmed
+                            .chars()
+                            .rev()
+                            .take(max_chars)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect::<String>(),
+                    )
+                };
+                Some((excerpt, unknown))
             };
-            if let Some(stderr) = resolve(
-                run.stderr_tail.as_deref(),
-                run.stderr_tail_sidecar.as_ref(),
-                run.stderr_tail_sidecar_bytes,
-                INTERPRET_STDERR_CHARS,
-            ) {
-                per_rule.push(format!("  stderr: {stderr}"));
-            }
-            if let Some(stdout) = resolve(
-                run.stdout_tail.as_deref(),
-                run.stdout_tail_sidecar.as_ref(),
-                run.stdout_tail_sidecar_bytes,
-                INTERPRET_STDOUT_CHARS,
-            ) {
-                per_rule.push(format!("  stdout: {stdout}"));
+            for (label, tail, sidecar, sidecar_bytes, max_chars) in [
+                (
+                    "stderr",
+                    run.stderr_tail.as_deref(),
+                    run.stderr_tail_sidecar.as_ref(),
+                    run.stderr_tail_sidecar_bytes,
+                    INTERPRET_STDERR_CHARS,
+                ),
+                (
+                    "stdout",
+                    run.stdout_tail.as_deref(),
+                    run.stdout_tail_sidecar.as_ref(),
+                    run.stdout_tail_sidecar_bytes,
+                    INTERPRET_STDOUT_CHARS,
+                ),
+            ] {
+                let Some((excerpt, unknown)) = resolve(tail, sidecar, sidecar_bytes, max_chars)
+                else {
+                    continue;
+                };
+                if let Some(text) = excerpt {
+                    per_rule.push(format!("  {label}: {text}"));
+                }
+                if unknown {
+                    // Never let an unreadable sidecar read as "the tool
+                    // produced no output": the excerpt (if any) stands, and
+                    // the model is told the full tail is unavailable.
+                    per_rule.push(format!(
+                        "  {label}: [the full recorded tail sidecar could not be read — \
+                         only the inline excerpt is available]"
+                    ));
+                }
             }
         }
     }
