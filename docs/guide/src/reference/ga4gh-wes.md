@@ -53,6 +53,26 @@ the `user` role (viewers are read-only), and all six operations answer
 `503 {"code": "RUNS_REQUIRE_STORAGE_BACKEND"}` when no storage backend is
 initialized — the same gate the `/api/runs` surface applies.
 
+## Wire format (property casing)
+
+The 1.1.0 schema's property names are the literal JSON wire names and they
+are SNAKE_CASE — `run_id`, `start_time`, `end_time`, `exit_code`,
+`system_logs`, `next_page_token`, `total_runs`, and the required
+`service-info` fields `workflow_type_versions`, `supported_wes_versions`,
+`supported_filesystem_protocols`, `workflow_engine_versions`,
+`default_workflow_engine_parameters`, `system_state_counts`,
+`auth_instructions_url`. This surface follows the spec exactly (a pinning
+test asserts the serialized keys, including that no camelCase alias
+appears). Two explicit notes:
+
+- `documentationUrl` (with `organization`, `type`, `version`) comes from the
+  GA4GH DISCOVERY base schema (`Service`, service-info 1.0.0) that
+  `ServiceInfo` extends, and that base spells it camelCase — the one
+  camelCase name on this surface, kept as the base defines it.
+- `total_runs` on a run-list page is a beyond-spec extension: the 1.1.0
+  `RunListResponse` defines only `runs` and `next_page_token`, and spec
+  clients ignore unknown properties.
+
 ## State mapping
 
 The engine's run status maps onto the WES `State` enum through one total
@@ -126,21 +146,26 @@ The request is the spec's `multipart/form-data` form. The accepted mapping:
 
 The submission runs through the SAME create-run pipeline as the web UI:
 rate limiting, durable quota admission, the one guarded run-row insert
-(`claim_run_row` — a concurrent double-submit of the same saved pipeline
-admits exactly one, and workdir collisions are impossible because every run
-executes in its own `runs/<run_id>/` directory), pre-spawn staging with
-full compensation on failure, and the same spawned `oxo-flow run` CLI
-process. The response is the spec's `RunId` message: `{"runId": "…"}`.
+(`claim_run_row`), pre-spawn staging with full compensation on failure, and
+the same spawned `oxo-flow run` CLI process. WES submissions never carry a
+`pipeline_id`, so the saved-pipeline serialization ("a concurrent
+double-submit of the same saved pipeline admits exactly one") is not
+exercised from this surface — what this surface exercises is the ad-hoc
+shape: every run executes in its own freshly allocated `runs/<run_id>/`
+workdir, so two concurrent submissions never collide. That exactly-one
+property is the same shared `claim_run_row` helper WES rides, and it stays
+pinned by `tests/admission_backend_parity.rs`. The response is the spec's
+`RunId` message: `{"run_id": "…"}`.
 
 ## Reading a run
 
 `GET /ga4gh/wes/v1/runs/{run_id}/status` returns exactly
-`{"runId": "…", "state": "…"}`. The state is the checkpoint-derived overall
+`{"run_id": "…", "state": "…"}`. The state is the checkpoint-derived overall
 status (the same computation `GET /api/runs/{id}/status` performs) mapped
 through the table above; a run row without a workdir maps its stored status
 directly.
 
-`GET /ga4gh/wes/v1/runs/{run_id}` (GetRunLog) returns `runId`, `state`, an
+`GET /ga4gh/wes/v1/runs/{run_id}` (GetRunLog) returns `run_id`, `state`, an
 echoed `request` (the staged primary document name `workflow.oxoflow`, the
 only supported language/version, and the run's config overrides re-projected
 into a params object; `tags` echoes empty because client tags are not
@@ -167,7 +192,7 @@ NO stream text at all — never a fabricated one.
 per-node tail endpoint: a sidecar reference is read stat-first (a regular
 file of exactly the recorded length); a missing, truncated, oversized, FIFO, or
 otherwise untrusted sidecar degrades to the inline excerpt AND adds an
-explicit `systemLogs` entry naming the degradation. Unknown is never an
+explicit `system_logs` entry naming the degradation. Unknown is never an
 empty success. `log.exit_code` is `0` for `COMPLETE` (the engine attributes
 completion from the CLI's exit code 0). For `EXECUTOR_ERROR` it is the
 chosen attempt's recorded exit code when one exists, otherwise the CLI
@@ -184,11 +209,13 @@ yet.
 
 `page_size` maps onto the run list's page limit (default 50, clamped into
 1..=500; the server may return fewer items than requested). `page_token` is
-the opaque continuation token this server minted as `nextPageToken` — the
+the opaque continuation token this server minted as `next_page_token` — the
 cursor-paginated run list's cursor value (the `created_at` of the previous
-page's last row) — passed back verbatim. An empty `nextPageToken` means no
-more pages, per the spec. `totalRuns` reports the caller-visible run count
-for the whole matching population. Item states come from the stored row
+page's last row) — passed back verbatim. An empty `next_page_token` means no
+more pages, per the spec. `total_runs` reports the caller-visible run count
+for the whole matching population (`total_runs` is a beyond-spec extension:
+the 1.1.0 `RunListResponse` defines only `runs` and `next_page_token`, and
+clients must ignore unknown properties). Item states come from the stored row
 status (cheap for a list); the per-run endpoints derive richer states from
 the checkpoint.
 
@@ -197,13 +224,13 @@ the checkpoint.
 `GET /ga4gh/wes/v1/service-info` advertises:
 
 - `type`: `{group: "org.ga4gh", artifact: "wes", version: "1.1.0"}`
-- `workflowTypeVersions`: `{"OXO-FLOW": {"workflowTypeVersion": ["1"]}}` —
+- `workflow_type_versions`: `{"OXO-FLOW": {"workflow_type_version": ["1"]}}` —
   exactly the values `POST /runs` accepts
-- `supportedWesVersions`: `["1.1.0"]`
-- `supportedFilesystemProtocols`: `["file"]` — submissions may reference
+- `supported_wes_versions`: `["1.1.0"]`
+- `supported_filesystem_protocols`: `["file"]` — submissions may reference
   attached files only; remote fetch is refused
-- `workflowEngineVersions`: the running oxo-flow version
-- `systemStateCounts`: the caller-visible runs grouped by their mapped
+- `workflow_engine_versions`: the running oxo-flow version
+- `system_state_counts`: the caller-visible runs grouped by their mapped
   state (aggregate `GROUP BY` counts, scoped like the run list; absent keys
   have zero runs)
 - `tags`: `wes_implementation=partial-stage-1`, `task_operations=not-implemented`,

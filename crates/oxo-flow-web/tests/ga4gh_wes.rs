@@ -311,7 +311,7 @@ fn write_sidecar_checkpoint(workdir: &Path, full_len: usize) -> String {
 async fn service_info_advertises_the_real_surface() {
     common::ensure_db().await;
     let app = app();
-    // Two visible rows so systemStateCounts is a real aggregate, not a
+    // Two visible rows so system_state_counts is a real aggregate, not a
     // vacuous object.
     seed_run("wes-svc-a", "completed", None, None).await;
     seed_run("wes-svc-b", "failed", None, None).await;
@@ -327,15 +327,15 @@ async fn service_info_advertises_the_real_surface() {
 
     // Exactly the accepted submission surface.
     assert_eq!(
-        body["workflowTypeVersions"]["OXO-FLOW"]["workflowTypeVersion"],
+        body["workflow_type_versions"]["OXO-FLOW"]["workflow_type_version"],
         Value::Array(vec![Value::String("1".into())])
     );
     assert_eq!(
-        body["supportedWesVersions"],
+        body["supported_wes_versions"],
         Value::Array(vec![Value::String("1.1.0".into())])
     );
     assert_eq!(
-        body["supportedFilesystemProtocols"],
+        body["supported_filesystem_protocols"],
         Value::Array(vec![Value::String("file".into())]),
         "only attachment-relative references are supported"
     );
@@ -357,7 +357,7 @@ async fn service_info_advertises_the_real_surface() {
         "CANCELING",
         "PREEMPTED",
     ];
-    let counts = body["systemStateCounts"]
+    let counts = body["system_state_counts"]
         .as_object()
         .expect("counts object");
     assert!(counts["COMPLETE"].as_i64().unwrap_or(0) >= 1, "{counts:?}");
@@ -383,7 +383,7 @@ async fn run_workflow_executes_through_the_normal_scheduler() {
 
     let (status, body) = post_run(&app, "wes-scheduler-e2e", Vec::new()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let run_id = body["runId"].as_str().expect("runId").to_string();
+    let run_id = body["run_id"].as_str().expect("run_id").to_string();
 
     // The spawned CLI pipeline ran in the run's own workdir: the stub's
     // marker proves a process was dispatched and the wrapper recorded its
@@ -440,10 +440,10 @@ async fn run_workflow_executes_through_the_normal_scheduler() {
     let (status, body) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "COMPLETE");
-    assert_eq!(body["runLog"]["exitCode"], 0);
-    assert_eq!(body["request"]["workflowUrl"], "workflow.oxoflow");
-    assert_eq!(body["request"]["workflowType"], "OXO-FLOW");
-    assert_eq!(body["request"]["workflowTypeVersion"], "1");
+    assert_eq!(body["run_log"]["exit_code"], 0);
+    assert_eq!(body["request"]["workflow_url"], "workflow.oxoflow");
+    assert_eq!(body["request"]["workflow_type"], "OXO-FLOW");
+    assert_eq!(body["request"]["workflow_type_version"], "1");
 }
 
 #[tokio::test]
@@ -464,7 +464,7 @@ async fn run_workflow_maps_params_to_config_overrides_and_stages_attachments() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let run_id = body["runId"].as_str().expect("runId").to_string();
+    let run_id = body["run_id"].as_str().expect("run_id").to_string();
 
     // The row's overrides are the params projection, and the staged workdir
     // carries the primary document AND the include attachment beside it.
@@ -489,8 +489,8 @@ async fn run_workflow_maps_params_to_config_overrides_and_stages_attachments() {
     // The GetRunLog request echo re-projects the overrides as a params
     // object.
     let (_, body) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}")).await;
-    assert_eq!(body["request"]["workflowParams"]["min_quality"], "30");
-    assert_eq!(body["request"]["workflowParams"]["mode"], "fast");
+    assert_eq!(body["request"]["workflow_params"]["min_quality"], "30");
+    assert_eq!(body["request"]["workflow_params"]["mode"], "fast");
 }
 
 #[tokio::test]
@@ -660,8 +660,8 @@ async fn concurrent_double_submit_admits_two_isolated_runs() {
     );
     assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
     assert_eq!(b.0, StatusCode::OK, "{:?}", b.1);
-    let id_a = a.1["runId"].as_str().expect("runId").to_string();
-    let id_b = b.1["runId"].as_str().expect("runId").to_string();
+    let id_a = a.1["run_id"].as_str().expect("run_id").to_string();
+    let id_b = b.1["run_id"].as_str().expect("run_id").to_string();
     assert_ne!(id_a, id_b);
 
     let (count, distinct_workdirs): (i64, i64) =
@@ -697,23 +697,23 @@ async fn get_run_log_aggregates_the_last_failing_attempt_with_sidecar_tails() {
     // The aggregated streams resolve through the OPT-02 gated sidecar
     // reader: the EXACT recorded full tail ships.
     assert_eq!(
-        body["runLog"]["stderr"],
+        body["run_log"]["stderr"],
         Value::String(full),
         "the full sidecar tail, never the excerpt"
     );
     assert_eq!(
-        body["runLog"]["stdout"],
+        body["run_log"]["stdout"],
         Value::String(excerpt("stdout inline excerpt"))
     );
-    assert_eq!(body["runLog"]["exitCode"], 1);
-    assert_eq!(body["runLog"]["name"], "wes-fixture");
+    assert_eq!(body["run_log"]["exit_code"], 1);
+    assert_eq!(body["run_log"]["name"], "wes-fixture");
     assert_eq!(
-        body["runLog"]["cmd"],
+        body["run_log"]["cmd"],
         Value::Array(vec![Value::String("align qc.txt > aligned.bam".into())])
     );
-    assert!(body.get("runLog").unwrap().get("systemLogs").is_none());
-    assert_eq!(body["runLog"]["startTime"], "2026-01-01T00:00:00Z");
-    assert_eq!(body["runLog"]["endTime"], "2026-01-01T00:10:00Z");
+    assert!(body.get("run_log").unwrap().get("system_logs").is_none());
+    assert_eq!(body["run_log"]["start_time"], "2026-01-01T00:00:00Z");
+    assert_eq!(body["run_log"]["end_time"], "2026-01-01T00:10:00Z");
 }
 
 #[tokio::test]
@@ -736,19 +736,21 @@ async fn get_run_log_degrades_an_untrusted_sidecar_with_a_system_log_note() {
 
     let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-trunc").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Degradation is explicit: excerpt text + systemLogs note — never an
+    // Degradation is explicit: excerpt text + system_logs note — never an
     // empty success.
     assert_eq!(
-        body["runLog"]["stderr"],
+        body["run_log"]["stderr"],
         Value::String(excerpt("stderr inline excerpt"))
     );
-    let notes = body["runLog"]["systemLogs"].as_array().expect("systemLogs");
+    let notes = body["run_log"]["system_logs"]
+        .as_array()
+        .expect("system_logs");
     assert_eq!(notes.len(), 1);
     assert!(notes[0].as_str().unwrap().contains("could not be read"));
     assert!(notes[0].as_str().unwrap().contains(FAILED_RULE));
     // stdout had no sidecar: clean inline, no note.
     assert_eq!(
-        body["runLog"]["stdout"],
+        body["run_log"]["stdout"],
         Value::String(excerpt("stdout inline excerpt"))
     );
 }
@@ -785,9 +787,9 @@ async fn get_run_log_completed_run_selects_the_latest_attempt_and_exit_zero() {
     let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-done").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "COMPLETE");
-    assert_eq!(body["runLog"]["exitCode"], 0);
+    assert_eq!(body["run_log"]["exit_code"], 0);
     assert_eq!(
-        body["runLog"]["stdout"],
+        body["run_log"]["stdout"],
         Value::String("call_S1 output\n".to_string()),
         "the latest finished attempt is the run's output"
     );
@@ -806,9 +808,9 @@ async fn get_run_log_falls_back_to_the_wrapper_exit_record_for_kill_before_recor
     let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-nockpt").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "EXECUTOR_ERROR");
-    assert_eq!(body["runLog"]["exitCode"], 3);
-    assert!(body["runLog"].get("stdout").is_none());
-    assert!(body["runLog"].get("stderr").is_none());
+    assert_eq!(body["run_log"]["exit_code"], 3);
+    assert!(body["run_log"].get("stdout").is_none());
+    assert!(body["run_log"].get("stderr").is_none());
 }
 
 #[tokio::test]
@@ -821,7 +823,7 @@ async fn get_run_log_carries_no_exit_for_a_run_the_wrapper_never_recorded() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "EXECUTOR_ERROR");
     // A queued row never ran: no attribution from a planted file, no exit.
-    assert!(body["runLog"].get("exitCode").is_none());
+    assert!(body["run_log"].get("exit_code").is_none());
 }
 
 #[tokio::test]
@@ -832,12 +834,43 @@ async fn get_run_log_missing_workdir_and_unknown_run() {
     let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-nowd").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "QUEUED");
-    assert!(body["runLog"].get("stdout").is_none());
-    assert_eq!(body["runLog"]["name"], "wes-fixture");
+    assert!(body["run_log"].get("stdout").is_none());
+    assert_eq!(body["run_log"]["name"], "wes-fixture");
 
     let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/does-not-exist").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["code"], "NOT_FOUND", "{body}");
+}
+
+/// MINOR-3 (review): the missing-vs-corrupt checkpoint distinction carries
+/// over to the WES surface — a MISSING checkpoint is a 200 with no stream
+/// evidence (a run that never started), while an EXISTING but untrustworthy
+/// checkpoint (garbage bytes, a FIFO, an oversized file) is the structured
+/// `INVALID_CHECKPOINT` 400 on BOTH read operations, the same verdict every
+/// sibling `/api/runs` endpoint gives.
+#[tokio::test]
+async fn corrupt_checkpoint_is_a_structured_400_on_both_wes_reads() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let ckpt_dir = tmp.path().join(".oxo-flow");
+    std::fs::create_dir_all(&ckpt_dir).unwrap();
+    std::fs::write(ckpt_dir.join("checkpoint.json"), b"\x00\x01not-json-at-all").unwrap();
+    seed_run(
+        "wes-log-corrupt",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    for uri in [
+        "/ga4gh/wes/v1/runs/wes-log-corrupt",
+        "/ga4gh/wes/v1/runs/wes-log-corrupt/status",
+    ] {
+        let (status, body) = get(&app(), uri).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        assert_eq!(body["code"], "INVALID_CHECKPOINT", "{uri}: {body}");
+    }
 }
 
 // ---------------------------------------------------------------- status
@@ -864,7 +897,10 @@ async fn get_run_status_is_exactly_run_id_and_state() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys.len(), 2, "{body}");
-    assert!(keys.contains(&"runId") && keys.contains(&"state"), "{body}");
+    assert!(
+        keys.contains(&"run_id") && keys.contains(&"state"),
+        "{body}"
+    );
     assert_eq!(body["state"], "EXECUTOR_ERROR");
 }
 
@@ -915,20 +951,23 @@ async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
     // concurrently, so the total is directional; the fixture rows carry
     // far-future timestamps (2030) and therefore sort FIRST in the
     // created_at DESC scan.
-    assert!(page1["totalRuns"].as_i64().expect("total") >= 5, "{page1}");
+    assert!(page1["total_runs"].as_i64().expect("total") >= 5, "{page1}");
     for run in runs {
         assert!(legal.contains(&run["state"].as_str().unwrap()), "{run}");
-        assert!(run["runId"].is_string());
+        assert!(run["run_id"].is_string());
         // RunSummary shape: tags is present (empty) and the start/end times
         // of these fixtures are absent.
         assert!(run.get("tags").is_some(), "{run}");
     }
     assert_eq!(
-        runs[0]["runId"], "wes-list-4",
+        runs[0]["run_id"], "wes-list-4",
         "created_at DESC puts the newest fixture first"
     );
-    assert_eq!(runs[1]["runId"], "wes-list-3", "{page1}");
-    let token1 = page1["nextPageToken"].as_str().expect("token").to_string();
+    assert_eq!(runs[1]["run_id"], "wes-list-3", "{page1}");
+    let token1 = page1["next_page_token"]
+        .as_str()
+        .expect("token")
+        .to_string();
     assert!(!token1.is_empty(), "more pages must remain");
 
     // Page 2 — the token passes back verbatim.
@@ -942,11 +981,14 @@ async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["runId"].as_str().unwrap().to_string())
+        .map(|r| r["run_id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(runs2[0], "wes-list-2", "{page2}");
     assert_eq!(runs2[1], "wes-list-1", "{page2}");
-    let token2 = page2["nextPageToken"].as_str().expect("token").to_string();
+    let token2 = page2["next_page_token"]
+        .as_str()
+        .expect("token")
+        .to_string();
 
     // Page 3 — the last fixture, then the walk continues into other rows.
     let (status, page3) = get(
@@ -959,7 +1001,7 @@ async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["runId"].as_str().unwrap().to_string())
+        .map(|r| r["run_id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(runs3[0], "wes-list-0", "{page3}");
 
@@ -979,7 +1021,7 @@ async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
     .iter()
     .flat_map(|r| {
         r.iter()
-            .map(|x| x["runId"].as_str().unwrap().to_string())
+            .map(|x| x["run_id"].as_str().unwrap().to_string())
             .collect::<Vec<_>>()
     })
     .collect();
@@ -1008,7 +1050,7 @@ async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r["runId"].as_str().unwrap().to_string())
+        .map(|r| r["run_id"].as_str().unwrap().to_string())
         .collect();
     assert!(big.len() >= 5, "{big:?}");
     for id in expected {
@@ -1036,7 +1078,7 @@ async fn cancel_run_delegates_and_the_row_reflects_canceled() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["runId"], "wes-cancel", "{body}");
+    assert_eq!(body["run_id"], "wes-cancel", "{body}");
     assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
 
     let row_status: String = sqlx::query_scalar("SELECT status FROM runs WHERE id = ?")
@@ -1082,14 +1124,15 @@ async fn wes_routes_require_authentication_in_team_mode() {
         );
     }
 
-    let (status, body) = send(
-        &app,
-        "POST",
-        "/ga4gh/wes/v1/runs/x/cancel",
-        None,
-        Vec::new(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
-    assert_eq!(body["code"], "AUTH_REQUIRED", "{body}");
+    // NIT-5 (review): the mutation paths too — including the multipart
+    // submission itself, which the auth middleware must reject BEFORE any
+    // body parsing or staging work happens.
+    for (method, uri, content_type) in [
+        ("POST", "/ga4gh/wes/v1/runs/x/cancel", None),
+        ("POST", "/ga4gh/wes/v1/runs", Some(BOUNDARY_HEADER)),
+    ] {
+        let (status, body) = send(&app, method, uri, content_type, Vec::new()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {body}");
+        assert_eq!(body["code"], "AUTH_REQUIRED", "{method} {uri}: {body}");
+    }
 }

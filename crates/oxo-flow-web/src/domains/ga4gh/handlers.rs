@@ -75,7 +75,7 @@ fn field_error(e: service::WesFieldError) -> (StatusCode, Json<ApiError>) {
 /// Advertises exactly what this instance does: the OXO-FLOW workflow type
 /// (`.oxoflow` format v1 — CWL/WDL are NOT accepted for submission), the
 /// attachment-only filesystem surface (external URL fetch is refused), and
-/// `systemStateCounts` over the caller-visible runs grouped by their mapped
+/// `system_state_counts` over the caller-visible runs grouped by their mapped
 /// WES state.
 pub async fn get_service_info(
     authenticated: Option<Extension<CurrentUser>>,
@@ -175,7 +175,7 @@ pub struct WesListRunsQuery {
     /// Preferred page size. Optional; the server clamps it into 1..=500 and
     /// may return fewer items than requested.
     pub page_size: Option<i64>,
-    /// Continuation token returned by a previous call as `nextPageToken`.
+    /// Continuation token returned by a previous call as `next_page_token`.
     /// Opaque: it is the run-list cursor this server minted, passed back
     /// verbatim. An absent or empty token starts from the first page.
     pub page_token: Option<String>,
@@ -197,8 +197,8 @@ pub struct WesListRunsQuery {
 /// Pagination mapping: `page_size` → the run list's page limit (default 50,
 /// clamp 1..=500); `page_token` → the cursor-paginated run list's `cursor`
 /// (the `created_at` of the last row of the previous page, minted by this
-/// server as `nextPageToken` and consumed opaquely; an empty
-/// `nextPageToken` means no more pages). Ownership scoping matches the SPA
+/// server as `next_page_token` and consumed opaquely; an empty
+/// `next_page_token` means no more pages). Ownership scoping matches the SPA
 /// run list: non-admins see their own runs only. Item states come from the
 /// stored row status (fast); GetRunStatus/GetRunLog derive richer states
 /// from the checkpoint.
@@ -271,7 +271,7 @@ pub async fn list_runs_wes(
 /// rule (the last failing attempt when any terminal attempt failed, else the
 /// latest completed attempt): stdout/stderr resolve through the OPT-02
 /// gated sidecar reader, so a missing/truncated/oversized/FIFO sidecar
-/// degrades to the inline excerpt plus an explicit `systemLogs` note — never
+/// degrades to the inline excerpt plus an explicit `system_logs` note — never
 /// an empty success. `task_logs`/`task_logs_url` (stage 2) and `outputs`
 /// (no honest stage-1 projection) are omitted.
 pub async fn get_run_log(
@@ -305,7 +305,7 @@ pub async fn get_run_log(
     )
 )]
 /// GET /ga4gh/wes/v1/runs/{run_id}/status — the WES `GetRunStatus`
-/// operation: `{runId, state}` and nothing else.
+/// operation: `{run_id, state}` and nothing else.
 pub async fn get_run_status_wes(
     authenticated: Option<Extension<CurrentUser>>,
     Path(run_id): Path<String>,
@@ -336,11 +336,14 @@ pub async fn get_run_status_wes(
 ///
 /// The multipart form is translated onto the web create-run contract and
 /// handed to the SAME `create_run` handler the SPA uses: the run is admitted
-/// through the one guarded `claim_run_row` insert (a concurrent double
-/// submit of the same saved pipeline admits exactly one), budgeted by the
-/// same limiter + quota, staged through the hardened include path
+/// through the one guarded `claim_run_row` insert, budgeted by the same
+/// limiter + quota, staged through the hardened include path
 /// (`INVALID_INCLUDE_PATH` — no absolute paths, no `..`, no
 /// `workflow.oxoflow` key), and executed by the same spawned CLI pipeline.
+/// WES submissions never carry a `pipeline_id`, so the surface always takes
+/// the ad-hoc, workdir-isolated arm of that claim; the pipeline-serialized
+/// exactly-one property is the same shared helper, pinned by
+/// `tests/admission_backend_parity.rs`.
 pub async fn run_workflow(
     authenticated: Option<Extension<CurrentUser>>,
     limiter: Option<Extension<Arc<RunRateLimiter>>>,
@@ -507,7 +510,7 @@ async fn derive_wes_state(run: &models::RunRow) -> Result<WesState, (StatusCode,
 /// Contract (documented in `docs/guide/src/reference/ga4gh-wes.md`):
 /// - the node behind the log is [`service::select_run_log_node`]'s pick;
 /// - stdout/stderr resolve through the OPT-02 gated reader; a degraded
-///   sidecar ships the inline excerpt AND a `systemLogs` entry naming the
+///   sidecar ships the inline excerpt AND a `system_logs` entry naming the
 ///   degradation (unknown is never an empty success, and a run with no
 ///   terminal record carries no stream text at all);
 /// - `exit_code` follows [`service::run_exit_code`];
