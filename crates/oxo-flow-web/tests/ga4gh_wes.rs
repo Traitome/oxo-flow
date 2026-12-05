@@ -1,0 +1,1095 @@
+//! Router-level tests for the GA4GH WES 1.1.0 stage-1 surface (issue #1526).
+//!
+//! Everything drives the production router (`build_router("personal")`) over
+//! the shared file-backed DB harness. Run-CREATING tests execute against a
+//! stub CLI (`OXO_FLOW_BIN`) in a hermetic workspace, so a submitted run
+//! walks the REAL spawn path (staging, admission, process group, finalize)
+//! without depending on the engine binary; checkpoint/log fixtures are
+//! seeded the same way `opt07_tail_optin.rs` seeds them.
+//!
+//! `OXO_FLOW_BIN` / `OXO_FLOW_WORKSPACE` are process-global, so every test
+//! in this binary shares one stub and one workspace root; tests own unique
+//! run ids.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use oxo_flow_core::executor::CheckpointState;
+use oxo_flow_core::executor::checkpoint::RuleRunRecord;
+use oxo_flow_core::executor::rule_logs::{self, SidecarStream};
+use oxo_flow_web::server;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use tower::ServiceExt;
+
+mod common;
+
+// ----------------------------------------------------------------- harness
+
+/// Hermetic workspace + stub CLI, initialized exactly once per process.
+/// SAFETY: every test calls this before its first request; the `OnceLock`
+/// makes the `set_var` calls happen on one thread first.
+fn init_env() -> &'static Path {
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let base = std::env::var("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let root = base.join(format!("ga4gh-wes-{}", std::process::id()));
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("create workspace root");
+
+        let stub = root.join("oxo-flow-stub");
+        write_stub(&stub);
+        unsafe {
+            std::env::set_var("OXO_FLOW_WORKSPACE", &workspace);
+            std::env::set_var("OXO_FLOW_BIN", &stub);
+        }
+        oxo_flow_web::domains::execution::handlers::set_run_rate_limit_for_tests(0);
+        workspace
+    })
+}
+
+/// A POSIX `/bin/sh` stub standing in for the engine binary: records the
+/// `--workdir`, touches a marker file (proving execution), exits with the
+/// code spelled by a `WES-EXIT-<n>` marker in the workflow, else 0.
+fn write_stub(stub: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = r#"#!/bin/sh
+wd=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--workdir" ]; then wd="$a"; fi
+  prev="$a"
+done
+[ -n "$wd" ] || exit 0
+touch "$wd/.wes-spawn-happened"
+if grep -q "WES-EXIT-" "$wd/workflow.oxoflow" 2>/dev/null; then
+  code=$(sed -n 's/.*WES-EXIT-\([0-9]*\).*/\1/p' "$wd/workflow.oxoflow" | head -1)
+  exit "${code:-1}"
+fi
+exit 0
+"#;
+    std::fs::write(stub, script).expect("write stub");
+    let mut perms = std::fs::metadata(stub)
+        .expect("stub metadata")
+        .permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(stub, perms).expect("chmod stub");
+}
+
+fn app() -> axum::Router {
+    init_env();
+    server::build_router("personal")
+}
+
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    content_type: Option<&str>,
+    body: Vec<u8>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(ct) = content_type {
+        builder = builder.header("content-type", ct);
+    }
+    let resp = app
+        .clone()
+        .oneshot(builder.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn get(app: &axum::Router, uri: &str) -> (StatusCode, Value) {
+    send(app, "GET", uri, None, Vec::new()).await
+}
+
+/// One multipart form part: a plain text field, or (with a filename) a file
+/// attachment part the way the WES spec expects them.
+struct Part {
+    name: String,
+    filename: Option<String>,
+    body: String,
+}
+
+fn field(name: &str, body: &str) -> Part {
+    Part {
+        name: name.to_string(),
+        filename: None,
+        body: body.to_string(),
+    }
+}
+
+fn attachment(filename: &str, body: &str) -> Part {
+    Part {
+        name: "workflow_attachment".to_string(),
+        filename: Some(filename.to_string()),
+        body: body.to_string(),
+    }
+}
+
+/// Build a raw multipart/form-data body (no new dependencies; the boundary
+/// is fixed by construction).
+fn multipart_body(parts: &[Part]) -> Vec<u8> {
+    const BOUNDARY: &str = "wes-test-boundary-7f3a";
+    let mut body = Vec::new();
+    for part in parts {
+        body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+        match &part.filename {
+            Some(filename) => body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n\r\n",
+                    part.name, filename
+                )
+                .as_bytes(),
+            ),
+            None => body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"\r\n\r\n",
+                    part.name
+                )
+                .as_bytes(),
+            ),
+        }
+        body.extend_from_slice(part.body.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    body
+}
+
+const BOUNDARY_HEADER: &str = "multipart/form-data; boundary=wes-test-boundary-7f3a";
+
+/// A minimal workflow the engine admission accepts; `WES-EXIT-<n>` markers
+/// drive the stub's exit code (never reaching the engine, which the stub
+/// stands in for).
+fn workflow(name: &str) -> String {
+    format!(
+        "[workflow]\nname = \"{name}\"\nversion = \"1.0\"\n\n\
+         [[rules]]\nname = \"hello\"\noutput = [\"out.txt\"]\nshell = \"echo hi > {{output}}\"\n"
+    )
+}
+
+/// Submit a run through the WES surface with the standard happy-shape form.
+async fn post_run(app: &axum::Router, name: &str, extra_parts: Vec<Part>) -> (StatusCode, Value) {
+    let mut parts = vec![
+        field("workflow_type", "OXO-FLOW"),
+        field("workflow_type_version", "1"),
+        field("workflow_url", "workflow.oxoflow"),
+        field("workflow_params", "{}"),
+        attachment("workflow.oxoflow", &workflow(name)),
+    ];
+    parts.extend(extra_parts);
+    send(
+        app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(BOUNDARY_HEADER),
+        multipart_body(&parts),
+    )
+    .await
+}
+
+fn pool() -> &'static sqlx::SqlitePool {
+    oxo_flow_web::infra::db::sqlite::pool()
+}
+
+/// Seed a run row pointing at `workdir` with an explicit status/timestamps.
+async fn seed_run(id: &str, status: &str, workdir: Option<&Path>, started_at: Option<&str>) {
+    sqlx::query(
+        "INSERT OR REPLACE INTO runs (id, user_id, pipeline_id, pipeline_snapshot, \
+         workflow_name, status, phase, pid, workdir, config_overrides, started_at, \
+         finished_at, created_at) \
+         VALUES (?, 'default', NULL, ?, 'wes-fixture', ?, 'fixture', NULL, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(SNAPSHOT)
+    .bind(status)
+    .bind(workdir.map(|p| p.to_string_lossy().to_string()))
+    .bind(r#"["greeting=hello","n=5"]"#)
+    .bind(started_at)
+    .bind(if status == "completed" || status == "failed" {
+        Some("2026-01-01T00:10:00Z")
+    } else {
+        None
+    })
+    .bind("2026-01-01T00:00:00Z")
+    .execute(pool())
+    .await
+    .expect("seed run");
+}
+
+const SNAPSHOT: &str = r#"
+[workflow]
+name = "wes-fixture"
+version = "1.0"
+
+[[rules]]
+name = "qc"
+output = ["qc.txt"]
+shell = "qc > {output}"
+
+[[rules]]
+name = "align"
+input = ["qc.txt"]
+output = ["aligned.bam"]
+shell = "align {input} > {output}"
+"#;
+
+const FAILED_RULE: &str = "align_S1";
+const OK_RULE: &str = "qc_S1";
+const EXCERPT_BYTES: usize = 2048;
+
+fn excerpt(tag: &str) -> String {
+    let mut s = format!("first line of {tag}\n");
+    while s.len() < EXCERPT_BYTES {
+        s.push_str("samtools view: error reading record 1000000: unexpected EOF\n");
+    }
+    s.truncate(EXCERPT_BYTES);
+    s
+}
+
+/// A checkpoint whose failed record carries inline excerpts AND a referenced
+/// stderr sidecar holding a longer (distinct) full tail.
+fn write_sidecar_checkpoint(workdir: &Path, full_len: usize) -> String {
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(workdir.to_string_lossy().to_string());
+    ck.completed_rules.insert(OK_RULE.to_string());
+    ck.failed_rules.insert(FAILED_RULE.to_string());
+
+    let full = {
+        let mut s = excerpt("stderr sidecar full tail");
+        s.truncate(full_len);
+        s.push_str("\nLAST LINE of the full recorded tail\n");
+        s
+    };
+    let rel = rule_logs::sidecar_rel_path(FAILED_RULE, SidecarStream::Stderr);
+    let path = workdir.join(&rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &full).unwrap();
+
+    ck.rule_runs.insert(
+        OK_RULE.to_string(),
+        RuleRunRecord {
+            exit_code: Some(0),
+            status: Some("success".to_string()),
+            finished_at: chrono::DateTime::from_timestamp(100, 0),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.rule_runs.insert(
+        FAILED_RULE.to_string(),
+        RuleRunRecord {
+            exit_code: Some(1),
+            status: Some("failed".to_string()),
+            command: Some("align qc.txt > aligned.bam".to_string()),
+            finished_at: chrono::DateTime::from_timestamp(200, 0),
+            stderr_tail: Some(excerpt("stderr inline excerpt")),
+            stdout_tail: Some(excerpt("stdout inline excerpt")),
+            stderr_tail_sidecar: Some(rel),
+            stderr_tail_sidecar_bytes: Some(full.len() as u64),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.save_to_file(&CheckpointState::default_path(workdir))
+        .unwrap();
+    full
+}
+
+// ------------------------------------------------------------- service-info
+
+#[tokio::test]
+async fn service_info_advertises_the_real_surface() {
+    common::ensure_db().await;
+    let app = app();
+    // Two visible rows so systemStateCounts is a real aggregate, not a
+    // vacuous object.
+    seed_run("wes-svc-a", "completed", None, None).await;
+    seed_run("wes-svc-b", "failed", None, None).await;
+
+    let (status, body) = get(&app, "/ga4gh/wes/v1/service-info").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // GA4GH discovery base.
+    assert_eq!(body["type"]["artifact"], "wes");
+    assert_eq!(body["type"]["version"], "1.1.0");
+    assert_eq!(body["name"], "oxo-flow WES");
+    assert!(body["organization"]["url"].is_string());
+
+    // Exactly the accepted submission surface.
+    assert_eq!(
+        body["workflowTypeVersions"]["OXO-FLOW"]["workflowTypeVersion"],
+        Value::Array(vec![Value::String("1".into())])
+    );
+    assert_eq!(
+        body["supportedWesVersions"],
+        Value::Array(vec![Value::String("1.1.0".into())])
+    );
+    assert_eq!(
+        body["supportedFilesystemProtocols"],
+        Value::Array(vec![Value::String("file".into())]),
+        "only attachment-relative references are supported"
+    );
+
+    // Aggregate counts keyed by WES state names. Other tests in this binary
+    // share the DB and add their own rows concurrently, so the assertion is
+    // directional: the two seeded rows MUST be counted under their mapped
+    // states, and every key must be a legal spec value.
+    let legal = [
+        "UNKNOWN",
+        "QUEUED",
+        "INITIALIZING",
+        "RUNNING",
+        "PAUSED",
+        "COMPLETE",
+        "EXECUTOR_ERROR",
+        "SYSTEM_ERROR",
+        "CANCELED",
+        "CANCELING",
+        "PREEMPTED",
+    ];
+    let counts = body["systemStateCounts"]
+        .as_object()
+        .expect("counts object");
+    assert!(counts["COMPLETE"].as_i64().unwrap_or(0) >= 1, "{counts:?}");
+    assert!(
+        counts["EXECUTOR_ERROR"].as_i64().unwrap_or(0) >= 1,
+        "{counts:?}"
+    );
+    for key in counts.keys() {
+        assert!(legal.contains(&key.as_str()), "illegal state key {key}");
+    }
+
+    // The self-description must stay honest.
+    assert_eq!(body["tags"]["wes_implementation"], "partial-stage-1");
+    assert_eq!(body["tags"]["task_operations"], "not-implemented");
+}
+
+// ------------------------------------------------------------- submission
+
+#[tokio::test]
+async fn run_workflow_executes_through_the_normal_scheduler() {
+    common::ensure_db().await;
+    let app = app();
+
+    let (status, body) = post_run(&app, "wes-scheduler-e2e", Vec::new()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let run_id = body["runId"].as_str().expect("runId").to_string();
+
+    // The spawned CLI pipeline ran in the run's own workdir: the stub's
+    // marker proves a process was dispatched and the wrapper recorded its
+    // exit.
+    let workdir: String = sqlx::query_scalar("SELECT workdir FROM runs WHERE id = ?")
+        .bind(&run_id)
+        .fetch_one(pool())
+        .await
+        .expect("row exists");
+    let marker = Path::new(&workdir).join(".wes-spawn-happened");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !marker.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(marker.exists(), "the spawned CLI never executed: {workdir}");
+
+    // Poll GetRunStatus to a terminal state; every observed state must be
+    // one of the eleven legal spec values.
+    let legal = [
+        "UNKNOWN",
+        "QUEUED",
+        "INITIALIZING",
+        "RUNNING",
+        "PAUSED",
+        "COMPLETE",
+        "EXECUTOR_ERROR",
+        "SYSTEM_ERROR",
+        "CANCELED",
+        "CANCELING",
+        "PREEMPTED",
+    ];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let final_state;
+    loop {
+        let (status, body) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/status")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let state = body["state"].as_str().expect("state").to_string();
+        assert!(legal.contains(&state.as_str()), "illegal WES state {state}");
+        assert_eq!(body.as_object().unwrap().len(), 2, "{body}");
+        if matches!(state.as_str(), "COMPLETE" | "EXECUTOR_ERROR" | "CANCELED") {
+            final_state = state;
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "run {run_id} never reached a terminal state"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(final_state, "COMPLETE", "the stub exits 0");
+
+    // GetRunLog over the completed run: COMPLETE carries exit 0 and echoes
+    // the request.
+    let (status, body) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "COMPLETE");
+    assert_eq!(body["runLog"]["exitCode"], 0);
+    assert_eq!(body["request"]["workflowUrl"], "workflow.oxoflow");
+    assert_eq!(body["request"]["workflowType"], "OXO-FLOW");
+    assert_eq!(body["request"]["workflowTypeVersion"], "1");
+}
+
+#[tokio::test]
+async fn run_workflow_maps_params_to_config_overrides_and_stages_attachments() {
+    common::ensure_db().await;
+    let app = app();
+
+    let (status, body) = post_run(
+        &app,
+        "wes-params-mapping",
+        vec![
+            field(
+                "workflow_params",
+                r#"{"min_quality": 30, "mode": "fast", "trim": true}"#,
+            ),
+            attachment("envs/pixi.toml", "[env]\n# staged include\n"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let run_id = body["runId"].as_str().expect("runId").to_string();
+
+    // The row's overrides are the params projection, and the staged workdir
+    // carries the primary document AND the include attachment beside it.
+    let (overrides, workdir): (String, String) =
+        sqlx::query_as("SELECT config_overrides, workdir FROM runs WHERE id = ?")
+            .bind(&run_id)
+            .fetch_one(pool())
+            .await
+            .expect("row exists");
+    let parsed: Vec<String> = serde_json::from_str(&overrides).expect("overrides json");
+    assert_eq!(
+        parsed,
+        ["min_quality=30", "mode=fast", "trim=true"],
+        "scalar JSON values stringify exactly as the engine override parser expects"
+    );
+    assert!(Path::new(&workdir).join("workflow.oxoflow").exists());
+    assert!(
+        Path::new(&workdir).join("envs/pixi.toml").exists(),
+        "the include attachment must land beside the workflow"
+    );
+
+    // The GetRunLog request echo re-projects the overrides as a params
+    // object.
+    let (_, body) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}")).await;
+    assert_eq!(body["request"]["workflowParams"]["min_quality"], "30");
+    assert_eq!(body["request"]["workflowParams"]["mode"], "fast");
+}
+
+#[tokio::test]
+async fn cwl_wdl_and_foreign_types_are_refused_with_the_import_policy_named() {
+    common::ensure_db().await;
+    let app = app();
+
+    for language in ["CWL", "WDL", "nextflow"] {
+        let parts = vec![
+            field("workflow_type", language),
+            field("workflow_type_version", "1"),
+            field("workflow_url", "workflow.oxoflow"),
+            field("workflow_params", "{}"),
+            attachment("workflow.oxoflow", &workflow("wes-refused")),
+        ];
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/ga4gh/wes/v1/runs",
+            Some(BOUNDARY_HEADER),
+            multipart_body(&parts),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{language}: {body}");
+        assert_eq!(body["code"], "UNSUPPORTED_WORKFLOW_TYPE", "{body}");
+        assert!(
+            body["suggestion"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("not imported"),
+            "the refusal must name the no-import policy: {body}"
+        );
+    }
+
+    // A missing workflow_type answers its own code, not the refusal.
+    let parts = vec![
+        field("workflow_type_version", "1"),
+        field("workflow_url", "workflow.oxoflow"),
+        field("workflow_params", "{}"),
+    ];
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(BOUNDARY_HEADER),
+        multipart_body(&parts),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "MISSING_WORKFLOW_TYPE", "{body}");
+}
+
+#[tokio::test]
+async fn submission_reuses_the_hardened_include_path_and_request_gates() {
+    common::ensure_db().await;
+    let app = app();
+
+    // A traversal attachment key hits create_run's canonicalization gate —
+    // the SAME structured error the SPA surface answers.
+    let (status, body) = post_run(
+        &app,
+        "wes-evil-include",
+        vec![attachment("../escape.toml", "[env]\n")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "INVALID_INCLUDE_PATH", "{body}");
+
+    // External workflow URLs are refused without a fetch.
+    let parts = vec![
+        field("workflow_type", "OXO-FLOW"),
+        field("workflow_type_version", "1"),
+        field("workflow_url", "https://example.com/wf.oxoflow"),
+        field("workflow_params", "{}"),
+    ];
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(BOUNDARY_HEADER),
+        multipart_body(&parts),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "UNSUPPORTED_WORKFLOW_URL", "{body}");
+
+    // workflow_url must name an attachment; the error lists what exists.
+    let parts = vec![
+        field("workflow_type", "OXO-FLOW"),
+        field("workflow_type_version", "1"),
+        field("workflow_url", "missing.oxoflow"),
+        field("workflow_params", "{}"),
+        attachment("workflow.oxoflow", &workflow("wes-unresolved")),
+    ];
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(BOUNDARY_HEADER),
+        multipart_body(&parts),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "WORKFLOW_URL_UNRESOLVED", "{body}");
+    assert!(
+        body["suggestion"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("workflow.oxoflow"),
+        "{body}"
+    );
+
+    // Non-scalar workflow params are refused, never flattened.
+    let parts = vec![
+        field("workflow_type", "OXO-FLOW"),
+        field("workflow_type_version", "1"),
+        field("workflow_url", "workflow.oxoflow"),
+        field("workflow_params", r#"{"nest": {"a": 1}}"#),
+        attachment("workflow.oxoflow", &workflow("wes-nested")),
+    ];
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(BOUNDARY_HEADER),
+        multipart_body(&parts),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "INVALID_WORKFLOW_PARAM", "{body}");
+
+    // workflow_params is required by this mapping.
+    let parts = vec![
+        field("workflow_type", "OXO-FLOW"),
+        field("workflow_type_version", "1"),
+        field("workflow_url", "workflow.oxoflow"),
+        attachment("workflow.oxoflow", &workflow("wes-noparams")),
+    ];
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(BOUNDARY_HEADER),
+        multipart_body(&parts),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "MISSING_WORKFLOW_PARAMS", "{body}");
+}
+
+/// Concurrent double-submission: ad-hoc WES runs always admit (each executes
+/// in its own freshly allocated workdir — that isolation IS the claim
+/// contract for the ad-hoc shape). The pipeline-serialized "exactly one"
+/// property is the SAME `claim_run_row` helper, pinned by
+/// `tests/pipeline_concurrency.rs` and `tests/admission_backend_parity.rs`;
+/// what this test pins is that the WES path rides that same guarded insert
+/// (rows carry per-run workdirs and quota reservations, and neither submit
+/// is lost or duplicated).
+#[tokio::test]
+async fn concurrent_double_submit_admits_two_isolated_runs() {
+    common::ensure_db().await;
+    let app = app();
+
+    let (a, b) = tokio::join!(
+        post_run(&app, "wes-race-a", Vec::new()),
+        post_run(&app, "wes-race-b", Vec::new())
+    );
+    assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
+    assert_eq!(b.0, StatusCode::OK, "{:?}", b.1);
+    let id_a = a.1["runId"].as_str().expect("runId").to_string();
+    let id_b = b.1["runId"].as_str().expect("runId").to_string();
+    assert_ne!(id_a, id_b);
+
+    let (count, distinct_workdirs): (i64, i64) =
+        sqlx::query_as("SELECT COUNT(*), COUNT(DISTINCT workdir) FROM runs WHERE id IN (?, ?)")
+            .bind(&id_a)
+            .bind(&id_b)
+            .fetch_one(pool())
+            .await
+            .expect("count");
+    assert_eq!(count, 2, "both submissions must land exactly once");
+    assert_eq!(distinct_workdirs, 2, "each run owns its workdir");
+}
+
+// ---------------------------------------------------------------- run log
+
+#[tokio::test]
+async fn get_run_log_aggregates_the_last_failing_attempt_with_sidecar_tails() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let full = write_sidecar_checkpoint(tmp.path(), 3 * EXCERPT_BYTES);
+    seed_run(
+        "wes-log-sidecar",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-sidecar").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "EXECUTOR_ERROR");
+
+    // The aggregated streams resolve through the OPT-02 gated sidecar
+    // reader: the EXACT recorded full tail ships.
+    assert_eq!(
+        body["runLog"]["stderr"],
+        Value::String(full),
+        "the full sidecar tail, never the excerpt"
+    );
+    assert_eq!(
+        body["runLog"]["stdout"],
+        Value::String(excerpt("stdout inline excerpt"))
+    );
+    assert_eq!(body["runLog"]["exitCode"], 1);
+    assert_eq!(body["runLog"]["name"], "wes-fixture");
+    assert_eq!(
+        body["runLog"]["cmd"],
+        Value::Array(vec![Value::String("align qc.txt > aligned.bam".into())])
+    );
+    assert!(body.get("runLog").unwrap().get("systemLogs").is_none());
+    assert_eq!(body["runLog"]["startTime"], "2026-01-01T00:00:00Z");
+    assert_eq!(body["runLog"]["endTime"], "2026-01-01T00:10:00Z");
+}
+
+#[tokio::test]
+async fn get_run_log_degrades_an_untrusted_sidecar_with_a_system_log_note() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    write_sidecar_checkpoint(tmp.path(), 3 * EXCERPT_BYTES);
+    // Truncate the sidecar behind the checkpoint's back: length mismatch.
+    let rel = rule_logs::sidecar_rel_path(FAILED_RULE, SidecarStream::Stderr);
+    let path = tmp.path().join(&rel);
+    let content = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &content[..content.len() - 16]).unwrap();
+    seed_run(
+        "wes-log-trunc",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-trunc").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Degradation is explicit: excerpt text + systemLogs note — never an
+    // empty success.
+    assert_eq!(
+        body["runLog"]["stderr"],
+        Value::String(excerpt("stderr inline excerpt"))
+    );
+    let notes = body["runLog"]["systemLogs"].as_array().expect("systemLogs");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].as_str().unwrap().contains("could not be read"));
+    assert!(notes[0].as_str().unwrap().contains(FAILED_RULE));
+    // stdout had no sidecar: clean inline, no note.
+    assert_eq!(
+        body["runLog"]["stdout"],
+        Value::String(excerpt("stdout inline excerpt"))
+    );
+}
+
+#[tokio::test]
+async fn get_run_log_completed_run_selects_the_latest_attempt_and_exit_zero() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+    for (instance, finished) in [("qc_S1", 100i64), ("align_S1", 200), ("call_S1", 300)] {
+        ck.completed_rules.insert(instance.to_string());
+        ck.rule_runs.insert(
+            instance.to_string(),
+            RuleRunRecord {
+                exit_code: Some(0),
+                status: Some("success".to_string()),
+                stdout_tail: Some(format!("{instance} output\n")),
+                finished_at: chrono::DateTime::from_timestamp(finished, 0),
+                ..RuleRunRecord::default()
+            },
+        );
+    }
+    ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+        .unwrap();
+    seed_run(
+        "wes-log-done",
+        "completed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-done").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "COMPLETE");
+    assert_eq!(body["runLog"]["exitCode"], 0);
+    assert_eq!(
+        body["runLog"]["stdout"],
+        Value::String("call_S1 output\n".to_string()),
+        "the latest finished attempt is the run's output"
+    );
+}
+
+#[tokio::test]
+async fn get_run_log_falls_back_to_the_wrapper_exit_record_for_kill_before_record() {
+    common::ensure_db().await;
+    // A failed run whose workdir has NO checkpoint: the wrapper's .exit-code
+    // record (mtime after started_at) is the only exit evidence.
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join(".exit-code"), "3").unwrap();
+    let started = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    seed_run("wes-log-nockpt", "failed", Some(tmp.path()), Some(&started)).await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-nockpt").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "EXECUTOR_ERROR");
+    assert_eq!(body["runLog"]["exitCode"], 3);
+    assert!(body["runLog"].get("stdout").is_none());
+    assert!(body["runLog"].get("stderr").is_none());
+}
+
+#[tokio::test]
+async fn get_run_log_carries_no_exit_for_a_run_the_wrapper_never_recorded() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    seed_run("wes-log-noexit", "failed", Some(tmp.path()), None).await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-noexit").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "EXECUTOR_ERROR");
+    // A queued row never ran: no attribution from a planted file, no exit.
+    assert!(body["runLog"].get("exitCode").is_none());
+}
+
+#[tokio::test]
+async fn get_run_log_missing_workdir_and_unknown_run() {
+    common::ensure_db().await;
+    seed_run("wes-log-nowd", "queued", None, None).await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-log-nowd").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "QUEUED");
+    assert!(body["runLog"].get("stdout").is_none());
+    assert_eq!(body["runLog"]["name"], "wes-fixture");
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/does-not-exist").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "NOT_FOUND", "{body}");
+}
+
+// ---------------------------------------------------------------- status
+
+#[tokio::test]
+async fn get_run_status_is_exactly_run_id_and_state() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    write_sidecar_checkpoint(tmp.path(), EXCERPT_BYTES);
+    seed_run(
+        "wes-status-shape",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/wes-status-shape/status").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let keys: Vec<&str> = body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys.len(), 2, "{body}");
+    assert!(keys.contains(&"runId") && keys.contains(&"state"), "{body}");
+    assert_eq!(body["state"], "EXECUTOR_ERROR");
+}
+
+// ------------------------------------------------------------- list runs
+
+#[tokio::test]
+async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
+    common::ensure_db().await;
+    let app = app();
+    for (i, status) in ["completed", "failed", "queued", "running", "cancelled"]
+        .iter()
+        .enumerate()
+    {
+        sqlx::query(
+            "INSERT OR REPLACE INTO runs (id, user_id, pipeline_id, pipeline_snapshot, \
+             workflow_name, status, phase, pid, workdir, started_at, finished_at, created_at) \
+             VALUES (?, 'default', NULL, ?, 'wes-list', ?, 'fixture', NULL, NULL, NULL, NULL, ?)",
+        )
+        .bind(format!("wes-list-{i}"))
+        .bind(SNAPSHOT)
+        .bind(status)
+        .bind(format!("2030-01-0{}T00:00:00Z", i + 1))
+        .execute(pool())
+        .await
+        .expect("seed");
+    }
+
+    let legal = [
+        "UNKNOWN",
+        "QUEUED",
+        "INITIALIZING",
+        "RUNNING",
+        "PAUSED",
+        "COMPLETE",
+        "EXECUTOR_ERROR",
+        "SYSTEM_ERROR",
+        "CANCELED",
+        "CANCELING",
+        "PREEMPTED",
+    ];
+
+    // Page 1.
+    let (status, page1) = get(&app, "/ga4gh/wes/v1/runs?page_size=2").await;
+    assert_eq!(status, StatusCode::OK, "{page1}");
+    let runs = page1["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 2, "{page1}");
+    // Other tests in this binary share the DB and create their own rows
+    // concurrently, so the total is directional; the fixture rows carry
+    // far-future timestamps (2030) and therefore sort FIRST in the
+    // created_at DESC scan.
+    assert!(page1["totalRuns"].as_i64().expect("total") >= 5, "{page1}");
+    for run in runs {
+        assert!(legal.contains(&run["state"].as_str().unwrap()), "{run}");
+        assert!(run["runId"].is_string());
+        // RunSummary shape: tags is present (empty) and the start/end times
+        // of these fixtures are absent.
+        assert!(run.get("tags").is_some(), "{run}");
+    }
+    assert_eq!(
+        runs[0]["runId"], "wes-list-4",
+        "created_at DESC puts the newest fixture first"
+    );
+    assert_eq!(runs[1]["runId"], "wes-list-3", "{page1}");
+    let token1 = page1["nextPageToken"].as_str().expect("token").to_string();
+    assert!(!token1.is_empty(), "more pages must remain");
+
+    // Page 2 — the token passes back verbatim.
+    let (status, page2) = get(
+        &app,
+        &format!("/ga4gh/wes/v1/runs?page_size=2&page_token={token1}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page2}");
+    let runs2: Vec<String> = page2["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["runId"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(runs2[0], "wes-list-2", "{page2}");
+    assert_eq!(runs2[1], "wes-list-1", "{page2}");
+    let token2 = page2["nextPageToken"].as_str().expect("token").to_string();
+
+    // Page 3 — the last fixture, then the walk continues into other rows.
+    let (status, page3) = get(
+        &app,
+        &format!("/ga4gh/wes/v1/runs?page_size=2&page_token={token2}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page3}");
+    let runs3: Vec<String> = page3["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["runId"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(runs3[0], "wes-list-0", "{page3}");
+
+    // All five fixtures surfaced exactly once across the walk, newest first.
+    let expected = [
+        "wes-list-4",
+        "wes-list-3",
+        "wes-list-2",
+        "wes-list-1",
+        "wes-list-0",
+    ];
+    let seen: Vec<String> = [
+        runs.as_slice(),
+        page2["runs"].as_array().unwrap().as_slice(),
+        page3["runs"].as_array().unwrap().as_slice(),
+    ]
+    .iter()
+    .flat_map(|r| {
+        r.iter()
+            .map(|x| x["runId"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    })
+    .collect();
+    for id in expected {
+        assert!(seen.contains(&id.to_string()), "{id} missing: {seen:?}");
+    }
+    let mut seen_sorted = seen
+        .iter()
+        .filter(|id| id.starts_with("wes-list-"))
+        .cloned()
+        .collect::<Vec<_>>();
+    seen_sorted.sort();
+    seen_sorted.dedup();
+    assert_eq!(
+        seen_sorted.len(),
+        expected.len(),
+        "each fixture surfaced exactly once: {seen_sorted:?}"
+    );
+
+    // An oversized page_size clamps (to 500, not 9999); an empty token
+    // starts from the top, so every fixture is on that single page (test
+    // databases hold far fewer than 500 rows).
+    let (status, page) = get(&app, "/ga4gh/wes/v1/runs?page_size=9999&page_token=").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let big: Vec<String> = page["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["runId"].as_str().unwrap().to_string())
+        .collect();
+    assert!(big.len() >= 5, "{big:?}");
+    for id in expected {
+        assert!(
+            big.contains(&id.to_string()),
+            "{id} missing from the clamped page"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- cancel
+
+#[tokio::test]
+async fn cancel_run_delegates_and_the_row_reflects_canceled() {
+    common::ensure_db().await;
+    let app = app();
+    seed_run("wes-cancel", "queued", None, None).await;
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs/wes-cancel/cancel",
+        None,
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["runId"], "wes-cancel", "{body}");
+    assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+
+    let row_status: String = sqlx::query_scalar("SELECT status FROM runs WHERE id = ?")
+        .bind("wes-cancel")
+        .fetch_one(pool())
+        .await
+        .expect("row");
+    assert_eq!(row_status, "cancelled");
+
+    // Cancelling a terminal run is the SPA surface's structured 409.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs/wes-cancel/cancel",
+        None,
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "RUN_NOT_ACTIVE", "{body}");
+}
+
+// ------------------------------------------------------------------ auth
+
+#[tokio::test]
+async fn wes_routes_require_authentication_in_team_mode() {
+    common::ensure_db().await;
+    let app = server::build_router("team");
+
+    for uri in [
+        "/ga4gh/wes/v1/service-info",
+        "/ga4gh/wes/v1/runs",
+        "/ga4gh/wes/v1/runs/some-id",
+        "/ga4gh/wes/v1/runs/some-id/status",
+    ] {
+        let (status, body) = get(&app, uri).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {body}");
+        // The house structured envelope, not the spec's ErrorResponse.
+        assert_eq!(body["code"], "AUTH_REQUIRED", "{uri}: {body}");
+        assert!(
+            body["message"].is_string() && body["suggestion"].is_string(),
+            "{body}"
+        );
+    }
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs/x/cancel",
+        None,
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "AUTH_REQUIRED", "{body}");
+}

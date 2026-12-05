@@ -582,7 +582,9 @@ async fn build_run_log(
         // executor's own hardened `.exit-code` record — the same read the
         // crash-recovery reaper attributes from.
         let wrapper_exit = if needs_wrapper_fallback
-            && evidence.as_ref().is_none_or(|(_, _, code, _, _)| code.is_none())
+            && evidence
+                .as_ref()
+                .is_none_or(|(_, _, code, _, _)| code.is_none())
         {
             wrapper_exit_record(&wd_for_exit, started_at.as_deref())
         } else {

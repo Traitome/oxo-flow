@@ -580,9 +580,7 @@ pub fn run_exit_code(
 ) -> Option<i32> {
     match state {
         WesState::Complete => Some(0),
-        WesState::ExecutorError => selected
-            .and_then(|s| s.record.exit_code)
-            .or(wrapper_exit),
+        WesState::ExecutorError => selected.and_then(|s| s.record.exit_code).or(wrapper_exit),
         _ => None,
     }
 }
@@ -821,7 +819,11 @@ mod tests {
             "a kill-before-record failure still names the CLI's exit"
         );
         for state in [WesState::Queued, WesState::Running, WesState::Canceled] {
-            assert_eq!(run_exit_code(state, Some(&failed), Some(1)), None, "{state}");
+            assert_eq!(
+                run_exit_code(state, Some(&failed), Some(1)),
+                None,
+                "{state}"
+            );
         }
     }
 
