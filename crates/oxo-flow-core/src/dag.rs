@@ -877,13 +877,19 @@ impl WorkflowDag {
     /// Returns the direct dependencies (upstream rules) for a given rule.
     #[must_use = "querying dependencies returns a Result that must be used"]
     pub fn dependencies(&self, rule_name: &str) -> Result<Vec<String>> {
-        let node = self
-            .name_to_node
-            .get(rule_name)
-            .ok_or(OxoFlowError::RuleNotFound {
+        let node = self.name_to_node.get(rule_name).ok_or_else(|| {
+            // `ok_or_else`, NOT `ok_or`: the error variant clones every rule
+            // name, and this function sits on the scheduler's per-round hot
+            // path (`ready_rules` calls it once per pending rule). Eager
+            // construction made every SUCCESSFUL query pay an O(rules)
+            // allocation — the measured quadratic engine cost on large
+            // workflows (issue #1520 OPT-03 step 0: ~30 ms/round at N=1000,
+            // decaying with the pending count, dominated by malloc churn).
+            OxoFlowError::RuleNotFound {
                 name: rule_name.to_string(),
                 available_rules: self.name_to_node.keys().cloned().collect(),
-            })?;
+            }
+        })?;
 
         Ok(self
             .graph
@@ -898,7 +904,7 @@ impl WorkflowDag {
         let node = self
             .name_to_node
             .get(rule_name)
-            .ok_or(OxoFlowError::RuleNotFound {
+            .ok_or_else(|| OxoFlowError::RuleNotFound {
                 name: rule_name.to_string(),
                 available_rules: self.name_to_node.keys().cloned().collect(),
             })?;
@@ -924,7 +930,7 @@ impl WorkflowDag {
         let node = self
             .name_to_node
             .get(rule_name)
-            .ok_or(OxoFlowError::RuleNotFound {
+            .ok_or_else(|| OxoFlowError::RuleNotFound {
                 name: rule_name.to_string(),
                 available_rules: self.name_to_node.keys().cloned().collect(),
             })?;
@@ -3258,6 +3264,38 @@ mod tests {
         let rules = vec![make_rule("a", vec![], vec!["out.txt"])];
         let dag = WorkflowDag::from_rules(&rules).unwrap();
         assert!(dag.dependencies("nonexistent").is_err());
+    }
+
+    #[test]
+    fn rule_not_found_error_still_names_available_rules() {
+        // The OPT-03 (issue #1520) hot-path fix made the `RuleNotFound`
+        // variant construction lazy (`ok_or_else`): the scheduler's per-round
+        // `ready_rules` query calls `dependencies()` once per pending rule,
+        // and the eager form cloned EVERY rule name on every SUCCESSFUL call
+        // (the measured quadratic engine cost). This pins the error path the
+        // laziness must preserve: the diagnostic still lists the full rule
+        // set when a query genuinely misses.
+        let rules = vec![
+            make_rule("alpha", vec![], vec!["a.txt"]),
+            make_rule("beta", vec!["a.txt"], vec!["b.txt"]),
+            make_rule("gamma", vec!["b.txt"], vec!["g.txt"]),
+        ];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        for query in ["dependencies", "dependents", "transitive_dependents"] {
+            let err = match query {
+                "dependencies" => dag.dependencies("missing"),
+                "dependents" => dag.dependents("missing"),
+                _ => dag.transitive_dependents("missing"),
+            }
+            .unwrap_err();
+            let message = err.to_string();
+            for name in ["alpha", "beta", "gamma"] {
+                assert!(
+                    message.contains(name),
+                    "{query} error must list available rule '{name}': {message}"
+                );
+            }
+        }
     }
 
     #[test]
