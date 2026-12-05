@@ -474,7 +474,7 @@ pub fn build_crate(checkpoint_path: &Path, profile: CrateProfile) -> Result<Expo
             registry.register_source(&rel, candidate);
         }
     }
-    let recorded_only: BTreeSet<String> = registry
+    let mut recorded_only: BTreeSet<String> = registry
         .facts
         .keys()
         .filter(|rel| !registry.sources.contains_key(*rel) && encode_data_id(rel).is_some())
@@ -493,10 +493,18 @@ pub fn build_crate(checkpoint_path: &Path, profile: CrateProfile) -> Result<Expo
     let mut has_part: Vec<Value> = vec![id_ref(&workflow_id)];
     let mut data_entities: Vec<Value> = Vec::new();
     let mut data_ids: Vec<Value> = Vec::new();
+    let mut collides_with_workflow: Vec<String> = Vec::new();
     for (rel, facts) in &registry.facts {
         let Some(id) = encode_data_id(rel) else {
             continue;
         };
+        if id == workflow_id {
+            // A recorded output named exactly like the workflow file would
+            // duplicate the mainEntity's @id; the workflow entity is the
+            // crate's description of that file.
+            collides_with_workflow.push(rel.clone());
+            continue;
+        }
         let mut entity = Map::new();
         entity.insert("@id".into(), Value::String(id.clone()));
         entity.insert("@type".into(), Value::String("File".into()));
@@ -513,6 +521,13 @@ pub fn build_crate(checkpoint_path: &Path, profile: CrateProfile) -> Result<Expo
         }
         data_ids.push(id_ref(&id));
         data_entities.push(Value::Object(entity));
+    }
+    for rel in collides_with_workflow {
+        registry.skipped.insert(rel.clone());
+        // The workflow entity owns that crate path: a colliding recorded
+        // file must not overwrite the mainEntity's bytes on copy.
+        registry.sources.remove(&rel);
+        recorded_only.remove(&rel);
     }
     has_part.extend(data_ids);
 
@@ -1880,6 +1895,38 @@ mod tests {
             image["sha256"], "da61624fda230e94867c9429ca1112e1e77c24e500b52dfc84eaf2f5820b4a2a",
             "digest lowercased to the canonical hex form"
         );
+    }
+
+    #[test]
+    fn recorded_output_named_like_the_workflow_collides_to_skipped() {
+        // The workflow entity owns the crate path `<basename>`; a recorded
+        // output with the same name must not become a second entity with
+        // the same @id (or overwrite the mainEntity's bytes on copy).
+        let dir = tempfile::tempdir().unwrap();
+        let wf = workflow_file(dir.path());
+        let fixture = Fixture {
+            workflow_path: Some(wf.display().to_string()),
+            completed: vec!["only".into()],
+            rule_runs: vec![("only".into(), RuleRunRecord::default())],
+            checksums: vec![(
+                "wf.oxoflow".into(),
+                "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".into(),
+            )],
+            ..Fixture::default()
+        };
+        let checkpoint = fixture.write(dir.path());
+        let exported = build_crate(&checkpoint, CrateProfile::Workflow).unwrap();
+        let workflow_entities = exported.metadata["@graph"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entity| entity["@id"] == Value::String(exported.workflow_id.clone()))
+            .count();
+        assert_eq!(
+            workflow_entities, 1,
+            "the workflow file is described exactly once"
+        );
+        assert!(exported.skipped.contains("wf.oxoflow"));
     }
 
     #[test]
