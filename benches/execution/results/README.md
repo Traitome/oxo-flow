@@ -8,6 +8,71 @@ negative control) must have passed for it to exist. These are reference
 baselines for one host per file — not portable numbers, and not a criterion
 substitute.
 
+`execution-2026-12-05-shixiangwangdeiMac-opt03-isolation.md` is the one
+exception to the `.json` naming: it is the OPT-03 step-0 isolation NOTES
+file (trace + no-save-control numbers from a throwaway instrumented build)
+the issue explicitly asked to be committed as dated evidence.
+
+## `execution-2026-12-05-shixiangwangdeiMac-opt03.json` (issue #1520 OPT-03)
+
+- Session: 2026-12-05, same macOS host as the OPT-01/OPT-02 evidence;
+  python 3.12.
+- Commit: the OPT-03 branch tip (`438a2dfb…`, measured on its working tree
+  — the binary sha256 `26227de311d3…` is the provenance pin and covers
+  exactly the code this branch commits; the dirty flag reflects the
+  evidence files recorded alongside it). Same-host BEFORE numbers live in
+  the isolation notes file and in the OPT-01/OPT-02 sessions below.
+
+Headline numbers — the AFTER session (12 measurement cells + the quiet
+N=1000 negative control, 0/1000 executed in 0.261 s):
+
+| Cell | per-rule (before) | per-rule (after) | checkpoint (before) | checkpoint (after) |
+| :--- | ---: | ---: | ---: | ---: |
+| chain-quiet-N100 | 25.108 ms | 15.845 ms | 124 KB | 91 KB |
+| chain-quiet-N1000 | 44.487 ms | 16.614 ms | 1.24 MB | 0.91 MB |
+| fanout-N1000-j1 / -j4 / -j8 | 45.54 / 27.10 / 26.61 ms | 16.76 / 7.06 / 4.61 ms | ~1.01 MB | ~0.74 MB |
+| chain-noisy-N1000 | 62.837 ms | 22.282 ms | 3.53 MB | 3.17 MB |
+
+What this session records:
+
+- **The scaling ratio collapses: 1.77 → 1.05** (quiet N=1000/N=100 per-rule;
+  acceptance ≤ ~1.25–1.4 ✓), and per-rule wall at N=1000 drops 44.5 →
+  16.6 ms quiet and 62.8 → 22.3 ms noisy (−63% / −65%). The isolation step
+  (notes file above) attributed the GROWTH to the eager `RuleNotFound`
+  construction in `WorkflowDag::dependencies` — an O(rules) allocation on
+  every successful scheduler query, ~19 s of pure allocation churn at
+  N=1000 (user CPU 21.6 s → 2.9 s) — not to the checkpoint writes; the
+  fix flattens the curve and the write-protocol work cuts the level under
+  it.
+- **Fanout `-j` scaling recovers to 3.64×** (j1 16.76 vs j8 4.61 ms/rule;
+  pre-OPT-03 1.71×; acceptance ≥ 4× — this session lands just under, see
+  below). The remaining floor is the ONE durable running-mark fsync per
+  dispatched batch (~9 ms measured on this host, amortized by the
+  durable-sequence skip when completions bunch) plus the ~2 ms child —
+  at ~4.6 ms/rule the j8 cell is within ~10% of the 4× line, and the
+  fsync is load-bearing for #685/#1083 crash honesty, so the honest
+  report is "close, bounded by durability, not by a fixable lock hold".
+- **Checkpoint bytes: 1.24 → 0.91 MB quiet, 3.53 → 3.17 MB noisy at
+  N=1000** (compact JSON replaces pretty-printed snapshots; the noisy
+  file is now dominated by the ≤4 KiB/rule inline excerpts themselves).
+- **Whole-run checkpoint write VOLUME (trace, isolation notes):**
+  quiet N=1000 1469 → 563 KB per executed rule (2.61× fewer bytes;
+  writes 2007 → 1008, i.e. one whole-state write per rule instead of
+  two); noisy N=1000 3737 → 1688 KB/rule (2.21×); quiet N=100 146.5 →
+  57 KB/rule — per-rule bytes grow ∝ N (exponent 0.996 < 2 ✓). The
+  ≤ ~10% noisy bytes/rule acceptance line remains the stage-3 journal's
+  job, exactly as the issue reserves.
+
+## Earlier sessions
+
+Raw JSON results from real `benches/execution/suite.py run` sessions. Files
+are named `execution-<date>-<host>[-<scope>].json` and are appended, never
+rewritten: each document pins its binary SHA-256, `oxo-flow --version`, git
+commit, host, and tool versions, and the suite's guards (non-vacuity,
+negative control) must have passed for it to exist. These are reference
+baselines for one host per file — not portable numbers, and not a criterion
+substitute.
+
 Evaluate the committed thresholds against any of these:
 
 ```bash
