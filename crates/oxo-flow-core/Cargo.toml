@@ -112,3 +112,7 @@ harness = false
 name = "header_inspect_bench"
 harness = false
 
+[[bench]]
+name = "rule_lookup_bench"
+harness = false
+
