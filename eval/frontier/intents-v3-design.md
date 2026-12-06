@@ -6,10 +6,13 @@ Authoring task: L4 task 1 of issue #1445. Companion fixture:
 
 ## Status
 
-**This set has been independently audited, delta re-audited, and is
-proposed for freeze (not yet frozen).** Both audits are archived together
+**This set has been independently audited, delta re-audited, and frozen at
+the SHA-256 above; those bytes were the held-out fixture of the completed
+v3 multi-model campaign.** Both audits are archived together
 in `docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md` (Part 1
-first audit, Part 2 delta re-audit). The first audit graded revision
+first audit, Part 2 delta re-audit, Part 3 the 2026-12-06 freeze
+reconciliation addendum recording the exact-hash lineage). The first audit
+graded revision
 `b46218fd…` (commit `b5b05915`): 29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR,
 0 FLAWED, 0 DUPLICATE. The blocking A1–A7 fixes, contract-quality B1–B13
 splits, and C corrections were applied at `0f12e0f9…` (commit
@@ -17,9 +20,23 @@ splits, and C corrections were applied at `0f12e0f9…` (commit
 AMBIGUOUS, 2 GATE-UNFAIR (both fixed by the pre-approved one-token
 additions `b38` and `IMPACT=HIGH` / `IMPACT eq HIGH`), 0 FLAWED, 0
 DUPLICATE, and approved freeze after those additions. No provider calls
-and no generated workflows were used. The SHA-256 above is the
-freeze-proposed hash; freeze the file and prevent pre-campaign inspection,
-and any edit after a campaign starts voids the held-out claim.
+and no generated workflows were used.
+
+The freeze was executed: the two pre-approved one-token additions were
+applied at commit `524c8f7e` (merged as PR #1465, `73761f7e`), producing
+exactly the SHA-256 above, and those bytes were the held-out fixture of
+the v3 governed multi-model campaign (2026-12-01/02; instrument pin in
+`docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md`
+§2.1). The pre-registration
+(`GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md`) pinned the
+same full hash before campaign start. An earlier revision of this Status
+said the freeze was "proposed but not yet executed" — accurate when
+written at `524c8f7e`, stale after the campaign. The same frozen sentence
+remains inside the fixture's own `description` field and must stay there:
+editing the fixture would change its hash and void the campaign identity.
+This paragraph and Part 3 of the archive supersede it. The file is now
+frozen by campaign identity; any further edit voids the completed
+campaign's held-out claim.
 
 ## 1. Purpose and held-out statement
 
@@ -631,16 +648,25 @@ Covered by
   is a bacterial isolate rather than metagenomics, and
   `mgn-centrifuge-profiling` at hard is generous; the labels are retained
   for v2 domain/tier parity, not as scientific classifications.
-- **Audited, delta re-audited, freeze proposed.** Both audits are
+- **Audited, delta re-audited, frozen, campaign-used.** Both audits are
   archived at
   `docs/superpowers/audits/data/intents-v3-audit-2026-11-30.md`
-  (Part 1 first audit, Part 2 delta re-audit). The first audit graded
+  (Part 1 first audit, Part 2 delta re-audit, Part 3 the 2026-12-06
+  freeze reconciliation addendum). The first audit graded
   `b46218fd…` (29 SOUND, 1 AMBIGUOUS, 6 GATE-UNFAIR, 0 FLAWED, 0
   DUPLICATE); the delta re-audit graded `0f12e0f9…` (34 SOUND, 0
   AMBIGUOUS, 2 GATE-UNFAIR, 0 FLAWED, 0 DUPLICATE) and approved freeze
-  after the two pre-approved one-token additions. The current SHA-256 is
+  after the two pre-approved one-token additions. The additions were
+  applied at commit `524c8f7e` and the result hashes to
   `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954`;
-  freeze is proposed but not yet executed.
+  those bytes were frozen and used as the held-out fixture of the v3
+  campaign (2026-12-01/02; Part 3 records the exact-hash lineage).
+- **Process rule (issue #1520 OPT-15).** A fixture's recorded hash must
+  match a committed audit record for that exact hash before a campaign
+  starts. Indirect lineage — an audit that pre-approves edits whose
+  result is only hashed later, with no committed record naming the final
+  hash — leaves the campaign bytes audited by inference; close the delta
+  with a committed post-fix record naming the final hash first.
 - **Held-out status is time-sensitive.** Publishing this fixture exposes
   it; any model or human that reads it before generation makes it no
   longer held out. A real held-out campaign must freeze the file and
