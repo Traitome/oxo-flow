@@ -1,0 +1,7 @@
+[workflow]
+name = "contract-plan-bad"
+
+[[rules]]
+name = "r"
+output = ["a.txt"]
+shell = "echo {config.no_such_key}"

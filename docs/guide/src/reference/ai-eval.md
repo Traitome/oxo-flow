@@ -156,3 +156,67 @@ configuration, and known limitations.
 - v1 development set (2026-11-28): Arm A `unconstrained` 0/108, Arm B `syntax-only` 92/108, Arm C `full-contract` 49/108; the C failures were one provider outage, and the intents are not held out ([report](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-governed-2026-11-28.md)).
 - v2 development set (2026-11-29/30): A 0/99, B 72/99, C 71/99 at layer (c); B vs C exact p = 1.0 ([report](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md)).
 - v3 held out, three providers (2026-12-01/02, 648 cells): A 0/198, B 89/198, C 74/198 at layer (d); no per-provider B-vs-C contrast was significant (Holm), the pooled secondary was p = 0.0315, and engine-arm failures were dominated by provider infrastructure, so these are not capability estimates ([report](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md), [stable-provider plan](https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md)).
+
+### Cumulative judge layers: measured redundancy and the kept guards
+
+The v3 report's cumulative decomposition over the pooled specified cells
+(198 per arm) shows how much discriminating work each layer actually did
+([report §3.5](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md)):
+
+| Arm | (a) gates | (b) +fidelity | (c) +method guard | (d) +method steps (primary) |
+| :--- | :---: | :---: | :---: | :---: |
+| A | 0 | 0 | 0 | 0 |
+| B | 99 (50.0%) | 99 (50.0%) | 98 (49.5%) | 89 (45.0%) |
+| C | 86 (43.4%) | 86 (43.4%) | 86 (43.4%) | 74 (37.4%) |
+
+The measured redundancy, stated plainly:
+
+- **Layer (b) equals layer (a) for every arm.** Every gate-passing
+  engine-arm artifact already named all required tools; the fidelity layer
+  blocked zero cells in v3.
+- **The method guard (c) blocked exactly 1 B cell and 0 C cells** relative
+  to (b); the method-steps layer (d) blocked 9 B and 12 C cells relative
+  to (c).
+- **Layer (d) is a keyword text proxy.** A comment or an `echo` that names
+  a step's keyword satisfies it — the `shell_only_skeleton` negative
+  control passes every layer precisely to document this residual blind
+  spot. No layer certifies scientific or execution correctness.
+
+**Decision: layers (b) and (c) are kept.** They cost effectively nothing
+(deterministic text checks after the gates already ran), and two campaigns
+are not enough evidence to delete cheap guards. Any decision to merge or
+remove them must come from new data — specifically the pre-registered
+execution-verified secondary outcome below, whose executed dataset would
+give the text layers a ground truth to be validated against.
+
+**The historical counterexample is fixed and must not be cited as
+current.** The gate-passing `wgbs-bismark` artifact from the 2026-11-28
+audit (BWA-mem aligned reads fed to a bisulfite methylation extractor) was
+a finding against the **v1** intent set, which declared no `forbids`. The
+v2 intent was rewritten with `forbids: ["bwa"]` and a richer `requires`
+list, and the v3 held-out set contains no WGBS intent at all. The v2/v3
+judges reject the invalid shape (pinned by the
+[negative-control corpus](https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/negative_controls/)),
+so citing it as a live counterexample misstates the current judge.
+
+**What does pin the guaranteed outcome: the curated contract controls.**
+The layers above judge generated artifacts; the outcome the product
+actually guarantees is narrower and fully deterministic — a workflow
+parses, passes `validate` (structure plus the blocking BioType check), and
+clears plan-time admission (undefined `{config.<key>}` references and
+engine-reserved placeholders). `eval/frontier/contract_controls/` holds a
+known-good fixture plus one known-bad fixture per concrete failure class
+(syntax `PARSE`, types `TYPE-001`, plan admission `E005`), with committed
+verdicts recorded from a real engine binary;
+`test_contract_controls.py` re-runs both surfaces when a binary is
+available and fails on separation or drift, with no provider call.
+
+**Execution-verified secondary outcome: pre-registered, not yet
+executed.** The planned next layer runs a small fixture subset (tiny
+synthetic inputs, digest-pinned tool containers) and scores whether the
+generated workflow actually executes and its declared outputs materialize
+with the expected content class. Its design, cost bound, pass/fail
+criteria, and ITT treatment are frozen in
+[`eval/frontier/EXECUTION_LAYER_PREREGISTRATION.md`](https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/EXECUTION_LAYER_PREREGISTRATION.md);
+it will be executed with the next campaign (never per-PR), and the frozen
+v1/v2/v3 evidence is not rewritten by it.

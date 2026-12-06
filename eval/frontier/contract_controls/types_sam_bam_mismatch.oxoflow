@@ -1,0 +1,17 @@
+[workflow]
+name = "contract-types-bad"
+
+[[rules]]
+name = "producer"
+output = ["stage.bam"]
+shell = "echo"
+[rules.types]
+outputs = { default = "SAM" }
+
+[[rules]]
+name = "consumer"
+input = ["stage.bam"]
+output = ["final.vcf"]
+shell = "echo"
+[rules.types]
+inputs = { default = "BAM" }
