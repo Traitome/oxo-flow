@@ -418,15 +418,22 @@ controls on the CLI process tree (and therefore every rule shell it forks):
    **prototype** `OXO_FLOW_WEB_ISOLATION=cgroupv2-uid`
    (`cgroup_uid.rs`): the server — required to run as root — leases a
    numeric uid from `OXO_FLOW_RUN_UID_POOL`, creates a per-run cgroup v2
-   under `OXO_FLOW_CGROUP_ROOT` with `memory.max`/`pids.max`/`cpu.max`,
-   chowns the workdir to the run uid (`0700`), and spawns through
-   `setpriv` into a migration shell that writes the child into
-   `cgroup.procs` before exec. Distinct real uids give each tenant its own
-   DAC identity (another tenant's workdir is unreadable, its processes
-   unsignalable) and its own per-uid `RLIMIT_NPROC` budget; the cgroup
-   charges and OOM-kills a tenant's memory spike inside its own cgroup.
-   The lease guard drains the cgroup, removes it, restores the workdir,
-   and returns the uid on every exit path. The two-tenant adversarial
+   under `OXO_FLOW_CGROUP_ROOT` with `memory.max`/`memory.swap.max`/
+   `pids.max`/`cpu.max`, chowns the workdir to the run uid (`0700`), and
+   spawns through `setpriv`; a root `pre_exec` hook writes the child into
+   `cgroup.procs` before the first exec (the child cannot self-migrate —
+   the kernel checks the source cgroup's file permission for the
+   out-migration; measured EACCES from a systemd session scope). Distinct
+   real uids give each tenant its own DAC identity (another tenant's
+   workdir is unreadable, its processes unsignalable) and its own per-uid
+   `RLIMIT_NPROC` budget; the cgroup charges and OOM-kills a tenant's
+   memory spike inside its own cgroup (with `OXO_FLOW_CGROUP_SWAP_MAX=0`
+   for hard-OOM semantics — swap alone softens `memory.max`). The lease
+   guard drains the cgroup, removes it, restores the workdir, and returns
+   the uid on every exit path. Residuals stay named in the web API
+   reference: UDP/ICMP and the network, the privileged server itself
+   (tenant↔tenant only), the in-process uid pool, server-crash cgroup
+   leaks, env-store/module-cache writes, and local-only scope. The two-tenant adversarial
    evidence is `rb01_cgroup_uid_adversarial.rs`; this mode is a prototype
    pending security review.
 
