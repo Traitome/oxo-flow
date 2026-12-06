@@ -1,0 +1,13 @@
+Info: Using workflow file: cancel.oxoflow
+Profile: Applied config values from profile 'k8s'
+2026-12-06T18:12:08.430556Z  INFO workflow run started (log: <HOST_HOME>/oxo-live/k8s-live-cancel-1796580643-2317771/.oxo-flow/logs/oxo-flow.log) workflow=k8s-cancel-reconcile version=1.0.0 git_sha="(none)" workdir=<HOST_HOME>/oxo-live/k8s-live-cancel-1796580643-2317771
+2026-12-06T18:12:08.430902Z  INFO {"event":"workflow_started","timestamp":"2026-12-06T18:12:08.430845230+00:00","total_rules":1,"workflow":"k8s-cancel-reconcile"}
+DAG: 1 rules in dependency order
+  1. slow
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+Cluster: submitting 1 job to kubernetes (max 4 in flight)
+  run directory: <HOST_HOME>/oxo-live/k8s-live-cancel-1796580643-2317771/.oxo-flow/runs/2026-12-06T18-12-08-494
+2026-12-06T18:12:11.117219Z  WARN interrupt received — cancelling in-flight jobs signal=SIGINT cancelled=1
+Cancelled: interrupted by SIGINT; in-flight jobs cancelled
+
+Cluster: 0 succeeded, 1 failed, 0 skipped

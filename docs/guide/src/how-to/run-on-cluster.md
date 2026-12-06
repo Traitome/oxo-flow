@@ -29,7 +29,7 @@ There are two ways to reach a scheduler, and they suit different jobs:
 | **PBS/Torque** | Supported | Real-scheduler matrix, OpenPBS 23.06 (2026-09-22/23 campaign; not re-run per commit) | `#PBS` |
 | **SGE** | Supported | Real-scheduler matrix, SoGE 8.1.9 (2026-09-22/23 campaign; not re-run per commit) | `#$` |
 | **LSF** | Supported | Experimental — no live campaign; directives/status semantics cross-checked against IBM's bsub reference | `#BSUB` |
-| **Kubernetes** | Supported (spec generation + shared-filesystem execution) | Prototype — **live two-node k3s campaign (2026-11-26)**: separate kernels, NFS workdir, a cross-node Indexed array, resource-forced placement, and image rendering; non-renderable environments use the wrapper fallback ([details](../reference/execution-backends.md), [audit](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md)) | `k8s Job` |
+| **Kubernetes** | Supported (spec generation + shared-filesystem execution) | Prototype — **live two-node k3s campaign (2026-11-26)**: separate kernels, NFS workdir, a cross-node Indexed array, resource-forced placement, and image rendering; non-renderable environments use the wrapper fallback. **kind live matrix (2026-12-07)**: PVC volumes (dynamic local-path and static PV), image mode, SIGINT cancellation reconciliation, crash-recovery re-attach (SIGKILL the driver, resume adopts the live Job with no duplicate submission), and a three-node kind cluster (control-plane + two workers) with an NFS-backed PVC run in image mode — remaining gaps are HA/multi-control-plane and cloud-provider volumes ([details](../reference/execution-backends.md), [k3s audit](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md), [kind matrix](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-live-matrix-2026-12-07.md)) | `k8s Job` |
 | **AWS Batch** | Supported (spec generation) | Prototype — CLI wrapper (`aws`), mock/wire tests only; live campaign not run (prerequisites in [the cloud live TODO](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md), #1390 closed as not planned) | `aws-batch` |
 | **GCP Batch** | Supported (spec generation) | Prototype — CLI wrapper (`gcloud`), mock/wire tests only; live campaign not run (the GCP endpoint was unreachable; see [the cloud live TODO](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md), #1390 closed as not planned) | `gcp-batch` |
 | **Tencent Batch** | Supported (spec generation + live core path) | Prototype — CLI wrapper (`tccli batch`); **live campaign 2026-11-26**: a named compute environment submit ran to `SUCCEED`, with poll, log decode, and cancel verified; no live array or artifact-pull campaign ([audit](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/tencent-batch-live-2026-11-26.md), [static audit](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-cli-accuracy-2026-11-26.md)) | `tencent-batch` |
@@ -63,10 +63,14 @@ engine drops the submit-host `cd` guard instead of failing on a missing
 path); file inputs and outputs still need a shared mount. Declare
 `[cluster.volume]` whose `volume_root` contains the run workdir and whose
 `mount_root` is the path the compute nodes have the volume mounted at — the
-rendered command is rewritten onto it. Cloud **array** jobs require that
-declaration: their per-index `cmd.N.sh` files are read from the command
-directory on every node and are not uploaded to the vendor, so an array
-without a shared volume is rejected before submission.
+rendered command is rewritten onto it. `volume_root` must be the submit host's
+mount point of the SAME volume the pods receive (for an NFS export, the export
+root), and the run workdir must already exist there: the engine does not
+create it. A PVC the submit host does not mount can still run a rule (the pod
+writes into the claim), but the submit host cannot read those outputs. Cloud
+**array** jobs require that declaration: their per-index `cmd.N.sh` files are
+read from the command directory on every node and are not uploaded to the
+vendor, so an array without a shared volume is rejected before submission.
 
 ---
 

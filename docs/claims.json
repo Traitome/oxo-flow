@@ -641,6 +641,31 @@
       ]
     },
     {
+      "id": "backends.k8s_live_matrix",
+      "description": "The 2026-12-07 kind live matrix (OPT-18) closed the measured Kubernetes gaps (PVC, image mode, cancel reconciliation, crash-recovery re-attach, image mode + multi-node [cluster.volume]); HA/multi-control-plane and cloud-provider volumes remain named as deferred.",
+      "checks": [
+        {
+          "path": "docs/guide/src/how-to/run-on-cluster.md",
+          "contains": ["kind live matrix (2026-12-07)", "crash-recovery re-attach", "PVC volumes"]
+        },
+        {
+          "path": "docs/guide/src/reference/execution-backends.md",
+          "contains": ["kubernetes-live-matrix-2026-12-07.md", "HA/multi-control-plane and cloud-provider volumes", "baseline 2/2, image 6/6, static PVC 1/1, and multinode 3/3"],
+          "not_contains": "re-attach is mock-tested only"
+        },
+        {
+          "path": "ROADMAP.md",
+          "row_starts_with": "| Kubernetes and cloud batch executors |",
+          "row_contains": ["kubernetes-live-matrix-2026-12-07.md", "residual Kubernetes gaps are HA/multi-control-plane and cloud-provider volumes", "provenance closure was recorded for the baseline (2/2)"],
+          "row_not_contains": "PVC provisioning, HA/multi-control-plane, cloud-provider volumes, and image mode combined"
+        },
+        {
+          "path": "docs/superpowers/audits/kubernetes-live-matrix-2026-12-07.md",
+          "contains": ["Gap matrix", "Measured", "Deferred"]
+        }
+      ]
+    },
+    {
       "id": "roadmap.maturity_rows",
       "description": "Stage 12 rows whose remaining-evidence text must track the landed evidence.",
       "checks": [

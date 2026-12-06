@@ -1,0 +1,2 @@
+sample=S2 pod=oxoflow-array-make-2e643668-1 kernel=6.8.0-137-generic at=2026-12-06T18:14:05+00:00
+workdir-fs=172.20.0.1:/srv/oxoflow nfs4

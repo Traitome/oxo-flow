@@ -1,0 +1,22 @@
+Resume: Resuming workflow '<HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771/abandon.oxoflow'
+  Checkpoint: .oxo-flow/checkpoint.json
+Cluster: re-attaching to 1 job recorded scheduler job(s) (recorded profile 'k8s')
+  Note: --abandon-jobs: live recorded jobs will be cancelled, not waited for
+  → 1 job(s) through kubernetes
+  ⊝ short: cancelled kubernetes job oxoflow-short-c776fd11 (--abandon-jobs) — it will re-run
+  State: 0 completed, 1 failed, 1 remaining
+  Note: verifying recorded output manifests for completed rules — a missing, resized, content-changed, or unhashed output re-runs the rule and its completed downstream (pass --trust-mtime to keep the size+mtime verdict).
+
+Info: Launching executor with 1 parallel job...
+  Workdir: <HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771
+Info: Using workflow file: <HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771/abandon.oxoflow
+Profile: Applied config values from profile 'k8s'
+2026-12-06T18:12:47.719059Z  INFO workflow run started (log: <HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771/.oxo-flow/logs/oxo-flow.log) workflow=k8s-cancel-abandon version=1.0.0 git_sha="(none)" workdir=<HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771
+2026-12-06T18:12:47.719370Z  INFO {"event":"workflow_started","timestamp":"2026-12-06T18:12:47.719320303+00:00","total_rules":1,"workflow":"k8s-cancel-abandon"}
+DAG: 1 rules in dependency order
+  1. short
+Cluster: submitting 1 job to kubernetes (max 4 in flight)
+  run directory: <HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771/.oxo-flow/runs/2026-12-06T18-12-47-778
+
+Cluster: 1 succeeded, 0 failed, 0 skipped
+✓ Report snapshot: <HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771/.oxo-flow/reports/report-20261206-181307.json

@@ -1,0 +1,19 @@
+Resume: Resuming workflow '<HOST_HOME>/oxo-live/k8s-live-crash-1796580643-2317771/crash.oxoflow'
+  Checkpoint: .oxo-flow/checkpoint.json
+Cluster: re-attaching to 1 job recorded scheduler job(s) (recorded profile 'k8s')
+  → 1 job(s) through kubernetes
+  ... waiting for 1 of 1 recorded scheduler job(s) to settle: oxoflow-work-9592e3d7
+  ✓ work: kubernetes job oxoflow-work-9592e3d7 finished successfully — adopted from the scheduler
+  State: 1 completed, 0 failed, 0 remaining
+  Note: verifying recorded output manifests for completed rules — a missing, resized, content-changed, or unhashed output re-runs the rule and its completed downstream (pass --trust-mtime to keep the size+mtime verdict).
+
+Info: Launching executor with 1 parallel job...
+  Workdir: <HOST_HOME>/oxo-live/k8s-live-crash-1796580643-2317771
+Info: Using workflow file: <HOST_HOME>/oxo-live/k8s-live-crash-1796580643-2317771/crash.oxoflow
+Profile: Applied config values from profile 'k8s'
+2026-12-06T18:12:45.660859Z  INFO workflow run started (log: <HOST_HOME>/oxo-live/k8s-live-crash-1796580643-2317771/.oxo-flow/logs/oxo-flow.log) workflow=k8s-crash-recovery version=1.0.0 git_sha="(none)" workdir=<HOST_HOME>/oxo-live/k8s-live-crash-1796580643-2317771
+2026-12-06T18:12:45.661119Z  INFO {"event":"workflow_started","timestamp":"2026-12-06T18:12:45.661074107+00:00","total_rules":1,"workflow":"k8s-crash-recovery"}
+DAG: 1 rules in dependency order
+  1. work
+Cluster: everything is up to date — nothing to submit
+✓ Report snapshot: <HOST_HOME>/oxo-live/k8s-live-crash-1796580643-2317771/.oxo-flow/reports/report-20261206-181245.json

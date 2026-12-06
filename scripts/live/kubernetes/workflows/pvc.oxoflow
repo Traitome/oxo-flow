@@ -1,0 +1,11 @@
+[workflow]
+name = "k8s-pvc-volume"
+version = "1.0.0"
+description = "Cluster.volume kind=pvc live drill"
+
+[[rules]]
+name = "write"
+output = ["pvc.txt"]
+shell = """
+echo "pvc-ok pod=$(hostname) at=$(date -Is)" > pvc.txt
+"""

@@ -1,0 +1,25 @@
+[workflow]
+name = "k8s-live-matrix-basic"
+version = "1.0.0"
+description = "Kind baseline: submit/observe/artifacts/logs"
+
+[[rules]]
+name = "make"
+output = ["a.txt"]
+shell = """
+echo "stage=make pod=$(hostname) kernel=$(uname -r)" > a.txt
+"""
+
+[[rules]]
+name = "derive"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = """
+{ cat a.txt; echo "stage=derive pod=$(hostname)"; } > b.txt
+"""
+
+[[rules]]
+name = "logger"
+shell = """
+echo "hello-from-kind-pod"
+"""
