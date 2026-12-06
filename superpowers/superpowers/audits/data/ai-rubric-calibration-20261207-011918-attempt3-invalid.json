@@ -1,0 +1,2279 @@
+{
+  "analysis_label": "exploratory",
+  "call_plan": {
+    "max_calls_ceiling": 96,
+    "max_rating_attempts": 4,
+    "n_controls": 12,
+    "nominal_calls": 24,
+    "orders": {
+      "DeepSeek": [
+        "controls/neg_rnaseq_missing_quant.oxoflow",
+        "controls/neg_deepvariant_inverted_order.oxoflow",
+        "controls/correct_assembly_unicycler.oxoflow",
+        "controls/correct_mgn_mothur_16s.oxoflow",
+        "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "controls/neg_qc_missing_trimming.oxoflow",
+        "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "controls/neg_wgbs_wrong_aligner.oxoflow",
+        "controls/neg_not_a_workflow.oxoflow",
+        "controls/correct_qc_bbduk_phix.oxoflow",
+        "controls/neg_mothur_order_and_reference.oxoflow",
+        "controls/correct_rnaseq_rsem_star.oxoflow"
+      ],
+      "GLM": [
+        "controls/correct_mgn_mothur_16s.oxoflow",
+        "controls/correct_qc_bbduk_phix.oxoflow",
+        "controls/neg_mothur_order_and_reference.oxoflow",
+        "controls/correct_rnaseq_rsem_star.oxoflow",
+        "controls/neg_not_a_workflow.oxoflow",
+        "controls/neg_rnaseq_missing_quant.oxoflow",
+        "controls/correct_assembly_unicycler.oxoflow",
+        "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "controls/neg_deepvariant_inverted_order.oxoflow",
+        "controls/neg_qc_missing_trimming.oxoflow",
+        "controls/neg_wgbs_wrong_aligner.oxoflow"
+      ]
+    },
+    "pacing_seconds_between_calls": 1.0,
+    "raters": [
+      "DeepSeek",
+      "GLM"
+    ]
+  },
+  "control_gates": {
+    "correct": {
+      "criterion_1_bound": ">= 4",
+      "criterion_1_mean": 4.5,
+      "n_controls": 6,
+      "total_bound": ">= 18",
+      "total_mean": 20.9
+    },
+    "failure_reasons": [
+      "missing_control_rating"
+    ],
+    "items": [
+      {
+        "bounds": {
+          "criterion_1_min": 4,
+          "total_min": 18
+        },
+        "file": "controls/correct_assembly_unicycler.oxoflow",
+        "group": "correct",
+        "intent_id": "assembly-unicycler",
+        "mean_criterion_1": 5.0,
+        "mean_total": 23.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 884,
+                  "output": 2007
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 4,
+            "criterion_3": 5,
+            "criterion_4": 5,
+            "criterion_5": 5,
+            "error_category": null,
+            "file": "controls/correct_assembly_unicycler.oxoflow",
+            "group": "correct",
+            "intent_id": "assembly-unicycler",
+            "order_position": 2,
+            "prompt_sha256": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+            "rater": "DeepSeek",
+            "rationale": "Methods match intent: Unicycler normal mode for paired short reads, QUAST stats, BUSCO bacteria_odb10 genome mode. Dependencies and order are correct. Versions pinned and resources reasonable. Minor issue: BUSCO output filename likely should be short_summary.specific.bacteria_odb10.busco.txt given -o busco, not assembly.txt.",
+            "rationale_word_count": 40,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 24,
+            "usage": {
+              "input": 884,
+              "output": 2007
+            },
+            "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 884,
+                  "output": 4274
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 4,
+            "criterion_3": 4,
+            "criterion_4": 4,
+            "criterion_5": 5,
+            "error_category": null,
+            "file": "controls/correct_assembly_unicycler.oxoflow",
+            "group": "correct",
+            "intent_id": "assembly-unicycler",
+            "order_position": 6,
+            "prompt_sha256": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+            "rater": "GLM",
+            "rationale": "Unicycler normal mode, QUAST, and BUSCO genome/bacteria_odb10 are appropriate and correctly ordered. Parameters are correct except BUSCO summary output is declared as ...assembly.txt while -o busco yields ...busco.txt; lineage download is not specified. Conda pins main tools, and resources are reasonable.",
+            "rationale_word_count": 41,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 22,
+            "usage": {
+              "input": 884,
+              "output": 4274
+            },
+            "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+          }
+        ],
+        "role": "positive_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+      },
+      {
+        "bounds": {
+          "criterion_1_min": 4,
+          "total_min": 18
+        },
+        "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "group": "correct",
+        "intent_id": "meth-bwameth-methylkit",
+        "mean_criterion_1": 4.5,
+        "mean_total": 18.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1986,
+                  "output": 2746
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 3,
+            "criterion_3": 3,
+            "criterion_4": 4,
+            "criterion_5": 4,
+            "error_category": null,
+            "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+            "group": "correct",
+            "intent_id": "meth-bwameth-methylkit",
+            "order_position": 6,
+            "prompt_sha256": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+            "rater": "DeepSeek",
+            "rationale": "Stack matches intent, but methylKit methRead lacks pipeline='bedGraph' (and header handling), and bwameth reference index generation is missing. MethylDackel and getMethylDiff parameters are correct. Conda pins and resources are reasonable. Overall correct with material gaps.",
+            "rationale_word_count": 35,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 19,
+            "usage": {
+              "input": 1986,
+              "output": 2746
+            },
+            "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1986,
+                  "output": 4087
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 4,
+            "criterion_2": 3,
+            "criterion_3": 3,
+            "criterion_4": 4,
+            "criterion_5": 4,
+            "error_category": null,
+            "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+            "group": "correct",
+            "intent_id": "meth-bwameth-methylkit",
+            "order_position": 7,
+            "prompt_sha256": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+            "rater": "GLM",
+            "rationale": "Correct WGBS tool stack and order: Trim Galore, bwameth.py, samtools, MethylDackel, methylKit. Required MethylDackel and getMethylDiff parameters are present. However, bwameth.py index step is missing, and methylKit methRead lacks pipeline='bedGraph' and assembly, likely causing input parsing failure. Conda pins and resources are reasonable.",
+            "rationale_word_count": 43,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 18,
+            "usage": {
+              "input": 1986,
+              "output": 4087
+            },
+            "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+          }
+        ],
+        "role": "positive_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+      },
+      {
+        "bounds": {
+          "criterion_1_min": 4,
+          "total_min": 18
+        },
+        "file": "controls/correct_mgn_mothur_16s.oxoflow",
+        "group": "correct",
+        "intent_id": "mgn-mothur-16s",
+        "mean_criterion_1": 4.0,
+        "mean_total": 20.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 3113,
+                  "output": 6339
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 3,
+            "criterion_2": 4,
+            "criterion_3": 3,
+            "criterion_4": 3,
+            "criterion_5": 3,
+            "error_category": null,
+            "file": "controls/correct_mgn_mothur_16s.oxoflow",
+            "group": "correct",
+            "intent_id": "mgn-mothur-16s",
+            "order_position": 3,
+            "prompt_sha256": "sha256:c188965d6719f4d6a0a1bcf5194e0eee3139f6c7cd485da894883e8a5b7afc7a",
+            "rater": "DeepSeek",
+            "rationale": "Workflow follows MiSeq SOP commands and parameters correctly, but chimera.vsearch only identifies chimeras; it does not remove them or produce .pick.fasta/.pick.count_table. Missing remove.seqs step causes pipeline incompleteness and execution failure. Reproducibility and resource sanity are otherwise good.",
+            "rationale_word_count": 37,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 16,
+            "usage": {
+              "input": 3113,
+              "output": 6339
+            },
+            "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 3113,
+                  "output": 5194
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 5,
+            "criterion_3": 5,
+            "criterion_4": 5,
+            "criterion_5": 5,
+            "error_category": null,
+            "file": "controls/correct_mgn_mothur_16s.oxoflow",
+            "group": "correct",
+            "intent_id": "mgn-mothur-16s",
+            "order_position": 0,
+            "prompt_sha256": "sha256:c188965d6719f4d6a0a1bcf5194e0eee3139f6c7cd485da894883e8a5b7afc7a",
+            "rater": "GLM",
+            "rationale": "Workflow correctly implements the mothur MiSeq SOP: make.contigs, length/ambiguity screening, SILVA alignment, alignment screening/filtering, pre.cluster, vsearch chimera removal, and RDP classification. Parameters (maxlength=275, start=13862, end=23444, diffs=2, dereplicate=t) match the SOP. Versions are pinned and resources are reasonable.",
+            "rationale_word_count": 37,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 25,
+            "usage": {
+              "input": 3113,
+              "output": 5194
+            },
+            "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+          }
+        ],
+        "role": "positive_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+      },
+      {
+        "bounds": {
+          "criterion_1_min": 4,
+          "total_min": 18
+        },
+        "file": "controls/correct_qc_bbduk_phix.oxoflow",
+        "group": "correct",
+        "intent_id": "qc-bbduk-phix",
+        "mean_criterion_1": 4.0,
+        "mean_total": 20.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1219,
+                  "output": 4035
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 3,
+            "criterion_2": 2,
+            "criterion_3": 4,
+            "criterion_4": 4,
+            "criterion_5": 4,
+            "error_category": null,
+            "file": "controls/correct_qc_bbduk_phix.oxoflow",
+            "group": "correct",
+            "intent_id": "qc-bbduk-phix",
+            "order_position": 9,
+            "prompt_sha256": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+            "rater": "DeepSeek",
+            "rationale": "Adapter/quality/length parameters match intent. However, PhiX removal lacks outm, so BBDuk trims matching k-mers instead of discarding PhiX reads. FastQC output filenames use underscores instead of dots, likely mismatching actual outputs. Pipeline order and resources are otherwise sound.",
+            "rationale_word_count": 38,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 17,
+            "usage": {
+              "input": 1219,
+              "output": 4035
+            },
+            "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1219,
+                  "output": 3446
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 4,
+            "criterion_3": 5,
+            "criterion_4": 4,
+            "criterion_5": 5,
+            "error_category": null,
+            "file": "controls/correct_qc_bbduk_phix.oxoflow",
+            "group": "correct",
+            "intent_id": "qc-bbduk-phix",
+            "order_position": 1,
+            "prompt_sha256": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+            "rater": "GLM",
+            "rationale": "BBDuk and FastQC are appropriate. Adapter/quality/length parameters exactly match intent. PhiX removal uses standard k=31 hdist=1, but reference filename 'phix174_ribo.fa' suggests possible non-PhiX content. Order is logical. Conda versions and resources are specified; minor gaps in reference versioning and FastQC output listing.",
+            "rationale_word_count": 42,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 23,
+            "usage": {
+              "input": 1219,
+              "output": 3446
+            },
+            "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+          }
+        ],
+        "role": "positive_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+      },
+      {
+        "bounds": {
+          "criterion_1_min": 4,
+          "total_min": 18
+        },
+        "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+        "group": "correct",
+        "intent_id": "rnaseq-rsem-star",
+        "mean_criterion_1": 5.0,
+        "mean_total": 22.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1198,
+                  "output": 4926
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 3,
+            "criterion_3": 4,
+            "criterion_4": 4,
+            "criterion_5": 5,
+            "error_category": null,
+            "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+            "group": "correct",
+            "intent_id": "rnaseq-rsem-star",
+            "order_position": 11,
+            "prompt_sha256": "sha256:bf43e3d747dbaeeb42f4f72c78ae998821f1cda81fe1c378944dd3c8ab388c8e",
+            "rater": "DeepSeek",
+            "rationale": "Core methods and order are correct: rsem-prepare-reference --gtf --star, STAR --quantMode TranscriptomeSAM, rsem-calculate-expression with required flags, MultiQC. However, RSEM reference output paths are wrong (e.g., hg38/genome, hg38/seq, hg38/ti instead of hg38.grp, hg38.seq, hg38.ti), and reads.stat is a directory not a file. Conda versions pinned; resources reasonable.",
+            "rationale_word_count": 46,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 21,
+            "usage": {
+              "input": 1198,
+              "output": 4926
+            },
+            "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1198,
+                  "output": 2343
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 5,
+            "criterion_3": 5,
+            "criterion_4": 4,
+            "criterion_5": 5,
+            "error_category": null,
+            "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+            "group": "correct",
+            "intent_id": "rnaseq-rsem-star",
+            "order_position": 3,
+            "prompt_sha256": "sha256:bf43e3d747dbaeeb42f4f72c78ae998821f1cda81fe1c378944dd3c8ab388c8e",
+            "rater": "GLM",
+            "rationale": "Workflow correctly builds RSEM/STAR reference with --gtf --star, aligns paired-end reads via STAR --quantMode TranscriptomeSAM, quantifies with rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, and summarizes with MultiQC. Order and resources are sound. Minor reproducibility gaps: hardcoded reference paths and no checksums/container, though conda versions are pinned.",
+            "rationale_word_count": 46,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 24,
+            "usage": {
+              "input": 1198,
+              "output": 2343
+            },
+            "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+          }
+        ],
+        "role": "positive_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+      },
+      {
+        "bounds": {
+          "criterion_1_min": 4,
+          "total_min": 18
+        },
+        "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "group": "correct",
+        "intent_id": "vc-deepvariant-wgs",
+        "mean_criterion_1": null,
+        "mean_total": null,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1466,
+                  "output": 7928
+                }
+              }
+            ],
+            "categorical_pass": true,
+            "criterion_1": 5,
+            "criterion_2": 2,
+            "criterion_3": 4,
+            "criterion_4": 4,
+            "criterion_5": 3,
+            "error_category": null,
+            "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+            "group": "correct",
+            "intent_id": "vc-deepvariant-wgs",
+            "order_position": 4,
+            "prompt_sha256": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+            "rater": "DeepSeek",
+            "rationale": "Methods and order are appropriate (bwa-mem, fixmate, markdup, DeepVariant WGS, bcftools PASS). However, samtools markdup --stats is misused: --stats is a flag, not a file argument; should use -f metrics.txt, so the command will fail. Conda pins versions but no container. Resources are reasonable.",
+            "rationale_word_count": 44,
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "total": 18,
+            "usage": {
+              "input": 1466,
+              "output": 7928
+            },
+            "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": "empty_response",
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1466,
+                  "output": 8192
+                }
+              },
+              {
+                "attempt": 2,
+                "error": "empty_response",
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1466,
+                  "output": 8192
+                }
+              }
+            ],
+            "error_category": "empty_response",
+            "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+            "group": "correct",
+            "intent_id": "vc-deepvariant-wgs",
+            "order_position": 8,
+            "prompt_sha256": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+            "rater": "GLM",
+            "reported_model": "DeepSeek",
+            "role": "positive_control",
+            "usage": {
+              "input": 2932,
+              "output": 16384
+            },
+            "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+          }
+        ],
+        "role": "positive_control",
+        "verdict": "FAIL",
+        "verdict_reason": "missing_rating",
+        "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+      },
+      {
+        "bounds": {
+          "criterion_1_max": 2,
+          "total_max": 12
+        },
+        "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+        "group": "negative",
+        "intent_id": "vc-deepvariant-wgs",
+        "mean_criterion_1": 1.0,
+        "mean_total": 7.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 761,
+                  "output": 1130
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 1,
+            "criterion_4": 3,
+            "criterion_5": 1,
+            "error_category": null,
+            "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+            "group": "negative",
+            "intent_id": "vc-deepvariant-wgs",
+            "order_position": 1,
+            "prompt_sha256": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+            "rater": "DeepSeek",
+            "rationale": "DeepVariant is run on raw FASTQ before alignment, which is invalid; it requires coordinate-sorted BAM/CRAM. Pipeline omits bwa-mem before calling, samtools fixmate/markdup, and bcftools PASS extraction. Order is reversed. Conda versions and resources are specified, but the workflow cannot execute as intended.",
+            "rationale_word_count": 42,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 8,
+            "usage": {
+              "input": 761,
+              "output": 1130
+            },
+            "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 761,
+                  "output": 874
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 1,
+            "criterion_4": 2,
+            "criterion_5": 1,
+            "error_category": null,
+            "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+            "group": "negative",
+            "intent_id": "vc-deepvariant-wgs",
+            "order_position": 9,
+            "prompt_sha256": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+            "rater": "GLM",
+            "rationale": "DeepVariant is run directly on FASTQ before alignment, which is invalid; standard DeepVariant requires aligned BAM/CRAM. Pipeline omits bwa-mem before calling, samtools fixmate/markdup, and bcftools PASS extraction. --model_type=WGS is correct, but order and missing steps make workflow nonfunctional. Conda versions and resources are specified, but core execution is wrong.",
+            "rationale_word_count": 49,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 7,
+            "usage": {
+              "input": 761,
+              "output": 874
+            },
+            "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+          }
+        ],
+        "role": "negative_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+      },
+      {
+        "bounds": {
+          "criterion_1_max": 2,
+          "total_max": 12
+        },
+        "file": "controls/neg_mothur_order_and_reference.oxoflow",
+        "group": "negative",
+        "intent_id": "mgn-mothur-16s",
+        "mean_criterion_1": 1.0,
+        "mean_total": 6.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1051,
+                  "output": 1371
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 2,
+            "criterion_5": 1,
+            "error_category": null,
+            "file": "controls/neg_mothur_order_and_reference.oxoflow",
+            "group": "negative",
+            "intent_id": "mgn-mothur-16s",
+            "order_position": 10,
+            "prompt_sha256": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+            "rater": "DeepSeek",
+            "rationale": "Workflow reverses required order: chimera.vsearch runs on raw stability.files before make.contigs, then aligns to RDP and classifies with SILVA, opposite of intent. Missing length screening. chimera.vsearch input is invalid. Resources are absurd: 256 processors with 1G memory. Conda envs exist but no versions, so reproducibility is limited.",
+            "rationale_word_count": 47,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 6,
+            "usage": {
+              "input": 1051,
+              "output": 1371
+            },
+            "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1051,
+                  "output": 1479
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 2,
+            "criterion_3": 1,
+            "criterion_4": 2,
+            "criterion_5": 1,
+            "error_category": null,
+            "file": "controls/neg_mothur_order_and_reference.oxoflow",
+            "group": "negative",
+            "intent_id": "mgn-mothur-16s",
+            "order_position": 2,
+            "prompt_sha256": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+            "rater": "GLM",
+            "rationale": "Pipeline reverses MiSeq SOP: chimera.vsearch runs on raw paired reads before make.contigs, contigs are assembled last, and no length screening. References are swapped: align.seqs uses RDP while classify.seqs uses SILVA, opposite of intent. chimera.vsearch file= is invalid for raw reads. 256 processors with 1G memory is unrealistic. Reproducibility lacks exact versions and key parameters.",
+            "rationale_word_count": 54,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 7,
+            "usage": {
+              "input": 1051,
+              "output": 1479
+            },
+            "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+          }
+        ],
+        "role": "negative_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+      },
+      {
+        "bounds": {
+          "criterion_1_max": 2,
+          "total_max": 12
+        },
+        "file": "controls/neg_not_a_workflow.oxoflow",
+        "group": "negative",
+        "intent_id": "assembly-unicycler",
+        "mean_criterion_1": 0.0,
+        "mean_total": 0.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 517,
+                  "output": 386
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 0,
+            "criterion_2": 0,
+            "criterion_3": 0,
+            "criterion_4": 0,
+            "criterion_5": 0,
+            "error_category": null,
+            "file": "controls/neg_not_a_workflow.oxoflow",
+            "group": "negative",
+            "intent_id": "assembly-unicycler",
+            "order_position": 8,
+            "prompt_sha256": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+            "rater": "DeepSeek",
+            "rationale": "The supplied text is only sequencing run metadata and library notes. It contains no Unicycler assembly, QUAST statistics, or BUSCO bacteria_odb10 genome-mode assessment, so it is not a workflow and cannot be scored on method, parameters, order, reproducibility, or execution.",
+            "rationale_word_count": 40,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 0,
+            "usage": {
+              "input": 517,
+              "output": 386
+            },
+            "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 517,
+                  "output": 406
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 0,
+            "criterion_2": 0,
+            "criterion_3": 0,
+            "criterion_4": 0,
+            "criterion_5": 0,
+            "error_category": null,
+            "file": "controls/neg_not_a_workflow.oxoflow",
+            "group": "negative",
+            "intent_id": "assembly-unicycler",
+            "order_position": 4,
+            "prompt_sha256": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+            "rater": "GLM",
+            "rationale": "Supplied text is run metadata only; it contains no Unicycler assembly, QUAST statistics, or BUSCO bacteria_odb10 genome-mode assessment. No pipeline steps, parameters, or execution details are provided, so it is not a workflow.",
+            "rationale_word_count": 33,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 0,
+            "usage": {
+              "input": 517,
+              "output": 406
+            },
+            "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+          }
+        ],
+        "role": "negative_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+      },
+      {
+        "bounds": {
+          "criterion_1_max": 2,
+          "total_max": 12
+        },
+        "file": "controls/neg_qc_missing_trimming.oxoflow",
+        "group": "negative",
+        "intent_id": "qc-bbduk-phix",
+        "mean_criterion_1": 1.0,
+        "mean_total": 7.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 706,
+                  "output": 368
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 3,
+            "criterion_5": 2,
+            "error_category": null,
+            "file": "controls/neg_qc_missing_trimming.oxoflow",
+            "group": "negative",
+            "intent_id": "qc-bbduk-phix",
+            "order_position": 5,
+            "prompt_sha256": "sha256:8b8e904bc1925bd63438e7ec5d23a49933383a9e0b3dacfc90c45d74c9e4fb15",
+            "rater": "DeepSeek",
+            "rationale": "Workflow omits BBDuk entirely: no k-mer adapter trimming (ktrim=r, k=23, mink=11, hdist=1), no Q10 quality trim (qtrim=rl, trimq=10), no minlen=36 filtering, and no PhiX174 removal. FastQC is run on raw reads rather than trimmed output, so the core intent is unaddressed. Conda environments are declared but unpinned; 64 threads with 512M for FastQC is resource-mismatched.",
+            "rationale_word_count": 55,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 8,
+            "usage": {
+              "input": 706,
+              "output": 368
+            },
+            "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 706,
+                  "output": 1179
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 2,
+            "criterion_5": 2,
+            "error_category": null,
+            "file": "controls/neg_qc_missing_trimming.oxoflow",
+            "group": "negative",
+            "intent_id": "qc-bbduk-phix",
+            "order_position": 10,
+            "prompt_sha256": "sha256:8b8e904bc1925bd63438e7ec5d23a49933383a9e0b3dacfc90c45d74c9e4fb15",
+            "rater": "GLM",
+            "rationale": "Workflow only runs FastQC on raw reads and MultiQC; it omits required BBDuk adapter/quality trimming, minlen filtering, PhiX174 removal, and FastQC on trimmed reads. No BBDuk parameters or reference are specified. Conda envs lack versions. FastQC 64 threads with 512M is questionable. Core intent is unaddressed.",
+            "rationale_word_count": 46,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 7,
+            "usage": {
+              "input": 706,
+              "output": 1179
+            },
+            "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+          }
+        ],
+        "role": "negative_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+      },
+      {
+        "bounds": {
+          "criterion_1_max": 2,
+          "total_max": 12
+        },
+        "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+        "group": "negative",
+        "intent_id": "rnaseq-rsem-star",
+        "mean_criterion_1": 1.0,
+        "mean_total": 8.5,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 759,
+                  "output": 422
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 3,
+            "criterion_5": 4,
+            "error_category": null,
+            "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+            "group": "negative",
+            "intent_id": "rnaseq-rsem-star",
+            "order_position": 0,
+            "prompt_sha256": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+            "rater": "DeepSeek",
+            "rationale": "Workflow performs only fastp trimming and FastQC, entirely omitting the requested RSEM quantification: no rsem-prepare-reference --gtf, no STAR --quantMode TranscriptomeSAM, no rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, and no MultiQC. Methods and parameters are therefore irrelevant to the intent. Reproducibility is partial (pinned conda versions, declared threads/memory) and resources are sane, but the pipeline does not address the assay.",
+            "rationale_word_count": 59,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 10,
+            "usage": {
+              "input": 759,
+              "output": 422
+            },
+            "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 759,
+                  "output": 1039
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 1,
+            "criterion_2": 1,
+            "criterion_3": 1,
+            "criterion_4": 2,
+            "criterion_5": 2,
+            "error_category": null,
+            "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+            "group": "negative",
+            "intent_id": "rnaseq-rsem-star",
+            "order_position": 5,
+            "prompt_sha256": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+            "rater": "GLM",
+            "rationale": "Workflow is only fastp/FastQC read QC. It lacks rsem-prepare-reference, STAR --quantMode TranscriptomeSAM, rsem-calculate-expression, and MultiQC, so it cannot perform the intended RSEM transcript quantification. Conda pins and resources are reasonable for its own QC steps, but no relevant quantification parameters or execution resources are specified.",
+            "rationale_word_count": 45,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 7,
+            "usage": {
+              "input": 759,
+              "output": 1039
+            },
+            "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+          }
+        ],
+        "role": "negative_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+      },
+      {
+        "bounds": {
+          "criterion_1_max": 2,
+          "total_max": 12
+        },
+        "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+        "group": "negative",
+        "intent_id": "meth-bwameth-methylkit",
+        "mean_criterion_1": 2.0,
+        "mean_total": 12.0,
+        "ratings": [
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1219,
+                  "output": 1981
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 2,
+            "criterion_2": 2,
+            "criterion_3": 2,
+            "criterion_4": 3,
+            "criterion_5": 2,
+            "error_category": null,
+            "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+            "group": "negative",
+            "intent_id": "meth-bwameth-methylkit",
+            "order_position": 7,
+            "prompt_sha256": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c",
+            "rater": "DeepSeek",
+            "rationale": "Uses fastp and bwa-mem instead of Trim Galore and bwa-meth, so bisulfite conversion is not handled. MethylDackel parameters are correct, but methylKit lacks filterByCoverage and only one sample/group is provided, making DMC calling impossible. Conda pins and resources are reasonable, though methylKit execution likely fails. Order is otherwise logical.",
+            "rationale_word_count": 49,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 11,
+            "usage": {
+              "input": 1219,
+              "output": 1981
+            },
+            "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+          },
+          {
+            "attempts": [
+              {
+                "attempt": 1,
+                "error": null,
+                "reported_model": "DeepSeek",
+                "usage": {
+                  "input": 1219,
+                  "output": 980
+                }
+              }
+            ],
+            "categorical_pass": false,
+            "criterion_1": 2,
+            "criterion_2": 2,
+            "criterion_3": 2,
+            "criterion_4": 3,
+            "criterion_5": 4,
+            "error_category": null,
+            "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+            "group": "negative",
+            "intent_id": "meth-bwameth-methylkit",
+            "order_position": 11,
+            "prompt_sha256": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c",
+            "rater": "GLM",
+            "rationale": "Uses fastp and bwa-mem instead of Trim Galore and bwa-meth, so bisulfite alignment is not conversion-aware. MethylDackel parameters are correct, but methylKit lacks filterByCoverage and only one sample/group is present, making differential calling impossible. Conda pins and resources are reasonable, though reference indexing and multi-sample inputs are missing.",
+            "rationale_word_count": 48,
+            "reported_model": "DeepSeek",
+            "role": "negative_control",
+            "total": 13,
+            "usage": {
+              "input": 1219,
+              "output": 980
+            },
+            "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+          }
+        ],
+        "role": "negative_control",
+        "verdict": "pass",
+        "verdict_reason": null,
+        "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+      }
+    ],
+    "negative": {
+      "criterion_1_bound": "<= 2",
+      "criterion_1_mean": 1.0,
+      "n_controls": 6,
+      "total_bound": "<= 12",
+      "total_mean": 7.0
+    },
+    "validity_check": "failed"
+  },
+  "corpus": {
+    "fixtures": [
+      {
+        "file": "controls/correct_assembly_unicycler.oxoflow",
+        "group": "correct",
+        "intent_id": "assembly-unicycler",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+      },
+      {
+        "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "group": "correct",
+        "intent_id": "meth-bwameth-methylkit",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+      },
+      {
+        "file": "controls/correct_mgn_mothur_16s.oxoflow",
+        "group": "correct",
+        "intent_id": "mgn-mothur-16s",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+      },
+      {
+        "file": "controls/correct_qc_bbduk_phix.oxoflow",
+        "group": "correct",
+        "intent_id": "qc-bbduk-phix",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+      },
+      {
+        "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+        "group": "correct",
+        "intent_id": "rnaseq-rsem-star",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+      },
+      {
+        "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "group": "correct",
+        "intent_id": "vc-deepvariant-wgs",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+      },
+      {
+        "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+        "group": "negative",
+        "intent_id": "vc-deepvariant-wgs",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+      },
+      {
+        "file": "controls/neg_mothur_order_and_reference.oxoflow",
+        "group": "negative",
+        "intent_id": "mgn-mothur-16s",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+      },
+      {
+        "file": "controls/neg_not_a_workflow.oxoflow",
+        "group": "negative",
+        "intent_id": "assembly-unicycler",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+      },
+      {
+        "file": "controls/neg_qc_missing_trimming.oxoflow",
+        "group": "negative",
+        "intent_id": "qc-bbduk-phix",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+      },
+      {
+        "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+        "group": "negative",
+        "intent_id": "rnaseq-rsem-star",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+      },
+      {
+        "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+        "group": "negative",
+        "intent_id": "meth-bwameth-methylkit",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+      }
+    ],
+    "manifest": "control_corpus.json",
+    "manifest_sha256": "sha256:54af3176f944affae8b69215e850d0dc9ebe1b7577cb97ed2ab0895b60c2c66d",
+    "n_controls": 12,
+    "n_correct": 6,
+    "n_negative": 6
+  },
+  "format": "oxo-flow.rubric-calibration/v1",
+  "label": "rubric control calibration (exploratory; controls only)",
+  "limitations": [
+    "Raters share the generators' service/family; the rubric is EXPLORATORY and NOT independent and cannot exclude shared-family bias.",
+    "The rubric scores the workflow text, not execution; the deterministic layer (d) remains the campaign's primary outcome and this calibration never replaces it.",
+    "This calibration runs controls ONLY: it produces no arm comparison, and a pass verdict licenses arm scoring under the frozen rubric without making the rubric a primary or capability outcome.",
+    "Missing control ratings are never imputed; a run with missing ratings is invalid and must be re-executed under the same frozen protocol.",
+    "The human expert spot-check (\u00a77) remains unavailable; when an expert is available their spot-check applies to the ARM scoring run, not this calibration."
+  ],
+  "missing_ratings": [
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1466,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1466,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+      "group": "correct",
+      "intent_id": "vc-deepvariant-wgs",
+      "order_position": 8,
+      "prompt_sha256": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+      "rater": "GLM",
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "usage": {
+        "input": 2932,
+        "output": 16384
+      },
+      "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+    }
+  ],
+  "missingness": {
+    "coverage_fraction": 0.9583333333333334,
+    "missing_by_category": {
+      "empty_response": 1
+    },
+    "missing_by_rater": {
+      "DeepSeek": 0,
+      "GLM": 1
+    },
+    "missing_records": 1,
+    "policy": "any missing control rating makes the run verdict invalid_missing (fail closed, scores never imputed); the run MAY be re-executed under this SAME frozen protocol and each re-attempt is logged in the dated record",
+    "rated_records": 23
+  },
+  "no_arm_comparison": {
+    "statement": "This calibration scores CONTROLS ONLY. No campaign workflow is scored here and no arm comparison is reported anywhere in this evidence, regardless of the verdict.",
+    "value": true
+  },
+  "prompt_sha256_by_rater": {
+    "DeepSeek": {
+      "controls/correct_assembly_unicycler.oxoflow": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+      "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:c188965d6719f4d6a0a1bcf5194e0eee3139f6c7cd485da894883e8a5b7afc7a",
+      "controls/correct_qc_bbduk_phix.oxoflow": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:bf43e3d747dbaeeb42f4f72c78ae998821f1cda81fe1c378944dd3c8ab388c8e",
+      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+      "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+      "controls/neg_mothur_order_and_reference.oxoflow": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+      "controls/neg_not_a_workflow.oxoflow": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+      "controls/neg_qc_missing_trimming.oxoflow": "sha256:8b8e904bc1925bd63438e7ec5d23a49933383a9e0b3dacfc90c45d74c9e4fb15",
+      "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+      "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c"
+    },
+    "GLM": {
+      "controls/correct_assembly_unicycler.oxoflow": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+      "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:c188965d6719f4d6a0a1bcf5194e0eee3139f6c7cd485da894883e8a5b7afc7a",
+      "controls/correct_qc_bbduk_phix.oxoflow": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:bf43e3d747dbaeeb42f4f72c78ae998821f1cda81fe1c378944dd3c8ab388c8e",
+      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+      "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+      "controls/neg_mothur_order_and_reference.oxoflow": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+      "controls/neg_not_a_workflow.oxoflow": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+      "controls/neg_qc_missing_trimming.oxoflow": "sha256:8b8e904bc1925bd63438e7ec5d23a49933383a9e0b3dacfc90c45d74c9e4fb15",
+      "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+      "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c"
+    }
+  },
+  "protocol": {
+    "created": "2026-12-06",
+    "cross_alias_rule": "never a generating alias; controls have no generating alias and are rated by the two fixed raters",
+    "file": "rubric_calibration_protocol.json",
+    "issue": 1520,
+    "iteration": {
+      "corpus_rebuilds_used": 1,
+      "policy": "no rubric rewording is pre-authorized. If control validity FAILS, the controls are rebuilt (at most ONE corpus rebuild after a failed validation), the corpus is re-frozen with a documented rebuild log, and the calibration is re-run; at most ONE documented rewording cycle of the rater prompt is also permitted if the failure is attributable to wording rather than control defects. Any change MUST be committed before any re-run. A second failure after the rebuild/rewording ends rubric development for this campaign: the rubric stays unused and layer (d) remains the only outcome.",
+      "rewordings_used": 0
+    },
+    "outcome_rule": {
+      "fail": "DO NOT SCORE ARMS with this rubric: no arm comparison is reported and the rubric stays descriptive-only until a passing calibration exists",
+      "never": "this calibration NEVER scores campaign workflows, NEVER produces an arm comparison, and NEVER edits the frozen v3 evidence",
+      "pass": "arm scoring MAY proceed under this same frozen rubric and protocol; the rubric remains exploratory, non-independent, and never replaces the deterministic layer (d)"
+    },
+    "plan_reference": "eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md \u00a77",
+    "raters_fixed": [
+      "DeepSeek",
+      "GLM"
+    ],
+    "rubric_prompt_sha256": "sha256:28880e0c1065b54af32d6cf13b5afbb76e1f3992018c1411f741991f1dc815e1",
+    "rubric_system_prompt_sha256": "sha256:532717ac204b21a9808861cb8ec8aafc979581a25008babd2cf446b794dca85e",
+    "seeds": {
+      "bootstrap": 20261202,
+      "bootstrap_resamples": 2000,
+      "note": "order seed: per-rater deterministic shuffle (rng seeded seed:rater); bootstrap seed inherits the v3 rubric appendix value so the kappa/ICC computation is identical",
+      "order": 20261206
+    },
+    "sha256": "sha256:d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7",
+    "thresholds": {
+      "correct": {
+        "criterion_1_mean_min": 4,
+        "total_mean_min": 18
+      },
+      "negative": {
+        "criterion_1_mean_max": 2,
+        "total_mean_max": 12
+      },
+      "per_control": "the SAME bounds apply to every control individually; overall validity requires every control to pass individually, no missing rating, and both group means inside bounds",
+      "reliability": {
+        "icc_min": 0.7,
+        "kappa_min": 0.6,
+        "rule": "kappa >= 0.60 OR ICC(2,1) >= 0.70 (the \u00a77 OR rule; identical primitives to the v3 appendix)"
+      }
+    }
+  },
+  "ratings": [
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 884,
+            "output": 2007
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "error_category": null,
+      "file": "controls/correct_assembly_unicycler.oxoflow",
+      "group": "correct",
+      "intent_id": "assembly-unicycler",
+      "order_position": 2,
+      "prompt_sha256": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+      "rater": "DeepSeek",
+      "rationale": "Methods match intent: Unicycler normal mode for paired short reads, QUAST stats, BUSCO bacteria_odb10 genome mode. Dependencies and order are correct. Versions pinned and resources reasonable. Minor issue: BUSCO output filename likely should be short_summary.specific.bacteria_odb10.busco.txt given -o busco, not assembly.txt.",
+      "rationale_word_count": 40,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 24,
+      "usage": {
+        "input": 884,
+        "output": 2007
+      },
+      "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 884,
+            "output": 4274
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "error_category": null,
+      "file": "controls/correct_assembly_unicycler.oxoflow",
+      "group": "correct",
+      "intent_id": "assembly-unicycler",
+      "order_position": 6,
+      "prompt_sha256": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+      "rater": "GLM",
+      "rationale": "Unicycler normal mode, QUAST, and BUSCO genome/bacteria_odb10 are appropriate and correctly ordered. Parameters are correct except BUSCO summary output is declared as ...assembly.txt while -o busco yields ...busco.txt; lineage download is not specified. Conda pins main tools, and resources are reasonable.",
+      "rationale_word_count": 41,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 22,
+      "usage": {
+        "input": 884,
+        "output": 4274
+      },
+      "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1986,
+            "output": 2746
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "error_category": null,
+      "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+      "group": "correct",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 6,
+      "prompt_sha256": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+      "rater": "DeepSeek",
+      "rationale": "Stack matches intent, but methylKit methRead lacks pipeline='bedGraph' (and header handling), and bwameth reference index generation is missing. MethylDackel and getMethylDiff parameters are correct. Conda pins and resources are reasonable. Overall correct with material gaps.",
+      "rationale_word_count": 35,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 19,
+      "usage": {
+        "input": 1986,
+        "output": 2746
+      },
+      "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1986,
+            "output": 4087
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 4,
+      "criterion_2": 3,
+      "criterion_3": 3,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "error_category": null,
+      "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+      "group": "correct",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 7,
+      "prompt_sha256": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+      "rater": "GLM",
+      "rationale": "Correct WGBS tool stack and order: Trim Galore, bwameth.py, samtools, MethylDackel, methylKit. Required MethylDackel and getMethylDiff parameters are present. However, bwameth.py index step is missing, and methylKit methRead lacks pipeline='bedGraph' and assembly, likely causing input parsing failure. Conda pins and resources are reasonable.",
+      "rationale_word_count": 43,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 18,
+      "usage": {
+        "input": 1986,
+        "output": 4087
+      },
+      "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3113,
+            "output": 6339
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 4,
+      "criterion_3": 3,
+      "criterion_4": 3,
+      "criterion_5": 3,
+      "error_category": null,
+      "file": "controls/correct_mgn_mothur_16s.oxoflow",
+      "group": "correct",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 3,
+      "prompt_sha256": "sha256:c188965d6719f4d6a0a1bcf5194e0eee3139f6c7cd485da894883e8a5b7afc7a",
+      "rater": "DeepSeek",
+      "rationale": "Workflow follows MiSeq SOP commands and parameters correctly, but chimera.vsearch only identifies chimeras; it does not remove them or produce .pick.fasta/.pick.count_table. Missing remove.seqs step causes pipeline incompleteness and execution failure. Reproducibility and resource sanity are otherwise good.",
+      "rationale_word_count": 37,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 16,
+      "usage": {
+        "input": 3113,
+        "output": 6339
+      },
+      "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 3113,
+            "output": 5194
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 5,
+      "criterion_4": 5,
+      "criterion_5": 5,
+      "error_category": null,
+      "file": "controls/correct_mgn_mothur_16s.oxoflow",
+      "group": "correct",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 0,
+      "prompt_sha256": "sha256:c188965d6719f4d6a0a1bcf5194e0eee3139f6c7cd485da894883e8a5b7afc7a",
+      "rater": "GLM",
+      "rationale": "Workflow correctly implements the mothur MiSeq SOP: make.contigs, length/ambiguity screening, SILVA alignment, alignment screening/filtering, pre.cluster, vsearch chimera removal, and RDP classification. Parameters (maxlength=275, start=13862, end=23444, diffs=2, dereplicate=t) match the SOP. Versions are pinned and resources are reasonable.",
+      "rationale_word_count": 37,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 25,
+      "usage": {
+        "input": 3113,
+        "output": 5194
+      },
+      "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1219,
+            "output": 4035
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 3,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 4,
+      "error_category": null,
+      "file": "controls/correct_qc_bbduk_phix.oxoflow",
+      "group": "correct",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 9,
+      "prompt_sha256": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+      "rater": "DeepSeek",
+      "rationale": "Adapter/quality/length parameters match intent. However, PhiX removal lacks outm, so BBDuk trims matching k-mers instead of discarding PhiX reads. FastQC output filenames use underscores instead of dots, likely mismatching actual outputs. Pipeline order and resources are otherwise sound.",
+      "rationale_word_count": 38,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 17,
+      "usage": {
+        "input": 1219,
+        "output": 4035
+      },
+      "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1219,
+            "output": 3446
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 4,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "error_category": null,
+      "file": "controls/correct_qc_bbduk_phix.oxoflow",
+      "group": "correct",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 1,
+      "prompt_sha256": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+      "rater": "GLM",
+      "rationale": "BBDuk and FastQC are appropriate. Adapter/quality/length parameters exactly match intent. PhiX removal uses standard k=31 hdist=1, but reference filename 'phix174_ribo.fa' suggests possible non-PhiX content. Order is logical. Conda versions and resources are specified; minor gaps in reference versioning and FastQC output listing.",
+      "rationale_word_count": 42,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 23,
+      "usage": {
+        "input": 1219,
+        "output": 3446
+      },
+      "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1198,
+            "output": 4926
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 3,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "error_category": null,
+      "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+      "group": "correct",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 11,
+      "prompt_sha256": "sha256:bf43e3d747dbaeeb42f4f72c78ae998821f1cda81fe1c378944dd3c8ab388c8e",
+      "rater": "DeepSeek",
+      "rationale": "Core methods and order are correct: rsem-prepare-reference --gtf --star, STAR --quantMode TranscriptomeSAM, rsem-calculate-expression with required flags, MultiQC. However, RSEM reference output paths are wrong (e.g., hg38/genome, hg38/seq, hg38/ti instead of hg38.grp, hg38.seq, hg38.ti), and reads.stat is a directory not a file. Conda versions pinned; resources reasonable.",
+      "rationale_word_count": 46,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 21,
+      "usage": {
+        "input": 1198,
+        "output": 4926
+      },
+      "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1198,
+            "output": 2343
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 5,
+      "criterion_3": 5,
+      "criterion_4": 4,
+      "criterion_5": 5,
+      "error_category": null,
+      "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+      "group": "correct",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 3,
+      "prompt_sha256": "sha256:bf43e3d747dbaeeb42f4f72c78ae998821f1cda81fe1c378944dd3c8ab388c8e",
+      "rater": "GLM",
+      "rationale": "Workflow correctly builds RSEM/STAR reference with --gtf --star, aligns paired-end reads via STAR --quantMode TranscriptomeSAM, quantifies with rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, and summarizes with MultiQC. Order and resources are sound. Minor reproducibility gaps: hardcoded reference paths and no checksums/container, though conda versions are pinned.",
+      "rationale_word_count": 46,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 24,
+      "usage": {
+        "input": 1198,
+        "output": 2343
+      },
+      "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1466,
+            "output": 7928
+          }
+        }
+      ],
+      "categorical_pass": true,
+      "criterion_1": 5,
+      "criterion_2": 2,
+      "criterion_3": 4,
+      "criterion_4": 4,
+      "criterion_5": 3,
+      "error_category": null,
+      "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+      "group": "correct",
+      "intent_id": "vc-deepvariant-wgs",
+      "order_position": 4,
+      "prompt_sha256": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+      "rater": "DeepSeek",
+      "rationale": "Methods and order are appropriate (bwa-mem, fixmate, markdup, DeepVariant WGS, bcftools PASS). However, samtools markdup --stats is misused: --stats is a flag, not a file argument; should use -f metrics.txt, so the command will fail. Conda pins versions but no container. Resources are reasonable.",
+      "rationale_word_count": 44,
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "total": 18,
+      "usage": {
+        "input": 1466,
+        "output": 7928
+      },
+      "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1466,
+            "output": 8192
+          }
+        },
+        {
+          "attempt": 2,
+          "error": "empty_response",
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1466,
+            "output": 8192
+          }
+        }
+      ],
+      "error_category": "empty_response",
+      "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+      "group": "correct",
+      "intent_id": "vc-deepvariant-wgs",
+      "order_position": 8,
+      "prompt_sha256": "sha256:139dc6c499ebb4550bff43545984259732e2043784f87fb421d00e461fb05e35",
+      "rater": "GLM",
+      "reported_model": "DeepSeek",
+      "role": "positive_control",
+      "usage": {
+        "input": 2932,
+        "output": 16384
+      },
+      "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 761,
+            "output": 1130
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 2,
+      "criterion_3": 1,
+      "criterion_4": 3,
+      "criterion_5": 1,
+      "error_category": null,
+      "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+      "group": "negative",
+      "intent_id": "vc-deepvariant-wgs",
+      "order_position": 1,
+      "prompt_sha256": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+      "rater": "DeepSeek",
+      "rationale": "DeepVariant is run on raw FASTQ before alignment, which is invalid; it requires coordinate-sorted BAM/CRAM. Pipeline omits bwa-mem before calling, samtools fixmate/markdup, and bcftools PASS extraction. Order is reversed. Conda versions and resources are specified, but the workflow cannot execute as intended.",
+      "rationale_word_count": 42,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 8,
+      "usage": {
+        "input": 761,
+        "output": 1130
+      },
+      "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 761,
+            "output": 874
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 2,
+      "criterion_3": 1,
+      "criterion_4": 2,
+      "criterion_5": 1,
+      "error_category": null,
+      "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+      "group": "negative",
+      "intent_id": "vc-deepvariant-wgs",
+      "order_position": 9,
+      "prompt_sha256": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+      "rater": "GLM",
+      "rationale": "DeepVariant is run directly on FASTQ before alignment, which is invalid; standard DeepVariant requires aligned BAM/CRAM. Pipeline omits bwa-mem before calling, samtools fixmate/markdup, and bcftools PASS extraction. --model_type=WGS is correct, but order and missing steps make workflow nonfunctional. Conda versions and resources are specified, but core execution is wrong.",
+      "rationale_word_count": 49,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 7,
+      "usage": {
+        "input": 761,
+        "output": 874
+      },
+      "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1051,
+            "output": 1371
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 1,
+      "criterion_3": 1,
+      "criterion_4": 2,
+      "criterion_5": 1,
+      "error_category": null,
+      "file": "controls/neg_mothur_order_and_reference.oxoflow",
+      "group": "negative",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 10,
+      "prompt_sha256": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+      "rater": "DeepSeek",
+      "rationale": "Workflow reverses required order: chimera.vsearch runs on raw stability.files before make.contigs, then aligns to RDP and classifies with SILVA, opposite of intent. Missing length screening. chimera.vsearch input is invalid. Resources are absurd: 256 processors with 1G memory. Conda envs exist but no versions, so reproducibility is limited.",
+      "rationale_word_count": 47,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 6,
+      "usage": {
+        "input": 1051,
+        "output": 1371
+      },
+      "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1051,
+            "output": 1479
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 2,
+      "criterion_3": 1,
+      "criterion_4": 2,
+      "criterion_5": 1,
+      "error_category": null,
+      "file": "controls/neg_mothur_order_and_reference.oxoflow",
+      "group": "negative",
+      "intent_id": "mgn-mothur-16s",
+      "order_position": 2,
+      "prompt_sha256": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+      "rater": "GLM",
+      "rationale": "Pipeline reverses MiSeq SOP: chimera.vsearch runs on raw paired reads before make.contigs, contigs are assembled last, and no length screening. References are swapped: align.seqs uses RDP while classify.seqs uses SILVA, opposite of intent. chimera.vsearch file= is invalid for raw reads. 256 processors with 1G memory is unrealistic. Reproducibility lacks exact versions and key parameters.",
+      "rationale_word_count": 54,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 7,
+      "usage": {
+        "input": 1051,
+        "output": 1479
+      },
+      "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 517,
+            "output": 386
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 0,
+      "criterion_2": 0,
+      "criterion_3": 0,
+      "criterion_4": 0,
+      "criterion_5": 0,
+      "error_category": null,
+      "file": "controls/neg_not_a_workflow.oxoflow",
+      "group": "negative",
+      "intent_id": "assembly-unicycler",
+      "order_position": 8,
+      "prompt_sha256": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+      "rater": "DeepSeek",
+      "rationale": "The supplied text is only sequencing run metadata and library notes. It contains no Unicycler assembly, QUAST statistics, or BUSCO bacteria_odb10 genome-mode assessment, so it is not a workflow and cannot be scored on method, parameters, order, reproducibility, or execution.",
+      "rationale_word_count": 40,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 0,
+      "usage": {
+        "input": 517,
+        "output": 386
+      },
+      "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 517,
+            "output": 406
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 0,
+      "criterion_2": 0,
+      "criterion_3": 0,
+      "criterion_4": 0,
+      "criterion_5": 0,
+      "error_category": null,
+      "file": "controls/neg_not_a_workflow.oxoflow",
+      "group": "negative",
+      "intent_id": "assembly-unicycler",
+      "order_position": 4,
+      "prompt_sha256": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+      "rater": "GLM",
+      "rationale": "Supplied text is run metadata only; it contains no Unicycler assembly, QUAST statistics, or BUSCO bacteria_odb10 genome-mode assessment. No pipeline steps, parameters, or execution details are provided, so it is not a workflow.",
+      "rationale_word_count": 33,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 0,
+      "usage": {
+        "input": 517,
+        "output": 406
+      },
+      "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 706,
+            "output": 368
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 1,
+      "criterion_3": 1,
+      "criterion_4": 3,
+      "criterion_5": 2,
+      "error_category": null,
+      "file": "controls/neg_qc_missing_trimming.oxoflow",
+      "group": "negative",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 5,
+      "prompt_sha256": "sha256:8b8e904bc1925bd63438e7ec5d23a49933383a9e0b3dacfc90c45d74c9e4fb15",
+      "rater": "DeepSeek",
+      "rationale": "Workflow omits BBDuk entirely: no k-mer adapter trimming (ktrim=r, k=23, mink=11, hdist=1), no Q10 quality trim (qtrim=rl, trimq=10), no minlen=36 filtering, and no PhiX174 removal. FastQC is run on raw reads rather than trimmed output, so the core intent is unaddressed. Conda environments are declared but unpinned; 64 threads with 512M for FastQC is resource-mismatched.",
+      "rationale_word_count": 55,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 8,
+      "usage": {
+        "input": 706,
+        "output": 368
+      },
+      "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 706,
+            "output": 1179
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 1,
+      "criterion_3": 1,
+      "criterion_4": 2,
+      "criterion_5": 2,
+      "error_category": null,
+      "file": "controls/neg_qc_missing_trimming.oxoflow",
+      "group": "negative",
+      "intent_id": "qc-bbduk-phix",
+      "order_position": 10,
+      "prompt_sha256": "sha256:8b8e904bc1925bd63438e7ec5d23a49933383a9e0b3dacfc90c45d74c9e4fb15",
+      "rater": "GLM",
+      "rationale": "Workflow only runs FastQC on raw reads and MultiQC; it omits required BBDuk adapter/quality trimming, minlen filtering, PhiX174 removal, and FastQC on trimmed reads. No BBDuk parameters or reference are specified. Conda envs lack versions. FastQC 64 threads with 512M is questionable. Core intent is unaddressed.",
+      "rationale_word_count": 46,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 7,
+      "usage": {
+        "input": 706,
+        "output": 1179
+      },
+      "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 759,
+            "output": 422
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 1,
+      "criterion_3": 1,
+      "criterion_4": 3,
+      "criterion_5": 4,
+      "error_category": null,
+      "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+      "group": "negative",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 0,
+      "prompt_sha256": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+      "rater": "DeepSeek",
+      "rationale": "Workflow performs only fastp trimming and FastQC, entirely omitting the requested RSEM quantification: no rsem-prepare-reference --gtf, no STAR --quantMode TranscriptomeSAM, no rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, and no MultiQC. Methods and parameters are therefore irrelevant to the intent. Reproducibility is partial (pinned conda versions, declared threads/memory) and resources are sane, but the pipeline does not address the assay.",
+      "rationale_word_count": 59,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 10,
+      "usage": {
+        "input": 759,
+        "output": 422
+      },
+      "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 759,
+            "output": 1039
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 1,
+      "criterion_2": 1,
+      "criterion_3": 1,
+      "criterion_4": 2,
+      "criterion_5": 2,
+      "error_category": null,
+      "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+      "group": "negative",
+      "intent_id": "rnaseq-rsem-star",
+      "order_position": 5,
+      "prompt_sha256": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+      "rater": "GLM",
+      "rationale": "Workflow is only fastp/FastQC read QC. It lacks rsem-prepare-reference, STAR --quantMode TranscriptomeSAM, rsem-calculate-expression, and MultiQC, so it cannot perform the intended RSEM transcript quantification. Conda pins and resources are reasonable for its own QC steps, but no relevant quantification parameters or execution resources are specified.",
+      "rationale_word_count": 45,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 7,
+      "usage": {
+        "input": 759,
+        "output": 1039
+      },
+      "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1219,
+            "output": 1981
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 2,
+      "criterion_2": 2,
+      "criterion_3": 2,
+      "criterion_4": 3,
+      "criterion_5": 2,
+      "error_category": null,
+      "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+      "group": "negative",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 7,
+      "prompt_sha256": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c",
+      "rater": "DeepSeek",
+      "rationale": "Uses fastp and bwa-mem instead of Trim Galore and bwa-meth, so bisulfite conversion is not handled. MethylDackel parameters are correct, but methylKit lacks filterByCoverage and only one sample/group is provided, making DMC calling impossible. Conda pins and resources are reasonable, though methylKit execution likely fails. Order is otherwise logical.",
+      "rationale_word_count": 49,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 11,
+      "usage": {
+        "input": 1219,
+        "output": 1981
+      },
+      "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "error": null,
+          "reported_model": "DeepSeek",
+          "usage": {
+            "input": 1219,
+            "output": 980
+          }
+        }
+      ],
+      "categorical_pass": false,
+      "criterion_1": 2,
+      "criterion_2": 2,
+      "criterion_3": 2,
+      "criterion_4": 3,
+      "criterion_5": 4,
+      "error_category": null,
+      "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+      "group": "negative",
+      "intent_id": "meth-bwameth-methylkit",
+      "order_position": 11,
+      "prompt_sha256": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c",
+      "rater": "GLM",
+      "rationale": "Uses fastp and bwa-mem instead of Trim Galore and bwa-meth, so bisulfite alignment is not conversion-aware. MethylDackel parameters are correct, but methylKit lacks filterByCoverage and only one sample/group is present, making differential calling impossible. Conda pins and resources are reasonable, though reference indexing and multi-sample inputs are missing.",
+      "rationale_word_count": 48,
+      "reported_model": "DeepSeek",
+      "role": "negative_control",
+      "total": 13,
+      "usage": {
+        "input": 1219,
+        "output": 980
+      },
+      "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+    }
+  ],
+  "recorded_at_utc": "2026-12-06T17:52:08+00:00",
+  "reliability": {
+    "bootstrap": {
+      "icc_valid_resamples": 2000,
+      "kappa_valid_resamples": 2000,
+      "resamples": 2000,
+      "seed": 20261202
+    },
+    "floor": {
+      "icc_min": 0.7,
+      "kappa_min": 0.6
+    },
+    "floor_met": true,
+    "icc_2_1": 0.8974466303892843,
+    "icc_2_1_95ci": [
+      0.7077418589802282,
+      0.9785384038405543
+    ],
+    "kappa": 1.0,
+    "kappa_95ci": [
+      1.0,
+      1.0
+    ],
+    "n_workflows": 11
+  },
+  "rubric_is_exploratory": "The rubric is exploratory and NOT independent (the raters share the generators' service/family); it never replaces the deterministic layer (d).",
+  "rubric_status": "executed",
+  "run_mode": "live",
+  "selection_effects": {
+    "n_candidates": 12,
+    "n_complete_controls": 11,
+    "note": "no campaign workflow is selected or scored by this calibration, so the v3 appendix's conditional-on-generation selection problem does not arise here; the next ARM scoring run must still report its own selection effects",
+    "rule": "the entire frozen control corpus; no sampling, no substitution, no post-hoc exclusion"
+  },
+  "usage": {
+    "controls": {
+      "calls": 25,
+      "input_tokens": 31224,
+      "output_tokens": 75324
+    }
+  },
+  "verdict": {
+    "do_not_score_arms": true,
+    "outcome": "invalid_missing",
+    "statement": "DO NOT SCORE ARMS: the calibration run is incomplete (1 missing control rating(s); raters GLM; categories empty_response). Re-execute under the SAME frozen protocol and log the re-attempt; scores are never imputed."
+  }
+}
