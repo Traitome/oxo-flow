@@ -244,7 +244,8 @@ fi
 if [ -n "${RB01U_CHECKPOINT_TARGET:-}" ]; then
   # The web server loads the checkpoint as ROOT on the status/diagnostics
   # endpoints; it must refuse the planted link.
-  rm -f "$dir/checkpoint.json" && ln -s "$RB01U_CHECKPOINT_TARGET" "$dir/checkpoint.json" || exit 1
+  mkdir -p "$dir/.oxo-flow" && rm -f "$dir/.oxo-flow/checkpoint.json" && \
+    ln -s "$RB01U_CHECKPOINT_TARGET" "$dir/.oxo-flow/checkpoint.json" || exit 1
 fi
 if [ -n "${RB01U_METRICS_TARGET:-}" ]; then
   # Give the 5 s sampler at least one tick while the link exists.
@@ -1015,11 +1016,11 @@ shell = "echo rb01c-probe"
     unsafe { std::env::remove_var("RB01U_CHECKPOINT_TARGET") };
     let cp_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &cp_id).expect("cp run dir");
     assert!(
-        std::fs::symlink_metadata(cp_dir.join("checkpoint.json"))
+        std::fs::symlink_metadata(cp_dir.join(".oxo-flow").join("checkpoint.json"))
             .expect("planted checkpoint entry")
             .file_type()
             .is_symlink(),
-        "the rule must have planted checkpoint.json as a symlink"
+        "the rule must have planted .oxo-flow/checkpoint.json as a symlink"
     );
     let (status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{cp_id}/status")).await;
     assert_eq!(
