@@ -400,6 +400,52 @@ tokens, cost, latency).
   C split is the `--ai-contract-feedback` engine toggle, independent of
   `--profile`.
 
+## Rubric control calibration (`run_rubric_calibration.py`, issue #1520 OPT-14)
+
+Implements the systematic-plan §7 redesign after the v3 rubric appendix
+failed its control-validity check: the frozen rubric raters (the same
+byte-pinned prompt, never reworded at freeze time) are calibrated against a
+frozen 12-control corpus BEFORE any campaign workflow is scored. The corpus
+(`rubric_calibration/`) holds one unambiguously-correct and one
+unambiguously-wrong control per paired v3 intent; the v3
+over-constraint-control role is retired because an intent-legitimate but
+intent-divergent pipeline is ambiguous by construction under the
+criterion-1 bound. Correct controls pass all three engine gates
+(`gate_evidence.json` pins the binary and per-gate exits); fixture texts
+carry neutral headers only, so nothing leaks an expected verdict into a
+rater prompt.
+
+```bash
+python3 run_rubric_calibration.py \
+    --protocol rubric_calibration_protocol.json --dry-run \
+    --out-json results/rubric-calibration-dryrun.json
+python3 run_rubric_calibration.py \
+    --protocol rubric_calibration_protocol.json --creds-from config \
+    --out-json results/rubric-calibration-live.json \
+    --out-md results/rubric-calibration-live.md
+```
+
+`--provider-env <file>` parses (never sources, never echoes) an env file for
+`OXO_FLOW_AI_API_KEY`/`OXO_FLOW_AI_API_URL`, `CSU_API_KEY`/`CSU_API_BASE`,
+`OPENAI_API_KEY`/`OPENAI_BASE_URL`, or
+`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_BASE_URL` (first complete tier wins; the
+endpoint must be OpenAI-compatible — the wire protocol every campaign rater
+call used). Gates (frozen in `rubric_calibration_protocol.json`, hash-pinned
+and cross-checked by the runner): correct controls criterion-1 mean ≥ 4 and
+total mean ≥ 18; negative controls criterion-1 mean ≤ 2 and total mean ≤ 12;
+the same bounds on every control individually; reliability floor kappa ≥ 0.60
+OR ICC(2,1) ≥ 0.70 (exact v3 appendix primitives, complete pairs, never
+imputed). Any missing control rating makes the run `invalid_missing` (fail
+closed; re-execute under the SAME frozen protocol). A `pass` verdict licenses
+arm scoring under the frozen rubric; every other outcome states DO NOT SCORE
+ARMS. The calibration scores controls ONLY — it never produces an arm
+comparison, never edits frozen v3 evidence, and never makes the rubric a
+primary outcome: the rubric stays exploratory and layer (d) remains the
+campaign's primary. Pre-registration:
+[`RUBRIC_CALIBRATION_PROTOCOL_2026-12-06.md`](RUBRIC_CALIBRATION_PROTOCOL_2026-12-06.md);
+the iteration policy allows at most ONE documented rubric rewording cycle
+before rubric development ends for this campaign.
+
 ## Fault-injection repair benchmark (`fault_injection.py`, issue #1164)
 
 A sibling harness measures the fault pipeline end to end — not just static
