@@ -39,7 +39,7 @@ struct ExportCwlJson<'a> {
 ///
 /// The workflow is parsed and its DAG built before any emission; the
 /// exporter itself folds `[defaults]` onto the rules with the engine's own
-/// [`WorkflowConfig::apply_defaults`]. With `--json`, one machine-readable
+/// `WorkflowConfig::apply_defaults`. With `--json`, one machine-readable
 /// document is emitted on stdout — stdout stays a single JSON document
 /// (colored human text suppressed). The non-JSON path prints warnings on
 /// stderr and the CWL on stdout (or writes `-o`), byte-identical in shape
