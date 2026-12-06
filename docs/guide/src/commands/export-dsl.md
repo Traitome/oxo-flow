@@ -1,8 +1,10 @@
 # oxo-flow export-dsl
 
 > **Migrating a whole pipeline?** `export-dsl` is the reverse lane of
-> [`import`](import.md): it hands an oxo-flow workflow back to Nextflow. This
-> page is the command reference; the subset contract mirrors the importer's.
+> [`import`](import.md): it hands an oxo-flow workflow back to Nextflow.
+> For CWL v1.2 (archival, concrete workflows only) see
+> [`export-cwl`](export-cwl.md). This page is the command reference; the
+> subset contract mirrors the importer's.
 
 Export a `.oxoflow` workflow back to a **Nextflow DSL2 document** over the
 same deterministic subset the importer accepts. It is the export half of the
@@ -107,8 +109,9 @@ declaration order:
   backslashes, dollars and quotes are escaped into the emitted Groovy string
   and round-trip byte-identically.
 - `--format snakemake` (or any other target): the exporter covers Nextflow
-  DSL2 only — it refuses rather than guessing. CWL/WDL export remains out
-  of scope (see the roadmap).
+  DSL2 only — it refuses rather than guessing. A separate CWL v1.2 export
+  exists ([`export-cwl`](export-cwl.md), archival subset); WDL export
+  remains out of scope.
 
 ## Determinism and round-trip fidelity
 
