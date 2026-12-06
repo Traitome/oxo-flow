@@ -270,6 +270,86 @@ fn assert_fixture_invariants(file_name: &str, toml: &str, config: &WorkflowConfi
             r#"environment = { conda = "../envs/rseqc.yaml" }"#,
             "bam_stat.py",
         ],
+        // OPT-19 corpus expansion (2026-12-06): goldens for the new fixtures.
+        "nfcore_samtools_flagstat.ok.nf" => &[
+            r#"input = ["data/{sample}.bam"]"#,
+            r#"output = ["{sample}.flagstat.txt"]"#,
+            r#"memory = "4G""#,
+            "samtools flagstat",
+        ],
+        "nfcore_bcftools_chain.ok.nf" => &[
+            r#"depends_on = ["bcftools_filter"]"#,
+            r#"output = ["{sample}.filtered.vcf.gz"]"#,
+            r#"output = ["{sample}.bcftools_stats.txt"]"#,
+            r#"environment = { docker = "community.wave.seqera.io/library/bcftools:1.21--h32e694e_1" }"#,
+        ],
+        "nfcore_stub_env.ok.nf" => &[
+            r#"output = ["{sample}.fastq_stats.txt"]"#,
+            "retries = 3",
+            "\"MIN_DEPTH\" = \"2\"",
+            "grep -c",
+        ],
+        "nfcore_hpc_modules.ok.nf" => &[
+            r#"environment = { modules = ["bedtools/2.31.1"] }"#,
+            r#"partition = "short""#,
+            "scratch = true",
+            r#"memory = "6G""#,
+        ],
+        "nfcore_multiqc.ok.nf" => &[
+            r#"input = ["qc/{sample}.txt"]"#,
+            r#"output = ["{sample}_multiqc_report.html"]"#,
+            r#"environment = { docker = "community.wave.seqera.io/library/multiqc:1.25.1--hdfd78af_0" }"#,
+        ],
+        "posix_stats.ok.nf" => &[
+            r#"input = ["data/sample1.fastq.gz"]"#,
+            r#"output = ["stats/sample1.stats.txt"]"#,
+            r#"memory = "1G""#,
+        ],
+        "samtools_view_header.ok.nf" => &[
+            r#"input = ["data/sample1.sam"]"#,
+            r#"output = ["out/sample1.header.sam"]"#,
+            "--no-PG",
+        ],
+        "samtools_index.ok.smk" => &[
+            r#"input = ["data/{sample}.bam"]"#,
+            r#"output = ["{sample}.bam.bai"]"#,
+            r#"memory = "8000M""#,
+        ],
+        "protected_ancient.ok.smk" => &[
+            r#"protected_output = ["results/{sample}.final.txt"]"#,
+            r#"ancient = ["refs/genome.fa"]"#,
+            r#"log = "logs/finalize/{sample}.log""#,
+        ],
+        "temp_chain.ok.smk" => &[
+            "temporary = true",
+            r#"temp_output = ["trimmed/{sample}_1.fastq.gz", "trimmed/{sample}_2.fastq.gz"]"#,
+            r#"environment = { conda = "envs/subread.yaml" }"#,
+            r#"input = ["trimmed/{sample}_1.fastq.gz"]"#,
+        ],
+        "hpc_envmodules.ok.smk" => &[
+            r#"environment = { modules = ["salmon/1.10.0"] }"#,
+            r#"output = ["quant/{sample}.sf"]"#,
+        ],
+        "singularity_container.ok.smk" => &[
+            r#"environment = { docker = "biocontainers/samtools:v1.19.2_cv1" }"#,
+            r#"memory = "4000M""#,
+        ],
+        "conda_chain_resources.ok.smk" => &[
+            "priority = 1",
+            "retries = 2",
+            r#"resources = { disk = "1000M" }"#,
+            r#"input = ["aligned/{sample}.bam"]"#,
+            r#"output = ["aligned/{sample}.bam.bai"]"#,
+        ],
+        "posix_stats.ok.smk" => &[
+            r#"input = ["data/sample1.fastq.gz"]"#,
+            r#"output = ["stats/sample1.stats.txt"]"#,
+        ],
+        "samtools_view_header.ok.smk" => &[
+            r#"input = ["data/sample1.sam"]"#,
+            r#"output = ["out/sample1.header.sam"]"#,
+            "--no-PG",
+        ],
         other => panic!("{other} has no golden assertions"),
     };
     for needle in required {

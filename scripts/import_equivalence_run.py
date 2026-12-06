@@ -144,8 +144,18 @@ def cmp_rule(name, spec, got, diffs):
         diffs.append('%s.memory=%r != %r' % (name, res.get('memory'), spec['memory']))
     if spec.get('time_limit') is not None and res.get('time_limit') != spec['time_limit']:
         diffs.append('%s.time_limit=%r != %r' % (name, res.get('time_limit'), spec['time_limit']))
-    if spec.get('environment') is not None and got.get('environment') != spec['environment']:
-        diffs.append('%s.environment=%r != %r' % (name, got.get('environment'), spec['environment']))
+    if 'environment' in spec:
+        want = spec['environment']
+        have = got.get('environment')
+        if want is None:
+            # Explicit "must be absent": the source declares no environment
+            # directive, so the imported rule must carry none. (A truth-table
+            # entry that OMITS the key still means "do not check".)
+            if have is not None:
+                diffs.append('%s.environment=%r but the source declares none'
+                             % (name, have))
+        elif have != want:
+            diffs.append('%s.environment=%r != %r' % (name, have, want))
     if spec.get('input') is not None and got.get('input') != spec['input']:
         diffs.append('%s.input=%r != %r' % (name, got.get('input'), spec['input']))
     if spec.get('output') is not None and got.get('output') != spec['output']:

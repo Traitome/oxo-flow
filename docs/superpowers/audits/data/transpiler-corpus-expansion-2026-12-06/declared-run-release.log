@@ -1,0 +1,66 @@
+# import-equivalence corpus run
+# binary: target/release/oxo-flow (oxo-flow 0.32.0)
+# fixture root: <REPO_ROOT>/tests/fixtures/import
+# 2026-12-06T16:35:49Z
+
+case                                           arm        verdict          detail
+----------------------------------------------------------------------------------------------------
+nextflow/bare_glob_output.err.nf               rejected   importer-rejected bare glob output `*.bam` not anchored to an input variable
+nextflow/channel_operator.err.nf               rejected   importer-rejected unsupported channel expression `.map { it }`
+nextflow/dynamic_container.err.nf              rejected   importer-rejected dynamic `container "${params.container}"`
+nextflow/include.err.nf                        rejected   importer-rejected cross-file `include { FASTQC } from './modules/fastqc'`
+nextflow/mixed_outputs.err.nf                  rejected   importer-rejected mixed wildcard/constant outputs (fan-in collision)
+nextflow/nfcore_bcftools_chain.ok.nf           supported  matched          
+nextflow/nfcore_dynamic_conda.err.nf           rejected   importer-rejected dynamic conda spec referencing the nf-core per-module enviro
+nextflow/nfcore_error_strategy_ignore.err.nf   rejected   importer-rejected `errorStrategy 'ignore'` changes failure propagation in a wa
+nextflow/nfcore_faidx.ok.nf                    supported  matched          
+nextflow/nfcore_hpc_modules.ok.nf              supported  matched          
+nextflow/nfcore_module.ok.nf                   supported  matched          
+nextflow/nfcore_multiqc.ok.nf                  supported  matched          
+nextflow/nfcore_params_interpolation.err.nf    rejected   importer-rejected dynamic CPU expression `cpus "${params.thread_set}"` is not 
+nextflow/nfcore_samtools_flagstat.ok.nf        supported  matched          
+nextflow/nfcore_star_indexed_input.err.nf      rejected   importer-rejected indexed input reference `${reads[0]}` is not supported
+nextflow/nfcore_store_dir.err.nf               rejected   importer-rejected `storeDir` changes execution semantics
+nextflow/nfcore_stub_env.ok.nf                 supported  matched          
+nextflow/posix_stats.ok.nf                     supported  matched          
+nextflow/rnaseq.ok.nf                          supported  matched          
+nextflow/rnaseq_nf_interpolation.err.nf        rejected   importer-rejected unresolved Nextflow interpolation for a bare-valued metadata
+nextflow/samtools_sort.ok.nf                   supported  matched          
+nextflow/samtools_view_header.ok.nf            supported  matched          
+nextflow/standalone_module.err.nf              rejected   importer-rejected module `path reads` never invoked in a `workflow { }`
+snakemake/checkpoint.err.smk                   rejected   importer-rejected Snakemake checkpoints are dynamic and cannot be translated
+snakemake/conda_chain_resources.ok.smk         supported  matched          
+snakemake/configfile.err.smk                   rejected   importer-rejected `configfile:` is a global Snakemake directive that changes w
+snakemake/directory.err.smk                    rejected   importer-rejected `directory(...)` artifact
+snakemake/dynamic_input.err.smk                rejected   importer-rejected `lambda wildcards:` dynamic input/output
+snakemake/envvars_names_only.err.smk           rejected   importer-rejected cannot parse envvars entry — expected `<NAME>: <value>` (the
+snakemake/expand.ok.smk                        supported  matched          
+snakemake/expand_fan_in.err.smk                rejected   importer-rejected mixed wildcard/constant outputs (fan-in collision)
+snakemake/hpc_envmodules.ok.smk                supported  matched          
+snakemake/include.err.smk                      rejected   importer-rejected global `include:` directive
+snakemake/mixed_outputs.err.smk                rejected   importer-rejected mixed wildcard/constant outputs (fan-in collision)
+snakemake/multiext_output.err.smk              rejected   importer-rejected cannot parse input/output declaration `multiext(...)`
+snakemake/params.err.smk                       rejected   importer-rejected `params:` block
+snakemake/per_rule_wildcard_constraints.err.smk rejected   importer-rejected per-rule Snakemake `wildcard_constraints:` is not supported 
+snakemake/posix_stats.ok.smk                   supported  matched          
+snakemake/protected_ancient.ok.smk             supported  matched          
+snakemake/rnaseq.ok.smk                        supported  matched          
+snakemake/rseqc_stat.ok.smk                    supported  matched          
+snakemake/rules_output_fan_in.err.smk          rejected   importer-rejected mixed wildcard/constant outputs (fan-in collision)
+snakemake/run_body.err.smk                     rejected   importer-rejected `run:` body
+snakemake/samtools_index.ok.smk                supported  matched          
+snakemake/samtools_view_header.ok.smk          supported  matched          
+snakemake/script_directive.err.smk             rejected   importer-rejected Snakemake `script:` is not supported by the importer
+snakemake/shadow.err.smk                       rejected   importer-rejected Snakemake `shadow:` is not supported by the importer
+snakemake/shell_params_placeholder.err.smk     rejected   importer-rejected shell references `{params.leading}`, which depends on Snakem
+snakemake/singularity_container.ok.smk         supported  matched          
+snakemake/temp_chain.ok.smk                    supported  matched          
+snakemake/training_faidx.ok.smk                supported  matched          
+snakemake/unpack_input.err.smk                 rejected   importer-rejected dynamic input/output `unpack(get_fq)`
+snakemake/use_rule.err.smk                     rejected   importer-rejected `use rule ... from ...` is a global Snakemake directive that
+
+CONFUSION MATRIX (corpus=53)
+  matched           : 23
+  drifted           : 0
+  importer-rejected : 30
+  not-attempted     : 0

@@ -1,0 +1,39 @@
+# OPT-19 campaign identity (2026-12-06) — transpiler corpus + execution expansion
+
+host            shixiangwangdeiMac.local (Apple Silicon worktree host, macOS)
+uname           Darwin 25.6.0 (kernel); macOS 26.6.2; arm64
+cpus / memory   8 / 24 GiB
+repo            <REPO_ROOT> (worktree, branch feat/1520-opt19-transpiler-corpus)
+base commit     519404543a5b05e4aae29b438a1705b09fa01b7b (origin/main at branch time)
+engine delta    NO production code change: `git diff --stat 51940454..HEAD -- crates/`
+                touches ONLY crates/oxo-flow-cli/tests/import_fixtures.rs (+80 lines of golden
+                assertions for the new fixtures); importer/exporter/engine sources are
+                byte-identical to base. The campaign otherwise changes fixtures, harness
+                inputs (PLANTED), truth tables, docs and the claims/binding paths only.
+binary          target/debug/oxo-flow
+binary_sha256   3f64fb5f8b7681b5d69374fea92cc5a2a1ab8fc20b331a6ff2da0ee96b924a55
+binary_version  oxo-flow 0.32.0
+
+toolchain (brew, 2026-12-06):
+  nextflow    26.10.7 build 0   (tx-ubuntu reference ran 26.10.6 build 15032 — one build apart)
+  snakemake   9.27.2            (IDENTICAL to the tx-ubuntu reference pin)
+  samtools    1.25 / htslib 1.25 (native PATH tool for the samtools-view-header fixtures)
+  docker      server 29.5.2, linux/arm64 host; the linux/amd64 image ran emulated
+              (emulator implementation not recorded)
+  python      3.12.4 (stdlib tomllib)
+
+pinned container (nfcore_faidx fixtures):
+  community.wave.seqera.io/library/htslib_samtools:1.25--704fb80d75745bd4
+  repo digest sha256:58bb7138f8ce684713fe71c74066ffb17c79204bbbc73bc392827313fb91826a
+  — IDENTICAL repo digest to the tx-ubuntu #1398 campaign record; the image is linux/amd64,
+  run here under host emulation (a same-image second-host comparison, not a
+cross-version one)
+
+host knobs recorded:
+  TMPDIR=$HOME/oxoflow-eq-tmp for the docker-backed campaign run — Docker Desktop on this host
+  shares only /Users, NOT /tmp or /var/folders (mktemp -d's default); a harness tmp under
+  /var/folders makes every -with-docker mount fail empty (measured: campaign 2 faidx source arm).
+  NXF_OPTS=-Xmx1g as in the tx-ubuntu campaign.
+
+planted-input delta vs #1398: additive only — data/sample1.sam (header-only SAM text) added for
+  the samtools-view-header pair; every pre-existing planted file is byte-identical.
