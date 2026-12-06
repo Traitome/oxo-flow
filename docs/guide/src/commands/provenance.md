@@ -1,13 +1,15 @@
 # oxo-flow provenance
 
-Verify output file integrity using stored checksums, and compare the
-recorded output checksums of two checkpoints.
+Verify output file integrity using stored checksums, compare the
+recorded output checksums of two checkpoints, emit a portable run
+attestation, and export a run as a Workflow Run RO-Crate.
 
 ## Usage
 
 ```
 oxo-flow provenance verify [OPTIONS] <CHECKPOINT_PATH>
 oxo-flow provenance diff [OPTIONS] <LEFT_CHECKPOINT> <RIGHT_CHECKPOINT>
+oxo-flow provenance export-crate [OPTIONS] <CHECKPOINT>
 ```
 
 ## Description
@@ -455,6 +457,107 @@ key material silently.
 
 `--json` prints `{command, file, signature_status, format, workflow_content_hash,
 outcome_status}` on stdout; the human report stays on stderr.
+
+## Workflow Run RO-Crate export (`provenance export-crate`)
+
+Export a run's recorded evidence as a **Workflow Run RO-Crate**: a RO-Crate 1.3
+metadata document (`ro-crate-metadata.json`) conforming to the Workflow Run
+Crate (`--profile workflow`, the default) or Provenance Run Crate
+(`--profile provenance`) profile, release 0.6
+(<https://w3id.org/ro/wfrun/workflow/0.6>). This is the interoperability
+surface archive-style consumers read; the attestation above is the
+self-verifying surface.
+
+### Usage
+
+```bash
+# Print ro-crate-metadata.json on stdout
+oxo-flow provenance export-crate .oxo-flow/checkpoint.json
+
+# Materialize a crate directory (metadata + data files)
+oxo-flow provenance export-crate .oxo-flow/checkpoint.json -o my-run-crate
+
+# Add the per-rule step executions (Provenance Run Crate profile)
+oxo-flow provenance export-crate .oxo-flow/checkpoint.json -o my-run-crate \
+  --profile provenance
+```
+
+### What the crate carries
+
+Every value is copied from an existing record — the same canonical maps
+`provenance attest` reads, the shared resource ledger (`report
+--resource-ledger`), and the typed checkpoint manifests. The export
+implements no digest logic of its own:
+
+- The workflow file is the `ComputationalWorkflow` mainEntity (also
+  `File` + `SoftwareSourceCode`), hashed from the recorded
+  `workflow_content_hash`.
+- The run is a top-level `CreateAction` with the workflow as its
+  `instrument`; `startTime`/`endTime` come from the recorded rule bounds,
+  and `object`/`result` reference the recorded inputs and outputs.
+- Recorded config keys become `FormalParameter` entities referenced via
+  the workflow's `input`, with the run's values as `PropertyValue` instances.
+  Only recorded keys are exported — an empty config snapshot emits none.
+- The workflow identity digests (`workflow_content_hash`,
+  `workflow_resolved_hash`, `metadata_digest`, `lock_digest`, git HEAD,
+  include resolutions) are carried by an engine-named `#oxo-flow-run-identity`
+  contextual entity referenced from the run action via `subjectOf` — the
+  profiles have no standard slot for them.
+- Data entities carry each file's RECORDED size (`contentSize`) and
+  checksum (`sha256`/`md5`/`sha1`/`sha512` per the recorded algorithm
+  prefix). The export never measures: no file is hashed, stat'ed or
+  timestamped at export time.
+- `--profile provenance` additionally renders each executed rule as a
+  step execution per the profile's own shape: a `SoftwareApplication` tool
+  entity (with a `ContainerImage` when a resolved container digest was
+  recorded — cluster-image digests and resolved `docker|repo@sha256:…`
+  environment identities; unresolved/unavailable sentinels never become
+  images), a `CreateAction` with the recorded times, command and
+  `resourceUsage` PropertyValues (one per MEASURED metric — wall time, CPU
+  seconds, peak RSS, I/O bytes — each with a QUDT unit and a
+  `propertyID` under the engine's terms namespace), plus the
+  `HowToStep`/`ControlAction` wiring and the engine's `OrganizeAction`.
+
+**Unknown is never zero, inherited verbatim:** a metric, timestamp, size or
+hash the run did not record produces NO property in the crate — never `0`,
+an empty string, or a guessed timestamp. Entities are collected in sorted
+order and the graph is assembled in a fixed order, so exporting the same
+checkpoint twice yields byte-identical `ro-crate-metadata.json` even if the
+underlying files changed in between.
+
+### `-o DIR` materialization
+
+Without `-o`, stdout carries exactly the metadata document. With `-o DIR`,
+the crate directory is created (`ro-crate-metadata.json` plus the workflow
+file and every recorded input/output file that still exists at its recorded
+workdir-relative path). Recorded files that no longer exist (cleaned
+intermediates, moved trees) stay as data entities carrying their recorded
+facts; the crate describes the run AS RECORDED — `provenance verify` remains
+the tool that re-checks the current tree against those records. An existing
+`ro-crate-metadata.json` in the target refuses the export (generators never
+clobber). `--json` turns the human summary into one machine-readable
+document on stdout (without `-o`, stdout is the metadata document itself).
+
+### Honest limitation: `ro-crate-rs-cli` round-trip
+
+`ro-crate-rs-cli` 0.6.0 (`rocraters validate basic -t <metadata.json>`)
+implements a deserializer **stricter than the RO-Crate 1.3 and Workflow Run
+Crate 0.6 specifications**. Verified empirically against this export and
+the profiles' own published examples: it rejects the published workflow
+profile example (`missing field 'name'` on the ROOT DATASET `./`, not the
+metadata descriptor); on this export it demands `datePublished` (root
+Dataset first, then across entities), then `license`, and finally refuses
+**any engine-specific extension key outright** (`Invalid keys:
+workflow_content_hash, workflow_path, workflow_resolved_hash, …`) — so
+carrying the recorded identity digests at all is incompatible with this
+validator. Meeting it would require minting unverified `datePublished`/
+`license` values AND deleting recorded evidence — fabricating metadata on
+both counts. The crate is therefore built to the **published profile
+examples** (the authority used by its structural tests), and the
+round-trip through a spec-conformant validator is recorded as a follow-up.
+The export's own round-trip probe pins the accepted failure to exactly
+those observed demands (`datePublished`/`license`/`Invalid keys`);
+`rocraters` findings outside that set still fail the probe.
 
 ## See Also
 

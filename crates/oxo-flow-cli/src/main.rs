@@ -57,7 +57,8 @@ pub struct Cli {
     /// Implemented by run, dry-run, validate, lint, test, status, wait, batch,
     /// resume, info, knowledge, diagnostics, schema, verify-data, license,
     /// provenance verify, provenance diff, provenance attest, provenance
-    /// attest-verify, audit verify, ai, graph, runs gc, diff (the
+    /// attest-verify, provenance export-crate, audit verify, ai, graph,
+    /// runs gc, diff (the
     /// workflow text diff), import, export-dsl, lock, env list/check,
     /// and the cluster status/cancel/logs monitors;
     /// every other command rejects the flag instead of silently ignoring it.
@@ -1517,6 +1518,35 @@ pub enum ProvenanceAction {
             help = "Path to Ed25519 seed file the caller trusts; a different signer is a mismatch"
         )]
         key: Option<PathBuf>,
+    },
+    /// Export a run's checkpoint as a Workflow Run RO-Crate 0.6.
+    ///
+    /// Without -o, the `ro-crate-metadata.json` document is printed to
+    /// stdout. With -o DIR, the crate directory is materialized: the
+    /// metadata document plus the workflow file and every recorded
+    /// input/output file that still exists. Every value is copied from the
+    /// checkpoint's recorded evidence — nothing is measured or invented at
+    /// export time (an unmeasured metric produces no property, never 0).
+    ExportCrate {
+        #[arg(
+            value_name = "CHECKPOINT",
+            help = "Path to checkpoint.json (or a run workdir containing one)"
+        )]
+        checkpoint: PathBuf,
+        #[arg(
+            long,
+            value_name = "PROFILE",
+            default_value = "workflow",
+            help = "Crate profile: workflow (Workflow Run Crate) or provenance (adds per-rule step executions)"
+        )]
+        profile: String,
+        #[arg(
+            short = 'o',
+            long,
+            value_name = "DIR",
+            help = "Materialize the crate here (metadata + data files); omit to print ro-crate-metadata.json on stdout"
+        )]
+        output: Option<PathBuf>,
     },
 }
 

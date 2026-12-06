@@ -253,6 +253,10 @@ fn json_supported(command: &Commands) -> bool {
                 | ProvenanceAction::Diff { .. }
                 | ProvenanceAction::Attest { .. }
                 | ProvenanceAction::AttestVerify { .. }
+                // `provenance export-crate --json` keeps stdout a single
+                // machine-readable document: the metadata itself without
+                // -o, a crate summary with it (issue #1526).
+                | ProvenanceAction::ExportCrate { .. }
         ),
         Commands::VerifyData { .. } => true,
         // `audit verify --json` emits one machine-readable verification

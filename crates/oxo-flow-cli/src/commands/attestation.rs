@@ -305,7 +305,9 @@ fn verify_document(document: &Value, expected_key: Option<&Path>) -> Result<Sign
 }
 
 /// Accept either a checkpoint file or a run workdir containing one.
-fn resolve_checkpoint(path: &Path) -> Result<PathBuf> {
+/// Shared with the RO-Crate export so both surfaces resolve the same
+/// argument the same way (reuse, never retype).
+pub(crate) fn resolve_checkpoint(path: &Path) -> Result<PathBuf> {
     if path.is_dir() {
         for candidate in [
             path.join("checkpoint.json"),

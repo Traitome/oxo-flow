@@ -432,6 +432,7 @@ pub mod provenance;
 pub mod publish;
 pub mod pull;
 pub mod quality;
+pub mod ro_crate;
 pub mod run;
 pub mod run_cluster;
 pub mod run_preview;
