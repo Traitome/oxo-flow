@@ -13,6 +13,7 @@
 
 pub mod ai_provider;
 pub mod audit;
+pub mod cgroup_uid;
 pub mod config;
 pub mod db;
 pub mod domains;

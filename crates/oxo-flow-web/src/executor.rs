@@ -927,32 +927,111 @@ pub fn spawn_background_run_with_args(
                 return;
             }
         };
+        // RB-01 residual (#1401) + OPT-20 (#1520): the opt-in per-run
+        // isolation modes. One knob grammar (`OXO_FLOW_WEB_ISOLATION`),
+        // dispatched here at the single spawn choke point. Fail-closed: a
+        // requested-but-unavailable mode (or an invalid knob value, or a
+        // mode combination that cannot compose) refuses the spawn instead
+        // of silently degrading to an unisolated run.
+        let isolation_mode = match crate::userns::resolve_mode_env() {
+            Ok(mode) => mode,
+            Err(e) => {
+                error!(
+                    "Isolation mode knob invalid for run {run_id} — refusing to spawn \
+                     (fail-closed): {e}"
+                );
+                let _ = std::fs::write(
+                    run_dir.join("execution.log"),
+                    format!("run failed before spawn: isolation knob invalid: {e}\n"),
+                );
+                mark_run_failed(&run_id).await;
+                return;
+            }
+        };
+        let userns_plan = match isolation_mode {
+            crate::userns::IsolationMode::UserNamespace => {
+                match crate::userns::configure_env(
+                    auth_type == "sudo",
+                    sandbox_plan.is_some(),
+                ) {
+                    Ok(plan) => plan,
+                    Err(e) => {
+                        error!(
+                            "Namespace isolation configuration failed for run {run_id} — \
+                         refusing to spawn (fail-closed): {e}"
+                        );
+                        let _ = std::fs::write(
+                            run_dir.join("execution.log"),
+                            format!(
+                                "run failed before spawn: namespace isolation unavailable: {e}\n"
+                            ),
+                        );
+                        mark_run_failed(&run_id).await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
+        // The `nproc` ceiling feeds both `RLIMIT_NPROC` and the cgroup
+        // `pids.max` fallback, so the two mechanisms agree on one value.
+        let nproc = nproc_limit();
+        let cgroup_plan = match isolation_mode {
+            crate::userns::IsolationMode::CgroupUid => {
+                match crate::cgroup_uid::configure_env(
+                    &run_id,
+                    &run_dir,
+                    memory_limit_mb,
+                    nproc,
+                    auth_type == "sudo",
+                    sandbox_plan.is_some(),
+                ) {
+                    Ok(plan) => {
+                        // Confinement overrides: the run uid's HOME and
+                        // scratch live inside the workdir it now owns.
+                        // `put_envs` applies these after the ambient
+                        // allowlist, so the CLI process and every rule
+                        // shell it spawns see the confined values.
+                        spawn_envs.insert("HOME".into(), plan.run_home().display().to_string());
+                        spawn_envs.insert("TMPDIR".into(), plan.run_tmp().display().to_string());
+                        spawn_envs.insert("TMP".into(), plan.run_tmp().display().to_string());
+                        spawn_envs.insert("TEMP".into(), plan.run_tmp().display().to_string());
+                        spawn_envs.insert(
+                            "OXO_FLOW_TMPDIR".into(),
+                            plan.run_tmp().display().to_string(),
+                        );
+                        Some(plan)
+                    }
+                    Err(e) => {
+                        error!(
+                            "uid/cgroup isolation configuration failed for run {run_id} — \
+                         refusing to spawn (fail-closed): {e}"
+                        );
+                        let _ = std::fs::write(
+                            run_dir.join("execution.log"),
+                            format!(
+                                "run failed before spawn: uid/cgroup isolation unavailable: {e}\n"
+                            ),
+                        );
+                        mark_run_failed(&run_id).await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
+        // The lease guard: held for the rest of the task, so EVERY exit
+        // path (terminal write, cancel fallout, spawn failure, cancelled
+        // mid-retry) drains the cgroup, restores the workdir, and returns
+        // the uid. Teardown is idempotent.
+        let _cgroup_lease = cgroup_plan.as_ref().map(|p| p.lease_guard());
+
         oxo_flow_core::executor::apply_rule_env_allowlist(&mut cmd, &spawn_envs, false);
 
-        // RB-01 residual (#1401): the opt-in per-run user + PID namespace,
-        // local-only. Fail-closed: a requested-but-unavailable mode (or an
-        // invalid knob value, or a mode combination that cannot compose)
-        // refuses the spawn instead of silently degrading to an unisolated
-        // run. The probe runs as the server uid with the exact wrapper argv.
-        let userns_plan =
-            match crate::userns::configure_env(auth_type == "sudo", sandbox_plan.is_some()) {
-                Ok(plan) => plan,
-                Err(e) => {
-                    error!(
-                        "Namespace isolation configuration failed for run {run_id} — refusing \
-                     to spawn (fail-closed): {e}"
-                    );
-                    let _ = std::fs::write(
-                        run_dir.join("execution.log"),
-                        format!("run failed before spawn: namespace isolation unavailable: {e}\n"),
-                    );
-                    mark_run_failed(&run_id).await;
-                    return;
-                }
-            };
-        let payload = match userns_plan {
-            Some(plan) => plan.wrap_payload(payload),
-            None => payload,
+        let payload = match (userns_plan, &cgroup_plan) {
+            (Some(plan), _) => plan.wrap_payload(payload),
+            (None, Some(plan)) => plan.wrap_payload(payload),
+            (None, None) => payload,
         };
         cmd.args(payload);
 
@@ -960,7 +1039,7 @@ pub fn spawn_background_run_with_args(
         // as an OS ceiling on the CLI and every rule subprocess it spawns,
         // plus the operator's CPU/process ceilings. Applied before the spawn
         // below; a no-op off Linux (see the helper).
-        apply_run_rlimits(&mut cmd, memory_limit_mb, cpu_limit_secs(), nproc_limit());
+        apply_run_rlimits(&mut cmd, memory_limit_mb, cpu_limit_secs(), nproc);
 
         // RB-01 (#1129): attach the opt-in Landlock sandbox (filesystem +
         // TCP network) to the same pre-exec chain. Off by default; a no-op

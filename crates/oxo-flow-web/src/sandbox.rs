@@ -192,8 +192,10 @@ pub fn configure(
     )
 }
 
-/// Read a sandbox knob as UTF-8, failing closed on a non-UTF-8 value.
-fn env_utf8(name: &str) -> Result<Option<String>, String> {
+/// Read a knob as UTF-8, failing closed on a non-UTF-8 value. Shared with
+/// the cgroup v2 + uid isolation knobs (`cgroup_uid.rs`) so a mangled knob
+/// value is a spawn refusal in both modes, never a silent "unset".
+pub(crate) fn env_utf8(name: &str) -> Result<Option<String>, String> {
     utf8_value(name, std::env::var_os(name))
 }
 

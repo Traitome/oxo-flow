@@ -131,7 +131,14 @@ pub enum IsolationMode {
     Off,
     /// User + PID namespace wrapper enabled.
     UserNamespace,
+    /// cgroup v2 + per-run uid composition (issue #1520 OPT-20 prototype).
+    /// Parsed here so the knob has one grammar; the configuration and the
+    /// host probing live in [`crate::cgroup_uid`].
+    CgroupUid,
 }
+
+/// The accepted knob values, as named in every parse error.
+pub const ACCEPTED_ISOLATION_MODES: &str = "off, userns, cgroupv2-uid";
 
 /// Parse `OXO_FLOW_WEB_ISOLATION`.
 ///
@@ -142,11 +149,20 @@ pub fn parse_isolation_mode(raw: Option<&str>) -> Result<IsolationMode, String> 
         None => Ok(IsolationMode::Off),
         Some(v) if v.eq_ignore_ascii_case("off") => Ok(IsolationMode::Off),
         Some(v) if v.eq_ignore_ascii_case("userns") => Ok(IsolationMode::UserNamespace),
+        Some(v) if v.eq_ignore_ascii_case("cgroupv2-uid") => Ok(IsolationMode::CgroupUid),
         Some(other) => Err(format!(
             "{ISOLATION_MODE_ENV}={other:?} is not a valid isolation mode; \
-             accepted values: off, userns"
+             accepted values: {ACCEPTED_ISOLATION_MODES}"
         )),
     }
+}
+
+/// Read and parse `OXO_FLOW_WEB_ISOLATION` from the process environment for
+/// the executor's mode dispatch. A non-UTF-8 value is a configuration error
+/// (fail-closed), never "unset".
+pub fn resolve_mode_env() -> Result<IsolationMode, String> {
+    let raw = utf8_mode_value(std::env::var_os(ISOLATION_MODE_ENV))?;
+    parse_isolation_mode(raw.as_deref())
 }
 
 /// A resolved namespace-isolation plan: the `unshare` argv prefix to place
@@ -214,7 +230,10 @@ fn utf8_mode_value(value: Option<OsString>) -> Result<Option<String>, String> {
     match value {
         None => Ok(None),
         Some(value) => value.into_string().map(Some).map_err(|_| {
-            format!("{ISOLATION_MODE_ENV} is not valid UTF-8; accepted values: off, userns")
+            format!(
+                "{ISOLATION_MODE_ENV} is not valid UTF-8; accepted values: \
+                 {ACCEPTED_ISOLATION_MODES}"
+            )
         }),
     }
 }
@@ -228,8 +247,20 @@ fn configure_with(
     landlock_enabled: bool,
     probe: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Option<UsernsPlan>, String> {
-    if parse_isolation_mode(mode_raw)? == IsolationMode::Off {
+    let mode = parse_isolation_mode(mode_raw)?;
+    if mode == IsolationMode::Off {
         return Ok(None);
+    }
+    // Defensive dispatch guard: the executor routes `cgroupv2-uid` to
+    // `crate::cgroup_uid`, which owns that mode's probe and wrapper. If this
+    // module is ever asked to configure it, refuse instead of probing with
+    // the wrong wrapper argv.
+    if mode == IsolationMode::CgroupUid {
+        return Err(format!(
+            "{ISOLATION_MODE_ENV}=cgroupv2-uid is configured by the cgroup v2 + uid \
+             isolation path (crate::cgroup_uid), not the namespace wrapper; refusing to \
+             probe with the wrong wrapper"
+        ));
     }
     // A sudo-prefixed payload needs a setuid transition (and one uid per run
     // user); inside a single-uid namespace the only mapped id is root, so
@@ -402,10 +433,31 @@ mod tests {
             let err =
                 parse_isolation_mode(Some(raw)).expect_err("garbage mode must not be accepted");
             assert!(
-                err.contains(ISOLATION_MODE_ENV) && err.contains("off, userns"),
+                err.contains(ISOLATION_MODE_ENV) && err.contains(ACCEPTED_ISOLATION_MODES),
                 "error must name the knob and accepted values: {err}"
             );
         }
+    }
+
+    #[test]
+    fn mode_parsing_enables_cgroup_uid() {
+        assert_eq!(
+            parse_isolation_mode(Some("cgroupv2-uid")).unwrap(),
+            IsolationMode::CgroupUid
+        );
+        assert_eq!(
+            parse_isolation_mode(Some("CgroupV2-UID")).unwrap(),
+            IsolationMode::CgroupUid
+        );
+    }
+
+    /// The namespace module must never configure the cgroup mode with its
+    /// own wrapper — the executor routes it to `crate::cgroup_uid`.
+    #[test]
+    fn configure_rejects_cgroup_mode_defensively() {
+        let err = configure_with(Some("cgroupv2-uid"), false, false, ok_probe)
+            .expect_err("cgroupv2-uid must not be configured by the namespace path");
+        assert!(err.contains("cgroup_uid"), "{err}");
     }
 
     #[test]
