@@ -536,9 +536,23 @@ async fn build_run_log(
     let Some(workdir) = run.workdir.clone() else {
         return Ok(log);
     };
+    // The workdir is tenant-writable: gate it before reading the
+    // checkpoint (issue #1520 third delta).
+    if !std::fs::symlink_metadata(std::path::Path::new(&workdir))
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Ok(log);
+    }
     let checkpoint = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join("checkpoint.json");
+    if std::fs::symlink_metadata(&checkpoint)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Ok(log);
+    }
     if !checkpoint.exists() {
         // Never started (or a stripped workdir): no fabricated streams — but
         // a FAILED run may still carry the CLI wrapper's exit record.

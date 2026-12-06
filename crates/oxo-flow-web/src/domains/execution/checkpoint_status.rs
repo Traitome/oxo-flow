@@ -48,6 +48,17 @@ fn recorded_timing(record: Option<&RuleRunRecord>) -> (Option<String>, Option<u6
 /// replace its workdir tree (the parent of every workdir file) with
 /// symlinks in any mode where it runs as the server uid; `O_NOFOLLOW` only
 /// refuses the TERMINAL component (issue #1520 third delta).
+/// True when `dir` is itself a real directory (never a symlink). Gate the
+/// WORKDIR as well as the immediate parent: `O_NOFOLLOW` refuses only the
+/// terminal component, so a workdir replaced by a symlink (reachable in
+/// modes where the rule runs as the server uid) would redirect every
+/// nested read (issue #1520 third delta).
+fn run_dir_is_real(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir)
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
 fn parent_dir_is_real(path: &Path) -> bool {
     path.parent()
         .map(|p| {
@@ -60,9 +71,10 @@ fn parent_dir_is_real(path: &Path) -> bool {
 
 fn load_checkpoint(run_dir: &Path) -> oxo_flow_core::Result<CheckpointState> {
     let path = CheckpointState::default_path(run_dir);
-    if !parent_dir_is_real(&path) {
-        // The workdir itself is a symlink (or missing): treat the
-        // checkpoint as untrusted/absent rather than reading through it.
+    if !run_dir_is_real(run_dir) || !parent_dir_is_real(&path) {
+        // The workdir or its .oxo-flow directory is a symlink (or
+        // missing): treat the checkpoint as untrusted/absent rather than
+        // reading through it.
         return Ok(CheckpointState::new());
     }
     if !path.exists() {
@@ -1256,7 +1268,7 @@ pub fn load_benchmarks(
     run_dir: &Path,
 ) -> BTreeMap<String, oxo_flow_core::executor::checkpoint::BenchmarkRecord> {
     let path = CheckpointState::default_path(run_dir);
-    if !parent_dir_is_real(&path) {
+    if !run_dir_is_real(run_dir) || !parent_dir_is_real(&path) {
         return BTreeMap::new();
     }
     CheckpointState::load_from_file_nofollow(&path)
