@@ -30,6 +30,7 @@
 //! | Symlinked `checkpoint.json` READ | `GET /api/runs/{id}/status` as the owner | victim marker NOT surfaced (structured 400) |
 //! | Symlinked `.oxo-flow` INTERMEDIATE | rule replaces the directory with `-> <victim .oxo-flow>` | /status, /nodes/{rule}/tail, /repair, /provenance-verify, WES GetRun never surface the victim markers |
 //! | Symlinked declared output | rule plants `out.txt -> <victim file>` | file download and `?path=.` zip never contain the marker |
+//! | Intermediate dir swapped mid-zip | rule leaves a real `aaa/`; it is replaced by `-> <victim dir>` before/during the request | zip + single-file never contain the marker |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -242,6 +243,9 @@ fi
 if [ -n "${RB01U_LOG_TARGET:-}" ]; then
   # The next spawn (retry) opens execution.log as ROOT: it must refuse.
   rm -f "$dir/execution.log" && ln -s "$RB01U_LOG_TARGET" "$dir/execution.log" || exit 1
+fi
+if [ "${RB01U_MAKE_AAA:-0}" = "1" ]; then
+  mkdir -p "$dir/aaa" && echo keep > "$dir/aaa/keep.txt" || exit 1
 fi
 if [ -n "${RB01U_FILE_TARGET:-}" ]; then
   # A declared output replaced by a symlink: the file-delivery endpoints
@@ -517,7 +521,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET,RB01U_OXOFLOW_TARGET,RB01U_FILE_TARGET",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET,RB01U_OXOFLOW_TARGET,RB01U_FILE_TARGET,RB01U_MAKE_AAA",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -1214,6 +1218,94 @@ shell = "echo rb01c-probe"
     eprintln!(
         "RB01C symlink output delivery: single_file_refused=true zip_refused=true \
          victim_not_served=true"
+    );
+
+    // (7) DELIVERY-TREE INTERMEDIATE component: a real subdirectory `aaa`
+    // is swapped for a symlink to a victim directory (issue #1520 sixth
+    // delta). The zip walker and the single-file path must re-check the
+    // full chain and never ship the victim's file.
+    let dir_marker = format!("VICTIM-DIR-SECRET-{}", std::process::id());
+    let victim_dir = root.join("victim-dir");
+    std::fs::create_dir_all(&victim_dir).expect("create victim dir");
+    std::fs::write(victim_dir.join("secret.txt"), &dir_marker).expect("write victim file");
+    // SAFETY: no spawn is mid-clone.
+    unsafe { std::env::set_var("RB01U_MAKE_AAA", "1") };
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(status, StatusCode::OK, "aaa run accepted: {body}");
+    let aaa_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(wait_terminal(&aaa_id, 60).await, "completed");
+    // SAFETY: the run is terminal.
+    unsafe { std::env::remove_var("RB01U_MAKE_AAA") };
+    let aaa_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &aaa_id).expect("aaa run dir");
+    assert!(
+        aaa_dir.join("aaa").is_dir(),
+        "the rule must have created a real aaa/"
+    );
+
+    // Deterministic: swap the real dir for a symlink before the request.
+    std::fs::rename(aaa_dir.join("aaa"), aaa_dir.join("aaa.real")).expect("move real aaa");
+    std::os::unix::fs::symlink(&victim_dir, aaa_dir.join("aaa")).expect("symlink aaa");
+    let (status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{aaa_id}/files?path=.")).await;
+    assert_eq!(status, StatusCode::OK, "zip answers 200: {body}");
+    assert!(
+        !body.contains("VICTIM-DIR-SECRET"),
+        "the zip must never enter a swapped subdirectory: {body}"
+    );
+    let (_status, body) = get_body(
+        &app,
+        A_TOKEN,
+        &format!("/api/runs/{aaa_id}/files?path=aaa/secret.txt"),
+    )
+    .await;
+    assert!(
+        !body.contains("VICTIM-DIR-SECRET"),
+        "the single-file path under a swapped dir must never serve the victim: {body}"
+    );
+
+    // Race: toggle aaa between the real directory and the symlink WHILE
+    // issuing zip and single-file requests. The component chain is
+    // re-checked at every read_dir/CRC/open, so no response may ever carry
+    // the marker regardless of where the swap lands.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let aaa_path = aaa_dir.clone();
+    let victim_path = victim_dir.clone();
+    let toggler = std::thread::spawn(move || {
+        while !stop_thread.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = std::fs::remove_file(aaa_path.join("aaa"));
+            let _ = std::fs::rename(aaa_path.join("aaa.real"), aaa_path.join("aaa"));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            let _ = std::fs::rename(aaa_path.join("aaa"), aaa_path.join("aaa.real"));
+            let _ = std::os::unix::fs::symlink(&victim_path, aaa_path.join("aaa"));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Leave the real directory in place.
+        let _ = std::fs::remove_file(aaa_path.join("aaa"));
+        let _ = std::fs::rename(aaa_path.join("aaa.real"), aaa_path.join("aaa"));
+    });
+    for _ in 0..25 {
+        let (_status, body) =
+            get_body(&app, A_TOKEN, &format!("/api/runs/{aaa_id}/files?path=.")).await;
+        assert!(
+            !body.contains("VICTIM-DIR-SECRET"),
+            "a racing zip request must never carry the victim's marker: {body}"
+        );
+        let (_status, body) = get_body(
+            &app,
+            A_TOKEN,
+            &format!("/api/runs/{aaa_id}/files?path=aaa/secret.txt"),
+        )
+        .await;
+        assert!(
+            !body.contains("VICTIM-DIR-SECRET"),
+            "a racing single-file request must never carry the victim's marker: {body}"
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    toggler.join().expect("toggler thread");
+    eprintln!(
+        "RB01C delivery-tree intermediate: deterministic_refused=true \
+         raced_requests=50 victim_not_served=true"
     );
 
     // (3) `metrics.jsonl`: the sampler is a ROOT-side writer appending every

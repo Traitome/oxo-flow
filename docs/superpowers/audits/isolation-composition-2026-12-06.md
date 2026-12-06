@@ -448,6 +448,29 @@ misdirect NAMES/SIZES of directory entries (not file contents); and
 `load_resolved_snapshot`'s workdir-top gate is not reachable under
 cgroupv2-uid (the spawn guard refuses a symlinked workdir).
 
+**Delta review 5 (same day): the DELIVERY TREE's intermediate components
+(FIXED).** The zip walker `read_dir`ed a directory it had lstat'ed
+earlier, and every later stat/CRC/stream traversed that component; a rule
+swapping a real subdirectory for a symlink to `/etc` or a victim run dir
+made `read_dir` follow it, entries stat as regular, and the victim's
+content ship in the zip. Fix: a delivery-tree chain gate (`chain_is_real`)
+verifies the FULL component chain from the canonical workdir down (every
+intermediate a real directory, the leaf a regular file or directory as
+expected, depth-limited to 64), applied before every `read_dir`, every CRC
+open, and every delivery open in `serve_file`/`read_capped`; the zip
+streamer re-checks the chain at stream time before its per-entry open. A
+swapped component skips the entry (or refuses the request at the root),
+never serving the target. Documented residual: a swap between the chain
+check and the immediately following syscall is a small TOCTOU window (the
+terminal is additionally `O_NOFOLLOW`-protected); an openat-style fd chain
+would close it fully and is the portability trade recorded here.
+
+The adversarial suite gained a delivery-tree leg: the rule leaves a real
+`aaa/` directory; the test swaps it for a symlink to a victim directory
+(before the request and continuously during 50 racing zip/single-file
+requests) and asserts no response ever contains the victim's marker. A
+unit test pins the chain gate + walker refusal of a swapped subdirectory.
+
 ### Post-remediation live re-run (tx-ubuntu, 2026-12-07)
 
 Same host pin as §4 (Ubuntu 24.04.4, kernel 6.8.0-137, util-linux 2.39.3);
@@ -489,6 +512,7 @@ including the new legs:
 | Symlinked `checkpoint.json` read via `GET /api/runs/{id}/status` | victim marker NOT surfaced; structured 400 |
 | Symlinked `.oxo-flow` INTERMEDIATE (victim dir with a valid checkpoint) | /status, /nodes/tail, /repair, /provenance-verify, WES GetRunLog, /diagnostics — no victim marker |
 | Symlinked declared output (file delivery) | single-file download and `?path=.` zip — no victim marker |
+| Intermediate dir swapped mid-zip | real `aaa/` -> symlink to a victim dir, before + during 50 racing requests — no victim marker |
 | Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
 
 An INTERIM post-remediation run
