@@ -1,0 +1,21 @@
+{
+ "cluster_images": {
+  "short": {
+   "image": "ubuntu:latest",
+   "kind": "system",
+   "render": "system",
+   "spec": ""
+  }
+ },
+ "cluster_jobs": null,
+ "cluster_run": {
+  "backend": "kubernetes",
+  "profile": "k8s",
+  "run_dir": "<HOST_HOME>/oxo-live/k8s-live-abandon-1796580643-2317771/.oxo-flow/runs/2026-12-06T18-12-47-778"
+ },
+ "completed_rules": [
+  "short"
+ ],
+ "failed_rules": [],
+ "running_rules": null
+}

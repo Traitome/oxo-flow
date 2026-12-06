@@ -1,0 +1,19 @@
+Provenance Verify /srv/oxoflow/oxoflow-live-mn-1796580643-2317771/run/.oxo-flow/checkpoint.json
+
+  • workflow path: /srv/oxoflow/oxoflow-live-mn-1796580643-2317771/run/multinode.oxoflow
+  • environment-lock identity: 3/3 rule(s) resolved
+    • fold: docker|ubuntu@sha256:f64b2ffc2f10ab8f8505aa56b2664bd846cbb9df87c7e2532e30f7667021c0e6
+    • make_all_S1: docker|ubuntu@sha256:f64b2ffc2f10ab8f8505aa56b2664bd846cbb9df87c7e2532e30f7667021c0e6
+    • make_all_S2: docker|ubuntu@sha256:f64b2ffc2f10ab8f8505aa56b2664bd846cbb9df87c7e2532e30f7667021c0e6
+  • cluster images: 3 rule(s)
+    • fold: image ubuntu:22.04 (ubuntu:22.04) — ubuntu@sha256:f64b2ffc2f10ab8f8505aa56b2664bd846cbb9df87c7e2532e30f7667021c0e6
+    • make_all_S1: image ubuntu:22.04 (ubuntu:22.04) — ubuntu@sha256:f64b2ffc2f10ab8f8505aa56b2664bd846cbb9df87c7e2532e30f7667021c0e6
+    • make_all_S2: image ubuntu:22.04 (ubuntu:22.04) — ubuntu@sha256:f64b2ffc2f10ab8f8505aa56b2664bd846cbb9df87c7e2532e30f7667021c0e6
+  • workflow content hash: sha256:249914500b1b143d01635eb192295f8c3564d8fe8c84a85abfe86ae445f27695
+  • workflow content check: verified (sha256:249914500b1b143d01635eb192295f8c3564d8fe8c84a85abfe86ae445f27695)
+
+  ✓ final.txt sha256:653db8a65992b6fff1338586dc340fae9347528a9ba7449d7205891a0dd6e5b9
+  ✓ raw/S1.txt sha256:f826920fef8171d2b93d20ffcd9ffe281fdb8dd82f659e24eddd771e145bc348
+  ✓ raw/S2.txt sha256:3e9659f834317c23ff9f1653c91e7c6328ec41b52e1cc3349f5cf67358b66e27
+
+Summary: 3 matched, 0 mismatched, 0 missing

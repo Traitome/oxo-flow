@@ -62,6 +62,7 @@ remain retrievable with `git log -- <path>` and `git show <commit>:<path>`.
 - [`audits/postgres-two-instance-2026-11-26.md`](audits/postgres-two-instance-2026-11-26.md) — multi-instance / crash campaign
 - [`audits/kubernetes-image-render-2026-11-25.md`](audits/kubernetes-image-render-2026-11-25.md)
 - [`audits/kubernetes-multinode-2026-11-26.md`](audits/kubernetes-multinode-2026-11-26.md)
+- `[current]` [`audits/kubernetes-live-matrix-2026-12-07.md`](audits/kubernetes-live-matrix-2026-12-07.md) — kind live matrix (OPT-18): PVC, image mode, cancel reconciliation, crash-recovery re-attach, three-node NFS PVC; harness [`scripts/live/kubernetes/kind-live-matrix.sh`](../../scripts/live/kubernetes/kind-live-matrix.sh), raw log [`audits/data/kubernetes-live-matrix-2026-12-07/harness.log`](audits/data/kubernetes-live-matrix-2026-12-07/harness.log)
 - [`audits/cloud-cli-accuracy-2026-11-26.md`](audits/cloud-cli-accuracy-2026-11-26.md)
 - [`audits/tencent-batch-live-2026-11-26.md`](audits/tencent-batch-live-2026-11-26.md)
 - [`audits/cloud-live-campaigns-todo-2026-11-26.md`](audits/cloud-live-campaigns-todo-2026-11-26.md)
