@@ -9,8 +9,10 @@
 //!
 //! 1. **cgroup v2** — a per-run cgroup under a delegation root, with
 //!    `memory`/`pids` (and, when the host offers them, `cpu`/`io`)
-//!    controllers enabled and per-run limits written. The child
-//!    self-migrates (`echo "$$" > cgroup.procs` before exec), so the CLI and
+//!    controllers enabled and per-run limits written. The server migrates
+//!    the child in a `pre_exec` hook (root writes the child's pid into
+//!    `cgroup.procs` before the first exec — see [`CgroupUidPlan::attach`]
+//!    for the measured reason the child cannot do it itself), so the CLI and
 //!    every descendant is charged to the run's own cgroup: a tenant's memory
 //!    spike OOM-kills inside its own cgroup and is never charged to another
 //!    tenant.
@@ -70,6 +72,8 @@
 //! - UDP/ICMP and the network in general are unrestricted (cgroups and uids
 //!   do not filter sockets; the Landlock TCP denial remains a separate,
 //!   mutually exclusive mode).
+//! - `memory.max` bounds the RAM charge; swap is uncapped unless
+//!   `OXO_FLOW_CGROUP_SWAP_MAX` is set (`0` = hard-OOM at `memory.max`).
 //! - The uid pool is in-process: multi-instance server deployments need
 //!   cross-process leasing (deferred).
 //! - `RLIMIT_NPROC` is partitioned per uid, but the host-wide aggregate
@@ -122,6 +126,14 @@ pub const RUN_GID_ENV: &str = "OXO_FLOW_RUN_GID";
 /// declared memory (floored like `RLIMIT_DATA`), else unlimited.
 pub const CGROUP_MEMORY_MAX_ENV: &str = "OXO_FLOW_CGROUP_MEMORY_MAX";
 
+/// Per-run `memory.swap.max` override for `cgroupv2-uid`, or `max`. Unset
+/// = not written (the host default, unlimited swap): `memory.max` alone
+/// bounds the RAM charge, NOT the swap-backed total — a tenant's spike
+/// beyond `memory.max` swaps out instead of OOM-killing unless this is set
+/// to `0` (hard-OOM semantics). `0` is valid HERE (unlike the memory cap)
+/// because "no swap" is a meaningful policy, not a failed allocation.
+pub const CGROUP_SWAP_MAX_ENV: &str = "OXO_FLOW_CGROUP_SWAP_MAX";
+
 /// Per-run `pids.max` override, or `max`. Unset = the
 /// `OXO_FLOW_WEB_RLIMIT_NPROC` value, else unlimited.
 pub const CGROUP_PIDS_MAX_ENV: &str = "OXO_FLOW_CGROUP_PIDS_MAX";
@@ -140,14 +152,6 @@ const OPTIONAL_CONTROLLERS: &[&str] = &["cpu", "io"];
 
 /// util-linux program that applies the per-run uid.
 const SETPRIV_PROGRAM: &str = "setpriv";
-
-/// The wrapper shell script that self-migrates into the run cgroup and
-/// execs the CLI. The `cgroup.procs` path arrives as `$1` (a positional
-/// argument, never interpolated into this text), `shift` drops it, and
-/// `exec "$@"` replaces the shell with the payload — the pid chain setpriv →
-/// sh → CLI stays intact, so exit-status propagation is identical to the
-/// namespace mode's.
-pub const CGROUP_MIGRATION_SCRIPT: &str = r#"echo "$$" > "$1" || exit 126; shift; exec "$@""#;
 
 /// How long teardown waits for a cgroup to drain before retaining the uid.
 const TEARDRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -196,12 +200,14 @@ impl CgroupUidPlan {
         &self.run_tmp
     }
 
-    /// Wrap the CLI payload in the `setpriv` uid transition plus the
-    /// cgroup-migration shell. The result replaces the payload inside the
-    /// existing `sh -c <exit-code wrapper> sh <exit-file> <payload…>`
-    /// composition, so `.exit-code` semantics are unchanged.
+    /// Wrap the CLI payload in the `setpriv` uid transition. The result
+    /// replaces the payload inside the existing
+    /// `sh -c <exit-code wrapper> sh <exit-file> <payload…>` composition,
+    /// so `.exit-code` semantics are unchanged. The cgroup migration is NOT
+    /// part of the argv: it happens in [`CgroupUidPlan::attach`]'s
+    /// `pre_exec` hook, before any exec.
     pub fn wrap_payload(&self, payload: Vec<OsString>) -> Vec<OsString> {
-        let mut wrapped = Vec::with_capacity(11 + payload.len());
+        let mut wrapped = Vec::with_capacity(7 + payload.len());
         wrapped.push(self.setpriv.clone().into_os_string());
         wrapped.push(OsString::from("--reuid"));
         wrapped.push(OsString::from(self.uid.to_string()));
@@ -209,15 +215,63 @@ impl CgroupUidPlan {
         wrapped.push(OsString::from(self.gid.to_string()));
         wrapped.push(OsString::from("--clear-groups"));
         wrapped.push(OsString::from("--"));
-        wrapped.push(OsString::from("sh"));
-        wrapped.push(OsString::from("-c"));
-        wrapped.push(OsString::from(CGROUP_MIGRATION_SCRIPT));
-        // `sh -c <script> <arg0> <arg1> …`: $0 is a dummy, $1 the
-        // cgroup.procs path; after `shift`, "$@" is the payload.
-        wrapped.push(OsString::from("migration"));
-        wrapped.push(self.cgroup_dir.join("cgroup.procs").into_os_string());
         wrapped.extend(payload);
         wrapped
+    }
+
+    /// Attach the cgroup-migration `pre_exec` hook. The child — still the
+    /// privileged server uid at that point (the uid transition happens when
+    /// `setpriv` execs later in the same fork) — writes its own pid into
+    /// the run cgroup's `cgroup.procs`. This is deliberately NOT done by
+    /// the run itself: MEASURED on tx-ubuntu (kernel 6.8.0-137), a
+    /// non-root process that starts in a systemd session scope gets EACCES
+    /// from `write(2)` on a chown'ed `cgroup.procs` — the kernel checks the
+    /// source cgroup's file permission for the out-migration, and the
+    /// session scope is root-owned — while a root writer migrates any task
+    /// unconditionally. Doing it in `pre_exec` is also race-free: the write
+    /// completes before the first exec, so the setpriv/sh/CLI chain and
+    /// every descendant is BORN inside the run cgroup by fork inheritance.
+    ///
+    /// Fail-closed: a failed migration errors the hook, which fails the
+    /// spawn — the run never proceeds outside its cgroup.
+    #[cfg(unix)]
+    #[allow(unsafe_code)] // pre_exec is the only way to migrate before exec
+    pub fn attach(&self, cmd: &mut tokio::process::Command) {
+        let procs = self.cgroup_dir.join("cgroup.procs");
+        // Kernel paths cannot contain NUL, so this cannot fail for a path
+        // that exists on the filesystem.
+        let path = std::ffi::CString::new(procs.as_os_str().as_encoded_bytes())
+            .expect("cgroup.procs path is a kernel path, hence NUL-free");
+        // SAFETY: the closure runs in the child between fork and exec; it
+        // only calls open(2)/write(2)/close(2) (async-signal-safe) on the
+        // run cgroup's cgroup.procs with the pid it still holds, and
+        // touches no shared state. A failure fails the spawn.
+        unsafe {
+            cmd.pre_exec(move || {
+                let fd = nix::libc::open(path.as_ptr(), nix::libc::O_WRONLY);
+                if fd < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let pid = nix::libc::getpid();
+                let text = format!("{pid}\n").into_bytes();
+                let mut written = 0usize;
+                while written < text.len() {
+                    let n = nix::libc::write(
+                        fd,
+                        text.as_ptr().add(written) as *const nix::libc::c_void,
+                        text.len() - written,
+                    );
+                    if n <= 0 {
+                        let err = std::io::Error::last_os_error();
+                        nix::libc::close(fd);
+                        return Err(err);
+                    }
+                    written += n as usize;
+                }
+                nix::libc::close(fd);
+                Ok(())
+            });
+        }
     }
 
     /// Install the Drop guard the executor holds for the rest of the spawn
@@ -329,23 +383,28 @@ impl Drop for CgroupUidLease {
 
 /// Parse `OXO_FLOW_RUN_UID_POOL` into an inclusive `(first, last)` range.
 pub fn parse_uid_pool(raw: Option<&str>) -> Result<(u32, u32), String> {
-    let text = raw.map(str::trim).filter(|v| !v.is_empty()).ok_or_else(|| {
-        format!(
-            "{UID_POOL_ENV} is required for {ISOLATION_MODE_ENV}=cgroupv2-uid: set it to a \
+    let text = raw
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "{UID_POOL_ENV} is required for {ISOLATION_MODE_ENV}=cgroupv2-uid: set it to a \
              reserved numeric uid range (e.g. 24000-24015) whose uids are not existing \
              accounts. Refusing to spawn without the requested isolation (fail-closed)."
-        )
-    })?;
-    let (first, last) = text.split_once('-').map_or((text, None), |(a, b)| {
-        (a, Some(b))
-    });
-    let first: u32 = first.trim().parse().map_err(|_| {
-        format!("{UID_POOL_ENV}={text:?}: {first:?} is not a numeric uid")
-    })?;
+            )
+        })?;
+    let (first, last) = text
+        .split_once('-')
+        .map_or((text, None), |(a, b)| (a, Some(b)));
+    let first: u32 = first
+        .trim()
+        .parse()
+        .map_err(|_| format!("{UID_POOL_ENV}={text:?}: {first:?} is not a numeric uid"))?;
     let last: u32 = match last {
-        Some(v) => v.trim().parse().map_err(|_| {
-            format!("{UID_POOL_ENV}={text:?}: {v:?} is not a numeric uid")
-        })?,
+        Some(v) => v
+            .trim()
+            .parse()
+            .map_err(|_| format!("{UID_POOL_ENV}={text:?}: {v:?} is not a numeric uid"))?,
         None => first,
     };
     if first == 0 {
@@ -375,9 +434,9 @@ pub fn parse_max_or_bytes(raw: Option<&str>, env: &str) -> Result<Option<String>
     if text.eq_ignore_ascii_case("max") {
         return Ok(None);
     }
-    let value: u64 = text.parse().map_err(|_| {
-        format!("{env}={text:?} is not a number or \"max\"")
-    })?;
+    let value: u64 = text
+        .parse()
+        .map_err(|_| format!("{env}={text:?} is not a number or \"max\""))?;
     if value == 0 {
         return Err(format!(
             "{env}=0 is rejected: a zero limit fails every allocation; use \"max\" or unset"
@@ -518,14 +577,16 @@ fn ensure_pool_uids_are_free(range: (u32, u32)) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn write_cgroup_file(path: &Path, content: &str) -> Result<(), String> {
     std::fs::write(path, content).map_err(|e| {
-        format!("writing {}: {e} (is the delegation root writable by the server uid?)", path.display())
+        format!(
+            "writing {}: {e} (is the delegation root writable by the server uid?)",
+            path.display()
+        )
     })
 }
 
 #[cfg(target_os = "linux")]
 fn read_cgroup_file(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path)
-        .map_err(|e| format!("reading {}: {e}", path.display()))
+    std::fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))
 }
 
 #[cfg(target_os = "linux")]
@@ -595,7 +656,11 @@ fn cached_probe(range: (u32, u32)) -> Result<(), String> {
 /// created, limited, removed).
 #[cfg(target_os = "linux")]
 fn probe_host() -> Result<(), String> {
-    if nix::libc::geteuid() != 0 {
+    // SAFETY: `geteuid(2)` is a direct syscall with no preconditions; there
+    // is no safe std API for the effective uid.
+    #[allow(unsafe_code)]
+    let euid = unsafe { nix::libc::geteuid() };
+    if euid != 0 {
         return Err(format!(
             "{ISOLATION_MODE_ENV}=cgroupv2-uid requires the server to run as root (euid 0): \
              the mode creates cgroups, chowns run workdirs, and transitions the child with \
@@ -621,7 +686,15 @@ fn probe_host() -> Result<(), String> {
 fn probe_setpriv() -> Result<(), String> {
     let program = PathBuf::from(SETPRIV_PROGRAM);
     let out = std::process::Command::new(&program)
-        .args(["--reuid", "1", "--regid", "1", "--clear-groups", "--", "true"])
+        .args([
+            "--reuid",
+            "1",
+            "--regid",
+            "1",
+            "--clear-groups",
+            "--",
+            "true",
+        ])
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("could not execute {SETPRIV_PROGRAM}: {e}"))?;
@@ -736,16 +809,30 @@ fn parse_cpu_max(raw: Option<&str>) -> Result<Option<String>, String> {
 /// the run's declared memory (floored at
 /// [`crate::executor::MIN_ENFORCED_MEMORY_MB`], the same floor `RLIMIT_DATA`
 /// uses), then unlimited.
-fn resolve_memory_max(
-    memory_limit_mb: u64,
-) -> Result<Option<String>, String> {
+fn resolve_memory_max(memory_limit_mb: u64) -> Result<Option<String>, String> {
     if let Some(v) = crate::sandbox::env_utf8(CGROUP_MEMORY_MAX_ENV)? {
         return parse_max_or_bytes(Some(&v), CGROUP_MEMORY_MAX_ENV);
     }
     Ok((memory_limit_mb > 0).then(|| {
-        (memory_limit_mb.max(crate::executor::MIN_ENFORCED_MEMORY_MB) * 1024 * 1024)
-            .to_string()
+        (memory_limit_mb.max(crate::executor::MIN_ENFORCED_MEMORY_MB) * 1024 * 1024).to_string()
     }))
+}
+
+/// Resolve the run's `memory.swap.max`: the operator override wins (0 =
+/// no swap = hard-OOM at `memory.max`), else nothing is written (the host
+/// default).
+fn resolve_swap_max() -> Result<Option<String>, String> {
+    let Some(v) = crate::sandbox::env_utf8(CGROUP_SWAP_MAX_ENV)? else {
+        return Ok(None);
+    };
+    let text = v.trim();
+    if text.eq_ignore_ascii_case("max") {
+        return Ok(None);
+    }
+    let value: u64 = text
+        .parse()
+        .map_err(|_| format!("{CGROUP_SWAP_MAX_ENV}={text:?} is not a number or \"max\""))?;
+    Ok(Some(value.to_string()))
 }
 
 /// Resolve the run's `pids.max`: the operator override wins, then the
@@ -834,9 +921,9 @@ fn setup_run(
 ) -> Result<CgroupUidPlan, String> {
     let gid = crate::sandbox::env_utf8(RUN_GID_ENV)?
         .map(|v| {
-            v.trim().parse::<u32>().map_err(|_| {
-                format!("{RUN_GID_ENV}={v:?} is not a numeric gid")
-            })
+            v.trim()
+                .parse::<u32>()
+                .map_err(|_| format!("{RUN_GID_ENV}={v:?} is not a numeric gid"))
         })
         .transpose()?
         .unwrap_or(uid);
@@ -852,8 +939,7 @@ fn setup_run(
 
     let memory_max = resolve_memory_max(memory_limit_mb)?;
     let pids_max = resolve_pids_max(nproc)?;
-    let cpu_max =
-        parse_cpu_max(crate::sandbox::env_utf8(CGROUP_CPU_MAX_ENV)?.as_deref())?;
+    let cpu_max = parse_cpu_max(crate::sandbox::env_utf8(CGROUP_CPU_MAX_ENV)?.as_deref())?;
 
     // The pre-run ownership/mode, recorded BEFORE any chown so both the
     // failure path and teardown restore the original state.
@@ -861,8 +947,10 @@ fn setup_run(
     let mut workdir_chowned = false;
     std::fs::create_dir(&cgroup_dir)
         .map_err(|e| format!("creating run cgroup {}: {e}", cgroup_dir.display()))?;
+    let swap_max = resolve_swap_max()?;
     let limits = [
         ("memory.max", memory_max.as_deref()),
+        ("memory.swap.max", swap_max.as_deref()),
         ("pids.max", pids_max.as_deref()),
         ("cpu.max", cpu_max.as_deref()),
     ];
@@ -872,39 +960,20 @@ fn setup_run(
                 write_cgroup_file(&cgroup_dir.join(file), v)?;
             }
         }
-        // The run uid must be able to write ONLY its own migration
-        // target; the limit files stay root-owned so the run can never
-        // raise its own limits.
-        std::os::unix::fs::chown(
-            &cgroup_dir.join("cgroup.procs"),
-            Some(uid),
-            Some(gid),
-        )
-        .map_err(|e| {
-            format!(
-                "chowning {} for the run's self-migration: {e}",
-                cgroup_dir.join("cgroup.procs").display()
-            )
-        })?;
-
         // Workdir confinement: hand the directory to the run uid with
         // traversal for nobody else.
         use std::os::unix::fs::PermissionsExt;
         std::os::unix::fs::chown(workdir, Some(uid), Some(gid))
             .map_err(|e| format!("chowning run workdir to the run uid: {e}"))?;
-        std::fs::set_permissions(
-            workdir,
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .map_err(|e| format!("restricting run workdir mode to 0700: {e}"))?;
+        std::fs::set_permissions(workdir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("restricting run workdir mode to 0700: {e}"))?;
         workdir_chowned = true;
 
         // Per-run HOME and scratch, inside the confined workdir.
         let run_home = workdir.join(".run-home");
         let run_tmp = workdir.join(".run-tmp");
         for dir in [&run_home, &run_tmp] {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("creating {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
             std::os::unix::fs::chown(dir, Some(uid), Some(gid))
                 .map_err(|e| format!("chowning {}: {e}", dir.display()))?;
         }
@@ -938,11 +1007,7 @@ fn workdir_state(workdir: &Path) -> Result<(u32, u32, u32), String> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let meta = std::fs::metadata(workdir)
         .map_err(|e| format!("statting run workdir {}: {e}", workdir.display()))?;
-    Ok((
-        meta.uid(),
-        meta.gid(),
-        meta.permissions().mode() & 0o7777,
-    ))
+    Ok((meta.uid(), meta.gid(), meta.permissions().mode() & 0o7777))
 }
 
 /// Best-effort restore of a workdir's ownership/mode.
@@ -962,7 +1027,10 @@ mod tests {
     fn uid_pool_parses_range_and_single() {
         assert_eq!(parse_uid_pool(Some("24000-24015")).unwrap(), (24000, 24015));
         assert_eq!(parse_uid_pool(Some("24000")).unwrap(), (24000, 24000));
-        assert_eq!(parse_uid_pool(Some(" 24000 - 24001 ")).unwrap(), (24000, 24001));
+        assert_eq!(
+            parse_uid_pool(Some(" 24000 - 24001 ")).unwrap(),
+            (24000, 24001)
+        );
         assert!(parse_uid_pool(None).is_err());
         assert!(parse_uid_pool(Some("")).is_err());
     }
@@ -977,8 +1045,8 @@ mod tests {
         assert!(err.contains("uid 0 (root)"), "{err}");
         let err = parse_uid_pool(Some("24010-24000")).expect_err("inverted range refused");
         assert!(err.contains("last uid below first"), "{err}");
-        let err = parse_uid_pool(Some("1-100000"))
-            .expect_err("an oversized range is a typo, not a pool");
+        let err =
+            parse_uid_pool(Some("1-100000")).expect_err("an oversized range is a typo, not a pool");
         assert!(err.contains("4096"), "{err}");
     }
 
@@ -1007,19 +1075,13 @@ mod tests {
         );
         assert!(parse_cpu_max(Some("max 100000")).is_ok());
         for bad in ["200000", "0 100000", "200000x 100000", "fast 100000", "a b"] {
-            assert!(
-                parse_cpu_max(Some(bad)).is_err(),
-                "{bad:?} must be refused"
-            );
+            assert!(parse_cpu_max(Some(bad)).is_err(), "{bad:?} must be refused");
         }
     }
 
     #[test]
     fn cgroup_name_rules_are_strict() {
-        assert_eq!(
-            sanitized_cgroup_name("r-0f2e3a4b").unwrap(),
-            "r-0f2e3a4b"
-        );
+        assert_eq!(sanitized_cgroup_name("r-0f2e3a4b").unwrap(), "r-0f2e3a4b");
         for bad in [
             "",
             ".hidden",
@@ -1048,7 +1110,10 @@ mod tests {
         assert_eq!(lease_uid(range).unwrap(), 24000);
         assert_eq!(lease_uid(range).unwrap(), 24001);
         let err = lease_uid(range).expect_err("exhausted pool refuses (fail-closed)");
-        assert!(err.contains("exhausted") && err.contains("sharing a uid"), "{err}");
+        assert!(
+            err.contains("exhausted") && err.contains("sharing a uid"),
+            "{err}"
+        );
         // Deterministic first-free release-and-reuse.
         release_uid(24000);
         assert_eq!(lease_uid(range).unwrap(), 24000);
@@ -1085,30 +1150,12 @@ mod tests {
             "24001",
             "--clear-groups",
             "--",
-            "sh",
-            "-c",
-            CGROUP_MIGRATION_SCRIPT,
-            "migration",
-            "/sys/fs/cgroup/oxo-flow/r-1/cgroup.procs",
         ]
         .into_iter()
         .map(OsString::from)
         .chain(payload)
         .collect();
         assert_eq!(wrapped, expected);
-    }
-
-    /// The migration script must take the cgroup.procs path as a positional
-    /// argument (never interpolated), self-migrate with `$$`, and `exec` the
-    /// payload so the pid chain (and exit-status propagation) is preserved.
-    #[test]
-    fn migration_script_self_migrates_and_execs() {
-        let s = CGROUP_MIGRATION_SCRIPT;
-        assert!(s.contains("\"$$\""), "{s}");
-        assert!(s.contains("> \"$1\""), "{s}");
-        assert!(s.contains("shift"), "{s}");
-        assert!(s.contains("exec \"$@\""), "{s}");
-        assert!(!s.contains('/'), "script must not embed any path: {s}");
     }
 
     /// Off Linux the requested mode is a structured refusal, mirroring the
@@ -1118,7 +1165,10 @@ mod tests {
     fn configure_env_fails_closed_off_linux() {
         let err = configure_env("r-1", Path::new("/tmp"), 0, 0, false, false)
             .expect_err("cgroupv2-uid must fail closed off Linux");
-        assert!(err.contains("Linux-only") && err.contains("fail-closed"), "{err}");
+        assert!(
+            err.contains("Linux-only") && err.contains("fail-closed"),
+            "{err}"
+        );
     }
 
     #[test]

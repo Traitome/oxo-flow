@@ -33,13 +33,28 @@ dimensions the #1401 residual list left uncovered:
    `OXO_FLOW_CGROUP_MEMORY_MAX`, else unlimited), `pids.max`
    (`OXO_FLOW_CGROUP_PIDS_MAX`, else the `OXO_FLOW_WEB_RLIMIT_NPROC` value,
    else unlimited), and `cpu.max` (raw `OXO_FLOW_CGROUP_CPU_MAX` when set).
-   The child **self-migrates**: the wrapper shell (already running as the
-   run uid) writes its own pid into `cgroup.procs` before exec'ing the CLI,
-   so the CLI and every descendant it forks lands in the run's cgroup by
-   fork inheritance — there is no post-spawn pid race. Consequence: memory
+   The server migrates the child in a **`pre_exec` hook**: between fork and
+   exec — before `setpriv` transitions the uid, so the writer is still the
+   privileged server uid — the child writes its own pid into
+   `cgroup.procs`, and the first exec'd process plus every descendant is
+   born inside the run cgroup by fork inheritance. This is NOT the run's
+   own self-migration: measured on tx-ubuntu (kernel 6.8.0-137), a
+   non-root process starting in a systemd session scope gets EACCES from
+   `write(2)` on an ownership-granted `cgroup.procs` — the kernel checks
+   the SOURCE cgroup's file permission for the out-migration and the
+   session scope is root-owned — while a root writer migrates any task
+   unconditionally. The hook form is also race-free (the write completes
+   before the first exec, so no fork can land outside the cgroup) and
+   fail-closed (a failed migration errors the hook and refuses the
+   spawn). Consequence: memory
    charged to tenant A is never charged to tenant B, and an allocation spike
    in A's cgroup OOM-kills only A's processes (`memory.events` records the
-   `oom_kill`), leaving B untouched. Teardown drains the cgroup
+   `oom_kill`), leaving B untouched. MEASURED caveat (live host, 6 GiB
+   swap): `memory.max` alone bounds the RAM charge, not the swap-backed
+   total — a spike beyond the cap swaps out instead of OOM-killing; the
+   `OXO_FLOW_CGROUP_SWAP_MAX` knob (`0` = no swap) restores hard-OOM
+   semantics and the adversarial memory leg sets it. Teardown drains the
+   cgroup
    (`cgroup.kill`, kernel 5.14+; per-pid SIGKILL fallback) and removes it;
    the uid is returned to the pool only when the cgroup is verifiably empty.
 
@@ -76,16 +91,14 @@ cancel machinery are unchanged):
 
 ```
 sh -c <EXIT_CODE_WRAPPER> sh <exit-file> \
-  setpriv --reuid U --regid G --clear-groups -- \
-  sh -c 'echo "$$" > "$1"; shift; exec "$@"' \
-  sh <cgroup>/cgroup.procs <oxo-bin> <args…>
+  setpriv --reuid U --regid G --clear-groups -- <oxo-bin> <args…>
 ```
 
-The migration script takes the `cgroup.procs` path as a positional argument
-(`"$1"`) rather than interpolating it into the script text, so no operator
-path is ever shell-quoted. `setpriv` and the inner `sh` both `exec`, keeping
-the pid chain intact, so the wrapper propagates the CLI's exit status exactly
-like the `unshare` mode does.
+with a `pre_exec` hook writing the child's pid into
+`<cgroup>/cgroup.procs` before the first exec (the migration detail above).
+`setpriv` execs the CLI directly, keeping the pid chain intact, so the
+wrapper propagates the CLI's exit status exactly like the `unshare` mode
+does.
 
 ## 2. Privilege contract, probing, fail-closed
 

@@ -950,10 +950,7 @@ pub fn spawn_background_run_with_args(
         };
         let userns_plan = match isolation_mode {
             crate::userns::IsolationMode::UserNamespace => {
-                match crate::userns::configure_env(
-                    auth_type == "sudo",
-                    sandbox_plan.is_some(),
-                ) {
+                match crate::userns::configure_env(auth_type == "sudo", sandbox_plan.is_some()) {
                     Ok(plan) => plan,
                     Err(e) => {
                         error!(
@@ -1045,6 +1042,14 @@ pub fn spawn_background_run_with_args(
         // TCP network) to the same pre-exec chain. Off by default; a no-op
         // when `configure` returned None.
         if let Some(plan) = &sandbox_plan {
+            plan.attach(&mut cmd);
+        }
+
+        // OPT-20 (#1520): the cgroupv2-uid migration hook — the child (still
+        // the privileged server uid at that point) writes its pid into the
+        // run cgroup before the first exec, so the setpriv/CLI chain and
+        // every descendant is born inside the cgroup. Fail-closed.
+        if let Some(plan) = &cgroup_plan {
             plan.attach(&mut cmd);
         }
 

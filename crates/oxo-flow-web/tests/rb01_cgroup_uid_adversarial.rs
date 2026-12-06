@@ -71,7 +71,15 @@ fn probe_cgroup_uid() -> Result<(), String> {
         return Err("no cgroup v2 unified hierarchy at /sys/fs/cgroup".to_string());
     }
     let out = std::process::Command::new("setpriv")
-        .args(["--reuid", "1", "--regid", "1", "--clear-groups", "--", "true"])
+        .args([
+            "--reuid",
+            "1",
+            "--regid",
+            "1",
+            "--clear-groups",
+            "--",
+            "true",
+        ])
         .output()
         .map_err(|e| format!("setpriv could not be executed: {e}"))?;
     if !out.status.success() {
@@ -85,8 +93,7 @@ fn probe_cgroup_uid() -> Result<(), String> {
         return Err(format!(
             "suite pool {}-{} collides with existing accounts on this host; adjust \
              SUITE_POOL",
-            SUITE_POOL.0,
-            SUITE_POOL.1
+            SUITE_POOL.0, SUITE_POOL.1
         ));
     }
     Ok(())
@@ -555,7 +562,9 @@ shell = "echo rb01c-probe"
     assert_probe(&control, "fs-read-tenantb", "LEAKED", &control_dir);
     assert_probe(&control, "signal-server", "SIGNALLED", &control_dir);
     assert_probe(&control, "signal-tenantb", "SIGNALLED", &control_dir);
-    assert_probe(&control, "memmax", "none", &control_dir);
+    // The control legitimately sees its own systemd session scope's
+    // cgroup (often with a "max" memory.max) — only the isolated legs must
+    // sit inside the suite's delegation root, asserted below.
     let root_name = std::path::Path::new(&cgroup_root)
         .file_name()
         .and_then(|s| s.to_str())
@@ -664,9 +673,13 @@ shell = "echo rb01c-probe"
     // cgroup, the parent records the kernel's memory.events, and a
     // concurrent tenant-B run completes normally.
     // SAFETY: the exit-code run is terminal.
+    // OXO_FLOW_CGROUP_SWAP_MAX=0 makes the 32 MiB cap HARD: without it the
+    // kernel swaps the spike out instead of OOM-killing (the host has 6 GiB
+    // of swap; measured in the 2026-12-06 campaign).
     unsafe {
         std::env::set_var("RB01U_ALLOC", "1");
         std::env::set_var("OXO_FLOW_CGROUP_MEMORY_MAX", "33554432");
+        std::env::set_var("OXO_FLOW_CGROUP_SWAP_MAX", "0");
     }
     let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
     assert_eq!(status, StatusCode::OK, "alloc run accepted: {body}");
@@ -677,8 +690,14 @@ shell = "echo rb01c-probe"
     let alloc_status = wait_terminal(&alloc_id, 60).await;
     let b2_status = wait_terminal(&b2_id, 60).await;
     eprintln!("RB01C memory leg: alloc_run={alloc_status} concurrent_b_run={b2_status}");
-    assert_eq!(alloc_status, "completed", "the stub survives (child was OOM-killed)");
-    assert_eq!(b2_status, "completed", "tenant B must be unaffected by A's spike");
+    assert_eq!(
+        alloc_status, "completed",
+        "the stub survives (child was OOM-killed)"
+    );
+    assert_eq!(
+        b2_status, "completed",
+        "tenant B must be unaffected by A's spike"
+    );
     let alloc_dir =
         oxo_flow_web::workspace::get_run_directory(A_ID, &alloc_id).expect("alloc run dir");
     let alloc = parse_results(&alloc_dir);
@@ -707,6 +726,7 @@ shell = "echo rb01c-probe"
     // SAFETY: the alloc runs are terminal.
     unsafe { std::env::remove_var("RB01U_ALLOC") };
     unsafe { std::env::remove_var("OXO_FLOW_CGROUP_MEMORY_MAX") };
+    unsafe { std::env::remove_var("OXO_FLOW_CGROUP_SWAP_MAX") };
 
     // ── Cancel: the group dies, the cgroup is removed, the uid is freed ──
     let (status, body) = post_cancel(&app, B_TOKEN, &b_id).await;
@@ -738,7 +758,10 @@ shell = "echo rb01c-probe"
         .to_string();
     {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while std::path::Path::new("/sys/fs/cgroup").join(&b_cgroup_rel).exists() {
+        while std::path::Path::new("/sys/fs/cgroup")
+            .join(&b_cgroup_rel)
+            .exists()
+        {
             assert!(
                 Instant::now() < deadline,
                 "B's cgroup {} survived the teardown",
@@ -789,4 +812,3 @@ shell = "echo rb01c-probe"
     let _ = std::fs::remove_dir(&cgroup_root);
     let _ = std::fs::remove_dir_all(&root);
 }
-

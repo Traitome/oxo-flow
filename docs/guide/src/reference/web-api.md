@@ -2507,15 +2507,19 @@ creates per-run `HOME` (`<workdir>/.run-home`) and scratch
 spawn wraps the CLI in
 
 ```
-setpriv --reuid <uid> --regid <gid> --clear-groups -- \
-  sh -c 'echo "$$" > "$1"; shift; exec "$@"' \
-  migration <cgroup>/cgroup.procs <oxo-bin> <args…>
+setpriv --reuid <uid> --regid <gid> --clear-groups -- <oxo-bin> <args…>
 ```
 
-so the run uid self-migrates into its cgroup before exec and every
-descendant inherits the cgroup. The `.exit-code` wrapper, the env
-allowlist, and the rlimits are unchanged (`setpriv` and the migration shell
-both `exec`, keeping the pid chain).
+plus a `pre_exec` hook: the child — still the privileged server uid at that
+point, before `setpriv` transitions it — writes its own pid into
+`<cgroup>/cgroup.procs` before the first exec, so the CLI and every
+descendant is born inside the cgroup (a non-root self-migration is NOT
+possible here: measured on the validation host, the kernel checks the
+source cgroup's file permission for the out-migration, and a run starting
+in a systemd session scope gets EACCES; the hook form is also race-free —
+no fork can land outside the cgroup — and fail-closed: a failed migration
+refuses the spawn). The `.exit-code` wrapper, the env allowlist, and the
+rlimits are unchanged (`setpriv` execs the CLI, keeping the pid chain).
 
 **What this claims** (each dimension proven by the two-tenant adversarial
 suite `crates/oxo-flow-web/tests/rb01_cgroup_uid_adversarial.rs` through
@@ -2583,6 +2587,10 @@ the remote host's controls.
   this mode unless the operator relocates those stores into per-run
   writable locations; container backends need a daemon socket the run uid
   does not have;
+- `memory.max` bounds the RAM charge; swap is uncapped unless
+  `OXO_FLOW_CGROUP_SWAP_MAX` is set (`0` = hard-OOM at `memory.max`;
+  measured on the validation host, whose 6 GiB of swap turned a 128 MiB
+  spike under a 32 MiB cap into swap-out instead of an OOM kill);
 - files the run created keep the run uid after teardown (they show
   numerically in `ls`; the server manages them as root);
 - already-open inherited file descriptors (the execution-log handle) stay
