@@ -880,13 +880,15 @@ shell = "echo rb01c-probe"
     let ec_id = body["run_id"].as_str().expect("run_id").to_string();
     assert_eq!(wait_terminal(&ec_id, 60).await, "completed");
     let ec_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &ec_id).expect("ec run dir");
-    assert!(
-        std::fs::symlink_metadata(ec_dir.join(".exit-code"))
-            .expect("the planted record must still exist")
-            .file_type()
-            .is_symlink(),
-        "the wrapper must NOT replace the planted .exit-code symlink"
-    );
+    // A successful terminal write removes the record (unlink), so the
+    // planted symlink may be gone; if anything exists at the path it must
+    // still be the symlink, never a fresh record written through it.
+    if let Ok(meta) = std::fs::symlink_metadata(ec_dir.join(".exit-code")) {
+        assert!(
+            meta.file_type().is_symlink(),
+            "the wrapper must NOT replace the planted .exit-code symlink with a record"
+        );
+    }
     assert_eq!(
         std::fs::read(&victim_exitcode).expect("victim readable"),
         b"ORIGINAL",
