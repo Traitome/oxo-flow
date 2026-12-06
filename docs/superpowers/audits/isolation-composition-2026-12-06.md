@@ -402,6 +402,29 @@ cgroup); the workdir-ownership flag is set only after both `fchown` and
 retain the uid, and a provably-gone cgroup dir releases it; stale
 accepted-values wording fixed in `web-api.md` and `userns.rs`.
 
+**Delta review 3 (same day): the INTERMEDIATE `.oxo-flow` component
+(FIXED).** Granting the run uid ownership of `.oxo-flow` (needed for the
+CLI to checkpoint) made the directory REPLACEABLE: `rm -rf .oxo-flow && ln
+-s <victim-dir>/.oxo-flow` turns every root-side reader's terminal stat
+into the victim's regular file while `O_NOFOLLOW` still only guards the
+terminal. Fix: one shared chain gate in `checkpoint_status`
+(`checkpoint_chain_metadata` + `load_web_checkpoint`) requires the
+WORKDIR, the `.oxo-flow` component, and the leaf to be real filesystem
+objects, and every web checkpoint reader now routes through it: the poll
+cache's identity path (a symlinked component takes the canonical
+uncached-refusal branch: /status, /dag-status, /instances), node-tail,
+provenance-verify, repair-record, protected-drift, AI-status, the GA4GH
+WES GetRunLog surface, and cluster remote-output verification. The legacy
+`workflow.oxoflow` fallback now reads through the same gated discipline
+(`symlink_metadata` + `O_NOFOLLOW` + parse) instead of
+`WorkflowConfig::from_file`, and the poll cache's identity helpers no
+longer follow a terminal symlink. The adversarial suite gained an
+intermediate-symlink leg: the rule replaces `.oxo-flow` with a symlink to
+a victim directory holding a VALID checkpoint (completed rules, a rule-run
+inline tail, and a repair record, each carrying a distinct marker); the
+suite asserts /status, /nodes/{rule}/tail, /repair, /provenance-verify,
+WES GetRunLog, and /diagnostics never surface any victim marker.
+
 ### Post-remediation live re-run (tx-ubuntu, 2026-12-07)
 
 Same host pin as §4 (Ubuntu 24.04.4, kernel 6.8.0-137, util-linux 2.39.3);
@@ -435,6 +458,7 @@ including the new legs:
 | Symlinked `metrics.jsonl` (root sampler) | `refused=true victim_unchanged=true` |
 | Symlinked `execution.log` read via `GET /api/runs/{id}/logs` | victim bytes NOT returned |
 | Symlinked `checkpoint.json` read via `GET /api/runs/{id}/status` | victim marker NOT surfaced; structured 400 |
+| Symlinked `.oxo-flow` INTERMEDIATE (victim dir with a valid checkpoint) | /status, /nodes/tail, /repair, /provenance-verify, WES GetRunLog, /diagnostics — no victim marker |
 | Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
 
 An INTERIM post-remediation run

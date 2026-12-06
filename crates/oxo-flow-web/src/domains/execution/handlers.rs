@@ -319,11 +319,31 @@ pub(crate) fn load_run_workflow_sourced(
     {
         return Some((wf, WorkflowSource::HostSnapshot));
     }
-    workdir.and_then(|wd| {
-        oxo_flow_core::config::WorkflowConfig::from_file(&wd.join("workflow.oxoflow"))
-            .ok()
-            .map(|wf| (wf, WorkflowSource::WorkdirFile))
-    })
+    workdir.and_then(|wd| load_workflow_file(wd).map(|wf| (wf, WorkflowSource::WorkdirFile)))
+}
+
+/// Read `<workdir>/workflow.oxoflow` through the same no-follow discipline
+/// as the checkpoint chain (issue #1520 fourth delta): `WorkflowConfig::
+/// from_file` follows symlinks, and the legacy fallback is reachable when
+/// the host snapshot and resolved snapshot are both unusable. Gates the
+/// workdir and the leaf, then parses the gated text.
+fn load_workflow_file(workdir: &std::path::Path) -> Option<oxo_flow_core::config::WorkflowConfig> {
+    if !checkpoint_status::run_dir_is_real(workdir) {
+        return None;
+    }
+    let path = workdir.join("workflow.oxoflow");
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    use std::io::Read as _;
+    let mut text = String::new();
+    oxo_flow_core::result::open_read_nofollow(&path)
+        .ok()?
+        .take(16 * 1024 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    oxo_flow_core::config::WorkflowConfig::parse(&text).ok()
 }
 
 /// Read the resolved-workflow snapshot only when it is a regular file within
@@ -421,6 +441,40 @@ fn apply_web_config_overrides(
 #[cfg(test)]
 mod quota_tests {
     use super::*;
+
+    /// The legacy `workflow.oxoflow` fallback must not follow a symlinked
+    /// leaf or workdir (issue #1520 fourth delta).
+    #[cfg(unix)]
+    #[test]
+    fn workflow_fallback_refuses_symlinked_file_and_workdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let workflow = "[workflow]\nname = \"ok\"\n\n[[rules]]\nname = \"r\"\noutput = [\"o.txt\"]\nshell = \"echo hi\"\n";
+        let real_wd = dir.path().join("wd");
+        std::fs::create_dir(&real_wd).unwrap();
+        std::fs::write(real_wd.join("workflow.oxoflow"), workflow).unwrap();
+        assert!(
+            load_workflow_file(&real_wd).is_some(),
+            "a real workflow file must load"
+        );
+
+        let victim = dir.path().join("victim.oxoflow");
+        std::fs::write(&victim, workflow.replace("ok", "victim")).unwrap();
+        std::os::unix::fs::symlink(&victim, real_wd.join("planted.oxoflow")).unwrap();
+        // Point the canonical name at the victim: the reader must refuse.
+        std::fs::remove_file(real_wd.join("workflow.oxoflow")).unwrap();
+        std::os::unix::fs::symlink(&victim, real_wd.join("workflow.oxoflow")).unwrap();
+        assert!(
+            load_workflow_file(&real_wd).is_none(),
+            "a symlinked workflow file must be refused"
+        );
+
+        let linked_wd = dir.path().join("wd-link");
+        std::os::unix::fs::symlink(&real_wd, &linked_wd).unwrap();
+        assert!(
+            load_workflow_file(&linked_wd).is_none(),
+            "a symlinked workdir must be refused"
+        );
+    }
 
     #[test]
     fn quota_counts_resources_memory_not_just_deprecated_field() {
@@ -2294,50 +2348,37 @@ pub async fn get_node_tail(
             "Run has no workdir".into(),
         )
     })?;
-    // The workdir is tenant-writable: gate it and the checkpoint leaf with
-    // symlink_metadata so a planted `checkpoint.json ->` victim is never
-    // read for the run owner (issue #1520 third delta).
-    if !std::fs::symlink_metadata(std::path::Path::new(&workdir))
-        .map(|m| m.is_dir() && !m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "INVALID_CHECKPOINT",
-            "run workdir is a symlink or not a directory; refusing to read through it".into(),
-        ));
-    }
     // Same default checkpoint path the provenance-verify endpoint resolves.
     let checkpoint = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join("checkpoint.json");
-    if std::fs::symlink_metadata(&checkpoint)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "INVALID_CHECKPOINT",
-            format!(
-                "checkpoint path {} is a symlink; refusing to read it through the link",
-                checkpoint.display()
-            ),
-        ));
-    }
-    if !checkpoint.exists() {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NO_CHECKPOINT",
-            format!("No checkpoint at {}", checkpoint.display()),
-        ));
+    // The SHARED chain gate (workdir -> .oxo-flow -> leaf) refuses any
+    // symlinked component (issue #1520 fourth delta).
+    match checkpoint_status::checkpoint_chain_metadata(std::path::Path::new(&workdir)) {
+        Ok(None) => {
+            return Err(err(
+                StatusCode::NOT_FOUND,
+                "NO_CHECKPOINT",
+                format!("No checkpoint at {}", checkpoint.display()),
+            ));
+        }
+        Ok(Some(_)) => {}
+        Err(e) => return Err(checkpoint_load_err(e)),
     }
 
     // The sidecar read is file I/O on a diagnostic path — keep it off the
     // async workers like every other checkpoint read (#268 item 4).
     let rule_for_closure = rule.clone();
+    let workdir_for_closure = workdir.clone();
     let result = blocking_checkpoint_io(move || -> oxo_flow_core::Result<NodeTailOutcome> {
         let rule = rule_for_closure;
-        let cp = oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(&checkpoint)?;
+        // The SAME chain-gated loader as the gate above (a vanished file
+        // between the two is reported as an invalid checkpoint).
+        let cp =
+            checkpoint_status::load_web_checkpoint(std::path::Path::new(&workdir_for_closure))?
+                .ok_or_else(|| oxo_flow_core::OxoFlowError::Config {
+                    message: format!("No checkpoint at {}", checkpoint.display()),
+                })?;
         let Some(record) = cp.rule_runs.get(&rule) else {
             // Not an untrustworthy checkpoint — the rule simply has no
             // execution record (never ran, or the name does not match an
@@ -3432,25 +3473,23 @@ pub async fn get_run_protected_drift(
     let tree_set: std::collections::BTreeSet<String> = trees.into_iter().collect();
     let outcome = tokio::task::spawn_blocking(move || {
         let mut warnings: Vec<String> = Vec::new();
-        let ck = if ck_path.exists() {
-            // Tenant-writable workdir: refuse a symlinked checkpoint
-            // (issue #1520 third delta).
-            match oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(&ck_path) {
-                Ok(ck) => ck,
-                Err(e) => {
-                    // Corrupt/unreadable checkpoint: baselines exist but
-                    // cannot be compared. Never present this as a clean
-                    // result — surface it (review finding, PR #941).
-                    tracing::warn!("checkpoint unreadable at {}: {e}", ck_path.display());
-                    warnings.push(format!(
-                        "checkpoint unreadable ({}), treating as no baselines: {e}",
-                        ck_path.display()
-                    ));
-                    oxo_flow_core::executor::CheckpointState::new()
-                }
+        // Chain-gated loader (workdir -> .oxo-flow -> leaf; issue #1520
+        // fourth delta): a symlinked component refuses the read instead of
+        // surfacing a victim's baselines.
+        let ck = match checkpoint_status::load_web_checkpoint(std::path::Path::new(&workdir_path)) {
+            Ok(Some(ck)) => ck,
+            Ok(None) => oxo_flow_core::executor::CheckpointState::new(),
+            Err(e) => {
+                // Refused/unreadable checkpoint: baselines exist but
+                // cannot be compared. Never present this as a clean
+                // result — surface it (review finding, PR #941).
+                tracing::warn!("checkpoint unreadable at {}: {e}", ck_path.display());
+                warnings.push(format!(
+                    "checkpoint unreadable ({}), treating as no baselines: {e}",
+                    ck_path.display()
+                ));
+                oxo_flow_core::executor::CheckpointState::new()
             }
-        } else {
-            oxo_flow_core::executor::CheckpointState::new()
         };
 
         let mut drifted_files: Vec<String> = Vec::new();
@@ -3659,10 +3698,9 @@ async fn build_report_for_run(
     let (run_status, failed_rules) = match run.workdir.as_deref() {
         Some(wd) => {
             let dir = std::path::Path::new(wd);
-            let ck = oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(
-                &oxo_flow_core::executor::CheckpointState::default_path(dir),
-            )
-            .ok();
+            // The shared chain gate refuses a symlinked workdir/.oxo-flow/
+            // leaf (issue #1520 fourth delta).
+            let ck = checkpoint_status::load_web_checkpoint(dir).ok().flatten();
             let failed = ck
                 .as_ref()
                 .map(|ck| {
@@ -4238,45 +4276,23 @@ pub async fn verify_run_provenance(
             "Run has no workdir".into(),
         )
     })?;
-    // Gate the tenant-writable workdir and the checkpoint leaf before
-    // handing the path to the CLI (issue #1520 third delta): a planted
-    // `checkpoint.json ->` victim must not be verified (and its data
-    // returned) through the subprocess. A stat-then-exec race on a LIVE
-    // run remains the documented residual of shell-out readers.
-    if !std::fs::symlink_metadata(std::path::Path::new(&workdir))
-        .map(|m| m.is_dir() && !m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "INVALID_CHECKPOINT",
-            "run workdir is a symlink or not a directory; refusing to read through it".into(),
-        ));
-    }
-    // Same default checkpoint path the CLI resolve logic uses when the
-    // checkpoint argument is omitted (`CheckpointState::default_path`).
+    // The SHARED chain gate (workdir -> .oxo-flow -> leaf) refuses any
+    // symlinked component before the path is handed to the CLI subprocess
+    // (issue #1520 fourth delta). A stat-then-exec race on a LIVE run
+    // remains the documented residual of shell-out readers.
     let checkpoint = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join("checkpoint.json");
-    if std::fs::symlink_metadata(&checkpoint)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "INVALID_CHECKPOINT",
-            format!(
-                "checkpoint path {} is a symlink; refusing to read it through the link",
-                checkpoint.display()
-            ),
-        ));
-    }
-    if !checkpoint.exists() {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NO_CHECKPOINT",
-            format!("No checkpoint at {}", checkpoint.display()),
-        ));
+    match checkpoint_status::checkpoint_chain_metadata(std::path::Path::new(&workdir)) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Err(err(
+                StatusCode::NOT_FOUND,
+                "NO_CHECKPOINT",
+                format!("No checkpoint at {}", checkpoint.display()),
+            ));
+        }
+        Err(e) => return Err(checkpoint_load_err(e)),
     }
 
     // Top-level `--json` (a global flag before the subcommand) drives the
@@ -4899,10 +4915,10 @@ pub async fn get_run_repair(
         // endpoint reads through): a legacy checkpoint loads with
         // `repair_record: None`; an unreadable one reports honestly as
         // absent rather than fabricating a record.
-        match oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(
-            &oxo_flow_core::executor::CheckpointState::default_path(std::path::Path::new(&workdir)),
-        ) {
-            Ok(state) => {
+        // The shared chain gate (workdir -> .oxo-flow -> leaf) refuses a
+        // symlinked component (issue #1520 fourth delta).
+        match checkpoint_status::load_web_checkpoint(std::path::Path::new(&workdir)) {
+            Ok(Some(state)) => {
                 // `None` serializes to Value::Null — normalize it back to a
                 // real None so the wire contract never carries a null-vs-absent
                 // ambiguity.
@@ -4913,7 +4929,7 @@ pub async fn get_run_repair(
                 };
                 (true, record)
             }
-            Err(_) => (false, None),
+            Ok(None) | Err(_) => (false, None),
         }
     })
     .await;

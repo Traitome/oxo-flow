@@ -28,6 +28,7 @@
 //! | Symlinked `metrics.jsonl` | rule plants `-> victim file`; sampler ticks | sampler refuses; victim unchanged |
 //! | Symlinked `execution.log` READ | `GET /api/runs/{id}/logs` as the owner | victim bytes NOT returned |
 //! | Symlinked `checkpoint.json` READ | `GET /api/runs/{id}/status` as the owner | victim marker NOT surfaced (structured 400) |
+//! | Symlinked `.oxo-flow` INTERMEDIATE | rule replaces the directory with `-> <victim .oxo-flow>` | /status, /nodes/{rule}/tail, /repair, /provenance-verify, WES GetRun never surface the victim markers |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -240,6 +241,11 @@ fi
 if [ -n "${RB01U_LOG_TARGET:-}" ]; then
   # The next spawn (retry) opens execution.log as ROOT: it must refuse.
   rm -f "$dir/execution.log" && ln -s "$RB01U_LOG_TARGET" "$dir/execution.log" || exit 1
+fi
+if [ -n "${RB01U_OXOFLOW_TARGET:-}" ]; then
+  # INTERMEDIATE component: the run uid owns .oxo-flow after setup, so it
+  # can replace the directory with a symlink to a victim's .oxo-flow.
+  rm -rf "$dir/.oxo-flow" && ln -s "$RB01U_OXOFLOW_TARGET" "$dir/.oxo-flow" || exit 1
 fi
 if [ -n "${RB01U_CHECKPOINT_TARGET:-}" ]; then
   # The web server loads the checkpoint as ROOT on the status/diagnostics
@@ -505,7 +511,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET,RB01U_OXOFLOW_TARGET",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -1040,6 +1046,109 @@ shell = "echo rb01c-probe"
     eprintln!(
         "RB01C symlink checkpoint: status_refused=true diagnostics_refused=true \
          victim_not_surfaced=true"
+    );
+
+    // (5) INTERMEDIATE `.oxo-flow` symlink: after the ownership fix the run
+    // uid owns `.oxo-flow`, so it can replace the DIRECTORY with a symlink
+    // to a victim's `.oxo-flow` holding a VALID checkpoint. `O_NOFOLLOW`
+    // covers only the terminal, so every root-side reader must gate the
+    // chain workdir -> .oxo-flow -> leaf (issue #1520 fourth delta).
+    let victim_marker = format!("victim-checkpoint-marker-{}", std::process::id());
+    let victim_tail = format!("VICTIM-TAIL-MARKER-{}", std::process::id());
+    let victim_repair = format!("VICTIM-REPAIR-MARKER-{}", std::process::id());
+    let victim_oxoflow = root.join("victim-oxoflow");
+    std::fs::create_dir_all(&victim_oxoflow).expect("create victim .oxo-flow");
+    {
+        let mut vcp = oxo_flow_core::executor::CheckpointState::new();
+        vcp.completed_rules.insert(victim_marker.clone());
+        vcp.rule_runs.insert(
+            victim_marker.clone(),
+            oxo_flow_core::executor::checkpoint::RuleRunRecord {
+                stdout_tail: Some(victim_tail.clone()),
+                ..Default::default()
+            },
+        );
+        vcp.repair_record = Some(oxo_flow_core::executor::checkpoint::RepairRecord {
+            applied: true,
+            session_id: victim_repair.clone(),
+            rerun_attempted: true,
+            rerun_succeeded: true,
+            detail: "victim".into(),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+        });
+        vcp.save_to_file(&victim_oxoflow.join("checkpoint.json"))
+            .expect("write the victim checkpoint");
+    }
+    // SAFETY: no spawn is mid-clone.
+    unsafe { std::env::set_var("RB01U_OXOFLOW_TARGET", &victim_oxoflow) };
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "intermediate-symlink run accepted: {body}"
+    );
+    let im_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(wait_terminal(&im_id, 60).await, "completed");
+    // SAFETY: the run is terminal.
+    unsafe { std::env::remove_var("RB01U_OXOFLOW_TARGET") };
+    let im_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &im_id).expect("im run dir");
+    assert!(
+        std::fs::symlink_metadata(im_dir.join(".oxo-flow"))
+            .expect("planted .oxo-flow entry")
+            .file_type()
+            .is_symlink(),
+        "the rule must have replaced .oxo-flow with an intermediate symlink"
+    );
+    let assert_no_victim = |body: &str| {
+        assert!(
+            !body.contains(&victim_marker)
+                && !body.contains(&victim_tail)
+                && !body.contains(&victim_repair),
+            "an endpoint surfaced the intermediate-symlink victim's data: {body}"
+        );
+    };
+    // /status (poll cache path)
+    let (status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{im_id}/status")).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a symlinked .oxo-flow must be refused with a structured error: {body}"
+    );
+    assert_no_victim(&body);
+    // /nodes/{rule}/tail (the victim's rule name and its inline tail)
+    let (status, body) = get_body(
+        &app,
+        A_TOKEN,
+        &format!("/api/runs/{im_id}/nodes/{victim_marker}/tail"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "node-tail refused: {body}");
+    assert_no_victim(&body);
+    // /repair
+    let (_status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{im_id}/repair")).await;
+    assert_no_victim(&body);
+    // /provenance-verify (shell-out pre-check)
+    let (status, body) = get_body(
+        &app,
+        A_TOKEN,
+        &format!("/api/runs/{im_id}/provenance-verify"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "provenance refused: {body}"
+    );
+    assert_no_victim(&body);
+    // WES GetRunLog (GET /ga4gh/wes/v1/runs/{run_id})
+    let (_status, body) = get_body(&app, A_TOKEN, &format!("/ga4gh/wes/v1/runs/{im_id}")).await;
+    assert_no_victim(&body);
+    // /diagnostics (same chain)
+    let (_status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{im_id}/diagnostics")).await;
+    assert_no_victim(&body);
+    eprintln!(
+        "RB01C symlink .oxo-flow intermediate: status_refused=true tail_refused=true \
+         repair_refused=true provenance_refused=true wes_refused=true victim_not_surfaced=true"
     );
 
     // (3) `metrics.jsonl`: the sampler is a ROOT-side writer appending every

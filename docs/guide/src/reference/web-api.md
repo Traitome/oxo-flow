@@ -2615,14 +2615,15 @@ the remote host's controls.
   descriptors (a tenant-planted `.run-home`/`.run-tmp` symlink, or a
   userns predecessor replacing the whole workdir with a symlink, refuses
   the spawn instead of redirecting a root chown);
-- every ROOT-side READ from the run workdir refuses terminal symlinks and
-  symlinked parent/workdir directories (the `.exit-code` wrapper is
-  noclobber-protected too): the log/status/diagnostics/AI/chat endpoints,
-  the checkpoint loader, the rule-log sidecars, the resolved-workflow
-  snapshot, the dry-run preview, and the provenance-verify pre-check read
-  with `symlink_metadata` + `O_NOFOLLOW`, so a planted `execution.log`,
-  `checkpoint.json`, or sidecar symlink is never followed for the run
-  owner;
+- every ROOT-side READ from the run workdir refuses symlinks on EVERY
+  path component (the `.exit-code` wrapper is noclobber-protected too):
+  the log/status/diagnostics/AI/chat endpoints, the checkpoint loader, the
+  rule-log sidecars, the resolved-workflow snapshot, the dry-run preview,
+  and the provenance-verify pre-check read with `symlink_metadata` +
+  `O_NOFOLLOW`, and the checkpoint is read through ONE shared chain gate
+  (workdir → `.oxo-flow` → `checkpoint.json`) — a tenant-planted
+  `execution.log`, `checkpoint.json`, sidecar, or an INTERMEDIATE
+  `.oxo-flow` directory symlink is never followed for the run owner;
 - every ROOT-side write into the run workdir refuses terminal symlinks:
   the `.exit-code` wrapper writes under `set -C` (noclobber refuses an
   existing file or symlink), `execution.log` is created/appended with

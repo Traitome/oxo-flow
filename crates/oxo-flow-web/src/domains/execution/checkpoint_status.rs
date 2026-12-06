@@ -32,6 +32,83 @@ fn recorded_timing(record: Option<&RuleRunRecord>) -> (Option<String>, Option<u6
     (started_at, duration_ms)
 }
 
+/// Every root-side reader of `<workdir>/.oxo-flow/checkpoint.json` goes
+/// through this chain gate (issue #1520 fourth delta): the WORKDIR, the
+/// intermediate `.oxo-flow` component, and the terminal leaf must all be
+/// real filesystem objects — `O_NOFOLLOW` refuses only the terminal
+/// component, so a tenant-planted `rm -rf .oxo-flow && ln -s <victim-dir>
+/// .oxo-flow` would otherwise make the victim's checkpoint look regular
+/// and be read by every no-follow leaf check.
+///
+/// `Ok(Some(meta))` = the leaf is a regular file (metadata returned for the
+/// poll cache's identity key); `Ok(None)` = the run has no checkpoint yet
+/// (a missing workdir/.oxo-flow/leaf); `Err` = a component is a symlink, a
+/// non-regular file, or unreadable — the caller must not read the leaf.
+pub fn checkpoint_chain_metadata(
+    workdir: &Path,
+) -> oxo_flow_core::Result<Option<std::fs::Metadata>> {
+    fn cfg_err(message: String) -> oxo_flow_core::OxoFlowError {
+        oxo_flow_core::OxoFlowError::Config { message }
+    }
+    match std::fs::symlink_metadata(workdir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(cfg_err(format!(
+                "run workdir {} is unreadable: {e}",
+                workdir.display()
+            )));
+        }
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(cfg_err(format!(
+                "run workdir {} is a symlink or not a directory; refusing to read its                  checkpoint through it",
+                workdir.display()
+            )));
+        }
+        Ok(_) => {}
+    }
+    let dir = workdir.join(".oxo-flow");
+    match std::fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(cfg_err(format!("{} is unreadable: {e}", dir.display())));
+        }
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(cfg_err(format!(
+                "{} is a symlink or not a directory; refusing to read the checkpoint                  through it",
+                dir.display()
+            )));
+        }
+        Ok(_) => {}
+    }
+    let leaf = CheckpointState::default_path(workdir);
+    match std::fs::symlink_metadata(&leaf) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(cfg_err(format!(
+            "checkpoint path {} is unreadable: {e}",
+            leaf.display()
+        ))),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(cfg_err(format!(
+            "checkpoint path {} is a symlink or not a regular file; refusing to read it              (FIFO/socket/device can block forever)",
+            leaf.display()
+        ))),
+        Ok(meta) => Ok(Some(meta)),
+    }
+}
+
+/// Load the run's checkpoint through the full chain gate (issue #1520 fourth
+/// delta). This is THE web-side checkpoint loader: every endpoint reads
+/// through it, and the CLI keeps the historical loader.
+///
+/// `Ok(None)` = no checkpoint yet; `Some` = the parsed state; `Err` = a
+/// gated component refused the read (an intermediate or terminal symlink,
+/// a non-regular file, or a corrupt/oversized checkpoint).
+pub fn load_web_checkpoint(workdir: &Path) -> oxo_flow_core::Result<Option<CheckpointState>> {
+    if checkpoint_chain_metadata(workdir)?.is_none() {
+        return Ok(None);
+    }
+    CheckpointState::load_from_file_nofollow(&CheckpointState::default_path(workdir)).map(Some)
+}
+
 /// Read the run's checkpoint, distinguishing "no checkpoint yet" from "a
 /// checkpoint that cannot be trusted" (issue #1520 OPT-05).
 ///
@@ -53,7 +130,7 @@ fn recorded_timing(record: Option<&RuleRunRecord>) -> (Option<String>, Option<u6
 /// terminal component, so a workdir replaced by a symlink (reachable in
 /// modes where the rule runs as the server uid) would redirect every
 /// nested read (issue #1520 third delta).
-fn run_dir_is_real(dir: &Path) -> bool {
+pub(crate) fn run_dir_is_real(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir)
         .map(|m| m.is_dir() && !m.file_type().is_symlink())
         .unwrap_or(false)
@@ -70,22 +147,10 @@ fn parent_dir_is_real(path: &Path) -> bool {
 }
 
 fn load_checkpoint(run_dir: &Path) -> oxo_flow_core::Result<CheckpointState> {
-    let path = CheckpointState::default_path(run_dir);
-    if !run_dir_is_real(run_dir) || !parent_dir_is_real(&path) {
-        // The workdir or its .oxo-flow directory is a symlink (or
-        // missing): treat the checkpoint as untrusted/absent rather than
-        // reading through it.
-        return Ok(CheckpointState::new());
-    }
-    if !path.exists() {
-        // Nothing has been written yet (run not started): empty status, 200.
-        return Ok(CheckpointState::new());
-    }
-    // Refuse a terminal symlink (issue #1520 third delta): the web server
-    // reads checkpoints out of tenant-writable run workdirs, and following
-    // a planted `checkpoint.json ->` victim would surface another run's
-    // data to the requesting owner. The CLI keeps the following loader.
-    CheckpointState::load_from_file_nofollow(&path)
+    // The shared chain gate refuses a symlinked workdir, .oxo-flow, or
+    // leaf; a missing checkpoint (run not started) stays the normalized
+    // empty status.
+    Ok(load_web_checkpoint(run_dir)?.unwrap_or_else(CheckpointState::new))
 }
 
 /// Derive node statuses from the run's checkpoint file.
@@ -530,6 +595,62 @@ fn aggregate_rule(name: &str, items: Option<Vec<NodeStatusItem>>) -> NodeStatusI
 mod tests {
     use super::*;
     use std::fs;
+
+    /// The chain gate refuses an INTERMEDIATE `.oxo-flow` symlink and a
+    /// terminal leaf symlink, while a real chain still loads (issue #1520
+    /// fourth delta).
+    #[cfg(unix)]
+    #[test]
+    fn checkpoint_chain_refuses_intermediate_and_terminal_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cp = CheckpointState::new();
+        cp.completed_rules.insert("r".to_string());
+
+        // A real chain loads.
+        let good = dir.path().join("good");
+        fs::create_dir(&good).unwrap();
+        fs::create_dir(good.join(".oxo-flow")).unwrap();
+        cp.save_to_file(&good.join(".oxo-flow").join("checkpoint.json"))
+            .unwrap();
+        assert!(load_web_checkpoint(&good).unwrap().is_some());
+        assert!(checkpoint_chain_metadata(&good).unwrap().is_some());
+
+        // Victim directory holding a VALID checkpoint.
+        let victim = dir.path().join("victim");
+        fs::create_dir(&victim).unwrap();
+        cp.save_to_file(&victim.join("checkpoint.json")).unwrap();
+
+        // INTERMEDIATE `.oxo-flow` symlink -> victim dir.
+        let inter = dir.path().join("inter");
+        fs::create_dir(&inter).unwrap();
+        std::os::unix::fs::symlink(&victim, inter.join(".oxo-flow")).unwrap();
+        let err = load_web_checkpoint(&inter)
+            .expect_err("an intermediate .oxo-flow symlink must be refused");
+        assert!(
+            err.to_string().contains(".oxo-flow"),
+            "names the component: {err}"
+        );
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert!(checkpoint_chain_metadata(&inter).is_err());
+
+        // TERMINAL leaf symlink -> victim checkpoint.
+        let term = dir.path().join("term");
+        fs::create_dir(&term).unwrap();
+        fs::create_dir(term.join(".oxo-flow")).unwrap();
+        std::os::unix::fs::symlink(
+            victim.join("checkpoint.json"),
+            term.join(".oxo-flow").join("checkpoint.json"),
+        )
+        .unwrap();
+        assert!(load_web_checkpoint(&term).is_err());
+        assert!(checkpoint_chain_metadata(&term).is_err());
+
+        // Missing chain = Ok(None), the run-never-started contract.
+        let empty = dir.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        assert!(load_web_checkpoint(&empty).unwrap().is_none());
+        assert!(checkpoint_chain_metadata(&empty).unwrap().is_none());
+    }
 
     fn write_checkpoint(dir: &std::path::Path, json: &str) {
         let dir = dir.join(".oxo-flow");
@@ -1267,12 +1388,8 @@ mod aggregation_tests {
 pub fn load_benchmarks(
     run_dir: &Path,
 ) -> BTreeMap<String, oxo_flow_core::executor::checkpoint::BenchmarkRecord> {
-    let path = CheckpointState::default_path(run_dir);
-    if !run_dir_is_real(run_dir) || !parent_dir_is_real(&path) {
-        return BTreeMap::new();
-    }
-    CheckpointState::load_from_file_nofollow(&path)
-        .map(|ck| ck.benchmarks)
+    load_web_checkpoint(run_dir)
+        .map(|opt| opt.map(|ck| ck.benchmarks).unwrap_or_default())
         .unwrap_or_default()
 }
 
