@@ -306,10 +306,13 @@ spawn path therefore layers opt-in, fail-closed controls on the local
   tenant B's workdir or signal its processes (the kernel's uid checks),
   each tenant gets its own per-uid `RLIMIT_NPROC` budget, and a tenant's
   memory spike is charged and OOM-killed inside its own cgroup while other
-  tenants keep running. Spawned through util-linux `setpriv` plus a
-  migration shell that writes the child into `cgroup.procs` before exec;
-  teardown drains the cgroup (`cgroup.kill`), restores the workdir, and
-  returns the uid. Privilege contract: a trusted, root server; the
+  tenants keep running. Spawned through util-linux `setpriv`, with a root
+  `pre_exec` hook writing the child into `cgroup.procs` before the first
+  exec (the child cannot self-migrate — measured EACCES: the kernel checks
+  the source cgroup's file permission for the out-migration);
+  `OXO_FLOW_CGROUP_SWAP_MAX=0` gives hard-OOM semantics (swap otherwise
+  softens `memory.max`). Teardown drains the cgroup (`cgroup.kill`),
+  restores the workdir, and returns the uid. Privilege contract: a trusted, root server; the
   boundary protects tenants from each other, not from the server. The uid
   pool is per server process and a server crash leaks the run's cgroup
   directories (manual cleanup; startup sweep deferred).

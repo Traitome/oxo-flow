@@ -4,8 +4,8 @@
 //!
 //! Tenant A submits workflows through the REAL web spawn path
 //! (`POST /api/runs` → `spawn_background_run_with_args` → `sh -c`
-//! exit-code wrapper → `setpriv --reuid …` → cgroup-migration shell →
-//! engine binary) while tenant B runs live workflows. The suite proves, per
+//! exit-code wrapper → `setpriv --reuid …` (with a root `pre_exec`
+//! cgroup migration) → engine binary) while tenant B runs live workflows. The suite proves, per
 //! dimension the mode claims:
 //!
 //! | Dimension | Probe (run inside the composition) | Asserted |
