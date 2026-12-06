@@ -1,6 +1,6 @@
 # import-execution-equivalence corpus run
-# binary:       /Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow
-# fixture root: /Users/wsx/Documents/GitHub/oxo-flow-opt19/tests/fixtures/import
+# binary:       <REPO_ROOT>/target/debug/oxo-flow
+# fixture root: <REPO_ROOT>/tests/fixtures/import
 # date:         2026-12-06T14:18:56Z
 # (report-only; pass --strict to fail on drift for executed fixtures,
 #  or --require-executed to fail on an all-SKIPPED run)
@@ -19,17 +19,17 @@ RESULT	nextflow/posix_stats.ok.nf	MATCHED	artifact sets agree
 RESULT	nextflow/rnaseq.ok.nf	SKIPPED	source arm: exit 1: [ERROR] ERROR ~ Error executing process > 'TRIM (4)'
 RESULT	nextflow/samtools_sort.ok.nf	SKIPPED	imported arm: exit 1: Error: failed to expand wildcard rules
 RESULT	nextflow/samtools_view_header.ok.nf	MATCHED	artifact sets agree
-RESULT	snakemake/conda_chain_resources.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "/Users/wsx/oxoflow-eq-tmp/import-execution.zhIBOy/snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk", line 7:
+RESULT	snakemake/conda_chain_resources.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.zhIBOy/snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk", line 7:
 RESULT	snakemake/expand.ok.smk	SKIPPED	no execution environment: missing modules (HPC modules)
 RESULT	snakemake/hpc_envmodules.ok.smk	SKIPPED	no execution environment: missing modules (HPC modules)
 RESULT	snakemake/posix_stats.ok.smk	MATCHED	artifact sets agree
-RESULT	snakemake/protected_ancient.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "/Users/wsx/oxoflow-eq-tmp/import-execution.zhIBOy/snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk", line 8:
+RESULT	snakemake/protected_ancient.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.zhIBOy/snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk", line 8:
 RESULT	snakemake/rnaseq.ok.smk	SKIPPED	source arm: exit 1: WorkflowError:
 RESULT	snakemake/rseqc_stat.ok.smk	SKIPPED	source arm: exit 1: WorkflowError:
-RESULT	snakemake/samtools_index.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "/Users/wsx/oxoflow-eq-tmp/import-execution.zhIBOy/snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk", line 6:
+RESULT	snakemake/samtools_index.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.zhIBOy/snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk", line 6:
 RESULT	snakemake/samtools_view_header.ok.smk	MATCHED	artifact sets agree
-RESULT	snakemake/singularity_container.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "/Users/wsx/oxoflow-eq-tmp/import-execution.zhIBOy/snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk", line 13:
-RESULT	snakemake/temp_chain.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "/Users/wsx/oxoflow-eq-tmp/import-execution.zhIBOy/snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk", line 7:
+RESULT	snakemake/singularity_container.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.zhIBOy/snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk", line 13:
+RESULT	snakemake/temp_chain.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.zhIBOy/snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk", line 7:
 RESULT	snakemake/training_faidx.ok.smk	SKIPPED	no execution environment: missing singularity
 
 EXECUTION-EQUIVALENCE TALLY (fixtures=23)
@@ -40,4 +40,4 @@ EXECUTION-EQUIVALENCE TALLY (fixtures=23)
   no_artifacts: 0
 
 {"EXECUTED": 5, "SKIPPED": 18, "MATCHED": 5, "DRIFTED": 0, "NO_ARTIFACTS": 0}
-RECORDS	/Users/wsx/Documents/GitHub/oxo-flow-opt19/docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign-records.json
+RECORDS	<REPO_ROOT>/docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign-records.json

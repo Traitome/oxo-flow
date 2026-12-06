@@ -428,3 +428,11 @@ defects filed upstream.
 | Round-trip truth table | `tests/transpile_roundtrip.rs` (53 / 30 / 12 / 11) |
 | Hermetic harness tests | `eval/scripts/test_import_execution_equivalence.py`, `eval/scripts/test_import_declared_summary.py` (summary path re-pointed to the 2026-12-06 snapshot) |
 | Defects | #1543 (D1 module overwrite), #1544 (D2 `resources: runtime`), #1545 (D3 names-only `envvars:`), #1546 (D4 `{{...}}` passthrough) |
+
+**Evidence sanitization (2026-12-06).** The committed logs and records JSONs
+had absolute host paths (`/Users/wsx/...` repo, work-dir and home paths)
+replaced with the neutral placeholders `<REPO_ROOT>`, `<WORK_DIR>` and
+`<HOME>` at commit time (the same treatment as the 2026-11-29 #1398
+sanitization). Per-arm commands, exit codes, artifact SHA-256 values, the
+matched/drifted/skipped counts, and the identity digests are unchanged; the
+records remain the same measured runs with portable paths.

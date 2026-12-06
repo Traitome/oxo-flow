@@ -1,6 +1,6 @@
 # import-execution-equivalence corpus run
-# binary:       /Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow
-# fixture root: /Users/wsx/Documents/GitHub/oxo-flow-opt19/tests/fixtures/import
+# binary:       <REPO_ROOT>/target/debug/oxo-flow
+# fixture root: <REPO_ROOT>/tests/fixtures/import
 # date:         2026-12-06T14:07:20Z
 # (report-only; pass --strict to fail on drift for executed fixtures,
 #  or --require-executed to fail on an all-SKIPPED run)

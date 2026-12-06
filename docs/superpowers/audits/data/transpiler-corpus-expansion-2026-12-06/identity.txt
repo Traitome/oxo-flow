@@ -3,7 +3,7 @@
 host            shixiangwangdeiMac.local (Apple Silicon worktree host, macOS)
 uname           Darwin 25.6.0 (kernel); macOS 26.6.2; arm64
 cpus / memory   8 / 24 GiB
-repo            /Users/wsx/Documents/GitHub/oxo-flow-opt19 (worktree, branch feat/1520-opt19-transpiler-corpus)
+repo            <REPO_ROOT> (worktree, branch feat/1520-opt19-transpiler-corpus)
 base commit     519404543a5b05e4aae29b438a1705b09fa01b7b (origin/main at branch time)
 engine delta    `git diff --stat HEAD -- crates/` EMPTY: the importer/exporter/engine code is
                 byte-identical to base; this campaign changes fixtures, harness inputs (PLANTED),

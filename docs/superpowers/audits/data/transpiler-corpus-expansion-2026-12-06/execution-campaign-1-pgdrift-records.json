@@ -7,7 +7,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -53,7 +53,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -87,7 +87,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -117,7 +117,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -147,7 +147,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -182,7 +182,7 @@
           "sample1.fastq_stats.txt": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
         },
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -227,7 +227,7 @@
           "stats/sample1.stats.txt": "465a8426903ba2f32ccfd57fe101ed1ad43563ffb528ea6deee05eb92d935f0f"
         },
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -262,7 +262,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -292,7 +292,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -337,7 +337,7 @@
           "out/sample1.header.sam": "f76e566eac03845e833e2920f99392f2fc7399366beb1e240fe84df66bb1b26d"
         },
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -372,7 +372,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -417,7 +417,7 @@
           "stats/sample1.stats.txt": "465a8426903ba2f32ccfd57fe101ed1ad43563ffb528ea6deee05eb92d935f0f"
         },
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -450,7 +450,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -482,7 +482,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -514,7 +514,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -546,7 +546,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -591,7 +591,7 @@
           "out/sample1.header.sam": "f76e566eac03845e833e2920f99392f2fc7399366beb1e240fe84df66bb1b26d"
         },
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -624,7 +624,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
@@ -656,7 +656,7 @@
       "imported": {
         "artifacts": {},
         "command": [
-          "/Users/wsx/Documents/GitHub/oxo-flow-opt19/target/debug/oxo-flow",
+          "<REPO_ROOT>/target/debug/oxo-flow",
           "run",
           "W.oxoflow",
           "-d",
