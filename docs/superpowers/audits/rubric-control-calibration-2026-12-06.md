@@ -269,7 +269,7 @@ record must show. A future revision must fix it (see §6.4).
   after the 2026-12-07 review's descriptive-only clarification — semantic
   fields unchanged).
 - Corpus: `eval/frontier/rubric_calibration/` (manifest, fixtures, gate evidence).
-- Harness and provider-free tests: `eval/frontier/run_rubric_calibration.py`, `eval/frontier/test_rubric_calibration.py` (40 tests), `eval/frontier/gen_calibration_corpus.py`.
+- Harness and provider-free tests: `eval/frontier/run_rubric_calibration.py`, `eval/frontier/test_rubric_calibration.py` (44 tests), `eval/frontier/gen_calibration_corpus.py`.
 
 This record is controls-only, reports no arm comparison, and edits no
 frozen v3 evidence. The rubric stays exploratory and unscored.
