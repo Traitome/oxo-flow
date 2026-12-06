@@ -1,3 +1,4 @@
+# EXPECT-ERROR: envvars entry
 # OPT-19 corpus expansion — upstream shape: `envvars:` with bare NAMES, the
 # documented Snakemake syntax (pattern: NBIS workshop-reproducible-research
 # and community HPC Snakefiles declaring `envvars: "VAR1", "VAR2"` — the

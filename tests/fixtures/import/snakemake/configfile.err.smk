@@ -1,3 +1,4 @@
+# EXPECT-ERROR: configfile
 # OPT-19 corpus expansion — upstream shape: `configfile:` declarations at the
 # top of real Snakefiles (pattern: snakemake-workflows/rna-seq-star-deseq2
 # opens its Snakefile with `configfile: "config.yaml"`; retrieved

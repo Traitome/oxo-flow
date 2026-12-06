@@ -1,3 +1,4 @@
+// EXPECT-ERROR: storeDir
 // Derived fixture — upstream shape: the `storeDir` directive community
 // pipelines use to cache reference-build outputs between runs (pattern:
 // nf-core/modules reference-building processes and community caching wrappers;

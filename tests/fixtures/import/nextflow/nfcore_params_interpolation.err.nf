@@ -1,3 +1,4 @@
+// EXPECT-ERROR: dynamic CPU
 // Derived fixture — upstream shape: `${params.*}` interpolations inside
 // script bodies, ubiquitous in community Nextflow pipelines (pattern:
 // nextflow-io/rnaseq-nf and nf-core subworkflows reading pipeline-level

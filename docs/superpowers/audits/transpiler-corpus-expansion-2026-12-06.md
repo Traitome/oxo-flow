@@ -274,8 +274,9 @@ Headline (final campaign, this host; the strict `--require-executed` re-run repr
 This is a new execution class for the corpus: **POSIX-native, no-container
 equivalence** — both arms run the host's own tools over identical planted
 inputs, and the artifact maps (including each fixture's declared literal
-outputs, membership-checked by the harness) agree byte for byte. The four
-native matches were reproduced across three campaign invocations, and the
+outputs, membership-checked by the harness) agree byte for byte. All four
+native matches reproduce across both post-drift campaign invocations (three
+of them already matched in campaign 1), and the
 `.nf`/`.smk` twins produce byte-identical artifacts to each other
 (`stats/sample1.stats.txt` `465a8426903b…`, `out/sample1.header.sam`
 `4eeb70df7164…` in both engines' arms). The docker-backed faidx match is a

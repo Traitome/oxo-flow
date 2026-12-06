@@ -1,3 +1,4 @@
+# EXPECT-ERROR: shadow
 # OPT-19 corpus expansion — upstream shape: per-rule `shadow:` directories
 # (pattern: community Snakefiles isolating tools that scatter dotfiles into
 # the workdir, e.g. the Snakemake docs' shadow tutorial for R/STAR wrappers;

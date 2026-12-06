@@ -1,3 +1,4 @@
+# EXPECT-ERROR: {params.leading}
 # OPT-19 corpus expansion — upstream shape: `{params.*}` placeholders inside
 # `shell:` bodies (pattern: real Snakefiles read per-rule params in the shell
 # command, e.g. the snakemake-wrappers style `params: extra=""` +

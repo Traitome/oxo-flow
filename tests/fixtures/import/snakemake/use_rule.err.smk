@@ -1,3 +1,4 @@
+# EXPECT-ERROR: use rule
 # OPT-19 corpus expansion — upstream shape: `use rule ... from <module>` (the
 # Snakemake 5.10+ module system real pipelines use to reuse rules across
 # files with wildcards appended, e.g. the Snakemake docs' multi-file example

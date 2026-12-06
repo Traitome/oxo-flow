@@ -1,3 +1,4 @@
+// EXPECT-ERROR: changes failure propagation
 // Derived fixture — upstream shape: the `errorStrategy 'ignore'` directive
 // some community Nextflow pipelines carry on optional-QC processes (pattern:
 // nf-core subworkflows and community pipelines marking non-critical steps;

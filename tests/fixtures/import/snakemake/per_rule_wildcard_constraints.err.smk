@@ -1,3 +1,4 @@
+# EXPECT-ERROR: wildcard_constraints
 # OPT-19 corpus expansion — upstream shape: per-rule `wildcard_constraints:`
 # inside a rule body (pattern: community Snakefiles pinning a constraint for
 # one rule's wildcard, e.g. the Snakemake docs' first-example tutorial adds

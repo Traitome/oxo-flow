@@ -1,3 +1,4 @@
+# EXPECT-ERROR: checkpoints are dynamic
 # OPT-19 corpus expansion — upstream shape: Snakemake `checkpoint` rules that
 # re-evaluate downstream inputs after each run (pattern: the Snakemake docs'
 # GATK Best Practices tutorial checkpoint example, used by real pipelines for

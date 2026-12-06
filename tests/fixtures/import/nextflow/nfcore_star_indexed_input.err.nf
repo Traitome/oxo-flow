@@ -1,3 +1,4 @@
+// EXPECT-ERROR: indexed input reference
 // Derived fixture — upstream shape: nf-core/modules modules/nf-core/star/align
 // main.nf (https://github.com/nf-core/modules/blob/master/modules/nf-core/star/align/main.nf,
 // retrieved 2026-12-06). OPT-19 corpus expansion: a REJECTED out-of-subset
