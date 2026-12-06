@@ -239,10 +239,16 @@ pub fn extract_dry_run_preview(log: &str) -> Option<serde_json::Value> {
     // Back up to the enclosing '{' of the JSON document.
     let object_start = log[..start].rfind('{')?;
     let tail = &log[object_start..];
-    // Grow the slice until serde accepts it (handles nested braces).
+    // Grow the slice until serde accepts it (handles nested braces). Only
+    // slice at char boundaries: the growing index crosses multi-byte UTF-8
+    // characters inside the document, and `&tail[..end]` mid-char panics
+    // (issue #1534). A non-boundary parse could never succeed anyway, so
+    // skipping it keeps the contract — the preview is a prefix of `tail`,
+    // just shortened by up to three bytes.
     let mut end = 1;
     while end <= tail.len() {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&tail[..end])
+        if tail.is_char_boundary(end)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&tail[..end])
             && value.get("checkpoint_preview").is_some()
         {
             return Some(value);
@@ -2427,6 +2433,29 @@ mod preview_tests {
         let log = "{\"checkpoint_preview\":{\"summary\":{\"will_run\":1,\"will_skip\":0,\"protected_outside\":0},\"plan\":[{\"name\":\"a\",\"status\":\"run-never-completed\",\"cascaded_from\":null}],\"cascade_chains\":[]},\"command\":\"dry-run\",\"execution_order\":[\"a\"]}";
         let preview = extract_dry_run_preview(log).expect("nested preview must parse");
         assert_eq!(preview["command"], "dry-run");
+    }
+
+    #[test]
+    fn handles_multibyte_characters_inside_the_preview_window() {
+        // Issue #1534: a warn-class metadata finding whose suggestion
+        // carries an em-dash (3 UTF-8 bytes) lands inside the scanned
+        // document; the byte-by-byte growth crossed the middle of the char
+        // and panicked on `&tail[..end]` — on the terminal-row write path.
+        // The slice must only be taken at char boundaries, so the preview
+        // survives with its content intact.
+        let log = "{\"checkpoint_preview\":{\"summary\":{\"will_run\":1,\"will_skip\":0},\"plan\":[],\"findings\":[{\"code\":\"META-002\",\"message\":\"duplicate row\",\"suggestion\":\"merge or remove the duplicate row — the last one silently wins\"}]},\"execution_order\":[\"a\"]}\n";
+        let preview =
+            extract_dry_run_preview(log).expect("preview with multi-byte char must parse");
+        assert_eq!(
+            preview["checkpoint_preview"]["findings"][0]["suggestion"],
+            "merge or remove the duplicate row — the last one silently wins"
+        );
+        // JSON string escapes stay decoded: the returned text is valid
+        // UTF-8 carrying the original em-dash.
+        let suggestion = preview["checkpoint_preview"]["findings"][0]["suggestion"]
+            .as_str()
+            .unwrap();
+        assert!(suggestion.contains('\u{2014}'));
     }
 
     /// The workdir is rule-writable: a planted symlink at the final preview
