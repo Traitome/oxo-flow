@@ -85,7 +85,11 @@ A campaign that must not spend an ambient agent token pins
 --creds-from config. Arm A speaks the Anthropic Messages protocol for a
 claude provider and an OpenAI-compatible chat-completions protocol for
 openai/deepseek/ollama; --arm-a-protocol can pin either explicitly. The
-bare Arm A prompt itself is unchanged by the protocol switch.
+bare Arm A prompt itself is unchanged by the protocol switch. Since
+OPT-12 (#1520) every arm runs the SAME frozen output budget
+(``frozen_output_budget()`` — the historical 8192-for-Arm-A asymmetry is
+removed), and each arm's temperature is a declared constant: Arm A pins 0,
+Arms B/C inherit the provider default.
 """
 
 from __future__ import annotations
@@ -1020,6 +1024,44 @@ def build_child_env(creds: dict) -> dict[str, str]:
 ARMS = ("unconstrained", "syntax-only", "full-contract")
 
 
+# OPT-12 (#1520): per-arm sampling parameters, DECLARED per arm instead of
+# inherited by accident.
+#
+# Output budget — ONE pre-registered value for every arm. The engine arms
+# (B/C) inherit ``OXO_FLOW_AI_MAX_TOKENS`` from the operator environment
+# (frozen at 16384 by the campaign pre-registration and verified against
+# ``statistical_report.FROZEN_BUDGET_ENV`` at analysis time); Arm A's direct
+# API call historically hardcoded 8192, an output-budget asymmetry the v3
+# report did not disclose. ``frozen_output_budget()`` derives Arm A's budget
+# from that same frozen constant, so the two arms cannot drift apart without
+# the analysis gate failing too.
+#
+# Temperature — Arm A pins 0.0 (a deliberate determinism choice, kept);
+# Arms B/C run the engine CLI, which sends no temperature field, so they
+# inherit the provider's server-side default. That asymmetry is disclosed in
+# the v3 report's post-hoc addendum and stays an explicit, per-arm constant.
+ENGINE_ARM_SAMPLING = {
+    "max_tokens_env": "OXO_FLOW_AI_MAX_TOKENS",
+    "temperature": None,  # engine CLI sends no temperature → provider default
+}
+ARM_A_TEMPERATURE = 0.0
+ARM_B_C_TEMPERATURE = ENGINE_ARM_SAMPLING["temperature"]
+
+
+def frozen_output_budget() -> int:
+    """The ONE pre-registered output-token budget shared by every arm.
+
+    Single source: the frozen engine budget
+    (``statistical_report.FROZEN_BUDGET_ENV["OXO_FLOW_AI_MAX_TOKENS"]``),
+    imported lazily to mirror this module's cycle-avoidance convention
+    (statistical_report imports run_eval inside its functions too). Never
+    retype the number at a call site; a budget change is a pre-registration
+    change to FROZEN_BUDGET_ENV and moves both arms together.
+    """
+    import statistical_report
+    return int(statistical_report.FROZEN_BUDGET_ENV["OXO_FLOW_AI_MAX_TOKENS"])
+
+
 def template_command(variant: str, intent: str, run_dir: Path, binary: str,
                      args) -> list[str]:
     """Engine argv for Arms B/C. Arm C adds the contract-feedback toggle.
@@ -1067,7 +1109,10 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
             f"## User Request\nGenerate a .oxoflow pipeline for: {intent}\n\n"
             "## Task\nGenerate the optimized .oxoflow TOML configuration now. "
             "Output inside ```toml fences.",
-            max_tokens=8192, timeout=args.timeout,
+            # OPT-12 (#1520): the same frozen budget the engine arms run
+            # under, and an explicitly declared per-arm temperature.
+            max_tokens=frozen_output_budget(), timeout=args.timeout,
+            temperature=ARM_A_TEMPERATURE,
         )
         meta["protocol"] = protocol
         meta["generation_path"] = "direct"
@@ -1716,6 +1761,19 @@ def main() -> None:
         "cell_plan_sha256": cell_plan_digest(cells),
         "budget_env": {key: os.environ[key] for key in BUDGET_ENV_VARS
                        if os.environ.get(key)},
+        # OPT-12 (#1520): the per-arm sampling budget/temperature as actually
+        # applied, so a dataset self-describes the surface the v3 A-arm
+        # headline bundles instead of re-deriving it from harness source.
+        # Additive and informational — the analysis gate reads budget_env
+        # only. OPT-11's integrity summary should carry this block forward.
+        "arm_sampling": {
+            "unconstrained": {
+                "max_tokens": frozen_output_budget(),
+                "temperature": ARM_A_TEMPERATURE,
+            },
+            "syntax-only": dict(ENGINE_ARM_SAMPLING),
+            "full-contract": dict(ENGINE_ARM_SAMPLING),
+        },
         "default_model": default_model,
         "max_retries": args.max_retries,
         "seeds": args.seeds,
