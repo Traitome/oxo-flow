@@ -101,8 +101,11 @@ MATCHED verdict.
 
 ## 5. Confusion matrix and per-case table
 
-Headline (current corpus, measured 2026-11-29): **MATCHED 8 / DRIFTED 0 / IMPORTER-REJECTED 19 / NOT-ATTEMPTED 0** over a corpus of 27. The
-machine-readable summary written by the harness is
+Headline (current corpus, measured 2026-12-06 after the OPT-19 #1520
+expansion): **MATCHED 23 / DRIFTED 0 / IMPORTER-REJECTED 30 / NOT-ATTEMPTED 0** over a corpus of 53
+(`data/import-declared-equivalence-2026-12-06.json`; the expansion record is
+`transpiler-corpus-expansion-2026-12-06.md`). The previous snapshot
+(2026-11-29) recorded **MATCHED 8 / DRIFTED 0 / IMPORTER-REJECTED 19 / NOT-ATTEMPTED 0** over a corpus of 27 in
 `data/import-declared-equivalence-2026-11-29.json`; it records the run command
 (including the real `--strict` flag), commit, binary SHA-256/version, and the
 git dirty/untracked state, and `make claims-check` asserts these docs match
@@ -218,7 +221,7 @@ container host, and a second independent derivation of the truth table.
 | :--- | :--- |
 | Harness (bash) | `scripts/import-equivalence.sh` |
 | Corpus runner (python) | `scripts/import_equivalence_run.py` |
-| Machine-readable current summary | `docs/superpowers/audits/data/import-declared-equivalence-2026-11-29.json` |
+| Machine-readable current summary | `docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json` (2026-11-29 snapshot: `data/import-declared-equivalence-2026-11-29.json`) |
 | Truth table (author-written) | `scripts/import_equivalence_expectations.py` |
 | Corpus | `tests/fixtures/import/nextflow/*.nf`, `tests/fixtures/import/snakemake/*.smk` |
 | Importer | `crates/oxo-flow-core/src/transpile/{nextflow,snakemake,mod}.rs` |

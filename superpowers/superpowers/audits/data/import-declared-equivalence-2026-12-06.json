@@ -1,0 +1,347 @@
+{
+  "accepted": 23,
+  "binary": "target/debug/oxo-flow",
+  "binary_sha256": "3f64fb5f8b7681b5d69374fea92cc5a2a1ab8fc20b331a6ff2da0ee96b924a55",
+  "binary_version": "oxo-flow 0.32.0",
+  "cases": [
+    {
+      "arm": "rejected",
+      "case": "nextflow/bare_glob_output.err.nf",
+      "detail": "bare glob output `*.bam` not anchored to an input variable",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/channel_operator.err.nf",
+      "detail": "unsupported channel expression `.map { it }`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/dynamic_container.err.nf",
+      "detail": "dynamic `container \"${params.container}\"`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/include.err.nf",
+      "detail": "cross-file `include { FASTQC } from './modules/fastqc'`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/mixed_outputs.err.nf",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_bcftools_chain.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/nfcore_dynamic_conda.err.nf",
+      "detail": "dynamic conda spec referencing the nf-core per-module environment.yml",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/nfcore_error_strategy_ignore.err.nf",
+      "detail": "`errorStrategy 'ignore'` changes failure propagation in a way oxo-flow cannot express per rule",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_faidx.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_hpc_modules.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_module.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_multiqc.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/nfcore_params_interpolation.err.nf",
+      "detail": "dynamic CPU expression `cpus \"${params.thread_set}\"` is not an integer literal",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_samtools_flagstat.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/nfcore_star_indexed_input.err.nf",
+      "detail": "indexed input reference `${reads[0]}` is not supported",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/nfcore_store_dir.err.nf",
+      "detail": "`storeDir` changes execution semantics",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/nfcore_stub_env.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/posix_stats.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/rnaseq.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/rnaseq_nf_interpolation.err.nf",
+      "detail": "unresolved Nextflow interpolation for a bare-valued metadata field",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/samtools_sort.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "nextflow/samtools_view_header.ok.nf",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "nextflow/standalone_module.err.nf",
+      "detail": "module `path reads` never invoked in a `workflow { }`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/checkpoint.err.smk",
+      "detail": "Snakemake checkpoints are dynamic and cannot be translated",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/conda_chain_resources.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/configfile.err.smk",
+      "detail": "`configfile:` is a global Snakemake directive that changes which rules run",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/directory.err.smk",
+      "detail": "`directory(...)` artifact",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/dynamic_input.err.smk",
+      "detail": "`lambda wildcards:` dynamic input/output",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/envvars_names_only.err.smk",
+      "detail": "cannot parse envvars entry \u2014 expected `<NAME>: <value>` (the documented Snakemake names-only `envvars:` syntax; defect D3)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/expand.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/expand_fan_in.err.smk",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/hpc_envmodules.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/include.err.smk",
+      "detail": "global `include:` directive",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/mixed_outputs.err.smk",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/multiext_output.err.smk",
+      "detail": "cannot parse input/output declaration `multiext(...)`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/params.err.smk",
+      "detail": "`params:` block",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/per_rule_wildcard_constraints.err.smk",
+      "detail": "per-rule Snakemake `wildcard_constraints:` is not supported by the importer",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/posix_stats.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/protected_ancient.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/rnaseq.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/rseqc_stat.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/rules_output_fan_in.err.smk",
+      "detail": "mixed wildcard/constant outputs (fan-in collision)",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/run_body.err.smk",
+      "detail": "`run:` body",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/samtools_index.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/samtools_view_header.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/script_directive.err.smk",
+      "detail": "Snakemake `script:` is not supported by the importer",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/shadow.err.smk",
+      "detail": "Snakemake `shadow:` is not supported by the importer",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/shell_params_placeholder.err.smk",
+      "detail": "shell references `{params.leading}`, which depends on Snakemake's runtime object model",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/singularity_container.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/temp_chain.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "supported",
+      "case": "snakemake/training_faidx.ok.smk",
+      "detail": "",
+      "verdict": "matched"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/unpack_input.err.smk",
+      "detail": "dynamic input/output `unpack(get_fq)`",
+      "verdict": "importer-rejected"
+    },
+    {
+      "arm": "rejected",
+      "case": "snakemake/use_rule.err.smk",
+      "detail": "`use rule ... from ...` is a global Snakemake directive that changes which rules run",
+      "verdict": "importer-rejected"
+    }
+  ],
+  "command": "scripts/import-equivalence.sh --bin target/debug/oxo-flow --json docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json --strict",
+  "commit": "eae90a9092e7acd0f3d05880e3b8632f12486d71",
+  "drifted": 0,
+  "fixture_count": 53,
+  "fixture_root": "tests/fixtures/import",
+  "format": "oxo-flow.import-declared-equivalence/v1",
+  "generated_at": "2026-12-06T14:27:15Z",
+  "git_clean": true,
+  "git_dirty": false,
+  "git_untracked": 0,
+  "host": {
+    "machine": "arm64",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "python": "3.12.4"
+  },
+  "issue": 1165,
+  "matched": 23,
+  "not_attempted": 0,
+  "rejected": 30,
+  "strict": true,
+  "unexpected": 0
+}

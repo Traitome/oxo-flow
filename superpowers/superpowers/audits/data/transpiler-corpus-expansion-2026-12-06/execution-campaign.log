@@ -1,0 +1,43 @@
+# import-execution-equivalence corpus run
+# binary:       <REPO_ROOT>/target/debug/oxo-flow
+# fixture root: <REPO_ROOT>/tests/fixtures/import
+# date:         2026-12-06T18:57:45Z
+# (report-only; pass --strict to fail on drift for executed fixtures,
+#  or --require-executed to fail on an all-SKIPPED run)
+
+# import-execution-equivalence run
+# fixtures are enumerated from import_equivalence_expectations.py
+
+RESULT	nextflow/nfcore_bcftools_chain.ok.nf	SKIPPED	imported arm: exit 1: Error: failed to expand wildcard rules
+RESULT	nextflow/nfcore_faidx.ok.nf	MATCHED	artifact sets agree
+RESULT	nextflow/nfcore_hpc_modules.ok.nf	SKIPPED	no execution environment: missing modules (HPC modules)
+RESULT	nextflow/nfcore_module.ok.nf	SKIPPED	source arm: exit 1: Error nfcore_module.ok.nf:33:17: Unexpected character: '$'
+RESULT	nextflow/nfcore_multiqc.ok.nf	SKIPPED	imported arm: exit 1: Error: failed to expand wildcard rules
+RESULT	nextflow/nfcore_samtools_flagstat.ok.nf	SKIPPED	imported arm: exit 1: Error: failed to expand wildcard rules
+RESULT	nextflow/nfcore_stub_env.ok.nf	SKIPPED	source arm: exit 1: Error nfcore_stub_env.ok.nf:29:5: Unrecognized process directive `env`
+RESULT	nextflow/posix_stats.ok.nf	MATCHED	artifact sets agree
+RESULT	nextflow/rnaseq.ok.nf	SKIPPED	source arm: exit 1: [ERROR] ERROR ~ Error executing process > 'TRIM (1)'
+RESULT	nextflow/samtools_sort.ok.nf	SKIPPED	imported arm: exit 1: Error: failed to expand wildcard rules
+RESULT	nextflow/samtools_view_header.ok.nf	MATCHED	artifact sets agree
+RESULT	snakemake/conda_chain_resources.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.6yurug/snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk", line 7:
+RESULT	snakemake/expand.ok.smk	SKIPPED	no execution environment: missing modules (HPC modules)
+RESULT	snakemake/hpc_envmodules.ok.smk	SKIPPED	no execution environment: missing modules (HPC modules)
+RESULT	snakemake/posix_stats.ok.smk	MATCHED	artifact sets agree
+RESULT	snakemake/protected_ancient.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.6yurug/snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk", line 8:
+RESULT	snakemake/rnaseq.ok.smk	SKIPPED	source arm: exit 1: WorkflowError:
+RESULT	snakemake/rseqc_stat.ok.smk	SKIPPED	source arm: exit 1: WorkflowError:
+RESULT	snakemake/samtools_index.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.6yurug/snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk", line 6:
+RESULT	snakemake/samtools_view_header.ok.smk	MATCHED	artifact sets agree
+RESULT	snakemake/singularity_container.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.6yurug/snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk", line 13:
+RESULT	snakemake/temp_chain.ok.smk	SKIPPED	source arm: exit 1: WildcardError in rule all in file "<WORK_DIR>/import-execution.6yurug/snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk", line 7:
+RESULT	snakemake/training_faidx.ok.smk	SKIPPED	no execution environment: missing singularity
+
+EXECUTION-EQUIVALENCE TALLY (fixtures=23)
+  executed    : 5
+  skipped     : 18
+  matched     : 5
+  drifted     : 0
+  no_artifacts: 0
+
+{"EXECUTED": 5, "SKIPPED": 18, "MATCHED": 5, "DRIFTED": 0, "NO_ARTIFACTS": 0}
+RECORDS	<REPO_ROOT>/docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign-records.json

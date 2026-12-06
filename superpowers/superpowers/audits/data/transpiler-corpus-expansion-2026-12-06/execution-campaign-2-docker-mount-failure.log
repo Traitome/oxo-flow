@@ -1,0 +1,35 @@
+# Campaign-2 docker-mount failure — raw evidence (2026-12-06)
+# The campaign-2 harness log itself was overwritten by campaign 3; this is the
+# exact-command reproduction captured at the time (same fixture, same host,
+# same pinned image, staged under /var/folders).
+#
+# command:
+#   cd <tmp>/nextflow_nfcore_faidx_src && NXF_OPTS=-Xmx1g nextflow run nfcore_faidx.ok.nf \
+#     -with-docker -ansi-log false -work-dir work
+# (TMPDIR pointed at $HOME but BSD mktemp -d without a template ignored it)
+
+--- nextflow console (tail) ---
+[PIPELINE] nfcore_faidx.ok.nf | profile=standard
+[WORKDIR] <TMP_DIR>
+[PROCESS 59/d4a310] SAMTOOLS_FAIDX (genome.fna)
+[ERROR] ERROR ~ Error executing process > 'SAMTOOLS_FAIDX (genome.fna)'
+Caused by:
+  Process `SAMTOOLS_FAIDX (genome.fna)` terminated with an error exit status (1)
+Command executed:
+  samtools \
+      faidx \
+      genome.fna \
+Command exit status:
+  1
+Command output:
+  (empty)
+Command error:
+  WARNING: The requested image's platform (linux/amd64) does not match the detected host platform (linux/arm64/v8) and no specific platform was requested
+  /bin/bash: .command.sh: No such file or directory
+Work dir:
+  <TMP_DIR>
+Container:
+
+--- container .command.err ---
+WARNING: The requested image's platform (linux/amd64) does not match the detected host platform (linux/arm64/v8) and no specific platform was requested
+/bin/bash: <TMP_DIR>/.command.sh: No such file or directory
