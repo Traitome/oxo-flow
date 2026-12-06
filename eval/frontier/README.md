@@ -142,6 +142,24 @@ without any provider call: it passes (a) and (b), and fails only (c).
 - **Provider/model identity.** The resolved model may be an endpoint alias, and
   Arms B/C inherit the engine's `[ai] temperature`; see the limitations below.
 
+### Measured layer redundancy and the ground-truth plan
+
+The v3 campaign measured how little discriminating work some layers do:
+layer (b) equals layer (a) for every arm, the guard (c) blocked exactly
+1 B / 0 C cell, and layer (d) is satisfied by a comment or `echo` naming
+the keyword (the `shell_only_skeleton` control above). The layers are kept
+— two campaigns are not enough evidence to delete cheap guards — and the
+full numbers, the corrected status of the historical v1 `wgbs-bismark`
+counterexample (fixed in v2, absent from v3), and the keep decision are
+documented in `docs/guide/src/reference/ai-eval.md` ("Cumulative judge
+layers"). The deterministic outcome the product guarantees (parse /
+`validate` TYPE-001 / plan admission E005) is pinned separately by the
+provider-free `contract_controls/` corpus (`test_contract_controls.py`),
+and the execution-verified secondary outcome that would eventually give
+the text layers a ground truth is pre-registered, unexecuted, and
+cost-bounded in
+[`EXECUTION_LAYER_PREREGISTRATION.md`](EXECUTION_LAYER_PREREGISTRATION.md).
+
 ### Negative-control corpus
 
 Provider-free hand-written controls under

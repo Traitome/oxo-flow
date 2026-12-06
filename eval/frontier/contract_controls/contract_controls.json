@@ -1,0 +1,56 @@
+{
+  "description": "Curated contract controls for the engine outcome surface (issue #1520 OPT-13). One known-good workflow plus one known-bad fixture per concrete failure class the product actually guarantees against: syntax (TOML parse), types (blocking BioType TYPE-001 SAM->BAM edge mismatch), and plan admission (E005 undefined {config.<key>} reference). The committed verdicts were recorded from a real engine binary via `validate --json` / `dry-run --json`; test_contract_controls.py re-runs both surfaces when a binary is available and fails on drift. This is a living regression corpus, not frozen campaign evidence: unlike the negative-controls corpus it pins no campaign numbers, so fixture amendments may update this manifest together with the recorded verdicts in the same change.",
+  "outcome_surface": [
+    "validate --json (exit + errors[].code)",
+    "dry-run --json (plan-time admission exit)"
+  ],
+  "recorded_with": {
+    "engine_version": "oxo-flow 0.32.0",
+    "binary_sha256": "sha256:3334c5795a792d5747005ff22c2232f4444d1c604290af175d0acf099f95a36e",
+    "git_sha": "01765bf1"
+  },
+  "controls": [
+    {
+      "file": "good_minimal.oxoflow",
+      "class": "known-good",
+      "why": "A valid minimal single-rule pipeline: parse, validate (no blocking TYPE-*/SCI-*/E-codes), and plan admission all pass.",
+      "expected": {
+        "validate": { "exit": 0, "codes": [] },
+        "dry-run": { "exit": 0 }
+      }
+    },
+    {
+      "file": "syntax_parse_error.oxoflow",
+      "class": "syntax",
+      "why": "An unterminated [workflow table header: the structural floor rejects the file before any semantic check.",
+      "expected": {
+        "validate": { "exit": 1, "codes": ["PARSE"] },
+        "dry-run": { "exit": 1 }
+      }
+    },
+    {
+      "file": "types_sam_bam_mismatch.oxoflow",
+      "class": "types",
+      "why": "A typed edge whose producer declares SAM and consumer declares BAM over a .bam file: the canonical blocking TYPE-001 violation (the same shape the Arm C contract-feedback closure feeds back).",
+      "expected": {
+        "validate": { "exit": 1, "codes": ["TYPE-001"] },
+        "dry-run": { "exit": 1 }
+      }
+    },
+    {
+      "file": "plan_admission_undefined_config.oxoflow",
+      "class": "plan-admission",
+      "why": "A rule shell referencing {config.no_such_key}, which no [config] table defines: the plan-time admission gate (E005) rejects the workflow before the DAG builds.",
+      "expected": {
+        "validate": { "exit": 1, "codes": ["E005"] },
+        "dry-run": { "exit": 1 }
+      }
+    }
+  ],
+  "corpus_sha256": {
+    "good_minimal.oxoflow": "998ec1ee559c1a19bf2d8394bd25c785934c7fa943bf3b1d36095fd517f0417b",
+    "plan_admission_undefined_config.oxoflow": "5b6ad6bc1a33e45229f18404949fa8e14f7a5e52b916a764b8ee8bed1f64943f",
+    "syntax_parse_error.oxoflow": "11898c03c9424a093320465c24bb2a86a5c9b9a1f2c0adeed317f84a73519dc9",
+    "types_sam_bam_mismatch.oxoflow": "0aaf7d435195ea1c0e510941644d4b61acc0e9315fa789772caf90dd32d29a52"
+  }
+}

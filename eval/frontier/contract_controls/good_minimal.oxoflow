@@ -1,0 +1,7 @@
+[workflow]
+name = "contract-good"
+
+[[rules]]
+name = "r"
+output = ["a.txt"]
+shell = "echo hi"
