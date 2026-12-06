@@ -23,6 +23,9 @@
 //!   A requested-but-unavailable mode FAILS THE SPAWN with a structured
 //!   message naming the host prerequisite — it never silently degrades to
 //!   an unisolated run.
+//! - `cgroupv2-uid` = the cgroup v2 + per-run uid composition (issue #1520
+//!   OPT-20), parsed here and CONFIGURED by [`crate::cgroup_uid`]; this
+//!   module refuses to configure it with the namespace wrapper.
 //! - Any other value (including a non-UTF-8 value) is a configuration error
 //!   and also fails the spawn.
 //! - Local-only: cluster/remote runs execute on another host and are not

@@ -2400,8 +2400,10 @@ stay writable; a granted
 same-uid channel across all runs; git-based remote `[[include]]` needs
 `OXO_FLOW_MODULE_CACHE` set and may still fail reading the operator's
 `~/.gitconfig` (vendored includes are the sandboxed pattern); per-run uid
-isolation via dedicated accounts (`sudo`-prefixed spawns) and per-tenant
-containers remain deployment modes, not enforced features. Remote (cluster)
+isolation via dedicated OS accounts (`sudo`-prefixed spawns) and per-tenant
+containers remain deployment modes, not enforced features (the opt-in
+`cgroupv2-uid` prototype now leases a per-run uid from a reserved pool —
+see its section and residuals). Remote (cluster)
 runs execute on the cluster host under the cluster's own controls, outside
 this boundary.
 
@@ -2424,8 +2426,13 @@ independent, opt-in boundary for **local** web-spawned runs:
   preserved:
   `unshare` exits with the CLI's status, so run outcomes are recorded
   exactly as before;
-- any other value — a configuration error that **fails the spawn** (a typo
-  never silently disables the requested isolation).
+- `cgroupv2-uid` — the cgroup v2 + per-run uid composition described in
+  [Per-run cgroup + uid composition](#per-run-cgroup--uid-composition-prototype)
+  (Linux, root server; mutually exclusive with `userns` by construction —
+  one value selects one mode);
+- any other value (including unrecognized strings) — a configuration error
+  that **fails the spawn** (a typo never silently disables the requested
+  isolation).
 
 **Fail-closed availability.** The mode is probed before use with the exact
 wrapper argv (`… --kill-child=SIGTERM -- true`, the same shape a run uses)
@@ -2492,8 +2499,8 @@ namespace.
 OPT-20, a **prototype** pending security review): instead of namespaces it
 composes a **per-run cgroup v2**, a **per-run dedicated uid**, and
 **workdir/tmpdir confinement**. It closes dimensions the two modes above
-leave open — memory-charge partitioning, per-tenant process budgets, and
-cross-tenant filesystem separation — under an explicit privilege contract.
+leave open — memory-charge partitioning, per-run process budgets, and
+cross-tenant WORKDIR separation — under an explicit privilege contract.
 
 **How a run is isolated.** The server (running as root) leases a numeric
 uid from `OXO_FLOW_RUN_UID_POOL` (e.g. `24000-24015`), creates a cgroup
@@ -2532,15 +2539,19 @@ leaks):
   32 MiB `memory.max` is OOM-killed inside its own cgroup
   (`memory.events` records `oom_kill`), while a concurrent tenant's run
   completes untouched;
-- **cross-tenant filesystem denial**: tenant A cannot list or read tenant
-  B's workdir (the `0700` top-level gate with a distinct uid);
+- **cross-tenant workdir denial**: tenant A cannot list or read tenant
+  B's WORKDIR (the `0700` top-level gate with a distinct uid). This is a
+  workdir boundary, not general filesystem confinement: the run uid
+  retains normal host DAC, see the residuals below;
 - **cross-tenant signal denial**: `kill -0` on the other tenant's live
   process and on the server is denied (the kernel's uid check);
-- **per-tenant process budget**: `RLIMIT_NPROC` is counted per real uid, so
-  with distinct run uids each tenant gets its own process budget (the
-  cgroup `pids.max` carries the same number);
-- **scratch confinement**: `/tmp` sharing is closed — the run's
-  `HOME`/`TMPDIR` live inside its own confined workdir;
+- **per-run process budget**: `RLIMIT_NPROC` is counted per real uid, so
+  with distinct run uids each RUN gets its own process budget (the cgroup
+  `pids.max` carries the same number);
+- **per-run scratch/home**: the run's `HOME`/`TMPDIR` live inside its own
+  confined workdir. This does NOT close shared `/tmp` for paths the run
+  names explicitly — world-writable sticky `/tmp` remains subject to
+  normal host DAC (see residuals);
 - **teardown**: cancel (root may signal any uid) kills the group, the
   lease guard drains the cgroup (`cgroup.kill` on kernel 5.14+, per-pid
   SIGKILL fallback), removes it, restores the workdir ownership, and
@@ -2591,6 +2602,19 @@ the remote host's controls.
   `OXO_FLOW_CGROUP_SWAP_MAX` is set (`0` = hard-OOM at `memory.max`;
   measured on the validation host, whose 6 GiB of swap turned a 128 MiB
   spike under a 32 MiB cap into swap-out instead of an OOM kill);
+- the filesystem claim is scoped to OTHER TENANTS' WORKDIRS. The run uid
+  keeps normal host DAC and can still read anything that DAC permits:
+  other tenants' uploaded originals whose mode is world/group-readable
+  (`0755`/`0644`), `/proc/<pid>/cmdline` of same-readable processes, the
+  server's SQLite database file when its mode/ownership allows, shared
+  sticky `/tmp` files, and the rest of the host filesystem. No general
+  filesystem confinement is claimed for this mode (use the Landlock mode,
+  one mode at a time, for kernel-enforced path denial);
+- the setup/teardown path refuses symlinked or non-directory workdir
+  targets and applies ownership through `O_NOFOLLOW|O_DIRECTORY`
+  descriptors (a tenant-planted `.run-home`/`.run-tmp` symlink, or a
+  userns predecessor replacing the whole workdir with a symlink, refuses
+  the spawn instead of redirecting a root chown);
 - files the run created keep the run uid after teardown (they show
   numerically in `ls`; the server manages them as root);
 - already-open inherited file descriptors (the execution-log handle) stay

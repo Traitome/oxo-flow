@@ -21,6 +21,8 @@
 //! | `RLIMIT_NPROC` inheritance | `ulimit -u` | the configured knob (now per-tenant: each uid's own budget) |
 //! | Exit-code wrapper | run whose CLI exits 7 | run recorded `failed` |
 //! | Fail-closed refusal | unusable `OXO_FLOW_CGROUP_ROOT` | run failed, reason logged, no CLI executed, quota released |
+//! | Symlink-planted retry (BLOCKER B1) | rule plants `.run-home -> /etc`; retry re-runs setup as root | retry refused, `/etc` untouched, no CLI executed |
+//! | Symlinked workdir top-level | userns-predecessor case: workdir replaced by `-> /etc` | retry refused, `/etc` untouched |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -110,6 +112,14 @@ fn passwd_has_any(range: (u32, u32)) -> bool {
             .and_then(|f| f.trim().parse::<u32>().ok())
             .is_some_and(|uid| uid >= range.0 && uid <= range.1)
     })
+}
+
+/// `(uid, gid, mode)` of a host path — used to prove a refused setup left
+/// a sensitive path untouched.
+fn host_state(path: &std::path::Path) -> (u32, u32, u32) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::metadata(path).expect("host path stat");
+    (meta.uid(), meta.gid(), meta.permissions().mode() & 0o7777)
 }
 
 fn server_uid() -> String {
@@ -208,6 +218,12 @@ if [ "${RB01U_ALLOC:-0}" = "1" ]; then
   wait "$child"
   echo "child-exit: $?" >> "$res"
   echo "oom-kills: $(awk -F' ' '$1=="oom_kill" {print $2}' "/sys/fs/cgroup$cgself/memory.events" 2>/dev/null)" >> "$res"
+fi
+
+if [ "${RB01U_PLANT_HOME_SYMLINK:-0}" = "1" ]; then
+  # Tenant-planted symlink inside the workdir it owns: a retry re-runs
+  # setup as ROOT on this tree, and a naive chown would follow it.
+  rm -rf "$dir/.run-home" && ln -s /etc "$dir/.run-home" || exit 1
 fi
 
 if [ -n "${RB01U_SLEEP_MARKER:-}" ]; then
@@ -330,6 +346,30 @@ async fn post_cancel(app: &axum::Router, token: &str, run_id: &str) -> (StatusCo
     )
 }
 
+async fn post_retry(app: &axum::Router, token: &str, run_id: &str) -> (StatusCode, Value) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/runs/{run_id}/retry"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .expect("router response");
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .expect("body bytes");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
 async fn wait_terminal(run_id: &str, secs: u64) -> String {
     let pool = oxo_flow_web::infra::db::sqlite::pool();
     let deadline = Instant::now() + Duration::from_secs(secs);
@@ -410,7 +450,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -665,6 +705,96 @@ shell = "echo rb01c-probe"
         "the CLI's status must reach the web executor through the composition wrapper"
     );
     // SAFETY: the exit-code run is terminal.
+    unsafe { std::env::remove_var("RB01U_EXIT_CODE") };
+
+    // ── BLOCKER B1: a tenant-planted symlink must be refused on retry ────
+    // The stub (running as the run uid, inside the workdir it owns)
+    // replaces `.run-home` with a symlink to /etc and exits non-zero. The
+    // retry re-runs setup as ROOT on that same workdir; a chown that
+    // followed the symlink would hand /etc to the pool uid. Setup must
+    // refuse, no CLI may run, and /etc must be untouched.
+    let etc_before = host_state(std::path::Path::new("/etc"));
+    // SAFETY: the exit-code run is terminal; no spawn is mid-clone.
+    unsafe {
+        std::env::set_var("RB01U_PLANT_HOME_SYMLINK", "1");
+        std::env::set_var("RB01U_EXIT_CODE", "1");
+    }
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(status, StatusCode::OK, "plant run accepted: {body}");
+    let plant_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(
+        wait_terminal(&plant_id, 60).await,
+        "failed",
+        "the plant stub exits 1 after planting the symlink"
+    );
+    let plant_dir =
+        oxo_flow_web::workspace::get_run_directory(A_ID, &plant_id).expect("plant run dir");
+    let planted =
+        std::fs::symlink_metadata(plant_dir.join(".run-home")).expect("planted entry exists");
+    assert!(
+        planted.file_type().is_symlink(),
+        "the tenant-authored rule must have replaced .run-home with a symlink"
+    );
+    let results_before =
+        std::fs::read(plant_dir.join("probe-results.txt")).expect("plant probe results");
+    // SAFETY: the plant run is terminal; the retry must not re-plant.
+    unsafe { std::env::remove_var("RB01U_PLANT_HOME_SYMLINK") };
+    let (status, body) = post_retry(&app, A_TOKEN, &plant_id).await;
+    assert_eq!(status, StatusCode::OK, "retry accepted: {body}");
+    let retry_id = body["new_run_id"].as_str().expect("new_run_id").to_string();
+    assert_eq!(
+        wait_terminal(&retry_id, 60).await,
+        "failed",
+        "a retry whose workdir carries a planted .run-home symlink must fail closed"
+    );
+    let retry_log = std::fs::read_to_string(plant_dir.join("execution.log")).unwrap_or_default();
+    assert!(
+        retry_log.contains("symlink") && retry_log.contains("uid/cgroup isolation unavailable"),
+        "the refusal must name the symlinked target: {retry_log}"
+    );
+    assert_eq!(
+        host_state(std::path::Path::new("/etc")),
+        etc_before,
+        "the refused retry must not have chowned /etc"
+    );
+    assert_eq!(
+        std::fs::read(plant_dir.join("probe-results.txt")).expect("results still present"),
+        results_before,
+        "no CLI may execute when setup refuses the symlinked target"
+    );
+    eprintln!(
+        "RB01C symlink-retry (B1): run={retry_id} status=failed refused=true etc_untouched=true \
+         cli_executed=false"
+    );
+    // Leg B (setup contract): a userns predecessor (root inside its
+    // namespace, the server uid outside) can replace the WHOLE workdir with
+    // a symlink. The setup entry point must refuse it. Exercised directly:
+    // the executor's unrelated pre-spawn log write is outside this mode's
+    // contract and would touch the link target before setup runs.
+    {
+        let tmp = root.join("b1-symlink-workdir");
+        std::fs::create_dir_all(&tmp).expect("create workdir stand-in");
+        let link = root.join("b1-workdir-link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/etc", &link).expect("symlink workdir stand-in");
+        let err =
+            oxo_flow_web::cgroup_uid::configure_env("rb01c-b1-symlink", &link, 0, 0, false, false)
+                .expect_err("a symlinked workdir must be refused by setup");
+        assert!(
+            err.contains("symlink") && err.contains("workdir"),
+            "the refusal must name the symlinked workdir: {err}"
+        );
+        assert_eq!(
+            host_state(std::path::Path::new("/etc")),
+            etc_before,
+            "setup must not have touched /etc through the symlinked workdir"
+        );
+        std::fs::remove_file(&link).expect("remove workdir link");
+        let _ = std::fs::remove_dir(&tmp);
+        eprintln!("RB01C symlink-workdir (B1 leg B): refused=true etc_untouched=true");
+    }
+    // SAFETY: the plant/retry runs are terminal and the plant variable was
+    // already removed; clearing the exit code lets later legs complete.
     unsafe { std::env::remove_var("RB01U_EXIT_CODE") };
 
     // ── Memory-charge partitioning: A spikes, B is unaffected ────────────

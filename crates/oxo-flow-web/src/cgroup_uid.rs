@@ -98,6 +98,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(unix)]
+use std::ffi::CString;
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
 /// Operator knob (issue #1520 OPT-20): selects the cgroup v2 + per-run uid
 /// composition. Parsed by [`crate::userns::parse_isolation_mode`], which
 /// owns the single grammar for `OXO_FLOW_WEB_ISOLATION`.
@@ -242,31 +247,53 @@ impl CgroupUidPlan {
         // that exists on the filesystem.
         let path = std::ffi::CString::new(procs.as_os_str().as_encoded_bytes())
             .expect("cgroup.procs path is a kernel path, hence NUL-free");
-        // SAFETY: the closure runs in the child between fork and exec; it
-        // only calls open(2)/write(2)/close(2) (async-signal-safe) on the
-        // run cgroup's cgroup.procs with the pid it still holds, and
-        // touches no shared state. A failure fails the spawn.
+        // SAFETY: the closure runs in the child between fork and exec of a
+        // MULTI-THREADED server. It must not allocate (the allocator lock
+        // may be held by another thread at fork time — a lost lock hangs
+        // cmd.spawn() forever, stranding the run and defeating cancel), so
+        // the pid is formatted into a fixed stack buffer and written with
+        // raw write(2). Only open/write/close (async-signal-safe) and
+        // stack memory are used; a failure fails the spawn.
         unsafe {
             cmd.pre_exec(move || {
                 let fd = nix::libc::open(path.as_ptr(), nix::libc::O_WRONLY);
                 if fd < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                let pid = nix::libc::getpid();
-                let text = format!("{pid}\n").into_bytes();
+                let pid = nix::libc::getpid() as u64;
+                // Decimal digits, least-significant first, then reversed.
+                let mut digits = [0u8; 20];
+                let mut len = 0usize;
+                let mut value = pid;
+                loop {
+                    digits[len] = b'0' + (value % 10) as u8;
+                    len += 1;
+                    value /= 10;
+                    if value == 0 {
+                        break;
+                    }
+                }
+                let mut buf = [0u8; 24];
                 let mut written = 0usize;
-                while written < text.len() {
+                for i in (0..len).rev() {
+                    buf[written] = digits[i];
+                    written += 1;
+                }
+                buf[written] = b'\n';
+                written += 1;
+                let mut off = 0usize;
+                while off < written {
                     let n = nix::libc::write(
                         fd,
-                        text.as_ptr().add(written) as *const nix::libc::c_void,
-                        text.len() - written,
+                        buf.as_ptr().add(off) as *const nix::libc::c_void,
+                        written - off,
                     );
                     if n <= 0 {
                         let err = std::io::Error::last_os_error();
                         nix::libc::close(fd);
                         return Err(err);
                     }
-                    written += n as usize;
+                    off += n as usize;
                 }
                 nix::libc::close(fd);
                 Ok(())
@@ -342,14 +369,25 @@ impl CgroupUidPlan {
                     if std::time::Instant::now() >= deadline {
                         return std::fs::read_to_string(&procs)
                             .map(|t| t.trim().is_empty())
-                            .unwrap_or(true);
+                            .unwrap_or(false);
                     }
                     std::thread::sleep(TEARDRAIN_POLL);
                 }
-                // The cgroup is already gone (server raced an external
-                // cleanup) — treat as drained; the pool release below is
-                // still correct because nothing holds the uid.
-                Err(_) => return true,
+                // Only ENOENT means the cgroup is verifiably gone (removed
+                // out from under us): then nothing can hold the uid and it
+                // is safe to release. Any OTHER read error means the drain
+                // could not be verified — treat it as NOT drained so the
+                // uid is retained rather than reused under live processes.
+                Err(e) => {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        return true;
+                    }
+                    tracing::warn!(
+                        "cannot verify drain of {} ({e}); retaining the run uid",
+                        procs.display()
+                    );
+                    return false;
+                }
             }
         }
     }
@@ -362,7 +400,20 @@ impl CgroupUidPlan {
     /// them because it is root.
     #[cfg(unix)]
     fn restore_workdir(&self) {
-        restore_workdir_state(&self.workdir, self.workdir_restore);
+        // Retry/resume reuse a predecessor workdir: if a NEWER run already
+        // took it over (ownership is no longer this run's uid), restoring
+        // our recorded predecessor state would fight that run's setup. Skip
+        // the restore and leave the workdir to its current owner.
+        match workdir_owner_nofollow(&self.workdir) {
+            Some((owner, _gid)) if owner != self.uid => {
+                tracing::info!(
+                    "workdir {} is owned by uid {owner} (a newer run took it over); \
+                     skipping ownership restore for this run's teardown",
+                    self.workdir.display()
+                );
+            }
+            _ => restore_workdir_state(&self.workdir, self.workdir_restore),
+        }
     }
 }
 
@@ -751,7 +802,16 @@ fn prepare_delegation_root(root: &Path) -> Result<(), String> {
     write_cgroup_file(&root.join("cgroup.subtree_control"), &enable_root)?;
 
     // Scratch child: the exact shape a run cgroup uses.
-    let scratch = root.join(format!(".probe-{}", std::process::id()));
+    // Unique per attempt: concurrent first spawns (several runs racing the
+    // cache miss) must not collide on one probe directory.
+    let scratch = root.join(format!(
+        ".probe-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     std::fs::create_dir(&scratch)
         .map_err(|e| format!("creating probe cgroup {}: {e}", scratch.display()))?;
     let probe_result = (|| -> Result<(), String> {
@@ -909,8 +969,11 @@ pub fn configure_env(
     ))
 }
 
-/// The per-run host-state setup, in claim order. Every failure releases
-/// what it already claimed before returning.
+/// The per-run host-state setup, in claim order. Every knob is parsed
+/// BEFORE any host state is claimed (an invalid value never leaves an empty
+/// cgroup or a redirected workdir behind), and every ownership change goes
+/// through descriptor-based, symlink-refusing operations (BLOCKER B1).
+/// Every failure releases what it already claimed before returning.
 #[cfg(target_os = "linux")]
 fn setup_run(
     run_id: &str,
@@ -919,6 +982,7 @@ fn setup_run(
     memory_limit_mb: u64,
     nproc: u64,
 ) -> Result<CgroupUidPlan, String> {
+    // ── 1. Parse every knob first (nothing on the host is touched yet). ──
     let gid = crate::sandbox::env_utf8(RUN_GID_ENV)?
         .map(|v| {
             v.trim()
@@ -927,8 +991,24 @@ fn setup_run(
         })
         .transpose()?
         .unwrap_or(uid);
+    if gid == 0 {
+        return Err(format!(
+            "{RUN_GID_ENV}=0 (root group) is rejected: a run must never carry the root \
+             group. Default is the run uid itself."
+        ));
+    }
     let name = sanitized_cgroup_name(run_id)?;
     let cgroup_dir = delegation_root().join(&name);
+    let memory_max = resolve_memory_max(memory_limit_mb)?;
+    let swap_max = resolve_swap_max()?;
+    let pids_max = resolve_pids_max(nproc)?;
+    let cpu_max = parse_cpu_max(crate::sandbox::env_utf8(CGROUP_CPU_MAX_ENV)?.as_deref())?;
+
+    // ── 2. Refuse a tenant-replaceable workdir BEFORE chowning anything. ─
+    // `workdir_state` uses symlink_metadata and refuses a symlink or
+    // non-directory; the recorded tuple feeds both failure restore and
+    // teardown restore.
+    let recorded = workdir_state(workdir)?;
     if cgroup_dir.symlink_metadata().is_ok() {
         return Err(format!(
             "cgroup {} already exists (a stale cgroup from a crashed server?); remove it \
@@ -937,17 +1017,10 @@ fn setup_run(
         ));
     }
 
-    let memory_max = resolve_memory_max(memory_limit_mb)?;
-    let pids_max = resolve_pids_max(nproc)?;
-    let cpu_max = parse_cpu_max(crate::sandbox::env_utf8(CGROUP_CPU_MAX_ENV)?.as_deref())?;
-
-    // The pre-run ownership/mode, recorded BEFORE any chown so both the
-    // failure path and teardown restore the original state.
-    let recorded = workdir_state(workdir)?;
+    // ── 3. Claim the cgroup, then confine the workdir. ───────────────────
     let mut workdir_chowned = false;
     std::fs::create_dir(&cgroup_dir)
         .map_err(|e| format!("creating run cgroup {}: {e}", cgroup_dir.display()))?;
-    let swap_max = resolve_swap_max()?;
     let limits = [
         ("memory.max", memory_max.as_deref()),
         ("memory.swap.max", swap_max.as_deref()),
@@ -960,24 +1033,18 @@ fn setup_run(
                 write_cgroup_file(&cgroup_dir.join(file), v)?;
             }
         }
-        // Workdir confinement: hand the directory to the run uid with
-        // traversal for nobody else.
-        use std::os::unix::fs::PermissionsExt;
-        std::os::unix::fs::chown(workdir, Some(uid), Some(gid))
-            .map_err(|e| format!("chowning run workdir to the run uid: {e}"))?;
-        std::fs::set_permissions(workdir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("restricting run workdir mode to 0700: {e}"))?;
+        // The workdir descriptor is the ONLY handle used for the chown/
+        // chmod and for creating the per-run HOME/scratch: a concurrent or
+        // earlier tenant path swap cannot redirect them (O_NOFOLLOW; all
+        // children are created with mkdirat/openat under this fd).
+        let workdir_fd = open_dir_nofollow(workdir)
+            .map_err(|e| format!("refusing the run workdir as an ownership target: {e}"))?;
+        fchown_fchmod(&workdir_fd, uid, gid, Some(0o700))
+            .map_err(|e| format!("confining the run workdir to the run uid: {e}"))?;
+        // Only now is the workdir ours: the failure path below restores it.
         workdir_chowned = true;
-
-        // Per-run HOME and scratch, inside the confined workdir.
-        let run_home = workdir.join(".run-home");
-        let run_tmp = workdir.join(".run-tmp");
-        for dir in [&run_home, &run_tmp] {
-            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-            std::os::unix::fs::chown(dir, Some(uid), Some(gid))
-                .map_err(|e| format!("chowning {}: {e}", dir.display()))?;
-        }
-
+        ensure_run_subdir(&workdir_fd, ".run-home", uid, gid)?;
+        ensure_run_subdir(&workdir_fd, ".run-tmp", uid, gid)?;
         Ok(())
     })();
 
@@ -1001,22 +1068,162 @@ fn setup_run(
     })
 }
 
-/// The workdir's `(uid, gid, mode)` before setup touches it.
-#[cfg(unix)]
+/// The workdir's `(uid, gid, mode)` before setup touches it. Uses
+/// `symlink_metadata` and refuses a symlink or non-directory: retry/resume
+/// reuse a TENANT-WRITABLE workdir, and a userns predecessor (root inside
+/// the namespace, the server uid outside) can replace the workdir itself
+/// with a symlink — following it would turn this mode's root chown into an
+/// arbitrary-path grant (BLOCKER B1).
+#[cfg(target_os = "linux")]
 fn workdir_state(workdir: &Path) -> Result<(u32, u32, u32), String> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = std::fs::metadata(workdir)
+    let meta = std::fs::symlink_metadata(workdir)
         .map_err(|e| format!("statting run workdir {}: {e}", workdir.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!(
+            "run workdir {} is a symlink or not a directory; refusing to chown through a              tenant-replaceable path (fail-closed)",
+            workdir.display()
+        ));
+    }
     Ok((meta.uid(), meta.gid(), meta.permissions().mode() & 0o7777))
 }
 
-/// Best-effort restore of a workdir's ownership/mode.
+/// The `(uid, gid, mode)` of the workdir WITHOUT following symlinks: the
+/// teardown race guard uses it to avoid restoring ownership over a workdir
+/// a newer run already took over (retry/resume reuse it).
+#[cfg(unix)]
+fn workdir_owner_nofollow(workdir: &Path) -> Option<(u32, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(workdir)
+        .ok()
+        .filter(|m| m.is_dir() && !m.file_type().is_symlink())
+        .map(|m| (m.uid(), m.gid()))
+}
+
+/// Open `path` as a directory WITHOUT following a terminal symlink and
+/// require it to be a real directory. The returned descriptor is the only
+/// handle later ownership/mode changes use, so a concurrent path swap
+/// cannot redirect them.
+#[cfg(unix)]
+fn open_dir_nofollow(path: &Path) -> Result<OwnedFd, String> {
+    let c = CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| format!("{} contains a NUL byte", path.display()))?;
+    // SAFETY: `open(2)` with a NUL-terminated path; the flags forbid
+    // following a terminal symlink and require a directory. The fd is
+    // immediately owned.
+    #[allow(unsafe_code)]
+    let fd = unsafe {
+        nix::libc::open(
+            c.as_ptr(),
+            nix::libc::O_RDONLY
+                | nix::libc::O_DIRECTORY
+                | nix::libc::O_NOFOLLOW
+                | nix::libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(format!(
+            "opening {} as a directory without following symlinks: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `fd` is a fresh owned descriptor from `open`.
+    #[allow(unsafe_code)]
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `fchown` (and optionally `fchmod`) through an already-verified
+/// directory descriptor.
+#[cfg(unix)]
+fn fchown_fchmod(fd: &OwnedFd, uid: u32, gid: u32, mode: Option<u32>) -> Result<(), String> {
+    // SAFETY: both calls act on the live descriptor only, never on a path;
+    // nothing is allocated and no shared state is touched.
+    #[allow(unsafe_code)]
+    {
+        if unsafe { nix::libc::fchown(fd.as_raw_fd(), uid, gid) } != 0 {
+            return Err(format!(
+                "fchown to the run uid failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        if let Some(mode) = mode
+            && unsafe { nix::libc::fchmod(fd.as_raw_fd(), mode as nix::libc::mode_t) } != 0
+        {
+            return Err(format!(
+                "fchmod {} failed: {}",
+                mode,
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Create (or verify) one per-run subdirectory UNDER the verified workdir
+/// descriptor and hand it to the run uid. `mkdirat`/`openat` relative to
+/// the descriptor mean a tenant-planted symlink at this name is refused by
+/// `O_NOFOLLOW` (ELOOP) rather than followed by root (BLOCKER B1).
+#[cfg(target_os = "linux")]
+fn ensure_run_subdir(workdir_fd: &OwnedFd, name: &str, uid: u32, gid: u32) -> Result<(), String> {
+    let c = CString::new(name).map_err(|_| format!("{name} contains a NUL byte"))?;
+    // SAFETY: single `mkdirat` on the verified workdir descriptor.
+    #[allow(unsafe_code)]
+    let mkdir_rc = unsafe { nix::libc::mkdirat(workdir_fd.as_raw_fd(), c.as_ptr(), 0o755) };
+    if mkdir_rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("creating {name}: {err}"));
+        }
+    }
+    // SAFETY: `openat` relative to the verified workdir descriptor, with
+    // O_NOFOLLOW|O_DIRECTORY — a tenant-planted symlink fails here.
+    #[allow(unsafe_code)]
+    let fd = unsafe {
+        nix::libc::openat(
+            workdir_fd.as_raw_fd(),
+            c.as_ptr(),
+            nix::libc::O_RDONLY
+                | nix::libc::O_DIRECTORY
+                | nix::libc::O_NOFOLLOW
+                | nix::libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(format!(
+            "refusing to use {name}: it is a symlink or not a directory (a tenant-planted \
+             symlink?); setup refuses to follow it (fail-closed): {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `fd` is a fresh owned descriptor from `openat`.
+    #[allow(unsafe_code)]
+    let sub = unsafe { OwnedFd::from_raw_fd(fd) };
+    fchown_fchmod(&sub, uid, gid, None)
+        .map_err(|e| format!("handing {name} to the run uid: {e}"))?;
+    Ok(())
+}
+
+/// Best-effort restore of a workdir's ownership/mode, descriptor-safely:
+/// a workdir that is now a symlink (or unreadable) is NOT followed — the
+/// restore is skipped with a warning, never redirected.
 #[cfg(unix)]
 fn restore_workdir_state(workdir: &Path, state: (u32, u32, u32)) {
-    use std::os::unix::fs::PermissionsExt;
     let (uid, gid, mode) = state;
-    let _ = std::os::unix::fs::chown(workdir, Some(uid), Some(gid));
-    let _ = std::fs::set_permissions(workdir, std::fs::Permissions::from_mode(mode));
+    match open_dir_nofollow(workdir) {
+        Ok(fd) => {
+            if let Err(e) = fchown_fchmod(&fd, uid, gid, Some(mode)) {
+                tracing::warn!(
+                    "could not restore workdir {} ownership/mode: {e}",
+                    workdir.display()
+                );
+            }
+        }
+        Err(e) => tracing::warn!(
+            "refusing to restore workdir {} ownership through a symlink or unusable path              (fail-closed, restore skipped): {e}",
+            workdir.display()
+        ),
+    }
 }
 
 #[cfg(test)]

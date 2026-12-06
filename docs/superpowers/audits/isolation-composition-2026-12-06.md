@@ -147,10 +147,11 @@ Claimed (each proven by the two-tenant adversarial suite
 - per-run dedicated uid (distinct real uids for two concurrent tenants);
 - memory-charge partitioning (a tenant's memory spike OOMs inside its own
   cgroup; the other tenant's run completes);
-- cross-tenant filesystem denial (tenant A cannot read tenant B's workdir);
+- cross-tenant WORKDIR denial (tenant A cannot read tenant B's workdir);
 - cross-tenant signal denial (`kill -0` on the other tenant's live process);
-- per-tenant `RLIMIT_NPROC` partitioning (each uid's own budget, inherited);
-- per-run scratch/home confinement (`TMPDIR`/`HOME` inside the workdir);
+- per-run `RLIMIT_NPROC` partitioning (each uid's own budget, inherited);
+- per-run scratch/home injection (`TMPDIR`/`HOME` inside the workdir; shared
+  sticky `/tmp` remains subject to normal DAC);
 - exit-code propagation, fail-closed refusal, cancel teardown (no surviving
   process, cgroup removed, uid released and reused).
 
@@ -158,6 +159,11 @@ Not claimed (residuals that remain, named in the docs in the same change):
 
 - UDP/ICMP and the network in general: unrestricted by cgroups and uids (the
   Landlock mode covers TCP only, and the modes remain mutually exclusive);
+- general filesystem confinement: the claim is scoped to cross-tenant
+  WORKDIR reads. The run uid keeps normal host DAC and can read whatever
+  DAC permits — other tenants' upload originals with world/group-readable
+  modes, `/proc/<pid>/cmdline`, the server SQLite database when readable,
+  shared sticky `/tmp`, and the rest of the host;
 - the server is privileged (root) and trusted: this is a tenant↔tenant
   boundary, not a tenant↔server one;
 - the uid pool is in-process: multi-instance server deployments would need
@@ -248,9 +254,12 @@ Two independent runs of the full suite passed (`1 passed; 0 failed`,
 
 Newly enforced (the `cgroupv2-uid` prototype, proven above): per-run
 dedicated uid, memory-charge partitioning (with the swap caveat),
-cross-tenant filesystem reads, cross-tenant/server signals (DAC),
-per-tenant process budget, per-run scratch/home confinement, uid-leak-free
-teardown. Still named and unenforced: UDP/ICMP and the network in general;
+cross-tenant WORKDIR reads, cross-tenant/server signals (DAC), per-run
+process budget, per-run scratch/home injection, uid-leak-free teardown.
+Still readable under normal host DAC (NOT claimed as confined): other
+tenants' upload originals with world/group-readable modes,
+`/proc/<pid>/cmdline`, the server SQLite database when its mode permits,
+shared sticky `/tmp`, and the host filesystem generally. Still named and unenforced: UDP/ICMP and the network in general;
 the privileged (root) server itself is trusted — the boundary is
 tenant↔tenant; in-process uid pool (multi-instance leasing deferred);
 server-crash cgroup-directory leaks (startup sweep deferred); env-store /
