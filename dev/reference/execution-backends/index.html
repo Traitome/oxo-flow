@@ -4587,8 +4587,8 @@ what the local executor actually executes from identical state.</p>
 <tr>
 <td style="text-align: left;">Kubernetes</td>
 <td style="text-align: left;">live-qualified for the tested scope</td>
-<td style="text-align: left;">single-node k3s (2026-11-24) and two-node k3s + NFS (2026-11-26; Indexed array per element, resource-forced placement, <code>provenance verify</code> 3/3)</td>
-<td style="text-align: left;">PVC provisioning, HA, cloud volumes, image + multi-node volume, cancel reconciliation, crash recovery; re-attach is mock-tested only</td>
+<td style="text-align: left;">single-node k3s (2026-11-24), two-node k3s + NFS (2026-11-26; Indexed array per element, resource-forced placement, <code>provenance verify</code> 3/3), and a <strong>kind live matrix (2026-12-07)</strong> (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-live-matrix-2026-12-07.md">audit</a>): PVC volumes (dynamic local-path provisioning and a static PV with host-visible outputs), image-based environment rendering, SIGINT cancel reconciliation, crash-recovery re-attach from a SIGKILLed driver (resume adopted the live Job, no duplicate submission), <code>resume --abandon-jobs</code> cancelling a live Job, and a three-node kind cluster (control-plane + two workers) with an NFS-backed PVC run in image mode; <code>provenance verify</code> closures for baseline 2/2, image 6/6, static PVC 1/1, and multinode 3/3</td>
+<td style="text-align: left;">HA/multi-control-plane and cloud-provider volumes; kind nodes are containers on one host (one kernel), so node loss and true multi-host networking are not exercised; completed Jobs are not garbage-collected by the engine</td>
 </tr>
 <tr>
 <td style="text-align: left;">Tencent Batch</td>

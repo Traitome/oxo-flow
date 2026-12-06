@@ -4954,7 +4954,7 @@
 <tr>
 <td><strong>Kubernetes</strong></td>
 <td>Supported (spec generation + shared-filesystem execution)</td>
-<td>Prototype — <strong>live two-node k3s campaign (2026-11-26)</strong>: separate kernels, NFS workdir, a cross-node Indexed array, resource-forced placement, and image rendering; non-renderable environments use the wrapper fallback (<a href="../../reference/execution-backends/">details</a>, <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md">audit</a>)</td>
+<td>Prototype — <strong>live two-node k3s campaign (2026-11-26)</strong>: separate kernels, NFS workdir, a cross-node Indexed array, resource-forced placement, and image rendering; non-renderable environments use the wrapper fallback. <strong>kind live matrix (2026-12-07)</strong>: PVC volumes (dynamic local-path and static PV), image mode, SIGINT cancellation reconciliation, crash-recovery re-attach (SIGKILL the driver, resume adopts the live Job with no duplicate submission), and a three-node kind cluster (control-plane + two workers) with an NFS-backed PVC run in image mode — remaining gaps are HA/multi-control-plane and cloud-provider volumes (<a href="../../reference/execution-backends/">details</a>, <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md">k3s audit</a>, <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-live-matrix-2026-12-07.md">kind matrix</a>)</td>
 <td><code>k8s Job</code></td>
 </tr>
 <tr>
@@ -5025,10 +5025,14 @@ engine drops the submit-host <code>cd</code> guard instead of failing on a missi
 path); file inputs and outputs still need a shared mount. Declare
 <code>[cluster.volume]</code> whose <code>volume_root</code> contains the run workdir and whose
 <code>mount_root</code> is the path the compute nodes have the volume mounted at — the
-rendered command is rewritten onto it. Cloud <strong>array</strong> jobs require that
-declaration: their per-index <code>cmd.N.sh</code> files are read from the command
-directory on every node and are not uploaded to the vendor, so an array
-without a shared volume is rejected before submission.</p>
+rendered command is rewritten onto it. <code>volume_root</code> must be the submit host's
+mount point of the SAME volume the pods receive (for an NFS export, the export
+root), and the run workdir must already exist there: the engine does not
+create it. A PVC the submit host does not mount can still run a rule (the pod
+writes into the claim), but the submit host cannot read those outputs. Cloud
+<strong>array</strong> jobs require that declaration: their per-index <code>cmd.N.sh</code> files are
+read from the command directory on every node and are not uploaded to the
+vendor, so an array without a shared volume is rejected before submission.</p>
 <hr />
 <h2 id="container-environments-on-kubernetes">Container environments on Kubernetes<a class="headerlink" href="#container-environments-on-kubernetes" title="Permanent link">#</a></h2>
 <p>A rule's <strong>container environment becomes the pod image</strong> instead of
