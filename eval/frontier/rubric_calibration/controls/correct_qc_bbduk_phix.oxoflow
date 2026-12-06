@@ -1,0 +1,71 @@
+# Paired-end read QC with BBDuk: k-mer adapter trimming from the read's
+# right end (ktrim=r k=23 mink=11 hdist=1), quality trimming at both ends
+# (qtrim=rl trimq=10), length filtering (minlen=36), PhiX spike-in removal
+# against a PhiX174 reference, and FastQC reporting of the trimmed reads.
+
+[workflow]
+name = "pe-qc-bbduk-phix"
+version = "1.0.0"
+description = "Paired-end QC with BBDuk adapter trimming, quality trimming, length filtering, and PhiX removal, reported with FastQC"
+author = "oxo-flow reference pipelines"
+
+[config]
+adapters = "/data/references/adapters.fa"
+phix = "/data/references/phix174_ribo.fa"
+
+[[rules]]
+name = "bbduk_trim_and_filter"
+description = "BBDuk k-mer adapter trimming (ktrim=r, k=23, mink=11, hdist=1), quality trimming both ends at Q10 (qtrim=rl, trimq=10), and length filtering (minlen=36)"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+output = ["trimmed/reads_R1.trim.fastq.gz", "trimmed/reads_R2.trim.fastq.gz", "qc/bbduk_trim_stats.txt"]
+threads = 8
+memory = "8G"
+shell = """
+mkdir -p trimmed qc
+bbduk.sh in1={input[0]} in2={input[1]} \
+    out1=trimmed/reads_R1.trim.fastq.gz out2=trimmed/reads_R2.trim.fastq.gz \
+    ref={config.adapters} \
+    ktrim=r k=23 mink=11 hdist=1 \
+    qtrim=rl trimq=10 \
+    minlen=36 \
+    stats=qc/bbduk_trim_stats.txt tbo
+"""
+
+[rules.environment]
+conda = "bioconda::bbmap=39.06"
+
+[[rules]]
+name = "bbduk_remove_phix"
+description = "Remove PhiX spike-in reads by k-mer matching against the PhiX174 reference"
+input = ["trimmed/reads_R1.trim.fastq.gz", "trimmed/reads_R2.trim.fastq.gz"]
+depends_on = ["bbduk_trim_and_filter"]
+output = ["clean/reads_R1.clean.fastq.gz", "clean/reads_R2.clean.fastq.gz", "qc/bbduk_phix_stats.txt"]
+threads = 8
+memory = "8G"
+shell = """
+mkdir -p clean
+bbduk.sh in1={input[0]} in2={input[1]} \
+    out1=clean/reads_R1.clean.fastq.gz out2=clean/reads_R2.clean.fastq.gz \
+    ref={config.phix} \
+    k=31 hdist=1 \
+    stats=qc/bbduk_phix_stats.txt
+"""
+
+[rules.environment]
+conda = "bioconda::bbmap=39.06"
+
+[[rules]]
+name = "fastqc_report"
+description = "FastQC reports for the trimmed reads"
+input = ["clean/reads_R1.clean.fastq.gz", "clean/reads_R2.clean.fastq.gz"]
+depends_on = ["bbduk_remove_phix"]
+output = ["qc/fastqc/reads_R1_clean_fastqc.html", "qc/fastqc/reads_R2_clean_fastqc.html"]
+threads = 4
+memory = "4G"
+shell = """
+mkdir -p qc/fastqc
+fastqc -t {threads} -o qc/fastqc {input[0]} {input[1]}
+"""
+
+[rules.environment]
+conda = "bioconda::fastqc=0.12.1"

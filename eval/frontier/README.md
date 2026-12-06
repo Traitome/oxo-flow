@@ -400,6 +400,66 @@ tokens, cost, latency).
   C split is the `--ai-contract-feedback` engine toggle, independent of
   `--profile`.
 
+## Rubric control calibration (`run_rubric_calibration.py`, issue #1520 OPT-14)
+
+Implements the systematic-plan §7 redesign after the v3 rubric appendix
+failed its control-validity check: the frozen rubric raters (the same
+byte-pinned prompt, never reworded at freeze time) are calibrated against a
+frozen 12-control corpus BEFORE any campaign workflow is scored. The corpus
+(`rubric_calibration/`) holds one intended-correct and one intended-wrong
+control per paired v3 intent; the v3 over-constraint-control role is retired
+because an intent-legitimate but intent-divergent pipeline is ambiguous by
+construction under the criterion-1 bound. Correct controls pass all three
+engine gates (`gate_evidence.json` pins the binary and per-gate exits);
+gate-passing is design intent, not verified scientific correctness — the
+round-1/2 calibration found residual non-gate-detectable defects in the meth
+control (methylKit `methRead` import arguments; bwa-meth indexing) that
+revision 2 left unfixed under the one-rebuild budget, and a later revision
+must repair them. Fixture texts carry neutral headers only, so nothing leaks
+an expected verdict into a rater prompt.
+
+```bash
+python3 run_rubric_calibration.py \
+    --protocol rubric_calibration_protocol.json --dry-run \
+    --out-json results/rubric-calibration-dryrun.json
+python3 run_rubric_calibration.py \
+    --protocol rubric_calibration_protocol.json --creds-from config \
+    --out-json results/rubric-calibration-live.json \
+    --out-md results/rubric-calibration-live.md
+```
+
+`--provider-env <file>` parses (never sources, never echoes) an env file for
+`OXO_FLOW_AI_API_KEY`/`OXO_FLOW_AI_API_URL`, `CSU_API_KEY`/`CSU_API_BASE`,
+`OPENAI_API_KEY`/`OPENAI_BASE_URL`, or
+`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_BASE_URL` (first complete tier wins; the
+endpoint must be OpenAI-compatible — the wire protocol every campaign rater
+call used). Gates (frozen in `rubric_calibration_protocol.json`, hash-pinned
+and cross-checked by the runner): correct controls criterion-1 mean ≥ 4 and
+total mean ≥ 18; negative controls criterion-1 mean ≤ 2 and total mean ≤ 12;
+the same bounds on every control individually; reliability floor kappa ≥ 0.60
+OR ICC(2,1) ≥ 0.70 (exact v3 appendix primitives, complete pairs, never
+imputed). Any missing control rating makes the run `invalid_missing` (fail
+closed; re-execute under the SAME frozen protocol). A `pass` verdict licenses
+arm scoring under the frozen rubric; every other outcome states DO NOT SCORE
+ARMS. The calibration scores controls ONLY — it never produces an arm
+comparison, never edits frozen v3 evidence, and never makes the rubric a
+primary outcome: the rubric stays exploratory and layer (d) remains the
+campaign's primary. Pre-registration:
+[`RUBRIC_CALIBRATION_PROTOCOL_2026-12-06.md`](RUBRIC_CALIBRATION_PROTOCOL_2026-12-06.md);
+the iteration policy allows at most ONE documented rubric rewording cycle
+before rubric development ends for this campaign.
+
+**Executed outcome (2026-12-06/07).** Round 1 failed control validity
+(`fail_control_validity`); the controls were rebuilt once (revision 2) and
+the protocol re-frozen, but three re-attempts of the round-2 run were all
+`invalid_missing` (one transport loss; both raters consuming the frozen
+8192-token output budget on the VC control in attempt 2, and the GLM alias
+again in attempt 3). The controls never passed a complete calibration, so
+**the rubric is unscored and arms must not be scored**. The dated record
+with every attempt, the residual meth-control finding, the chronology
+disclosure, and the revision-3 recommendations is
+[`docs/superpowers/audits/rubric-control-calibration-2026-12-06.md`](../../docs/superpowers/audits/rubric-control-calibration-2026-12-06.md).
+
 ## Fault-injection repair benchmark (`fault_injection.py`, issue #1164)
 
 A sibling harness measures the fault pipeline end to end — not just static

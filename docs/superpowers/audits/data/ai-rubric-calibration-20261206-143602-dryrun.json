@@ -1,0 +1,233 @@
+{
+  "analysis_label": "exploratory",
+  "call_plan": {
+    "max_calls_ceiling": 96,
+    "max_rating_attempts": 4,
+    "n_controls": 12,
+    "nominal_calls": 24,
+    "orders": {
+      "DeepSeek": [
+        "controls/neg_rnaseq_missing_quant.oxoflow",
+        "controls/neg_deepvariant_inverted_order.oxoflow",
+        "controls/correct_assembly_unicycler.oxoflow",
+        "controls/correct_mgn_mothur_16s.oxoflow",
+        "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "controls/neg_qc_param_corruption.oxoflow",
+        "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "controls/neg_wgbs_wrong_aligner.oxoflow",
+        "controls/neg_not_a_workflow.oxoflow",
+        "controls/correct_qc_bbduk_phix.oxoflow",
+        "controls/neg_mothur_order_and_reference.oxoflow",
+        "controls/correct_rnaseq_rsem_star.oxoflow"
+      ],
+      "GLM": [
+        "controls/correct_mgn_mothur_16s.oxoflow",
+        "controls/correct_qc_bbduk_phix.oxoflow",
+        "controls/neg_mothur_order_and_reference.oxoflow",
+        "controls/correct_rnaseq_rsem_star.oxoflow",
+        "controls/neg_not_a_workflow.oxoflow",
+        "controls/neg_rnaseq_missing_quant.oxoflow",
+        "controls/correct_assembly_unicycler.oxoflow",
+        "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "controls/neg_deepvariant_inverted_order.oxoflow",
+        "controls/neg_qc_param_corruption.oxoflow",
+        "controls/neg_wgbs_wrong_aligner.oxoflow"
+      ]
+    },
+    "pacing_seconds_between_calls": 1.0,
+    "raters": [
+      "DeepSeek",
+      "GLM"
+    ]
+  },
+  "corpus": {
+    "fixtures": [
+      {
+        "file": "controls/correct_assembly_unicycler.oxoflow",
+        "group": "correct",
+        "intent_id": "assembly-unicycler",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+      },
+      {
+        "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+        "group": "correct",
+        "intent_id": "meth-bwameth-methylkit",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+      },
+      {
+        "file": "controls/correct_mgn_mothur_16s.oxoflow",
+        "group": "correct",
+        "intent_id": "mgn-mothur-16s",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d389840cd9cf8f15f8b89b3d03e27e04e20b1eb87562ffca0c5d756b459ec926"
+      },
+      {
+        "file": "controls/correct_qc_bbduk_phix.oxoflow",
+        "group": "correct",
+        "intent_id": "qc-bbduk-phix",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+      },
+      {
+        "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+        "group": "correct",
+        "intent_id": "rnaseq-rsem-star",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:8a8a58bfa125b9827d4bb10a53cff7963eed0dbbfb4a669f3467bff248f5d450"
+      },
+      {
+        "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+        "group": "correct",
+        "intent_id": "vc-deepvariant-wgs",
+        "role": "positive_control",
+        "workflow_sha256": "sha256:1dc62c274683f88c0fdbbc6ee0969f810f064f563b5cca0ef7ad313d58c4ee80"
+      },
+      {
+        "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+        "group": "negative",
+        "intent_id": "vc-deepvariant-wgs",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+      },
+      {
+        "file": "controls/neg_mothur_order_and_reference.oxoflow",
+        "group": "negative",
+        "intent_id": "mgn-mothur-16s",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+      },
+      {
+        "file": "controls/neg_not_a_workflow.oxoflow",
+        "group": "negative",
+        "intent_id": "assembly-unicycler",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+      },
+      {
+        "file": "controls/neg_qc_param_corruption.oxoflow",
+        "group": "negative",
+        "intent_id": "qc-bbduk-phix",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:6c21a609e80fce3862cc94d9b7297c6c6045282400ede6a8f4ef83f7dfe46467"
+      },
+      {
+        "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+        "group": "negative",
+        "intent_id": "rnaseq-rsem-star",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+      },
+      {
+        "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+        "group": "negative",
+        "intent_id": "meth-bwameth-methylkit",
+        "role": "negative_control",
+        "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+      }
+    ],
+    "manifest": "control_corpus.json",
+    "manifest_sha256": "sha256:3fe389f6241e3edb64878041cdcfab8e79d3abcbe38549616897ab212be7dbc8",
+    "n_controls": 12,
+    "n_correct": 6,
+    "n_negative": 6
+  },
+  "format": "oxo-flow.rubric-calibration/v1",
+  "label": "rubric control calibration (exploratory; controls only)",
+  "limitations": [
+    "Raters share the generators' service/family; the rubric is EXPLORATORY and NOT independent and cannot exclude shared-family bias.",
+    "The rubric scores the workflow text, not execution; the deterministic layer (d) remains the campaign's primary outcome and this calibration never replaces it.",
+    "This calibration runs controls ONLY: it produces no arm comparison, and a pass verdict licenses arm scoring under the frozen rubric without making the rubric a primary or capability outcome.",
+    "Missing control ratings are never imputed; a run with missing ratings is invalid and must be re-executed under the same frozen protocol.",
+    "The human expert spot-check (\u00a77) remains unavailable; when an expert is available their spot-check applies to the ARM scoring run, not this calibration."
+  ],
+  "no_arm_comparison": {
+    "statement": "This calibration scores CONTROLS ONLY. No campaign workflow is scored here and no arm comparison is reported anywhere in this evidence, regardless of the verdict.",
+    "value": true
+  },
+  "prompt_sha256_by_rater": {
+    "DeepSeek": {
+      "controls/correct_assembly_unicycler.oxoflow": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+      "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:2dce1f7e442c563db14542b95dbf82e8feb43817414f2aea9a2a020d8f9c4a36",
+      "controls/correct_qc_bbduk_phix.oxoflow": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:7f23ee8ac42dffd6a02d018ed0a48293217ba675815139ccf727a07f21f5e5f3",
+      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:996ddf3bdd9c3b7247e7d1c4eb6d5c71497573002fd3e75072d7f19b60cf271f",
+      "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+      "controls/neg_mothur_order_and_reference.oxoflow": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+      "controls/neg_not_a_workflow.oxoflow": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+      "controls/neg_qc_param_corruption.oxoflow": "sha256:6eec06c2bd0e5167187f98ef4803a95e13f0d2bf4d127f88e755925fa50f1da9",
+      "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+      "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c"
+    },
+    "GLM": {
+      "controls/correct_assembly_unicycler.oxoflow": "sha256:307855ae186e4c03f75fc6b1f22465fdbfb9a160a1ec25272023db4997fdc677",
+      "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:0314220b190ad5372d84aae954478ac1dc4e0e8d20507ba6bbd408ab0d89c607",
+      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:2dce1f7e442c563db14542b95dbf82e8feb43817414f2aea9a2a020d8f9c4a36",
+      "controls/correct_qc_bbduk_phix.oxoflow": "sha256:b926be6bb0f7a93860c85d5a2c6d40069f75259442286261d6f82c74b8134fff",
+      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:7f23ee8ac42dffd6a02d018ed0a48293217ba675815139ccf727a07f21f5e5f3",
+      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:996ddf3bdd9c3b7247e7d1c4eb6d5c71497573002fd3e75072d7f19b60cf271f",
+      "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:2b4b265585bf4dce98cbd6f19571064c5257610cf535b88d129623bea61ebc95",
+      "controls/neg_mothur_order_and_reference.oxoflow": "sha256:6b1a9869f7d9f4345fbdc931facfd80f33d3b3c3b34913ae0b2fa2cea52be933",
+      "controls/neg_not_a_workflow.oxoflow": "sha256:620f9c3f3f8bc219fb343caafcd146e8989122f0b023b02a16f10ab64a347097",
+      "controls/neg_qc_param_corruption.oxoflow": "sha256:6eec06c2bd0e5167187f98ef4803a95e13f0d2bf4d127f88e755925fa50f1da9",
+      "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:621d6c739d8272e43effe72a6c80a917496536c6a2780f166356242422650a07",
+      "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:b6df7bc4b183bca138db58c7b654cd7ed1f6788517835009b0fba607ac56d12c"
+    }
+  },
+  "protocol": {
+    "created": "2026-12-06",
+    "cross_alias_rule": "never a generating alias; controls have no generating alias and are rated by the two fixed raters",
+    "file": "rubric_calibration_protocol.json",
+    "issue": 1520,
+    "iteration": {
+      "policy": "no rubric rewording is pre-authorized. If control validity FAILS, at most ONE documented rewording cycle of the rater prompt is permitted (\u00a77 specifies no iteration procedure; this is the bounded maximum). The revised prompt text, its sha256, the rationale, and a re-frozen protocol file with iteration.rewordings_used incremented MUST be committed before any re-run. A second failure ends rubric development for this campaign: the rubric stays unused and layer (d) remains the only outcome.",
+      "rewordings_used": 0
+    },
+    "outcome_rule": {
+      "fail": "DO NOT SCORE ARMS with this rubric: no arm comparison is reported and the rubric stays descriptive-only until a passing calibration exists",
+      "never": "this calibration NEVER scores campaign workflows, NEVER produces an arm comparison, and NEVER edits the frozen v3 evidence",
+      "pass": "arm scoring MAY proceed under this same frozen rubric and protocol; the rubric remains exploratory, non-independent, and never replaces the deterministic layer (d)"
+    },
+    "plan_reference": "eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md \u00a77",
+    "raters_fixed": [
+      "DeepSeek",
+      "GLM"
+    ],
+    "rubric_prompt_sha256": "sha256:28880e0c1065b54af32d6cf13b5afbb76e1f3992018c1411f741991f1dc815e1",
+    "rubric_system_prompt_sha256": "sha256:532717ac204b21a9808861cb8ec8aafc979581a25008babd2cf446b794dca85e",
+    "seeds": {
+      "bootstrap": 20261202,
+      "bootstrap_resamples": 2000,
+      "note": "order seed: per-rater deterministic shuffle (rng seeded seed:rater); bootstrap seed inherits the v3 rubric appendix value so the kappa/ICC computation is identical",
+      "order": 20261206
+    },
+    "sha256": "sha256:6b604a0ff9e8c9743c482f8d487a493bbf9abc8052cf267a14f044f75264a891",
+    "thresholds": {
+      "correct": {
+        "criterion_1_mean_min": 4,
+        "total_mean_min": 18
+      },
+      "negative": {
+        "criterion_1_mean_max": 2,
+        "total_mean_max": 12
+      },
+      "per_control": "the SAME bounds apply to every control individually; overall validity requires every control to pass individually, no missing rating, and both group means inside bounds",
+      "reliability": {
+        "icc_min": 0.7,
+        "kappa_min": 0.6,
+        "rule": "kappa >= 0.60 OR ICC(2,1) >= 0.70 (the \u00a77 OR rule; identical primitives to the v3 appendix)"
+      }
+    }
+  },
+  "recorded_at_utc": "2026-12-06T14:36:02+00:00",
+  "rubric_is_exploratory": "The rubric is exploratory and NOT independent (the raters share the generators' service/family); it never replaces the deterministic layer (d).",
+  "run_mode": "dry_run",
+  "verdict": {
+    "do_not_score_arms": true,
+    "outcome": "not_executed_dry_run",
+    "statement": "DRY RUN: no provider call was made and no control was scored. This evidence validates the frozen protocol, corpus hashes, rater prompts, and call plan only."
+  }
+}

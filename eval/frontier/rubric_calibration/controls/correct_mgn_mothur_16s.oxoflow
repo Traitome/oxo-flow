@@ -1,0 +1,213 @@
+# 16S rRNA amplicon analysis of paired-end MiSeq reads with mothur
+# following the MiSeq SOP: make.contigs, length/ambiguity screening,
+# unique.seqs + count.seqs, SILVA alignment, alignment screening and
+# filtering, a second unique.seqs, pre.cluster, chimera.vsearch, and RDP
+# classification with the post-chimera count table.
+
+[workflow]
+name = "miseq-16s-mothur-sop"
+version = "1.0.0"
+description = "16S MiSeq SOP with mothur: contigs, screening, SILVA alignment, filtering, pre.cluster, chimera.vsearch, RDP classification"
+author = "oxo-flow reference pipelines"
+
+[config]
+silva_reference = "/data/references/silva/silva.v4.align"
+rdp_fasta = "/data/references/rdp/trainset9_032012.pds.fasta"
+rdp_tax = "/data/references/rdp/trainset9_032012.pds.tax"
+
+[[rules]]
+name = "make_contigs"
+description = "Assemble paired-end MiSeq reads into contigs with mothur make.contigs"
+input = ["raw/stability.files"]
+output = ["mothur/stability.trim.contigs.fasta", "mothur/stability.contigs.report", "mothur/stability.contigs.groups"]
+threads = 8
+memory = "8G"
+shell = """
+mkdir -p mothur
+mothur "#make.contigs(file=raw/stability.files, processors={threads})"
+mv stability.trim.contigs.fasta stability.contigs.report \
+   stability.contigs.groups stability.scrap.contigs.fasta mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "screen_seqs_initial"
+description = "Screen contigs by ambiguity and length with mothur screen.seqs (maxambig=0, maxlength=275)"
+input = ["mothur/stability.trim.contigs.fasta", "mothur/stability.contigs.groups"]
+depends_on = ["make_contigs"]
+output = ["mothur/stability.trim.contigs.good.fasta", "mothur/stability.trim.contigs.good.groups"]
+threads = 8
+memory = "8G"
+shell = """
+mothur "#screen.seqs(fasta=mothur/stability.trim.contigs.fasta, \
+    group=mothur/stability.contigs.groups, \
+    maxambig=0, maxlength=275, processors={threads})"
+mv stability.trim.contigs.good.fasta stability.trim.contigs.good.groups mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "unique_seqs_initial"
+description = "Dereplicate the screened contigs with mothur unique.seqs"
+input = ["mothur/stability.trim.contigs.good.fasta"]
+depends_on = ["screen_seqs_initial"]
+output = ["mothur/stability.trim.contigs.good.unique.fasta", "mothur/stability.trim.contigs.good.names"]
+threads = 4
+memory = "8G"
+shell = """
+mothur "#unique.seqs(fasta=mothur/stability.trim.contigs.good.fasta)"
+mv stability.trim.contigs.good.unique.fasta \
+   stability.trim.contigs.good.names mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "count_seqs"
+description = "Build the count table with mothur count.seqs from the unique names and group file"
+input = ["mothur/stability.trim.contigs.good.names", "mothur/stability.trim.contigs.good.groups"]
+depends_on = ["unique_seqs_initial"]
+output = ["mothur/stability.trim.contigs.good.count_table"]
+threads = 4
+memory = "8G"
+shell = """
+mothur "#count.seqs(name=mothur/stability.trim.contigs.good.names, \
+    group=mothur/stability.trim.contigs.good.groups, processors={threads})"
+mv stability.trim.contigs.good.count_table mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "align_seqs"
+description = "Align unique sequences to the SILVA reference with mothur align.seqs"
+input = ["mothur/stability.trim.contigs.good.unique.fasta"]
+depends_on = ["count_seqs"]
+output = ["mothur/stability.trim.contigs.good.unique.align", "mothur/stability.trim.contigs.good.unique.align.report"]
+threads = 8
+memory = "32G"
+shell = """
+mothur "#align.seqs(fasta=mothur/stability.trim.contigs.good.unique.fasta, \
+    reference={config.silva_reference}, processors={threads})"
+mv stability.trim.contigs.good.unique.align \
+   stability.trim.contigs.good.unique.align.report mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "screen_seqs_aligned"
+description = "Screen the aligned sequences to the SILVA v4 alignment window with mothur screen.seqs (start=13862, end=23444), carrying the count table"
+input = ["mothur/stability.trim.contigs.good.unique.align", "mothur/stability.trim.contigs.good.count_table"]
+depends_on = ["align_seqs"]
+output = ["mothur/stability.trim.contigs.good.unique.good.align", "mothur/stability.trim.contigs.good.good.count_table"]
+threads = 8
+memory = "32G"
+shell = """
+mothur "#screen.seqs(fasta=mothur/stability.trim.contigs.good.unique.align, \
+    count=mothur/stability.trim.contigs.good.count_table, \
+    start=13862, end=23444, processors={threads})"
+mv stability.trim.contigs.good.unique.good.align \
+   stability.trim.contigs.good.good.count_table mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "filter_seqs"
+description = "Filter gap columns with mothur filter.seqs (vertical=T, trump=.)"
+input = ["mothur/stability.trim.contigs.good.unique.good.align"]
+depends_on = ["screen_seqs_aligned"]
+output = ["mothur/stability.trim.contigs.good.unique.good.filter.fasta"]
+threads = 8
+memory = "32G"
+shell = """
+mothur "#filter.seqs(fasta=mothur/stability.trim.contigs.good.unique.good.align, \
+    vertical=T, trump=.)"
+mv stability.trim.contigs.good.unique.good.filter.fasta mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "unique_seqs_filtered"
+description = "Dereplicate the filtered aligned sequences with mothur unique.seqs, carrying the count table"
+input = ["mothur/stability.trim.contigs.good.unique.good.filter.fasta", "mothur/stability.trim.contigs.good.good.count_table"]
+depends_on = ["filter_seqs"]
+output = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.fasta", "mothur/stability.trim.contigs.good.unique.good.filter.count_table"]
+threads = 4
+memory = "32G"
+shell = """
+mothur "#unique.seqs(fasta=mothur/stability.trim.contigs.good.unique.good.filter.fasta, \
+    count=mothur/stability.trim.contigs.good.good.count_table)"
+mv stability.trim.contigs.good.unique.good.filter.unique.fasta \
+   stability.trim.contigs.good.unique.good.filter.count_table mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "pre_cluster"
+description = "Denoise with mothur pre.cluster (diffs=2), carrying the count table"
+input = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.fasta", "mothur/stability.trim.contigs.good.unique.good.filter.count_table"]
+depends_on = ["unique_seqs_filtered"]
+output = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.fasta", "mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.count_table"]
+threads = 8
+memory = "32G"
+shell = """
+mothur "#pre.cluster(fasta=mothur/stability.trim.contigs.good.unique.good.filter.unique.fasta, \
+    count=mothur/stability.trim.contigs.good.unique.good.filter.count_table, \
+    diffs=2, processors={threads})"
+mv stability.trim.contigs.good.unique.good.filter.unique.precluster.fasta \
+   stability.trim.contigs.good.unique.good.filter.unique.precluster.count_table mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "chimera_vsearch"
+description = "Remove chimeric sequences with mothur chimera.vsearch (dereplicate=t), emitting the post-chimera count table"
+input = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.fasta", "mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.count_table"]
+depends_on = ["pre_cluster"]
+output = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.fasta", "mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.count_table"]
+threads = 8
+memory = "32G"
+shell = """
+mothur "#chimera.vsearch(fasta=mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.fasta, \
+    count=mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.count_table, \
+    dereplicate=t, processors={threads})"
+mv stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.fasta \
+   stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.count_table mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0 bioconda::vsearch=2.28.1"
+
+[[rules]]
+name = "classify_seqs"
+description = "Classify the non-chimeric sequences against the RDP training set with mothur classify.seqs, using the post-chimera count table"
+input = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.fasta", "mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.count_table"]
+depends_on = ["chimera_vsearch"]
+output = ["mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.wang.taxonomy"]
+threads = 8
+memory = "32G"
+shell = """
+mothur "#classify.seqs(fasta=mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.fasta, \
+    count=mothur/stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.count_table, \
+    reference={config.rdp_fasta}, taxonomy={config.rdp_tax}, processors={threads})"
+mv stability.trim.contigs.good.unique.good.filter.unique.precluster.pick.*.taxonomy mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"

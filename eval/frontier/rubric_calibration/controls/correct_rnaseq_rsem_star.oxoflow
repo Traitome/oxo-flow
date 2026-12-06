@@ -1,0 +1,88 @@
+# Transcript-level RNA-seq quantification with RSEM:
+# rsem-prepare-reference (--gtf) builds the RSEM/STAR reference, STAR aligns
+# paired-end reads with --quantMode TranscriptomeSAM, rsem-calculate-expression
+# quantifies on the transcriptome BAM (--bam --paired-end --estimate-rspd
+# --strandedness reverse), and MultiQC summarizes the run.
+
+[workflow]
+name = "rnaseq-rsem-star-quant"
+version = "1.0.0"
+description = "Transcript-level quantification with RSEM and STAR transcriptome alignment"
+author = "oxo-flow reference pipelines"
+
+[config]
+reference = "/data/references/hg38/genome.fa"
+annotation_gtf = "/data/references/hg38/genes.gtf"
+
+[[rules]]
+name = "rsem_prepare_reference"
+description = "Build the RSEM reference with rsem-prepare-reference --gtf --star (the --star flag also builds the STAR index that the transcriptome alignment uses)"
+output = ["rsem_ref/hg38/genome", "rsem_ref/hg38/seq", "rsem_ref/hg38/ti", "rsem_ref/hg38_STAR/SA"]
+threads = 8
+memory = "32G"
+shell = """
+mkdir -p rsem_ref
+rsem-prepare-reference --gtf {config.annotation_gtf} --star \
+    {config.reference} rsem_ref/hg38
+"""
+
+[rules.environment]
+conda = "bioconda::rsem=1.3.3"
+
+[[rules]]
+name = "star_align"
+description = "Paired-end alignment with STAR using --quantMode TranscriptomeSAM against the RSEM+STAR index directory"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+depends_on = ["rsem_prepare_reference"]
+output = ["star/reads_Aligned.toTranscriptome.out.bam", "star/reads_Log.final.out"]
+threads = 16
+memory = "64G"
+shell = """
+mkdir -p star
+STAR --genomeDir rsem_ref/hg38_STAR \
+    --readFilesIn {input[0]} {input[1]} \
+    --readFilesCommand zcat \
+    --quantMode TranscriptomeSAM \
+    --runThreadN {threads} \
+    --outFileNamePrefix star/reads_
+"""
+
+[rules.environment]
+conda = "bioconda::star=2.7.11b"
+
+[[rules]]
+name = "rsem_quantify"
+description = "Transcript-level quantification with rsem-calculate-expression on the transcriptome BAM (--bam --paired-end --estimate-rspd --strandedness reverse)"
+input = ["star/reads_Aligned.toTranscriptome.out.bam"]
+depends_on = ["star_align"]
+output = ["rsem/reads.isoforms.results", "rsem/reads.genes.results", "rsem/reads.stat"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p rsem
+rsem-calculate-expression --bam \
+    --paired-end \
+    --estimate-rspd \
+    --strandedness reverse \
+    -p {threads} \
+    {input[0]} rsem_ref/hg38 rsem/reads
+"""
+
+[rules.environment]
+conda = "bioconda::rsem=1.3.3"
+
+[[rules]]
+name = "multiqc_summary"
+description = "Summarize STAR/RSEM QC metrics with MultiQC"
+input = ["star/reads_Log.final.out", "rsem/reads.stat"]
+depends_on = ["rsem_quantify"]
+output = ["qc/multiqc_report.html"]
+threads = 2
+memory = "4G"
+shell = """
+mkdir -p qc
+multiqc star rsem -o qc
+"""
+
+[rules.environment]
+conda = "bioconda::multiqc=1.25.1"

@@ -1,0 +1,67 @@
+# Bacterial isolate short-read assembly: Unicycler assembly in normal
+# sparse-read/bridging mode, assembly statistics with QUAST, and
+# completeness assessment with BUSCO against the bacteria_odb10 lineage
+# in genome mode.
+
+[workflow]
+name = "bacterial-isolate-assembly"
+version = "1.0.0"
+description = "Bacterial short-read assembly with Unicycler (normal mode), QUAST statistics, and BUSCO bacteria_odb10 completeness"
+author = "oxo-flow reference pipelines"
+
+[[rules]]
+name = "unicycler_assemble"
+description = "Assemble paired-end short reads with Unicycler in normal mode"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+output = ["assembly/unicycler/assembly.fasta", "assembly/unicycler/assembly.gfa"]
+threads = 16
+memory = "32G"
+shell = """
+mkdir -p assembly
+unicycler -1 {input[0]} -2 {input[1]} \
+    --mode normal \
+    -o assembly/unicycler \
+    -t {threads}
+"""
+
+[rules.environment]
+conda = "bioconda::unicycler=0.5.1 bioconda::spades=3.15.5"
+
+[[rules]]
+name = "quast_stats"
+description = "Assembly statistics (N50, contig count, GC) with QUAST"
+input = ["assembly/unicycler/assembly.fasta"]
+depends_on = ["unicycler_assemble"]
+output = ["qc/quast/report.tsv", "qc/quast/report.html"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p qc
+quast.py -o qc/quast \
+    --threads {threads} \
+    assembly/unicycler/assembly.fasta
+"""
+
+[rules.environment]
+conda = "bioconda::quast=5.2.0"
+
+[[rules]]
+name = "busco_completeness"
+description = "Completeness assessment with BUSCO against bacteria_odb10 in genome mode"
+input = ["assembly/unicycler/assembly.fasta"]
+depends_on = ["unicycler_assemble"]
+output = ["qc/busco/short_summary.specific.bacteria_odb10.assembly.txt"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p qc
+busco -i assembly/unicycler/assembly.fasta \
+    -o busco \
+    --out_path qc \
+    -l bacteria_odb10 \
+    -m genome \
+    -c {threads}
+"""
+
+[rules.environment]
+conda = "bioconda::busco=5.7.0"

@@ -1,0 +1,79 @@
+# 16S rRNA amplicon analysis of paired-end MiSeq reads with mothur:
+# chimera screening, RDP training-set alignment, SILVA classification,
+# and contig assembly.
+
+[workflow]
+name = "miseq-16s-mothur"
+version = "1.0.0"
+description = "16S amplicon analysis with mothur chimera screening, RDP alignment, and SILVA classification"
+author = "oxo-flow reference pipelines"
+
+[config]
+rdp_trainset = "/data/references/rdp/trainset9_032012.pds.fasta"
+silva_reference = "/data/references/silva/silva.v4.align"
+
+[[rules]]
+name = "chimera_vsearch"
+description = "Screen raw paired-end reads for chimeras with mothur chimera.vsearch"
+input = ["raw/stability.files"]
+output = ["mothur/stability.nochim.fasta"]
+threads = 256
+memory = "1G"
+shell = """
+mkdir -p mothur
+mothur "#chimera.vsearch(file=raw/stability.files, dereplicate=t, processors=256)"
+mv stability.nochim.fasta mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur bioconda::vsearch"
+
+[[rules]]
+name = "align_rdp"
+description = "Align non-chimeric reads against the RDP training set with mothur align.seqs"
+input = ["mothur/stability.nochim.fasta"]
+depends_on = ["chimera_vsearch"]
+output = ["mothur/stability.nochim.rdp.align"]
+threads = 256
+memory = "1G"
+shell = """
+mothur "#align.seqs(fasta=mothur/stability.nochim.fasta, \
+    reference={config.rdp_trainset}, processors=256)"
+mv stability.nochim.align mothur/stability.nochim.rdp.align
+"""
+
+[rules.environment]
+conda = "bioconda::mothur"
+
+[[rules]]
+name = "classify_silva"
+description = "Classify aligned sequences with mothur classify.seqs against the SILVA reference"
+input = ["mothur/stability.nochim.rdp.align"]
+depends_on = ["align_rdp"]
+output = ["mothur/stability.nochim.silva.taxonomy"]
+threads = 8
+memory = "4G"
+shell = """
+mothur "#classify.seqs(fasta=mothur/stability.nochim.rdp.align, \
+    reference={config.silva_reference}, processors=8)"
+mv stability.nochim.silva.taxonomy mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur"
+
+[[rules]]
+name = "make_contigs"
+description = "Assemble paired-end MiSeq reads into contigs with mothur make.contigs"
+input = ["raw/stability.files"]
+depends_on = ["classify_silva"]
+output = ["mothur/stability.trim.contigs.fasta"]
+threads = 8
+memory = "8G"
+shell = """
+mothur "#make.contigs(file=raw/stability.files, processors=8)"
+mv stability.trim.contigs.fasta mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur"

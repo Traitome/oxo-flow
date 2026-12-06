@@ -1,0 +1,123 @@
+# Whole-genome bisulfite methylation calling (two-group comparison):
+# Trim Galore adapter/quality trimming, bwa-meth (bwameth.py) bisulfite-aware
+# alignment, samtools sort + index, MethylDackel CpG extraction
+# (--minDepth 10 --maxVariantFrac 0.5), and methylKit differential methylation
+# calling (filterByCoverage, calculateDiffMeth, getMethylDiff at a 25
+# percentage-point difference and q-value 0.01).
+
+[workflow]
+name = "wgbs-bwameth-methylkit"
+version = "1.0.0"
+description = "WGBS pipeline: Trim Galore, bwa-meth alignment, MethylDackel CpG extraction, methylKit differential calling"
+author = "oxo-flow reference pipelines"
+
+[config]
+reference = "/data/references/hg38/genome.fa"
+
+[[rules]]
+name = "trim_galore"
+description = "Adapter and quality trimming of paired-end bisulfite reads with Trim Galore"
+input = [
+    "raw/groupA_R1.fastq.gz", "raw/groupA_R2.fastq.gz",
+    "raw/groupB_R1.fastq.gz", "raw/groupB_R2.fastq.gz",
+]
+output = [
+    "trimmed/groupA_R1_val_1.fq.gz", "trimmed/groupA_R2_val_2.fq.gz",
+    "trimmed/groupB_R1_val_1.fq.gz", "trimmed/groupB_R2_val_2.fq.gz",
+]
+threads = 4
+memory = "8G"
+shell = """
+mkdir -p trimmed
+trim_galore --paired --gzip --cores 4 -o trimmed \
+    raw/groupA_R1.fastq.gz raw/groupA_R2.fastq.gz
+trim_galore --paired --gzip --cores 4 -o trimmed \
+    raw/groupB_R1.fastq.gz raw/groupB_R2.fastq.gz
+"""
+
+[rules.environment]
+conda = "bioconda::trim-galore=0.6.10"
+
+[[rules]]
+name = "bwameth_align_groupA"
+description = "Bisulfite-aware alignment of group A with bwa-meth (bwameth.py), coordinate-sorted and indexed with samtools"
+input = ["trimmed/groupA_R1_val_1.fq.gz", "trimmed/groupA_R2_val_2.fq.gz"]
+depends_on = ["trim_galore"]
+output = ["aligned/groupA.sorted.bam", "aligned/groupA.sorted.bam.bai"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p aligned
+bwameth.py --reference {config.reference} {input[0]} {input[1]} \
+    | samtools sort -@ 4 -m 2G -o aligned/groupA.sorted.bam
+samtools index aligned/groupA.sorted.bam
+"""
+
+[rules.environment]
+conda = "bioconda::bwa-meth=0.2.7 bioconda::samtools=1.24"
+
+[[rules]]
+name = "bwameth_align_groupB"
+description = "Bisulfite-aware alignment of group B with bwa-meth (bwameth.py), coordinate-sorted and indexed with samtools"
+input = ["trimmed/groupB_R1_val_1.fq.gz", "trimmed/groupB_R2_val_2.fq.gz"]
+depends_on = ["trim_galore"]
+output = ["aligned/groupB.sorted.bam", "aligned/groupB.sorted.bam.bai"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p aligned
+bwameth.py --reference {config.reference} {input[0]} {input[1]} \
+    | samtools sort -@ 4 -m 2G -o aligned/groupB.sorted.bam
+samtools index aligned/groupB.sorted.bam
+"""
+
+[rules.environment]
+conda = "bioconda::bwa-meth=0.2.7 bioconda::samtools=1.24"
+
+[[rules]]
+name = "methylation_extract"
+description = "Per-group CpG methylation extraction with MethylDackel (--minDepth 10 --maxVariantFrac 0.5)"
+input = [
+    "aligned/groupA.sorted.bam", "aligned/groupA.sorted.bam.bai",
+    "aligned/groupB.sorted.bam", "aligned/groupB.sorted.bam.bai",
+]
+depends_on = ["bwameth_align_groupA", "bwameth_align_groupB"]
+output = ["methylation/groupA_CpG.bedGraph", "methylation/groupB_CpG.bedGraph"]
+threads = 4
+memory = "8G"
+shell = """
+mkdir -p methylation
+MethylDackel extract --minDepth 10 --maxVariantFrac 0.5 \
+    {config.reference} aligned/groupA.sorted.bam -o methylation/groupA
+MethylDackel extract --minDepth 10 --maxVariantFrac 0.5 \
+    {config.reference} aligned/groupB.sorted.bam -o methylation/groupB
+"""
+
+[rules.environment]
+conda = "bioconda::methyldackel=0.6.2 bioconda::samtools=1.24"
+
+[[rules]]
+name = "dmc_methylkit"
+description = "Differential methylation calling between groups with methylKit: filterByCoverage, calculateDiffMeth, then getMethylDiff at 25 percentage points and q-value 0.01"
+input = ["methylation/groupA_CpG.bedGraph", "methylation/groupB_CpG.bedGraph"]
+depends_on = ["methylation_extract"]
+output = ["dmc/dmc_hypo_cytosines.tsv", "dmc/dmc_hyper_cytosines.tsv"]
+threads = 2
+memory = "16G"
+shell = """
+mkdir -p dmc
+Rscript -e 'library(methylKit);
+files <- list("methylation/groupA_CpG.bedGraph", "methylation/groupB_CpG.bedGraph");
+ids <- list("groupA", "groupB");
+obj <- methRead(files, sample.id=ids, treatment=c(1,0), context="CpG", header=FALSE);
+filtered <- filterByCoverage(obj, lo.count=10, hi.perc=99.9);
+meth <- unite(filtered, destrand=FALSE);
+diff <- calculateDiffMeth(meth);
+hypo <- getMethylDiff(diff, difference=25, qvalue=0.01, type="hypo");
+hyper <- getMethylDiff(diff, difference=25, qvalue=0.01, type="hyper");
+write.table(hypo, file="dmc/dmc_hypo_cytosines.tsv", sep="\t", quote=FALSE);
+write.table(hyper, file="dmc/dmc_hyper_cytosines.tsv", sep="\t", quote=FALSE);'
+"""
+
+[rules.environment]
+conda = "bioconductor-methylkit=1.28.0 bioconda::r-base=4.3.3"

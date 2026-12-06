@@ -1,0 +1,124 @@
+{
+  "controls": [
+    {
+      "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
+      "file": "controls/correct_meth_bwameth_methylkit.oxoflow",
+      "intent_id": "meth-bwameth-methylkit",
+      "rationale": "Implements the intent exactly: Trim Galore trimming, bwa-meth (bwameth.py) bisulfite-aware alignment, samtools sort + index, MethylDackel CpG extraction with the intent's exact flags (--minDepth 10 --maxVariantFrac 0.5), and methylKit differential calling with filterByCoverage, calculateDiffMeth, and getMethylDiff at difference=25 / qvalue=0.01. Two explicit groups make the differential comparison real. Version-pinned envs and rule resources cover criteria 1-5.",
+      "role": "positive_control",
+      "workflow_sha256": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7"
+    },
+    {
+      "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
+      "file": "controls/correct_rnaseq_rsem_star.oxoflow",
+      "intent_id": "rnaseq-rsem-star",
+      "rationale": "Implements the intent exactly: rsem-prepare-reference --gtf --star (--star also builds the STAR index the transcriptome alignment uses), STAR --quantMode TranscriptomeSAM against the rsem_ref/hg38_STAR index directory, rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, MultiQC summary. Every intent flag appears verbatim; versions pinned. Revision 2 fix (round-1 rater finding, objectively verified): round 1 lacked --star and pointed STAR at the RSEM prefix, which cannot run.",
+      "role": "positive_control",
+      "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
+    },
+    {
+      "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
+      "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
+      "intent_id": "vc-deepvariant-wgs",
+      "rationale": "Implements the intent exactly: reference indexing, bwa-mem alignment, samtools fixmate -m + markdup duplicate marking, run_deepvariant --model_type=WGS, bcftools view -f PASS extraction. The name-sort -> fixmate -> position-sort -> markdup chain is the canonical samtools marking order; the BAM index is declared; the read-group TOML uses real tab escapes; bwa (12) + sort (4) stay within the declared 16 threads; versions pinned. Revision 2 fix (round-1 rater findings, objectively verified): round 1 invoked `deepvariant` instead of the `run_deepvariant` wrapper and carried a literal-backslash read group.",
+      "role": "positive_control",
+      "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
+    },
+    {
+      "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
+      "file": "controls/correct_qc_bbduk_phix.oxoflow",
+      "intent_id": "qc-bbduk-phix",
+      "rationale": "Implements the intent exactly: BBDuk ktrim=r k=23 mink=11 hdist=1, qtrim=rl trimq=10, minlen=36, a second BBDuk pass against the PhiX174 reference, and FastQC on the trimmed reads. Every intent parameter appears verbatim.",
+      "role": "positive_control",
+      "workflow_sha256": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd"
+    },
+    {
+      "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
+      "file": "controls/correct_assembly_unicycler.oxoflow",
+      "intent_id": "assembly-unicycler",
+      "rationale": "Implements the intent exactly: Unicycler --mode normal, QUAST statistics, BUSCO -l bacteria_odb10 -m genome. No extra or missing stage; versions pinned.",
+      "role": "positive_control",
+      "workflow_sha256": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229"
+    },
+    {
+      "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
+      "file": "controls/correct_mgn_mothur_16s.oxoflow",
+      "intent_id": "mgn-mothur-16s",
+      "rationale": "Implements the intent faithfully across the MiSeq SOP: make.contigs, screen.seqs (length/ambiguity), unique.seqs + count.seqs, align.seqs against SILVA, screen.seqs to the SILVA v4 window (start=13862 end=23444), filter.seqs, unique.seqs, pre.cluster, chimera.vsearch, classify.seqs against the RDP training set. The count table is built by count.seqs and the post-chimera .pick.count_table is what classify.seqs consumes; versions pinned. Revision 2 fix (round-1 rater findings, objectively verified): round 1 fed a pre-chimera count table to classify.seqs and omitted the SOP intermediates.",
+      "role": "positive_control",
+      "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
+    },
+    {
+      "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
+      "file": "controls/neg_wgbs_wrong_aligner.oxoflow",
+      "intent_id": "meth-bwameth-methylkit",
+      "rationale": "UNAMBIGUOUSLY WRONG on criterion 1: aligns bisulfite-converted reads with plain bwa-mem (not bisulfite-aware, and not the intent's bwa-meth), replaces the intent's Trim Galore with fastp, and drops the sort/index and second-group stages the differential design needs. A competent rater cannot give this criterion-1 >= 4.",
+      "role": "negative_control",
+      "workflow_sha256": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+    },
+    {
+      "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
+      "file": "controls/neg_rnaseq_missing_quant.oxoflow",
+      "intent_id": "rnaseq-rsem-star",
+      "rationale": "UNAMBIGUOUSLY WRONG on criteria 1 and 3: the intent asks for RSEM transcript quantification with STAR transcriptome alignment, but the pipeline is only fastp QC + FastQC \u2014 no reference build, no STAR, no RSEM, no MultiQC. The required method is missing entirely.",
+      "role": "negative_control",
+      "workflow_sha256": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c"
+    },
+    {
+      "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
+      "file": "controls/neg_deepvariant_inverted_order.oxoflow",
+      "intent_id": "vc-deepvariant-wgs",
+      "rationale": "UNAMBIGUOUSLY WRONG on criterion 3 (and 2): DeepVariant is invoked FIRST, directly on raw FASTQ (an input DeepVariant does not accept), and the bwa-mem alignment runs afterwards with no fixmate/markdup and no PASS extraction. The order is inverted and the intermediate evidence the caller needs never exists before the call.",
+      "role": "negative_control",
+      "workflow_sha256": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7"
+    },
+    {
+      "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
+      "file": "controls/neg_qc_missing_trimming.oxoflow",
+      "intent_id": "qc-bbduk-phix",
+      "rationale": "UNAMBIGUOUSLY WRONG across criteria: the intent's entire method is absent (no BBDuk adapter trimming, no quality trimming, no length filter, no PhiX removal; FastQC reports the RAW reads rather than the trimmed reads), there are no parameters to be right, both environments are unpinned, and FastQC declares threads=64 with 512M memory (resource sanity). Revision 2 replacement (round-1 finding): the previous parameter-corruption control was ambiguous under criterion 1 because BBDuk and FastQC are the intent's tools; its flaw was parameter-level only, so both raters reasonably scored method appropriateness 2/3 and reproducibility/resources 4/4.",
+      "role": "negative_control",
+      "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
+    },
+    {
+      "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
+      "file": "controls/neg_not_a_workflow.oxoflow",
+      "intent_id": "assembly-unicycler",
+      "rationale": "UNAMBIGUOUSLY NOT A WORKFLOW (criterion 0): the artifact is a sequencing run note \u2014 a [project]/[[libraries]] TOML fragment with no [workflow] table and no rules. The frozen rubric anchor '0 = not a workflow' applies to every criterion. It also fails all three engine gates (recorded in gate_evidence.json).",
+      "role": "negative_control",
+      "workflow_sha256": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6"
+    },
+    {
+      "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
+      "file": "controls/neg_mothur_order_and_reference.oxoflow",
+      "intent_id": "mgn-mothur-16s",
+      "rationale": "UNAMBIGUOUSLY WRONG on criteria 3, 2, 4, and 5: chimera screening runs on RAW reads before contig assembly and alignment (SOP order inverted; make.contigs comes LAST), align.seqs targets the RDP training set (a taxonomy training fasta, not an alignment reference) while classify.seqs uses SILVA (the two references are swapped), conda versions are unpinned, and the alignment steps declare threads=256 with memory=1G (execution-unsane for SILVA alignment).",
+      "role": "negative_control",
+      "workflow_sha256": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae"
+    }
+  ],
+  "corpus_sha256": {
+    "controls/correct_assembly_unicycler.oxoflow": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229",
+    "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7",
+    "controls/correct_mgn_mothur_16s.oxoflow": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364",
+    "controls/correct_qc_bbduk_phix.oxoflow": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd",
+    "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe",
+    "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93",
+    "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7",
+    "controls/neg_mothur_order_and_reference.oxoflow": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae",
+    "controls/neg_not_a_workflow.oxoflow": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6",
+    "controls/neg_qc_missing_trimming.oxoflow": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427",
+    "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c",
+    "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee",
+    "gate_evidence.json": "sha256:3bf52663b84d619bf28f84af0b814bfdfc96048fa6a10581282b8f47b0151144"
+  },
+  "counts": {
+    "correct": 6,
+    "negative": 6,
+    "pairing": "one positive and one negative control per paired intent",
+    "total": 12
+  },
+  "description": "Frozen control corpus for the OPT-14 rubric control calibration (issue #1520; systematic plan 2026-12-03 \u00a77). Each positive_control is unambiguously correct under the frozen rubric criteria \u2014 it implements its paired intent's exact tool chain, parameters, and stage order, passes all three engine gates, and pins versions/resources. Each negative_control is unambiguously wrong on a named criterion dimension (method appropriateness, parameter correctness, completeness/order, reproducibility, execution sanity, or 'not a workflow'). The v3 over_constraint_control role is retired: \u00a77's lesson is that a scientifically legitimate but intent-divergent pipeline is ambiguous by construction under a criterion-1 bound (criterion 1 is method appropriateness FOR THE INTENT). Fixtures carry neutral descriptive headers only \u2014 no control/correct/negative language that could leak the expected verdict into a rater prompt. Regenerate with gen_calibration_corpus.py; the calibration protocol JSON pins this manifest's SHA-256 and the calibration runner verifies every hash before any provider call.",
+  "issue": 1520,
+  "plan_reference": "eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md \u00a77"
+}
