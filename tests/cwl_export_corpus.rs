@@ -138,8 +138,10 @@ const MAPPING: &[(&str, &str, bool)] = &[
         true,
     ),
     // Fields that refuse by construction (pin the truth table).
-    // `expand_inputs_baked` is engine-internal (not an authored key), so it
-    // has no authoring surface to pin.
+    // NOTE: `expand_inputs_baked` IS an authored TOML key (it parses, no
+    // skip_deserializing) and DOES reach the refusal naming the field — it
+    // just has no fixture here yet; the refusal holds by construction
+    // (fail-closed), and a follow-up pin should be added.
     ("singleton_field", "'singleton'", true),
     ("input_function_field", "'input_function'", true),
     ("checkpoint_manifest_field", "'checkpoint_manifest'", true),

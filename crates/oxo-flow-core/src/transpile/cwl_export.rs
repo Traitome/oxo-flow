@@ -331,6 +331,10 @@ impl RenderedRule {
             .filter_map(|pattern| pattern.rsplit_once('/'))
             .map(|(dir, _)| dir.to_string())
             .filter(|dir| !dir.is_empty() && !dir.starts_with('/'))
+            // An absolute output parent is skipped silently: the engine
+            // refuses absolute output paths at validation, so this branch
+            // is unreachable for any workflow that got this far — kept as a
+            // guard, not an emission decision.
             .collect();
         dirs.sort();
         dirs.dedup();
@@ -522,7 +526,7 @@ fn warn_dead_env_groups(config: &WorkflowConfig, warnings: &mut Vec<String>) {
             .any(|rule| rule.env_group.as_deref() == Some(name.as_str()));
         if !referenced {
             warnings.push(format!(
-                "environment group '{name}' is not referenced by any rule's env_group —                  the exported document does not carry it"
+                "environment group '{name}' is not referenced by any rule's env_group —                 the exported document does not carry it"
             ));
         }
     }
