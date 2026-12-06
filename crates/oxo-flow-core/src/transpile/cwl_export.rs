@@ -1378,7 +1378,11 @@ fn emit_document(
             "      run: {}",
             yaml_scalar(&format!("#{id}", id = rule.id))
         );
-        if !rule.feeds.is_empty() {
+        // `in` is a required WorkflowStep field even when the step binds
+        // nothing (cwltool rejects a bare step).
+        if rule.feeds.is_empty() {
+            let _ = writeln!(out, "      in: {{}}");
+        } else {
             let _ = writeln!(out, "      in:");
             for (position, feed) in rule.feeds.iter().enumerate() {
                 let source = match feed {
