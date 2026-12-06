@@ -194,8 +194,8 @@ under READ COMMITTED two concurrent transactions can both pass `NOT EXISTS`,
 and only `ON CONFLICT` decides the loser (zero rows affected → the documented
 `409 RUN_NOT_TERMINAL`). The saved-pipeline slot is global to the pipeline,
 not per user, so a `workspace`-shared pipeline admits one live run across all
-its readers. `retry` and `resume-checkpoint` are the only paths that
-deliberately continue a predecessor's workdir.
+its readers. `retry`, `resume-checkpoint`, and `apply-repair` are the
+only paths that deliberately continue a predecessor's workdir.
 
 Backend-equivalent admission is now asserted, not assumed (`tests/admission_backend_parity.rs`): one shared scenario driver runs the SAME claims through the SAME `claim_run_row` helper against BOTH backends and compares each backend's verdict vector to one canonical contract (workdir-serialized claim; pipeline-serialized claim; concurrent double-claim admits exactly one; a terminal predecessor releases the guard; a zero-affected-rows rejection is `Ok(false)` — the exact input the retry/resume arms map to `409 RUN_NOT_TERMINAL` — never a storage error). The SQLite arm runs unconditionally; the PostgreSQL arm gates on `OXO_PG_TEST_URL` and skips when unset. This proves backend-equal admission VERDICTS for these scenarios in a single process on a single host. The [2026-11-26 campaign](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md) measured the operational dimensions on one host: two instances in separate network namespaces shared admission and the audit chain, full and asymmetric partitions were survived, connection exhaustion produced bounded structured errors, clean and `SIGKILL` restarts recovered, and per-user quota was isolated. Separate physical hosts, production-scale load, per-query timeouts, database media corruption, and cross-host clock skew remain unmeasured, so no production-parity claim follows.
 
@@ -623,3 +623,36 @@ The frontend (`frontend/`, React 19 + TypeScript) follows a few shared UX conven
 - **Polling-stable UI state**: expansion/collapse choices on the run monitor are keyed by stable alert identifiers (`alert_id`, falling back to `rule-prediction`), so they survive the 5-second polling re-render.
 - **Truthful environment labels on the monitor canvas**: the run monitor's DAG canvas draws each rule with the environment the run actually wraps it in — `GET /api/runs/{id}/dag-status` resolves it from the run's own pipeline snapshot the way the run path does (the same `apply_defaults` fold `run`/`dry-run` make: `env_group` → the rule's inline environment → `[defaults] environment`), and the canvas renders that kind (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `venv`, `modules`, `system`) instead of painting every node `system`. A node that no longer maps to a snapshot rule (an orphaned instance left by an edited workflow) is labelled `unknown` — the canvas never guesses `system`. The label is per rule, so the same rule's instances share it; the Metro view's process grouping therefore splits stations by real environment.
 - **End-to-end workflow lifecycle & Command Palette**: the Command Center (`Dashboard.tsx`) surfaces a 5-stage lifecycle architecture grid (`1. Data & Samples` → `2. Author & AI` → `3. Validate & Lint` → `4. Execute & Guard` → `5. Provenance & Report`) that links directly to the corresponding editor modals (`/editor?modal=data`, `/editor?modal=engine`) and monitor tabs. A global keyboard Command Palette (`⌘K` / `Ctrl+K`) in `Layout.tsx` provides quick search across pages, lifecycle modals, and theme/locale toggles without adding header navigation links. The editor integrates sample-sheet cohort parsing (`POST /api/data/samplesheet/parse`), workspace file uploads (`GET/POST /api/files`), vendor MD5 delivery verification (`POST /api/data/verify`), `[engine]` disk-pressure & protected-tree configuration, canonical formatting (`POST /api/pipelines/format`), and best-practice linting (`POST /api/pipelines/lint`); the run launcher and monitor expose `--provenance` (`GET /api/runs/{id}/provenance-verify`), `--allow-protected-drift` (`GET /api/runs/{id}/protected-drift`), `--arg KEY=VALUE` overrides, and output file preview/download (`GET /api/runs/{id}/files`).
+
+## Frontend stack and routes
+
+The SPA is a React 19 + TypeScript application built with Vite
+(`frontend/`). Client-side routing uses React Router; the interactive DAG
+canvas uses React Flow (`@xyflow/react`) with d3-dag for layout; the API
+client is fetch-based and surfaces the structured error envelope; live run
+updates arrive over SSE (`EventSource`). Styling uses CSS custom properties
+with a responsive layout: the theme follows the OS `prefers-color-scheme`
+unless an explicit light/dark choice is pinned (persisted as `oxo_theme`).
+
+| Route | Page | Description |
+|-------|------|-------------|
+| `/` | Dashboard | Engine status, recent runs, quick actions |
+| `/editor` | Pipeline Editor | TOML editor + interactive DAG viewer + AI generate |
+| `/pipelines` | Pipeline Library | Browse and use pipeline templates |
+| `/runs`, `/runs/:id` | Run Monitor | Run history, SSE live events, run details |
+| `/login` | Login | Sign-in for team/HPC modes |
+| `/chat` | Chat | Real-time AI copilot chat |
+| `/clusters` | Clusters | Cluster scheduler submission and monitoring |
+| `/users` | Users | User management (admin) |
+| `/audit` | Audit | Audit log browser |
+| `/settings` | Settings | Server settings and AI configuration |
+| `/docs` | API Docs | Embedded OpenAPI/Swagger viewer |
+| `/share/:token` | Share | Shared pipeline view via token |
+
+Key frontend modules:
+
+- `frontend/src/components/Layout.tsx` — sidebar navigation + main content outlet
+- `frontend/src/components/WorkflowCanvas.tsx` — interactive DAG using React Flow + d3-dag
+- `frontend/src/api/client.ts` — typed API client with structured error handling
+- `frontend/src/api/types.ts` — TypeScript types matching the Rust API responses
+- `frontend/src/utils/identityStorage.ts` — identity-scoped client state (issue #1144 / UX-02); see [Browser storage and account switching](../how-to/web-editor.md#browser-storage-and-account-switching). Do not add new account-scoped `localStorage` keys outside this module

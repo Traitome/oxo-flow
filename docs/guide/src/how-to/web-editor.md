@@ -242,7 +242,9 @@ edit or another **Save**) restores the run affordances.
 
 ## Look & feel
 
-Dark mode (follows the OS or the header 🌙 toggle), Chinese interface
+Dark mode (follows the OS or the header 🌙 toggle; an explicit light/dark
+choice is persisted as the `oxo_theme` key, otherwise the theme follows
+`prefers-color-scheme`), Chinese interface
 chrome (header 中文 toggle), and bilingual glossary tooltips on core
 terms (pipeline, rule, wildcard, checkpoint, dry-run, depends_on).
 
@@ -287,6 +289,16 @@ not lose it. That state is **scoped to the account that created it**:
 Drafts saved by versions before this scoping existed were browser-wide and
 cannot be attributed to an account, so they are discarded on first load.
 Exports and saved pipelines are unaffected (they live on the server).
+
+**Implementation:** the scoping lives in
+`frontend/src/utils/identityStorage.ts` (issue #1144 / UX-02): the draft,
+chat, and canvas buckets are keyed by the username the server reports
+(`oxo_identity` caches it, `GET /api/auth/me` must confirm it before the
+first paint and an unconfirmed identity fails closed with no drafts — never
+a cached-identity fallback), logout wipes every identity-scoped key and
+suppresses further writes, and the pre-#1144 browser-wide `oxo_session` blob
+is discarded on first load. Do not add new account-scoped `localStorage`
+keys outside this module.
 
 ## See also
 

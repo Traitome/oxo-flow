@@ -18,9 +18,10 @@ services:
       - OXO_FLOW_FRONTEND_DIR=/app/frontend/dist
       # Authentication — CHANGE THESE in production:
       - OXO_FLOW_ADMIN_PASSWORD=changeme
-      # AI provider passthrough — the AGENTS.md one-liners
-      # (`OXO_FLOW_AI_PROVIDER=... docker compose up -d`) rely on these
-      # value-less entries to forward host env into the container.
+      # AI provider passthrough — the environment-variable reference
+      # one-liners (`OXO_FLOW_AI_PROVIDER=... docker compose up -d`) rely on
+      # these value-less entries to forward host env into the container; see
+      # docs/guide/src/reference/environment-variables.md.
       - OXO_FLOW_AI_PROVIDER
       - OXO_FLOW_AI_API_KEY
       - OXO_FLOW_AI_API_URL
