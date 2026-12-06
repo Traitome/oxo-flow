@@ -414,17 +414,40 @@ controls on the CLI process tree (and therefore every rule shell it forks):
    terminates, and the 5 s SIGKILL escalation tears the namespace down when
    the init ignores SIGTERM.
 
+   An alternative to layer 4 (mutually exclusive with it) is the OPT-20
+   **prototype** `OXO_FLOW_WEB_ISOLATION=cgroupv2-uid`
+   (`cgroup_uid.rs`): the server — required to run as root — leases a
+   numeric uid from `OXO_FLOW_RUN_UID_POOL`, creates a per-run cgroup v2
+   under `OXO_FLOW_CGROUP_ROOT` with `memory.max`/`memory.swap.max`/
+   `pids.max`/`cpu.max`, chowns the workdir to the run uid (`0700`), and
+   spawns through `setpriv`; a root `pre_exec` hook writes the child into
+   `cgroup.procs` before the first exec (the child cannot self-migrate —
+   the kernel checks the source cgroup's file permission for the
+   out-migration; measured EACCES from a systemd session scope). Distinct
+   real uids give each tenant its own DAC identity (another tenant's
+   workdir is unreadable, its processes unsignalable) and its own per-uid
+   `RLIMIT_NPROC` budget; the cgroup charges and OOM-kills a tenant's
+   memory spike inside its own cgroup (with `OXO_FLOW_CGROUP_SWAP_MAX=0`
+   for hard-OOM semantics — swap alone softens `memory.max`). The lease
+   guard drains the cgroup, removes it, restores the workdir, and returns
+   the uid on every exit path. Residuals stay named in the web API
+   reference: UDP/ICMP and the network, the privileged server itself
+   (tenant↔tenant only), the in-process uid pool, server-crash cgroup
+   leaks, env-store/module-cache writes, and local-only scope. The two-tenant adversarial
+   evidence is `rb01_cgroup_uid_adversarial.rs`; this mode is a prototype
+   pending security review.
+
 The implementation lives in `crates/oxo-flow-web/src/executor.rs` (the spawn
 choke point and the rlimit `pre_exec` hooks), `crates/oxo-flow-web/src/sandbox.rs`
-(Landlock), and `crates/oxo-flow-web/src/userns.rs` (namespaces); the
+(Landlock), `crates/oxo-flow-web/src/userns.rs` (namespaces), and
+`crates/oxo-flow-web/src/cgroup_uid.rs` (cgroup v2 + per-run uid); the
 enforced-vs-residual matrix, the knob reference, and the two-tenant
 adversarial evidence (`rb01_sandbox_adversarial.rs`,
-`rb01_userns_adversarial.rs`) are in
+`rb01_userns_adversarial.rs`, `rb01_cgroup_uid_adversarial.rs`) are in
 [Create Run → Tenant isolation](web-api.md#tenant-isolation-and-the-run-sandbox).
-Per-run OS identities via dedicated accounts and per-tenant containers
-remain deployment modes, not enforced features — remote (cluster) runs
-execute on the cluster host under the cluster's own controls, and the
-namespace mode does not apply to them.
+Per-tenant containers remain a deployment mode, not an enforced feature —
+remote (cluster) runs execute on the cluster host under the cluster's own
+controls, and neither isolation mode applies to them.
 
 ---
 

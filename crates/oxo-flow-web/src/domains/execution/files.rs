@@ -205,7 +205,78 @@ fn is_previewable(mime: &str) -> bool {
 /// Join a relative path onto `base`, rejecting traversal (`..`, absolute
 /// paths). A canonicalized prefix check is the second line of defense
 /// against symlink tricks.
-fn resolve_rel(base: &FsPath, rel: &str) -> Result<PathBuf, ApiErrorRes> {
+/// Whether the final component is expected to be a file or a directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    File,
+    Dir,
+}
+
+/// Maximum component depth walked by [`chain_is_real`]. Run trees are
+/// shallow; a deeper path is refused rather than walked.
+const MAX_CHAIN_DEPTH: usize = 64;
+
+/// Delivery-tree chain gate (issue #1520 sixth delta): true only when
+/// `path` is reachable from `workdir` through REAL components (no symlink,
+/// no non-directory intermediate, every intermediate a real directory).
+///
+/// `O_NOFOLLOW` covers the terminal component only; a rule can swap a real
+/// subdirectory for a symlink AFTER the walker's `lstat`/`read_dir` (or the
+/// containment canonicalize) and every later stat/CRC/open would traverse
+/// the link. Every `read_dir`, CRC open, and delivery open therefore
+/// re-checks the full chain here.
+///
+/// RESIDUAL (documented): a swap between this check and the immediately
+/// following syscall is a small TOCTOU window; it is narrowed to the
+/// check→syscall gap and the terminal remains `O_NOFOLLOW`-protected, but
+/// the check is not atomic with the open. An openat-style fd chain would
+/// close it fully; the check is chosen here to keep the delivery path
+/// portable.
+fn chain_is_real(workdir: &FsPath, path: &FsPath, leaf: Leaf) -> bool {
+    let Ok(rel) = path.strip_prefix(workdir) else {
+        return false;
+    };
+    let Ok(meta) = std::fs::symlink_metadata(workdir) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    let components: Vec<_> = rel.components().collect();
+    if components.len() > MAX_CHAIN_DEPTH {
+        return false;
+    }
+    let mut current = workdir.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        let std::path::Component::Normal(name) = component else {
+            if matches!(component, std::path::Component::CurDir) {
+                continue;
+            }
+            return false;
+        };
+        current.push(name);
+        let Ok(meta) = std::fs::symlink_metadata(&current) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        let last = index == components.len() - 1;
+        if last {
+            return match leaf {
+                Leaf::File => meta.is_file(),
+                Leaf::Dir => meta.is_dir(),
+            };
+        }
+        if !meta.is_dir() {
+            return false;
+        }
+    }
+    // The path IS the workdir: valid only when a directory is expected.
+    leaf == Leaf::Dir
+}
+
+fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorRes> {
     if rel.is_empty() || rel.starts_with('/') {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -244,7 +315,9 @@ fn resolve_rel(base: &FsPath, rel: &str) -> Result<PathBuf, ApiErrorRes> {
             "path must not escape the run directory".into(),
         ));
     }
-    Ok(target)
+    // Return the canonical base alongside the target: the delivery tree's
+    // component chain is checked from the canonical workdir down.
+    Ok((canonical_base, target))
 }
 
 /// Parse a single `Range: bytes=a-b` header. `Err(true)` = unsatisfiable
@@ -279,7 +352,9 @@ fn parse_single_range(spec: &str, size: u64) -> Result<(u64, u64), bool> {
 }
 
 fn etag(path: &FsPath, size: u64) -> String {
-    let mtime = std::fs::metadata(path)
+    // symlink_metadata: the ETag may only describe a real file; a swapped
+    // symlink yields mtime 0 (the content is refused at open anyway).
+    let mtime = std::fs::symlink_metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -290,16 +365,46 @@ fn etag(path: &FsPath, size: u64) -> String {
 
 /// Read at most `limit` bytes from `path` (streaming — the file is never
 /// fully materialized, so previews of huge files stay memory-bounded).
-async fn read_capped(path: &FsPath, limit: u64) -> std::io::Result<Vec<u8>> {
-    let file = tokio::fs::File::open(path).await?;
+async fn read_capped(workdir: &FsPath, path: &FsPath, limit: u64) -> std::io::Result<Vec<u8>> {
+    if !chain_is_real(workdir, path, Leaf::File) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "path component is a symlink or non-directory",
+        ));
+    }
+    // O_NOFOLLOW: the containment gate canonicalized this path, but a live
+    // rule can swap the canonical file for a symlink before the OPEN; the
+    // no-follow open fails closed (ELOOP) instead of shipping the target
+    // (issue #1520 fifth delta).
+    let file = tokio::fs::File::from_std(oxo_flow_core::result::open_read_nofollow(path)?);
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes).await?;
     Ok(bytes)
 }
 
 /// Serve one file: preview JSON, or bytes with Range/ETag/disposition.
-async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Response {
-    let meta = match std::fs::metadata(path) {
+async fn serve_file(
+    workdir: &FsPath,
+    path: &FsPath,
+    preview: bool,
+    range: Option<String>,
+) -> Response {
+    // Full-chain gate (issue #1520 sixth delta): every component from the
+    // canonical workdir down must be real; a swapped INTERMEDIATE directory
+    // symlink must not be traversed. The terminal is additionally
+    // O_NOFOLLOW at each open.
+    if !chain_is_real(workdir, path, Leaf::File) {
+        return err(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "NOT_REGULAR_FILE",
+            "Not a regular file — cannot serve".into(),
+        )
+        .into_response();
+    }
+    // symlink_metadata: a live rule can swap the canonical target for a
+    // symlink after the containment gate; refuse it here and at every open
+    // (issue #1520 fifth delta).
+    let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(_) => {
             return err(StatusCode::NOT_FOUND, "NOT_FOUND", "File not found".into())
@@ -308,7 +413,16 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
     };
     // Stat-first regular-file gate (issue #714, pattern from #695/#706):
     // File::open on a writer-less FIFO blocks the async worker forever, and
-    // sockets / devices have no servable content.
+    // sockets / devices have no servable content. A terminal symlink is
+    // refused for the same reason as a swapped target: never serve it.
+    if meta.file_type().is_symlink() {
+        return err(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "NOT_REGULAR_FILE",
+            "Not a regular file — cannot serve".into(),
+        )
+        .into_response();
+    }
     if !meta.is_file() {
         return err(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -331,7 +445,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
             // Stream at most one byte past the cap: a multi-GB .vcf in a run
             // workdir must never be pulled into memory just to show 100 KiB
             // (the cap used to be applied only after a full read).
-            let bytes = match read_capped(path, PREVIEW_MAX_BYTES as u64 + 1).await {
+            let bytes = match read_capped(workdir, path, PREVIEW_MAX_BYTES as u64 + 1).await {
                 Ok(b) => b,
                 Err(e) => {
                     tracing::error!("Failed to read preview file {path:?}: {e}");
@@ -369,7 +483,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
                 )
                 .into_response();
             }
-            let data = match read_capped(path, PREVIEW_MAX_BYTES as u64 + 1).await {
+            let data = match read_capped(workdir, path, PREVIEW_MAX_BYTES as u64 + 1).await {
                 Ok(d) => d,
                 Err(e) => {
                     tracing::error!("Failed to read image {path:?}: {e}");
@@ -422,7 +536,15 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         && let Ok((start, end)) = parse_single_range(spec, size)
     {
         let len = end - start + 1;
-        let Ok(mut f) = tokio::fs::File::open(path).await else {
+        if !chain_is_real(workdir, path, Leaf::File) {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "READ_ERROR",
+                "File changed during delivery".into(),
+            )
+            .into_response();
+        }
+        let Ok(std_f) = oxo_flow_core::result::open_read_nofollow(path) else {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "READ_ERROR",
@@ -430,6 +552,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
             )
             .into_response();
         };
+        let mut f = tokio::fs::File::from_std(std_f);
         if f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -459,7 +582,15 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         return unsat_range(size);
     }
 
-    let Ok(f) = tokio::fs::File::open(path).await else {
+    if !chain_is_real(workdir, path, Leaf::File) {
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "READ_ERROR",
+            "File changed during delivery".into(),
+        )
+        .into_response();
+    }
+    let Ok(std_f) = oxo_flow_core::result::open_read_nofollow(path) else {
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "READ_ERROR",
@@ -467,6 +598,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         )
         .into_response();
     };
+    let f = tokio::fs::File::from_std(std_f);
     headers.insert("content-length", HeaderValue::from(size));
     let stream = tokio_util::io::ReaderStream::with_capacity(f, 64 * 1024);
     (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
@@ -494,11 +626,24 @@ struct ZipEntry {
 
 /// Collect directory entries for the zip, computing CRCs upfront so headers
 /// can precede data in the STORE stream.
-fn collect_zip_entries(dir: &FsPath) -> Result<Vec<ZipEntry>, String> {
+fn collect_zip_entries(workdir: &FsPath, dir: &FsPath) -> Result<Vec<ZipEntry>, String> {
     let mut entries = Vec::new();
     let mut total: u64 = 0;
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
+        // Re-check the FULL chain immediately before read_dir: the walker
+        // lstat'ed this directory earlier, and a rule can swap it for a
+        // symlink in between; read_dir would follow it into a victim tree
+        // (issue #1520 sixth delta). The root target failing closes the
+        // whole request; an inner directory is skipped.
+        if !chain_is_real(workdir, &current, Leaf::Dir) {
+            if current == *dir {
+                return Err(
+                    "directory changed during the walk (symlinked component); refusing".into(),
+                );
+            }
+            continue;
+        }
         let rd = std::fs::read_dir(&current).map_err(|e| e.to_string())?;
         for item in rd {
             let item = item.map_err(|e| e.to_string())?;
@@ -523,6 +668,12 @@ fn collect_zip_entries(dir: &FsPath) -> Result<Vec<ZipEntry>, String> {
             if is_blocked_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")) {
                 continue;
             }
+            // Chain check for the file before the CRC open: the entry path
+            // may traverse a directory that was swapped for a symlink
+            // after the walker saw it.
+            if !chain_is_real(workdir, &path, Leaf::File) {
+                continue;
+            }
             total += meta.len();
             if total > MAX_ZIP_TOTAL_BYTES {
                 return Err(format!("Directory exceeds {MAX_ZIP_TOTAL_BYTES} bytes"));
@@ -534,7 +685,7 @@ fn collect_zip_entries(dir: &FsPath) -> Result<Vec<ZipEntry>, String> {
                     .to_string_lossy()
                     .replace('\\', "/"),
                 size: meta.len(),
-                crc: crc32(&path, meta.len()).ok_or("Failed to compute CRC")?,
+                crc: crc32(workdir, &path, meta.len()).ok_or("Failed to compute CRC")?,
                 data: path,
             });
             if entries.len() > MAX_ZIP_ENTRIES {
@@ -546,10 +697,19 @@ fn collect_zip_entries(dir: &FsPath) -> Result<Vec<ZipEntry>, String> {
     Ok(entries)
 }
 
-fn crc32(path: &FsPath, size: u64) -> Option<u32> {
+fn crc32(workdir: &FsPath, path: &FsPath, size: u64) -> Option<u32> {
+    // Full-chain check before the CRC open: a swapped INTERMEDIATE
+    // directory symlink must not be traversed either (issue #1520 sixth
+    // delta; the terminal is additionally O_NOFOLLOW).
+    if !chain_is_real(workdir, path, Leaf::File) {
+        return None;
+    }
     // crc32fast updates from chunks; large files get read once here and
     // once for the zip body — bounded by MAX_ZIP_TOTAL_BYTES.
-    let mut reader = std::fs::File::open(path).ok()?;
+    // O_NOFOLLOW: the walker skips symlinks, but the file can be swapped
+    // between the walk's symlink_metadata and this open (issue #1520 fifth
+    // delta); a refusal drops the entry instead of checksumming a victim.
+    let mut reader = oxo_flow_core::result::open_read_nofollow(path).ok()?;
     let mut hasher = crc32fast::Hasher::new();
     let mut remaining = size;
     let mut buf = vec![0u8; 256 * 1024];
@@ -568,21 +728,45 @@ fn crc32(path: &FsPath, size: u64) -> Option<u32> {
 /// Streaming STORE-mode zip: local headers + file bytes + central
 /// directory + EOCD, written into a channel that feeds the HTTP body
 /// directly — no temporary archive on disk.
-fn zip_body_stream(entries: Vec<ZipEntry>) -> Body {
+fn zip_body_stream(workdir: PathBuf, entries: Vec<ZipEntry>) -> Body {
     let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(8);
     tokio::spawn(async move {
-        let _ = zip_into_channel(entries, &tx).await;
+        let _ = zip_into_channel(&workdir, entries, &tx).await;
     });
     Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))
 }
 
 async fn zip_into_channel(
+    workdir: &FsPath,
     entries: Vec<ZipEntry>,
     tx: &tokio::sync::mpsc::Sender<std::io::Result<Vec<u8>>>,
 ) -> std::io::Result<()> {
     let mut offset: u64 = 0;
     let mut central: Vec<u8> = Vec::new();
     for entry in &entries {
+        // Re-check the FULL chain and re-open at STREAM time: the entry
+        // path was collected earlier, and a live rule can swap the file OR
+        // an intermediate directory for a symlink in between. A refusal
+        // SKIPS the entry entirely (no header, no bytes, no central
+        // record) rather than shipping the target (issue #1520
+        // fifth/sixth deltas). RESIDUAL: a swap between this check and the
+        // open below is a small TOCTOU window (the terminal is
+        // O_NOFOLLOW-protected).
+        if !chain_is_real(workdir, &entry.data, Leaf::File) {
+            tracing::warn!(
+                "skipping zip entry {} (symlinked component at stream time)",
+                entry.rel
+            );
+            continue;
+        }
+        let Ok(std_file) = oxo_flow_core::result::open_read_nofollow(&entry.data) else {
+            tracing::warn!(
+                "skipping zip entry {} (symlink or unreadable at stream time)",
+                entry.rel
+            );
+            continue;
+        };
+        let mut file = tokio::fs::File::from_std(std_file);
         let name = entry.rel.as_bytes();
         // Local file header (STORE, UTF-8 names).
         let mut header = Vec::with_capacity(30 + name.len());
@@ -624,8 +808,8 @@ async fn zip_into_channel(
             .await
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "client gone"))?;
 
-        // Stream the file data in 256 KiB chunks.
-        let mut file = tokio::fs::File::open(&entry.data).await?;
+        // Stream the file data in 256 KiB chunks (the descriptor opened
+        // above — never a second path-based open).
         let mut remaining = entry.size;
         let mut buf = vec![0u8; 256 * 1024];
         while remaining > 0 {
@@ -709,7 +893,9 @@ pub async fn get_run_file(
             .into_response();
         }
     };
-    let target = match resolve_rel(&workdir, &q.path) {
+    // `base` is the CANONICAL workdir the delivery-tree chain gate walks
+    // down from (issue #1520 sixth delta).
+    let (base, target) = match resolve_rel(&workdir, &q.path) {
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
@@ -730,8 +916,10 @@ pub async fn get_run_file(
         // collect_zip_entries walks the whole tree and CRC32s every file
         // (up to MAX_ZIP_TOTAL_BYTES) — blocking IO that must not park the
         // async worker (same #268 item 4 discipline as the 500-entry walk).
+        let zip_base = base.clone();
         let zip_target = target.clone();
-        let zipped = tokio::task::spawn_blocking(move || collect_zip_entries(&zip_target)).await;
+        let zipped =
+            tokio::task::spawn_blocking(move || collect_zip_entries(&zip_base, &zip_target)).await;
         let zipped = zipped.unwrap_or_else(|e| Err(format!("zip task failed: {e}")));
         match zipped {
             Ok(entries) => {
@@ -751,7 +939,12 @@ pub async fn get_run_file(
                     "cache-control",
                     HeaderValue::from_static("private, max-age=60"),
                 );
-                return (StatusCode::OK, headers, zip_body_stream(entries)).into_response();
+                return (
+                    StatusCode::OK,
+                    headers,
+                    zip_body_stream(base.clone(), entries),
+                )
+                    .into_response();
             }
             Err(e) => {
                 return err(
@@ -767,7 +960,7 @@ pub async fn get_run_file(
         .get("range")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
-    serve_file(&target, q.preview.unwrap_or(false), range).await
+    serve_file(&base, &target, q.preview.unwrap_or(false), range).await
 }
 
 /// `content-disposition` for a directory zip download. Directory names are
@@ -1064,6 +1257,100 @@ pub async fn list_uploaded_files(authenticated: Option<Extension<CurrentUser>>) 
 mod tests {
     use super::*;
 
+    /// Delivery-time no-follow opens (issue #1520 fifth delta): a file
+    /// swapped for a symlink after the containment/collection gate must be
+    /// refused at READ/CRC/ZIP time, never served.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn delivery_opens_refuse_a_swapped_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = "VICTIM-FILE-SECRET";
+        let victim = dir.path().join("victim.bin");
+        std::fs::write(&victim, marker).unwrap();
+
+        // A "collected" entry whose path has since been swapped for a
+        // symlink to the victim.
+        let swapped = dir.path().join("out.txt");
+        std::os::unix::fs::symlink(&victim, &swapped).unwrap();
+
+        let wd = tempfile::tempdir().unwrap();
+        // The swapped path is OUTSIDE the workdir: the chain gate refuses
+        // it before the open; the no-follow open would refuse the terminal.
+        assert!(read_capped(wd.path(), &swapped, 1024).await.is_err());
+        assert!(crc32(wd.path(), &swapped, victim.metadata().unwrap().len()).is_none());
+        // A symlink INSIDE the workdir: the chain gate refuses the leaf.
+        let inside = wd.path().join("planted.bin");
+        std::os::unix::fs::symlink(&victim, &inside).unwrap();
+        assert!(read_capped(wd.path(), &inside, 1024).await.is_err());
+        assert!(crc32(wd.path(), &inside, victim.metadata().unwrap().len()).is_none());
+
+        // A symlink inside a directory walk is skipped at collection, but
+        // even a forged entry must not stream its target.
+        let entries = vec![ZipEntry {
+            rel: "out.txt".to_string(),
+            size: 0,
+            crc: 0,
+            data: swapped.clone(),
+        }];
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(8);
+        zip_into_channel(wd.path(), entries, &tx)
+            .await
+            .expect("zip completes");
+        drop(tx);
+        let mut body = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            body.extend_from_slice(&chunk.expect("chunk ok"));
+        }
+        assert!(
+            !body.windows(marker.len()).any(|w| w == marker.as_bytes()),
+            "the zip must never contain the swapped target's bytes"
+        );
+        // The skipped entry is absent from the archive's central directory.
+        assert!(
+            !body.windows("out.txt".len()).any(|w| w == b"out.txt"),
+            "a skipped entry must not appear in the archive at all"
+        );
+    }
+
+    /// The delivery-tree chain gate refuses an intermediate directory
+    /// symlink, and the zip walker skips entries under it (issue #1520
+    /// sixth delta).
+    #[cfg(unix)]
+    #[test]
+    fn delivery_chain_refuses_intermediate_directory_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let wd = dir.path().join("wd");
+        std::fs::create_dir(&wd).unwrap();
+        std::fs::create_dir(wd.join("aaa")).unwrap();
+        std::fs::write(wd.join("aaa/keep.txt"), b"ok").unwrap();
+
+        let victim = dir.path().join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("secret.txt"), b"VICTIM-DIR-SECRET").unwrap();
+
+        // Real chain: both files load.
+        assert!(chain_is_real(&wd, &wd.join("aaa/keep.txt"), Leaf::File));
+        assert!(chain_is_real(&wd, &wd.join("aaa"), Leaf::Dir));
+
+        // Swap the real directory for an intermediate symlink.
+        std::fs::rename(wd.join("aaa"), wd.join("aaa.real")).unwrap();
+        std::os::unix::fs::symlink(&victim, wd.join("aaa")).unwrap();
+        assert!(!chain_is_real(&wd, &wd.join("aaa/secret.txt"), Leaf::File));
+        assert!(!chain_is_real(&wd, &wd.join("aaa"), Leaf::Dir));
+        assert!(crc32(&wd, &wd.join("aaa/secret.txt"), 16).is_none());
+
+        // The walker must not surface the victim's file name.
+        let entries = collect_zip_entries(&wd, &wd).expect("walk completes");
+        assert!(
+            entries.iter().all(|e| !e.rel.contains("secret.txt")),
+            "the walk must not enter the swapped directory: {:?}",
+            entries.iter().map(|e| &e.rel).collect::<Vec<_>>()
+        );
+
+        std::fs::remove_file(wd.join("aaa")).unwrap();
+        std::fs::rename(wd.join("aaa.real"), wd.join("aaa")).unwrap();
+    }
+
     /// Issue #1161: the staged-upload temp shape (engine marker segment
     /// `.oxoupload-<seq>-<pid>.tmp`) is recognised; real uploads — including
     /// versioned names that a bare numeric stamp used to swallow
@@ -1188,7 +1475,7 @@ mod tests {
         std::fs::write(&path, "A".repeat(4 * 1024 * 1024)).unwrap();
 
         // Act
-        let response = serve_file(FsPath::new(&path), true, None).await;
+        let response = serve_file(dir.path(), FsPath::new(&path), true, None).await;
 
         // Assert
         assert_eq!(response.status(), StatusCode::OK);
@@ -1212,7 +1499,7 @@ mod tests {
 
         let big = dir.path().join("huge.png");
         std::fs::write(&big, vec![0u8; 2 * 1024 * 1024]).unwrap();
-        let response = serve_file(FsPath::new(&big), true, None).await;
+        let response = serve_file(dir.path(), FsPath::new(&big), true, None).await;
         assert_eq!(
             response.status(),
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -1221,7 +1508,7 @@ mod tests {
 
         let small = dir.path().join("small.png");
         std::fs::write(&small, b"\x89PNG\r\n\x1a\n").unwrap();
-        let response = serve_file(FsPath::new(&small), true, None).await;
+        let response = serve_file(dir.path(), FsPath::new(&small), true, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers().get("content-type").unwrap(), "image/png");
     }
@@ -1243,7 +1530,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), workdir.path().join("leak-dir")).unwrap();
 
         // Act
-        let entries = collect_zip_entries(FsPath::new(workdir.path())).unwrap();
+        let entries = collect_zip_entries(workdir.path(), workdir.path()).unwrap();
 
         // Assert — only the real file is archived; the symlink (to a file)
         // and the symlink (to a directory) are both skipped.

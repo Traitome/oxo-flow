@@ -1348,6 +1348,20 @@ pub(crate) fn stream_tail(stream: Option<&str>, bytes: usize) -> Option<String> 
     Some(format!("…\n{}", &stream[start..]))
 }
 
+/// How [`CheckpointState::load_from_file`] and
+/// [`CheckpointState::load_from_file_nofollow`] treat a terminal symlink at
+/// the checkpoint path (issue #1520 third delta). The default preserves the CLI's historical following behavior;
+/// the web server selects `RefuseSymlinks` because it reads a
+/// tenant-writable workdir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CheckpointReadPolicy {
+    /// Follow a terminal symlink (the historical behavior; CLI input).
+    #[default]
+    FollowSymlinks,
+    /// Refuse to read through a terminal symlink (`O_NOFOLLOW`).
+    RefuseSymlinks,
+}
+
 impl CheckpointState {
     /// Create a new, empty checkpoint state.
     pub fn new() -> Self {
@@ -2295,21 +2309,71 @@ impl CheckpointState {
     ///   overridable with the `OXO_FLOW_CHECKPOINT_MAX_BYTES` environment
     ///   variable ([`CHECKPOINT_MAX_BYTES_ENV`]).
     pub fn load_from_file(path: &Path) -> Result<Self> {
-        Self::load_from_file_with_cap(path, checkpoint_max_bytes_from_env())
+        Self::load_from_file_with_policy(
+            path,
+            checkpoint_max_bytes_from_env(),
+            CheckpointReadPolicy::FollowSymlinks,
+        )
+    }
+
+    /// [`Self::load_from_file`] with a terminal-symlink refusal (issue #1520
+    /// third delta). The web server reads checkpoints out of tenant-writable
+    /// run workdirs and must not follow a planted `checkpoint.json` symlink
+    /// (it would surface another run's data to the requesting owner). The
+    /// CLI keeps [`Self::load_from_file`]'s historical following semantics —
+    /// ordinary user input may legitimately be symlinked.
+    pub fn load_from_file_nofollow(path: &Path) -> Result<Self> {
+        Self::load_from_file_with_policy(
+            path,
+            checkpoint_max_bytes_from_env(),
+            CheckpointReadPolicy::RefuseSymlinks,
+        )
     }
 
     /// [`Self::load_from_file`] with an explicit size cap. The cap is a
     /// parameter (rather than only an env read) so tests can exercise the
     /// oversized-rejection path without a multi-hundred-megabyte fixture and
     /// without mutating the process environment.
+    #[cfg(test)]
     fn load_from_file_with_cap(path: &Path, max_bytes: u64) -> Result<Self> {
+        Self::load_from_file_with_policy(path, max_bytes, CheckpointReadPolicy::FollowSymlinks)
+    }
+
+    /// The read policy is a caller-supplied parameter rather than a global
+    /// switch: the web server passes [`CheckpointReadPolicy::RefuseSymlinks`],
+    /// the CLI leaves the default.
+    fn load_from_file_with_policy(
+        path: &Path,
+        max_bytes: u64,
+        policy: CheckpointReadPolicy,
+    ) -> Result<Self> {
         // Stat before opening. A metadata error means "missing / unreadable"
         // and preserves the historical read-failure path; a successful stat
         // of a non-regular file is an explicit rejection (read never
         // happens). One stat serves both the regular-file predicate and the
         // size check.
-        match std::fs::metadata(path) {
+        let stat = match policy {
+            CheckpointReadPolicy::FollowSymlinks => std::fs::metadata(path),
+            CheckpointReadPolicy::RefuseSymlinks => std::fs::symlink_metadata(path),
+        };
+        match stat {
             Err(_) => {}
+            Ok(meta)
+                if policy == CheckpointReadPolicy::RefuseSymlinks
+                    && meta.file_type().is_symlink() =>
+            {
+                tracing::error!(
+                    path = %path.display(),
+                    "refusing to read a symlinked checkpoint path (the web server reads a tenant-writable workdir)"
+                );
+                return Err(OxoFlowError::Config {
+                    message: format!(
+                        "checkpoint path {} is a symlink; refusing to read it through the \
+                         link (tenant-writable workdir)",
+                        path.display()
+                    ),
+                });
+            }
             Ok(meta) if !meta.is_file() => {
                 tracing::error!(
                     path = %path.display(),
@@ -2343,9 +2407,23 @@ impl CheckpointState {
                 }
             }
         }
-        let json = std::fs::read_to_string(path).map_err(|e| OxoFlowError::Config {
-            message: format!("failed to read checkpoint from {}: {e}", path.display()),
-        })?;
+        let json = match policy {
+            CheckpointReadPolicy::FollowSymlinks => {
+                std::fs::read_to_string(path).map_err(|e| OxoFlowError::Config {
+                    message: format!("failed to read checkpoint from {}: {e}", path.display()),
+                })?
+            }
+            CheckpointReadPolicy::RefuseSymlinks => {
+                use std::io::Read as _;
+                let mut text = String::new();
+                crate::result::open_read_nofollow(path)
+                    .and_then(|mut file| file.read_to_string(&mut text))
+                    .map(|_| text)
+                    .map_err(|e| OxoFlowError::Config {
+                        message: format!("failed to read checkpoint from {}: {e}", path.display()),
+                    })?
+            }
+        };
         if json.trim().is_empty() {
             return Ok(Self::default());
         }
@@ -3745,6 +3823,31 @@ mod tests {
     use crate::storage::{RemoteStat, StorageBackend, StoragePath, StorageResolver, StorageScheme};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+
+    /// The no-follow loader refuses a terminal symlink; the default loader
+    /// keeps the CLI's historical following semantics (issue #1520 third
+    /// delta).
+    #[cfg(unix)]
+    #[test]
+    fn load_from_file_nofollow_refuses_symlinks_while_default_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("victim-checkpoint.json");
+        let mut victim = CheckpointState::new();
+        victim.completed_rules.insert("victim-rule".to_string());
+        victim.save_to_file(&target).unwrap();
+        let link = dir.path().join("checkpoint.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = CheckpointState::load_from_file_nofollow(&link)
+            .expect_err("a symlinked checkpoint must be refused");
+        assert!(
+            err.to_string().contains("symlink"),
+            "the refusal must name the symlink: {err}"
+        );
+        let followed = CheckpointState::load_from_file(&link)
+            .expect("the CLI default must keep following symlinks");
+        assert!(followed.completed_rules.contains("victim-rule"));
+    }
 
     /// Two staged saves of one shared state: committing the NEWER snapshot
     /// first must make the older ticket's commit a durable-skip (both Ok —

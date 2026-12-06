@@ -294,16 +294,41 @@ spawn path therefore layers opt-in, fail-closed controls on the local
   SIGTERM reaches the namespace init directly; `--kill-child=SIGTERM` is the
   backstop when the unshare parent itself terminates, and the supervisor's
   SIGKILL escalation is the guaranteed path for an init that ignores SIGTERM).
+- **cgroup v2 + per-run uid (Linux, opt-in, local runs, PROTOTYPE)** —
+  `OXO_FLOW_WEB_ISOLATION=cgroupv2-uid` (issue #1520 OPT-20, pending
+  security review) is the alternative composition for the dimensions
+  namespaces do not cover: the server — required to run as root — leases a
+  dedicated numeric uid per run from a reserved pool
+  (`OXO_FLOW_RUN_UID_POOL`), confines the run into its own cgroup v2
+  (`memory.max` from the declared memory, `pids.max`, optional `cpu.max`),
+  and hands the workdir to the run uid with mode `0700` plus workdir-
+  internal `HOME`/`TMPDIR`. Distinct real uids mean tenant A cannot read
+  tenant B's workdir or signal its processes (the kernel's uid checks),
+  each tenant gets its own per-uid `RLIMIT_NPROC` budget, and a tenant's
+  memory spike is charged and OOM-killed inside its own cgroup while other
+  tenants keep running. Spawned through util-linux `setpriv`, with a root
+  `pre_exec` hook writing the child into `cgroup.procs` before the first
+  exec (the child cannot self-migrate — measured EACCES: the kernel checks
+  the source cgroup's file permission for the out-migration);
+  `OXO_FLOW_CGROUP_SWAP_MAX=0` gives hard-OOM semantics (swap otherwise
+  softens `memory.max`). Teardown drains the cgroup (`cgroup.kill`),
+  restores the workdir, and returns the uid. Privilege contract: a trusted, root server; the
+  boundary protects tenants from each other, not from the server. The uid
+  pool is per server process and a server crash leaks the run's cgroup
+  directories (manual cleanup; startup sweep deferred).
 
-Both modes are **fail-closed**: a requested mode that cannot be installed
-(wrong kernel, LSM denial, bad knob value, unsupported combination) refuses
-the spawn instead of running unisolated. They are mutually exclusive: the
-Landlock ruleset cannot grant `unshare`'s dynamic `/proc/<pid>` map writes
-without re-exposing host `/proc` (measured; see the web API reference).
-Residuals are listed there too: single-uid mapping, per-real-uid
-`RLIMIT_NPROC`, UDP/ICMP, no filesystem confinement under namespaces alone,
-host prerequisites (unprivileged userns; Ubuntu 24.04 needs an AppArmor
-`userns,` profile), and remote/cluster runs are outside the boundary.
+All modes are **fail-closed**: a requested mode that cannot be installed
+(wrong kernel, LSM denial, bad knob value, unsupported combination)
+refuses the spawn instead of running unisolated. They are mutually
+exclusive: the Landlock ruleset cannot grant `unshare`'s dynamic
+`/proc/<pid>` map writes without re-exposing host `/proc` (measured; see
+the web API reference), and it cannot grant the cgroup mode's
+`cgroup.procs` write either. Residuals are listed there too: single-uid
+mapping, per-real-uid `RLIMIT_NPROC` (partitioned only by the cgroup+uid
+mode), UDP/ICMP, no filesystem confinement under namespaces alone, host
+prerequisites (unprivileged userns; Ubuntu 24.04 needs an AppArmor
+`userns,` profile; the cgroup mode needs root + `setpriv` + a delegation
+root), and remote/cluster runs are outside the boundary.
 See [Create Run → Tenant isolation](web-api.md#tenant-isolation-and-the-run-sandbox)
 for the enforced-vs-residual matrix and the adversarial test evidence.
 

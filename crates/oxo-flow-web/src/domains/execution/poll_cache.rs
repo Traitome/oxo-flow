@@ -284,8 +284,8 @@ pub(crate) struct CachedNodeStatuses {
 /// before the value read so a racing rewrite can only make an answer
 /// fresher than its key, never pin stale content.
 fn gated_identity(path: &Path, max_bytes: u64) -> Option<ContentStatIdentity> {
-    let md = std::fs::metadata(path).ok()?;
-    if !md.is_file() || md.len() > max_bytes {
+    let md = std::fs::symlink_metadata(path).ok()?;
+    if md.file_type().is_symlink() || !md.is_file() || md.len() > max_bytes {
         return None;
     }
     Some(ContentStatIdentity::of(path, &md))
@@ -327,14 +327,15 @@ pub(crate) fn cached_node_statuses(
     run_status: &str,
 ) -> oxo_flow_core::Result<CachedNodeStatuses> {
     let path = CheckpointState::default_path(run_dir);
-    // Stat FIRST (identity before value — see `regular_identity`).
-    let identity = match std::fs::metadata(&path) {
-        Err(_) => None,
-        Ok(md) if !md.is_file() => {
-            // Non-regular (FIFO/socket/device/directory): delegate to the
-            // canonical loader, which refuses with the typed OPT-05 error
-            // WITHOUT reading. Never cached — the refusal must surface on
-            // every poll.
+    // Identity FIRST, through the SHARED chain gate (workdir -> .oxo-flow ->
+    // leaf): a planted intermediate `.oxo-flow` symlink must be refused, not
+    // keyed and surfaced (issue #1520 fourth delta). A gated refusal
+    // delegates to the canonical loader, which returns the typed error on
+    // every poll (never cached); a missing checkpoint keeps the normalized
+    // empty contract.
+    let identity = match checkpoint_status::checkpoint_chain_metadata(run_dir) {
+        Ok(Some(md)) => Some(ContentStatIdentity::of(&path, &md)),
+        Ok(None) => {
             let items = checkpoint_status::load_node_statuses(run_dir, run_status)?;
             return Ok(CachedNodeStatuses {
                 checkpoint: None,
@@ -342,23 +343,25 @@ pub(crate) fn cached_node_statuses(
                 items: std::sync::Arc::new(items),
             });
         }
-        Ok(md) => Some(ContentStatIdentity::of(&path, &md)),
+        Err(_e) => {
+            // Surface the refusal on every poll (uncached); `load_node_statuses`
+            // propagates the same typed error.
+            let items = checkpoint_status::load_node_statuses(run_dir, run_status)?;
+            return Ok(CachedNodeStatuses {
+                checkpoint: None,
+                cacheable: false,
+                items: std::sync::Arc::new(items),
+            });
+        }
     };
     let Some(identity) = identity else {
-        // Missing checkpoint = run never started: cheap normalized empty,
-        // re-evaluated per poll (nothing to key on).
-        let items = checkpoint_status::load_node_statuses(run_dir, run_status)?;
-        return Ok(CachedNodeStatuses {
-            checkpoint: None,
-            cacheable: false,
-            items: std::sync::Arc::new(items),
-        });
+        unreachable!("the match above returns on both non-Some arms");
     };
 
     let checkpoint = lock(&POLL_CACHE.checkpoints).get_or_try_insert(identity.clone(), || {
-        // The value read happens strictly after the key stat above; the
-        // loader's own OPT-05 gate (regular file + size cap) still runs.
-        CheckpointState::load_from_file(&path).map(std::sync::Arc::new)
+        // The value read goes through the SAME chain gate as the identity.
+        checkpoint_status::load_web_checkpoint(run_dir)
+            .map(|opt| std::sync::Arc::new(opt.unwrap_or_else(CheckpointState::new)))
     })?;
 
     // The legacy log fallback makes the derived vector depend on

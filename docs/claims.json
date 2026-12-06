@@ -697,7 +697,7 @@
     },
     {
       "id": "security.tenant_boundary",
-      "description": "README/vision must describe the dimensional tenant boundary shipped in #1129, not the retired 'no OS-level tenant boundary' claim.",
+      "description": "README/vision/ROADMAP must describe the dimensional tenant boundary shipped in #1129 (Landlock + userns, extended by the OPT-20 cgroupv2-uid prototype claiming a per-run dedicated uid), not the retired 'no OS-level tenant boundary' claim.",
       "checks": [
         {
           "path": "README.md",
@@ -707,7 +707,7 @@
         },
         {
           "path": "docs/guide/src/vision.md",
-          "contains": ["Landlock", "UDP/ICMP", "per-run uid identities"],
+          "contains": ["Landlock", "UDP/ICMP", "per-run dedicated uid"],
           "not_contains": "no OS-level tenant boundary"
         },
         {

@@ -331,7 +331,7 @@ Team/HPC modes scope every resource to the acting user:
 
 Directory scoping is not an OS boundary. The web spawn path always strips
 the server environment from the child (no `DATABASE_URL`, master key,
-provider/MCP credentials, or sign-in passwords), and two opt-in, fail-closed
+provider/MCP credentials, or sign-in passwords), and opt-in, fail-closed
 kernel modes add real isolation for locally executed runs:
 
 - `OXO_FLOW_WEB_SANDBOX=landlock` (Linux 5.13+) — a Landlock ruleset denies
@@ -343,6 +343,14 @@ kernel modes add real isolation for locally executed runs:
   cannot signal or see host/sibling processes, while host-side signals still
   reach it — that is how cancel works). It does **not** confine the
   filesystem or network; run one mode at a time.
+- `OXO_FLOW_WEB_ISOLATION=cgroupv2-uid` (prototype, pending security
+  review) — the composition for the dimensions namespaces do not cover: a
+  per-run dedicated uid from a reserved pool, a per-run cgroup v2
+  (memory/pids — a tenant's memory spike is OOM-killed inside its own
+  cgroup), and workdir/tmpdir confinement (`0700` workdir owned by the run
+  uid; workdir-internal `HOME`/`TMPDIR`). Another tenant's workdir is
+  unreadable and its processes unsignalable; each tenant gets its own
+  per-uid `RLIMIT_NPROC` budget.
 
 `userns` needs unprivileged user namespaces on the host. Ubuntu 24.04
 blocks them by default. Grant the server binary the permission with an
@@ -366,13 +374,40 @@ The server probes the exact `unshare --user --map-root-user --pid --fork
 --mount-proc --kill-child=SIGTERM -- true` invocation before the first run
 and caches a successful verdict; a failed probe is retried on the next
 spawn. If the mode cannot be installed, the spawn is refused
-with the remediation named — it never silently runs unisolated. Both modes
+with the remediation named — it never silently runs unisolated. All modes
 apply to **local** runs only; cluster/remote runs execute on the remote
 host under that host's controls. See the
 [web API reference](../reference/web-api.md#per-run-user-pid-namespace-isolation)
 for the enforced-vs-residual matrix, including the honest residuals
 (single-uid mapping, `RLIMIT_NPROC` counted per real uid, UDP/ICMP,
 namespace-only mode not confining files).
+
+`cgroupv2-uid` carries an explicit **privilege contract**: the server must
+run as root (it creates cgroups, chowns workdirs, applies the uid) and
+util-linux `setpriv` must be installed. Prepare the host once:
+
+```bash
+# Reserve a numeric uid pool — accounts NOT created; the uids must be free
+# (the probe refuses a range that overlaps /etc/passwd).
+# Example: 24000-24015 (16 concurrent isolated runs).
+
+# Give the server a delegation root it can create per-run cgroups under.
+sudo mkdir -p /sys/fs/cgroup/oxo-flow   # or let the server create it
+
+# Run the server as root (systemd unit with User=root, or a container with
+# the cgroup filesystem mounted and writable).
+```
+
+Set `OXO_FLOW_RUN_UID_POOL=24000-24015` (and optionally `OXO_FLOW_RUN_GID`,
+`OXO_FLOW_CGROUP_MEMORY_MAX`, `OXO_FLOW_CGROUP_PIDS_MAX`,
+`OXO_FLOW_CGROUP_CPU_MAX`, `OXO_FLOW_CGROUP_ROOT`) alongside
+`OXO_FLOW_WEB_ISOLATION=cgroupv2-uid`. The probe verifies the cgroup v2
+hierarchy, root, `setpriv`, and the delegation root before the first spawn
+and refuses with the remediation named when anything is missing. This mode
+is a **prototype** (issue #1520 OPT-20) pending security review: the
+boundary protects tenants from each other, not tenants from the privileged
+server; the uid pool is per server process, and a server crash leaks the
+run's cgroup directories until removed manually.
 
 ## Server Data Layout (`OXO_FLOW_WORKSPACE`)
 

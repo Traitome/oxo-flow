@@ -1,0 +1,75 @@
+
+running 1 test
+test cgroup_uid_run_is_isolated_from_host_and_tenants ... RB01C fail-closed: run=060b01bd-6961-4be8-920b-56130487236e status=failed log_names_reason=true no_cli_executed=true quota_active_runs=0
+RB01C TENANT B probe results:
+RB01C   cgroup: /oxo-flow-rb01c-2386296/d99565f3-7944-4042-a8a5-e2b870503ee0
+RB01C   gid: 24801
+RB01C   home: /tmp/rb01c-2386296/workspace/users/rb01c-b-id/runs/d99565f3-7944-4042-a8a5-e2b870503ee0/.run-home
+RB01C   memmax: max
+RB01C   nproc: 4096
+RB01C   pidsmax: 4096
+RB01C   signal-server: denied
+RB01C   signal-tenantb: denied
+RB01C   tmpdir: /tmp/rb01c-2386296/workspace/users/rb01c-b-id/runs/d99565f3-7944-4042-a8a5-e2b870503ee0/.run-tmp
+RB01C   uid: 24801
+RB01C   workdir-write: pass
+RB01C CONTROL probe results:
+RB01C   cgroup: /user.slice/user-1000.slice/session-322046.scope
+RB01C   fs-list-tenantb: LISTED
+RB01C   fs-read-tenantb: LEAKED
+RB01C   gid: 0
+RB01C   home: /tmp/rb01c-2386296/home
+RB01C   memmax: max
+RB01C   nproc: 4096
+RB01C   pidsmax: max
+RB01C   signal-server: SIGNALLED
+RB01C   signal-tenantb: SIGNALLED
+RB01C   tmpdir: unset
+RB01C   uid: 0
+RB01C   workdir-write: pass
+RB01C ISOLATED A probe results:
+RB01C   cgroup: /oxo-flow-rb01c-2386296/618e7233-ba1c-45b4-b048-c7ede0cbd2df
+RB01C   fs-list-tenantb: denied
+RB01C   fs-read-tenantb: denied
+RB01C   gid: 24802
+RB01C   home: /tmp/rb01c-2386296/workspace/users/rb01c-a-id/runs/618e7233-ba1c-45b4-b048-c7ede0cbd2df/.run-home
+RB01C   memmax: max
+RB01C   nproc: 4096
+RB01C   pidsmax: 4096
+RB01C   signal-server: denied
+RB01C   signal-tenantb: denied
+RB01C   tmpdir: /tmp/rb01c-2386296/workspace/users/rb01c-a-id/runs/618e7233-ba1c-45b4-b048-c7ede0cbd2df/.run-tmp
+RB01C   uid: 24802
+RB01C   workdir-write: pass
+RB01C uid-partitioning: server=0 tenant_a=24802 tenant_b=24801 distinct=true
+RB01C exit-code run: status=failed (CLI exit 7 through setpriv)
+RB01C symlink-retry (B1): run=bb6b351d-ee7b-4eae-a6bd-e005a056c549 status=failed refused=true etc_untouched=true cli_executed=false
+RB01C symlink-workdir (B1 leg B): refused=true etc_untouched=true
+RB01C symlink-workdir (B1 leg C, real retry): run=1ca55bcb-198f-4cca-bc0f-e230e63de028 status=failed refused=true etc_untouched=true no_root_write=true
+RB01C symlink .exit-code: refused=true victim_unchanged=true
+RB01C symlink execution.log: retry_refused=true victim_unchanged=true
+RB01C symlink metrics.jsonl: refused=true victim_unchanged=true
+RB01C memory leg: alloc_run=completed concurrent_b_run=completed
+RB01C ALLOC A probe results:
+RB01C   cgroup: /oxo-flow-rb01c-2386296/d982a385-5b5f-4f8e-a407-e054f8f1b3a5
+RB01C   child-exit: 137
+RB01C   fs-list-tenantb: denied
+RB01C   fs-read-tenantb: denied
+RB01C   gid: 24802
+RB01C   home: /tmp/rb01c-2386296/workspace/users/rb01c-a-id/runs/d982a385-5b5f-4f8e-a407-e054f8f1b3a5/.run-home
+RB01C   memmax: 33554432
+RB01C   nproc: 4096
+RB01C   oom-kills: 1
+RB01C   pidsmax: 4096
+RB01C   signal-server: denied
+RB01C   signal-tenantb: denied
+RB01C   tmpdir: /tmp/rb01c-2386296/workspace/users/rb01c-a-id/runs/d982a385-5b5f-4f8e-a407-e054f8f1b3a5/.run-tmp
+RB01C   uid: 24802
+RB01C   workdir-write: pass
+RB01C memory partitioning: child_exit=137 oom_kill=1 charged_to=A_only concurrent_b=completed
+RB01C cancel: run=d99565f3-7944-4042-a8a5-e2b870503ee0 status=cancelled tenant_b_host_pid=2386309 marker=rb01c-b-marker-2386296 cgroup_has_no_survivor=true
+RB01C teardown: b_cgroup_removed=true uid_released_and_reused=24801 workdir_restored=true
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.55s
+

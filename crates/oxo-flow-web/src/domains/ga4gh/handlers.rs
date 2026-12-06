@@ -536,16 +536,24 @@ async fn build_run_log(
     let Some(workdir) = run.workdir.clone() else {
         return Ok(log);
     };
+    // The shared chain gate (workdir -> .oxo-flow -> leaf) refuses any
+    // symlinked component (issue #1520 fourth delta).
     let checkpoint = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join("checkpoint.json");
-    if !checkpoint.exists() {
-        // Never started (or a stripped workdir): no fabricated streams — but
-        // a FAILED run may still carry the CLI wrapper's exit record.
-        if state == WesState::ExecutorError {
-            log.exit_code = wrapper_exit_record(&workdir, run.started_at.as_deref());
+    match crate::domains::execution::checkpoint_status::checkpoint_chain_metadata(
+        std::path::Path::new(&workdir),
+    ) {
+        Ok(Some(_)) => {}
+        Ok(None) | Err(_) => {
+            // Never started (or a stripped/refused workdir): no fabricated
+            // streams — but a FAILED run may still carry the CLI wrapper's
+            // exit record.
+            if state == WesState::ExecutorError {
+                log.exit_code = wrapper_exit_record(&workdir, run.started_at.as_deref());
+            }
+            return Ok(log);
         }
-        return Ok(log);
     }
 
     // The checkpoint read is file I/O on a polled-capable path — keep it off
@@ -553,8 +561,16 @@ async fn build_run_log(
     let needs_wrapper_fallback = state == WesState::ExecutorError;
     let started_at = run.started_at.clone();
     let wd_for_exit = workdir.clone();
+    let workdir_for_cp = workdir.clone();
     let (selected, wrapper_exit) = exec_handlers::blocking_checkpoint_io(move || {
-        let cp = oxo_flow_core::executor::CheckpointState::load_from_file(&checkpoint)?;
+        // The SAME chain-gated loader as the gate above (issue #1520
+        // fourth delta); a vanished file between the two is an error.
+        let cp = crate::domains::execution::checkpoint_status::load_web_checkpoint(
+            std::path::Path::new(&workdir_for_cp),
+        )?
+        .ok_or_else(|| oxo_flow_core::OxoFlowError::Config {
+            message: format!("No checkpoint at {}", checkpoint.display()),
+        })?;
         let pick = service::select_run_log_node(&cp.rule_runs);
         let sidecar_workdir =
             oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(&cp, Some(&checkpoint));

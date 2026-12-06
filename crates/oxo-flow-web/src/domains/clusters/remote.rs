@@ -706,17 +706,25 @@ async fn verify_remote_outputs(run_id: &str, local_workdir: &Path) -> Result<(),
             );
             return None;
         }
-        let checkpoint_path = oxo_flow_core::executor::CheckpointState::default_path(&workdir);
-        let checkpoint =
-            match oxo_flow_core::executor::CheckpointState::load_from_file(&checkpoint_path) {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!(
-                        "remote output verification skipped for {task_run_id}: no checkpoint: {e}"
-                    );
-                    return None;
-                }
-            };
+        // Local workdir of a cluster run: the shared chain gate refuses
+        // any symlinked component (issue #1520 fourth delta).
+        let checkpoint = match crate::domains::execution::checkpoint_status::load_web_checkpoint(
+            &workdir,
+        ) {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                tracing::warn!(
+                    "remote output verification skipped for {task_run_id}: no checkpoint"
+                );
+                return None;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "remote output verification skipped for {task_run_id}: checkpoint refused: {e}"
+                );
+                return None;
+            }
+        };
         // Issue #1369: existence is necessary but not sufficient. Verify the
         // recorded artifact closure (missing / modified / truncated / extra)
         // and fail the finalize with the structured report when it does not

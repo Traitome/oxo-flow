@@ -279,7 +279,7 @@ pub(crate) fn final_status_from_exit(success: bool) -> &'static str {
 /// `pub` so the process-control integration tests can compose the exact
 /// same invocation (and the identity guard can recognize it).
 pub const EXIT_CODE_WRAPPER_SCRIPT: &str =
-    r#"f="$1"; shift; "$@"; rc=$?; printf '%s' "$rc" > "$f"; exit "$rc""#;
+    r#"set -C; f="$1"; shift; "$@"; rc=$?; printf '%s' "$rc" > "$f"; exit "$rc""#;
 
 /// Lowest data-segment ceiling the executor will install for a web-run
 /// workflow (RB-09 / issue #1133).
@@ -704,6 +704,70 @@ pub fn spawn_background_run(
     );
 }
 
+/// Open a workdir file for a ROOT-side write WITHOUT following a terminal
+/// symlink (issue #1520 delta review). The run workdir is tenant-writable
+/// (and retry/resume reuse it), so a rule can plant `execution.log` or
+/// `metrics.jsonl` as a symlink to a victim file; a plain create/append
+/// would truncate the target as the server uid. `O_NOFOLLOW` fails with
+/// ELOOP instead. `O_NONBLOCK` keeps a raced FIFO from blocking the open.
+#[cfg(unix)]
+fn open_write_nofollow(path: &std::path::Path, append: bool) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if append {
+        opts.append(true);
+    } else {
+        opts.truncate(true);
+    }
+    opts.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_write_nofollow(path: &std::path::Path, append: bool) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if append {
+        opts.append(true);
+    } else {
+        opts.truncate(true);
+    }
+    opts.open(path)
+}
+
+/// Best-effort diagnostic write into the workdir, symlink-refusing. A
+/// refusal (planted symlink) is logged and otherwise ignored — the
+/// diagnostic must never fail or redirect the run.
+fn write_diag_nofollow(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    match open_write_nofollow(path, false) {
+        Ok(mut file) => {
+            let _ = file.write_all(text.as_bytes());
+        }
+        Err(e) => warn!(
+            "refusing to write diagnostic {} (symlink or unusable path): {e}",
+            path.display()
+        ),
+    }
+}
+
+/// Open a workdir file for a ROOT-side read without following a terminal
+/// symlink (the SSE log tailer must not read a planted target).
+#[cfg(unix)]
+fn open_read_nofollow(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_read_nofollow(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
 /// Spawn a background CLI run with an explicit argument vector (used by
 /// the checkpoint-resume path, issue #81 web exposure).
 ///
@@ -793,6 +857,57 @@ pub fn spawn_background_run_with_args(
             },
         };
 
+        // OPT-20 (review B1, issue #1520): resolve the isolation knob BEFORE
+        // the first file operation on the workdir. The cgroupv2-uid mode
+        // runs a privileged (root) server and retry/resume reuse a
+        // tenant-writable workdir; a workdir replaced by a symlink (a userns
+        // predecessor can do that — root inside its namespace, the server
+        // uid outside) would redirect the pre-setup writes (exit-record
+        // clear, execution.log) at a root-controlled target. Refuse it
+        // before touching the tree; setup/teardown re-check with
+        // no-follow descriptors.
+        let isolation_mode = match crate::userns::resolve_mode_env() {
+            Ok(mode) => mode,
+            Err(e) => {
+                error!(
+                    "Isolation mode knob invalid for run {run_id} — refusing to spawn \
+                     (fail-closed): {e}"
+                );
+                write_diag_nofollow(
+                    &run_dir.join("execution.log"),
+                    &format!("run failed before spawn: isolation knob invalid: {e}\n"),
+                );
+                mark_run_failed(&run_id).await;
+                return;
+            }
+        };
+        if isolation_mode == crate::userns::IsolationMode::CgroupUid {
+            match std::fs::symlink_metadata(&run_dir) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    error!(
+                        "Run workdir {} is a symlink or not a directory — refusing to \
+                         spawn under cgroupv2-uid (fail-closed): a tenant-replaceable \
+                         workdir may not receive privileged pre-setup writes",
+                        run_dir.display()
+                    );
+                    mark_run_failed(&run_id).await;
+                    return;
+                }
+                // A missing dir is not this guard's concern: the normal
+                // staging paths fail closed on their own.
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    error!(
+                        "Cannot stat run workdir {} — refusing to spawn (fail-closed): {e}",
+                        run_dir.display()
+                    );
+                    mark_run_failed(&run_id).await;
+                    return;
+                }
+            }
+        }
+
         // A retried/resumed run may reuse the predecessor's workdir; a
         // leftover `.exit-code` from that predecessor must never attribute
         // this execution (issue #1402 review, HIGH). The mtime check in
@@ -845,7 +960,10 @@ pub fn spawn_background_run_with_args(
 
         // Capture output to files in the run directory
         let log_file_path = run_dir.join("execution.log");
-        let log_file = match std::fs::File::create(&log_file_path) {
+        // O_NOFOLLOW: a rule from a predecessor run can plant
+        // execution.log as a symlink; root must refuse it, never truncate
+        // the target (issue #1520 delta review).
+        let log_file = match open_write_nofollow(&log_file_path, false) {
             Ok(f) => f,
             Err(e) => {
                 error!("Failed to create log file for run {run_id}: {e}");
@@ -919,40 +1037,102 @@ pub fn spawn_background_run_with_args(
                     "Sandbox configuration failed for run {run_id} — refusing to spawn \
                      (fail-closed): {e}"
                 );
-                let _ = std::fs::write(
-                    run_dir.join("execution.log"),
-                    format!("run failed before spawn: sandbox unavailable: {e}\n"),
+                write_diag_nofollow(
+                    &run_dir.join("execution.log"),
+                    &format!("run failed before spawn: sandbox unavailable: {e}\n"),
                 );
                 mark_run_failed(&run_id).await;
                 return;
             }
         };
+        // RB-01 residual (#1401) + OPT-20 (#1520): the opt-in per-run
+        // isolation modes. One knob grammar (`OXO_FLOW_WEB_ISOLATION`),
+        // resolved above (before any workdir write) and dispatched here at
+        // the single spawn choke point. Fail-closed: a requested-but-
+        // unavailable mode (or a mode combination that cannot compose)
+        // refuses the spawn instead of silently degrading to an unisolated
+        // run.
+        let userns_plan = match isolation_mode {
+            crate::userns::IsolationMode::UserNamespace => {
+                match crate::userns::configure_env(auth_type == "sudo", sandbox_plan.is_some()) {
+                    Ok(plan) => plan,
+                    Err(e) => {
+                        error!(
+                            "Namespace isolation configuration failed for run {run_id} — \
+                         refusing to spawn (fail-closed): {e}"
+                        );
+                        write_diag_nofollow(
+                            &run_dir.join("execution.log"),
+                            &format!(
+                                "run failed before spawn: namespace isolation unavailable: {e}\n"
+                            ),
+                        );
+                        mark_run_failed(&run_id).await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
+        // The `nproc` ceiling feeds both `RLIMIT_NPROC` and the cgroup
+        // `pids.max` fallback, so the two mechanisms agree on one value.
+        let nproc = nproc_limit();
+        let cgroup_plan = match isolation_mode {
+            crate::userns::IsolationMode::CgroupUid => {
+                match crate::cgroup_uid::configure_env(
+                    &run_id,
+                    &run_dir,
+                    memory_limit_mb,
+                    nproc,
+                    auth_type == "sudo",
+                    sandbox_plan.is_some(),
+                ) {
+                    Ok(plan) => {
+                        // Confinement overrides: the run uid's HOME and
+                        // scratch live inside the workdir it now owns.
+                        // `put_envs` applies these after the ambient
+                        // allowlist, so the CLI process and every rule
+                        // shell it spawns see the confined values.
+                        spawn_envs.insert("HOME".into(), plan.run_home().display().to_string());
+                        spawn_envs.insert("TMPDIR".into(), plan.run_tmp().display().to_string());
+                        spawn_envs.insert("TMP".into(), plan.run_tmp().display().to_string());
+                        spawn_envs.insert("TEMP".into(), plan.run_tmp().display().to_string());
+                        spawn_envs.insert(
+                            "OXO_FLOW_TMPDIR".into(),
+                            plan.run_tmp().display().to_string(),
+                        );
+                        Some(plan)
+                    }
+                    Err(e) => {
+                        error!(
+                            "uid/cgroup isolation configuration failed for run {run_id} — \
+                         refusing to spawn (fail-closed): {e}"
+                        );
+                        write_diag_nofollow(
+                            &run_dir.join("execution.log"),
+                            &format!(
+                                "run failed before spawn: uid/cgroup isolation unavailable: {e}\n"
+                            ),
+                        );
+                        mark_run_failed(&run_id).await;
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
+        // The lease guard: held for the rest of the task, so EVERY exit
+        // path (terminal write, cancel fallout, spawn failure, cancelled
+        // mid-retry) drains the cgroup, restores the workdir, and returns
+        // the uid. Teardown is idempotent.
+        let _cgroup_lease = cgroup_plan.as_ref().map(|p| p.lease_guard());
+
         oxo_flow_core::executor::apply_rule_env_allowlist(&mut cmd, &spawn_envs, false);
 
-        // RB-01 residual (#1401): the opt-in per-run user + PID namespace,
-        // local-only. Fail-closed: a requested-but-unavailable mode (or an
-        // invalid knob value, or a mode combination that cannot compose)
-        // refuses the spawn instead of silently degrading to an unisolated
-        // run. The probe runs as the server uid with the exact wrapper argv.
-        let userns_plan =
-            match crate::userns::configure_env(auth_type == "sudo", sandbox_plan.is_some()) {
-                Ok(plan) => plan,
-                Err(e) => {
-                    error!(
-                        "Namespace isolation configuration failed for run {run_id} — refusing \
-                     to spawn (fail-closed): {e}"
-                    );
-                    let _ = std::fs::write(
-                        run_dir.join("execution.log"),
-                        format!("run failed before spawn: namespace isolation unavailable: {e}\n"),
-                    );
-                    mark_run_failed(&run_id).await;
-                    return;
-                }
-            };
-        let payload = match userns_plan {
-            Some(plan) => plan.wrap_payload(payload),
-            None => payload,
+        let payload = match (userns_plan, &cgroup_plan) {
+            (Some(plan), _) => plan.wrap_payload(payload),
+            (None, Some(plan)) => plan.wrap_payload(payload),
+            (None, None) => payload,
         };
         cmd.args(payload);
 
@@ -960,12 +1140,20 @@ pub fn spawn_background_run_with_args(
         // as an OS ceiling on the CLI and every rule subprocess it spawns,
         // plus the operator's CPU/process ceilings. Applied before the spawn
         // below; a no-op off Linux (see the helper).
-        apply_run_rlimits(&mut cmd, memory_limit_mb, cpu_limit_secs(), nproc_limit());
+        apply_run_rlimits(&mut cmd, memory_limit_mb, cpu_limit_secs(), nproc);
 
         // RB-01 (#1129): attach the opt-in Landlock sandbox (filesystem +
         // TCP network) to the same pre-exec chain. Off by default; a no-op
         // when `configure` returned None.
         if let Some(plan) = &sandbox_plan {
+            plan.attach(&mut cmd);
+        }
+
+        // OPT-20 (#1520): the cgroupv2-uid migration hook — the child (still
+        // the privileged server uid at that point) writes its pid into the
+        // run cgroup before the first exec, so the setpriv/CLI chain and
+        // every descendant is born inside the cgroup. Fail-closed.
+        if let Some(plan) = &cgroup_plan {
             plan.attach(&mut cmd);
         }
 
@@ -1076,10 +1264,7 @@ pub fn spawn_background_run_with_args(
                 // A pre_exec sandbox failure occurs before the child can
                 // write to stdout/stderr. Persist the spawn error in the run
                 // log so operators can diagnose fail-closed startup failures.
-                if let Ok(mut log) = std::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&log_file_path)
-                {
+                if let Ok(mut log) = open_write_nofollow(&log_file_path, true) {
                     use std::io::Write as _;
                     let _ = writeln!(log, "run failed before child execution: {e}");
                 }
@@ -1511,9 +1696,15 @@ async fn drain_log_events(
     run_id: &str,
     user_id: Option<&str>,
 ) {
-    let Ok(meta) = tokio::fs::metadata(log_path).await else {
+    // symlink_metadata + O_NOFOLLOW: a rule can plant execution.log as a
+    // symlink; the root-side tailer must neither read nor stat through it
+    // (issue #1520 delta review).
+    let Ok(meta) = tokio::fs::symlink_metadata(log_path).await else {
         return;
     };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return;
+    }
     let len = meta.len();
     if len < *offset {
         *offset = 0; // log rotated/truncated
@@ -1521,9 +1712,10 @@ async fn drain_log_events(
     if len == *offset {
         return;
     }
-    let Ok(mut file) = tokio::fs::File::open(log_path).await else {
+    let Ok(std_file) = open_read_nofollow(log_path) else {
         return;
     };
+    let mut file = tokio::fs::File::from_std(std_file);
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     if file.seek(std::io::SeekFrom::Start(*offset)).await.is_err() {
         return;
@@ -1616,9 +1808,9 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
         // bail if it exists as a non-regular file. This gate must precede the
         // line-count read below, which would itself block on a writer-less
         // FIFO (issue #1520 OPT-05).
-        if tokio::fs::metadata(workdir.join("metrics.jsonl"))
+        if tokio::fs::symlink_metadata(workdir.join("metrics.jsonl"))
             .await
-            .map(|m| !m.is_file())
+            .map(|m| !m.is_file() || m.file_type().is_symlink())
             .unwrap_or(false)
         {
             warn!(
@@ -1637,12 +1829,26 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
         // which sends the first append straight down the bounded trim path
         // (newest MAX_METRICS_LINES lines inside the window) instead.
         let metrics_path = workdir.join("metrics.jsonl");
-        let mut metrics_lines: usize = match tokio::fs::metadata(&metrics_path).await {
+        let mut metrics_lines: usize = match tokio::fs::symlink_metadata(&metrics_path).await {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => 0,
             Ok(meta) if meta.len() > METRICS_WINDOW_BYTES => MAX_METRICS_LINES,
-            _ => tokio::fs::read_to_string(&metrics_path)
+            _ => {
+                let path_for_read = metrics_path.clone();
+                let content = tokio::task::spawn_blocking(move || {
+                    use std::io::Read as _;
+                    let mut text = String::new();
+                    match open_read_nofollow(&path_for_read) {
+                        Ok(file) => {
+                            let _ = file.take(METRICS_WINDOW_BYTES).read_to_string(&mut text);
+                        }
+                        Err(_) => return String::new(),
+                    }
+                    text
+                })
                 .await
-                .map(|content| content.lines().count())
-                .unwrap_or(0),
+                .unwrap_or_default();
+                content.lines().count()
+            }
         };
         loop {
             ticker.tick().await;
@@ -1693,10 +1899,12 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
     let path = workdir.join("metrics.jsonl");
 
     // Gate every tick, not just sampler startup: a rule could swap a
-    // non-regular file in between the stat and the open (issue #735).
-    if tokio::fs::metadata(&path)
+    // non-regular file (or a symlink to a victim file) in between the stat
+    // and the open (issues #735, #1520 delta review). symlink_metadata so
+    // the gate itself does not follow the link.
+    if tokio::fs::symlink_metadata(&path)
         .await
-        .map(|m| !m.is_file())
+        .map(|m| !m.is_file() || m.file_type().is_symlink())
         .unwrap_or(false)
     {
         return existing_lines;
@@ -1708,12 +1916,7 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
         // (CI flake: append_metrics_appends_below_cap saw the second
         // append silently dropped — the old code swallowed open errors).
         for attempt in 0..2 {
-            let Ok(mut file) = tokio::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .await
-            else {
+            let Ok(std_file) = open_write_nofollow(&path, true) else {
                 if attempt == 0 {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                     continue;
@@ -1724,6 +1927,7 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
                 );
                 return existing_lines;
             };
+            let mut file = tokio::fs::File::from_std(std_file);
             return if file.write_all(format!("{line}\n").as_bytes()).await.is_ok() {
                 existing_lines + 1
             } else {
@@ -1738,10 +1942,11 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
     // pre-planted oversized regular file at metrics.jsonl must not be
     // buffered whole here. The METRICS_WINDOW_BYTES tail window is far
     // larger than MAX_METRICS_LINES sample lines (~90 B each) can occupy, so
-    // the newest MAX_METRICS_LINES are always inside it; a non-regular file
-    // was already screened out by the gate above, and read_tail_bounded also
-    // gates on is_regular_file. Reuses the existing bounded tail reader (no
-    // retype).
+    // the newest MAX_METRICS_LINES are always inside it. A non-regular file
+    // (FIFO/socket/device) or a symlink was already screened out by the
+    // symlink_metadata gate above; the shared web tail reader additionally
+    // refuses a symlinked leaf and a symlinked parent (issue #1520 third
+    // delta). The rewrite below opens O_NOFOLLOW for the same reason.
     let content = checkpoint_status::read_tail_bounded(&path, METRICS_WINDOW_BYTES);
     let mut lines: Vec<&str> = content.lines().collect();
     lines.push(line);
@@ -1750,7 +1955,13 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
     } else {
         &lines[..]
     };
-    let _ = tokio::fs::write(&path, format!("{}\n", keep.join("\n"))).await;
+    if let Ok(std_file) = open_write_nofollow(&path, false) {
+        use tokio::io::AsyncWriteExt as _;
+        let mut file = tokio::fs::File::from_std(std_file);
+        let _ = file
+            .write_all(format!("{}\n", keep.join("\n")).as_bytes())
+            .await;
+    }
     keep.len()
 }
 
@@ -1885,6 +2096,80 @@ mod tests {
             "3",
             "exit record must carry the CLI's exit code"
         );
+    }
+
+    /// The exit-code write must refuse a planted symlink: the wrapper runs
+    /// as ROOT and the workdir is tenant-writable, so following a link
+    /// would truncate a victim as the server (review #1520 delta).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wrapper_script_refuses_to_write_through_a_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, "ORIGINAL").expect("victim");
+        let exit_file = dir.path().join(".exit-code");
+        std::os::unix::fs::symlink(&victim, &exit_file).expect("planted symlink");
+
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(EXIT_CODE_WRAPPER_SCRIPT);
+        cmd.arg("sh");
+        cmd.arg(&exit_file);
+        cmd.arg("/bin/sh").arg("-c").arg("exit 0");
+        let status = cmd.status().await.expect("wrapper runs");
+
+        assert_eq!(status.code(), Some(0), "the CLI status still propagates");
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("victim readable"),
+            "ORIGINAL",
+            "the wrapper must not truncate the symlink target"
+        );
+        assert!(
+            std::fs::symlink_metadata(&exit_file)
+                .expect("record entry")
+                .file_type()
+                .is_symlink(),
+            "the planted symlink must not be replaced by a fresh record"
+        );
+    }
+
+    /// The root-side workdir writes (execution.log, metrics.jsonl) must
+    /// refuse a terminal symlink; a plain create/append would follow it.
+    #[cfg(unix)]
+    #[test]
+    fn nofollow_open_helpers_refuse_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, "ORIGINAL").expect("victim");
+        let link = dir.path().join("planted.log");
+        std::os::unix::fs::symlink(&victim, &link).expect("planted symlink");
+
+        assert!(
+            open_write_nofollow(&link, false).is_err(),
+            "a truncating write must refuse a symlink (ELOOP)"
+        );
+        assert!(
+            open_write_nofollow(&link, true).is_err(),
+            "an append must refuse a symlink (ELOOP)"
+        );
+        assert!(
+            open_read_nofollow(&link).is_err(),
+            "a root-side read must refuse a symlink (ELOOP)"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("victim readable"),
+            "ORIGINAL",
+            "no helper may touch the target"
+        );
+
+        // A real file still opens and round-trips.
+        let real = dir.path().join("real.log");
+        {
+            use std::io::Write as _;
+            let mut file = open_write_nofollow(&real, false).expect("fresh file opens");
+            file.write_all(b"ok").expect("write");
+        }
+        assert_eq!(std::fs::read_to_string(&real).expect("real readable"), "ok");
+        assert!(open_read_nofollow(&real).is_ok());
     }
 
     #[tokio::test]

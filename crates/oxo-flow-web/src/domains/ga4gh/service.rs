@@ -534,7 +534,7 @@ pub fn resolve_stream_evidence(
 ) -> StreamEvidence {
     let resolved = match (sidecar_workdir, sidecar) {
         (Some(dir), Some(rel)) => {
-            rule_logs::resolve_full_tail(dir, inline, Some(rel), sidecar_bytes)
+            rule_logs::resolve_full_tail_nofollow(dir, inline, Some(rel), sidecar_bytes)
         }
         (None, Some(_)) => FullTail::Unknown,
         (_, None) => FullTail::Inline(inline.unwrap_or("").to_string()),
