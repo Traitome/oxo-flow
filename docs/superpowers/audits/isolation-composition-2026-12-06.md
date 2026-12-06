@@ -299,7 +299,15 @@ The adversarial suite now proves it live: the stub (as the run uid)
 plants `.run-home -> /etc`, the retry is refused, `/etc` is byte-for-byte
 untouched (uid/gid/mode), and no CLI executes; a second leg drives the
 setup entry point with a symlinked workdir (the userns-predecessor case)
-and asserts the same.
+and asserts the same; a third leg replaces the plant run's real workdir
+with a symlink to `/etc` and drives a RETRY through the real spawn path —
+the executor refuses before its pre-setup writes (exit-record clear,
+`execution.log`), so `/etc` is untouched and no `/etc/execution.log`
+appears. That last leg drove an executor-side guard added in the same
+change: the isolation mode is resolved before the first workdir file
+operation, and under `cgroupv2-uid` a symlinked/non-directory workdir
+refuses the spawn (the invalid-knob diagnostic is likewise only written
+to a real directory).
 
 **M1 — pre_exec must not allocate (FIXED).** The cgroup-migration hook
 formatted the pid with `format!`/`into_bytes` in the forked child of a
@@ -340,13 +348,18 @@ source `feat/1520-opt20-isolation` rebased onto `origin/main` @
 and
 [`…-run4.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run4.log).
 
-Two consecutive full-suite passes (`1 passed; 0 failed`, 1.39 s / 1.30 s)
+Two consecutive post-remediation full-suite passes (`1 passed; 0 failed`,
+1.39 s / 1.30 s), plus two further passes after the executor-side guard
+and the real-retry symlinked-workdir leg (`1.52 s / 1.26 s`;
+[`…-run5.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run5.log),
+[`…-run6.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run6.log)),
 including the new legs:
 
 | Leg | Result |
 | --- | --- |
 | Symlink retry (B1) | `refused=true etc_untouched=true cli_executed=false` |
-| Symlinked workdir (B1, userns-predecessor case) | `refused=true etc_untouched=true` |
+| Symlinked workdir (B1, userns-predecessor case; setup) | `refused=true etc_untouched=true` |
+| Symlinked workdir through a REAL retry (executor pre-setup writes) | `status=failed refused=true etc_untouched=true no_root_write=true` |
 | Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
 
 An INTERIM post-remediation run
