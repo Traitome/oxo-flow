@@ -1348,9 +1348,9 @@ pub(crate) fn stream_tail(stream: Option<&str>, bytes: usize) -> Option<String> 
     Some(format!("…\n{}", &stream[start..]))
 }
 
-/// How [`CheckpointState::load_from_file`/`load_from_file_nofollow`]
-/// treat a terminal symlink at the checkpoint path (issue #1520 third
-/// delta). The default preserves the CLI's historical following behavior;
+/// How [`CheckpointState::load_from_file`] and
+/// [`CheckpointState::load_from_file_nofollow`] treat a terminal symlink at
+/// the checkpoint path (issue #1520 third delta). The default preserves the CLI's historical following behavior;
 /// the web server selects `RefuseSymlinks` because it reads a
 /// tenant-writable workdir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
