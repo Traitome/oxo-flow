@@ -65,8 +65,8 @@ changes fixtures, harness inputs, truth tables and docs only):
 | base commit | `519404543a5b05e4aae29b438a1705b09fa01b7b` (origin/main at branch time) |
 | engine delta | NO production code change: `git diff --stat 51940454..HEAD -- crates/` touches only `crates/oxo-flow-cli/tests/import_fixtures.rs` (+80 lines of golden assertions for the new fixtures); the importer/exporter/engine sources are byte-identical to base |
 | oxo-flow | `0.32.0` (`target/debug/oxo-flow`, sha-256 `3f64fb5f8b7681b5d69374fea92cc5a2a1ab8fc20b331a6ff2da0ee96b924a55`) |
-| toolchain | Nextflow **26.10.7 build 0** (brew; tx-ubuntu reference ran 26.10.6 — one build apart); Snakemake **9.27.2** (brew; IDENTICAL to the reference pin); samtools 1.25 / htslib 1.25 (brew); docker server 29.5.2 (arm64, amd64 images under Rosetta emulation); python 3.12.4 |
-| pinned container | `community.wave.seqera.io/library/htslib_samtools:1.25--704fb80d75745bd4`, repo digest `sha256:58bb7138f8ce684713fe71c74066ffb17c79204bbbc73bc392827313fb91826a` — **identical to the tx-ubuntu #1398 record**; linux/amd64 image under emulation |
+| toolchain | Nextflow **26.10.7 build 0** (brew; tx-ubuntu reference ran 26.10.6 — one build apart); Snakemake **9.27.2** (brew; IDENTICAL to the reference pin); samtools 1.25 / htslib 1.25 (brew); docker server 29.5.2 (arm64 host; the linux/amd64 image ran emulated — emulator implementation not recorded); python 3.12.4 |
+| pinned container | `community.wave.seqera.io/library/htslib_samtools:1.25--704fb80d75745bd4`, repo digest `sha256:58bb7138f8ce684713fe71c74066ffb17c79204bbbc73bc392827313fb91826a` — **identical to the tx-ubuntu #1398 record**; linux/amd64 image under host emulation |
 | planted inputs | additive only: `data/sample1.sam` (header-only SAM text) joins the #1398 set; every pre-existing planted file byte-identical |
 | date (UTC) | 2026-12-06 |
 
@@ -280,7 +280,7 @@ Enumerates all 23 supported fixtures; verdicts per the §4 criterion.
 | Nextflow | 26.10.7 build 0 | `brew install nextflow` | SOURCE arm of the `.nf` fixtures |
 | Snakemake | 9.27.2 | `brew install snakemake` | SOURCE arm of the `.smk` fixtures |
 | samtools | 1.25 / htslib 1.25 | `brew install samtools` | host tool for the samtools-view-header pair; also inside the pinned image |
-| Docker | server 29.5.2 (linux/arm64 host; amd64 images under Rosetta) | Docker Desktop | pinned-image arm of `nextflow/nfcore_faidx.ok.nf` |
+| Docker | server 29.5.2 (linux/arm64 host; the linux/amd64 image ran emulated) | Docker Desktop | pinned-image arm of `nextflow/nfcore_faidx.ok.nf` |
 | awk | BSD awk 20200816 | macOS system | `posix_stats` shell (D4 host-sensitivity note, §6) |
 | Python | 3.12.4 (stdlib `tomllib`) | system | both harness runners |
 
@@ -306,8 +306,8 @@ of them already matched in campaign 1), and the
 (`stats/sample1.stats.txt` `465a8426903b…`, `out/sample1.header.sam`
 `4eeb70df7164…` in both engines' arms). The docker-backed faidx match is a
 **harness-matched, same-pinned-image, second-host, second-architecture
-replication of the #1398 tx-ubuntu result** (executed on the amd64 image
-under Rosetta emulation).
+replication of the #1398 tx-ubuntu result** (executed on the
+linux/amd64 image under host emulation).
 
 ### The measured `@PG` drift (kept as evidence, not tuned away)
 

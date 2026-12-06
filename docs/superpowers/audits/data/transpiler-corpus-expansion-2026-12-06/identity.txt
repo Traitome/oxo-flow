@@ -18,14 +18,16 @@ toolchain (brew, 2026-12-06):
   nextflow    26.10.7 build 0   (tx-ubuntu reference ran 26.10.6 build 15032 — one build apart)
   snakemake   9.27.2            (IDENTICAL to the tx-ubuntu reference pin)
   samtools    1.25 / htslib 1.25 (native PATH tool for the samtools-view-header fixtures)
-  docker      server 29.5.2, linux/arm64 host, amd64 images run under Rosetta emulation
+  docker      server 29.5.2, linux/arm64 host; the linux/amd64 image ran emulated
+              (emulator implementation not recorded)
   python      3.12.4 (stdlib tomllib)
 
 pinned container (nfcore_faidx fixtures):
   community.wave.seqera.io/library/htslib_samtools:1.25--704fb80d75745bd4
   repo digest sha256:58bb7138f8ce684713fe71c74066ffb17c79204bbbc73bc392827313fb91826a
   — IDENTICAL repo digest to the tx-ubuntu #1398 campaign record; the image is linux/amd64,
-  run here under emulation (a same-image second-host comparison, not a cross-version one)
+  run here under host emulation (a same-image second-host comparison, not a
+cross-version one)
 
 host knobs recorded:
   TMPDIR=$HOME/oxoflow-eq-tmp for the docker-backed campaign run — Docker Desktop on this host
