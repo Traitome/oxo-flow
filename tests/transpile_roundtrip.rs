@@ -16,13 +16,12 @@
 //! Current truth table (53 fixtures, OPT-19 corpus expansion 2026-12-06):
 //! - 30 rejected by the importer (out-of-subset constructs, each named)
 //! - 12 accepted fixtures -> exported, re-imported BYTE-IDENTICAL (9 Nextflow
-//!   + the 3 Snakemake fixtures whose imported model carries no
-//!   wildcard_constraints/benchmark/log/temp_output/protected_output/ancient/
-//!   priority and no `{output}` shell reference)
+//!   plus the 3 Snakemake fixtures whose imported model carries none of the
+//!   unexportable fields)
 //! - 11 accepted Snakemake fixtures -> export refused, construct named
-//!   (`[wildcard_constraints]`, rule `benchmark`, rule `log`, `ancient`,
-//!   `temp_output`, `priority`, and the `{output}` shell reference — Snakemake
-//!   import emits fields the Nextflow DSL cannot express back)
+//!   (the `[wildcard_constraints]` table, rule `benchmark`, rule `log`,
+//!   `ancient`, `temp_output`, `priority`, and `{output}` shell references —
+//!   Snakemake import emits fields the Nextflow DSL cannot express back)
 
 mod common;
 
