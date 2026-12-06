@@ -1775,6 +1775,7 @@ impl WorkflowConfig {
         }
 
         self.rules = final_rules;
+        self.rebuild_rule_index();
         // Expansion completed: from here on the recorded per-instance
         // bindings — not the declared-source prediction — are the binding
         // truth the E024 shadow model must read (issue #1470 review).
@@ -3186,6 +3187,13 @@ impl WorkflowConfig {
             }
         }
         self.pending_output_pattern = still_pending;
+        // `instantiate_output_pattern_consumer` pushed each new instance
+        // onto `self.rules` (the only push this pass performs); refresh the
+        // OPT-09 name index once for the whole pass — a no-op when every
+        // consumer re-instantiated idempotently (`new_names` empty).
+        if !new_names.is_empty() {
+            self.rebuild_rule_index();
+        }
         Ok(new_names)
     }
 

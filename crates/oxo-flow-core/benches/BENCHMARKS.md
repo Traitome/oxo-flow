@@ -164,6 +164,35 @@ removed):
   instances it is ~1.1–1.2 s of the measured ~3.1–3.2 s dry-run (~35%) —
   material for plan-only paths at that scale.
 
+### OPT-09 AFTER — the `rule_index` HashMap (2026-12-06, same host)
+
+`WorkflowConfig` now carries a `#[serde(skip)]` name → position map
+rebuilt by every production mutator of `rules` (end of `parse`, end of
+`expand_wildcards`, the runtime `output_pattern`-consumer pass, the
+checkpoint re-entry template restore); `get_rule` re-verifies the indexed
+position's name and falls back to the historical linear scan whenever the
+index is absent or drifted, so the pub `rules` field can cost time, never
+correctness. Same host, same session, criterion baseline `opt09-after`:
+
+| Case | BEFORE (linear scan) | AFTER (index) | delta |
+|---|---:|---:|---:|
+| `rule_lookup/100k/10_rules` | 3.08 ms | 1.77 ms | -43% |
+| `rule_lookup/100k/1k_rules` | 113.8 ms | 8.88 ms | -92% |
+| `rule_lookup/100k/10k_rules` | 1.282 s | 124.2 ms | -90% |
+| `skip_plan/get_rule_pass/800_instances` | 738 µs | 17.9 µs | -98% |
+| `skip_plan/get_rule_pass/1k_instances` | 1.21 ms | 23.3 µs | -98% |
+| `skip_plan/get_rule_pass/10k_instances` | 147.6 ms | 231 µs | -99.8% |
+
+The decision gate this clears: the scan was immaterial on the real-run
+path (~1 lookup per rule) and at N ≤ 1 000, but material for plan-only
+paths at the 10 000-instance scale the item names (~35% of a measured
+10k-instance dry-run). After the index, the 9-pass share of that dry-run
+is ~2 ms (negligible) and the 10k-instance skip-plan pass is 639× faster.
+Parse cost is unchanged within noise (same-session A/B across the two
+commits: `parse/10000_simple` 41.8 ms → 42.5 ms, `lifecycle/10000_simple`
+99.5 ms → 100.3 ms — one extra name-clone pass per mutator, sub-ms at
+10k rules).
+
 ## Measurement profile
 
 `cargo bench` uses Cargo's **bench profile**, which inherits

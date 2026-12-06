@@ -302,6 +302,10 @@ fn reexpand_from_templates(config: &mut WorkflowConfig) -> Result<()> {
         });
     }
     config.rules = config.rule_templates.clone();
+    // The swap leaves the OPT-09 name index stale until `expand_wildcards`
+    // re-assigns `rules` at its end; rebuild immediately so no window (and
+    // no debug-mode drift) exists between the two.
+    config.rebuild_rule_index();
     config.expand_wildcards()?;
     // Runtime-instantiated `output_pattern` consumers live only in
     // `config.rules` (plan-time expansion defers them to
@@ -797,6 +801,52 @@ pairs = [
         )
         .unwrap();
         assert_eq!(new, vec!["a_batch_S2".to_string(), "b_CASE_T2".to_string()]);
+    }
+
+    #[test]
+    fn apply_reentry_keeps_rule_index_consistent() {
+        // OPT-09 (issue #1520): the template restore swaps `rules` BEFORE
+        // re-expansion; the name index must stay consistent across the
+        // whole re-entry so every surviving and every new instance
+        // resolves through the O(1) path, never a drifted map.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [workflow]
+            name = "idx"
+            [[sample_groups]]
+            name = "batch"
+            samples = ["S1"]
+            [[rules]]
+            name = "discover"
+            shell = "echo discover > discover.done"
+            output = ["discover.done"]
+            checkpoint = true
+            checkpoint_manifest = "discover.toml"
+            [[rules]]
+            name = "a"
+            input = ["discover.done"]
+            output = ["out/{{sample}}.txt"]
+            shell = "touch out/{{sample}}.txt"
+        "#;
+        let path = dir.path().join("wf.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let mut config = WorkflowConfig::from_file(&path).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+
+        apply_reentry(&mut config, None, &["S2".to_string()], &[]).unwrap();
+
+        assert_eq!(
+            config.rule_index.len(),
+            config.rules.len(),
+            "re-entry must leave the OPT-09 index consistent"
+        );
+        for name in config.rules.iter().map(|r| r.name.clone()) {
+            let resolved = config
+                .get_rule(&name)
+                .unwrap_or_else(|| panic!("get_rule('{name}') must resolve after re-entry"));
+            assert_eq!(resolved.name, name);
+        }
     }
 
     #[test]

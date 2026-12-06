@@ -2527,6 +2527,27 @@ pub struct WorkflowConfig {
     #[serde(skip)]
     pub(crate) injected_config_keys: BTreeSet<String>,
 
+    /// O(1) rule-name → position index over `rules` (issue #1520 OPT-09),
+    /// first occurrence per name — the same rule `get_rule`'s historical
+    /// `iter().find()` scan returned. Expanded fan-out instances live in
+    /// the same vector, so a 10k-instance cohort previously paid a
+    /// 10k-element scan per lookup.
+    ///
+    /// Derived state, never serialized (same policy as
+    /// `injected_config_keys`): the persisted `WorkflowConfig` bytes are
+    /// unchanged, and deserialization leaves it empty until the next
+    /// production mutator rebuilds it. Maintained by every mutator of the
+    /// rule vector — the end of `parse` (after `resolve_rule_templates`
+    /// renames), the end of `expand_wildcards`, the
+    /// `expand_output_pattern_consumers` instantiation pass, and the
+    /// checkpoint re-entry template restore. `rules` itself stays `pub`,
+    /// so `get_rule` re-verifies the indexed position's name and degrades
+    /// to the historical linear scan when the index is absent or was
+    /// mutated out from under it — a bypass can cost time, never
+    /// correctness.
+    #[serde(skip)]
+    pub(crate) rule_index: HashMap<String, usize>,
+
     /// Declared reference artifacts — pre-built indexes and data files.
     ///
     /// The engine auto-builds any reference whose output is missing, using
