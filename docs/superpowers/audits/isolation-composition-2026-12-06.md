@@ -275,3 +275,91 @@ The updated doc matrix carries all of these:
 `web-system-architecture.md` (stack item 4 alternative), `security.md`
 (Layer 7), `deploy-modes.md` (host preparation), `AGENTS.md` (boundary
 bullet + the seven knob rows).
+
+## 6. Post-review remediation (security review, 2026-12-07)
+
+A security review of the prototype found one BLOCKER and three MAJOR
+issues; this section records the fixes and the re-run evidence.
+
+**B1 — self-service root escalation via retry/resume (FIXED).** Setup used
+`create_dir_all` + `std::fs::chown`/`set_permissions`, which FOLLOW
+symlinks, on tenant-influenced paths: a rule (running as the run uid,
+owning its workdir) could `rm -rf .run-home && ln -s /etc .run-home`, and
+a retry/resume — which re-runs setup as ROOT in that same workdir — would
+have chowned `/etc`. A userns predecessor can even replace the WHOLE
+workdir with a symlink. Fix: setup refuses a symlinked/non-directory
+workdir (`symlink_metadata`), opens it with `O_NOFOLLOW|O_DIRECTORY`, and
+applies ownership/mode with `fchown`/`fchmod` on that descriptor; the
+per-run `.run-home`/`.run-tmp` are created with `mkdirat`/`openat` under
+the verified workdir descriptor so a planted symlink fails `ELOOP` and
+refuses the spawn. Restore uses the same no-follow descriptor path and
+never follows a symlinked workdir; teardown additionally skips the
+restore when a newer run already owns the workdir (retry/resume race).
+The adversarial suite now proves it live: the stub (as the run uid)
+plants `.run-home -> /etc`, the retry is refused, `/etc` is byte-for-byte
+untouched (uid/gid/mode), and no CLI executes; a second leg drives the
+setup entry point with a symlinked workdir (the userns-predecessor case)
+and asserts the same.
+
+**M1 — pre_exec must not allocate (FIXED).** The cgroup-migration hook
+formatted the pid with `format!`/`into_bytes` in the forked child of a
+multi-threaded server — a lost allocator lock could deadlock
+`cmd.spawn()` forever, stranding the run "running" beyond cancel's reach.
+The pid is now written into a fixed stack buffer with a raw `write(2)`.
+
+**M2 — scope of the filesystem claim (FIXED).** The claim is now
+cross-tenant WORKDIR reads, not general filesystem confinement. The
+residual list names the surfaces normal host DAC still permits: other
+tenants' upload originals with world/group-readable modes,
+`/proc/<pid>/cmdline`, the server SQLite database when its mode allows,
+shared sticky `/tmp`, and the host filesystem generally. The `/tmp`
+wording was corrected from "sharing closed" to per-run `HOME`/`TMPDIR`
+injection.
+
+**M3 — merge reconciliation with #1547 (DONE).** The branch is rebased
+onto `origin/main` (`e5fe78cf`, the AGENTS.md shrink that moved the
+environment-variable reference to `docs/guide/src/reference/environment-variables.md`).
+The `OXO_FLOW_WEB_ISOLATION` row there now lists all three accepted values
+(`off`, `userns`, `cgroupv2-uid`), the seven new knob rows live beside it,
+and AGENTS.md keeps only a one-sentence pointer in the boundary bullet.
+
+**Minor fixes (all done):** every knob is parsed before any host state is
+claimed (an invalid `OXO_FLOW_CGROUP_SWAP_MAX` cannot leave an empty
+cgroup); the workdir-ownership flag is set only after both `fchown` and
+`fchmod` succeed; the probe scratch cgroup is unique per attempt;
+`OXO_FLOW_RUN_GID=0` is rejected; drain read errors other than `ENOENT`
+retain the uid, and a provably-gone cgroup dir releases it; stale
+accepted-values wording fixed in `web-api.md` and `userns.rs`.
+
+### Post-remediation live re-run (tx-ubuntu, 2026-12-07)
+
+Same host pin as §4 (Ubuntu 24.04.4, kernel 6.8.0-137, util-linux 2.39.3);
+source `feat/1520-opt20-isolation` rebased onto `origin/main` @
+`e5fe78cf`, including the B1 fixes. Raw logs:
+[`data/opt20-cgroup-uid-acceptance-2026-12-07-run3.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run3.log)
+and
+[`…-run4.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run4.log).
+
+Two consecutive full-suite passes (`1 passed; 0 failed`, 1.39 s / 1.30 s)
+including the new legs:
+
+| Leg | Result |
+| --- | --- |
+| Symlink retry (B1) | `refused=true etc_untouched=true cli_executed=false` |
+| Symlinked workdir (B1, userns-predecessor case) | `refused=true etc_untouched=true` |
+| Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
+
+An INTERIM post-remediation run
+([`…-interim-closed-loop.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-interim-closed-loop.log))
+failed the memory leg because the test's process-wide env passthrough let
+the CONCURRENT B tenant also run the 128 MiB spike: B was then OOM-killed
+inside its own 32 MiB cgroup (isolation working as designed, but the leg's
+"B unaffected" claim was not being tested). The stub now scopes the
+allocation to tenant A's workdir; the two passing runs above are the
+evidence. This is recorded as an honest negative: the first B fail was
+test-setup leakage, not a cgroup defect.
+
+**Updated residual statement.** The filesystem claim is scoped to
+cross-tenant WORKDIR reads; normal host DAC still applies (see M2 above).
+The symlink-refusing descriptor operations are part of the setup/teardown
+contract, not a general sandbox.
