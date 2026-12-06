@@ -195,4 +195,6 @@ running it; the playbook is guidance, not a version-matched specification.
 - The reverse lane exists for leaving again: `oxo-flow export-dsl` emits a
   parsed workflow back to Nextflow DSL2 over the same subset the importer
   accepts (see [export-dsl](../commands/export-dsl.md)); constructs outside
-  it are hard errors, never silent loss.
+  it are hard errors, never silent loss. An archival CWL v1.2 export for
+  concrete workflows also exists ([export-cwl](../commands/export-cwl.md))
+  — it is a record of the declarations, not a migration lane.
