@@ -78,7 +78,9 @@ dimensions the #1401 residual list left uncovered:
    files' inner modes. A per-run `HOME` (`<workdir>/.run-home`) and scratch
    (`<workdir>/.run-tmp`, exported as `TMPDIR`/`TMP`/`TEMP`) are created
    inside the workdir and owned by the run uid, closing the shared-`/tmp`
-   channel. POSIX ACLs via `setfacl` are deliberately not required —
+   channel; the engine state directory (`<workdir>/.oxo-flow`) is handed to
+   the run uid too, so the CLI can persist its checkpoint and log sidecars
+   (its staged contents stay server-owned and readable). POSIX ACLs via `setfacl` are deliberately not required —
    ownership plus the top-level traversal gate gives the same tenant
    separation without an `acl`-package dependency or a filesystem-support
    caveat. On teardown the top-level ownership is restored to its recorded

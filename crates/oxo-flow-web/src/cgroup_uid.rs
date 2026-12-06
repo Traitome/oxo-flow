@@ -1054,6 +1054,14 @@ fn setup_run(
             .map_err(|e| format!("confining the run workdir to the run uid: {e}"))?;
         ensure_run_subdir(&workdir_fd, ".run-home", uid, gid)?;
         ensure_run_subdir(&workdir_fd, ".run-tmp", uid, gid)?;
+        // The engine's per-run state directory: the web stages
+        // `resolved-workflow.oxoflow` there as the server, but the CLI (now
+        // the run uid) must be able to create the checkpoint and the OPT-02
+        // log sidecars inside it. Hand the DIRECTORY to the run uid (its
+        // contents stay server-owned and readable); without this a real
+        // run could not persist its checkpoint. The read/write hardening
+        // above still refuses tenant-planted symlinks inside it.
+        ensure_run_subdir(&workdir_fd, ".oxo-flow", uid, gid)?;
         Ok(())
     })();
 
