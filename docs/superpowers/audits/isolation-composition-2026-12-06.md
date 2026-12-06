@@ -177,5 +177,92 @@ Not claimed (residuals that remain, named in the docs in the same change):
 
 ## 4. Live validation (tx-ubuntu, 2026-12-06)
 
-To be appended after the run: host/kernel pins, the build identity, the
-per-leg results (which dimensions held, which failed), and the raw key log.
+### Environment (pinned)
+
+| Field | Value |
+| --- | --- |
+| Host | `tx-ubuntu` (VM-4-4-ubuntu), Ubuntu 24.04.4 LTS x86_64 |
+| Kernel | 6.8.0-137-generic (Landlock ABI v5; cgroup v2 unified hierarchy, all controllers enabled on the root's `subtree_control`, zero internal root processes) |
+| Memory / swap | 3.6 GiB RAM / 6 GiB swap (the swap matters — see finding 2) |
+| util-linux | `setpriv` 2.39.3 |
+| systemd | 255.4-1ubuntu8.17 |
+| Rust | rustc 1.99.1 (58cf8f9c3 2026-10-13) |
+| Source | `feat/1520-opt20-isolation` @ `889efea01d2168ce499a0a08c2f65426cd29ff74` (tar-piped to `~/opt20/src`; `CARGO_BUILD_JOBS=2`, isolated `CARGO_TARGET_DIR`) |
+| Suite | `crates/oxo-flow-web/tests/rb01_cgroup_uid_adversarial.rs`, run as **root** (the mode's documented privilege contract) with `--test-threads=1 --nocapture`; uid pool `24801-24805` verified free of `/etc/passwd` collisions |
+| Raw key logs | [`data/opt20-cgroup-uid-acceptance-2026-12-06-run1.log`](data/opt20-cgroup-uid-acceptance-2026-12-06-run1.log) and [`…-run2.log`](data/opt20-cgroup-uid-acceptance-2026-12-06-run2.log) |
+
+### Results — every claimed dimension held
+
+Two independent runs of the full suite passed (`1 passed; 0 failed`,
+1.27 s / 1.28 s), each through the real spawn path
+(`POST /api/runs` → `spawn_background_run_with_args` → exit-code wrapper →
+`setpriv` → `pre_exec` migration → engine stub):
+
+| Dimension | Result (control → isolated) |
+| --- | --- |
+| Fail-closed refusal | unusable `OXO_FLOW_CGROUP_ROOT` → run `failed`, reason in `execution.log`, no CLI executed, quota released (`active_runs=0`) |
+| Per-run dedicated uid | server `0` → tenant A `24802`, tenant B `24801` (distinct, never root); `pidsmax` 4096 from the `RLIMIT_NPROC` knob |
+| Cross-tenant filesystem | control `LISTED`/`LEAKED` → A: `fs-list-tenantb: denied`, `fs-read-tenantb: denied` (B's workdir `0700`, owned by 24801) |
+| Cross-tenant / server signals | control `SIGNALLED` → A: `signal-server: denied`, `signal-tenantb: denied` |
+| Scratch/home confinement | control `$HOME`=/tmp home, `TMPDIR` unset → A: `HOME`/`TMPDIR` inside its own workdir (`.run-home`, `.run-tmp`) |
+| cgroup placement | control: session scope → A: `/oxo-flow-rb01c-<pid>/<run-id>` with its own `memory.max`/`pids.max` |
+| Exit-code propagation | CLI exit 7 through `setpriv` → run recorded `failed` |
+| Memory-charge partitioning | A: 128 MiB spike under 32 MiB `memory.max` + `memory.swap.max=0` → `child_exit=137`, `memory.events` `oom_kill=1` (read from inside the cgroup), run completed; concurrent tenant-B run completed untouched |
+| Cancel + teardown | tenant B's marked sleeper cancelled → `cgroup_has_no_survivor=true`, cgroup removed, uid `24801` released and reused by the next run, workdir ownership restored to the server |
+
+### Findings — what FAILED first and was fixed (honest negatives)
+
+1. **Child self-migration is impossible for non-root writers (EACCES).**
+   The original design had the run's own wrapper shell write its pid into
+   `cgroup.procs` after `setpriv` dropped the uid, with the file
+   ownership-granted. Measured: `openat` succeeds (the chown sticks) but
+   `write(2)` returns **EACCES** whenever the migrating process starts in
+   a systemd session scope (root-owned source `cgroup.procs`) — the
+   kernel checks the source cgroup's file permission for the
+   out-migration — while a root writer migrates any task unconditionally.
+   A chown of the session scope's file was not pursued (systemd owns the
+   hierarchy); the fix is the root `pre_exec` migration (design §1).
+2. **`memory.max` alone does not force an OOM when the host has swap.**
+   The first memory leg hung: the 128 MiB spike swapped out (6 GiB swap)
+   and never tripped the 32 MiB cap. `OXO_FLOW_CGROUP_SWAP_MAX` (`0` =
+   hard-OOM) was added and the adversarial leg sets it.
+
+### Limits and residuals of this campaign
+
+- One host, two measured passes of one suite; kernel 6.8.0-137, systemd
+  255, util-linux 2.39.3, rustc 1.99.1. Other kernels/LSM configurations
+  are covered only by the fail-closed probe.
+- The spawned payload is a probe stub; the production executor, wrapper,
+  env allowlist, rlimits, exit-record, and cancel path are exercised, but
+  no real bioinformatics rule shell ran inside the composition.
+- No fork-bomb was run (shared host; the per-uid `RLIMIT_NPROC`
+  partitioning is asserted by inheritance and by the distinct-uid
+  observation, matching the namespace campaign's constraint).
+- The cpu.max knob and the io controller were enabled/validated only as
+  far as the probe's scratch-cgroup check (no live cpu-throttling leg).
+- Local runs only; no cluster/remote, multi-instance, or long-duration
+  measurements. `make ci` (macOS) covers the compile and skip paths; the
+  Linux suite above is the acceptance evidence.
+
+## 5. Residual matrix (final state)
+
+Newly enforced (the `cgroupv2-uid` prototype, proven above): per-run
+dedicated uid, memory-charge partitioning (with the swap caveat),
+cross-tenant filesystem reads, cross-tenant/server signals (DAC),
+per-tenant process budget, per-run scratch/home confinement, uid-leak-free
+teardown. Still named and unenforced: UDP/ICMP and the network in general;
+the privileged (root) server itself is trusted — the boundary is
+tenant↔tenant; in-process uid pool (multi-instance leasing deferred);
+server-crash cgroup-directory leaks (startup sweep deferred); env-store /
+module-cache writes outside the workdir are denied to the run uid
+(env-building backends and git-pinned includes need per-run writable
+locations); container backends need a daemon socket the run uid lacks;
+`cgroup.kill` needs kernel 5.14+ (per-pid fallback + uid retention cover
+older kernels); already-open inherited fds stay writable; the uid pool has
+no `/etc/passwd` entries and non-file NSS backends are not consulted;
+Landlock composition remains refused (one mode at a time); local-only.
+The updated doc matrix carries all of these:
+`web-api.md` (Tenant isolation / the composition section),
+`web-system-architecture.md` (stack item 4 alternative), `security.md`
+(Layer 7), `deploy-modes.md` (host preparation), `AGENTS.md` (boundary
+bullet + the seven knob rows).
