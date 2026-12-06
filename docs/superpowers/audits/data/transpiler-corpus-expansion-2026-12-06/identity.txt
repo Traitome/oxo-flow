@@ -5,9 +5,11 @@ uname           Darwin 25.6.0 (kernel); macOS 26.6.2; arm64
 cpus / memory   8 / 24 GiB
 repo            <REPO_ROOT> (worktree, branch feat/1520-opt19-transpiler-corpus)
 base commit     519404543a5b05e4aae29b438a1705b09fa01b7b (origin/main at branch time)
-engine delta    `git diff --stat HEAD -- crates/` EMPTY: the importer/exporter/engine code is
-                byte-identical to base; this campaign changes fixtures, harness inputs (PLANTED),
-                truth tables, docs and the claims/binding paths only
+engine delta    NO production code change: `git diff --stat 51940454..HEAD -- crates/`
+                touches ONLY crates/oxo-flow-cli/tests/import_fixtures.rs (+80 lines of golden
+                assertions for the new fixtures); importer/exporter/engine sources are
+                byte-identical to base. The campaign otherwise changes fixtures, harness
+                inputs (PLANTED), truth tables, docs and the claims/binding paths only.
 binary          target/debug/oxo-flow
 binary_sha256   3f64fb5f8b7681b5d69374fea92cc5a2a1ab8fc20b331a6ff2da0ee96b924a55
 binary_version  oxo-flow 0.32.0

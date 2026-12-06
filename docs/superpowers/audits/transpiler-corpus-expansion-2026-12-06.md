@@ -25,9 +25,10 @@
 ## 1. What was measured
 
 Two halves of the OPT-19 ask, on one host (Apple Silicon macOS), with the
-**importer/engine byte-identical to base** (`git diff --stat HEAD -- crates/`
-empty; the campaign changes fixtures, harness inputs, truth tables and docs
-only):
+**importer/engine byte-identical to base** (the only `crates/` delta is
+test-only — golden assertions added to
+`crates/oxo-flow-cli/tests/import_fixtures.rs`; the campaign otherwise
+changes fixtures, harness inputs, truth tables and docs only):
 
 1. **Declared-artifact equivalence over the expanded corpus.** 26 new
    fixtures derived from real-world shapes — nf-core module families
@@ -62,7 +63,7 @@ only):
 | CPUs / memory | 8 / 24 GiB |
 | repo | `oxo-flow-opt19` worktree, branch `feat/1520-opt19-transpiler-corpus` |
 | base commit | `519404543a5b05e4aae29b438a1705b09fa01b7b` (origin/main at branch time) |
-| engine delta | `git diff --stat HEAD -- crates/` EMPTY — importer/exporter byte-identical to base |
+| engine delta | NO production code change: `git diff --stat 51940454..HEAD -- crates/` touches only `crates/oxo-flow-cli/tests/import_fixtures.rs` (+80 lines of golden assertions for the new fixtures); the importer/exporter/engine sources are byte-identical to base |
 | oxo-flow | `0.32.0` (`target/debug/oxo-flow`, sha-256 `3f64fb5f8b7681b5d69374fea92cc5a2a1ab8fc20b331a6ff2da0ee96b924a55`) |
 | toolchain | Nextflow **26.10.7 build 0** (brew; tx-ubuntu reference ran 26.10.6 — one build apart); Snakemake **9.27.2** (brew; IDENTICAL to the reference pin); samtools 1.25 / htslib 1.25 (brew); docker server 29.5.2 (arm64, amd64 images under Rosetta emulation); python 3.12.4 |
 | pinned container | `community.wave.seqera.io/library/htslib_samtools:1.25--704fb80d75745bd4`, repo digest `sha256:58bb7138f8ce684713fe71c74066ffb17c79204bbbc73bc392827313fb91826a` — **identical to the tx-ubuntu #1398 record**; linux/amd64 image under emulation |
