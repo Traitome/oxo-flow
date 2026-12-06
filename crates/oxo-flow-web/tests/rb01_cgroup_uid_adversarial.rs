@@ -866,17 +866,28 @@ shell = "echo rb01c-probe"
         std::fs::rename(&plant_dir, &backup).expect("move the real workdir aside");
         std::os::unix::fs::symlink("/etc", &plant_dir).expect("replace the workdir with a symlink");
         let (status, body) = post_retry(&app, A_TOKEN, &plant_id).await;
-        assert_eq!(
-            status,
-            StatusCode::OK,
-            "symlinked-workdir retry accepted: {body}"
-        );
-        let retry3_id = body["new_run_id"].as_str().expect("new_run_id").to_string();
-        assert_eq!(
-            wait_terminal(&retry3_id, 60).await,
-            "failed",
-            "a retry over a symlinked workdir must fail closed at the executor"
-        );
+        // The retry handler reads the checkpoint for its planning step; with
+        // the workdir itself a symlink that read is now refused UP FRONT
+        // (400 INVALID_CHECKPOINT), which is stricter than the old
+        // spawn-then-fail shape. Accept either refusal shape; both must
+        // leave the link target untouched and execute no CLI.
+        match status {
+            StatusCode::OK => {
+                let retry3_id = body["new_run_id"].as_str().expect("new_run_id").to_string();
+                assert_eq!(
+                    wait_terminal(&retry3_id, 60).await,
+                    "failed",
+                    "a retry over a symlinked workdir must fail closed"
+                );
+            }
+            StatusCode::BAD_REQUEST => {
+                assert_eq!(
+                    body["code"], "INVALID_CHECKPOINT",
+                    "the up-front refusal must be the structured checkpoint error: {body}"
+                );
+            }
+            other => panic!("unexpected retry status {other}: {body}"),
+        }
         assert_eq!(
             host_state(std::path::Path::new("/etc")),
             etc_before,
@@ -889,8 +900,8 @@ shell = "echo rb01c-probe"
         std::fs::remove_file(&plant_dir).expect("remove the workdir symlink");
         std::fs::rename(&backup, &plant_dir).expect("restore the real workdir");
         eprintln!(
-            "RB01C symlink-workdir (B1 leg C, real retry): run={retry3_id} status=failed \
-             refused=true etc_untouched=true no_root_write=true"
+            "RB01C symlink-workdir (B1 leg C, real retry): refused=true \
+             etc_untouched=true no_root_write=true"
         );
     }
     // SAFETY: the plant/retry runs are terminal and the plant variable was
