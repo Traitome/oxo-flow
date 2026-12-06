@@ -45,6 +45,11 @@ Usage:
     python3 benches/execution/suite.py check \
         --results candidate.json --baseline baseline.json
 
+    # Opt-in cells (tempsweep — the OPT-10 end-of-run sweep fixtures) are
+    # NOT in the default frozen matrix; run them explicitly:
+    python3 benches/execution/suite.py run --opt-in \
+        --oxo-flow target/release/oxo-flow --output tempsweep.json
+
 Exit codes (`run`): 0 measured; 3 non-vacuity guard rejected a fresh cell;
 4 negative-control shape violated; 2 usage/timeout/environment error.
 """
@@ -94,9 +99,37 @@ EXIT_USAGE = 2
 # ---------------------------------------------------------------------------
 
 
+# OPT-10 fixture (issue #1520): every output_pattern producer writes this
+# many chunk files, so its deferred consumer template instantiates exactly
+# this many concrete instances (the executed-rule expectation is
+# deterministic: N + 2P).
+TEMP_SWEEP_CHUNKS = 3
+
+
+def tempsweep_producer_count(rule_count: int) -> int:
+    """P, the output_pattern producer count for an N-rule tempsweep cell:
+    N // 10 (100 producers at the issue's P=100/N=1000 measurement point),
+    floored at 1 so tiny smoke cells still exercise the sweep."""
+    return max(1, rule_count // 10)
+
+
+def tempsweep_expected_executed(rule_count: int) -> int:
+    """Executed `rule_started` events for a completed tempsweep cell:
+    P producers + (N - 2P) fillers + P×CHUNKS instantiated consumer
+    instances = N + 2P (consumer TEMPLATES stay deferred and never run)."""
+    producers = tempsweep_producer_count(rule_count)
+    return rule_count + 2 * producers
+
+
 @dataclass(frozen=True)
 class Cell:
-    """One matrix cell: a generated workflow plus an invocation shape."""
+    """One matrix cell: a generated workflow plus an invocation shape.
+
+    `opt_in` cells are NOT part of the default frozen matrix (they are too
+    slow to add to every CI run); `--cells name[,name]` or `--opt-in`
+    selects them. `expected_executed` overrides the non-vacuity expectation
+    for shapes whose executed count differs from the declared rule count
+    (tempsweep instantiates output_pattern consumer instances mid-run)."""
 
     name: str
     shape: str
@@ -104,6 +137,8 @@ class Cell:
     jobs: int
     negative_control: bool = False
     note: str = ""
+    opt_in: bool = False
+    expected_executed: int | None = None
 
 
 MATRIX: list[Cell] = [
@@ -162,6 +197,35 @@ MATRIX: list[Cell] = [
         200,
         1,
         note="8 MiB output per rule; N bounded per the issue's disk note",
+    ),
+    # OPT-10 cells (issue #1520): P temporary output_pattern producers over
+    # an N-rule workflow (P = N // 10), timing the end-of-run temporary
+    # sweep's O(P × N × I) consumer discovery. OPT-IN — the serial N=1000
+    # cell costs a full ~1.2k-rule run per measurement, so it must not
+    # lengthen every CI matrix run; select with --cells or --opt-in.
+    # Executed rules are N + 2P (the P deferred consumer templates
+    # instantiate CHUNKS concrete instances each).
+    Cell(
+        "tempsweep-N200",
+        "tempsweep",
+        200,
+        1,
+        negative_control=True,
+        opt_in=True,
+        expected_executed=tempsweep_expected_executed(200),
+        note="OPT-10: 20 output_pattern producers / 20 consumer templates / "
+        "160 fillers; end-of-run sweep phase",
+    ),
+    Cell(
+        "tempsweep-N1000",
+        "tempsweep",
+        1000,
+        1,
+        negative_control=True,
+        opt_in=True,
+        expected_executed=tempsweep_expected_executed(1000),
+        note="OPT-10 measurement cell: 100 output_pattern producers / 100 "
+        "consumer templates / 800 fillers (issue #1520 OPT-10)",
     ),
 ]
 
@@ -241,6 +305,98 @@ def generate_bigfile_chain(rule_count: int) -> str:
     return "\n".join(lines)
 
 
+def generate_tempsweep(rule_count: int) -> str:
+    """OPT-10 fixture (issue #1520): P temporary output_pattern producers
+    over an N-rule workflow, so the end-of-run temporary sweep pays its
+    O(P × N × I) consumer-discovery scan at realistic scale.
+
+    Layout (P = N // 10, C = P consumer templates, F = N - 2P fillers):
+
+      * `split_k`  — `output_pattern = "parts/p{k:03}/chunk_{i}.txt"`,
+        `temporary = true`, writes CHUNKS concrete chunk files. Each is a
+        regex-compile + full-input-scan producer for the sweep.
+      * `gather_k` — deferred consumer template referencing the fresh
+        `{i}` wildcard; instantiates CHUNKS concrete instances per
+        producer (their baked inputs are what the sweep's regex actually
+        matches). Templates never execute; instances do.
+      * `fill_j`   — independent one-input rules scaling the I term; all
+        read the seeded (empty) `input.txt`, so their concrete inputs are
+        scanned and match NOTHING (the full-cost failing-match case).
+
+    The sweep then tombstones + deletes every producer's chunks (all
+    consumers complete), so the negative-control rerun also exercises the
+    tombstone skip path. Executed rules are deterministic (N + 2P), pinned
+    by the cell's `expected_executed`."""
+    producers = tempsweep_producer_count(rule_count)
+    fillers = rule_count - 2 * producers
+    if fillers < 0:
+        raise ValueError(
+            f"tempsweep needs rules >= 2×P (got {rule_count}, P={producers})"
+        )
+    lines = ["[workflow]", f'name = "tempsweep-{rule_count}"', 'version = "1.0.0"', ""]
+    # A realistic `[config]` table: every expand_config_in_path call the
+    # sweep makes scans this many placeholder pairs, so the fixture measures
+    # the expansion cost real config-carrying workflows pay, not the V=0
+    # best case. `parts_dir`/`merged_dir`/`seed` are live (they appear in
+    # rule paths); the rest are declared-but-unused keys, the common shape.
+    lines.append("[config]")
+    for key, value in [
+        ("parts_dir", "parts"),
+        ("merged_dir", "merged"),
+        ("seed", "input.txt"),
+        ("threads_default", "1"),
+        ("ref_dir", "refs/genome.fa"),
+        ("annot", "refs/genes.gtf"),
+        ("min_mapq", "20"),
+        ("out_dir", "results"),
+    ]:
+        lines.append(f'{key} = "{value}"')
+    lines.append("")
+    chunks = range(1, TEMP_SWEEP_CHUNKS + 1)
+    for k in range(producers):
+        # One producer per FRESH wildcard (v1 validation): producer k owns
+        # `{ikNNN}` — two producers sharing `{i}` is a workflow error.
+        part = f"{{config.parts_dir}}/p{k:03d}"
+        shell = (
+            f"mkdir -p parts/p{k:03d}; "
+            f"for i in {' '.join(str(c) for c in chunks)}; do "
+            f"echo $i > parts/p{k:03d}/chunk_$i.txt; done"
+        )
+        lines.append("[[rules]]")
+        lines.append(f'name = "split_{k:03d}"')
+        lines.append(f'output_pattern = "{part}/chunk_{{i{k:03d}}}.txt"')
+        lines.append("temporary = true")
+        lines.append(f'shell = "{_toml_escape(shell)}"')
+        lines.append("")
+        lines.append("[rules.resources]")
+        lines.append("threads = 1")
+        lines.append("")
+    for k in range(producers):
+        lines.append("[[rules]]")
+        lines.append(f'name = "gather_{k:03d}"')
+        lines.append(f'input = ["{{config.parts_dir}}/p{k:03d}/chunk_{{i{k:03d}}}.txt"]')
+        # Per-instance output: every instantiated consumer genuinely
+        # executes (a shared output path would let all but the first
+        # instance skip as "outputs up-to-date" on a fresh run).
+        lines.append(f'output = ["{{config.merged_dir}}/p{k:03d}_{{i{k:03d}}}.txt"]')
+        lines.append('shell = "cat {input[0]} > {output[0]}"')
+        lines.append("")
+        lines.append("[rules.resources]")
+        lines.append("threads = 1")
+        lines.append("")
+    for j in range(fillers):
+        lines.append("[[rules]]")
+        lines.append(f'name = "fill_{j:05d}"')
+        lines.append('input = ["{config.seed}"]')
+        lines.append(f'output = ["filler/fill_{j:05d}.txt"]')
+        lines.append(f'shell = "echo {j} > {{output[0]}}"')
+        lines.append("")
+        lines.append("[rules.resources]")
+        lines.append("threads = 1")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def generate_workflow(shape: str, rule_count: int) -> str:
     """Dispatch to the shape generator; chain reuses the macro suite's
     generate_hello so both harnesses measure byte-identical workloads."""
@@ -252,12 +408,15 @@ def generate_workflow(shape: str, rule_count: int) -> str:
         return generate_noisy_chain(rule_count)
     if shape == "bigfile":
         return generate_bigfile_chain(rule_count)
+    if shape == "tempsweep":
+        return generate_tempsweep(rule_count)
     raise ValueError(f"unknown shape: {shape}")
 
 
 def shape_needs_input_seed(shape: str) -> bool:
-    """The chain-family generators read `input.txt` in their first rule."""
-    return shape in ("chain", "noisy", "bigfile")
+    """The chain-family generators read `input.txt` in their first rule;
+    the tempsweep fillers all read it too (scaling the sweep's I term)."""
+    return shape in ("chain", "noisy", "bigfile", "tempsweep")
 
 
 def input_seed_bytes(shape: str) -> int:
@@ -331,6 +490,42 @@ def count_events(log_path: Path, event: str) -> int:
         return 0
     marker = f'"event":"{event}"'
     return sum(1 for line in log_path.read_text(errors="replace").splitlines() if marker in line)
+
+
+def parse_sweep_event(log_paths: list[Path]) -> dict[str, int] | None:
+    """Extract the LAST `endofrun_sweep` execution event from the captured
+    run logs (the sweep fires once per fully successful run; keep the last
+    so a resume-shaped stream reports the final sweep). None when the event
+    never appeared — the caller records unknown, never zero."""
+    payload: dict[str, int] | None = None
+    for log_path in log_paths:
+        if not log_path.exists():
+            continue
+        for line in log_path.read_text(errors="replace").splitlines():
+            if '"event":"endofrun_sweep"' not in line:
+                continue
+            # The event rides a tracing line (timestamp + level prefix the
+            # run-log tee adds); slice the JSON object out of it.
+            start, end = line.find("{"), line.rfind("}")
+            if start == -1 or end <= start:
+                continue
+            try:
+                event = json.loads(line[start : end + 1])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and isinstance(event.get("duration_ms"), int):
+                payload = {
+                    "sweep_ms": event["duration_ms"],
+                    # The discovery pass alone (dependents + the per-producer
+                    # output_pattern scan); the rest of the phase is the
+                    # tombstone save + unlinking no index can shrink.
+                    "sweep_discovery_ms": event.get("discovery_ms", 0),
+                    "sweep_rules": event.get("rules", 0),
+                    "sweep_temporary_candidates": event.get("temporary_candidates", 0),
+                    "sweep_pattern_producers": event.get("pattern_producers", 0),
+                    "sweep_tombstones": event.get("tombstones", 0),
+                }
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -460,12 +655,29 @@ class CellResult:
     peak_rss_bytes: int = 0
     executed_rules: int = 0
     declared_rules: int = 0
+    # The shape's own executed-rules expectation (tempsweep instantiates
+    # output_pattern consumer instances, so it executes N + 2P declared +
+    # instantiated rules). `executed_rules` assertions compare against this
+    # when present, else `declared_rules` — the non-vacuity guard stays
+    # per-shape exact instead of forbidding runtime fan-out.
+    expected_executed_rules: int | None = None
     status_completed_rules: int | None = None
     status_failed_rules: int | None = None
     checkpoint_bytes: int | None = None
     oxoflow_dir_bytes: int | None = None
     oxoflow_dir_files: int | None = None
     per_rule_ms: float | None = None
+    # OPT-10 (issue #1520): the end-of-run temporary sweep phase, parsed
+    # from the engine's `endofrun_sweep` execution event. Absent (None)
+    # when the event never fired — a failed run never reaches the sweep,
+    # and a binary older than the event has none. Unknown stays unknown,
+    # never zero.
+    sweep_ms: int | None = None
+    sweep_discovery_ms: int | None = None
+    sweep_rules: int | None = None
+    sweep_temporary_candidates: int | None = None
+    sweep_pattern_producers: int | None = None
+    sweep_tombstones: int | None = None
     error: str | None = None
     guard_exit: int | None = None
 
@@ -558,6 +770,7 @@ def measure_cell(
         note=cell.note,
         workflow_sha256=sha256_of(workflow_path),
         declared_rules=cell.rules,
+        expected_executed_rules=cell.expected_executed,
     )
 
     stdout_name = "run.stdout.log" if fresh else "rerun.stdout.log"
@@ -582,6 +795,15 @@ def measure_cell(
         for name in (stdout_name, stderr_name)
     )
 
+    sweep = parse_sweep_event([cell_dir / name for name in (stdout_name, stderr_name)])
+    if sweep:
+        result.sweep_ms = sweep["sweep_ms"]
+        result.sweep_discovery_ms = sweep["sweep_discovery_ms"]
+        result.sweep_rules = sweep["sweep_rules"]
+        result.sweep_temporary_candidates = sweep["sweep_temporary_candidates"]
+        result.sweep_pattern_producers = sweep["sweep_pattern_producers"]
+        result.sweep_tombstones = sweep["sweep_tombstones"]
+
     checkpoint = cell_dir / ".oxo-flow" / "checkpoint.json"
     if checkpoint.exists():
         result.checkpoint_bytes = checkpoint.stat().st_size
@@ -601,14 +823,15 @@ def measure_cell(
     )
 
     if fresh:
+        expected_executed = cell.expected_executed if cell.expected_executed else cell.rules
         if result.exit_code != 0:
             result.error = f"run exited {result.exit_code}"
             result.guard_exit = EXIT_USAGE
-        elif result.executed_rules != cell.rules:
+        elif result.executed_rules != expected_executed:
             # A cached/no-op run is rejected, never timed (the comparative
             # harness's non-vacuity guard).
             result.error = (
-                f"non-vacuity: expected {cell.rules} executed rules, "
+                f"non-vacuity: expected {expected_executed} executed rules, "
                 f"saw {result.executed_rules}"
             )
             result.guard_exit = EXIT_NONVACUITY
@@ -698,7 +921,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("build it with: cargo build --release -p oxo-flow-cli", file=sys.stderr)
         return EXIT_USAGE
 
-    cells = MATRIX
+    cells = [c for c in MATRIX if not c.opt_in]
+    if args.opt_in:
+        # --opt-in: run EVERYTHING including the opt-in shapes (tempsweep).
+        cells = MATRIX
     if args.cells:
         wanted = {name.strip() for name in args.cells.split(",") if name.strip()}
         unknown = wanted - {c.name for c in MATRIX}
@@ -824,6 +1050,14 @@ def _print_cell(result: CellResult) -> None:
         )
     if result.peak_rss_bytes:
         extras.append(f"peak rss {result.peak_rss_bytes} B")
+    if result.sweep_ms is not None:
+        extras.append(
+            f"sweep {result.sweep_ms} ms (discovery {result.sweep_discovery_ms} ms; "
+            f"rules {result.sweep_rules}, temporary "
+            f"{result.sweep_temporary_candidates}, pattern "
+            f"{result.sweep_pattern_producers}, tombstones "
+            f"{result.sweep_tombstones})"
+        )
     if extras:
         print(f"        {'; '.join(extras)}")
     if result.error:
@@ -882,7 +1116,9 @@ def evaluate_assertion(
             }
         for cell in matched:
             expected = (
-                cell.get("declared_rules") if expect == "declared" else expect
+                (cell.get("expected_executed_rules") or cell.get("declared_rules"))
+                if expect == "declared"
+                else expect
             )
             if cell.get("executed_rules") != expected:
                 return {
@@ -948,6 +1184,45 @@ def evaluate_assertion(
                 "detail": f"{cell['name']}.{field}={value} > {limit}",
             }
         return {"id": aid, "status": "PASS", "detail": f"{cell['name']}.{field}={value} <= {limit}"}
+
+    if kind == "endofrun_sweep_ms_max":
+        # OPT-10 hook (issue #1520): the end-of-run temporary sweep phase
+        # duration, parsed from the engine's `endofrun_sweep` event. A cell
+        # absent from the results document is SKIPPED (the tempsweep cells
+        # are opt-in and the default matrix does not carry them — visible,
+        # not silent); a present cell without the event is a FAIL (unknown
+        # is never fabricated into a pass).
+        cell = by_name.get(assertion.get("cell", ""))
+        if cell is None:
+            return {
+                "id": aid,
+                "status": "SKIPPED",
+                "detail": (
+                    f"cell {assertion.get('cell')!r} not in results "
+                    "(opt-in cell was not run)"
+                ),
+            }
+        sweep_ms = cell.get("sweep_ms")
+        if sweep_ms is None:
+            return {
+                "id": aid,
+                "status": "FAIL",
+                "detail": f"{cell['name']}.sweep_ms is absent (no endofrun_sweep event)",
+            }
+        limit = assertion.get("max_ms")
+        if limit is None:
+            return {"id": aid, "status": "FAIL", "detail": "endofrun_sweep_ms_max needs max_ms"}
+        if sweep_ms > limit:
+            return {
+                "id": aid,
+                "status": "FAIL",
+                "detail": f"{cell['name']}.sweep_ms={sweep_ms} > {limit}",
+            }
+        return {
+            "id": aid,
+            "status": "PASS",
+            "detail": f"{cell['name']}.sweep_ms={sweep_ms} <= {limit}",
+        }
 
     if kind == "regression_max_ratio":
         if baseline is None:
@@ -1102,7 +1377,11 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     gen = sub.add_parser("generate", help="emit one matrix workflow (.oxoflow)")
-    gen.add_argument("--shape", required=True, choices=["chain", "fanout", "noisy", "bigfile"])
+    gen.add_argument(
+        "--shape",
+        required=True,
+        choices=["chain", "fanout", "noisy", "bigfile", "tempsweep"],
+    )
     gen.add_argument("--rules", type=int, required=True)
     gen.add_argument("--out", default=None, help="write here (default: stdout)")
     gen.set_defaults(func=cmd_generate)
@@ -1115,6 +1394,12 @@ def main() -> int:
     )
     run.add_argument("--output", default=None, help="result JSON path (default: stdout)")
     run.add_argument("--cells", default=None, help="comma-separated cell-name subset")
+    run.add_argument(
+        "--opt-in",
+        action="store_true",
+        help="also run the opt-in cells (tempsweep: the OPT-10 end-of-run "
+        "sweep fixtures) — off by default so the frozen matrix stays lean",
+    )
     run.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC)
     run.add_argument("--workroot", default=None, help="workdir root (default: fresh temp dir)")
     run.add_argument("--keep", action="store_true", help="keep cell workdirs for inspection")

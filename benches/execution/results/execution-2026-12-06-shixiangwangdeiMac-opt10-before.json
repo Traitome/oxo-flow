@@ -1,0 +1,192 @@
+{
+  "schema": "oxo-flow.bench-execution/v1",
+  "suite": "bench-execution",
+  "date_utc": "2026-12-06T09:56:16Z",
+  "matrix": {
+    "note": "frozen matrix; committed generation contract via `suite.py generate` (no committed workflow TOMLs)",
+    "cells": [
+      {
+        "name": "tempsweep-N200",
+        "shape": "tempsweep",
+        "rules": 200,
+        "jobs": 1
+      },
+      {
+        "name": "tempsweep-N1000",
+        "shape": "tempsweep",
+        "rules": 1000,
+        "jobs": 1
+      }
+    ]
+  },
+  "binary": {
+    "path": "/private/tmp/oxoflow-opt10-before",
+    "sha256": "1dd52aa0eea381ef3208c09cf8e67f5c36fc3d94a92de0dc0861ac2aa674d9ed",
+    "bytes": 31201104,
+    "version_output": "oxo-flow 0.32.0"
+  },
+  "git": {
+    "commit": "1cff88026f1dcc8e772232f6a0574597c91d9fc8",
+    "dirty": true
+  },
+  "host": {
+    "name": "shixiangwangdeiMac.local",
+    "os": "Darwin 25.6.0",
+    "machine": "arm64",
+    "cpu_count": 8,
+    "mem_bytes": null
+  },
+  "tools": {
+    "python": "3.12.4"
+  },
+  "env": {
+    "OXO_FLOW_OUTPUT_TAIL_BYTES": "65536",
+    "OXO_FLOW_AI_PROVIDER": "disabled",
+    "NO_COLOR": "1"
+  },
+  "workroot": "/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/oxo-bench-execution-_r80r9mn",
+  "kept_workdirs": false,
+  "cells": [
+    {
+      "name": "tempsweep-N200",
+      "shape": "tempsweep",
+      "rules": 200,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "OPT-10: 20 output_pattern producers / 20 consumer templates / 160 fillers; end-of-run sweep phase",
+      "workflow_sha256": "29cd49e760848cab1d4946bc28ade589b6853c7cd8a704852617490bfb0e9ea6",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 4.327,
+      "user_sec": 0.7567,
+      "sys_sec": 3.0157,
+      "peak_rss_bytes": 29687808,
+      "executed_rules": 240,
+      "declared_rules": 200,
+      "expected_executed_rules": 240,
+      "status_completed_rules": 240,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 215423,
+      "oxoflow_dir_bytes": 520824,
+      "oxoflow_dir_files": 6,
+      "per_rule_ms": 18.0292,
+      "sweep_ms": 19,
+      "sweep_discovery_ms": 6,
+      "sweep_rules": 240,
+      "sweep_temporary_candidates": 20,
+      "sweep_pattern_producers": 20,
+      "sweep_tombstones": 20,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "tempsweep-N200-rerun",
+      "shape": "tempsweep",
+      "rules": 200,
+      "jobs": 1,
+      "role": "negative_control",
+      "note": "OPT-10: 20 output_pattern producers / 20 consumer templates / 160 fillers; end-of-run sweep phase",
+      "workflow_sha256": "29cd49e760848cab1d4946bc28ade589b6853c7cd8a704852617490bfb0e9ea6",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 0.1165,
+      "user_sec": 0.0528,
+      "sys_sec": 0.0234,
+      "peak_rss_bytes": 26656768,
+      "executed_rules": 0,
+      "declared_rules": 200,
+      "expected_executed_rules": 240,
+      "status_completed_rules": 240,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 223704,
+      "oxoflow_dir_bytes": 755042,
+      "oxoflow_dir_files": 8,
+      "per_rule_ms": null,
+      "sweep_ms": 0,
+      "sweep_discovery_ms": 0,
+      "sweep_rules": 240,
+      "sweep_temporary_candidates": 20,
+      "sweep_pattern_producers": 20,
+      "sweep_tombstones": 0,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "tempsweep-N1000",
+      "shape": "tempsweep",
+      "rules": 1000,
+      "jobs": 1,
+      "role": "measurement",
+      "note": "OPT-10 measurement cell: 100 output_pattern producers / 100 consumer templates / 800 fillers (issue #1520 OPT-10)",
+      "workflow_sha256": "cc95642be18e549a499c2400c96b96677d09814eec072f910a15fd01da185c30",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 24.4286,
+      "user_sec": 5.8207,
+      "sys_sec": 15.5649,
+      "peak_rss_bytes": 52101120,
+      "executed_rules": 1200,
+      "declared_rules": 1000,
+      "expected_executed_rules": 1200,
+      "status_completed_rules": 1200,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 1073887,
+      "oxoflow_dir_bytes": 2570964,
+      "oxoflow_dir_files": 6,
+      "per_rule_ms": 20.3572,
+      "sweep_ms": 174,
+      "sweep_discovery_ms": 150,
+      "sweep_rules": 1200,
+      "sweep_temporary_candidates": 100,
+      "sweep_pattern_producers": 100,
+      "sweep_tombstones": 100,
+      "error": null,
+      "guard_exit": null
+    },
+    {
+      "name": "tempsweep-N1000-rerun",
+      "shape": "tempsweep",
+      "rules": 1000,
+      "jobs": 1,
+      "role": "negative_control",
+      "note": "OPT-10 measurement cell: 100 output_pattern producers / 100 consumer templates / 800 fillers (issue #1520 OPT-10)",
+      "workflow_sha256": "cc95642be18e549a499c2400c96b96677d09814eec072f910a15fd01da185c30",
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_sec": 1.001,
+      "user_sec": 0.8822,
+      "sys_sec": 0.0707,
+      "peak_rss_bytes": 51249152,
+      "executed_rules": 0,
+      "declared_rules": 1000,
+      "expected_executed_rules": 1200,
+      "status_completed_rules": 1200,
+      "status_failed_rules": 0,
+      "checkpoint_bytes": 1115208,
+      "oxoflow_dir_bytes": 3712837,
+      "oxoflow_dir_files": 8,
+      "per_rule_ms": null,
+      "sweep_ms": 0,
+      "sweep_discovery_ms": 0,
+      "sweep_rules": 1200,
+      "sweep_temporary_candidates": 100,
+      "sweep_pattern_producers": 100,
+      "sweep_tombstones": 0,
+      "error": null,
+      "guard_exit": null
+    }
+  ],
+  "derived": {
+    "per_rule_ms_by_cell": {
+      "tempsweep-N200": 18.0292,
+      "tempsweep-N1000": 20.3572
+    },
+    "tempsweep_j1_per_rule_ratio_N1000_over_N200": 1.1291,
+    "negative_control_executed_rules": {
+      "tempsweep-N200-rerun": 0,
+      "tempsweep-N1000-rerun": 0
+    }
+  },
+  "shape_note": "Per-rule wall = cell wall / executed rules. Ratios are reported, not hidden: chain-quiet's N-large/N-small per-rule ratio documents the superlinear per-rule execution/bookkeeping cost under investigation (issue #1520).",
+  "failures": []
+}

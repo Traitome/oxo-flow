@@ -41,6 +41,137 @@ fn chunk_owners(
     owners
 }
 
+/// Per-sweep candidate index for the end-of-run temporary sweep's
+/// `output_pattern` consumer discovery (issue #1520 OPT-10; #844
+/// semantics, unchanged).
+///
+/// The discovery it replaces re-expanded and re-scanned EVERY rule's
+/// inputs for EVERY temporary producer — O(P × N × I)
+/// [`expand_config_in_path`](oxo_flow_core::executor::checkpoint::expand_config_in_path)
+/// calls plus a regex match each — and compiled
+/// each producer's pattern from scratch. The index inverts the work:
+///
+/// * one pass expands every rule's inputs exactly once; `{`-bearing
+///   templates drop out at build time (the matcher can never match them
+///   — the same skip the brute scan applied per producer);
+/// * distinct config-expanded patterns compile once (fan-out instances
+///   of one template carry the same expanded pattern string);
+/// * unique concrete inputs are kept sorted, so a producer binary-searches
+///   the run of inputs that starts with its pattern's
+///   [`literal prefix`](oxo_flow_core::wildcard::pattern_literal_prefix)
+///   — everything the anchored regex could match must start there, and
+///   only that run is regex-tested.
+///
+/// WHAT matches is exactly the brute scan's verdict: same
+/// [`wildcard::pattern_to_regex`] compilation of the same config-expanded
+/// pattern, same `is_match`, same producer self-exclusion. Only HOW
+/// candidates are found changes. Built at sweep start, used by the sweep,
+/// dropped when the sweep ends — no engine state outside the phase.
+struct SweepConsumerIndex {
+    /// Unique, sorted, config-expanded concrete input paths (no `{`).
+    inputs: Vec<String>,
+    /// Rule names consuming `inputs[i]`, parallel to `inputs` (a path
+    /// declared by several rules lists all of them).
+    owners: Vec<Vec<String>>,
+    /// Distinct config-expanded pattern → compiled matcher. A producer
+    /// whose expanded pattern is absent here (compile failed) contributes
+    /// no structural consumers — the brute scan's `if let Ok(re)`
+    /// fallback, preserved.
+    matchers: HashMap<String, regex::Regex>,
+}
+
+impl SweepConsumerIndex {
+    /// One pass over every rule's inputs plus one compile per distinct
+    /// expanded `output_pattern`. `None` when no rule declares an
+    /// `output_pattern`: the sweep then relies on DAG dependents alone
+    /// and pays nothing (the historical common path).
+    fn build(
+        rules: &[oxo_flow_core::rule::Rule],
+        wildcard_values: &HashMap<String, String>,
+    ) -> Option<Self> {
+        if !rules.iter().any(|rule| rule.output_pattern.is_some()) {
+            return None;
+        }
+        let mut entries: Vec<(String, Vec<String>)> = Vec::new();
+        let mut slot_of: HashMap<String, usize> = HashMap::new();
+        for rule in rules {
+            for input in rule.input.iter() {
+                let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                    input,
+                    wildcard_values,
+                );
+                if expanded.contains('{') {
+                    continue;
+                }
+                match slot_of.get(expanded.as_str()) {
+                    Some(&slot) => {
+                        let owners = &mut entries[slot].1;
+                        if !owners.iter().any(|owner| owner == &rule.name) {
+                            owners.push(rule.name.clone());
+                        }
+                    }
+                    None => {
+                        slot_of.insert(expanded.clone(), entries.len());
+                        entries.push((expanded, vec![rule.name.clone()]));
+                    }
+                }
+            }
+        }
+        // Sorted unique inputs + the prefix binary search (query) are
+        // what make the sweep linear in total inputs: a producer visits
+        // only the contiguous run of paths carrying its literal prefix.
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let (inputs, owners): (Vec<String>, Vec<Vec<String>>) = entries.into_iter().unzip();
+        let mut matchers = HashMap::new();
+        for pattern in rules.iter().filter_map(|rule| rule.output_pattern.as_ref()) {
+            let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                pattern,
+                wildcard_values,
+            );
+            if matchers.contains_key(&expanded) {
+                continue;
+            }
+            if let Ok(re) = wildcard::pattern_to_regex(&expanded) {
+                matchers.insert(expanded, re);
+            }
+        }
+        Some(Self {
+            inputs,
+            owners,
+            matchers,
+        })
+    }
+
+    /// The producer's structural consumers (issue #844): every rule
+    /// owning a concrete input that the producer's config-expanded
+    /// pattern matches. `None` when the expanded pattern failed to
+    /// compile — the brute scan contributed nothing in that case either.
+    fn pattern_consumers(
+        &self,
+        rule_name: &str,
+        expanded_pattern: &str,
+    ) -> Option<HashSet<String>> {
+        let re = self.matchers.get(expanded_pattern)?;
+        let prefix = oxo_flow_core::wildcard::pattern_literal_prefix(expanded_pattern);
+        let start = self.inputs.partition_point(|input| input.as_str() < prefix);
+        let mut consumers = HashSet::new();
+        for slot in start..self.inputs.len() {
+            let input = &self.inputs[slot];
+            if !input.starts_with(prefix) {
+                break;
+            }
+            if re.is_match(input) {
+                for owner in &self.owners[slot] {
+                    if owner != rule_name {
+                        consumers.insert(owner.clone());
+                    }
+                }
+            }
+        }
+        Some(consumers)
+    }
+}
+
 /// Contextual state needed to finalize workflow execution and produce post-run summaries.
 pub(crate) struct CompletionContext<'a> {
     pub run_started: std::time::Instant,
@@ -478,10 +609,30 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
             EndOfRunPruneDecision::Sweep => true,
         };
         let mut new_tombstones: Vec<(String, Vec<String>)> = Vec::new();
+        // OPT-10 (issue #1520): the sweep is a delimited one-shot phase —
+        // time it as a whole (gate → discovery → tombstone persistence →
+        // deletion) and emit one structured event so the bench-execution
+        // harness can isolate the end-of-run phase from total wall time.
+        let sweep_started = std::time::Instant::now();
+        let mut sweep_temporary_candidates = 0usize;
+        let mut sweep_pattern_producers = 0usize;
+        let mut sweep_discovery = std::time::Duration::ZERO;
+        let sweep_rule_count = ctx.config.rules.len();
+        // OPT-10 (issue #1520): the discovery index is built ONCE per
+        // sweep — one pass over every rule's inputs — instead of
+        // re-expanding and re-scanning the whole workflow for every
+        // `output_pattern` producer. `None` = no pattern producers; the
+        // sweep runs on DAG dependents alone exactly as before.
+        let sweep_index = SweepConsumerIndex::build(&ctx.config.rules, ctx.wildcard_values);
         for rule in &ctx.config.rules {
             if !sweep_outputs || !rule.temporary || !ctx.checkpoint.is_completed(&rule.name) {
                 continue;
             }
+            sweep_temporary_candidates += 1;
+            if rule.output_pattern.is_some() {
+                sweep_pattern_producers += 1;
+            }
+            let discovery_started = std::time::Instant::now();
             // #843: mid-run reclamation may already have tombstoned this
             // rule — re-deleting would double-unlink. Skip only while the
             // reclaimed outputs are genuinely gone; a tombstoned rule whose
@@ -506,31 +657,24 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
             // bakes instance inputs ("chunks/1.txt"), which match
             // `^chunks/(?P<i>\S+)\.txt$`; consumer TEMPLATES still carry a
             // `{` placeholder and are skipped so they cannot falsely match.
+            // OPT-10: the SAME matcher (#844 semantics, byte-for-byte the
+            // same verdict) runs against the per-sweep candidate index —
+            // pre-expanded inputs, compiled-once patterns, prefix-narrowed
+            // candidate runs — instead of re-scanning every rule here.
             let mut consumers: HashSet<String> = dependents.iter().cloned().collect();
             if let Some(pattern) = &rule.output_pattern {
                 let expanded_pattern = oxo_flow_core::executor::checkpoint::expand_config_in_path(
                     pattern,
                     ctx.wildcard_values,
                 );
-                if let Ok(re) = wildcard::pattern_to_regex(&expanded_pattern) {
-                    for other in &ctx.config.rules {
-                        if other.name == rule.name {
-                            continue;
-                        }
-                        for input in other.input.iter() {
-                            let expanded =
-                                oxo_flow_core::executor::checkpoint::expand_config_in_path(
-                                    input,
-                                    ctx.wildcard_values,
-                                );
-                            if !expanded.contains('{') && re.is_match(&expanded) {
-                                consumers.insert(other.name.clone());
-                                break;
-                            }
-                        }
-                    }
+                if let Some(pattern_consumers) = sweep_index
+                    .as_ref()
+                    .and_then(|index| index.pattern_consumers(&rule.name, &expanded_pattern))
+                {
+                    consumers.extend(pattern_consumers);
                 }
             }
+            sweep_discovery += discovery_started.elapsed();
             if consumers.is_empty() {
                 progress_narrate(
                     format_args!(
@@ -737,6 +881,14 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
                 }
             }
         }
+        emit_execution_event(oxo_flow_core::executor::ExecutionEvent::EndOfRunSweep {
+            duration_ms: sweep_started.elapsed().as_millis() as u64,
+            discovery_ms: sweep_discovery.as_millis() as u64,
+            rules: sweep_rule_count,
+            temporary_candidates: sweep_temporary_candidates,
+            pattern_producers: sweep_pattern_producers,
+            tombstones: new_tombstones.len(),
+        });
     }
 
     // Pilot summary: after a --samples subset run, report what the pilot
@@ -913,4 +1065,492 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod sweep_consumer_index_tests {
+    //! OPT-10 (issue #1520) differential coverage: the index-backed
+    //! consumer discovery must return EXACTLY the pre-OPT-10 brute-force
+    //! scan's set for every producer — the #844 matcher semantics are
+    //! unchanged, only candidate discovery is indexed. The brute-force
+    //! oracle below is the pre-change algorithm kept verbatim; the
+    //! randomized corpus (seeded, no external rng) compares both
+    //! implementations rule by rule so an index shortcut that skipped a
+    //! real match would fail here.
+
+    use super::*;
+    use oxo_flow_core::rule::Rule;
+
+    fn config_from(toml_text: &str) -> WorkflowConfig {
+        let mut config: WorkflowConfig =
+            toml::from_str(toml_text).expect("test workflow must parse");
+        config
+            .expand_wildcards()
+            .expect("test workflow must expand");
+        config
+    }
+
+    fn wildcard_values(config: &WorkflowConfig) -> HashMap<String, String> {
+        config.config_placeholder_values()
+    }
+
+    /// The PRE-OPT-10 algorithm, verbatim as the differential oracle.
+    fn brute_force_pattern_consumers(
+        rules: &[Rule],
+        wildcard_values: &HashMap<String, String>,
+        producer: &str,
+    ) -> HashSet<String> {
+        let mut consumers = HashSet::new();
+        let Some(rule) = rules.iter().find(|r| r.name == producer) else {
+            return consumers;
+        };
+        let Some(pattern) = &rule.output_pattern else {
+            return consumers;
+        };
+        let expanded_pattern =
+            oxo_flow_core::executor::checkpoint::expand_config_in_path(pattern, wildcard_values);
+        if let Ok(re) = wildcard::pattern_to_regex(&expanded_pattern) {
+            for other in rules {
+                if other.name == rule.name {
+                    continue;
+                }
+                for input in other.input.iter() {
+                    let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                        input,
+                        wildcard_values,
+                    );
+                    if !expanded.contains('{') && re.is_match(&expanded) {
+                        consumers.insert(other.name.clone());
+                        break;
+                    }
+                }
+            }
+        }
+        consumers
+    }
+
+    fn indexed_pattern_consumers(
+        config: &WorkflowConfig,
+        values: &HashMap<String, String>,
+        producer: &str,
+    ) -> HashSet<String> {
+        let index = SweepConsumerIndex::build(&config.rules, values)
+            .expect("fixture declares an output_pattern producer");
+        let rule = config.get_rule(producer).expect("producer exists");
+        let expanded_pattern = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+            rule.output_pattern.as_deref().expect("producer pattern"),
+            values,
+        );
+        index
+            .pattern_consumers(producer, &expanded_pattern)
+            .expect("fixture pattern must compile")
+    }
+
+    fn assert_index_matches_brute(config: &WorkflowConfig, producer: &str) {
+        let values = wildcard_values(config);
+        let brute = brute_force_pattern_consumers(&config.rules, &values, producer);
+        let indexed = indexed_pattern_consumers(config, &values, producer);
+        assert_eq!(
+            brute, indexed,
+            "producer {producer}: index discovery must equal the brute scan"
+        );
+    }
+
+    #[test]
+    fn no_output_pattern_yields_no_index() {
+        let config = config_from(
+            r#"[workflow]
+name = "plain"
+version = "1.0.0"
+
+[[rules]]
+name = "only"
+output = ["out.txt"]
+shell = "echo hi > {output[0]}"
+"#,
+        );
+        assert!(SweepConsumerIndex::build(&config.rules, &HashMap::new()).is_none());
+    }
+
+    #[test]
+    fn concrete_consumer_matches_and_template_is_skipped() {
+        // The docs' split/collect shape plus one concrete-input consumer:
+        // the deferred template's input still carries `{` (never matches),
+        // the baked instance input ("chunks/1.txt") does.
+        let config = config_from(
+            r#"[workflow]
+name = "split-collect"
+version = "1.0.0"
+
+[[rules]]
+name = "split"
+output_pattern = "chunks/{i}.txt"
+temporary = true
+shell = "for i in 1 2 3; do echo $i > chunks/$i.txt; done"
+
+[[rules]]
+name = "collect"
+input = ["chunks/{i}.txt"]
+output = ["merged/{i}.txt"]
+shell = "cat {input[0]} > {output[0]}"
+
+[[rules]]
+name = "checker"
+input = ["chunks/1.txt"]
+output = ["checked.txt"]
+shell = "cat {input[0]} > {output[0]}"
+
+[[rules]]
+name = "unrelated"
+input = ["other.txt"]
+output = ["other.out"]
+shell = "cat {input[0]} > {output[0]}"
+"#,
+        );
+        assert_index_matches_brute(&config, "split");
+        let values = wildcard_values(&config);
+        let consumers = indexed_pattern_consumers(&config, &values, "split");
+        assert!(
+            consumers.contains("checker"),
+            "concrete input chunks/1.txt must be discovered: {consumers:?}"
+        );
+        assert!(
+            !consumers.contains("collect"),
+            "template inputs must never match: {consumers:?}"
+        );
+        assert!(
+            !consumers.contains("unrelated"),
+            "non-matching inputs must not be discovered: {consumers:?}"
+        );
+    }
+
+    #[test]
+    fn producer_never_discovers_itself() {
+        let config = config_from(
+            r#"[workflow]
+name = "self-loop"
+version = "1.0.0"
+
+[[rules]]
+name = "self"
+output_pattern = "out/{i}.txt"
+input = ["out/9.txt"]
+shell = "cat {input[0]} > out.done"
+"#,
+        );
+        assert_index_matches_brute(&config, "self");
+        let values = wildcard_values(&config);
+        assert!(indexed_pattern_consumers(&config, &values, "self").is_empty());
+    }
+
+    #[test]
+    fn shared_expanded_pattern_dedupes_compilation_not_verdict() {
+        // Two producer rules declaring the SAME pattern string: the index
+        // compiles it once and each producer's query excludes only
+        // itself — byte-for-byte the brute scan's per-producer verdict.
+        // Parsed WITHOUT expansion: live validation is one-producer-per-
+        // fresh-wildcard (two authored rules cannot share `{i}`), but the
+        // index must stay correct if identical expanded pattern strings
+        // ever meet it (expanded instances, exotic sources).
+        let config: WorkflowConfig = toml::from_str(
+            r#"[workflow]
+name = "twin-patterns"
+version = "1.0.0"
+
+[[rules]]
+name = "alpha"
+output_pattern = "shared/{i}.txt"
+shell = "true"
+
+[[rules]]
+name = "beta"
+output_pattern = "shared/{i}.txt"
+shell = "true"
+
+[[rules]]
+name = "reader"
+input = ["shared/2.txt"]
+output = ["read.txt"]
+shell = "cat {input[0]} > {output[0]}"
+"#,
+        )
+        .expect("parse");
+        let values = HashMap::new();
+        let brute_alpha = brute_force_pattern_consumers(&config.rules, &values, "alpha");
+        let brute_beta = brute_force_pattern_consumers(&config.rules, &values, "beta");
+        let index = SweepConsumerIndex::build(&config.rules, &values).unwrap();
+        assert_eq!(
+            index.matchers.len(),
+            1,
+            "identical expanded patterns must compile once"
+        );
+        let expanded = "shared/{i}.txt";
+        assert_eq!(
+            index.pattern_consumers("alpha", expanded).unwrap(),
+            brute_alpha
+        );
+        assert_eq!(
+            index.pattern_consumers("beta", expanded).unwrap(),
+            brute_beta
+        );
+        assert_eq!(
+            brute_alpha,
+            HashSet::from(["reader".to_string()]),
+            "alpha sees the reader; producers without inputs are not consumers"
+        );
+        assert_eq!(brute_beta, brute_alpha, "identical pattern, same verdict");
+    }
+
+    #[test]
+    fn config_placeholders_expand_in_pattern_and_inputs() {
+        let config = config_from(
+            r#"[workflow]
+name = "config-paths"
+version = "1.0.0"
+
+[config]
+parts_dir = "parts"
+
+[[rules]]
+name = "split"
+output_pattern = "{config.parts_dir}/p{p}/chunk_{i}.txt"
+temporary = true
+shell = "true"
+
+[[rules]]
+name = "consumer"
+input = ["{config.parts_dir}/pA/chunk_1.txt"]
+output = ["c.txt"]
+shell = "cat {input[0]} > {output[0]}"
+
+[[rules]]
+name = "elsewhere"
+input = ["different/loc.txt"]
+output = ["e.txt"]
+shell = "cat {input[0]} > {output[0]}"
+"#,
+        );
+        assert_index_matches_brute(&config, "split");
+        let values = wildcard_values(&config);
+        let consumers = indexed_pattern_consumers(&config, &values, "split");
+        assert_eq!(consumers, HashSet::from(["consumer".to_string()]));
+    }
+
+    #[test]
+    fn unexpanded_config_placeholder_never_matches() {
+        // `{config.missing}` is literal text (not a wildcard): the
+        // expanded pattern keeps it, and every input carrying it is
+        // `{`-bearing, so neither implementation may match anything.
+        let config = config_from(
+            r#"[workflow]
+name = "missing-config"
+version = "1.0.0"
+
+[[rules]]
+name = "split"
+output_pattern = "{config.missing}/x_{i}.txt"
+temporary = true
+shell = "true"
+
+[[rules]]
+name = "reader"
+input = ["{config.missing}/x_1.txt"]
+output = ["r.txt"]
+shell = "cat {input[0]} > {output[0]}"
+"#,
+        );
+        assert_index_matches_brute(&config, "split");
+        let values = wildcard_values(&config);
+        assert!(indexed_pattern_consumers(&config, &values, "split").is_empty());
+    }
+
+    #[test]
+    fn nested_prefixes_match_like_the_brute_scan() {
+        // `data/{a}.txt`'s `\S+` capture crosses `/`, so `data/1/2.txt`
+        // matches BOTH patterns — the prefix run (`data/` shared) must
+        // preserve that, not narrow it away. (Distinct fresh wildcards:
+        // live validation is one producer per fresh wildcard.)
+        let config = config_from(
+            r#"[workflow]
+name = "nested"
+version = "1.0.0"
+
+[[rules]]
+name = "flat"
+output_pattern = "data/{a}.txt"
+temporary = true
+shell = "true"
+
+[[rules]]
+name = "deep"
+output_pattern = "data/{c}/{b}.txt"
+temporary = true
+shell = "true"
+
+[[rules]]
+name = "r1"
+input = ["data/1.txt"]
+output = ["r1.txt"]
+shell = "true"
+
+[[rules]]
+name = "r2"
+input = ["data/1/2.txt"]
+output = ["r2.txt"]
+shell = "true"
+"#,
+        );
+        assert_index_matches_brute(&config, "flat");
+        assert_index_matches_brute(&config, "deep");
+        let values = wildcard_values(&config);
+        let flat = indexed_pattern_consumers(&config, &values, "flat");
+        assert!(
+            flat.contains("r2"),
+            "\\S+ crosses '/', so data/1/2.txt matches data/{{a}}.txt too: {flat:?}"
+        );
+        let deep = indexed_pattern_consumers(&config, &values, "deep");
+        assert_eq!(deep, HashSet::from(["r2".to_string()]));
+    }
+
+    #[test]
+    fn duplicate_inputs_and_rules_share_one_slot() {
+        // Several rules declaring the same input path (and one rule
+        // declaring a path twice): all owners must be discovered.
+        let config = config_from(
+            r#"[workflow]
+name = "shared-input"
+version = "1.0.0"
+
+[[rules]]
+name = "split"
+output_pattern = "ch/{i}.txt"
+temporary = true
+shell = "true"
+
+[[rules]]
+name = "one"
+input = ["ch/1.txt", "ch/1.txt"]
+output = ["one.txt"]
+shell = "true"
+
+[[rules]]
+name = "two"
+input = ["ch/1.txt"]
+output = ["two.txt"]
+shell = "true"
+"#,
+        );
+        assert_index_matches_brute(&config, "split");
+        let values = wildcard_values(&config);
+        let consumers = indexed_pattern_consumers(&config, &values, "split");
+        assert_eq!(
+            consumers,
+            HashSet::from(["one".to_string(), "two".to_string()])
+        );
+    }
+
+    #[test]
+    fn randomized_corpus_matches_brute_force() {
+        // Seeded xorshift (deterministic; no rng dependency). Pattern and
+        // input alphabets exercise: shared prefixes, nested patterns,
+        // `\S+`-crosses-slashes, `{`-bearing templates, duplicate inputs,
+        // and config placeholders.
+        let mut state: u64 = 0x2545F4914F6CDD1D;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let literals = ["data", "out", "tmp/na", "a.b", "x-y"];
+        let patterns = [
+            "data/{a}.txt",
+            "data/{a}/{b}.txt",
+            "out/{n}_chunk_{i}.txt",
+            "tmp/na/{s}.fastq",
+            "{config.dir}/{v}.txt",
+        ];
+        let mut paths: Vec<String> = Vec::new();
+        for lit in literals {
+            for k in 0..4 {
+                paths.push(format!("{lit}/f{k}.txt"));
+                paths.push(format!("{lit}/f{k}/g.txt"));
+                paths.push(format!("{lit}/f{k}_chunk_2.txt"));
+            }
+        }
+        for round in 0..40 {
+            let mut rules_toml = String::new();
+            let producer_count = 1 + (next() % 3) as usize;
+            let rule_count = 2 + (next() % 9) as usize;
+            let mut producer_names = Vec::new();
+            for p in 0..producer_count {
+                let pattern = patterns[(next() as usize) % patterns.len()];
+                // Ensure the fresh wildcard is producer-unique per round.
+                let pattern = pattern
+                    .replace("{a}", &format!("{{a{round}p{p}}}"))
+                    .replace("{b}", &format!("{{b{round}p{p}}}"))
+                    .replace("{n}", &format!("{{n{round}p{p}}}"))
+                    .replace("{i}", &format!("{{i{round}p{p}}}"))
+                    .replace("{s}", &format!("{{s{round}p{p}}}"))
+                    .replace("{v}", &format!("{{v{round}p{p}}}"));
+                producer_names.push(format!("prod{p}"));
+                rules_toml.push_str(&format!(
+                    "[[rules]]\nname = \"prod{p}\"\noutput_pattern = \"{pattern}\"\nshell = \"true\"\n\n"
+                ));
+            }
+            for r in 0..rule_count {
+                let input_count = (next() % 3) as usize;
+                let mut inputs = Vec::new();
+                for _ in 0..input_count {
+                    match next() % 10 {
+                        0..=6 => {
+                            let path = &paths[(next() as usize) % paths.len()];
+                            inputs.push(path.clone());
+                        }
+                        7..=8 => {
+                            // A `{`-bearing template input (never matches).
+                            inputs.push(format!("tpl{{w{r}}}.txt"));
+                        }
+                        _ => {
+                            inputs.push("{config.dir}/lit.txt".to_string());
+                        }
+                    }
+                }
+                let input_list = inputs
+                    .iter()
+                    .map(|i| format!("\"{i}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let dup = if inputs.len() > 1 && next() % 3 == 0 {
+                    format!(", \"{}\"", inputs[0])
+                } else {
+                    String::new()
+                };
+                rules_toml.push_str(&format!(
+                    "[[rules]]\nname = \"rule{r}\"\ninput = [{input_list}{dup}]\noutput = [\"o{r}.txt\"]\nshell = \"true\"\n\n"
+                ));
+            }
+            let toml_text = format!(
+                "[workflow]\nname = \"rand\"\nversion = \"1.0.0\"\n\n[config]\ndir = \"cfg\"\n\n{rules_toml}"
+            );
+            let config = config_from(&toml_text);
+            let values = wildcard_values(&config);
+            let index = SweepConsumerIndex::build(&config.rules, &values)
+                .expect("round declares producers");
+            for producer in &producer_names {
+                let brute = brute_force_pattern_consumers(&config.rules, &values, producer);
+                let rule = config.get_rule(producer).unwrap();
+                let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                    rule.output_pattern.as_deref().unwrap(),
+                    &values,
+                );
+                let indexed = index.pattern_consumers(producer, &expanded);
+                assert_eq!(
+                    brute,
+                    indexed.unwrap_or_default(),
+                    "round {round} producer {producer}: index must equal the brute scan"
+                );
+            }
+        }
+    }
 }

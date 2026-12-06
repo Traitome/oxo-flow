@@ -191,6 +191,37 @@ pub enum ExecutionEvent {
         failed: usize,
         skipped: usize,
     },
+    /// The one-shot end-of-run temporary sweep (completion.rs), timed as a
+    /// delimited phase (issue #1520 OPT-10): the discovery pass is
+    /// O(P × N × I) in output_pattern producers × rules × inputs, and the
+    /// harness needs the phase duration isolated from total wall time to
+    /// decide whether a consumer index is material. Emitted once per fully
+    /// successful run — the sweep (and with it the timer) lives inside the
+    /// `fail_count == 0` completion block — and the all-skipped rerun
+    /// sweeps too, so a rerun carries its own — much smaller — measurement.
+    EndOfRunSweep {
+        /// Wall time of the whole sweep (gate → discovery → tombstone
+        /// persistence → deletion), in milliseconds.
+        duration_ms: u64,
+        /// Wall time of the candidate-discovery pass alone (the
+        /// `dependents` lookup + per-producer `output_pattern` consumer
+        /// scan) across all candidates, in milliseconds. The OPT-10
+        /// acceptance metric — the rest of the phase is tombstone
+        /// persistence (a whole-checkpoint save) and unlinking, which no
+        /// discovery index can shrink.
+        discovery_ms: u64,
+        /// Rules visible to the sweep (`config.rules` at completion —
+        /// includes output_pattern consumer instances added mid-run).
+        rules: usize,
+        /// Rules that passed the `temporary` + completed gate (the
+        /// discovery candidates).
+        temporary_candidates: usize,
+        /// Candidates carrying an `output_pattern` (the regex-compile +
+        /// scan population).
+        pattern_producers: usize,
+        /// Tombstones recorded by this sweep.
+        tombstones: usize,
+    },
 }
 
 impl ExecutionEvent {
@@ -283,6 +314,25 @@ impl ExecutionEvent {
                 "skipped": skipped
             })
             .to_string(),
+
+            ExecutionEvent::EndOfRunSweep {
+                duration_ms,
+                discovery_ms,
+                rules,
+                temporary_candidates,
+                pattern_producers,
+                tombstones,
+            } => serde_json::json!({
+                "timestamp": timestamp,
+                "event": "endofrun_sweep",
+                "duration_ms": duration_ms,
+                "discovery_ms": discovery_ms,
+                "rules": rules,
+                "temporary_candidates": temporary_candidates,
+                "pattern_producers": pattern_producers,
+                "tombstones": tombstones
+            })
+            .to_string(),
         }
     }
 
@@ -295,6 +345,7 @@ impl ExecutionEvent {
             ExecutionEvent::RuleSkipped { .. } => "rule_skipped",
             ExecutionEvent::DispatchHeld { .. } => "dispatch_held",
             ExecutionEvent::WorkflowCompleted { .. } => "workflow_completed",
+            ExecutionEvent::EndOfRunSweep { .. } => "endofrun_sweep",
         }
     }
 }

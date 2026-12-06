@@ -158,6 +158,27 @@ pub fn pattern_to_regex(pattern: &str) -> Result<Regex> {
     })
 }
 
+/// The literal text of `pattern` before its FIRST wildcard placeholder —
+/// the necessary prefix of everything [`pattern_to_regex`]'s anchored
+/// regex can match (the regex starts at `^` and turns only the
+/// placeholders into `\S+` groups; the literal text before the first one
+/// is escaped, character for character, into the regex front).
+///
+/// Candidate-index builders (issue #1520 OPT-10) bucket input paths by
+/// this prefix so a producer only regex-tests the inputs that could
+/// possibly match — narrowing candidate DISCOVERY without changing what
+/// matches. A `split('{')`-style approximation is NOT sound here: an
+/// unexpanded `{config.x}` placeholder is literal text to the matcher
+/// (`\w` has no dot), so the first wildcard may sit behind it. Returns
+/// the whole pattern when it carries no wildcard (the anchored regex
+/// degenerates to an exact-match literal).
+pub fn pattern_literal_prefix(pattern: &str) -> &str {
+    match WILDCARD_RE.find(pattern) {
+        Some(mat) => &pattern[..mat.start()],
+        None => pattern,
+    }
+}
+
 /// Glob semantics for discovery patterns (issue #246): identical to
 /// [`pattern_to_regex`] except that a bare `*` outside `{wildcard}` spans
 /// matches any run of non-separator characters (`[^/]*`), like a shell
@@ -1242,6 +1263,56 @@ mod tests {
     fn extract_wildcards_simple() {
         let names = extract_wildcards("{sample}_R{read}.fastq.gz");
         assert_eq!(names, vec!["sample", "read"]);
+    }
+
+    #[test]
+    fn literal_prefix_ends_at_first_wildcard() {
+        assert_eq!(pattern_literal_prefix("chunks/{i}.txt"), "chunks/");
+        assert_eq!(pattern_literal_prefix("{sample}_R{read}.fastq.gz"), "");
+        assert_eq!(pattern_literal_prefix("refs/human.fa"), "refs/human.fa");
+    }
+
+    #[test]
+    fn literal_prefix_skips_unexpanded_config_placeholders() {
+        // `{config.x}` is literal text to the matcher (`\w` has no dot),
+        // so the first WILDCARD placeholder sits behind it — the prefix
+        // must reach the real wildcard, not the first `{`.
+        assert_eq!(
+            pattern_literal_prefix("{config.parts_dir}/p000/chunk_{i}.txt"),
+            "{config.parts_dir}/p000/chunk_"
+        );
+    }
+
+    #[test]
+    fn literal_prefix_never_exceeds_what_the_regex_can_match() {
+        // Differential property against the matcher itself (the sweep
+        // compiles the config-EXPANDED pattern; none of these carry a
+        // config placeholder, so pattern == expanded): every string the
+        // anchored regex matches must start with the prefix.
+        for pattern in [
+            "chunks/{i}.txt",
+            "out/{sample}/report_{sample}.txt",
+            "parts/p{part}/chunk_{i}.txt",
+            "plain.txt",
+        ] {
+            let prefix = pattern_literal_prefix(pattern);
+            let re = pattern_to_regex(pattern).unwrap();
+            for input in [
+                "chunks/1.txt",
+                "chunks/a/b/c.txt",
+                "out/S1/report_S1.txt",
+                "parts/p7/chunk_12.txt",
+                "plain.txt",
+                "no/match",
+            ] {
+                if re.is_match(input) {
+                    assert!(
+                        input.starts_with(prefix),
+                        "pattern {pattern:?} matched {input:?} but its prefix is {prefix:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

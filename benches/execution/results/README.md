@@ -115,6 +115,71 @@ What this session records:
   ≤ ~10% noisy bytes/rule acceptance line remains the stage-3 journal's
   job, exactly as the issue reserves.
 
+## `execution-2026-12-06-shixiangwangdeiMac-opt10-before.json` / `…-opt10-after.json` (issue #1520 OPT-10)
+
+- Session: 2026-12-06, same macOS host as the OPT-01..04 evidence; python 3.12.
+- Commits: measured on the OPT-10 branch's working tree (the binary
+  sha256 in each file is the provenance pin; `dirty: true` reflects the
+  evidence files recorded alongside it). BEFORE = the phase timer +
+  brute-scan binary (sha `1dd52aa0eea381ef…`), AFTER = the same timer with
+  the consumer-index discovery (sha `d8e7644434cced60…`). Both sides ran
+  the opt-in `tempsweep` cells three times on an idle host — the committed
+  file is the median pass (BEFORE pass 5, AFTER pass 2); every pass passed
+  the non-vacuity (240 / 1200 executed) and negative-control (0 executed)
+  guards. The first BEFORE session (passes 1-3) overlapped concurrent
+  `cargo clippy`/`check` runs and was DISCARDED per this README's
+  same-host/idle policy — the sweep numbers below are from the idle-host
+  re-measurement (passes 4-6). The committed branch tip differs from the
+  measured AFTER working tree by ONE rustdoc-link comment fix only (no
+  compiled-code delta; comments do not reach codegen) — the tip rebuild
+  (`bc8aefd04b2680bb…`) re-confirmed the AFTER verdict on four further
+  passes (discovery 0-1 ms, tombstones 20/100, all guards green); those
+  passes' whole-run walls were inflated by concurrent host activity and
+  are discarded as wall measurements under the same idle-host policy.
+
+Headline — the end-of-run temporary sweep phase (`endofrun_sweep` event;
+`duration_ms` = whole phase, `discovery_ms` = the candidate-discovery pass
+the OPT-10 index replaces):
+
+| Cell | sweep before | sweep after | discovery before | discovery after |
+| :--- | ---: | ---: | ---: | ---: |
+| tempsweep-N200 (P=20 / 240 rules) | 17 / 19 / 20 ms | 13 / 13 / 12 ms | 6 / 6 / 6 ms | 0 / 0 / 0 ms |
+| tempsweep-N1000 (P=100 / 1200 rules) | 169 / 174 / 189 ms | 34 / 33 / 33 ms | 143 / 150 / 165 ms | 1 / 0 / 0 ms |
+
+Decision gate — measured, then changed:
+
+- **The phase is real but small at the issue's P=100/N=1000 point**:
+  ~0.17-0.19 s against a ~24 s whole-run wall (~0.7%). The issue's own
+  framing ("material only for large workflows with many
+  `output_pattern`/`temporary` rules; no measurement exists") is now
+  measured, and the discovery term is the superlinear part: brute cost is
+  P × N × I `expand_config_in_path` calls plus a regex match each, so the
+  same workflow at P=200/N=2000 would quadruple it (~0.7 s), P=1000/N=10000
+  would reach ~17 s. The index lands because the win is >100× on the
+  discovery pass (one pass over the inputs, compile-once patterns,
+  prefix-narrowed candidate runs), the whole phase drops 5-6×, and the
+  small-cell case does not regress (N200 sweep 17-20 → 12-13 ms).
+- **Deletion identity is proven, not assumed**: same workflow bytes through
+  the BEFORE and AFTER binaries → byte-identical checkpoint tombstones
+  (20 producers × their concrete chunk paths), identical output-manifest
+  rule sets, identical surviving file tree; plus 9 differential tests in
+  `completion.rs` (fixed #844 fixtures + a seeded 40-round randomized
+  corpus) that compare the index against the pre-OPT-10 brute scan
+  producer by producer.
+- **What the index does NOT shrink**: the ~33 ms AFTER residual is
+  tombstone persistence (a whole-checkpoint save), unlinking, AND the
+  index-build pass itself (the one O(N×I) input-expansion sweep that
+  replaced the scanned work — ~5 ms at N1000). Attribution note: the
+  event's `discovery_ms` window excludes that build (it sits inside
+  `duration_ms` only), so the honest same-metric headline is
+  duration 174 → 33 ms; `discovery_ms` compares the per-candidate
+  discovery share across sides.
+- `suite.py check` against either file passes the structural guards and
+  both OPT-10 hooks (13 ≤ 500, 33 ≤ 2000 after); the matrix-cell entries
+  FAIL as the partial-view fail-closed contract (these docs carry only
+  the opt-in tempsweep cells), and the regression entries skip without a
+  same-host baseline.
+
 ## Earlier sessions
 
 Raw JSON results from real `benches/execution/suite.py run` sessions. Files
