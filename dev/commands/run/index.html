@@ -7662,6 +7662,15 @@ startup, at every scheduling round, and every 60 s while work is parked:</p>
 </span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a><span class="n">reclaim_free_disk</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"100G"</span><span class="w">   </span><span class="c1"># optional reclaim trigger; defaults to min_free_disk</span>
 </span></code></pre></div>
 <p>The response ladder:</p>
+<p>On every fully successful run, the end-of-run sweep that deletes
+<code>temporary = true</code> outputs also emits one structured
+<code>{"event":"end_of_run_sweep","duration_ms":…,"discovery_ms":…,
+"candidates":…,"tombstones":…}</code> log record (issue #1520 OPT-10) —
+<code>duration_ms</code> is the whole phase including the consumer-index build,
+<code>discovery_ms</code> the per-candidate discovery share (the index-build pass is
+inside <code>duration_ms</code> only), and <code>candidates</code>/<code>tombstones</code> the sweep's
+work counts. A monitor can read sweep cost directly instead of inferring
+it from the run wall.</p>
 <ul>
 <li><strong>Reclaim</strong> (<code>min ≤ free &lt; reclaim</code>): completed rules' temporary outputs
   are tombstoned and unlinked mid-run — the same checkpoint-aware reclaim
