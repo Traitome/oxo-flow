@@ -352,9 +352,11 @@ class EngineModelRoutingTests(unittest.TestCase):
     def test_arm_a_wire_model_is_the_per_cell_alias(self):
         captured = {}
 
-        def fake_openai_chat(creds, model, system, user, max_tokens, timeout):
+        def fake_openai_chat(creds, model, system, user, max_tokens, timeout,
+                             temperature):
             captured["model"] = model
             captured["max_tokens"] = max_tokens
+            captured["temperature"] = temperature
             return ("```toml\n[workflow]\nname = \"x\"\n```",
                     {"input": 1, "output": 2,
                      "reported_model": "DeepSeek"},
@@ -370,7 +372,11 @@ class EngineModelRoutingTests(unittest.TestCase):
                 )
             self.assertTrue((run_dir / "workflow.oxoflow").is_file())
         self.assertEqual(captured["model"], "GLM")
-        self.assertEqual(captured["max_tokens"], 8192)
+        # OPT-12 (#1520): Arm A runs the same frozen output budget as the
+        # engine arms — the historical 8192 hardcode is gone.
+        self.assertEqual(captured["max_tokens"],
+                         run_eval.frozen_output_budget())
+        self.assertEqual(captured["temperature"], run_eval.ARM_A_TEMPERATURE)
         self.assertTrue(meta["generated"])
 
     def test_build_child_env_does_not_mutate_the_resolved_credentials(self):
