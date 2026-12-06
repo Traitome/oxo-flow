@@ -4238,11 +4238,39 @@ pub async fn verify_run_provenance(
             "Run has no workdir".into(),
         )
     })?;
+    // Gate the tenant-writable workdir and the checkpoint leaf before
+    // handing the path to the CLI (issue #1520 third delta): a planted
+    // `checkpoint.json ->` victim must not be verified (and its data
+    // returned) through the subprocess. A stat-then-exec race on a LIVE
+    // run remains the documented residual of shell-out readers.
+    if !std::fs::symlink_metadata(std::path::Path::new(&workdir))
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CHECKPOINT",
+            "run workdir is a symlink or not a directory; refusing to read through it".into(),
+        ));
+    }
     // Same default checkpoint path the CLI resolve logic uses when the
     // checkpoint argument is omitted (`CheckpointState::default_path`).
     let checkpoint = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join("checkpoint.json");
+    if std::fs::symlink_metadata(&checkpoint)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CHECKPOINT",
+            format!(
+                "checkpoint path {} is a symlink; refusing to read it through the link",
+                checkpoint.display()
+            ),
+        ));
+    }
     if !checkpoint.exists() {
         return Err(err(
             StatusCode::NOT_FOUND,
