@@ -13,27 +13,27 @@
         {
           "path": "README.md",
           "contains": ["{value} subcommands", "CLI ({value} subcommands)"],
-          "not_contains": ["38 subcommands", "37 subcommands"]
+          "not_contains": ["40 subcommands", "38 subcommands", "37 subcommands"]
         },
         {
           "path": "AGENTS.md",
           "contains": "{value} subcommands via clap derive",
-          "not_contains": ["38 subcommands", "37 subcommands"]
+          "not_contains": ["40 subcommands", "38 subcommands", "37 subcommands"]
         },
         {
           "path": "docs/guide/src/vision.md",
           "contains": "- {value} CLI subcommands",
-          "not_contains": ["38 subcommands", "37 subcommands"]
+          "not_contains": ["40 subcommands", "38 subcommands", "37 subcommands"]
         },
         {
           "path": "docs/guide/src/reference/architecture.md",
           "contains": "{value} subcommands",
-          "not_contains": ["38 subcommands", "37 subcommands"]
+          "not_contains": ["40 subcommands", "38 subcommands", "37 subcommands"]
         },
         {
           "path": "docs/index.html",
           "contains": ["{value} subcommands", "{value} CLI &amp; Web API", "{value} CLI Commands"],
-          "not_contains": ["38 subcommands", "37 subcommands", "37 CLI", "38 CLI", "39 CLI", "41 CLI"]
+          "not_contains": ["40 subcommands", "38 subcommands", "37 subcommands", "40 CLI", "38 CLI", "39 CLI"]
         }
       ]
     },

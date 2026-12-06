@@ -1,0 +1,12 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[workflow.metadata_schema]
+id_column = "sample"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "touch {output}"

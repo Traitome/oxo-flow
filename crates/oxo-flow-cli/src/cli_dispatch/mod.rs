@@ -184,6 +184,7 @@ pub(crate) async fn run() -> Result<()> {
         }
         command @ (Commands::Import { .. }
         | Commands::ExportDsl { .. }
+        | Commands::ExportCwl { .. }
         | Commands::Export { .. }
         | Commands::Diff { .. }
         | Commands::Pull { .. }
@@ -245,6 +246,9 @@ fn json_supported(command: &Commands) -> bool {
         // `export-dsl --json` emits one machine-readable export document
         // (issue #1319), mirroring the import document's shape.
         Commands::ExportDsl { .. } => true,
+        // `export-cwl --json` emits the same document shape for the CWL
+        // export (issue #1526).
+        Commands::ExportCwl { .. } => true,
         // `diff --json` emits one machine-readable diff document (issue #1330).
         Commands::Diff { .. } => true,
         Commands::Provenance { action } => matches!(

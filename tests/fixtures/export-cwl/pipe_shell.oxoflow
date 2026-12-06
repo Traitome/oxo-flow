@@ -1,0 +1,10 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "gen | tee {output}"
+

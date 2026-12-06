@@ -1,0 +1,10 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+transform = { split = { by = "chr", values = ["1"] }, map = "echo {values.chr}" }
+output = ["a.txt"]
+shell = "run"

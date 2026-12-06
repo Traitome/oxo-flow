@@ -1,0 +1,11 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+environment = { singularity = "docker://biocontainers/samtools:1.25" }
+output = ["a.txt"]
+shell = "touch {output}"
+

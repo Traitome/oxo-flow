@@ -1,0 +1,9 @@
+
+workflow.name = "corpus_pipeline"
+workflow.version = "0.1.0"
+reference_dir = "refs"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "touch {output}"

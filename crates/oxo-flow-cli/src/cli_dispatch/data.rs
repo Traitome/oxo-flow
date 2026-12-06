@@ -49,6 +49,13 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                 global_json,
             )?;
         }
+        Commands::ExportCwl { workflow, output } => {
+            crate::commands::export_cwl::handle_export_cwl(
+                &workflow,
+                output.as_deref(),
+                global_json,
+            )?;
+        }
         Commands::Export {
             workflow,
             format,

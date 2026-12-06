@@ -513,6 +513,17 @@ pub enum Commands {
         )]
         output: Option<PathBuf>,
     },
+    /// Export a concrete .oxoflow workflow to CWL v1.2 (archival; hard-fail on unmappable constructs).
+    ExportCwl {
+        #[arg(value_name = "WORKFLOW", help = "Path to the .oxoflow workflow file")]
+        workflow: PathBuf,
+        #[arg(
+            short = 'o',
+            long,
+            help = "Output .cwl file (prints to stdout if omitted)"
+        )]
+        output: Option<PathBuf>,
+    },
     /// Query the embedded knowledge base (Bioconda, nf-core, skills, docs).
     Knowledge {
         #[command(subcommand)]

@@ -1,0 +1,9 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "main"
+output = ["a.txt"]
+shell = "touch a.txt"

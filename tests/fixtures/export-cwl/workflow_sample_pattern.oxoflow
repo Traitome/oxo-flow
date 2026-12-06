@@ -1,0 +1,10 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+sample_pattern = "data/{sample}.txt"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "touch {output}"

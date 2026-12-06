@@ -1,0 +1,10 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+input_groups = [{ pattern = "data/*.fq", group_by = "sample" }]
+output = ["a.txt"]
+shell = "run"

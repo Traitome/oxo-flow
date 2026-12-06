@@ -1,0 +1,13 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[config]
+motif = ["ACGT"]
+
+[[rules]]
+name = "a"
+input = ["in.txt"]
+output = ["a.txt"]
+shell = "run --motif {config.motif} {input} > {output}"
