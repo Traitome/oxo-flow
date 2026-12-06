@@ -96,9 +96,11 @@ parseable workflow produced), `engine_failed` (non-zero run exit),
 
 ## 4. Cost bound (the constraint that keeps this secondary)
 
-- **Containers:** ≤ 4 intents × ≤ 3 tools ⇒ ≤ 6 distinct images (fastqc /
-  multiqc recur across intents); each ≤ 1 GB compressed; total disk
-  footprint (images + workdirs) ≤ 4 GB.
+- **Containers:** ≤ 4 intents × ≤ 3 tools = ≤ 12 tool slots; expected
+  ≤ 6 distinct images after dedupe (fastqc / multiqc recur across
+  intents — the v3 easy-tier worked example has 7 distinct tools, so ≤ 6
+  is an expectation to re-verify at execution time, not arithmetic); each
+  ≤ 1 GB compressed; total disk footprint (images + workdirs) ≤ 4 GB.
 - **Wall:** cold pull ≤ 20 min; per-cell hard timeout 15 min; full layer
   ≤ 4 intents × 3 arms × 3 seeds = 36 cells ⇒ ≤ 9 h worst case on one
   host, expected well under (QC tools on 0.3 MB inputs run in seconds).
