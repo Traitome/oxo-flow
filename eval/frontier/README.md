@@ -225,10 +225,20 @@ and are not re-scored: layer (c) did not exist when the campaign ran. Three
 operational lessons are pinned there:
 
 - The C arm lost 59/108 cells to one contiguous provider transport
-  outage. The harness records only `error: "template exited 1"`; the real
-  `error sending request` cause is in `session.json` / `cli.log`. Until
-  the harness classifies provider transport failures separately, treat
-  an exit 1 as opaque and inspect the session archive.
+  outage. The harness recorded only `error: "template exited 1"`; the real
+  `error sending request` cause was in `session.json` / `cli.log`, so that
+  campaign's exit 1s are opaque and still need the session archive.
+  Since OPT-11 (issue #1520, systematic-plan §4.1) every failed
+  generation also records a per-cell `failure` object —
+  `{class, detail}` with classes `http_{status}`, `rate_limited`,
+  `send_error`, `timeout`, `max_rounds_exhausted`, `extraction_failed`,
+  `cli_nonzero`, `unknown`, the detail sanitized of provider endpoints —
+  so FUTURE captures are self-describing without artifacts, and
+  `run_eval.py --integrity-summary results.json` renders the §4.6
+  integrity summary (class counts, infrastructure rate per arm/provider,
+  arm imbalance vs the plan thresholds, recorded `arm_sampling`
+  budget) from a results.json alone. Frozen v2/v3 rows predate the field
+  and report as `unclassified`; they are never re-scored.
 - Gate success is not loop completion. Ten of C's 49 gate successes
   ended with a failed AI session: 9 exhausted the correction-round budget
   after advisory D003/D004 reference/binary warnings were fed back as

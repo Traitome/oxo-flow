@@ -1087,12 +1087,147 @@ def template_command(variant: str, intent: str, run_dir: Path, binary: str,
     return cmd
 
 
+# ── Capture-time failure classification (OPT-11, systematic plan §4.1) ──────
+#
+# The v3 campaign recorded only the opaque ``template exited 1`` for 204 of
+# its 219 failed engine-arm cells; the real terminal cause lived in the
+# gitignored ``cli.log`` and had to be reconstructed post hoc. From this
+# instrument version on, every failed generation records a structured
+# ``failure`` object (``{class, detail}``) IN ADDITION to the legacy
+# ``error`` message, so a committed results.json is self-describing without
+# artifact reconstruction.
+#
+# Classes (superset of the plan §4.1 taxonomy):
+#
+#   http_{status}        the provider returned an HTTP error status (504,
+#                        429, …), parsed from the terminal error text
+#   rate_limited         the CLI's own rate-limit phrasing
+#                        ("Rate limited by openai.")
+#   send_error           the request never completed: connection-level,
+#                        DNS, or TLS failure ("error sending request", …)
+#   timeout              the harness cell timeout
+#                        (subprocess.TimeoutExpired) or a transport
+#                        timeout phrase
+#   max_rounds_exhausted the engine agent loop used up its correction
+#                        rounds — a product failure, never infrastructure
+#   extraction_failed    a completed response yielded no workflow (no TOML
+#                        fence / no .oxoflow file)
+#   cli_nonzero          the CLI exited nonzero with no recognized provider
+#                        error — a genuine CLI failure
+#   unknown              no evidence matched anything above
+#
+# ``detail`` is the sanitized terminal evidence (provider endpoints
+# stripped, length-bounded) via ``statistical_report.sanitize_error`` — the
+# same redaction the frozen analysis applies — so a committed cell never
+# carries an endpoint URL. Frozen v2/v3 evidence is never re-scored: the
+# post-hoc ``v3_mechanism_analysis`` classifier stays untouched (its
+# taxonomy, e.g. ``transport_504``, documents THAT frozen instrument; this
+# is the new capture-time one).
+
+_HTTP_STATUS_RE = re.compile(
+    r"\bhttp(?:\s*(?:status|error|code))?\s*([1-5]\d{2})\b", re.IGNORECASE)
+
+# Phrases that denote an HTTP status without carrying the number. Checked
+# in this order so the most specific wins.
+_STATUS_PHRASES = (
+    ("gateway timeout", 504),
+    ("bad gateway", 502),
+    ("service unavailable", 503),
+    ("internal server error", 500),
+)
+
+_SEND_ERROR_RE = re.compile(
+    r"error sending request"
+    r"|connection (?:reset|refused|aborted|closed)"
+    r"|remote end closed"
+    r"|broken pipe"
+    r"|nodename nor servname"
+    r"|name or service not known"
+    r"|getaddrinfo"
+    r"|unreachable"
+    r"|tls handshake",
+    re.IGNORECASE)
+
+_TIMEOUT_RE = re.compile(r"\btimed?\s*out\b|\btimeout\b|\btime\s*out\b",
+                         re.IGNORECASE)
+
+_EXTRACTION_RE = re.compile(
+    r"no toml found in response|no \.oxoflow file produced", re.IGNORECASE)
+
+
+def _terminal_error_text(error: object, cli_output: object) -> str:
+    """The single terminal evidence line for a failed generation.
+
+    Engine CLI logs carry one terminal ``Error:`` line after the engine's
+    own retries (the same line the frozen post-hoc analysis greps); the
+    LAST one is the real cause. Without one, the last non-empty captured
+    line is the best available evidence. A direct Arm A error passes
+    through unchanged.
+    """
+    if cli_output:
+        lines = [ln.strip() for ln in str(cli_output).splitlines() if ln.strip()]
+        error_lines = [ln for ln in lines if ln.startswith("Error:")]
+        if error_lines:
+            return error_lines[-1]
+        return lines[-1] if lines else ""
+    return str(error or "").strip()
+
+
+def _classify_text(text: str) -> str | None:
+    """Map one terminal error line to its failure class (None = no match)."""
+    low = text.lower()
+    if "max rounds" in low:
+        return "max_rounds_exhausted"
+    if "rate limited" in low:
+        return "rate_limited"
+    status = _HTTP_STATUS_RE.search(text)
+    if status:
+        return f"http_{status.group(1)}"
+    for phrase, code in _STATUS_PHRASES:
+        if phrase in low:
+            return f"http_{code}"
+    if _SEND_ERROR_RE.search(text):
+        return "send_error"
+    if _TIMEOUT_RE.search(low):
+        return "timeout"
+    if _EXTRACTION_RE.search(low):
+        return "extraction_failed"
+    return None
+
+
+def classify_failure(*, error=None, cli_output=None, exit_code=None,
+                     timed_out=False) -> dict:
+    """Classify one failed generation from the evidence already in hand.
+
+    Detection order is most-specific-first: the harness's own timeout flag
+    (the exception type — the strongest evidence), then the product-failure
+    max-rounds signal, then provider transport evidence (rate limit, HTTP
+    status, send/timeout phrases), extraction, a genuine nonzero CLI exit,
+    and finally ``unknown``. Returns ``{"class": ..., "detail": ...}``
+    where ``detail`` is sanitized (provider endpoints stripped, 240-char
+    bound) — the dict is never ``None``, so a committed cell always answers
+    "why" without artifact reconstruction.
+    """
+    text = _terminal_error_text(error, cli_output)
+    failure_class = (
+        "timeout" if timed_out
+        else (_classify_text(text)
+              or ("cli_nonzero" if exit_code not in (None, 0) else None)
+              or "unknown"))
+    import statistical_report  # lazy, mirrors this module's convention
+    detail = statistical_report.sanitize_error(text) or ""
+    if timed_out and not detail:
+        detail = "harness generation timeout"
+    return {"class": failure_class, "detail": detail}
+
+
 def run_generation(variant: str, intent: str, model: str, run_dir: Path,
                    creds: dict, binary: str, args) -> dict:
     """Generate a workflow. Returns usage/meta dict; writes workflow.oxoflow."""
     meta: dict = {
         "generated": False, "input_tokens": 0, "output_tokens": 0,
         "tool_calls": None, "rounds": None, "error": None,
+        "failure": None,
         "provider": creds["provider"], "protocol": None,
         "requested_model": model, "reported_model": None,
         "generation_path": None, "generation_command": None,
@@ -1121,11 +1256,13 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
         meta["output_tokens"] = usage.get("output", 0)
         if err:
             meta["error"] = err
+            meta["failure"] = classify_failure(error=err)
             meta["wall_s"] = round(time.time() - started, 1)
             return meta
         toml = extract_toml(text or "")
         if not toml:
             meta["error"] = "no TOML found in response"
+            meta["failure"] = classify_failure(error=meta["error"])
             meta["wall_s"] = round(time.time() - started, 1)
             return meta
         (run_dir / "workflow.oxoflow").write_text(toml)
@@ -1159,11 +1296,19 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
         try:
             proc = subprocess.run(cmd, cwd=run_dir, env=env, timeout=args.timeout,
                                   capture_output=True, text=True)
-            (run_dir / "cli.log").write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr)
+            cli_log = proc.stdout + "\n--- stderr ---\n" + proc.stderr
+            (run_dir / "cli.log").write_text(cli_log)
             if proc.returncode != 0:
                 meta["error"] = f"template exited {proc.returncode}"
+                # The terminal cause is classified from the SAME captured
+                # log the cli.log artifact holds — the last ``Error:`` line
+                # the engine wrote after its own retries.
+                meta["failure"] = classify_failure(cli_output=cli_log,
+                                                   exit_code=proc.returncode)
         except subprocess.TimeoutExpired:
             meta["error"] = "generation timed out"
+            meta["failure"] = classify_failure(error=meta["error"],
+                                               timed_out=True)
             meta["wall_s"] = round(time.time() - started, 1)
             return meta
         # Token accounting: ALL template sessions created by this run
@@ -1204,6 +1349,7 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
             meta["generated"] = True
         elif not meta["error"]:
             meta["error"] = "no .oxoflow file produced"
+            meta["failure"] = classify_failure(error=meta["error"])
     else:
         sys.exit(f"unknown variant: {variant} (expected one of {', '.join(ARMS)})")
 
@@ -1248,7 +1394,196 @@ def cost_usd(model: str, tin: int, tout: int) -> float:
     return tin * pin / 1e6 + tout * pout / 1e6
 
 
-def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) -> str:
+# ── Automatic integrity summary (OPT-11, systematic plan §4.6) ──────────────
+#
+# The plan requires every campaign report to carry an integrity summary:
+# failure-class counts, the infrastructure failure rate per arm/provider,
+# arm imbalance, and warnings against the §5 acceptance thresholds
+# (infrastructure rate ≤ 2%, arm imbalance ≤ 2 cells per provider — above
+# them the run is an operational failure and is restarted fresh, both
+# attempts recorded). It also QUOTES the recorded ``arm_sampling`` budget
+# block (#1537) and ``budget_env`` instead of re-deriving budgets from
+# harness source, per the v3 report's OPT-11 carry note.
+#
+# Legacy rows (frozen v1/v2/v3 results.json) carry no per-cell ``failure``
+# field; a failed legacy row counts as ``unclassified``, never guessed.
+# Rendering is byte-stable for that legacy shape: the report section is
+# emitted only when the campaign carries integrity inputs (a recorded
+# ``arm_sampling``/``budget_env`` or any per-cell ``failure``), so
+# re-aggregating a frozen v1/v2/v3 dataset reproduces its report exactly.
+
+INFRASTRUCTURE_FAILURE_CLASSES = frozenset({
+    "rate_limited", "send_error", "timeout",
+})
+UNCLASSIFIED_FAILURE_CLASS = "unclassified"
+INTEGRITY_THRESHOLDS = {
+    "infrastructure_rate": 0.02,  # plan §5: per arm/provider
+    "arm_imbalance_cells": 2,     # plan §5: per provider
+}
+
+
+def is_infrastructure_failure_class(failure_class: str | None) -> bool:
+    """True for classes the provider/proxy caused (never the product)."""
+    return (failure_class in INFRASTRUCTURE_FAILURE_CLASSES
+            or bool(failure_class) and failure_class.startswith("http_"))
+
+
+def integrity_summary(runs: list[dict], *, arm_sampling=None,
+                      budget_env=None) -> dict:
+    """Summarize a results.json ``runs`` list by failure class (pure).
+
+    Cells recorded by the OPT-11 instrument carry ``failure =
+    {class, detail}``; a legacy row whose generation failed without the
+    field counts as ``unclassified``. The infrastructure rate denominator
+    is ALL cells of the arm/provider (the ITT denominator), matching the
+    plan §5 acceptance wording. Every dynamic collection is iterated
+    sorted, so the summary is deterministic for a given dataset.
+    """
+    failure_classes: dict[str, dict[str, int]] = {}
+    cells_by_model_arm: dict[tuple[str, str], int] = {}
+    infra_by_model_arm: dict[tuple[str, str], int] = {}
+    unclassified = 0
+    for row in runs:
+        arm = str(row.get("variant") or "unknown")
+        model = str(row.get("model") or "unknown")
+        cells_by_model_arm[(model, arm)] = \
+            cells_by_model_arm.get((model, arm), 0) + 1
+        failure = row.get("failure")
+        if failure is None:
+            # Legacy row: count it only when its generation demonstrably
+            # failed; a successful legacy row has nothing to classify.
+            if row.get("generated") is False and row.get("error"):
+                failure_class = UNCLASSIFIED_FAILURE_CLASS
+                unclassified += 1
+            else:
+                continue
+        else:
+            failure_class = str(failure.get("class")
+                                or UNCLASSIFIED_FAILURE_CLASS)
+        arm_classes = failure_classes.setdefault(arm, {})
+        arm_classes[failure_class] = arm_classes.get(failure_class, 0) + 1
+        if is_infrastructure_failure_class(failure_class):
+            infra_by_model_arm[(model, arm)] = \
+                infra_by_model_arm.get((model, arm), 0) + 1
+
+    models = sorted({m for m, _ in cells_by_model_arm})
+    infra_rate: dict[str, dict] = {}
+    imbalance: dict[str, dict] = {}
+    for model in models:
+        arms = sorted({a for m, a in cells_by_model_arm if m == model})
+        infra_rate[model] = {}
+        counts = {}
+        for arm in arms:
+            cells = cells_by_model_arm[(model, arm)]
+            infra = infra_by_model_arm.get((model, arm), 0)
+            counts[arm] = cells
+            infra_rate[model][arm] = {
+                "cells": cells,
+                "infrastructure_failures": infra,
+                "rate": round(infra / cells, 4) if cells else None,
+            }
+        imbalance[model] = {
+            "cells_by_arm": counts,
+            "imbalance": max(counts.values()) - min(counts.values()),
+        }
+
+    warnings = []
+    for model in models:
+        for arm, stats in infra_rate[model].items():
+            rate = stats["rate"]
+            if rate is not None and rate > INTEGRITY_THRESHOLDS["infrastructure_rate"]:
+                warnings.append(
+                    f"infrastructure failure rate {rate:.1%} for "
+                    f"{model}/{arm} exceeds the "
+                    f"{INTEGRITY_THRESHOLDS['infrastructure_rate']:.0%} plan "
+                    "threshold (plan §5: operational failure, restart fresh)")
+    for model in models:
+        entry = imbalance[model]
+        if entry["imbalance"] > INTEGRITY_THRESHOLDS["arm_imbalance_cells"]:
+            warnings.append(
+                f"arm imbalance {entry['imbalance']} cells for {model} exceeds "
+                f"the {INTEGRITY_THRESHOLDS['arm_imbalance_cells']}-cell plan "
+                "threshold (plan §5: operational failure, restart fresh)")
+
+    return {
+        "cells": len(runs),
+        "failure_classes": {arm: dict(sorted(counts.items()))
+                            for arm, counts in sorted(failure_classes.items())},
+        "unclassified_failures": unclassified,
+        "infrastructure_rate_by_model_arm": infra_rate,
+        "arm_imbalance_by_model": imbalance,
+        "thresholds": dict(INTEGRITY_THRESHOLDS),
+        "warnings": warnings,
+        # Quoted from the recorded evidence, never re-derived (the v3
+        # report's OPT-11 carry note).
+        "budget": {"arm_sampling": arm_sampling, "budget_env": budget_env},
+    }
+
+
+def render_integrity_summary(summary: dict) -> list[str]:
+    """Markdown lines for the campaign report's integrity section."""
+    lines = [
+        "## Integrity summary", "",
+        "Capture-time failure classification (OPT-11, systematic plan "
+        "§4.1/§4.6). Legacy rows without the per-cell ``failure`` field "
+        "count as ``unclassified``, never guessed.", "",
+    ]
+    classes = summary["failure_classes"]
+    unclassified = summary["unclassified_failures"]
+    if not classes and not unclassified:
+        lines += ["No generation failures recorded.", ""]
+    else:
+        lines += ["| arm | failure class | cells |", "|---|---|---|"]
+        for arm, class_counts in classes.items():
+            for failure_class, count in class_counts.items():
+                lines.append(f"| {arm} | {failure_class} | {count} |")
+        if unclassified:
+            lines.append(f"| * | {UNCLASSIFIED_FAILURE_CLASS} "
+                         f"(legacy, no per-cell failure field) | {unclassified} |")
+        lines.append("")
+
+    lines += [
+        f"Infrastructure failure rate per arm/provider (threshold ≤ "
+        f"{INTEGRITY_THRESHOLDS['infrastructure_rate']:.0%}):", "",
+        "| model | arm | cells | infrastructure | rate |",
+        "|---|---|---|---|---|",
+    ]
+    for model, entry in summary["infrastructure_rate_by_model_arm"].items():
+        for arm, stats in entry.items():
+            rate = "—" if stats["rate"] is None else f"{stats['rate']:.1%}"
+            lines.append(
+                f"| {model} | {arm} | {stats['cells']} | "
+                f"{stats['infrastructure_failures']} | {rate} |")
+    lines += [
+        "", f"Arm imbalance per model (threshold ≤ "
+        f"{INTEGRITY_THRESHOLDS['arm_imbalance_cells']} cells):", "",
+    ]
+    for model, entry in summary["arm_imbalance_by_model"].items():
+        arms = ", ".join(f"{arm}={n}"
+                         for arm, n in entry["cells_by_arm"].items())
+        lines.append(f"- {model}: {arms} → imbalance {entry['imbalance']}")
+
+    budget = summary.get("budget") or {}
+    if budget.get("arm_sampling") or budget.get("budget_env"):
+        lines += [
+            "", "Budget as recorded (quoted, never re-derived):", "",
+            f"- `arm_sampling`: `{json.dumps(budget.get('arm_sampling'))}`",
+            f"- `budget_env`: `{json.dumps(budget.get('budget_env'))}`",
+        ]
+    if summary["warnings"]:
+        lines += ["", "Threshold warnings (plan §5):", ""]
+        lines += [f"- WARNING: {w}" for w in summary["warnings"]]
+    else:
+        lines += [
+            "", "No threshold breaches: infrastructure rate and arm "
+            "imbalance are within the plan §5 limits.", "",
+        ]
+    lines.append("")
+    return lines
+
+
+def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str, *,
+                     arm_sampling=None, budget_env=None) -> str:
     """Render the campaign report.md from result rows.
 
     Shared by the live campaign and `--report-only` so a re-aggregation can
@@ -1259,6 +1594,12 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
     rows do not, so the v2 report (three-layer decomposition) stays
     byte-identical. Layer (d) is a named-step text proxy, stated as such
     in the v3 report.
+
+    OPT-11: when the campaign carries integrity inputs — a recorded
+    `arm_sampling`/`budget_env` block or any per-cell `failure` object —
+    an "## Integrity summary" section is appended (systematic plan §4.6).
+    Legacy rows without those fields render exactly as before, so
+    re-aggregating a frozen v1/v2/v3 dataset stays byte-identical.
     """
     # A row's layer-(d) verdict marks a v3 campaign; absent on v1/v2 rows.
     has_method_steps = any("method_steps_pass" in r for r in runs)
@@ -1473,6 +1814,10 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str) ->
                     f"{r['input_tokens']:,} | {r['output_tokens']:,} | "
                     f"{r.get('wall_s', '')} | {note[:60]} |")
         lines.append("")
+    if (arm_sampling is not None or budget_env is not None
+            or any("failure" in r for r in runs)):
+        lines += render_integrity_summary(integrity_summary(
+            runs, arm_sampling=arm_sampling, budget_env=budget_env))
     return "\n".join(lines)
 
 
@@ -1554,6 +1899,11 @@ def main() -> None:
                     help="rebuild report.md from an existing results.json "
                          "without calling any provider (reuses the campaign "
                          "aggregation; nothing else runs)")
+    ap.add_argument("--integrity-summary", default=None, metavar="RESULTS_JSON",
+                    help="print the OPT-11 integrity summary (failure-class "
+                         "counts, infrastructure rate per arm/provider, arm "
+                         "imbalance, recorded budget) for an existing "
+                         "results.json as JSON and exit; no provider call")
     ap.add_argument("--variants", default="unconstrained,syntax-only,full-contract")
     ap.add_argument("--models", default="",
                     help="comma list; default: the resolved provider's model")
@@ -1590,6 +1940,19 @@ def main() -> None:
     ap.add_argument("--sleep", type=float, default=1.0, help="pause between runs (s)")
     args = ap.parse_args()
 
+    if args.integrity_summary:
+        # OPT-11: integrity summary over an existing results.json (frozen
+        # v1/v2/v3 datasets included — their legacy rows report as
+        # `unclassified`, never guessed). Read-only; no provider call.
+        src = Path(args.integrity_summary)
+        payload = json.loads(src.read_text())
+        print(json.dumps(integrity_summary(
+            payload["runs"],
+            arm_sampling=payload.get("arm_sampling"),
+            budget_env=payload.get("budget_env"),
+        ), indent=2))
+        return
+
     if args.report_only:
         # Re-aggregate an existing campaign without a provider call: repairs
         # a report lost to a mid-run crash or left stale by rejudge.py.
@@ -1601,6 +1964,10 @@ def main() -> None:
             profile=payload.get("profile", "compact"),
             stamp=payload.get("stamp", src.parent.name),
             binary=payload.get("binary", "unknown"),
+            # Additive: a payload recorded before #1537/OPT-11 carries
+            # neither block, so its report stays byte-identical.
+            arm_sampling=payload.get("arm_sampling"),
+            budget_env=payload.get("budget_env"),
         ))
         print(f"report rebuilt: {dst}")
         return
@@ -1735,6 +2102,24 @@ def main() -> None:
               f"wall={result.get('wall_s')}s", flush=True)
         time.sleep(args.sleep)
 
+    # OPT-12 (#1520): the per-arm sampling budget/temperature as actually
+    # applied, so a dataset self-describes the surface the v3 A-arm
+    # headline bundles instead of re-deriving it from harness source.
+    # Additive and informational — the analysis gate reads budget_env
+    # only. OPT-11's integrity summary quotes this block forward.
+    arm_sampling = {
+        "unconstrained": {
+            "max_tokens": frozen_output_budget(),
+            "temperature": ARM_A_TEMPERATURE,
+        },
+        "syntax-only": dict(ENGINE_ARM_SAMPLING),
+        "full-contract": dict(ENGINE_ARM_SAMPLING),
+    }
+    # The engine budget env as actually exported: carried into results.json
+    # AND quoted by the report's integrity summary (built once, used twice).
+    budget_env = {key: os.environ[key] for key in BUDGET_ENV_VARS
+                  if os.environ.get(key)}
+
     (out_dir / "results.json").write_text(json.dumps({
         "stamp": stamp,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -1759,21 +2144,13 @@ def main() -> None:
                                 method_steps_declared=method_steps_declared),
         "run_order": args.order,
         "cell_plan_sha256": cell_plan_digest(cells),
-        "budget_env": {key: os.environ[key] for key in BUDGET_ENV_VARS
-                       if os.environ.get(key)},
+        "budget_env": budget_env,
         # OPT-12 (#1520): the per-arm sampling budget/temperature as actually
         # applied, so a dataset self-describes the surface the v3 A-arm
         # headline bundles instead of re-deriving it from harness source.
         # Additive and informational — the analysis gate reads budget_env
-        # only. OPT-11's integrity summary should carry this block forward.
-        "arm_sampling": {
-            "unconstrained": {
-                "max_tokens": frozen_output_budget(),
-                "temperature": ARM_A_TEMPERATURE,
-            },
-            "syntax-only": dict(ENGINE_ARM_SAMPLING),
-            "full-contract": dict(ENGINE_ARM_SAMPLING),
-        },
+        # only. OPT-11's integrity summary quotes this block forward.
+        "arm_sampling": arm_sampling,
         "default_model": default_model,
         "max_retries": args.max_retries,
         "seeds": args.seeds,
@@ -1782,8 +2159,9 @@ def main() -> None:
         "runs": runs,
     }, indent=2))
 
-    (out_dir / "report.md").write_text(
-        aggregate_report(runs, profile=args.profile, stamp=stamp, binary=binary))
+    (out_dir / "report.md").write_text(aggregate_report(
+        runs, profile=args.profile, stamp=stamp, binary=binary,
+        arm_sampling=arm_sampling, budget_env=budget_env))
     print(f"\ndone: {out_dir / 'report.md'}")
 
 
