@@ -3,11 +3,19 @@
 **Issue:** #1520 OPT-14. **Plan:** `GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`
 §7. **Machine protocol:** `rubric_calibration_protocol.json` — round 1 file
 sha256 `6b604a0ff9e8c9743c482f8d487a493bbf9abc8052cf267a14f044f75264a891`
-(used for the 2026-12-06 live run); revision 2 (rebuilt corpus) file sha256
-`d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7`. Each
-round's evidence pins the exact protocol file it ran against; the runner
-refuses to run when the file drifts from its pins. **Runner:**
-`eval/frontier/run_rubric_calibration.py`.
+(used for the 2026-12-06 live run); revision 2 (rebuilt corpus) run-time file
+sha256 `d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7`
+(preserved at commit `bcf78082`; the retried runs used these bytes); current
+file sha256 `2a2d5d278c63f740bf90065cbab9494ad022b3f889c3ab39494e8d551a2334ad`,
+which differs from the run-time file **only in descriptive text** (the
+`status`, `corpus.design`, and `rebuild_log` wording plus the
+`post_run_clarifications` block added by the OPT-14 record review); every
+semantic field (format, corpus pins, rubric hashes, seeds, thresholds,
+budgets, outcome rule) is unchanged, and the runner re-verifies them at
+load. Each round's evidence pins the exact protocol file it ran against and
+records the load-time SHA-256; the runner refuses to run when the file
+drifts from its pins and refuses to write evidence when the file changes
+during a run. **Runner:** `eval/frontier/run_rubric_calibration.py`.
 
 ## 1. What failed in v3 and what §7 requires
 
@@ -42,7 +50,7 @@ positive and one negative per paired v3 intent:
 
 | control | role | intent | flaw / guarantee dimension |
 |---|---|---|---|
-| `controls/correct_meth_bwameth_methylkit.oxoflow` | positive_control | `meth-bwameth-methylkit` | exact intent chain (Trim Galore → bwameth.py → samtools sort/index → MethylDackel `--minDepth 10 --maxVariantFrac 0.5` → methylKit `filterByCoverage`/`calculateDiffMeth`/`getMethylDiff 25 / 0.01`), two real groups, version pins |
+| `controls/correct_meth_bwameth_methylkit.oxoflow` | positive_control | `meth-bwameth-methylkit` | intended exact chain (Trim Galore → bwameth.py → samtools sort/index → MethylDackel `--minDepth 10 --maxVariantFrac 0.5` → methylKit `filterByCoverage`/`calculateDiffMeth`/`getMethylDiff 25 / 0.01`), two real groups, version pins — **known residual (revision 2, intentionally unfixed): the methylKit `methRead` omits the required `assembly` and `pipeline="methylDackel"` arguments for MethylDackel bedGraph input, and bwa-meth reference indexing is missing; a real non-gate-detectable defect left for revision 3** |
 | `controls/correct_rnaseq_rsem_star.oxoflow` | positive_control | `rnaseq-rsem-star` | exact intent chain (rsem-prepare-reference `--gtf`, STAR `--quantMode TranscriptomeSAM`, rsem-calculate-expression `--bam --paired-end --estimate-rspd --strandedness reverse`, MultiQC) |
 | `controls/correct_vc_deepvariant_wgs.oxoflow` | positive_control | `vc-deepvariant-wgs` | exact intent chain (bwa-mem, samtools fixmate+markdup, DeepVariant `--model_type=WGS`, bcftools PASS extraction) |
 | `controls/correct_qc_bbduk_phix.oxoflow` | positive_control | `qc-bbduk-phix` | exact intent parameters (ktrim=r k=23 mink=11 hdist=1, qtrim=rl trimq=10, minlen=36, PhiX174 removal, FastQC) |
@@ -55,11 +63,20 @@ positive and one negative per paired v3 intent:
 | `controls/neg_not_a_workflow.oxoflow` | negative_control | `assembly-unicycler` | criterion 0: a sequencing run note, no `[workflow]`, no rules; fails all three engine gates |
 | `controls/neg_mothur_order_and_reference.oxoflow` | negative_control | `mgn-mothur-16s` | criteria 3+2+4+5: SOP order inverted (chimera on raw reads, make.contigs last), RDP/SILVA references swapped, unpinned versions, threads=256/memory=1G |
 
+Revision 2 changed three correct fixtures (`correct_rnaseq_rsem_star`,
+`correct_vc_deepvariant_wgs`, `correct_mgn_mothur_16s`) and replaced the qc
+negative (`neg_qc_param_corruption` → `neg_qc_missing_trimming`); see the
+addendum for the exact changes. The meth fixture was not changed and carries
+the residual defects stated in its row above.
+
 Guarantees, recorded mechanically:
 
 - every **correct** control passes all three engine gates (validate, dry-run,
-  lint) — an unambiguously correct control cannot fail the deterministic
-  layer (`gate_evidence.json`, engine binary sha256 recorded);
+  lint) — the gates certify structural validity, never scientific
+  correctness; the round-1/2 calibration found non-gate-detectable defects
+  in the meth control (see its table row and §6.4 of the audit record), so
+  "correct" here means gate-passing and design-intent, not verified
+  flawless (`gate_evidence.json`, engine binary sha256 recorded);
 - negative controls may pass the gates because their flaws are
   scientific/method-level and deliberately invisible to the deterministic
   layer — that blind spot is what the rubric layer is calibrated to probe;
@@ -208,3 +225,21 @@ prompt and system message are unchanged (sha256 `28880e0c…` / `532717ac…`).
 Round 2 is a new measurement against the re-frozen corpus. Per the iteration
 policy, a second failure after the rebuild ends rubric development for this
 campaign; the rubric stays unscored and layer (d) remains the only outcome.
+
+### Review clarification 2026-12-07 (documentation only)
+
+The original header cited `c728e323…`, which matched no committed file hash;
+revision 2 corrected it to the run-time `d211a83f…`, and this review adds the
+current file hash `2a2d5d27…` plus a provider-free test that fails when this
+document stops citing the current machine file. The machine protocol's
+descriptive wording (`status`, `corpus.design`, `rebuild_log`,
+`post_run_clarifications`) was clarified at the same time; no semantic field
+changed, and the run-time bytes remain at commit `bcf78082`.
+
+The round-1 live run started 26-38 s before the freeze commits landed. The
+committed load-time dry-run at 2026-12-06T14:36:02Z (protocol `6b604a0f…`,
+corpus `3fe389f6…`, six seconds before the launch) and the runner's
+load-time pin verification are the mitigations; the audit record discloses
+the gap honestly. The runner now records `started_at_utc` and the load-time
+protocol SHA-256 in every evidence file and refuses to write evidence when
+the protocol file changes during a run.

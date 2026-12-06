@@ -1,6 +1,6 @@
 {
   "corpus": {
-    "design": "one positive_control and one negative_control per paired v3 intent; each correct control implements the intent exactly and passes all three engine gates; each negative control violates a named frozen criterion dimension; the v3 over_constraint_control role is retired per \u00a77 (an intent-legitimate-but-different pipeline is ambiguous by construction under the criterion-1 bound)",
+    "design": "one positive_control and one negative_control per paired v3 intent; each correct control is DESIGNED to implement the intent's exact chain and to pass all three engine gates, and each negative to violate a named frozen criterion dimension; the v3 over_constraint_control role is retired per the plan's section 7 (an intent-legitimate-but-different pipeline is ambiguous by construction under the criterion-1 bound). Design intent is not a verified state: the round-1/2 calibration found residual non-gate-detectable defects in the meth control (methylKit methRead assembly/pipeline arguments; bwa-meth indexing) that revision 2 left unfixed because the one-rebuild budget was spent (post_run_clarifications.meth_residual).",
     "fixture_sha256": {
       "controls/correct_assembly_unicycler.oxoflow": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229",
       "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7",
@@ -24,7 +24,7 @@
       {
         "changes": [
           "correct_rnaseq_rsem_star: rsem-prepare-reference now passes --star; STAR --genomeDir points at rsem_ref/hg38_STAR (round-1 rater finding, both raters; objectively required by the RSEM+STAR path)",
-          "correct_vc_deepvariant_wgs: run_deepvariant wrapper instead of `deepvariant`; read-group TOML uses real tab escapes; reference indexing rule added; BAM index declared; bwa(12)+sort(4) within 16 threads (round-1 rater findings, both raters; objectively verifiable)",
+          "correct_vc_deepvariant_wgs: run_deepvariant wrapper instead of `deepvariant`; reference indexing rule added; BAM index declared; bwa(12)+sort(4) within 16 threads (round-1 rater findings; objectively verifiable). The read-group escaping was normalized at the same time, but it is NOT counted as a defect: bwa's -R interprets \\t escapes itself, so the round-1 value was acceptable (post_run_clarifications.toml_read_group).",
           "correct_mgn_mothur_16s: full MiSeq SOP chain (unique.seqs+count.seqs, aligned-window screen.seqs, filter.seqs, second unique.seqs, pre.cluster) with the post-chimera .pick.count_table consumed by classify.seqs (round-1 rater findings, both raters; SOP-verifiable)",
           "neg_qc_param_corruption -> neg_qc_missing_trimming: the previous negative was ambiguous under criterion 1 (BBDuk/FastQC are the intent's tools; the flaw was parameter-level only); the replacement omits the intent's whole method, has no parameters, unpinned envs, and unsane resources"
         ],
@@ -62,6 +62,14 @@
     "pass": "arm scoring MAY proceed under this same frozen rubric and protocol; the rubric remains exploratory, non-independent, and never replaces the deterministic layer (d)"
   },
   "plan_reference": "eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md \u00a77",
+  "post_run_clarifications": {
+    "chronology": "The round-1 live run started at 2026-12-06 22:36:08 CST; the freeze commits landed at 22:36:34/39/46 CST (a 26-38 s gap). The protocol file was pinned on disk before the run: the load-time dry-run committed at docs/superpowers/audits/data/ai-rubric-calibration-20261206-143602-dryrun.json was recorded at 2026-12-06T14:36:02Z (6 s before the launch) and carries protocol sha 6b604a0f and corpus sha 3fe389f6; the runner also verifies every pin at load before any provider call. The committed commit timestamps alone do not establish 'frozen before the first call', and the audit record discloses this. Since the review, the runner records started_at_utc and the load-time protocol SHA-256 in every evidence file and refuses to write evidence if the protocol file changed during the run.",
+    "date": "2026-12-07",
+    "meth_residual": "The revision-2 meth control has known non-gate-detectable defects: methylKit methRead omits the required assembly and pipeline=\"methylDackel\" arguments for MethylDackel bedGraph input, and bwa-meth reference indexing is missing. It was left unfixed because the one-rebuild budget was spent; revision 3 must fix it (docs/superpowers/audits/rubric-control-calibration-2026-12-06.md section 6.4).",
+    "rev1_doc_hash": "The original protocol Markdown header cited c728e323..., which matched no committed file hash; it was corrected in revision 2. The human document now cites the run-time revision-2 file sha d211a83f... and the current file sha, and a provider-free test asserts the human document cites the current machine file's hash.",
+    "review": "OPT-14 record review NEEDS_CHANGES: this block documents the clarifications; no semantic field (format, corpus pins, rubric hashes, seeds, thresholds, budgets, outcome rule) is changed.",
+    "toml_read_group": "The round-1 'read-group TOML escaping' item is WITHDRAWN as a defect: bwa's -R interprets \\t escapes itself, so the original value was acceptable. The revision-2 normalization is harmless and is not counted in the failure analysis."
+  },
   "raters": {
     "fixed": [
       "DeepSeek",
@@ -91,7 +99,7 @@
     "note": "order seed: per-rater deterministic shuffle (rng seeded seed:rater); bootstrap seed inherits the v3 rubric appendix value so the kappa/ICC computation is identical",
     "order": 20261206
   },
-  "status": "frozen before any live calibration call and before any campaign workflow is scored by this rubric",
+  "status": "frozen before the live calibration runs COMPLETED and before any campaign workflow is scored by this rubric. The round-1 live run started 26-38 s before the freeze commits landed, so the commit timestamps alone do not establish 'frozen before the first call'; the mitigated evidence is the committed load-time dry-run (2026-12-06T14:36:02Z, protocol sha 6b604a0f, corpus sha 3fe389f6) plus the runner verifying every pin at load before any provider call, and it now records started_at_utc and the load-time protocol SHA-256 in every evidence file and refuses to write evidence if the protocol file changed during the run (post_run_clarifications.chronology).",
   "thresholds": {
     "correct": {
       "criterion_1_mean_min": 4,

@@ -152,7 +152,26 @@ class ProtocolTests(unittest.TestCase):
     def test_protocol_hash_pin_is_the_committed_file(self):
         self.assertEqual(
             cal.run_eval.sha256_file(PROTOCOL),
-            "sha256:d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7",
+            "sha256:2a2d5d278c63f740bf90065cbab9494ad022b3f889c3ab39494e8d551a2334ad",
+        )
+
+    def test_load_protocol_with_digest_matches_file(self):
+        payload, digest = cal.load_protocol_with_digest(PROTOCOL)
+        self.assertEqual(digest, cal.run_eval.sha256_file(PROTOCOL))
+        self.assertEqual(payload["format"], cal.PROTOCOL_FORMAT)
+
+    def test_human_protocol_doc_cites_current_machine_hash(self):
+        """The human pre-registration must cite the current machine file hash.
+
+        Guards the revision-1 inconsistency where the Markdown header cited a
+        hash that matched no committed file.
+        """
+        doc = (HERE / "RUBRIC_CALIBRATION_PROTOCOL_2026-12-06.md").read_text()
+        current = cal.run_eval.sha256_file(PROTOCOL).split(":", 1)[1]
+        self.assertIn(
+            current, doc,
+            "the human protocol document must cite the current machine "
+            "protocol file's SHA-256",
         )
 
 
@@ -515,6 +534,40 @@ class RunTests(_NoPace):
         self.assertEqual(calls, [])
         self.assertIn("no_arm_comparison", evidence)
         self.assertTrue(evidence["no_arm_comparison"]["value"])
+
+    def test_evidence_records_started_at_and_load_time_hash(self):
+        evidence = cal.run_calibration(
+            protocol_path=PROTOCOL, controls_path=CONTROLS, dry_run=True,
+        )
+        self.assertEqual(
+            evidence["protocol"]["sha256"], cal.run_eval.sha256_file(PROTOCOL)
+        )
+        self.assertTrue(evidence["protocol"]["sha256_captured_at_load"])
+        self.assertLessEqual(
+            evidence["started_at_utc"], evidence["recorded_at_utc"]
+        )
+
+    def test_protocol_mutation_mid_run_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(HERE / "rubric_calibration", root / "rubric_calibration")
+            protocol_path = root / "protocol.json"
+            shutil.copy2(PROTOCOL, protocol_path)
+            controls = root / "rubric_calibration" / "control_corpus.json"
+
+            def mutating_call(creds, *, model, system, user, max_tokens,
+                              timeout, temperature=None):
+                protocol_path.write_text(protocol_path.read_text() + "\n")
+                return _score(), {"input": 1, "output": 1}, None
+
+            with self.assertRaises(cal.CalibrationError) as ctx:
+                cal.run_calibration(
+                    protocol_path=protocol_path,
+                    controls_path=controls,
+                    call=mutating_call,
+                    creds={"api_key": "dummy"},
+                )
+            self.assertIn("changed during the run", str(ctx.exception))
 
     def test_live_run_with_scripted_ratings_produces_gates_and_verdict(self):
         correct_texts = self._correct_workflow_texts()

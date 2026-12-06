@@ -406,14 +406,17 @@ Implements the systematic-plan §7 redesign after the v3 rubric appendix
 failed its control-validity check: the frozen rubric raters (the same
 byte-pinned prompt, never reworded at freeze time) are calibrated against a
 frozen 12-control corpus BEFORE any campaign workflow is scored. The corpus
-(`rubric_calibration/`) holds one unambiguously-correct and one
-unambiguously-wrong control per paired v3 intent; the v3
-over-constraint-control role is retired because an intent-legitimate but
-intent-divergent pipeline is ambiguous by construction under the
-criterion-1 bound. Correct controls pass all three engine gates
-(`gate_evidence.json` pins the binary and per-gate exits); fixture texts
-carry neutral headers only, so nothing leaks an expected verdict into a
-rater prompt.
+(`rubric_calibration/`) holds one intended-correct and one intended-wrong
+control per paired v3 intent; the v3 over-constraint-control role is retired
+because an intent-legitimate but intent-divergent pipeline is ambiguous by
+construction under the criterion-1 bound. Correct controls pass all three
+engine gates (`gate_evidence.json` pins the binary and per-gate exits);
+gate-passing is design intent, not verified scientific correctness — the
+round-1/2 calibration found residual non-gate-detectable defects in the meth
+control (methylKit `methRead` import arguments; bwa-meth indexing) that
+revision 2 left unfixed under the one-rebuild budget, and a later revision
+must repair them. Fixture texts carry neutral headers only, so nothing leaks
+an expected verdict into a rater prompt.
 
 ```bash
 python3 run_rubric_calibration.py \
@@ -449,11 +452,12 @@ before rubric development ends for this campaign.
 **Executed outcome (2026-12-06/07).** Round 1 failed control validity
 (`fail_control_validity`); the controls were rebuilt once (revision 2) and
 the protocol re-frozen, but three re-attempts of the round-2 run were all
-`invalid_missing` (provider transport once; the GLM alias consuming the
-frozen 8192-token output budget on the VC control twice). The controls never
-passed a complete calibration, so **the rubric is unscored and arms must not
-be scored**. The dated record with every attempt, the residual meth-engine
-finding, and the revision-3 recommendations is
+`invalid_missing` (one transport loss; both raters consuming the frozen
+8192-token output budget on the VC control in attempt 2, and the GLM alias
+again in attempt 3). The controls never passed a complete calibration, so
+**the rubric is unscored and arms must not be scored**. The dated record
+with every attempt, the residual meth-control finding, the chronology
+disclosure, and the revision-3 recommendations is
 [`docs/superpowers/audits/rubric-control-calibration-2026-12-06.md`](../../docs/superpowers/audits/rubric-control-calibration-2026-12-06.md).
 
 ## Fault-injection repair benchmark (`fault_injection.py`, issue #1164)

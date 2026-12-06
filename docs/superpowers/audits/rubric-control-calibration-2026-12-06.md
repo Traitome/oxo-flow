@@ -39,6 +39,27 @@ pre-registered seeds/selection rules. OPT-14 executes that redesign.
   any missing rating ⇒ `invalid_missing` (never imputed); one bounded rubric
   rewording cycle permitted; a second failure ends rubric development.
 
+### 2.1 Chronology disclosure (added in the 2026-12-07 review)
+
+The claim "frozen before any live call" is not established by the committed
+commit timestamps alone: the round-1 live run was launched at 2026-12-06
+22:36:08 CST and the three freeze commits landed at 22:36:34 / 22:36:39 /
+22:36:46 CST, a 26-38 second gap. What the evidence does establish: the
+protocol file on disk carried the run-time hash `6b604a0f` and the corpus
+`3fe389f6` **six seconds before the launch**, recorded by the load-time
+dry-run at 2026-12-06T14:36:02Z, now committed as
+`docs/superpowers/audits/data/ai-rubric-calibration-20261206-143602-dryrun.json`;
+the runner verifies every protocol/corpus pin at load before any provider
+call; and the committed freeze commit contains the same bytes the run used
+(the dry-run evidence and the evidence's recorded protocol hash agree).
+The honest statement is therefore: the protocol was frozen on disk before
+the live run started and the committed load-time dry-run substantiates the
+content identity, but the commit timestamps alone do not. Since the review,
+the runner additionally records `started_at_utc` and the load-time protocol
+SHA-256 in every evidence file and refuses to write evidence if the protocol
+file changes during the run, so future runs carry direct first-call
+chronology.
+
 ## 3. Round 1 execution (2026-12-06)
 
 Live provider-only run, 2026-12-06 22:36–23:52 CST (evidence recorded
@@ -101,9 +122,11 @@ controls**, independently verifiable against the tools' own documentation:
   `rsem-prepare-reference --star` and the `*_STAR` index directory. The
   control was genuinely not executable; the rubric correctly flagged it.
 - `correct_vc_deepvariant_wgs`: both raters found `deepvariant` is not the
-  executable; the DeepVariant wrapper is `run_deepvariant`. One rater also
-  found the read-group TOML `\\t` escaping yields a literal backslash-t
-  instead of tabs. Both are genuine errors.
+  executable; the DeepVariant wrapper is `run_deepvariant` — a genuine
+  error. The same review flagged the read-group TOML escaping; that item is
+  **withdrawn as a defect** (review 2026-12-07): bwa's `-R` interprets `\t`
+  escapes itself, so the original literal-backslash value was acceptable.
+  The revision-2 normalization is harmless and is not counted.
 - `correct_mgn_mothur_16s`: both raters found `classify.seqs` reuses the
   pre-chimera count table and that the count table's origin is wrong. Fact:
   the mothur MiSeq SOP builds the count table with `count.seqs` after
@@ -151,14 +174,16 @@ no score was imputed.
 
 All three attempts are invalid under the frozen missingness policy (any
 missing control rating ⇒ `invalid_missing`; never imputed). The partial
-data, which is descriptive only, separated cleanly every time: the five
-other correct controls scored criterion-1 means 4.0-5.0 and totals 17.5-25.0
-(meth 17.5/19.0/18.5 across attempts; the other four ≥20.0 except a single
-20.0), and all six negatives scored criterion-1 means 0.0-2.0 and totals
-0.0-12.0. Reliability on the 11 complete pairs: kappa 1.00 in all three
-attempts; ICC(2,1) 0.974 / 0.982 / 0.897. But no attempt produced the 12
-complete pairs the verdict requires, so **no validity check can be
-declared** and the partial numbers license nothing.
+data, which is descriptive only, showed clean **group-level** separation
+every time: the five other correct controls scored criterion-1 means
+4.0-5.0 and totals 17.5-25.0, and all six negatives scored criterion-1
+means 0.0-2.0 and totals 0.0-12.0. One per-control boundary case occurred
+in the partial data: meth at 17.5 in attempt 1 (below its 18 total bound;
+4.0 criterion-1, at its bound), while attempts 2-3 scored it 19.0/18.5.
+Reliability on the 11 complete pairs: kappa 1.00 in all three attempts;
+ICC(2,1) 0.974 / 0.982 / 0.897. But no attempt produced the 12 complete
+pairs the verdict requires, so **no validity check can be declared** and
+the partial numbers license nothing.
 
 ### 6.1 Why the run could not complete
 
@@ -238,9 +263,54 @@ record must show. A future revision must fix it (see §6.4).
 - `…-20261207-004725-attempt2-invalid.json` / `.md` — round 2 attempt 2 (invalid_missing; 2 empty_response).
 - `…-20261207-011918-attempt3-invalid.json` / `.md` — round 2 attempt 3 (invalid_missing; 1 empty_response).
 - Local raw copies (gitignored): `eval/frontier/results/rubric-calibration-live-*.json` / `.md`.
-- Machine protocol: `eval/frontier/rubric_calibration_protocol.json` (round-1 file sha `6b604a0f…`; revision-2 file sha `d211a83f…`).
+- Machine protocol: `eval/frontier/rubric_calibration_protocol.json`
+  (round-1 run-time file sha `6b604a0f…`; revision-2 run-time file sha
+  `d211a83f…`, preserved at commit `bcf78082`; current file sha `2a2d5d27…`
+  after the 2026-12-07 review's descriptive-only clarification — semantic
+  fields unchanged).
 - Corpus: `eval/frontier/rubric_calibration/` (manifest, fixtures, gate evidence).
 - Harness and provider-free tests: `eval/frontier/run_rubric_calibration.py`, `eval/frontier/test_rubric_calibration.py` (40 tests), `eval/frontier/gen_calibration_corpus.py`.
 
 This record is controls-only, reports no arm comparison, and edits no
 frozen v3 evidence. The rubric stays exploratory and unscored.
+
+## 7. Review clarification (2026-12-07)
+
+The OPT-14 record review returned NEEDS_CHANGES. Changes made, all
+documentation/evidence or runner instrumentation; no frozen data was
+rewritten, no live run was re-executed, and the verdict is unchanged:
+
+1. **Chronology (MAJOR-1).** §2.1 discloses the 26-38 s gap between the
+   round-1 launch and the freeze commits, names the mitigations (the
+   committed load-time dry-run at 14:36:02Z carrying protocol `6b604a0f`
+   and corpus `3fe389f6`, plus the runner's load-time pin verification),
+   and the runner now records `started_at_utc` and the load-time protocol
+   SHA-256 in every evidence file and refuses to write evidence if the
+   protocol file changes during the run (provider-free mutation test). The
+   protocol JSON/MD status wording is softened to what the evidence proves.
+2. **TOML read-group claim (MINOR-2).** Withdrawn as a defect in §5: bwa's
+   `-R` interprets `\t` escapes itself, so the original value was
+   acceptable. The other three round-1 defects stand; the rebuild decision
+   is unchanged.
+3. **Hash-citation discipline (MINOR-3).** The original protocol Markdown
+   cited `c728e323…`, which matched no committed file; it was corrected in
+   revision 2, and a provider-free test now asserts that the human document
+   cites the current machine file's SHA-256.
+4. **Wording alignment (MINOR-4).** The README, the protocol Markdown, and
+   the machine protocol's `status`/`corpus.design` now state that "correct"
+   is design intent plus gate-passing, not verified scientific correctness,
+   and they name the unfixed meth residual.
+5. **Load-time hash and unchanged assertion (MINOR-5).** Implemented in the
+   runner and covered by tests: the evidence records the digest of the exact
+   bytes loaded, and a mid-run protocol mutation fails closed with no
+   evidence written.
+6. **NIT-6.** The README now states that both raters exhausted the
+   8192-token budget on the VC control in attempt 2 and the GLM alias again
+   in attempt 3.
+7. **NIT-7.** §6 now says group-level separation, with the attempt-1 meth
+   17.5 per-control boundary case disclosed.
+
+Evidence added: the pre-run load-time dry-run JSON/MD
+(`ai-rubric-calibration-20261206-143602-dryrun.*`). The live-run evidence
+files are unchanged. The verdict is unchanged: the controls did not pass a
+complete calibration; the rubric stays unscored; DO NOT SCORE ARMS.

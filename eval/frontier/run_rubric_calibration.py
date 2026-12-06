@@ -66,6 +66,7 @@ and the reliability statistics in ``rubric_stats.py`` (reused, not retyped).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -231,17 +232,28 @@ def creds_from_provider_env(path: Path) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def load_protocol(path: Path) -> dict:
-    """Load and validate the frozen calibration protocol JSON.
+def load_protocol_with_digest(path: Path) -> tuple[dict, str]:
+    """Load and validate the protocol; return (payload, sha256 of the parsed bytes).
+
+    The digest is computed over the EXACT bytes that were parsed, so the
+    caller can record the load-time identity of the protocol and assert it is
+    unchanged before writing evidence (a mid-run edit must not silently
+    produce evidence attributed to a different protocol).
 
     Fails closed when the format is unknown, when any threshold/floor/seed
-    drifts from the code-pinned constants, when the pinned corpus-manifest
-    hash does not match the file on disk, or when the iteration counter
-    exceeds the bounded one-rewording budget.
+    drifts from the code-pinned constants, or when the iteration counters
+    exceed the bounded budgets.
     """
     try:
-        payload = json.loads(Path(path).read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = Path(path).read_bytes()
+    except OSError as exc:
+        raise CalibrationError(
+            f"cannot read protocol {Path(path).name}: {exc}"
+        ) from exc
+    digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
         raise CalibrationError(
             f"cannot read protocol {Path(path).name}: {exc}"
         ) from exc
@@ -324,7 +336,12 @@ def load_protocol(path: Path) -> dict:
         raise CalibrationError("protocol corpus.sha256 must pin the corpus manifest hash")
     if not isinstance(corpus_path, str) or not corpus_path.strip():
         raise CalibrationError("protocol corpus.path must name the corpus manifest")
-    return payload
+    return payload, digest
+
+
+def load_protocol(path: Path) -> dict:
+    """Payload-only loader (kept for existing call sites and tests)."""
+    return load_protocol_with_digest(path)[0]
 
 
 def verify_protocol_pins(protocol_payload: dict, controls_path: Path) -> None:
@@ -689,7 +706,9 @@ def run_calibration(
     ``not_executed_dry_run``.
     """
     call = call or protocol.rater_call
-    protocol_payload = load_protocol(protocol_path)
+    protocol_path = Path(protocol_path)
+    protocol_payload, protocol_sha_at_load = load_protocol_with_digest(protocol_path)
+    started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     controls_path = Path(controls_path)
     verify_protocol_pins(protocol_payload, controls_path)
     controls = sample.load_control_corpus(controls_path)
@@ -722,8 +741,11 @@ def run_calibration(
     if dry_run:
         evidence = _evidence_skeleton(
             protocol_payload, protocol_path, controls_path, controls,
-            prompts, plan, dry_run=True,
+            prompts, plan,
+            protocol_sha=protocol_sha_at_load, started_at=started_at,
+            dry_run=True,
         )
+        _assert_protocol_unchanged(protocol_path, protocol_sha_at_load)
         return protocol.sanitize_payload(evidence, None)
 
     if creds is None:
@@ -763,7 +785,9 @@ def run_calibration(
 
     evidence = _evidence_skeleton(
         protocol_payload, protocol_path, controls_path, controls,
-        prompts, plan, dry_run=False,
+        prompts, plan,
+        protocol_sha=protocol_sha_at_load, started_at=started_at,
+        dry_run=False,
     )
     evidence.update({
         "rubric_status": "executed",
@@ -800,7 +824,23 @@ def run_calibration(
         },
         "usage": {"controls": _usage_totals(records)},
     })
+    _assert_protocol_unchanged(protocol_path, protocol_sha_at_load)
     return protocol.sanitize_payload(evidence, creds)
+
+
+def _assert_protocol_unchanged(path: Path, expected: str) -> None:
+    """Fail closed when the protocol file changed during the run.
+
+    The load-time digest is recorded in the evidence; a mid-run edit must
+    never yield evidence attributed to a protocol whose bytes differ from
+    the ones that were loaded and validated.
+    """
+    actual = run_eval.sha256_file(path)
+    if actual != expected:
+        raise CalibrationError(
+            f"protocol {Path(path).name} changed during the run "
+            f"({expected} != {actual}); refusing to write evidence"
+        )
 
 
 def _count_categories(missing: list[dict]) -> dict:
@@ -819,9 +859,16 @@ def _evidence_skeleton(
     prompts: dict,
     plan: dict,
     *,
+    protocol_sha: str,
+    started_at: str,
     dry_run: bool,
 ) -> dict:
-    """The evidence fields shared by the live and dry-run modes."""
+    """The evidence fields shared by the live and dry-run modes.
+
+    ``protocol_sha`` and ``started_at`` are captured at protocol LOAD time
+    (before any provider call), not at evidence-writing time, so the record
+    substantiates which protocol bytes the run started from.
+    """
     verdict = {
         "outcome": "not_executed_dry_run",
         "do_not_score_arms": True,
@@ -836,10 +883,12 @@ def _evidence_skeleton(
         "label": "rubric control calibration (exploratory; controls only)",
         "analysis_label": "exploratory",
         "run_mode": "dry_run" if dry_run else "live",
+        "started_at_utc": started_at,
         "recorded_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "protocol": {
             "file": Path(protocol_path).name,
-            "sha256": run_eval.sha256_file(protocol_path),
+            "sha256": protocol_sha,
+            "sha256_captured_at_load": True,
             "created": protocol_payload.get("created"),
             "plan_reference": protocol_payload.get("plan_reference"),
             "issue": protocol_payload.get("issue"),
@@ -909,6 +958,8 @@ def render_markdown(evidence: dict) -> str:
         "# Rubric control calibration (exploratory; controls only)",
         "",
         f"- Run mode: `{evidence['run_mode']}`",
+        f"- Started: {evidence.get('started_at_utc')} (protocol SHA-256 "
+        "captured at load time)",
         f"- Recorded: {evidence['recorded_at_utc']}",
         f"- Format: `{evidence['format']}`",
         f"- Protocol: `{protocol_block['file']}` "
