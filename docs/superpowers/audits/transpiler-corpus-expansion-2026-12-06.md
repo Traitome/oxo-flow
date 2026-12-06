@@ -136,6 +136,18 @@ Before → after (declared artifact):
 | 2026-11-29 (previous snapshot) | 27 | 8 | 8 | 0 | 19 |
 | 2026-12-06 (this campaign) | 53 | 23 | 23 | 0 | 30 |
 
+**Release-binary cross-check (2026-12-07).** The maintainer brief asked for
+the declared run against a release build. The same harness was re-run over
+the same 53 fixtures with `cargo build --release -p oxo-flow-cli` output
+(`target/release/oxo-flow`, `oxo-flow 0.32.0`, sha-256 `07fd8e8a11d9a201cbcc8f4227c1628104fae5f3a5fa551c500b6d1088d7ee36`), built from the same
+commit as the debug binary (`git diff HEAD -- crates/` empty). Result:
+**MATCHED 23 / DRIFTED 0 / IMPORTER-REJECTED 30 / NOT-ATTEMPTED 0** —
+identical to the debug-build snapshot the claims gate binds
+(`import-declared-equivalence-2026-12-06.json`), so the committed
+measurement is not a debug-build artifact. Release log:
+`data/transpiler-corpus-expansion-2026-12-06/declared-run-release.log`
+(sanitized like the other evidence).
+
 New supported fixtures (15): `nfcore_samtools_flagstat.ok.nf`,
 `nfcore_bcftools_chain.ok.nf` (two-stage emit chain), `nfcore_stub_env.ok.nf`
 (stub/env/retry/maxRetries), `nfcore_hpc_modules.ok.nf`
@@ -258,6 +270,18 @@ Harness: `scripts/import-execution-equivalence.sh` +
 `scripts/import_execution_equivalence_run.py` (unchanged contract; additive
 planted inputs; the wrapper's `mktemp` line now honors `$TMPDIR` — §3).
 Enumerates all 23 supported fixtures; verdicts per the §4 criterion.
+
+### Tools manifest (this host, pinned)
+
+| tool | version | provenance | used for |
+| :--- | :--- | :--- | :--- |
+| oxo-flow | 0.32.0 (debug `3f64fb5f…`, release `07fd8e8a…`) | built from base commit `51940454` + fixtures/docs-only delta | both arms' IMPORTED side; declared harness |
+| Nextflow | 26.10.7 build 0 | `brew install nextflow` | SOURCE arm of the `.nf` fixtures |
+| Snakemake | 9.27.2 | `brew install snakemake` | SOURCE arm of the `.smk` fixtures |
+| samtools | 1.25 / htslib 1.25 | `brew install samtools` | host tool for the samtools-view-header pair; also inside the pinned image |
+| Docker | server 29.5.2 (linux/arm64 host; amd64 images under Rosetta) | Docker Desktop | pinned-image arm of `nextflow/nfcore_faidx.ok.nf` |
+| awk | BSD awk 20200816 | macOS system | `posix_stats` shell (D4 host-sensitivity note, §6) |
+| Python | 3.12.4 (stdlib `tomllib`) | system | both harness runners |
 
 Headline (final campaign, this host; the strict `--require-executed` re-run reproduces it with `strict_rc=0`):
 
