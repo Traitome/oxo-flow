@@ -2615,6 +2615,12 @@ the remote host's controls.
   descriptors (a tenant-planted `.run-home`/`.run-tmp` symlink, or a
   userns predecessor replacing the whole workdir with a symlink, refuses
   the spawn instead of redirecting a root chown);
+- every ROOT-side READ from the run workdir refuses terminal symlinks and
+  symlinked parent directories (the `.exit-code` wrapper is
+  noclobber-protected too): the log/status/diagnostics/AI/chat endpoints
+  and the checkpoint loader read with `symlink_metadata` + `O_NOFOLLOW`,
+  so a planted `execution.log` or `checkpoint.json` symlink is never
+  followed for the run owner;
 - every ROOT-side write into the run workdir refuses terminal symlinks:
   the `.exit-code` wrapper writes under `set -C` (noclobber refuses an
   existing file or symlink), `execution.log` is created/appended with
@@ -2627,7 +2633,12 @@ the remote host's controls.
 - already-open inherited file descriptors (the execution-log handle) stay
   writable by the run;
 - the uid pool has no `/etc/passwd` entries (tools show numeric owners);
-  non-file NSS backends are not consulted by the collision check.
+  non-file NSS backends are not consulted by the collision check;
+- **host assumption**: `fs.protected_hardlinks=1` (the default on
+  mainstream distributions) is required so a tenant cannot create a hard
+  link to a file it does not own inside its workdir; the engine's
+  symlink-refusing reads and writes do not cover hardlinked victims that
+  the host lets the tenant create.
 
 ## Cluster Connections & Remote Execution
 

@@ -1808,9 +1808,9 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
         // bail if it exists as a non-regular file. This gate must precede the
         // line-count read below, which would itself block on a writer-less
         // FIFO (issue #1520 OPT-05).
-        if tokio::fs::metadata(workdir.join("metrics.jsonl"))
+        if tokio::fs::symlink_metadata(workdir.join("metrics.jsonl"))
             .await
-            .map(|m| !m.is_file())
+            .map(|m| !m.is_file() || m.file_type().is_symlink())
             .unwrap_or(false)
         {
             warn!(
@@ -1829,12 +1829,26 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
         // which sends the first append straight down the bounded trim path
         // (newest MAX_METRICS_LINES lines inside the window) instead.
         let metrics_path = workdir.join("metrics.jsonl");
-        let mut metrics_lines: usize = match tokio::fs::metadata(&metrics_path).await {
+        let mut metrics_lines: usize = match tokio::fs::symlink_metadata(&metrics_path).await {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => 0,
             Ok(meta) if meta.len() > METRICS_WINDOW_BYTES => MAX_METRICS_LINES,
-            _ => tokio::fs::read_to_string(&metrics_path)
+            _ => {
+                let path_for_read = metrics_path.clone();
+                let content = tokio::task::spawn_blocking(move || {
+                    use std::io::Read as _;
+                    let mut text = String::new();
+                    match open_read_nofollow(&path_for_read) {
+                        Ok(file) => {
+                            let _ = file.take(METRICS_WINDOW_BYTES).read_to_string(&mut text);
+                        }
+                        Err(_) => return String::new(),
+                    }
+                    text
+                })
                 .await
-                .map(|content| content.lines().count())
-                .unwrap_or(0),
+                .unwrap_or_default();
+                content.lines().count()
+            }
         };
         loop {
             ticker.tick().await;
@@ -1928,10 +1942,11 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
     // pre-planted oversized regular file at metrics.jsonl must not be
     // buffered whole here. The METRICS_WINDOW_BYTES tail window is far
     // larger than MAX_METRICS_LINES sample lines (~90 B each) can occupy, so
-    // the newest MAX_METRICS_LINES are always inside it; a non-regular file
-    // was already screened out by the gate above, and read_tail_bounded also
-    // gates on is_regular_file. Reuses the existing bounded tail reader (no
-    // retype).
+    // the newest MAX_METRICS_LINES are always inside it. A non-regular file
+    // (FIFO/socket/device) or a symlink was already screened out by the
+    // symlink_metadata gate above; the shared web tail reader additionally
+    // refuses a symlinked leaf and a symlinked parent (issue #1520 third
+    // delta). The rewrite below opens O_NOFOLLOW for the same reason.
     let content = checkpoint_status::read_tail_bounded(&path, METRICS_WINDOW_BYTES);
     let mut lines: Vec<&str> = content.lines().collect();
     lines.push(line);

@@ -43,13 +43,37 @@ fn recorded_timing(record: Option<&RuleRunRecord>) -> (Option<String>, Option<u6
 /// the typed core error. `Path::exists` is what separates the two: a missing
 /// path (or broken symlink) is "no checkpoint yet", while a pre-planted FIFO/
 /// socket/device exists and is refused by the stat-first reader, never opened.
+/// True when `path`'s immediate parent is a real directory (never a
+/// symlink). The web's root-side readers gate on this because a rule can
+/// replace its workdir tree (the parent of every workdir file) with
+/// symlinks in any mode where it runs as the server uid; `O_NOFOLLOW` only
+/// refuses the TERMINAL component (issue #1520 third delta).
+fn parent_dir_is_real(path: &Path) -> bool {
+    path.parent()
+        .map(|p| {
+            std::fs::symlink_metadata(p)
+                .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
 fn load_checkpoint(run_dir: &Path) -> oxo_flow_core::Result<CheckpointState> {
     let path = CheckpointState::default_path(run_dir);
+    if !parent_dir_is_real(&path) {
+        // The workdir itself is a symlink (or missing): treat the
+        // checkpoint as untrusted/absent rather than reading through it.
+        return Ok(CheckpointState::new());
+    }
     if !path.exists() {
         // Nothing has been written yet (run not started): empty status, 200.
         return Ok(CheckpointState::new());
     }
-    CheckpointState::load_from_file(&path)
+    // Refuse a terminal symlink (issue #1520 third delta): the web server
+    // reads checkpoints out of tenant-writable run workdirs, and following
+    // a planted `checkpoint.json ->` victim would surface another run's
+    // data to the requesting owner. The CLI keeps the following loader.
+    CheckpointState::load_from_file_nofollow(&path)
 }
 
 /// Derive node statuses from the run's checkpoint file.
@@ -1231,7 +1255,11 @@ mod aggregation_tests {
 pub fn load_benchmarks(
     run_dir: &Path,
 ) -> BTreeMap<String, oxo_flow_core::executor::checkpoint::BenchmarkRecord> {
-    CheckpointState::load_from_file(&CheckpointState::default_path(run_dir))
+    let path = CheckpointState::default_path(run_dir);
+    if !parent_dir_is_real(&path) {
+        return BTreeMap::new();
+    }
+    CheckpointState::load_from_file_nofollow(&path)
         .map(|ck| ck.benchmarks)
         .unwrap_or_default()
 }
@@ -1260,10 +1288,12 @@ pub fn load_metrics_bounded(run_dir: &Path, max_bytes: u64) -> Vec<serde_json::V
 /// window would miss them in a long log. The window ends on a whole line.
 /// A missing, unreadable, or non-regular file yields an empty string.
 pub fn read_head_bounded(path: &Path, max_bytes: u64) -> String {
-    if !oxo_flow_core::result::is_regular_file(path) {
+    // symlink_metadata + O_NOFOLLOW + parent gate: the workdir is
+    // tenant-writable (issue #1520 third delta).
+    if !parent_dir_is_real(path) || !oxo_flow_core::result::is_regular_file_nofollow(path) {
         return String::new();
     }
-    let Ok(file) = std::fs::File::open(path) else {
+    let Ok(file) = oxo_flow_core::result::open_read_nofollow(path) else {
         return String::new();
     };
     let mut content = String::new();
@@ -1297,5 +1327,14 @@ pub fn read_head_bounded(path: &Path, max_bytes: u64) -> String {
 /// windows) share one stat-first bounded read instead of retyping it. The
 /// web call sites keep this name.
 pub fn read_tail_bounded(path: &Path, max_bytes: u64) -> String {
-    oxo_flow_core::result::read_tail_bounded(path, max_bytes)
+    // The web wrapper is used ONLY by root-side readers of the
+    // tenant-writable workdir (log windows, diagnostics, AI/chat context,
+    // metrics), so it selects the no-follow variant and gates the parent
+    // directory too; the CLI's `oxo_flow_core::result::read_tail_bounded`
+    // keeps following symlinks for ordinary user input (issue #1520 third
+    // delta).
+    if !parent_dir_is_real(path) {
+        return String::new();
+    }
+    oxo_flow_core::result::read_tail_bounded_nofollow(path, max_bytes)
 }

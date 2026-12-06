@@ -354,6 +354,31 @@ its workdir and have the ROOT server follow them on the next write:
 - the SSE log TAILER read `execution.log` through `File::open`; it now
   gates on `symlink_metadata` and opens `O_NOFOLLOW`.
 
+**Delta review 2 (same day): root-side workdir READS (FIXED).** The
+symmetric read side: `GET /api/runs/{id}/logs` stat'ed with following
+`metadata` and read through a following `File::open`; diagnostics, the
+AI-status context, and chat tools shared the same bounded-tail reader; the
+web checkpoint loader (status/DAG/instances/repair/ga4gh/node-tail) read
+`checkpoint.json` with a following stat/open. A rule could plant
+`execution.log` or `checkpoint.json` as a symlink to `/etc/shadow` or
+another tenant's checkpoint, and the root server would return the target's
+bytes to the run OWNER. Fix, deliberately surgical: dedicated no-follow
+variants were added to the shared readers (`is_regular_file_nofollow`,
+`open_read_nofollow`, `read_tail_bounded_nofollow`,
+`CheckpointState::load_from_file_nofollow` via a caller-supplied
+`CheckpointReadPolicy`, `read_sidecar_nofollow` /
+`resolve_full_tail_nofollow`) and the WEB callers switched to them, with
+symlink_metadata gates on the leaf AND its parent directory (O_NOFOLLOW
+only refuses the terminal component). The CLI keeps the historical
+following semantics — refusing symlinked inputs engine-wide would be an
+unrelated behavior regression. The same pass gated the apply-repair
+`.oxo-flow` staging directory (real directories only; the atomic rename
+never follows the final component) and the sampler's startup line count
+(`symlink_metadata` + O_NOFOLLOW read).
+Host assumption named in the residuals: `fs.protected_hardlinks=1` (the
+default) so a tenant cannot hardlink a victim it does not own into its
+workdir; the symlink refusals do not cover host-permitted hardlinks.
+
 The adversarial suite gained three legs: (D) a rule plants
 `.exit-code -> tenant B victim`, exits 0 — the wrapper refuses, B's file
 is byte-identical and the planted symlink survives; (E) a rule plants
@@ -400,6 +425,8 @@ including the new legs:
 | Symlinked `.exit-code` (root wrapper) | `refused=true victim_unchanged=true` |
 | Symlinked `execution.log` (root open on retry) | `retry_refused=true victim_unchanged=true` |
 | Symlinked `metrics.jsonl` (root sampler) | `refused=true victim_unchanged=true` |
+| Symlinked `execution.log` read via `GET /api/runs/{id}/logs` | victim bytes NOT returned |
+| Symlinked `checkpoint.json` read via `GET /api/runs/{id}/status` | victim marker NOT surfaced; structured 400 |
 | Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
 
 An INTERIM post-remediation run

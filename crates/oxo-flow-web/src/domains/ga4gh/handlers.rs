@@ -554,7 +554,9 @@ async fn build_run_log(
     let started_at = run.started_at.clone();
     let wd_for_exit = workdir.clone();
     let (selected, wrapper_exit) = exec_handlers::blocking_checkpoint_io(move || {
-        let cp = oxo_flow_core::executor::CheckpointState::load_from_file(&checkpoint)?;
+        // Web root-side read of a tenant-writable workdir: refuse a
+        // symlinked checkpoint (issue #1520 third delta).
+        let cp = oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(&checkpoint)?;
         let pick = service::select_run_log_node(&cp.rule_runs);
         let sidecar_workdir =
             oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(&cp, Some(&checkpoint));

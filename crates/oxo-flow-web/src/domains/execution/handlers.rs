@@ -2127,11 +2127,23 @@ pub async fn get_run_logs(
     const MAX_LOG_ENDPOINT_BYTES: u64 = 8 * 1024 * 1024;
     let log_content = match run.workdir.as_ref() {
         Some(wd) => {
-            let log_path = std::path::PathBuf::from(wd).join("execution.log");
+            let workdir_path = std::path::PathBuf::from(wd);
             tokio::task::spawn_blocking(move || {
-                match std::fs::metadata(&log_path)
+                // The workdir is tenant-writable: gate the workdir itself
+                // and the log leaf with symlink_metadata (O_NOFOLLOW covers
+                // the terminal component, the gate covers the parent), so a
+                // planted `execution.log ->` victim is never read for the
+                // run owner (issue #1520 third delta).
+                let workdir_ok = std::fs::symlink_metadata(&workdir_path)
+                    .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                    .unwrap_or(false);
+                if !workdir_ok {
+                    return "No execution log available.".to_string();
+                }
+                let log_path = workdir_path.join("execution.log");
+                match std::fs::symlink_metadata(&log_path)
                     .ok()
-                    .filter(|m| m.is_file())
+                    .filter(|m| m.is_file() && !m.file_type().is_symlink())
                     .map(|m| m.len())
                 {
                     Some(len) if len > MAX_LOG_ENDPOINT_BYTES => {
@@ -2261,10 +2273,36 @@ pub async fn get_node_tail(
             "Run has no workdir".into(),
         )
     })?;
+    // The workdir is tenant-writable: gate it and the checkpoint leaf with
+    // symlink_metadata so a planted `checkpoint.json ->` victim is never
+    // read for the run owner (issue #1520 third delta).
+    if !std::fs::symlink_metadata(std::path::Path::new(&workdir))
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CHECKPOINT",
+            "run workdir is a symlink or not a directory; refusing to read through it".into(),
+        ));
+    }
     // Same default checkpoint path the provenance-verify endpoint resolves.
     let checkpoint = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join("checkpoint.json");
+    if std::fs::symlink_metadata(&checkpoint)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CHECKPOINT",
+            format!(
+                "checkpoint path {} is a symlink; refusing to read it through the link",
+                checkpoint.display()
+            ),
+        ));
+    }
     if !checkpoint.exists() {
         return Err(err(
             StatusCode::NOT_FOUND,
@@ -2278,7 +2316,7 @@ pub async fn get_node_tail(
     let rule_for_closure = rule.clone();
     let result = blocking_checkpoint_io(move || -> oxo_flow_core::Result<NodeTailOutcome> {
         let rule = rule_for_closure;
-        let cp = oxo_flow_core::executor::CheckpointState::load_from_file(&checkpoint)?;
+        let cp = oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(&checkpoint)?;
         let Some(record) = cp.rule_runs.get(&rule) else {
             // Not an untrustworthy checkpoint — the rule simply has no
             // execution record (never ran, or the name does not match an
@@ -2292,12 +2330,14 @@ pub async fn get_node_tail(
         let sidecar_workdir =
             oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(&cp, Some(&checkpoint));
         let resolved = match (&sidecar_workdir, sidecar) {
-            (Some(dir), Some(rel)) => oxo_flow_core::executor::rule_logs::resolve_full_tail(
-                dir,
-                inline,
-                Some(rel),
-                sidecar_bytes,
-            ),
+            (Some(dir), Some(rel)) => {
+                oxo_flow_core::executor::rule_logs::resolve_full_tail_nofollow(
+                    dir,
+                    inline,
+                    Some(rel),
+                    sidecar_bytes,
+                )
+            }
             // No derivable workdir (foreign checkpoint layout): the sidecar
             // cannot be trusted to be what the record says — same verdict
             // the CLI report renders for this shape.
@@ -4656,16 +4696,40 @@ pub async fn apply_repair_run(
     let patch_path = std::path::Path::new(&workdir)
         .join(".oxo-flow")
         .join(format!("reviewed-repair-{new_run_id}.oxoflow"));
-    if let Some(parent) = patch_path.parent()
-        && let Err(e) = tokio::fs::create_dir_all(parent).await
-    {
-        tracing::error!("Could not ensure {} exists: {e}", parent.display());
+    // The reused workdir is tenant-writable: stage the patch only through
+    // REAL directories (issue #1520 third delta). A planted
+    // `.oxo-flow -> /etc` would redirect this root-side write; a planted
+    // symlink at the final path is replaced by the atomic rename, which
+    // never follows the terminal component.
+    let workdir_path = std::path::Path::new(&workdir);
+    let workdir_ok = std::fs::symlink_metadata(workdir_path)
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false);
+    let staging_dir = workdir_path.join(".oxo-flow");
+    let staging_ok = workdir_ok
+        && match std::fs::create_dir(&staging_dir) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => true,
+            Err(e) => {
+                tracing::error!("Could not ensure {} exists: {e}", staging_dir.display());
+                false
+            }
+        }
+        && std::fs::symlink_metadata(&staging_dir)
+            .map(|m| m.is_dir() && !m.file_type().is_symlink())
+            .unwrap_or(false);
+    if !staging_ok {
+        tracing::error!(
+            "Refusing to stage the reviewed patch for run {new_run_id}: the workdir or its              .oxo-flow directory is a symlink, not a directory, or unusable"
+        );
         release_spawn_budget(backend.as_ref(), &new_run_id).await;
         let _ = backend.delete_run(&new_run_id).await;
         return Err(err(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_REQUEST,
             "RUN_ERROR",
-            format!("Failed to prepare patch staging directory for run {new_run_id}"),
+            format!(
+                "Refusing to stage the reviewed patch for run {new_run_id}: the workdir or its                  .oxo-flow staging directory is a symlink or not a directory"
+            ),
         ));
     }
     if let Err(e) = write_run_source_atomic(patch_path.clone(), req.patch.clone()).await {

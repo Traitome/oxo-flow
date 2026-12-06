@@ -265,16 +265,63 @@ pub fn read_sidecar(
     expected_bytes: Option<u64>,
     cap_bytes: u64,
 ) -> TailRead {
+    read_sidecar_impl(workdir, rel_path, expected_bytes, cap_bytes, false)
+}
+
+/// [`read_sidecar`] with a terminal-symlink refusal (issue #1520 third
+/// delta): the web server reads sidecars out of a tenant-writable workdir
+/// and must not follow a planted symlink. The CLI keeps the following
+/// [`read_sidecar`] for ordinary user input.
+pub fn read_sidecar_nofollow(
+    workdir: &Path,
+    rel_path: &str,
+    expected_bytes: Option<u64>,
+    cap_bytes: u64,
+) -> TailRead {
+    read_sidecar_impl(workdir, rel_path, expected_bytes, cap_bytes, true)
+}
+
+fn read_sidecar_impl(
+    workdir: &Path,
+    rel_path: &str,
+    expected_bytes: Option<u64>,
+    cap_bytes: u64,
+    nofollow: bool,
+) -> TailRead {
     if !is_valid_sidecar_ref(rel_path) {
         return TailRead::Unknown;
     }
     let path = workdir.join(rel_path);
     // Stat before opening, same as the checkpoint loader (OPT-05): one stat
     // serves the regular-file predicate and both size checks. A metadata
-    // error (missing / unreadable) is Unknown.
-    let Ok(meta) = std::fs::metadata(&path) else {
+    // error (missing / unreadable) is Unknown. The no-follow variant refuses
+    // a terminal symlink AND a symlinked parent directory (the workdir tree
+    // is tenant-writable).
+    let stat = if nofollow {
+        std::fs::symlink_metadata(&path)
+    } else {
+        std::fs::metadata(&path)
+    };
+    let Ok(meta) = stat else {
         return TailRead::Unknown;
     };
+    if nofollow
+        && (meta.file_type().is_symlink()
+            || !path
+                .parent()
+                .map(|p| {
+                    std::fs::symlink_metadata(p)
+                        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false))
+    {
+        tracing::warn!(
+            path = %path.display(),
+            "refusing a symlinked rule-log sidecar or parent directory (tenant-writable workdir)"
+        );
+        return TailRead::Unknown;
+    }
     if !meta.is_file() {
         tracing::warn!(
             path = %path.display(),
@@ -304,7 +351,18 @@ pub fn read_sidecar(
         }
         _ => {}
     }
-    match std::fs::read_to_string(&path) {
+    let read = if nofollow {
+        let mut text = String::new();
+        crate::result::open_read_nofollow(&path)
+            .and_then(|mut file| {
+                use std::io::Read as _;
+                file.read_to_string(&mut text)
+            })
+            .map(|_| text)
+    } else {
+        std::fs::read_to_string(&path)
+    };
+    match read {
         Ok(content) => TailRead::Tail(content),
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "cannot read rule-log sidecar");
@@ -417,6 +475,27 @@ pub fn resolve_full_tail(
     sidecar: Option<&str>,
     sidecar_bytes: Option<u64>,
 ) -> FullTail {
+    resolve_full_tail_impl(workdir, inline, sidecar, sidecar_bytes, false)
+}
+
+/// [`resolve_full_tail`] with the sidecar read symlink-refusing (issue
+/// #1520 third delta); the web server uses this variant.
+pub fn resolve_full_tail_nofollow(
+    workdir: &Path,
+    inline: Option<&str>,
+    sidecar: Option<&str>,
+    sidecar_bytes: Option<u64>,
+) -> FullTail {
+    resolve_full_tail_impl(workdir, inline, sidecar, sidecar_bytes, true)
+}
+
+fn resolve_full_tail_impl(
+    workdir: &Path,
+    inline: Option<&str>,
+    sidecar: Option<&str>,
+    sidecar_bytes: Option<u64>,
+    nofollow: bool,
+) -> FullTail {
     match sidecar {
         None => match inline {
             Some(text) => FullTail::Inline(text.to_string()),
@@ -426,7 +505,12 @@ pub fn resolve_full_tail(
             let cap = sidecar_bytes.unwrap_or_else(|| {
                 crate::executor::checkpoint::output_tail_bytes_from_env() as u64
             });
-            match read_sidecar(workdir, rel, sidecar_bytes, cap) {
+            let read = if nofollow {
+                read_sidecar_nofollow(workdir, rel, sidecar_bytes, cap)
+            } else {
+                read_sidecar(workdir, rel, sidecar_bytes, cap)
+            };
+            match read {
                 TailRead::Tail(text) => FullTail::Sidecar(text),
                 TailRead::Unknown => FullTail::Unknown,
             }

@@ -26,6 +26,8 @@
 //! | Symlinked `.exit-code` | rule plants `-> tenant B victim file`, exits 0 | root wrapper refuses (noclobber); victim unchanged |
 //! | Symlinked `execution.log` | rule plants `-> victim file`; retry opens the log as root | retry refused; victim unchanged |
 //! | Symlinked `metrics.jsonl` | rule plants `-> victim file`; sampler ticks | sampler refuses; victim unchanged |
+//! | Symlinked `execution.log` READ | `GET /api/runs/{id}/logs` as the owner | victim bytes NOT returned |
+//! | Symlinked `checkpoint.json` READ | `GET /api/runs/{id}/status` as the owner | victim marker NOT surfaced (structured 400) |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -239,6 +241,11 @@ if [ -n "${RB01U_LOG_TARGET:-}" ]; then
   # The next spawn (retry) opens execution.log as ROOT: it must refuse.
   rm -f "$dir/execution.log" && ln -s "$RB01U_LOG_TARGET" "$dir/execution.log" || exit 1
 fi
+if [ -n "${RB01U_CHECKPOINT_TARGET:-}" ]; then
+  # The web server loads the checkpoint as ROOT on the status/diagnostics
+  # endpoints; it must refuse the planted link.
+  rm -f "$dir/checkpoint.json" && ln -s "$RB01U_CHECKPOINT_TARGET" "$dir/checkpoint.json" || exit 1
+fi
 if [ -n "${RB01U_METRICS_TARGET:-}" ]; then
   # Give the 5 s sampler at least one tick while the link exists.
   rm -f "$dir/metrics.jsonl" && ln -s "$RB01U_METRICS_TARGET" "$dir/metrics.jsonl" || exit 1
@@ -395,6 +402,28 @@ async fn post_retry(app: &axum::Router, token: &str, run_id: &str) -> (StatusCod
     )
 }
 
+/// GET a run endpoint and return the raw body text (so a test can assert a
+/// secret string is ABSENT from whatever shape the handler produced).
+async fn get_body(app: &axum::Router, token: &str, uri: &str) -> (StatusCode, String) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("router response");
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .expect("body bytes");
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
 async fn wait_terminal(run_id: &str, secs: u64) -> String {
     let pool = oxo_flow_web::infra::db::sqlite::pool();
     let deadline = Instant::now() + Duration::from_secs(secs);
@@ -475,7 +504,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -902,7 +931,8 @@ shell = "echo rb01c-probe"
     // opens the log as ROOT. O_NOFOLLOW must refuse the spawn and the
     // victim must stay intact.
     let victim_log = root.join("victim-log.txt");
-    std::fs::write(&victim_log, b"ORIGINAL").expect("write log victim");
+    let victim_log_marker = format!("VICTIM-LOG-SECRET-{}", std::process::id());
+    std::fs::write(&victim_log, &victim_log_marker).expect("write log victim");
     // SAFETY: no spawn is mid-clone.
     unsafe {
         std::env::set_var("RB01U_LOG_TARGET", &victim_log);
@@ -930,8 +960,8 @@ shell = "echo rb01c-probe"
         "a retry must refuse a symlinked execution.log (O_NOFOLLOW)"
     );
     assert_eq!(
-        std::fs::read(&victim_log).expect("victim readable"),
-        b"ORIGINAL",
+        std::fs::read_to_string(&victim_log).expect("victim readable"),
+        victim_log_marker,
         "root must not truncate a planted execution.log target"
     );
     let logplant_dir =
@@ -943,7 +973,73 @@ shell = "echo rb01c-probe"
             .is_symlink(),
         "the planted execution.log symlink must survive (never replaced)"
     );
-    eprintln!("RB01C symlink execution.log: retry_refused=true victim_unchanged=true");
+    // READ side (third delta): the owner's GET /api/runs/{id}/logs must not
+    // return the planted target's bytes.
+    let (status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{logplant_id}/logs")).await;
+    assert_eq!(status, StatusCode::OK, "logs endpoint answers 200: {body}");
+    assert!(
+        !body.contains("VICTIM-LOG-SECRET"),
+        "GET /logs must not return a planted execution.log victim's bytes: {body}"
+    );
+    assert!(
+        body.contains("No execution log available."),
+        "the symlinked log must be reported unavailable: {body}"
+    );
+    eprintln!(
+        "RB01C symlink execution.log: retry_refused=true victim_unchanged=true \
+         logs_read_refused=true"
+    );
+
+    // (4) `checkpoint.json`: the status/diagnostics endpoints load the
+    // checkpoint as ROOT; a planted symlink to a VALID victim checkpoint
+    // must be refused, not surface the victim's rule names.
+    let victim_checkpoint = root.join("victim-checkpoint.json");
+    let cp_marker = format!("victim-checkpoint-marker-{}", std::process::id());
+    {
+        let mut cp = oxo_flow_core::executor::CheckpointState::new();
+        cp.completed_rules.insert(cp_marker.clone());
+        cp.save_to_file(&victim_checkpoint)
+            .expect("write a valid victim checkpoint");
+    }
+    // SAFETY: no spawn is mid-clone.
+    unsafe { std::env::set_var("RB01U_CHECKPOINT_TARGET", &victim_checkpoint) };
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "checkpoint-symlink run accepted: {body}"
+    );
+    let cp_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(wait_terminal(&cp_id, 60).await, "completed");
+    // SAFETY: the run is terminal.
+    unsafe { std::env::remove_var("RB01U_CHECKPOINT_TARGET") };
+    let cp_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &cp_id).expect("cp run dir");
+    assert!(
+        std::fs::symlink_metadata(cp_dir.join("checkpoint.json"))
+            .expect("planted checkpoint entry")
+            .file_type()
+            .is_symlink(),
+        "the rule must have planted checkpoint.json as a symlink"
+    );
+    let (status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{cp_id}/status")).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a symlinked checkpoint must be refused with a structured error: {body}"
+    );
+    assert!(
+        !body.contains(&cp_marker),
+        "GET /status must not surface a planted checkpoint victim's data: {body}"
+    );
+    let (_status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{cp_id}/diagnostics")).await;
+    assert!(
+        !body.contains(&cp_marker),
+        "GET /diagnostics must not surface a planted checkpoint victim's data: {body}"
+    );
+    eprintln!(
+        "RB01C symlink checkpoint: status_refused=true diagnostics_refused=true \
+         victim_not_surfaced=true"
+    );
 
     // (3) `metrics.jsonl`: the sampler is a ROOT-side writer appending every
     // 5 s; a planted symlink must be refused (victim unchanged).
