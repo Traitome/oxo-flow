@@ -376,7 +376,10 @@ following semantics — refusing symlinked inputs engine-wide would be an
 unrelated behavior regression. The same pass gated the apply-repair
 `.oxo-flow` staging directory (real directories only; the atomic rename
 never follows the final component) and the sampler's startup line count
-(`symlink_metadata` + O_NOFOLLOW read).
+(`symlink_metadata` + O_NOFOLLOW read). The provenance-verify endpoint
+also gates the workdir and the checkpoint leaf before handing the path to
+its CLI subprocess (a stat-then-exec race on a live run is the documented
+residual of shell-out readers).
 Host assumption named in the residuals: `fs.protected_hardlinks=1` (the
 default) so a tenant cannot hardlink a victim it does not own into its
 workdir; the symlink refusals do not cover host-permitted hardlinks.

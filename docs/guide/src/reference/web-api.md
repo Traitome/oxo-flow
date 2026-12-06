@@ -2616,11 +2616,13 @@ the remote host's controls.
   userns predecessor replacing the whole workdir with a symlink, refuses
   the spawn instead of redirecting a root chown);
 - every ROOT-side READ from the run workdir refuses terminal symlinks and
-  symlinked parent directories (the `.exit-code` wrapper is
-  noclobber-protected too): the log/status/diagnostics/AI/chat endpoints
-  and the checkpoint loader read with `symlink_metadata` + `O_NOFOLLOW`,
-  so a planted `execution.log` or `checkpoint.json` symlink is never
-  followed for the run owner;
+  symlinked parent/workdir directories (the `.exit-code` wrapper is
+  noclobber-protected too): the log/status/diagnostics/AI/chat endpoints,
+  the checkpoint loader, the rule-log sidecars, the resolved-workflow
+  snapshot, the dry-run preview, and the provenance-verify pre-check read
+  with `symlink_metadata` + `O_NOFOLLOW`, so a planted `execution.log`,
+  `checkpoint.json`, or sidecar symlink is never followed for the run
+  owner;
 - every ROOT-side write into the run workdir refuses terminal symlinks:
   the `.exit-code` wrapper writes under `set -C` (noclobber refuses an
   existing file or symlink), `execution.log` is created/appended with
