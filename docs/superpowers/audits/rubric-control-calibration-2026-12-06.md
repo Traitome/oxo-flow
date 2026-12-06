@@ -134,7 +134,113 @@ is independently justified by the tool/SOP fact cited above, not by a rater
 score alone; the corpus is re-frozen with new hashes before round 2, and
 round 2 is a new measurement.
 
-## 6. Round 2
+## 6. Round 2 (revision-2 corpus): three incomplete attempts — FINAL VERDICT: INCOMPLETE, DO NOT SCORE ARMS
 
-Appended after the round-2 execution (see the addendum at the end of this
-record).
+Round 2 ran against the re-frozen revision-2 protocol (protocol file sha256
+`d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7`; corpus
+manifest sha256 `54af3176f944affae8b69215e850d0dc9ebe1b7577cb97ed2ab0895b60c2c66d`),
+which is unchanged from the moment it was committed before the first round-2
+call. No rubric rewording was used, no second corpus rebuild was made, and
+no score was imputed.
+
+| attempt | evidence (start stamp) | scored / slots | missing | missing detail | partial gate |
+|---|---|---|---|---|---|
+| 1 | `…20261207-001343-attempt1-invalid` | 23/24 | 1 | `correct_vc_deepvariant_wgs` / GLM, `transport_error` on all 3 transport attempts | `invalid_missing`; meth 4.0/17.5 |
+| 2 | `…20261207-004725-attempt2-invalid` | 22/24 | 2 | `correct_vc_deepvariant_wgs` / BOTH raters, `empty_response` (output=8192 twice each) | `invalid_missing`; meth 4.5/19.0 |
+| 3 | `…20261207-011918-attempt3-invalid` | 23/24 | 1 | `correct_vc_deepvariant_wgs` / GLM, `empty_response` (output=8192 twice) | `invalid_missing`; meth 4.5/18.5 |
+
+All three attempts are invalid under the frozen missingness policy (any
+missing control rating ⇒ `invalid_missing`; never imputed). The partial
+data, which is descriptive only, separated cleanly every time: the five
+other correct controls scored criterion-1 means 4.0-5.0 and totals 17.5-25.0
+(meth 17.5/19.0/18.5 across attempts; the other four ≥20.0 except a single
+20.0), and all six negatives scored criterion-1 means 0.0-2.0 and totals
+0.0-12.0. Reliability on the 11 complete pairs: kappa 1.00 in all three
+attempts; ICC(2,1) 0.974 / 0.982 / 0.897. But no attempt produced the 12
+complete pairs the verdict requires, so **no validity check can be
+declared** and the partial numbers license nothing.
+
+### 6.1 Why the run could not complete
+
+Every missing rating is the same control (`correct_vc_deepvariant_wgs`) for
+the GLM alias (and once both aliases). In attempts 2 and 3 the backend
+consumed the entire 8192-token output budget on reasoning and returned empty
+content on both content attempts — the exact `empty_response` failure mode
+the v3 appendix documented ("the thinking-style backends again spent the
+whole budget on reasoning"), for a prompt of ~1466 input tokens. GLM scored
+this control in round 1 on the shorter revision-1 fixture
+(3/3/5/4/5=20); DeepSeek scored the revision-2 fixture in attempts 1 and 3
+(22 and 18). The revision-2 VC prompt (added reference-prep rule, longer
+read-group string) appears to push the GLM alias past the frozen budget.
+
+The frozen protocol permits re-executing an invalid run only "under this
+SAME frozen protocol"; raising `max_tokens`, shortening the prompt, or
+dropping the control would be an instrument/corpus change not authorized by
+the pre-registration, and the one permitted corpus rebuild was already used
+for the round-1 defects. Three re-attempts were made and logged; a fourth
+has the same repeatable failure mechanism. **No change was made after seeing
+the round-2 data.**
+
+### 6.2 Residual control finding carried forward (not fixed post-hoc)
+
+Attempt 1's complete pairs scored the meth control 4.0/17.5: GLM
+(3/2/3/3/4=15) identified that methylKit's `methRead` requires `assembly`
+and `pipeline="methylDackel"` for MethylDackel bedGraph input (and that
+bwa-meth reference indexing is missing) — objectively verifiable defects in
+the control text; DeepSeek scored the same text 20. Because the one-rebuild
+budget was spent and changing the corpus between invalid attempts would be
+post-hoc, the control was left untouched; attempts 2-3 did not penalize it
+below the gate (19.0, 18.5), which is precisely the rater-variance risk the
+record must show. A future revision must fix it (see §6.4).
+
+### 6.3 Outcome and consequence
+
+- **The controls did not pass any complete calibration. The rubric stays
+  unscored: DO NOT SCORE ARMS.** No arm comparison is reported anywhere,
+  and none may be produced with this rubric in this campaign.
+- The rubric remains exploratory, not independent (shared
+  service/family; the endpoint reported the same served-model string for
+  both aliases, so per-alias routing is not verifiable from the response),
+  and it never replaces the deterministic layer (d).
+- Iteration accounting: round 1 failed control validity → one corpus rebuild
+  (revision 2) → three re-attempts of the invalid round-2 run, all logged.
+  Zero rubric rewordings were used (the one permitted cycle was deliberately
+  left unused because the failures were control/provider defects, not
+  wording). Per the frozen policy, **rubric development ends for this
+  campaign**; no result here is confirmatory or publication-ready, and #172
+  (gold-set human verification) remains a separate standing marker.
+- Usage across the three attempts: 82 calls, 98,503 input and 235,789
+  output tokens.
+
+### 6.4 Recommended revision 3 (not executed; for a future pre-registration)
+
+1. Fix the meth control: `methRead(..., assembly="hg38",
+   pipeline="methylDackel")`, add the `bwameth.py index` step (or document a
+   prebuilt index), and pass the declared threads through to bwameth /
+   MethylDackel.
+2. Raise the rater output budget (e.g. 16384, the project's Claude default)
+   or shorten/split the VC prompt, and run a provider feasibility probe for
+   the longest control prompt before freezing — the 8192 budget chosen in
+   v3 §17 is insufficient for this prompt on the GLM alias.
+3. Re-examine the per-control total bound: the same meth text scored
+   17.5/19.0/18.5 across three runs with a single rating at 15 vs 18, so one
+   rater's magnitude variance can flip an 18 bound. The v3 appendix's
+   group-mean rule is less variance-sensitive; if per-control bounds are
+   kept, budget more raters or treat boundary controls explicitly. This is a
+   design observation, not an excuse for the failure.
+4. Keep the frozen rubric prompt unchanged (it caught real control
+   defects), the dual reliability metrics, and the missingness policy.
+
+### 6.5 Evidence files
+
+- `docs/superpowers/audits/data/ai-rubric-calibration-20261206-223608.json` / `.md` — round 1 (fail_control_validity).
+- `…-20261207-001343-attempt1-invalid.json` / `.md` — round 2 attempt 1 (invalid_missing; 1 transport loss).
+- `…-20261207-004725-attempt2-invalid.json` / `.md` — round 2 attempt 2 (invalid_missing; 2 empty_response).
+- `…-20261207-011918-attempt3-invalid.json` / `.md` — round 2 attempt 3 (invalid_missing; 1 empty_response).
+- Local raw copies (gitignored): `eval/frontier/results/rubric-calibration-live-*.json` / `.md`.
+- Machine protocol: `eval/frontier/rubric_calibration_protocol.json` (round-1 file sha `6b604a0f…`; revision-2 file sha `d211a83f…`).
+- Corpus: `eval/frontier/rubric_calibration/` (manifest, fixtures, gate evidence).
+- Harness and provider-free tests: `eval/frontier/run_rubric_calibration.py`, `eval/frontier/test_rubric_calibration.py` (40 tests), `eval/frontier/gen_calibration_corpus.py`.
+
+This record is controls-only, reports no arm comparison, and edits no
+frozen v3 evidence. The rubric stays exploratory and unscored.

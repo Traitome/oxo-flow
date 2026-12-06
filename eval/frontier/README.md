@@ -446,6 +446,16 @@ campaign's primary. Pre-registration:
 the iteration policy allows at most ONE documented rubric rewording cycle
 before rubric development ends for this campaign.
 
+**Executed outcome (2026-12-06/07).** Round 1 failed control validity
+(`fail_control_validity`); the controls were rebuilt once (revision 2) and
+the protocol re-frozen, but three re-attempts of the round-2 run were all
+`invalid_missing` (provider transport once; the GLM alias consuming the
+frozen 8192-token output budget on the VC control twice). The controls never
+passed a complete calibration, so **the rubric is unscored and arms must not
+be scored**. The dated record with every attempt, the residual meth-engine
+finding, and the revision-3 recommendations is
+[`docs/superpowers/audits/rubric-control-calibration-2026-12-06.md`](../../docs/superpowers/audits/rubric-control-calibration-2026-12-06.md).
+
 ## Fault-injection repair benchmark (`fault_injection.py`, issue #1164)
 
 A sibling harness measures the fault pipeline end to end — not just static
