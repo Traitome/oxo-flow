@@ -4602,7 +4602,49 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_WEB_ISOLATION</code></td>
 <td>No</td>
 <td>unset (= off)</td>
-<td>Per-run <strong>user + PID namespace</strong> isolation for LOCAL web-spawned runs (issue #1401, RB-01 residual): <code>userns</code> spawns the CLI through <code>unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM -- …</code>, so the run is uid 0 inside its namespace (the server uid outside — workdir/checkpoint ownership unchanged), is PID 1 of a private PID namespace with a private <code>/proc</code>, cannot see or signal host/sibling-tenant processes (host-side signals still reach it — that is how cancel works), and is torn down as a whole on cancel (the group SIGTERM reaches the namespace init directly; <code>--kill-child=SIGTERM</code> is the backstop when the unshare parent itself terminates; an init that ignores SIGTERM is covered by the 5 s SIGKILL escalation; group SIGKILL/SIGSTOP are delivered directly). Unset/empty/<code>off</code> = disabled; <strong>any other value fails the spawn</strong> (a typo never silently disables isolation). Availability is probed before use with the exact wrapper argv (a successful probe is cached per process; failures are retried); a requested-but-unavailable mode fails the spawn with the remediation named — never a silent downgrade. Host prerequisites: <code>kernel.unprivileged_userns_clone=1</code> and, on Ubuntu 24.04, an AppArmor profile granting <code>userns,</code> to the server binary (preferred) or <code>kernel.apparmor_restrict_unprivileged_userns=0</code>; util-linux <code>unshare</code> installed. <strong>Mutually exclusive with <code>OXO_FLOW_WEB_SANDBOX=landlock</code></strong> (fail-closed): measured on a Landlock ABI 4 host, <code>unshare</code> writes <code>uid_map</code>/<code>gid_map</code>/<code>setgroups</code> through the dynamic <code>/proc/&lt;pid&gt;</code> of a forked child, which a pre-exec static ruleset cannot name — granting host <code>/proc</code> would re-expose every process. RLIMITs are installed on the wrapper and inherited. Linux-only and <strong>local-only</strong> (cluster/remote runs execute on another host). Residuals: single-uid mapping (no per-run dedicated uid); <code>RLIMIT_NPROC</code> counted per real uid, not partitioned by namespaces; UDP/ICMP unrestricted; no filesystem confinement (use Landlock, one mode at a time)</td>
+<td>Per-run <strong>user + PID namespace</strong> isolation for LOCAL web-spawned runs (issue #1401, RB-01 residual): <code>userns</code> spawns the CLI through <code>unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM -- …</code>, so the run is uid 0 inside its namespace (the server uid outside — workdir/checkpoint ownership unchanged), is PID 1 of a private PID namespace with a private <code>/proc</code>, cannot see or signal host/sibling-tenant processes (host-side signals still reach it — that is how cancel works), and is torn down as a whole on cancel (the group SIGTERM reaches the namespace init directly; <code>--kill-child=SIGTERM</code> is the backstop when the unshare parent itself terminates; an init that ignores SIGTERM is covered by the 5 s SIGKILL escalation; group SIGKILL/SIGSTOP are delivered directly). Accepted values: <code>off</code> (or unset/empty = disabled), <code>userns</code>, <code>cgroupv2-uid</code>. An unrecognized value <strong>fails the spawn</strong> (a typo never silently disables isolation). Availability is probed before use with the exact wrapper argv (a successful probe is cached per process; failures are retried); a requested-but-unavailable mode fails the spawn with the remediation named — never a silent downgrade. Host prerequisites: <code>kernel.unprivileged_userns_clone=1</code> and, on Ubuntu 24.04, an AppArmor profile granting <code>userns,</code> to the server binary (preferred) or <code>kernel.apparmor_restrict_unprivileged_userns=0</code>; util-linux <code>unshare</code> installed. <strong>Mutually exclusive with <code>OXO_FLOW_WEB_SANDBOX=landlock</code></strong> (fail-closed): measured on a Landlock ABI 4 host, <code>unshare</code> writes <code>uid_map</code>/<code>gid_map</code>/<code>setgroups</code> through the dynamic <code>/proc/&lt;pid&gt;</code> of a forked child, which a pre-exec static ruleset cannot name — granting host <code>/proc</code> would re-expose every process. RLIMITs are installed on the wrapper and inherited. Linux-only and <strong>local-only</strong> (cluster/remote runs execute on another host). Residuals for <code>userns</code>: single-uid mapping; <code>RLIMIT_NPROC</code> counted per real uid, not partitioned by namespaces; UDP/ICMP unrestricted; no filesystem confinement (use Landlock, one mode at a time). The third value <code>cgroupv2-uid</code> (issue #1520 OPT-20 prototype, Linux-only, root server, mutually exclusive with Landlock and the sudo payload) composes a per-run dedicated uid from <code>OXO_FLOW_RUN_UID_POOL</code> via <code>setpriv</code>, a per-run cgroup v2, and symlink-refusing <code>0700</code> workdir confinement — see the next rows and <code>docs/guide/src/reference/web-api.md</code> (Per-run cgroup + uid composition)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUN_UID_POOL</code></td>
+<td>No</td>
+<td>unset (= mode unusable)</td>
+<td>Reserved numeric uid range <code>first-last</code> (e.g. <code>24000-24015</code>) for <code>OXO_FLOW_WEB_ISOLATION=cgroupv2-uid</code> (#1520 OPT-20 prototype): the server leases one uid per active run, applies it with util-linux <code>setpriv</code>, and returns it at teardown. No accounts are created; every uid must be non-zero and NOT an existing <code>/etc/passwd</code> account (the probe refuses a colliding range — a run as a real account would inherit its file access). Required for the mode (its absence fails the spawn, fail-closed); the pool is per server process (multi-instance leasing deferred; a server crash loses leases)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUN_GID</code></td>
+<td>No</td>
+<td>= the run uid</td>
+<td>Primary gid applied with the pool uid under <code>cgroupv2-uid</code>. Numeric only; <code>0</code> (the root group) is rejected. No supplementary groups are granted</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_ROOT</code></td>
+<td>No</td>
+<td><code>/sys/fs/cgroup/oxo-flow</code></td>
+<td>Delegated cgroup v2 subtree under which <code>cgroupv2-uid</code> creates per-run cgroups (<code>&lt;root&gt;/&lt;run-id&gt;</code>); the controllers (<code>+memory +pids</code> required, <code>+cpu</code> when <code>OXO_FLOW_CGROUP_CPU_MAX</code> is set, <code>+io</code> when offered) are enabled idempotently on the parent's and the root's <code>cgroup.subtree_control</code> (the kernel's no-internal-process rule failing that write names the systemd delegation alternative). A stale cgroup for the same run id fails the spawn (fail-closed)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_MEMORY_MAX</code></td>
+<td>No</td>
+<td>= the run's declared memory (floored like <code>RLIMIT_DATA</code>), else <code>max</code></td>
+<td>Per-run cgroup <code>memory.max</code> override in bytes for <code>cgroupv2-uid</code>; a number &gt; 0 or <code>max</code>. The run's declared memory becomes the cgroup limit without this knob, so a tenant's spike is OOM-killed inside its own cgroup</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_SWAP_MAX</code></td>
+<td>No</td>
+<td>unset (= host default, unlimited swap)</td>
+<td>Per-run cgroup <code>memory.swap.max</code> for <code>cgroupv2-uid</code>; a number (bytes, <code>0</code> valid) or <code>max</code>. MEASURED (tx-ubuntu, 6 GiB swap): <code>memory.max</code> alone bounds the RAM charge, not the swap-backed total — a tenant's spike beyond the cap swaps out instead of OOM-killing; set <code>0</code> for hard-OOM semantics</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_PIDS_MAX</code></td>
+<td>No</td>
+<td>= <code>OXO_FLOW_WEB_RLIMIT_NPROC</code>, else <code>max</code></td>
+<td>Per-run cgroup <code>pids.max</code> override for <code>cgroupv2-uid</code>; with distinct run uids each run gets its own process budget (the rlimit is per-uid, the cgroup limit per-cgroup — the two carry the same number when only the rlimit knob is set)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_CPU_MAX</code></td>
+<td>No</td>
+<td>unset (= no cpu limit)</td>
+<td>Per-run cgroup <code>cpu.max</code> for <code>cgroupv2-uid</code> in the kernel's <code>"$MAX $PERIOD"</code> syntax (e.g. <code>200000 100000</code>) or <code>max</code>; written only when the host offers the <code>cpu</code> controller — a set value with no cpu controller fails the spawn (fail-closed)</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_ENV_STORE</code></td>
