@@ -25,7 +25,7 @@ Raw harness transcript (all commands and PASS/FAIL lines):
 | Item | Value |
 | --- | --- |
 | Host | `tx-ubuntu` `VM-4-4-ubuntu`, Ubuntu 24.04.4 LTS, kernel `6.8.0-137-generic`, x86_64, 4 vCPU, 3.6 GiB RAM, 59 GiB root (5-12 GiB free during the campaign) |
-| Cluster tool | **kind v0.25.0** (`go1.22.9 linux/amd64`), node image `kindest/node:v1.31.0` |
+| Cluster tool | **kind v0.25.0** (`go1.22.9 linux/amd64`), node image **`kindest/node:v1.31.2`** (pinned with `kind create --image`; the harness fails closed if creation fails) |
 | Cluster runtime | Kubernetes **v1.31.2**, containerd **1.7.18**, node OS Debian GNU/Linux 12 (bookworm) inside the kind node containers (one shared host kernel) |
 | Client | `kubectl` v1.31.4+k3s1 (pointed at kind's `~/.kube/config`; the host profile's stale `KUBECONFIG` is overridden by the harness) |
 | Engine | oxo-flow `0.32.0`, source commit `a8831788` (branch `feat/1520-opt18-cluster-matrix`), **debug build** `cargo build -p oxo-flow-cli` with rustc 1.98.0; the checkout was rsynced without `.git`, so run logs record `git_sha="(none)"` (the tested engine code equals `a8831788`; this change adds scripts/docs only) |
@@ -64,7 +64,7 @@ The harness creates `oxoflow-live-single` (one control-plane node, `extraMounts`
 workroot), runs the single-node scenarios, deletes it, then creates
 `oxoflow-live-multi` (control-plane + two workers) for the multi-node scenario,
 and deletes both on exit unless `KEEP=1`. The final `all` invocation reported
-**`54 passed, 0 failed, 0 skipped`** (run id `1796576684-2242247`; the
+**`64 passed, 0 failed, 0 skipped`** (run id `1796580643-2317771`; the
 transcript is the committed `harness.log`).
 
 ### 3.1 Baseline: submit / observe / artifacts / logs
@@ -75,8 +75,8 @@ Three rules (`make` writes `a.txt`, `derive` consumes it and writes `b.txt`,
 ```text
 Cluster: submitting 3 jobs to kubernetes (max 4 in flight)
 Cluster: 3 succeeded, 0 failed, 0 skipped
-a.txt: stage=make pod=oxoflow-make-13fd8cb5-ldknv kernel=6.8.0-137-generic
-b.txt: stage=make … / stage=derive pod=oxoflow-derive-0f22bd2a-zhtw5
+a.txt: stage=make pod=oxoflow-make-1183f57a-t7gmc kernel=6.8.0-137-generic
+b.txt: stage=make … / stage=derive pod=oxoflow-derive-02e2edff-pqdxz
 kubectl logs job/oxoflow-logger-… → hello-from-kind-pod
 provenance verify → Summary: 2 matched, 0 mismatched, 0 missing
 ```
@@ -93,13 +93,16 @@ mount_root = "/oxoflow"`. The Job rendered
 mounting the same claim read the rule's output back:
 
 ```text
-pvc-ok pod=oxoflow-write-38b132da-lpf4b at=2026-12-06T17:05:55+00:00
+pvc-ok pod=oxoflow-write-678baf6c-4vlmm at=2026-12-06T18:11:56+00:00
 ```
 
 **Static provisioning with host-visible data.** A `hostPath` PV whose path is
 the submit-host volume root (shared into the node by `extraMounts`) backed the
 claim; the rule wrote `pvc.txt` and the file was present at the submit-host
-workdir. The rendered pod spec contains the claim and **no** `hostPath`.
+workdir. The rendered pod spec contains the claim and **no** `hostPath`, the
+rendered command uses the in-pod mount root (`/oxoflow/run` — the hostPath
+fallback would carry the submit-host workdir path instead), and the harness
+runs `provenance verify` on the completed run (1 matched).
 
 Note the volume contract this exercises: the in-pod workdir must already exist
 on the volume (the engine does not create it). The harness pre-creates
@@ -126,7 +129,7 @@ checkpoint: failed_rules = ["slow"], cluster_jobs absent, running_rules absent
 
 ```text
 Note: --abandon-jobs: live recorded jobs will be cancelled, not waited for
-⊝ short: cancelled kubernetes job oxoflow-short-51497c68 (--abandon-jobs) — it will re-run
+⊝ short: cancelled kubernetes job oxoflow-short-c776fd11 (--abandon-jobs) — it will re-run
 Cluster: 1 succeeded, 0 failed, 0 skipped
 short.txt = done
 ```
@@ -142,8 +145,8 @@ is Running:
 
 ```text
 driver exit=137
-kubectl get jobs → oxoflow-work-3ae87853   Running   0/1
-checkpoint cluster_jobs = {"work": {"job_id": "oxoflow-work-3ae87853", "backend": "kubernetes", …}}
+kubectl get jobs → oxoflow-work-9592e3d7   Running   0/1
+checkpoint cluster_jobs = {"work": {"job_id": "oxoflow-work-9592e3d7", "backend": "kubernetes", …}}
 completed_rules = [], running_rules = None
 ```
 
@@ -151,8 +154,8 @@ completed_rules = [], running_rules = None
 
 ```text
 Cluster: re-attaching to 1 job recorded scheduler job(s) (recorded profile 'k8s')
-  ... waiting for 1 of 1 recorded scheduler job(s) to settle: oxoflow-work-3ae87853
-  ✓ work: kubernetes job oxoflow-work-3ae87853 finished successfully — adopted from the scheduler
+  ... waiting for 1 of 1 recorded scheduler job(s) to settle: oxoflow-work-9592e3d7
+  ✓ work: kubernetes job oxoflow-work-9592e3d7 finished successfully — adopted from the scheduler
 Cluster: everything is up to date — nothing to submit
 resume exit=0; cluster_jobs cleared; completed_rules = ["work"]
 Job count before/after resume: 1 / 1 (no duplicate submission)
@@ -191,7 +194,10 @@ never run there.
 
 ```text
 Cluster: 3 succeeded, 0 failed, 0 skipped
-pods: array element 0 → worker 1, array element 1 → worker 2, fold → worker 2
+pod placement (from the committed harness log):
+  oxoflow-array-make-2e643668-0-mkblc=worker2
+  oxoflow-array-make-2e643668-1-jb6bv=worker1
+  oxoflow-fold-1e859363-fd86c=worker2
 Job volumes = [{name: oxoflow-shared, persistentVolumeClaim: {claimName: oxoflow-nfs-…}}]
 Job mounts  = [{mountPath: "/oxoflow", name: "oxoflow-shared"}]   (no hostPath anywhere)
 Job args    = … sh "/oxoflow/oxoflow-live-mn-…/run/.oxo-flow/runs/…/jobs/make/chunk-1/cmd.${INDEX}.sh"
@@ -246,6 +252,13 @@ nfs4`, proving the writes traversed the NFS mount rather than a submit-host
   `cargo test`: it executes the same binary an operator runs and asserts on
   real scheduler state. It is not part of `make ci` (no privileged/container
   runtime in CI), matching the `desktop-smoke` / `bench-execution` pattern.
+- Bootstrap is fail-closed: a failed `kind create` stops the run, and every
+  scenario asserts `kubectl config current-context` is the kind cluster under
+  test before any `kubectl delete` — a stale host context can never be
+  targeted.
+- Provenance-verify logs committed as evidence are the files the harness
+  itself wrote (`verify.log`); the harness asserts baseline 2/2, image 6/6,
+  static PVC 1/1, and multinode 3/3.
 - The prior k3s campaigns left reproduction sketches, not scripts; the
   baseline and image-mode scenarios reproduce their core steps (submit,
   observe, artifacts, logs, image rendering) so the new runtime is compared

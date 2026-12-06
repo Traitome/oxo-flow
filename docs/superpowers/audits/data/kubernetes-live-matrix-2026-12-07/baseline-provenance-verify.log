@@ -1,6 +1,6 @@
-Provenance Verify <HOST_HOME>/oxo-live/k8s-live-baseline-1796576684-2242247/.oxo-flow/checkpoint.json
+Provenance Verify <HOST_HOME>/oxo-live/k8s-live-baseline-1796580643-2317771/.oxo-flow/checkpoint.json
 
-  • workflow path: <HOST_HOME>/oxo-live/k8s-live-baseline-1796576684-2242247/basic.oxoflow
+  • workflow path: <HOST_HOME>/oxo-live/k8s-live-baseline-1796580643-2317771/basic.oxoflow
   • environment-lock identity: 0/3 rule(s) resolved
     ! derive: system|unavailable
     ! logger: system|unavailable
@@ -12,7 +12,7 @@ Provenance Verify <HOST_HOME>/oxo-live/k8s-live-baseline-1796576684-2242247/.oxo
   • workflow content hash: sha256:d57f831bc253611c62daf7587fb3759f332e179c7de5a296976ae58bc28410f9
   • workflow content check: verified (sha256:d57f831bc253611c62daf7587fb3759f332e179c7de5a296976ae58bc28410f9)
 
-  ✓ a.txt sha256:9dab96ce05cada66da13b1a916c7bd815a80d3b8ac5eeac34ec4a5be96665372
-  ✓ b.txt sha256:3c2a053732006b093b7950286449a537a9d66eb1f569c8991c395d8780bdd13d
+  ✓ a.txt sha256:31e40587a30543e1a2991093296f61804d9cab1debbe9d5d578ccf0df6e88be6
+  ✓ b.txt sha256:f38b2469320ccc9e79fa32da889a1122c21dbb87dd42ff25e89b4e1b6412fd4b
 
 Summary: 2 matched, 0 mismatched, 0 missing

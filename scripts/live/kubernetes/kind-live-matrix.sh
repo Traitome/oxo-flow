@@ -26,6 +26,8 @@
 #   NFS_EXPORT    host path exported over NFS for the multi-node scenario
 #                 (default: /srv/oxoflow)
 #   RUN_ID        suffix for cluster-scoped object names (default: pid+time)
+#   KIND_NODE_IMAGE  kindest/node image pinned in every `kind create` (default:
+#                 kindest/node:v1.31.2 — the Kubernetes version the audit records)
 #   KEEP=1        leave the kind clusters running for inspection
 #   SKIP_SINGLE=1 / SKIP_MULTI=1  restrict `all`
 #
@@ -48,6 +50,10 @@ KUBECTL=${KUBECTL:-kubectl}
 # kind writes its kubeconfig to ~/.kube/config; pin it explicitly so a stale
 # exported KUBECONFIG from the host profile cannot leak into the run.
 export KUBECONFIG=${OXO_KIND_KUBECONFIG:-$HOME/.kube/config}
+# Pin the node image: kind v0.25.0 defaults to kindest/node:v1.31.2, but an
+# unpinned default can move between kind releases and silently change the
+# recorded Kubernetes version.
+KIND_NODE_IMAGE=${KIND_NODE_IMAGE:-kindest/node:v1.31.2}
 WORKROOT=${WORKROOT:-$HOME/oxo-live}
 NFS_EXPORT=${NFS_EXPORT:-/srv/oxoflow}
 RUN_ID=${RUN_ID:-$(date +%s)-$$}
@@ -71,8 +77,28 @@ check_eq() { # label actual expected
 check_grep() { # label file pattern
   if grep -q -- "$3" "$2" 2>/dev/null; then pass "$1"; else fail "$1 (pattern '$3' absent from $2)"; fi
 }
-check_no_file() {
-  if [ -e "$2" ]; then fail "$1 (unexpected $2)"; else pass "$1"; fi
+
+# Fail closed unless the active kubeconfig context is the kind cluster under
+# test. Destructive `kubectl delete jobs/pods` calls must never run against a
+# stale context left in ~/.kube/config by another tool.
+require_kind_context() { # cluster-name
+  local expected="kind-$1" actual
+  actual=$("$KUBECTL" config current-context 2>/dev/null)
+  if [ "$actual" = "$expected" ]; then
+    pass "kubeconfig context is $expected"
+    return 0
+  fi
+  fail "kubeconfig context is '$actual', expected '$expected' — refusing destructive operations"
+  return 1
+}
+
+# `kubectl get jobs | wc -l` collapses a kubectl failure to 0. Echo the count
+# and return non-zero when kubectl itself failed.
+count_jobs() {
+  local out rc
+  out=$("$KUBECTL" get jobs --no-headers 2>/dev/null); rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  printf '%s\n' "$out" | grep -c . || true
 }
 
 cleanup() {
@@ -112,9 +138,14 @@ nodes:
   - hostPath: $WORKROOT
     containerPath: $WORKROOT
 EOF
-  "$KIND" create cluster --name "$SINGLE_CLUSTER" --config "$WORKROOT/.kind-single.yaml" --wait 240s >/dev/null 2>&1
+  if ! "$KIND" create cluster --name "$SINGLE_CLUSTER" --image "$KIND_NODE_IMAGE" \
+      --config "$WORKROOT/.kind-single.yaml" --wait 240s >/dev/null 2>&1; then
+    fail "kind create cluster $SINGLE_CLUSTER failed — refusing to run scenarios"
+    return 1
+  fi
   CREATED_CLUSTERS+=("$SINGLE_CLUSTER")
   "$KUBECTL" config use-context "kind-$SINGLE_CLUSTER" >/dev/null
+  require_kind_context "$SINGLE_CLUSTER" || return 1
   for img in ubuntu:22.04 ubuntu:latest busybox:1.36; do
     "$KIND" load docker-image "$img" --name "$SINGLE_CLUSTER" >/dev/null 2>&1
   done
@@ -153,6 +184,7 @@ write_profile() { # dir backend-name [volume lines...]
 scenario_baseline() {
   echo
   echo "===== SCENARIO baseline: submit/observe/artifacts/logs ====="
+  require_kind_context "$SINGLE_CLUSTER" || return 1
   local dir=$WORKROOT/k8s-live-baseline-$RUN_ID
   rm -rf "$dir"; mkdir -p "$dir"
   write_profile "$dir" kubernetes
@@ -174,6 +206,7 @@ scenario_baseline() {
   esac
   local verify
   verify=$(cd "$dir" && "$OXO_BIN" provenance verify .oxo-flow/checkpoint.json 2>&1)
+  printf '%s\n' "$verify" > "$dir/verify.log"
   case "$verify" in
     *"2 matched, 0 mismatched"*) pass "baseline provenance verify 2/2" ;;
     *) fail "baseline provenance verify: $verify" ;;
@@ -183,6 +216,7 @@ scenario_baseline() {
 scenario_image() {
   echo
   echo "===== SCENARIO image: #1388 image-based environment rendering ====="
+  require_kind_context "$SINGLE_CLUSTER" || return 1
   local dir=$WORKROOT/k8s-live-image-$RUN_ID
   rm -rf "$dir"; mkdir -p "$dir"
   write_profile "$dir" kubernetes
@@ -210,6 +244,7 @@ scenario_image() {
   esac
   local verify
   verify=$(cd "$dir" && "$OXO_BIN" provenance verify .oxo-flow/checkpoint.json 2>&1)
+  printf '%s\n' "$verify" > "$dir/verify.log"
   case "$verify" in
     *"6 matched, 0 mismatched"*) pass "image provenance verify 6/6" ;;
     *) fail "image provenance verify: $verify" ;;
@@ -219,6 +254,7 @@ scenario_image() {
 scenario_pvc() {
   echo
   echo "===== SCENARIO pvc: [cluster.volume] kind=pvc (dynamic + static PV) ====="
+  require_kind_context "$SINGLE_CLUSTER" || return 1
   local dyn="oxoflow-dyn-$RUN_ID" static="oxoflow-static-$RUN_ID" pv="oxoflow-static-pv-$RUN_ID"
   "$KUBECTL" delete jobs --all --wait=false >/dev/null 2>&1
   "$KUBECTL" delete pods --all --wait=false >/dev/null 2>&1
@@ -331,6 +367,9 @@ spec:
     requests: {storage: 1Gi}
 EOF
   "$KUBECTL" apply -f "$dir/pv.yaml" >/dev/null
+  # Remove the dynamic scenario's completed Job so the Job objects inspected
+  # below belong unambiguously to this static-PVC run.
+  "$KUBECTL" delete jobs --all --wait=false >/dev/null 2>&1
   (
     cd "$volroot/run" || exit 1
     timeout 300 "$OXO_BIN" run pvc.oxoflow --profile k8s --provenance > run.log 2>&1
@@ -338,8 +377,16 @@ EOF
   check_eq "pvc static run exit" "$?" "0"
   check_grep "pvc static rule succeeded" "$volroot/run/run.log" "1 succeeded, 0 failed"
   check_grep "pvc static output visible on the submit host" "$volroot/run/pvc.txt" "pvc-ok"
-  local spec
-  spec=$("$KUBECTL" get jobs -o jsonpath='{.items[0].spec.template.spec.volumes}' 2>/dev/null)
+  local verify
+  verify=$(cd "$volroot/run" && "$OXO_BIN" provenance verify .oxo-flow/checkpoint.json 2>&1)
+  printf '%s\n' "$verify" > "$volroot/run/verify.log"
+  case "$verify" in
+    *"1 matched, 0 mismatched"*) pass "pvc static provenance verify 1/1" ;;
+    *) fail "pvc static provenance verify: $verify" ;;
+  esac
+  local spec args
+  spec=$("$KUBECTL" get jobs -o jsonpath='{range .items[*]}{.spec.template.spec.volumes}{"\n"}{end}' 2>/dev/null)
+  args=$("$KUBECTL" get jobs -o jsonpath='{range .items[*]}{.spec.template.spec.containers[0].args}{"\n"}{end}' 2>/dev/null)
   case "$spec" in
     *persistentVolumeClaim*) pass "pvc static Job mounts the claim" ;;
     *) fail "pvc static Job volume spec: $spec" ;;
@@ -348,11 +395,18 @@ EOF
     *hostPath*) fail "pvc mode must not render a submit-host hostPath: $spec" ;;
     *) pass "pvc mode renders no hostPath" ;;
   esac
+  # The in-pod /oxoflow path is produced only by the [cluster.volume] rewrite;
+  # the hostPath fallback would carry the submit-host workdir path instead.
+  case "$args" in
+    *"/oxoflow/run"*) pass "pvc static command rewritten to the in-pod mount root" ;;
+    *) fail "pvc static command paths are not rewritten: $args" ;;
+  esac
 }
 
 scenario_cancel() {
   echo
   echo "===== SCENARIO cancel: SIGINT cancellation reconciliation ====="
+  require_kind_context "$SINGLE_CLUSTER" || return 1
   local dir=$WORKROOT/k8s-live-cancel-$RUN_ID
   rm -rf "$dir"; mkdir -p "$dir"
   write_profile "$dir" kubernetes
@@ -370,8 +424,11 @@ scenario_cancel() {
   check_eq "SIGINT exit code" "$code" "130"
   check_grep "cancel narration names the interrupted job" "$dir/run.log" "cancelled=1"
   local jobs
-  jobs=$("$KUBECTL" get jobs --no-headers 2>/dev/null | wc -l | tr -d ' ')
-  check_eq "SIGINT deleted the in-flight Job" "$jobs" "0"
+  if jobs=$(count_jobs); then
+    check_eq "SIGINT deleted the in-flight Job" "$jobs" "0"
+  else
+    fail "kubectl get jobs failed while counting after SIGINT"
+  fi
   local failed
   failed=$(python3 - "$dir/.oxo-flow/checkpoint.json" <<'PY'
 import json,sys
@@ -385,6 +442,7 @@ PY
 scenario_crash() {
   echo
   echo "===== SCENARIO crash: SIGKILL driver, resume re-attach (issue #1427) ====="
+  require_kind_context "$SINGLE_CLUSTER" || return 1
   local dir=$WORKROOT/k8s-live-crash-$RUN_ID
   rm -rf "$dir"; mkdir -p "$dir"
   write_profile "$dir" kubernetes
@@ -407,7 +465,11 @@ PY
 )
   check_eq "checkpoint recorded the live scheduler job" "$recorded" "work"
   local before
-  before=$("$KUBECTL" get jobs --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  if before=$(count_jobs); then
+    pass "crash drill Job count before resume is $before"
+  else
+    fail "kubectl get jobs failed before resume"
+  fi
   (
     cd "$dir" || exit 1
     "$OXO_BIN" resume .oxo-flow/checkpoint.json > resume.log 2>&1
@@ -417,8 +479,11 @@ PY
   check_grep "resume submitted nothing new" "$dir/resume.log" "nothing to submit"
   check_grep "adopted rule output exists" "$dir/out.txt" "crash-ok"
   local after
-  after=$("$KUBECTL" get jobs --no-headers 2>/dev/null | wc -l | tr -d ' ')
-  check_eq "no duplicate Job was submitted" "$after" "$before"
+  if after=$(count_jobs); then
+    check_eq "no duplicate Job was submitted" "$after" "$before"
+  else
+    fail "kubectl get jobs failed after resume"
+  fi
 
   echo "-- resume --abandon-jobs variant --"
   local dir2=$WORKROOT/k8s-live-abandon-$RUN_ID
@@ -473,14 +538,21 @@ nodes:
   - hostPath: $WORKROOT
     containerPath: $WORKROOT
 EOF
-  "$KIND" create cluster --name "$MULTI_CLUSTER" --config "$WORKROOT/.kind-multi.yaml" --wait 240s >/dev/null 2>&1
+  if ! "$KIND" create cluster --name "$MULTI_CLUSTER" --image "$KIND_NODE_IMAGE" \
+      --config "$WORKROOT/.kind-multi.yaml" --wait 240s >/dev/null 2>&1; then
+    fail "kind create cluster $MULTI_CLUSTER failed — refusing to run the scenario"
+    return 1
+  fi
   CREATED_CLUSTERS+=("$MULTI_CLUSTER")
   "$KUBECTL" config use-context "kind-$MULTI_CLUSTER" >/dev/null
+  require_kind_context "$MULTI_CLUSTER" || return 1
+  echo "multinode node versions: $("$KUBECTL" get nodes --no-headers -o wide 2>/dev/null | awk '{print $1" "$5}' | tr '\n' ' ')"
   for img in ubuntu:22.04 ubuntu:latest busybox:1.36; do
     "$KIND" load docker-image "$img" --name "$MULTI_CLUSTER" >/dev/null 2>&1
   done
-  local nodes
-  nodes=$("$KUBECTL" get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  local nodes_out nodes
+  nodes_out=$("$KUBECTL" get nodes --no-headers 2>/dev/null) || { fail "kubectl get nodes failed"; return 1; }
+  nodes=$(printf '%s\n' "$nodes_out" | grep -c . || true)
   check_eq "multinode cluster has 3 nodes (1 control-plane + 2 workers)" "$nodes" "3"
 
   # the NFS export must be mountable from a node (kubelet mounts it)
@@ -557,7 +629,8 @@ EOF
   ) &
   (
     cd "$run" || exit 1
-    "$OXO_BIN" run multinode.oxoflow --profile k8s --provenance > run.log 2>&1
+    env -u OXO_FLOW_K8S_DOCKER_SOCKET -u OXO_FLOW_K8S_IMAGE_RENDER \
+      timeout 600 "$OXO_BIN" run multinode.oxoflow --profile k8s --provenance > run.log 2>&1
   )
   local code=$?
   "$KUBECTL" uncordon "$MULTI_CLUSTER-worker" >/dev/null 2>&1
@@ -566,9 +639,16 @@ EOF
 
   local placement
   placement=$("$KUBECTL" get pods -o jsonpath='{range .items[*]}{.metadata.name}={.spec.nodeName}{"\n"}{end}' 2>/dev/null)
-  local nodes_used
-  nodes_used=$(printf '%s\n' "$placement" | sed 's/.*=//' | sort -u | wc -l | tr -d ' ')
-  check_eq "array elements ran on both workers" "$nodes_used" "2"
+  echo "pod placement:"
+  printf '%s\n' "$placement" | sed 's/^/  /'
+  local el0 el1
+  el0=$(printf '%s\n' "$placement" | awk -F= '/^oxoflow-array-make-.*-0-[a-z0-9]+=/{print $2}')
+  el1=$(printf '%s\n' "$placement" | awk -F= '/^oxoflow-array-make-.*-1-[a-z0-9]+=/{print $2}')
+  if [ -n "$el0" ] && [ -n "$el1" ] && [ "$el0" != "$el1" ]; then
+    pass "array element 0 and element 1 ran on different workers ($el0, $el1)"
+  else
+    fail "array element placement: element0='$el0' element1='$el1'"
+  fi
   local foldnode
   foldnode=$(printf '%s\n' "$placement" | awk -F= '/oxoflow-fold/{print $2}')
   check_eq "dependent rule landed on worker 2 (worker 1 cordoned)" "$foldnode" "$MULTI_CLUSTER-worker2"
@@ -599,6 +679,7 @@ EOF
   check_grep "multinode dependent output returned through NFS" "$run/final.txt" "fold pod="
   local verify
   verify=$(cd "$run" && "$OXO_BIN" provenance verify .oxo-flow/checkpoint.json 2>&1)
+  printf '%s\n' "$verify" > "$run/verify.log"
   case "$verify" in
     *"3 matched, 0 mismatched"*) pass "multinode provenance verify 3/3" ;;
     *) fail "multinode provenance verify: $verify" ;;
@@ -613,8 +694,7 @@ echo "kind-live-matrix: binary=$OXO_BIN mode=$MODE workroot=$WORKROOT run_id=$RU
 if [ "$MODE" = "single" ] || [ "$MODE" = "all" ]; then
   if [ "${SKIP_SINGLE:-0}" = "1" ]; then
     skip "single-node scenarios disabled by SKIP_SINGLE"
-  else
-    create_single_cluster
+  elif create_single_cluster; then
     scenario_baseline
     scenario_image
     scenario_pvc

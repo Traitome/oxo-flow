@@ -11,7 +11,7 @@
  "cluster_run": {
   "backend": "kubernetes",
   "profile": "k8s",
-  "run_dir": "<HOST_HOME>/oxo-live/k8s-live-cancel-1796576684-2242247/.oxo-flow/runs/2026-12-06T17-06-06-941"
+  "run_dir": "<HOST_HOME>/oxo-live/k8s-live-cancel-1796580643-2317771/.oxo-flow/runs/2026-12-06T18-12-08-494"
  },
  "completed_rules": [],
  "failed_rules": [
