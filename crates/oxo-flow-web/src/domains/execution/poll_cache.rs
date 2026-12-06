@@ -327,10 +327,15 @@ pub(crate) fn cached_node_statuses(
     run_status: &str,
 ) -> oxo_flow_core::Result<CachedNodeStatuses> {
     let path = CheckpointState::default_path(run_dir);
-    // Stat FIRST (identity before value — see `regular_identity`).
-    let identity = match std::fs::metadata(&path) {
+    // Stat FIRST (identity before value — see `regular_identity`), WITHOUT
+    // following a terminal symlink: the workdir is tenant-writable and a
+    // planted `checkpoint.json ->` victim must be refused, not cached and
+    // surfaced (issue #1520 third delta). The non-regular branch below
+    // delegates to the canonical no-follow loader, which returns the typed
+    // refusal on every poll.
+    let identity = match std::fs::symlink_metadata(&path) {
         Err(_) => None,
-        Ok(md) if !md.is_file() => {
+        Ok(md) if md.file_type().is_symlink() || !md.is_file() => {
             // Non-regular (FIFO/socket/device/directory): delegate to the
             // canonical loader, which refuses with the typed OPT-05 error
             // WITHOUT reading. Never cached — the refusal must surface on
@@ -358,7 +363,7 @@ pub(crate) fn cached_node_statuses(
     let checkpoint = lock(&POLL_CACHE.checkpoints).get_or_try_insert(identity.clone(), || {
         // The value read happens strictly after the key stat above; the
         // loader's own OPT-05 gate (regular file + size cap) still runs.
-        CheckpointState::load_from_file(&path).map(std::sync::Arc::new)
+        CheckpointState::load_from_file_nofollow(&path).map(std::sync::Arc::new)
     })?;
 
     // The legacy log fallback makes the derived vector depend on

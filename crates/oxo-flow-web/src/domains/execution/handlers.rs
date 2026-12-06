@@ -339,11 +339,32 @@ pub(crate) fn load_run_workflow_sourced(
 /// residual of stat-then-open readers in this family.
 fn load_resolved_snapshot(workdir: &std::path::Path) -> Option<String> {
     let path = run_resolved_snapshot_path(workdir);
-    let meta = std::fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > RESOLVED_SNAPSHOT_MAX_BYTES {
+    // symlink_metadata + parent gate + O_NOFOLLOW: the snapshot lives in
+    // the tenant-writable workdir tree (issue #1520 third delta).
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > RESOLVED_SNAPSHOT_MAX_BYTES
+    {
         return None;
     }
-    std::fs::read_to_string(&path).ok()
+    if !path
+        .parent()
+        .map(|p| {
+            std::fs::symlink_metadata(p)
+                .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    use std::io::Read as _;
+    let mut text = String::new();
+    oxo_flow_core::result::open_read_nofollow(&path)
+        .ok()?
+        .take(RESOLVED_SNAPSHOT_MAX_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
 }
 
 /// Light shape gate for `config_overrides` (full semantics live in the
@@ -3242,14 +3263,31 @@ pub async fn get_run_preview(
     // server-written and KB-scale — anything larger was not written by
     // finalize_run) (issue #735).
     let preview_path = std::path::Path::new(workdir).join("dry-run-preview.json");
-    let meta = tokio::fs::metadata(&preview_path).await.map_err(|_| {
-        err(
+    // The preview is server-written but lives in the tenant-writable
+    // workdir: refuse a terminal or parent symlink (issue #1520 third
+    // delta) so a planted `dry-run-preview.json ->` victim is never
+    // returned to the owner.
+    let workdir_ok = tokio::fs::symlink_metadata(std::path::Path::new(workdir))
+        .await
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false);
+    if !workdir_ok {
+        return Err(err(
             StatusCode::NOT_FOUND,
             "NO_PREVIEW",
             "No dry-run preview for this run".into(),
-        )
-    })?;
-    if !meta.is_file() {
+        ));
+    }
+    let meta = tokio::fs::symlink_metadata(&preview_path)
+        .await
+        .map_err(|_| {
+            err(
+                StatusCode::NOT_FOUND,
+                "NO_PREVIEW",
+                "No dry-run preview for this run".into(),
+            )
+        })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(err(
             StatusCode::NOT_FOUND,
             "NO_PREVIEW",
@@ -3268,15 +3306,29 @@ pub async fn get_run_preview(
             ),
         ));
     }
-    let content = tokio::fs::read_to_string(&preview_path)
-        .await
-        .map_err(|_| {
+    let content = {
+        use tokio::io::AsyncReadExt as _;
+        let opened = oxo_flow_core::result::open_read_nofollow(&preview_path).map_err(|_| {
             err(
                 StatusCode::NOT_FOUND,
                 "NO_PREVIEW",
                 "No dry-run preview for this run".into(),
             )
         })?;
+        let file = tokio::fs::File::from_std(opened);
+        let mut text = String::new();
+        file.take(MAX_PREVIEW_BYTES)
+            .read_to_string(&mut text)
+            .await
+            .map_err(|_| {
+                err(
+                    StatusCode::NOT_FOUND,
+                    "NO_PREVIEW",
+                    "No dry-run preview for this run".into(),
+                )
+            })?;
+        text
+    };
     let value: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
         tracing::error!("Failed to parse preview file: {e}");
         err(
@@ -3381,7 +3433,9 @@ pub async fn get_run_protected_drift(
     let outcome = tokio::task::spawn_blocking(move || {
         let mut warnings: Vec<String> = Vec::new();
         let ck = if ck_path.exists() {
-            match oxo_flow_core::executor::CheckpointState::load_from_file(&ck_path) {
+            // Tenant-writable workdir: refuse a symlinked checkpoint
+            // (issue #1520 third delta).
+            match oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(&ck_path) {
                 Ok(ck) => ck,
                 Err(e) => {
                     // Corrupt/unreadable checkpoint: baselines exist but
@@ -3605,7 +3659,7 @@ async fn build_report_for_run(
     let (run_status, failed_rules) = match run.workdir.as_deref() {
         Some(wd) => {
             let dir = std::path::Path::new(wd);
-            let ck = oxo_flow_core::executor::CheckpointState::load_from_file(
+            let ck = oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(
                 &oxo_flow_core::executor::CheckpointState::default_path(dir),
             )
             .ok();
@@ -4817,7 +4871,7 @@ pub async fn get_run_repair(
         // endpoint reads through): a legacy checkpoint loads with
         // `repair_record: None`; an unreadable one reports honestly as
         // absent rather than fabricating a record.
-        match oxo_flow_core::executor::CheckpointState::load_from_file(
+        match oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(
             &oxo_flow_core::executor::CheckpointState::default_path(std::path::Path::new(&workdir)),
         ) {
             Ok(state) => {

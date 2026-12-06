@@ -708,7 +708,11 @@ async fn verify_remote_outputs(run_id: &str, local_workdir: &Path) -> Result<(),
         }
         let checkpoint_path = oxo_flow_core::executor::CheckpointState::default_path(&workdir);
         let checkpoint =
-            match oxo_flow_core::executor::CheckpointState::load_from_file(&checkpoint_path) {
+            // Local workdir of a cluster run: same no-follow policy as the
+            // local endpoints (issue #1520 third delta).
+            match oxo_flow_core::executor::CheckpointState::load_from_file_nofollow(
+                &checkpoint_path,
+            ) {
                 Ok(c) => c,
                 Err(e) => {
                     tracing::warn!(
