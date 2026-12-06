@@ -81,6 +81,10 @@ PLANTED = {
     "envs/star.yaml": "name: star\nchannels:\n  - bioconda\ndependencies:\n  - star=2.7.10b\n",
     "GENOME_PATH/genome.fna": _PLANTED_FASTA,
     "GENOME_PATH/GCF_000001215.4_Release_6_plus_ISO1_MT_genomic.fna": _PLANTED_FASTA,
+    # OPT-19 execution-expansion fixtures (2026-12-06): a header-only SAM is a
+    # deterministic text input for the samtools-view-header pair. Additive only:
+    # the pre-existing fixtures plant exactly what they planted before.
+    "data/sample1.sam": "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chr1\tLN:52\n",
 }
 # Tool/engine metadata directories that are not scientific outputs.
 SKIP_DIRS = {".nextflow", "work", ".snakemake", ".oxo-flow", "logs",

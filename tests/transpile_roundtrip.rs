@@ -13,13 +13,15 @@
 //!   declared-artifact equivalence: rules, DAG edges, declared I/O,
 //!   resources, environments all agree because the whole document does).
 //!
-//! Current truth table (27 fixtures):
-//! - 19 rejected by the importer (out-of-subset constructs, each named)
-//! - 5 accepted fixtures -> exported, re-imported BYTE-IDENTICAL
-//!   (4 Nextflow + the Snakemake fixture whose imported model carries no
-//!   wildcard_constraints/benchmark/log)
-//! - 3 accepted Snakemake fixtures -> export refused, construct named
-//!   (`[wildcard_constraints]`, rule `benchmark`, rule `log` — Snakemake
+//! Current truth table (53 fixtures, OPT-19 corpus expansion 2026-12-06):
+//! - 30 rejected by the importer (out-of-subset constructs, each named)
+//! - 12 accepted fixtures -> exported, re-imported BYTE-IDENTICAL (9 Nextflow
+//!   + the 3 Snakemake fixtures whose imported model carries no
+//!   wildcard_constraints/benchmark/log/temp_output/protected_output/ancient/
+//!   priority and no `{output}` shell reference)
+//! - 11 accepted Snakemake fixtures -> export refused, construct named
+//!   (`[wildcard_constraints]`, rule `benchmark`, rule `log`, `ancient`,
+//!   `temp_output`, `priority`, and the `{output}` shell reference — Snakemake
 //!   import emits fields the Nextflow DSL cannot express back)
 
 mod common;
@@ -111,6 +113,7 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
             RoundTripVerdict::ExportRefused { construct } => {
                 assert!(
                     construct.contains("no Nextflow DSL2 equivalent")
+                        || construct.contains("no Nextflow equivalent")
                         || construct.contains("cannot round-trip")
                         || construct.contains("wildcards other than"),
                     "the refusal must name the construct: {construct}"
@@ -124,16 +127,16 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
     // The truth table, asserted with real counts. Adding a fixture or
     // changing the subset MUST update these numbers deliberately — the
     // counts are the measured claim.
-    assert_eq!(files.len(), 27, "fixture corpus size changed");
+    assert_eq!(files.len(), 53, "fixture corpus size changed");
     assert_eq!(
         rejected.len(),
-        19,
+        30,
         "importer-rejected fixtures: {:?}",
         rejected
     );
     assert_eq!(
         round_tripped.len(),
-        5,
+        12,
         "byte-identical round trips: {:?}",
         round_tripped
     );
@@ -142,10 +145,17 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
         .map(|name| name.as_str())
         .collect::<Vec<_>>();
     for name in [
+        "nfcore_bcftools_chain.ok.nf",
         "nfcore_faidx.ok.nf",
+        "nfcore_hpc_modules.ok.nf",
         "nfcore_module.ok.nf",
+        "nfcore_multiqc.ok.nf",
+        "nfcore_samtools_flagstat.ok.nf",
+        "nfcore_stub_env.ok.nf",
+        "posix_stats.ok.nf",
         "rnaseq.ok.nf",
         "samtools_sort.ok.nf",
+        "samtools_view_header.ok.nf",
         "training_faidx.ok.smk",
     ] {
         assert!(
@@ -153,7 +163,7 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
             "the fixture {name} must round-trip byte-identically"
         );
     }
-    assert_eq!(refused.len(), 3, "export-refused fixtures: {refused:?}");
+    assert_eq!(refused.len(), 11, "export-refused fixtures: {refused:?}");
     // Each refusal names ITS construct (never a generic "unsupported").
     let refused_names: Vec<&str> = refused
         .iter()
@@ -164,6 +174,11 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
             "expand.ok.smk" => "[wildcard_constraints]",
             "rnaseq.ok.smk" => "'benchmark'",
             "rseqc_stat.ok.smk" => "'log'",
+            "samtools_index.ok.smk" | "posix_stats.ok.smk" | "samtools_view_header.ok.smk"
+            | "hpc_envmodules.ok.smk" | "singularity_container.ok.smk" => "{output}",
+            "protected_ancient.ok.smk" => "'ancient'",
+            "temp_chain.ok.smk" => "'temp_output'",
+            "conda_chain_resources.ok.smk" => "'priority'",
             other => panic!("unexpected refused fixture {other}"),
         };
         assert!(
@@ -171,7 +186,7 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
             "refusal for {fixture} must name {expected}: {construct}"
         );
     }
-    assert_eq!(refused_names.len(), 3);
+    assert_eq!(refused_names.len(), 11);
 }
 
 /// The CLI document (`export-dsl --json`) is deterministic: two runs emit

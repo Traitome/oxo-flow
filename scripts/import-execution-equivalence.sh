@@ -75,7 +75,13 @@ echo "# (report-only; pass --strict to fail on drift for executed fixtures,"
 echo "#  or --require-executed to fail on an all-SKIPPED run)"
 echo
 
-tmp="$(mktemp -d)"
+# Template form (not bare `mktemp -d`): BSD mktemp ignores $TMPDIR for the
+# no-argument -d form (measured on the 2026-12-06 macOS campaign — the OPT-19
+# docker-backed arms staged under /var/folders, which Docker Desktop does not
+# share, and every -with-docker mount failed empty). With the template the
+# harness tmp honors $TMPDIR, so a campaign can stage the arms on a
+# container-shared path (TMPDIR=$HOME/... on macOS Docker Desktop).
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/import-execution.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 runner_args=("$ROOT" "$BIN" "$tmp")
