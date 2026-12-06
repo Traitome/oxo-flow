@@ -1,0 +1,8 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+[[rules]]
+name = "a"
+script = "run.py"
+output = ["a.txt"]

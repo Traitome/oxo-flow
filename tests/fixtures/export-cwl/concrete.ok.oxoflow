@@ -1,0 +1,20 @@
+
+[workflow]
+name = "concrete_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "stage_one"
+resources = { threads = 4, memory = "8G" }
+environment = { docker = "biocontainers/samtools:1.25" }
+envvars = { REF = "GRCh38" }
+input = ["data/reference.fa"]
+output = ["stage_one.txt"]
+shell = "run1 --threads {threads} --ref $REF {input} > {output}"
+
+[[rules]]
+name = "stage_two"
+depends_on = ["stage_one"]
+input = ["stage_one.txt"]
+output = ["results/final.txt"]
+shell = "run2 {input} {output[0]}"

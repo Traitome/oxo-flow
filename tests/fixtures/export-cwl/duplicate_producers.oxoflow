@@ -1,0 +1,20 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "p1"
+output = ["shared.txt"]
+shell = "touch shared.txt"
+
+[[rules]]
+name = "p2"
+output = ["shared.txt"]
+shell = "touch shared.txt"
+
+[[rules]]
+name = "c"
+input = ["shared.txt"]
+output = ["c.txt"]
+shell = "cat {input} > {output}"

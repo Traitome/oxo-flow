@@ -1,0 +1,14 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+[[rules]]
+name = "base"
+output = ["b.txt"]
+shell = "touch {output}"
+
+[[rules]]
+name = "a"
+extends = "base"
+output = ["a.txt"]
+shell = "touch {output}"

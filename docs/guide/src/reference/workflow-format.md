@@ -1620,7 +1620,7 @@ oxo-flow automatically detects the interpreter from script file extension:
 | `.ipynb` | `jupyter nbconvert --to notebook --execute` | Jupyter notebook |
 | `.smk` | `snakemake` | Snakemake workflow |
 | `.nextflow` | `nextflow run` | Nextflow script |
-| `.wdl` | `miniwdl run` | WDL workflow |
+| `.wdl` | `miniwdl run` | WDL workflow — **delegated execution, not WDL interop**: the rule shells out to the `miniwdl` binary like any other tool; oxo-flow neither parses nor generates WDL (see `LIMITATIONS.md`) |
 
 ### Explicit Interpreter Override
 

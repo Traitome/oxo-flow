@@ -1,9 +1,11 @@
 //! Workflow transpilation modules for Nextflow and Snakemake conversion.
 
+pub mod cwl_export;
 pub mod nextflow;
 pub mod nextflow_export;
 pub mod snakemake;
 
+pub use cwl_export::export_cwl;
 pub use nextflow_export::export_nextflow;
 
 use crate::error::Result;

@@ -1,0 +1,9 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+[[rules]]
+name = "a"
+input_function = "resolve"
+output = ["a.txt"]
+shell = "touch {output}"

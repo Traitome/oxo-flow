@@ -13,7 +13,9 @@ pipelines for any data type can be built using the same framework.
 
 The `.oxoflow` format uses TOML by design for its readability and
 composability. It is not an established bioinformatics standard like CWL or
-WDL, and no importers for those formats are currently available.
+WDL. There is a one-directional **export** to CWL v1.2 for concrete
+workflows (`oxo-flow export-cwl`, archival), and **no importers** for CWL
+or WDL.
 
 ## Current Scale Limits
 
@@ -67,10 +69,23 @@ WDL, and no importers for those formats are currently available.
   DSL2 over the same documented subset the importer accepts
   (`docs/guide/src/commands/export-dsl.md`). Everything outside it is a
   **hard error naming the construct** — never silent loss — and there is no
-  Snakemake/CWL/WDL export. The measured round trip over the import fixture
+  Snakemake/WDL export. The measured round trip over the import fixture
   corpus is byte-identical for the Nextflow fixtures; workflow name/version
   and `sample_pattern` travel as comments because the importer re-derives
   them, and `types` contracts are re-derived from tool-name/IO inference.
+- **CWL v1.2 export is archival and one-directional** — `oxo-flow
+  export-cwl` emits a **concrete** workflow (no fan-out, no when-gates) as
+  one CWL `$graph`: a Workflow skeleton plus one CommandLineTool per rule
+  (`docs/guide/src/commands/export-cwl.md`). Only a docker image maps to an
+  environment requirement; conda/mamba/pixi/venv/singularity/modules,
+  `log`/`benchmark`, every non-core resource, and each fan-out construct
+  **refuse naming the construct** (with a source line) — nothing is
+  silently dropped and nothing is approximated with a hint. The document
+  validates under `cwltool --validate` (a probe test records the result and
+  skips with a reason when `cwltool` is absent). It is a projection of the
+  declarations, not an execution contract: the engine's runtime semantics
+  (environment allowlist, scratch cwd, `pipefail`) are not carried, and
+  there is **no CWL import** — CWL is write-only for oxo-flow.
 - **No built-in cloud object storage streaming** — oxo-flow supports
   `s3://` and `gs://` URIs via feature flags (`s3-storage`, `gcs-storage`),
   but data is fully downloaded before execution rather than streamed.

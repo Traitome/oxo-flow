@@ -1,0 +1,11 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+input = { reads = "data/a.fq" }
+output = ["a.txt"]
+shell = "run {input}"
+

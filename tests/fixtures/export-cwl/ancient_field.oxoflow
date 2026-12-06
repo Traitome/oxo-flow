@@ -1,0 +1,12 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+ancient = ["in.txt"]
+input = ["in.txt"]
+output = ["a.txt"]
+shell = "run {input} > {output}"
+
