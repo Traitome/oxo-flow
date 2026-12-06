@@ -174,8 +174,11 @@ fn the_fixture_corpus_yields_the_documented_truth_table() {
             "expand.ok.smk" => "[wildcard_constraints]",
             "rnaseq.ok.smk" => "'benchmark'",
             "rseqc_stat.ok.smk" => "'log'",
-            "samtools_index.ok.smk" | "posix_stats.ok.smk" | "samtools_view_header.ok.smk"
-            | "hpc_envmodules.ok.smk" | "singularity_container.ok.smk" => "{output}",
+            "samtools_index.ok.smk"
+            | "posix_stats.ok.smk"
+            | "samtools_view_header.ok.smk"
+            | "hpc_envmodules.ok.smk"
+            | "singularity_container.ok.smk" => "{output}",
             "protected_ancient.ok.smk" => "'ancient'",
             "temp_chain.ok.smk" => "'temp_output'",
             "conda_chain_resources.ok.smk" => "'priority'",
