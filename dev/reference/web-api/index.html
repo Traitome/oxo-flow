@@ -7040,6 +7040,32 @@ the spawned CLI executes with the literal tokens). The exception is a bare
 in an output path: the output-path gate is unconditional, so admission
 rejects those even with the escape hatch and the run never starts. See
 <a href="../../commands/validate/"><code>validate</code></a> for the diagnostic's full scope.</p>
+<p>Admission also evaluates the workflow's <strong>metadata contract</strong>
+(<code>[workflow.metadata_schema]</code> plus the <code>metadata_file</code> table, issue #1368) with
+the SAME core evaluator the CLI <code>validate</code> / <code>dry-run</code> / <code>run</code> preflight uses,
+on the same resolved, override-applied config, as-authored (admission has no
+<code>--samples</code> filter — exactly the evaluation point the CLI preflight documents).
+Error findings refuse the run with
+<code>400 {"code":"RUN_ERROR","message":"metadata contract failed: N errors …"}</code>
+BEFORE any run row, quota reservation, or workdir exists — the fail-before-row
+principle the E005/E024/BioType gates already follow, so a bad sheet no longer
+consumes quota and fails only inside the spawned CLI. <code>detail</code> carries every
+finding, one per line
+(<code>error [META-003] row 2 column 'sample' id 'S1': …</code>), in the evaluator's
+canonical <code>(code, row, column, id)</code> sort — the same tuples, in the same order,
+<code>validate --json</code> reports in its <code>metadata</code> array — and <code>suggestion</code> names the
+<code>[workflow.metadata_schema]</code> escape hatch. Warning findings (<code>coverage = "warn"</code>,
+or a schema-less table, which can only warn) are logged and the run proceeds,
+like the CLI. The contract is judged over the sheet staged BESIDE the workflow:
+pass the table through <code>include_files</code> (keyed by the declared <code>metadata_file</code>
+path) so admission can read it. An unstaged or unreadable table never reaches
+the contract gate: the resolved-workflow load fails closed with
+<code>400 RUN_ERROR</code> naming the file before anything is persisted — admission never
+guesses about a table it cannot read. Admission computes and stores no
+<code>metadata_digest</code> of its own; the engine records the canonical digest per run in
+the checkpoint (<code>provenance verify</code> reports it). A workflow without any
+metadata evaluates to an empty verdict — the gate is a no-op for it, with no new
+I/O and no new error path.</p>
 <p>The effective workflow (includes merged, <code>extends</code> resolved) is also persisted
 in the run's working directory as <code>.oxo-flow/resolved-workflow.oxoflow</code>.
 Retry, checkpoint resume (quota budgeting), <code>/dag-status</code>, <code>/status</code>,
