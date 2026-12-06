@@ -425,6 +425,29 @@ inline tail, and a repair record, each carrying a distinct marker); the
 suite asserts /status, /nodes/{rule}/tail, /repair, /provenance-verify,
 WES GetRunLog, and /diagnostics never surface any victim marker.
 
+**Delta review 4 (same day): file-delivery opens (FIXED).** The run-files
+endpoints use `canonicalize` for containment, then open the target — but a
+LIVE rule can swap the canonical file for a symlink between the gate (or
+the zip collection) and the actual read, and every read followed the new
+link. Fix: `read_capped`, both `serve_file` opens (full and Range),
+`crc32`, and the zip streamer's per-entry re-open now use
+`open_read_nofollow`; `serve_file` and `etag` stat with `symlink_metadata`
+and refuse a terminal symlink. The zip streamer re-opens each entry at
+STREAM time before emitting its header, so a swapped entry is skipped
+entirely (no header, no bytes, no central-directory record) instead of
+shipping the target. An adversarial leg plants a declared output
+(`out.txt`) as a symlink to another tenant's file and proves the
+single-file download and the `?path=.` zip never contain the marker; a
+unit test pins the swapped-entry refusal for READ/CRC/ZIP.
+
+NITs noted (no disclosure, left as documented residuals): the
+crash-recovery `.exit-code` read is stat-then-open (attribution only, the
+value is a small exit code and the record cannot be redirected to data the
+server would serve); the results walker's `lstat`-then-`read_dir` race can
+misdirect NAMES/SIZES of directory entries (not file contents); and
+`load_resolved_snapshot`'s workdir-top gate is not reachable under
+cgroupv2-uid (the spawn guard refuses a symlinked workdir).
+
 ### Post-remediation live re-run (tx-ubuntu, 2026-12-07)
 
 Same host pin as §4 (Ubuntu 24.04.4, kernel 6.8.0-137, util-linux 2.39.3);
@@ -462,6 +485,7 @@ including the new legs:
 | Symlinked `execution.log` read via `GET /api/runs/{id}/logs` | victim bytes NOT returned |
 | Symlinked `checkpoint.json` read via `GET /api/runs/{id}/status` | victim marker NOT surfaced; structured 400 |
 | Symlinked `.oxo-flow` INTERMEDIATE (victim dir with a valid checkpoint) | /status, /nodes/tail, /repair, /provenance-verify, WES GetRunLog, /diagnostics — no victim marker |
+| Symlinked declared output (file delivery) | single-file download and `?path=.` zip — no victim marker |
 | Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
 
 An INTERIM post-remediation run

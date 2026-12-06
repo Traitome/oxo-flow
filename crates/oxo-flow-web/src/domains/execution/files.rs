@@ -279,7 +279,9 @@ fn parse_single_range(spec: &str, size: u64) -> Result<(u64, u64), bool> {
 }
 
 fn etag(path: &FsPath, size: u64) -> String {
-    let mtime = std::fs::metadata(path)
+    // symlink_metadata: the ETag may only describe a real file; a swapped
+    // symlink yields mtime 0 (the content is refused at open anyway).
+    let mtime = std::fs::symlink_metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -291,7 +293,11 @@ fn etag(path: &FsPath, size: u64) -> String {
 /// Read at most `limit` bytes from `path` (streaming — the file is never
 /// fully materialized, so previews of huge files stay memory-bounded).
 async fn read_capped(path: &FsPath, limit: u64) -> std::io::Result<Vec<u8>> {
-    let file = tokio::fs::File::open(path).await?;
+    // O_NOFOLLOW: the containment gate canonicalized this path, but a live
+    // rule can swap the canonical file for a symlink before the OPEN; the
+    // no-follow open fails closed (ELOOP) instead of shipping the target
+    // (issue #1520 fifth delta).
+    let file = tokio::fs::File::from_std(oxo_flow_core::result::open_read_nofollow(path)?);
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes).await?;
     Ok(bytes)
@@ -299,7 +305,10 @@ async fn read_capped(path: &FsPath, limit: u64) -> std::io::Result<Vec<u8>> {
 
 /// Serve one file: preview JSON, or bytes with Range/ETag/disposition.
 async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Response {
-    let meta = match std::fs::metadata(path) {
+    // symlink_metadata: a live rule can swap the canonical target for a
+    // symlink after the containment gate; refuse it here and at every open
+    // (issue #1520 fifth delta).
+    let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(_) => {
             return err(StatusCode::NOT_FOUND, "NOT_FOUND", "File not found".into())
@@ -308,7 +317,16 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
     };
     // Stat-first regular-file gate (issue #714, pattern from #695/#706):
     // File::open on a writer-less FIFO blocks the async worker forever, and
-    // sockets / devices have no servable content.
+    // sockets / devices have no servable content. A terminal symlink is
+    // refused for the same reason as a swapped target: never serve it.
+    if meta.file_type().is_symlink() {
+        return err(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "NOT_REGULAR_FILE",
+            "Not a regular file — cannot serve".into(),
+        )
+        .into_response();
+    }
     if !meta.is_file() {
         return err(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -422,7 +440,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         && let Ok((start, end)) = parse_single_range(spec, size)
     {
         let len = end - start + 1;
-        let Ok(mut f) = tokio::fs::File::open(path).await else {
+        let Ok(std_f) = oxo_flow_core::result::open_read_nofollow(path) else {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "READ_ERROR",
@@ -430,6 +448,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
             )
             .into_response();
         };
+        let mut f = tokio::fs::File::from_std(std_f);
         if f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -459,7 +478,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         return unsat_range(size);
     }
 
-    let Ok(f) = tokio::fs::File::open(path).await else {
+    let Ok(std_f) = oxo_flow_core::result::open_read_nofollow(path) else {
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "READ_ERROR",
@@ -467,6 +486,7 @@ async fn serve_file(path: &FsPath, preview: bool, range: Option<String>) -> Resp
         )
         .into_response();
     };
+    let f = tokio::fs::File::from_std(std_f);
     headers.insert("content-length", HeaderValue::from(size));
     let stream = tokio_util::io::ReaderStream::with_capacity(f, 64 * 1024);
     (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
@@ -549,7 +569,10 @@ fn collect_zip_entries(dir: &FsPath) -> Result<Vec<ZipEntry>, String> {
 fn crc32(path: &FsPath, size: u64) -> Option<u32> {
     // crc32fast updates from chunks; large files get read once here and
     // once for the zip body — bounded by MAX_ZIP_TOTAL_BYTES.
-    let mut reader = std::fs::File::open(path).ok()?;
+    // O_NOFOLLOW: the walker skips symlinks, but the file can be swapped
+    // between the walk's symlink_metadata and this open (issue #1520 fifth
+    // delta); a refusal drops the entry instead of checksumming a victim.
+    let mut reader = oxo_flow_core::result::open_read_nofollow(path).ok()?;
     let mut hasher = crc32fast::Hasher::new();
     let mut remaining = size;
     let mut buf = vec![0u8; 256 * 1024];
@@ -583,6 +606,19 @@ async fn zip_into_channel(
     let mut offset: u64 = 0;
     let mut central: Vec<u8> = Vec::new();
     for entry in &entries {
+        // Re-open at STREAM time with O_NOFOLLOW: the entry path was
+        // collected earlier, and a live rule can swap the collected output
+        // for a symlink in between. A refusal SKIPS the entry entirely (no
+        // header, no bytes, no central record) rather than shipping the
+        // target (issue #1520 fifth delta).
+        let Ok(std_file) = oxo_flow_core::result::open_read_nofollow(&entry.data) else {
+            tracing::warn!(
+                "skipping zip entry {} (symlink or unreadable at stream time)",
+                entry.rel
+            );
+            continue;
+        };
+        let mut file = tokio::fs::File::from_std(std_file);
         let name = entry.rel.as_bytes();
         // Local file header (STORE, UTF-8 names).
         let mut header = Vec::with_capacity(30 + name.len());
@@ -624,8 +660,8 @@ async fn zip_into_channel(
             .await
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "client gone"))?;
 
-        // Stream the file data in 256 KiB chunks.
-        let mut file = tokio::fs::File::open(&entry.data).await?;
+        // Stream the file data in 256 KiB chunks (the descriptor opened
+        // above — never a second path-based open).
         let mut remaining = entry.size;
         let mut buf = vec![0u8; 256 * 1024];
         while remaining > 0 {
@@ -1063,6 +1099,51 @@ pub async fn list_uploaded_files(authenticated: Option<Extension<CurrentUser>>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Delivery-time no-follow opens (issue #1520 fifth delta): a file
+    /// swapped for a symlink after the containment/collection gate must be
+    /// refused at READ/CRC/ZIP time, never served.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn delivery_opens_refuse_a_swapped_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = "VICTIM-FILE-SECRET";
+        let victim = dir.path().join("victim.bin");
+        std::fs::write(&victim, marker).unwrap();
+
+        // A "collected" entry whose path has since been swapped for a
+        // symlink to the victim.
+        let swapped = dir.path().join("out.txt");
+        std::os::unix::fs::symlink(&victim, &swapped).unwrap();
+
+        assert!(read_capped(&swapped, 1024).await.is_err());
+        assert!(crc32(&swapped, victim.metadata().unwrap().len()).is_none());
+
+        // A symlink inside a directory walk is skipped at collection, but
+        // even a forged entry must not stream its target.
+        let entries = vec![ZipEntry {
+            rel: "out.txt".to_string(),
+            size: 0,
+            crc: 0,
+            data: swapped.clone(),
+        }];
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(8);
+        zip_into_channel(entries, &tx).await.expect("zip completes");
+        drop(tx);
+        let mut body = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            body.extend_from_slice(&chunk.expect("chunk ok"));
+        }
+        assert!(
+            !body.windows(marker.len()).any(|w| w == marker.as_bytes()),
+            "the zip must never contain the swapped target's bytes"
+        );
+        // The skipped entry is absent from the archive's central directory.
+        assert!(
+            !body.windows("out.txt".len()).any(|w| w == b"out.txt"),
+            "a skipped entry must not appear in the archive at all"
+        );
+    }
 
     /// Issue #1161: the staged-upload temp shape (engine marker segment
     /// `.oxoupload-<seq>-<pid>.tmp`) is recognised; real uploads — including

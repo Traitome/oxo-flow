@@ -29,6 +29,7 @@
 //! | Symlinked `execution.log` READ | `GET /api/runs/{id}/logs` as the owner | victim bytes NOT returned |
 //! | Symlinked `checkpoint.json` READ | `GET /api/runs/{id}/status` as the owner | victim marker NOT surfaced (structured 400) |
 //! | Symlinked `.oxo-flow` INTERMEDIATE | rule replaces the directory with `-> <victim .oxo-flow>` | /status, /nodes/{rule}/tail, /repair, /provenance-verify, WES GetRun never surface the victim markers |
+//! | Symlinked declared output | rule plants `out.txt -> <victim file>` | file download and `?path=.` zip never contain the marker |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -241,6 +242,11 @@ fi
 if [ -n "${RB01U_LOG_TARGET:-}" ]; then
   # The next spawn (retry) opens execution.log as ROOT: it must refuse.
   rm -f "$dir/execution.log" && ln -s "$RB01U_LOG_TARGET" "$dir/execution.log" || exit 1
+fi
+if [ -n "${RB01U_FILE_TARGET:-}" ]; then
+  # A declared output replaced by a symlink: the file-delivery endpoints
+  # must never serve the target.
+  ln -sfn "$RB01U_FILE_TARGET" "$dir/out.txt" || exit 1
 fi
 if [ -n "${RB01U_OXOFLOW_TARGET:-}" ]; then
   # INTERMEDIATE component: the run uid owns .oxo-flow after setup, so it
@@ -511,7 +517,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET,RB01U_OXOFLOW_TARGET",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET,RB01U_CHECKPOINT_TARGET,RB01U_OXOFLOW_TARGET,RB01U_FILE_TARGET",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -1160,6 +1166,54 @@ shell = "echo rb01c-probe"
     eprintln!(
         "RB01C symlink .oxo-flow intermediate: status_refused=true tail_refused=true \
          repair_refused=true provenance_refused=true wes_refused=true victim_not_surfaced=true"
+    );
+
+    // (6) DELIVERY endpoints: a declared output replaced by a symlink to a
+    // victim file (another tenant's workdir file) must never be served by
+    // the single-file download or the `?path=.` zip (issue #1520 fifth
+    // delta).
+    let download_marker = format!("VICTIM-DOWNLOAD-SECRET-{}", std::process::id());
+    let download_victim = b_dir.join("victim-download.txt");
+    std::fs::write(&download_victim, &download_marker).expect("write download victim");
+    // SAFETY: no spawn is mid-clone.
+    unsafe { std::env::set_var("RB01U_FILE_TARGET", &download_victim) };
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(status, StatusCode::OK, "file-symlink run accepted: {body}");
+    let dl_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(wait_terminal(&dl_id, 60).await, "completed");
+    // SAFETY: the run is terminal.
+    unsafe { std::env::remove_var("RB01U_FILE_TARGET") };
+    let dl_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &dl_id).expect("dl run dir");
+    assert!(
+        std::fs::symlink_metadata(dl_dir.join("out.txt"))
+            .expect("planted output entry")
+            .file_type()
+            .is_symlink(),
+        "the rule must have planted out.txt as a symlink"
+    );
+    // Single-file download (canonicalize gate refuses the cross-tenant
+    // target). Either a structured refusal or anything else is fine, as
+    // long as the marker never ships.
+    let (status, body) = get_body(
+        &app,
+        A_TOKEN,
+        &format!("/api/runs/{dl_id}/files?path=out.txt"),
+    )
+    .await;
+    assert!(
+        !body.contains("VICTIM-DOWNLOAD-SECRET"),
+        "the single-file download must never contain the substituted target ({status}): {body}"
+    );
+    // Directory zip: the walker skips symlinks; the marker must be absent.
+    let (status, body) = get_body(&app, A_TOKEN, &format!("/api/runs/{dl_id}/files?path=.")).await;
+    assert_eq!(status, StatusCode::OK, "zip download answers 200: {body}");
+    assert!(
+        !body.contains("VICTIM-DOWNLOAD-SECRET"),
+        "the directory zip must never contain the substituted target: {body}"
+    );
+    eprintln!(
+        "RB01C symlink output delivery: single_file_refused=true zip_refused=true \
+         victim_not_served=true"
     );
 
     // (3) `metrics.jsonl`: the sampler is a ROOT-side writer appending every

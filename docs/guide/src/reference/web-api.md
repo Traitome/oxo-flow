@@ -2615,6 +2615,11 @@ the remote host's controls.
   descriptors (a tenant-planted `.run-home`/`.run-tmp` symlink, or a
   userns predecessor replacing the whole workdir with a symlink, refuses
   the spawn instead of redirecting a root chown);
+- the run-FILES delivery endpoints (single-file download/preview/Range,
+  the CRCs, and the directory zip) re-open every byte source with
+  `O_NOFOLLOW` AFTER their canonicalize containment gate, so a live rule
+  that swaps a canonical file for a symlink between the gate and the read
+  cannot ship the target (a swapped zip entry is skipped entirely);
 - every ROOT-side READ from the run workdir refuses symlinks on EVERY
   path component (the `.exit-code` wrapper is noclobber-protected too):
   the log/status/diagnostics/AI/chat endpoints, the checkpoint loader, the
