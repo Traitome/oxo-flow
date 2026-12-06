@@ -673,13 +673,18 @@ weak `W/"7"` form, a multi-token list, or `*` — is rejected with
 > kernel Landlock ruleset so the spawned tree can only reach the run's own
 > workdir and an explicit grant set (other tenants' workspaces, the server
 > database, the operator's `$HOME`, `/proc`, and `/etc` are denied by the
-> kernel; TCP bind/connect is denied on kernel 6.7+); and the opt-in
+> kernel; TCP bind/connect is denied on kernel 6.7+); the opt-in
 > `OXO_FLOW_WEB_ISOLATION=userns` mode runs the CLI in a
 > per-run user + PID namespace (root inside, the server uid outside; a
 > private `/proc`; the run cannot see or signal host or sibling-tenant
 > processes — host-side signals still reach it, which is exactly how cancel
-> works). The enforcement
-> is **opt-in and Linux-only** — with both modes off, a workflow that guesses
+> works); and the opt-in `OXO_FLOW_WEB_ISOLATION=cgroupv2-uid` prototype
+> composes a per-run cgroup, a per-run dedicated uid from a reserved pool,
+> and workdir/tmpdir confinement, so a tenant's memory spike is charged
+> and OOM-killed inside its own cgroup and another tenant's workdir is
+> unreachable (root server required — see the composition section). The
+> enforcement
+> is **opt-in and Linux-only** — with every mode off, a workflow that guesses
 > another tenant's absolute path can still read (and write) it, and the
 > residual matrix in [Tenant isolation and the run
 > sandbox](#tenant-isolation-and-the-run-sandbox) says exactly what remains
@@ -2375,8 +2380,13 @@ every probe would catch a regression):
 | Signals to outside processes / abstract UNIX sockets | Landlock scoped | kernel 6.10+/6.12+, sandbox enabled |
 | uid inside the run | user namespace (`OXO_FLOW_WEB_ISOLATION=userns`) | Linux, host allows unprivileged userns, mode enabled |
 | Host process visibility (`/proc`) | PID namespace + private `/proc` | same |
-| Run → host / cross-tenant signals | PID namespace boundary | same |
-| Cancel/SIGTERM teardown of the whole tree | process-group kill + `unshare --kill-child=SIGTERM` | same |
+| Run → host / cross-tenant signals | PID namespace boundary (`userns`); DAC uid check (`cgroupv2-uid`) | per mode |
+| Cancel/SIGTERM teardown of the whole tree | process-group kill + `unshare --kill-child=SIGTERM` | `userns` |
+| Dedicated per-run uid | numeric uid pool (`OXO_FLOW_WEB_ISOLATION=cgroupv2-uid`) | Linux, root server, mode enabled |
+| Memory-charge partitioning | per-run cgroup `memory.max` + OOM isolation | same |
+| Per-tenant process budget | cgroup `pids.max` + per-uid `RLIMIT_NPROC` | same (with the knob set) |
+| Cross-tenant workdir reads | workdir `0700` + distinct uid | same |
+| Per-run scratch/home (`/tmp` sharing closed) | workdir-internal `HOME`/`TMPDIR` | same |
 
 Not enforced (residual, honest list): with the sandbox **off** (default),
 none of the filesystem/network rows apply — today's behavior is unchanged;
@@ -2475,6 +2485,110 @@ namespace.
   closed with the remediation named;
 - **local-only**: cluster/remote runs execute on another host and are not
   covered (the remote host's own controls apply).
+
+### Per-run cgroup + uid composition (prototype)
+
+`OXO_FLOW_WEB_ISOLATION=cgroupv2-uid` is the third mode (issue #1520
+OPT-20, a **prototype** pending security review): instead of namespaces it
+composes a **per-run cgroup v2**, a **per-run dedicated uid**, and
+**workdir/tmpdir confinement**. It closes dimensions the two modes above
+leave open — memory-charge partitioning, per-tenant process budgets, and
+cross-tenant filesystem separation — under an explicit privilege contract.
+
+**How a run is isolated.** The server (running as root) leases a numeric
+uid from `OXO_FLOW_RUN_UID_POOL` (e.g. `24000-24015`), creates a cgroup
+`<OXO_FLOW_CGROUP_ROOT>/<run-id>` with `memory.max` (the run's declared
+memory, else `OXO_FLOW_CGROUP_MEMORY_MAX`, else unlimited), `pids.max`
+(`OXO_FLOW_CGROUP_PIDS_MAX`, else the `OXO_FLOW_WEB_RLIMIT_NPROC` value),
+and `cpu.max` (`OXO_FLOW_CGROUP_CPU_MAX`) when the host offers the
+controllers, chowns the run workdir to the run uid with mode `0700`, and
+creates per-run `HOME` (`<workdir>/.run-home`) and scratch
+(`<workdir>/.run-tmp`, exported as `TMPDIR`/`TMP`/`TEMP`) inside it. The
+spawn wraps the CLI in
+
+```
+setpriv --reuid <uid> --regid <gid> --clear-groups -- \
+  sh -c 'echo "$$" > "$1"; shift; exec "$@"' \
+  migration <cgroup>/cgroup.procs <oxo-bin> <args…>
+```
+
+so the run uid self-migrates into its cgroup before exec and every
+descendant inherits the cgroup. The `.exit-code` wrapper, the env
+allowlist, and the rlimits are unchanged (`setpriv` and the migration shell
+both `exec`, keeping the pid chain).
+
+**What this claims** (each dimension proven by the two-tenant adversarial
+suite `crates/oxo-flow-web/tests/rb01_cgroup_uid_adversarial.rs` through
+the real spawn path, with an isolation-off control run proving every probe
+leaks):
+
+- **per-run dedicated uid**: two concurrent tenants hold distinct real
+  uids, neither root nor the server uid;
+- **memory-charge partitioning**: a tenant's 128 MiB allocation under a
+  32 MiB `memory.max` is OOM-killed inside its own cgroup
+  (`memory.events` records `oom_kill`), while a concurrent tenant's run
+  completes untouched;
+- **cross-tenant filesystem denial**: tenant A cannot list or read tenant
+  B's workdir (the `0700` top-level gate with a distinct uid);
+- **cross-tenant signal denial**: `kill -0` on the other tenant's live
+  process and on the server is denied (the kernel's uid check);
+- **per-tenant process budget**: `RLIMIT_NPROC` is counted per real uid, so
+  with distinct run uids each tenant gets its own process budget (the
+  cgroup `pids.max` carries the same number);
+- **scratch confinement**: `/tmp` sharing is closed — the run's
+  `HOME`/`TMPDIR` live inside its own confined workdir;
+- **teardown**: cancel (root may signal any uid) kills the group, the
+  lease guard drains the cgroup (`cgroup.kill` on kernel 5.14+, per-pid
+  SIGKILL fallback), removes it, restores the workdir ownership, and
+  returns the uid to the pool — a uid is reused only after its cgroup
+  verifiably drained.
+
+**Privilege contract (fail-closed).** The server must run as root (euid 0)
+— it creates cgroups, chowns workdirs, and applies the uid. This is a
+tenant↔tenant boundary: the server itself is privileged and trusted; the
+runs are not root. The probe verifies, before the first spawn (success
+cached for the process lifetime; failures retried): cgroup v2 unified
+hierarchy at `/sys/fs/cgroup`; euid 0; usable `setpriv` (exact wrapper
+argv); a preparable delegation root (`OXO_FLOW_CGROUP_ROOT`, default
+`/sys/fs/cgroup/oxo-flow` — the controllers are enabled idempotently on
+the parent's and the root's `cgroup.subtree_control`; the kernel's
+no-internal-process rule failing the root write names the systemd
+delegation alternative); and every pool uid is non-zero and NOT an
+existing `/etc/passwd` account (file-based check). A requested-but-
+unavailable mode refuses the spawn with the remediation named — never a
+silent downgrade. Off Linux the mode is a structured refusal, like
+Landlock's off-Linux behavior.
+
+**Refused combinations**: `cgroupv2-uid` + `OXO_FLOW_WEB_SANDBOX=landlock`
+(the wrapper's `cgroup.procs` write cannot be granted by a static ruleset
+without widening to cgroupfs) and `cgroupv2-uid` + the legacy `sudo`
+spawn payload (the pool uid replaces sudo's own uid transition). Run one
+mode at a time. The mode is **local-only**: cluster/remote runs execute on
+the remote host's controls.
+
+**Residuals (not claimed as covered):**
+
+- UDP/ICMP and the network in general are unrestricted — cgroups and uids
+  do not filter sockets, and the Landlock TCP denial remains a separate,
+  mutually exclusive mode;
+- the uid pool is per server process: multi-instance deployments would
+  need cross-process leasing (deferred); a server crash loses the leases
+  and leaks the run's cgroup directories (remove them manually; the
+  startup sweep is deferred);
+- `RLIMIT_NPROC` is partitioned per uid, but the host-wide aggregate
+  across uids is not bounded by this mode;
+- environment backends that write shared caches outside the workdir
+  (`OXO_FLOW_ENV_STORE`, `OXO_FLOW_MODULE_CACHE`) are denied to the run
+  uid — conda/pixi/venv env creation and git-pinned includes fail under
+  this mode unless the operator relocates those stores into per-run
+  writable locations; container backends need a daemon socket the run uid
+  does not have;
+- files the run created keep the run uid after teardown (they show
+  numerically in `ls`; the server manages them as root);
+- already-open inherited file descriptors (the execution-log handle) stay
+  writable by the run;
+- the uid pool has no `/etc/passwd` entries (tools show numeric owners);
+  non-file NSS backends are not consulted by the collision check.
 
 ## Cluster Connections & Remote Execution
 
