@@ -41,11 +41,12 @@ and a `[[bench]]` entry disagree.
 | `oxo-flow-core` | `diagnostics_bench.rs` | 1 | 3 | 3 | Real 31-pattern diagnostics engine over realistic failure tails |
 | `oxo-flow-core` | `wildcard_large_bench.rs` | 1 | 3 | 3 | Wildcard expansion at scale |
 | `oxo-flow-core` | `header_inspect_bench.rs` | 1 | 6 | 6 | Biological binary header introspection performance |
+| `oxo-flow-core` | `rule_lookup_bench.rs` | 2 | 2 | 6 | Rule lookup (`WorkflowConfig::get_rule`) benchmarks (issue #1520 OPT-09) |
 | `oxo-flow-web` | `api_response.rs` | 1 | 2 | 6 | Production API response serialisation (real web response types) |
 
-**Totals: 2 bench crates, 9 binary targets, 40 criterion entry functions, 61 registration sites, 74 runtime criterion IDs.**
+**Totals: 2 bench crates, 10 binary targets, 42 criterion entry functions, 63 registration sites, 80 runtime criterion IDs.**
 
-Runtime IDs expand array-literal `for` loops: `oxo-flow-core: dag_scale_bench.rs`: 3 sites x 4 = 12 IDs; `oxo-flow-web: api_response.rs`: 2 sites x 3 = 6 IDs.
+Runtime IDs expand array-literal `for` loops: `oxo-flow-core: dag_scale_bench.rs`: 3 sites x 4 = 12 IDs; `oxo-flow-core: rule_lookup_bench.rs`: 2 sites x 3 = 6 IDs; `oxo-flow-web: api_response.rs`: 2 sites x 3 = 6 IDs.
 
 `cargo bench --locked -p <package> --bench <target> -- --list`
 enumerates the IDs criterion will execute for that target.
@@ -74,6 +75,7 @@ target names across crates) live in `scripts/tests/test_bench_tools.py`.
 | `wildcard_large_bench.rs` | <500 ms for 10 000 combinations | 10, 200, and 10 000 emitted combinations | target is a hypothesis |
 | `api_response.rs` (`oxo-flow-web`) | none; the retired p50/p99 goal was never measured | the REAL `RunStatusResponse` / `DagStatusResponse` (resource snapshot with `disk_mb = 0` as the handler reports, `progress_pct`, `started_at`, exit codes, ~2 KiB stdout/stderr tails on failed nodes, rule-name DAG labels, named status colors, skipped/cancelled-aware `DagMetrics`) serialised with `serde_json::to_vec` at 10/200/1 000 nodes; 100 timeline events; payloads 19 977 / 203 441 / 976 487 bytes (run status) and 6 698 / 118 247 / 582 652 bytes (DAG status) | production types; distributions, not p50/p99 |
 | `diagnostics_bench.rs` (`oxo-flow-core`) | none; the retired "<100 ms for 1 000 logs" goal was never a gate | the REAL 31-pattern `DiagnosticsEngine::analyze` over the committed 31-block realistic failure-tail corpus (4 742 bytes), the 5-block mention-only negative corpus (301 bytes), and a 1 000-line clean log built from the benign fixture (36 873 bytes) | production engine; distributions, not p50/p99 |
+| `rule_lookup_bench.rs` (`oxo-flow-core`) | none stated | 100 000 `get_rule` calls (80% hits / 20% misses) at 10 / 1 000 / 10 000 rules; one plan-shaped pass (`order.iter().filter_map(get_rule)`, the dry-run listing / manifest-seeding shape) over `[[sample_groups]]`-expanded instance sets of 800 / 1 000 / 10 000 | descriptive; measured-bounds table below |
 | `header_inspect_bench.rs` | <1 ms per file | SAM/VCF/FASTQ header bytes, gzip-compressed BAM bytes, BAM file, BAM + sidecar `.bai` | target is a hypothesis |
 
 Criterion reports a bootstrap mean and median with confidence intervals, an
@@ -131,6 +133,70 @@ cargo bench --locked -p oxo-flow-web --bench api_response -- \
 These values are descriptive evidence for one host on one date, not a
 commitment and not the gate: the enforceable bound is the relative policy
 below. The weekly gate uses criterion's default warm-up/measurement times.
+
+### Rule-lookup scan (issue #1520 OPT-09, measure-first evidence)
+
+A 2026-12-06 run on the same host family (Apple M-series, macOS 26.6.2
+arm64, criterion 0.8.2, default measurement) recorded the LINEAR-SCAN
+baseline before any index work (criterion baseline `opt09-before`):
+
+| Case | Measured mean | Per call |
+|---|---:|---:|
+| `rule_lookup/100k/10_rules` | 3.08 ms | 31 ns |
+| `rule_lookup/100k/1k_rules` | 113.8 ms | 1.14 µs |
+| `rule_lookup/100k/10k_rules` | 1.282 s | 12.8 µs |
+| `skip_plan/get_rule_pass/800_instances` | 738 µs | 0.92 µs/instance |
+| `skip_plan/get_rule_pass/1k_instances` | 1.21 ms | 1.21 µs/instance |
+| `skip_plan/get_rule_pass/10k_instances` | 147.6 ms | 14.8 µs/instance |
+
+Why these numbers matter (the OPT-09 decision inputs, measured on the same
+host with an env-gated call counter on the release CLI, counter since
+removed):
+
+- A real `run` makes ~1 `get_rule` call per rule (measured: exactly N calls
+  for a fresh and an all-skipped N=100 fan-out run), so execution and the
+  committed all-skipped N=1000 rerun (0.234 s wall,
+  `benches/execution/results/execution-2026-12-05-shixiangwangdeiMac-opt04.json`)
+  pay ~1 ms of scan at most — immaterial.
+- `dry-run` makes exactly 9 full order passes (measured: 9 000 calls at
+  1 000 instances, 90 000 at 10 000). At the harness's realistic scale
+  (N ≤ 1 000) that is ~10 ms of a ~110 ms dry-run (~9%). At 10 000
+  instances it is ~1.1–1.2 s of the measured ~3.1–3.2 s dry-run (~35%) —
+  material for plan-only paths at that scale.
+
+### OPT-09 AFTER — the `rule_index` HashMap (2026-12-06, same host)
+
+`WorkflowConfig` now carries a `#[serde(skip)]` name → position map
+rebuilt by every production mutator of `rules` (end of `parse`, end of
+`expand_wildcards`, the runtime `output_pattern`-consumer pass, the
+checkpoint re-entry template restore); `get_rule` re-verifies the indexed
+position's name and falls back to the historical linear scan whenever the
+index is absent or drifted, so the pub `rules` field can cost time, never
+correctness. Same host, same session, criterion baseline `opt09-after`:
+
+| Case | BEFORE (linear scan) | AFTER (index) | delta |
+|---|---:|---:|---:|
+| `rule_lookup/100k/10_rules` | 3.08 ms | 1.77 ms | -43% |
+| `rule_lookup/100k/1k_rules` | 113.8 ms | 8.88 ms | -92% |
+| `rule_lookup/100k/10k_rules` | 1.282 s | 124.2 ms | -90% |
+| `skip_plan/get_rule_pass/800_instances` | 738 µs | 17.9 µs | -98% |
+| `skip_plan/get_rule_pass/1k_instances` | 1.21 ms | 23.3 µs | -98% |
+| `skip_plan/get_rule_pass/10k_instances` | 147.6 ms | 231 µs | -99.8% |
+
+The decision gate this clears: the scan was immaterial on the real-run
+path (~1 lookup per rule) and at N ≤ 1 000, but material for plan-only
+paths at the 10 000-instance scale the item names (~35% of a measured
+10k-instance dry-run). After the index, the 9-pass share of that dry-run
+is ~2 ms (negligible) and the 10k-instance skip-plan pass is 639× faster.
+End-to-end on the release CLI (same host, `/usr/bin/time`, 3 runs,
+`--quiet`): the 10 000-instance fan-out `dry-run` went 3.10–3.19 s →
+1.66–1.68 s (-47%) and the 1 000-instance one 0.11–0.14 s → 0.08 s — the
+release-binary gain exceeds the 9-pass estimate because plan-time
+producer/`when`-gate lookups inside validate/preflight shared the same
+scan. Parse cost is unchanged within noise (same-session A/B across the
+two commits: `parse/10000_simple` 41.8 ms → 42.5 ms,
+`lifecycle/10000_simple` 99.5 ms → 100.3 ms — one extra name-clone pass
+per mutator, sub-ms at 10k rules).
 
 ## Measurement profile
 

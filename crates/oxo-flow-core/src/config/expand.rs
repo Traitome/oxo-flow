@@ -1775,6 +1775,7 @@ impl WorkflowConfig {
         }
 
         self.rules = final_rules;
+        self.rebuild_rule_index();
         // Expansion completed: from here on the recorded per-instance
         // bindings — not the declared-source prediction — are the binding
         // truth the E024 shadow model must read (issue #1470 review).
@@ -3186,6 +3187,16 @@ impl WorkflowConfig {
             }
         }
         self.pending_output_pattern = still_pending;
+        // `instantiate_output_pattern_consumer` pushed each new instance
+        // onto `self.rules` (the only push this pass performs); refresh the
+        // OPT-09 name index unconditionally at pass end — the `new_names`
+        // emptiness gate was an insufficient proxy: a mid-pass `?` error
+        // (later combos) leaves the vector grown with an empty `new_names`
+        // on a retry, which would skip the rebuild and pin a stale length
+        // (correct answers — the len gate routes to the scan — but O(N)
+        // lookups for the config's remaining life). The rebuild is O(N),
+        // noise against this pass's O(P×N×I).
+        self.rebuild_rule_index();
         Ok(new_names)
     }
 

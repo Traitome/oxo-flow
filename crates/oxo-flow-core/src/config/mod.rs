@@ -1024,8 +1024,60 @@ impl WorkflowConfig {
     }
 
     /// Get a rule by name.
+    ///
+    /// O(1) through the `rule_index` map (issue #1520 OPT-09) with the
+    /// indexed position's name re-verified: the `rules` vector is `pub`,
+    /// so a mutation that bypassed `rebuild_rule_index` (or an index left
+    /// empty by a hand-built/deserialized-without-parse config) degrades
+    /// to the historical linear scan — it can cost time, never return a
+    /// wrong rule or panic. First occurrence per name, matching the scan
+    /// this replaces exactly.
     pub fn get_rule(&self, name: &str) -> Option<&Rule> {
+        if self.rule_index.len() != self.rules.len() {
+            // Index absent or drifted (deserialization, a pub-field
+            // assignment, an in-place rename): scan, as before.
+            return self.rules.iter().find(|r| r.name == name);
+        }
+        if let Some(&pos) = self.rule_index.get(name)
+            && let Some(rule) = self.rules.get(pos)
+            && rule.name == name
+        {
+            return Some(rule);
+        }
         self.rules.iter().find(|r| r.name == name)
+    }
+
+    /// Rebuild the O(1) name → position index over `rules` from scratch.
+    /// Every production mutator of the rule vector calls this (end of
+    /// `parse`, end of `expand_wildcards`, the runtime
+    /// `output_pattern`-consumer instantiation pass, the re-entry template
+    /// restore); `pub(crate)` because the checkpoint re-entry path in
+    /// `crate::reentry` swaps the vector before re-expanding. First
+    /// occurrence per name wins, exactly matching `get_rule`'s historical
+    /// `iter().find()` semantics (duplicate names fail at DAG build, but a
+    /// config may transiently carry them between parse and DAG build).
+    pub(crate) fn rebuild_rule_index(&mut self) {
+        self.rule_index = self.rules.iter().enumerate().fold(
+            HashMap::with_capacity(self.rules.len()),
+            |mut map, (pos, rule)| {
+                // First occurrence per name wins — the rule
+                // `iter().find()` returned. A plain collect would keep
+                // the LAST duplicate and silently change which body a
+                // duplicate name resolves to between parse and the DAG
+                // build's duplicate rejection.
+                map.entry(rule.name.clone()).or_insert(pos);
+                map
+            },
+        );
+        // Post-condition that always holds (unlike a len equality assert,
+        // which legitimate transient duplicate names between parse and the
+        // DAG build's duplicate rejection would trip): every indexed
+        // position is in bounds. get_rule's own len gate + name
+        // re-verification remain the per-call consistency check.
+        debug_assert!(
+            self.rule_index.values().all(|&pos| pos < self.rules.len()),
+            "rule_index rebuilt with an out-of-bounds position"
+        );
     }
 
     /// Per-instance wildcard bindings: the union of `expansion_values`

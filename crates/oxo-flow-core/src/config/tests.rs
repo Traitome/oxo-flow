@@ -200,6 +200,220 @@ fn get_rule_by_name() {
     assert!(config.get_rule("nonexistent").is_none());
 }
 
+// ---------------------------------------------------------------------------
+// OPT-09 (issue #1520): O(1) rule-name index over `rules`
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rule_index_maintained_through_parse_and_expansion() {
+    let toml = values_workflow(
+        r#"
+        [[values]]
+        name = "assembler"
+        values = ["spades", "megahit"]
+        "#,
+        r#"
+        [[rules]]
+        name = "assemble"
+        input = ["raw/{sample}.fq"]
+        output = ["contigs/{sample}/{assembler}/out.fa"]
+        shell = "{assembler} {input[0]} -o {output[0]}"
+        "#,
+    );
+    let mut config = WorkflowConfig::parse(&toml).unwrap();
+
+    // After parse: one template rule, index matches the vector.
+    assert_eq!(
+        config.rule_index.len(),
+        config.rules.len(),
+        "parse must leave the OPT-09 index consistent"
+    );
+    assert!(config.rule_index.contains_key("assemble"));
+    assert!(config.get_rule("assemble").is_some());
+
+    // After fan-out: every expanded instance is reachable in O(1) and the
+    // index grew with the vector (expand_wildcards reassigns `rules`).
+    config.expand_wildcards().unwrap();
+    assert_eq!(
+        config.rule_index.len(),
+        config.rules.len(),
+        "expand_wildcards must rebuild the index"
+    );
+    assert_eq!(config.rules.len(), 2, "two value combos");
+    for name in config.rules.iter().map(|r| r.name.clone()) {
+        assert!(
+            config.rule_index.contains_key(&name),
+            "instance '{name}' missing from the index"
+        );
+        let rule = config
+            .get_rule(&name)
+            .unwrap_or_else(|| panic!("get_rule('{name}') must resolve after expansion"));
+        assert_eq!(rule.name, name);
+    }
+    assert!(config.get_rule("assemble_absent").is_none());
+}
+
+#[test]
+fn rule_index_after_output_pattern_consumer_pass() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let workflow_path = dir.path().join("wf.oxoflow");
+    std::fs::write(
+        &workflow_path,
+        r#"
+        [workflow]
+        name = "fanout"
+
+        [[rules]]
+        name = "split"
+        output_pattern = "results/chunks/{part}.txt"
+        shell = "mkdir -p results/chunks && echo x > results/chunks/1.txt"
+
+        [[rules]]
+        name = "collect"
+        input = ["results/chunks/{part}.txt"]
+        output = ["results/merged/{part}.txt"]
+        shell = "cat {input} > {output}"
+        "#,
+    )
+    .unwrap();
+
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    for part in ["1", "2"] {
+        let path = dir.path().join(format!("results/chunks/{part}.txt"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, part).unwrap();
+    }
+    let split = config.get_rule("split").cloned().unwrap();
+    let combos = config
+        .discover_output_pattern_files(&split, dir.path())
+        .unwrap();
+    config.contribute_output_pattern_domain("split", combos);
+
+    let new_names = config.expand_output_pattern_consumers().unwrap();
+    assert_eq!(new_names, vec!["collect_1", "collect_2"]);
+    // The instantiation pass pushed instances onto `rules` — the index must
+    // have been rebuilt with them, not left to the linear-scan fallback.
+    assert_eq!(
+        config.rule_index.len(),
+        config.rules.len(),
+        "expand_output_pattern_consumers must rebuild the index"
+    );
+    assert!(config.rule_index.contains_key("collect_1"));
+    assert!(config.get_rule("collect_1").is_some());
+}
+
+#[test]
+fn rule_index_survives_pub_field_mutation_via_fallback() {
+    // `rules` is `pub`: a mutation that bypasses `rebuild_rule_index` must
+    // never change get_rule's ANSWER (it may only cost time — the len gate
+    // and the per-hit name re-verification route to the historical scan).
+    let mut config = WorkflowConfig::parse(FULL_WORKFLOW).unwrap();
+    assert!(config.get_rule("fastqc").is_some());
+
+    // Same-count replacement: index len still matches, so the fast path
+    // probes, misses the renamed rule, and falls back to the scan.
+    let renamed: Vec<Rule> = config
+        .rules
+        .iter()
+        .map(|r| {
+            let mut clone = r.clone();
+            if clone.name == "fastqc" {
+                clone.name = "renamed_qc".to_string();
+            }
+            clone
+        })
+        .collect();
+    config.rules = renamed;
+    assert!(config.get_rule("fastqc").is_none());
+    assert!(config.get_rule("renamed_qc").is_some());
+
+    // Different-count replacement: len gate routes straight to the scan.
+    config.rules = vec![config.rules[0].clone()];
+    assert_eq!(config.rules.len(), 1);
+    let name = config.rules[0].name.clone();
+    assert!(config.get_rule(&name).is_some());
+    assert!(config.get_rule("fastqc").is_none());
+}
+
+#[test]
+fn rule_index_first_occurrence_matches_the_scan() {
+    // Duplicate names are rejected at DAG build, but a config can
+    // transiently carry them between parse and the DAG; the index must
+    // resolve exactly what `iter().find()` resolved — the FIRST match.
+    let mut config = WorkflowConfig::parse(FULL_WORKFLOW).unwrap();
+    let mut duplicate = config.rules[0].clone();
+    duplicate.threads = Some(99);
+    config.rules.push(duplicate);
+    config.rebuild_rule_index();
+
+    let found = config.get_rule(&config.rules[0].name).unwrap();
+    assert_ne!(
+        found.threads,
+        Some(99),
+        "the index must return the first occurrence, not the last"
+    );
+}
+
+#[test]
+fn rule_index_never_reaches_persisted_bytes() {
+    // #[serde(skip)]: the derived map must be invisible to every
+    // serialization of WorkflowConfig — the persisted/format bytes are
+    // unchanged by OPT-09.
+    let toml = values_workflow(
+        r#"
+        [[values]]
+        name = "smp"
+        values = ["a", "b"]
+        "#,
+        r#"
+        [[rules]]
+        name = "step"
+        input = ["in_{smp}.txt"]
+        output = ["out_{smp}.txt"]
+        shell = "echo ok"
+        "#,
+    );
+    let mut config = WorkflowConfig::parse(&toml).unwrap();
+    config.expand_wildcards().unwrap();
+    assert!(
+        !config.rule_index.is_empty(),
+        "precondition: the index is populated"
+    );
+
+    let formatted = crate::format::format_workflow(&config);
+    assert!(
+        !formatted.contains("rule_index"),
+        "the OPT-09 index must never be serialized"
+    );
+
+    // The skip is what keeps the bytes stable: emptying the map changes
+    // nothing about the serialization.
+    let mut stripped = config.clone();
+    stripped.rule_index = HashMap::new();
+    assert_eq!(
+        formatted,
+        crate::format::format_workflow(&stripped),
+        "serialization must be identical with and without the index"
+    );
+
+    // Round-trip stability: reparse of the formatted text formats to the
+    // same bytes (the deserialized config has an empty index and rebuilds
+    // through parse, never through bytes).
+    let reparsed = WorkflowConfig::parse(&formatted).unwrap();
+    assert_eq!(
+        formatted,
+        crate::format::format_workflow(&reparsed),
+        "parse → format must be a fixed point"
+    );
+    assert_eq!(
+        reparsed.rule_index.len(),
+        reparsed.rules.len(),
+        "reparse rebuilds the index through parse"
+    );
+}
+
 #[test]
 fn apply_defaults_propagates() {
     let toml_str = r#"

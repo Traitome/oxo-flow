@@ -38,6 +38,9 @@ impl WorkflowConfig {
         config = config.with_reference_builder_templates()?;
         resolve_rule_templates(&mut config.rules)?;
         config.validate()?;
+        // Index built LAST, after `resolve_rule_templates` may have renamed
+        // rules in place — the map must reflect the final names (OPT-09).
+        config.rebuild_rule_index();
         Ok(config)
     }
 
