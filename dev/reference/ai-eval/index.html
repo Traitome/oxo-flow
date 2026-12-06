@@ -4479,6 +4479,92 @@ configuration, and known limitations.</p>
 <li>v2 development set (2026-11-29/30): A 0/99, B 72/99, C 71/99 at layer (c); B vs C exact p = 1.0 (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v2-20261129-194255.md">report</a>).</li>
 <li>v3 held out, three providers (2026-12-01/02, 648 cells): A 0/198, B 89/198, C 74/198 at layer (d); no per-provider B-vs-C contrast was significant (Holm), the pooled secondary was p = 0.0315, and engine-arm failures were dominated by provider infrastructure, so these are not capability estimates (<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md">report</a>, <a href="https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md">stable-provider plan</a>).</li>
 </ul>
+<h3 id="cumulative-judge-layers-measured-redundancy-and-the-kept-guards">Cumulative judge layers: measured redundancy and the kept guards<a class="headerlink" href="#cumulative-judge-layers-measured-redundancy-and-the-kept-guards" title="Permanent link">#</a></h3>
+<p>The v3 report's cumulative decomposition over the pooled specified cells
+(198 per arm) shows how much discriminating work each layer actually did
+(<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md">report §3.5</a>):</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Arm</th>
+<th style="text-align: center;">(a) gates</th>
+<th style="text-align: center;">(b) +fidelity</th>
+<th style="text-align: center;">(c) +method guard</th>
+<th style="text-align: center;">(d) +method steps (primary)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">A</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+</tr>
+<tr>
+<td style="text-align: left;">B</td>
+<td style="text-align: center;">99 (50.0%)</td>
+<td style="text-align: center;">99 (50.0%)</td>
+<td style="text-align: center;">98 (49.5%)</td>
+<td style="text-align: center;">89 (45.0%)</td>
+</tr>
+<tr>
+<td style="text-align: left;">C</td>
+<td style="text-align: center;">86 (43.4%)</td>
+<td style="text-align: center;">86 (43.4%)</td>
+<td style="text-align: center;">86 (43.4%)</td>
+<td style="text-align: center;">74 (37.4%)</td>
+</tr>
+</tbody>
+</table>
+<p>The measured redundancy, stated plainly:</p>
+<ul>
+<li><strong>Layer (b) equals layer (a) for every arm.</strong> Every gate-passing
+  engine-arm artifact already named all required tools; the fidelity layer
+  blocked zero cells in v3.</li>
+<li><strong>The method guard (c) blocked exactly 1 B cell and 0 C cells</strong> relative
+  to (b); the method-steps layer (d) blocked 9 B and 12 C cells relative
+  to (c).</li>
+<li><strong>Layer (d) is a keyword text proxy.</strong> A comment or an <code>echo</code> that names
+  a step's keyword satisfies it — the <code>shell_only_skeleton</code> negative
+  control passes every layer precisely to document this residual blind
+  spot. No layer certifies scientific or execution correctness.</li>
+</ul>
+<p><strong>Decision: layers (b) and (c) are kept.</strong> They cost effectively nothing
+(deterministic text checks after the gates already ran), and two campaigns
+are not enough evidence to delete cheap guards. Any decision to merge or
+remove them must come from new data — specifically the pre-registered
+execution-verified secondary outcome below, whose executed dataset would
+give the text layers a ground truth to be validated against.</p>
+<p><strong>The historical counterexample is fixed and must not be cited as
+current.</strong> The gate-passing <code>wgbs-bismark</code> artifact from the 2026-11-28
+audit (BWA-mem aligned reads fed to a bisulfite methylation extractor) was
+a finding against the <strong>v1</strong> intent set, which declared no <code>forbids</code>. The
+v2 intent was rewritten with <code>forbids: ["bwa"]</code> and a richer <code>requires</code>
+list, and the v3 held-out set contains no WGBS intent at all. The v2/v3
+judges reject the invalid shape (pinned by the
+<a href="https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/negative_controls/">negative-control corpus</a>),
+so citing it as a live counterexample misstates the current judge.</p>
+<p><strong>What does pin the guaranteed outcome: the curated contract controls.</strong>
+The layers above judge generated artifacts; the outcome the product
+actually guarantees is narrower and fully deterministic — a workflow
+parses, passes <code>validate</code> (structure plus the blocking BioType check), and
+clears plan-time admission (undefined <code>{config.&lt;key&gt;}</code> references and
+engine-reserved placeholders). <code>eval/frontier/contract_controls/</code> holds a
+known-good fixture plus one known-bad fixture per concrete failure class
+(syntax <code>PARSE</code>, types <code>TYPE-001</code>, plan admission <code>E005</code>), with committed
+verdicts recorded from a real engine binary;
+<code>test_contract_controls.py</code> re-runs both surfaces when a binary is
+available and fails on separation or drift, with no provider call.</p>
+<p><strong>Execution-verified secondary outcome: pre-registered, not yet
+executed.</strong> The planned next layer runs a small fixture subset (tiny
+synthetic inputs, digest-pinned tool containers) and scores whether the
+generated workflow actually executes and its declared outputs materialize
+with the expected content class. Its design, cost bound, pass/fail
+criteria, and ITT treatment are frozen in
+<a href="https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/EXECUTION_LAYER_PREREGISTRATION.md"><code>eval/frontier/EXECUTION_LAYER_PREREGISTRATION.md</code></a>;
+it will be executed with the next campaign (never per-PR), and the frozen
+v1/v2/v3 evidence is not rewritten by it.</p>
 
 
 
