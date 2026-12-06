@@ -1,10 +1,14 @@
 # Archived independent audits — v3 intent set (issue #1445 L4)
 
-This file archives two independent audits for the held-out v3 fixture
-`eval/frontier/intents-v3.json`. Part 1 is the first scientific audit;
-Part 2 is the scoped delta re-audit. Only this header and the section
-markers were added when archiving; the audit bodies are unedited and are
-kept verbatim, including their original hashes and verdict counts.
+This file archives two independent audits and one dated reconciliation
+addendum for the held-out v3 fixture `eval/frontier/intents-v3.json`.
+Part 1 is the first scientific audit; Part 2 is the scoped delta
+re-audit; Part 3 (added 2026-12-06) is the freeze reconciliation
+addendum that records the fixture-hash lineage from the audited states to
+the frozen campaign-used hash `5c7d882a…`. Only this header and the
+section markers were added when archiving; the audit bodies are unedited
+and are kept verbatim, including their original hashes and verdict
+counts.
 
 <!-- ==================== Part 1: first independent audit ==================== -->
 
@@ -1015,3 +1019,120 @@ acceptable for a frozen fixture.
   and https://odelaneau.github.io/shapeit/docs/tutorials/ukb_wgs/
 - Ensembl VEP filter_vep syntax (operators `is`, `=`, `eq`):
   https://jun2026.archive.ensembl.org/info/docs/tools/vep/script/vep_filter.html
+
+<!-- ==================== Part 3: freeze reconciliation addendum ==================== -->
+
+# Freeze reconciliation addendum — v3 fixture hash lineage (issue #1520 OPT-15)
+
+Date: 2026-12-06. Documentation-only addendum appended to this archive;
+Parts 1 and 2 above are unchanged. Purpose: Part 2 approved freeze
+conditionally ("yes after M1 + M2"), but no record tied the resulting
+bytes to that pre-approval, so the campaign bytes were audited only by
+inference. This addendum closes the lineage with a mechanical diff and
+states the process rule for future campaigns. The fixture
+`eval/frontier/intents-v3.json` is NOT edited (any edit would change its
+hash and void the campaign identity).
+
+## 1. Exact-hash chain (mechanically verified 2026-12-06)
+
+Every state below was re-verified in the merged main history by fetching
+the PR #1465 head commits from the origin remote and hashing the blob
+directly (`git show <commit>:eval/frontier/intents-v3.json | shasum -a
+256`):
+
+| State | Commit | Fixture SHA-256 | Record |
+| :--- | :--- | :--- | :--- |
+| Authored set | `b5b05915df233bb03e37534853a7d4efc955ae27` | `b46218fd3b4e8320cce28e2c50b0b2657a8f86a6f303aeeb8745e5079a9b81d5` | Part 1 (artifacts audited) |
+| A1–A7 + B1–B13 + C applied | `96161ed69b32cd3bfdb949403a40ebe698c3a03c` | `0f12e0f9ad0a967df353d0e60b681627a792593c669699d3bb3ee4a461ba2d8a` | Part 2 (§0, verification of the revision) |
+| M1 + M2 tokens applied, audits archived | `524c8f7e79bb20e097fac2f6b1ff22f962103e45` | `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` | This addendum |
+| Squash-merged to main (PR #1465) | `73761f7e7ef815cafde90e9e9c0030b9896d5ce3` | `5c7d882a…` (blob byte-identical to `524c8f7e`) | `git diff --stat 524c8f7e -- eval/frontier/intents-v3.json` is empty |
+
+The intermediate commits are not reachable from main (PR #1465 was
+squash-merged and the branch deleted); they were fetched from the origin
+remote by SHA for this verification. The working-tree fixture at
+verification time hashed to
+`5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` and
+was byte-identical to the `524c8f7e` blob.
+
+## 2. The delta is exactly the two pre-approved tokens plus the M3 status edit
+
+`git diff 96161ed6 524c8f7e -- eval/frontier/intents-v3.json` contains
+three hunks and nothing else:
+
+1. `description` field: the sentence "the audit's delta re-check is
+   outstanding and the set has NOT been frozen" was replaced by the
+   delta-re-audit outcome sentence ending "freeze is proposed but not yet
+   executed" (Part 2 §4 M3's required status edit, made in the same
+   revision as the tokens so the frozen hash carries an accurate
+   description).
+2. `vep-filter-high-impact.any_of`: added `"IMPACT=HIGH"` and
+   `"IMPACT eq HIGH"` (Part 2 §4 M2 — both the required and the optional
+   token were taken).
+3. `shapeit5-map-grch38.any_of`: added `"b38"` (Part 2 §4 M1).
+
+No intent id, `requires`, step count, tier, domain, or any other
+`any_of` set changed. The same commit `524c8f7e` also created this
+archive file and edited `intents-v3-design.md` (M3 citation/status
+edits), matching Part 2 §4 M3's "do the status edit and the two token
+edits in the same revision, then freeze that hash".
+
+## 3. Freeze execution and campaign use
+
+- `524c8f7e` (2026-11-30T20:30:33+08:00) applied the tokens; `73761f7e`
+  (PR #1465, 2026-11-30T20:59:40+08:00) merged them to main.
+- The pre-registration
+  (`eval/frontier/GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md`,
+  §"Fixture" and §execution-record table) pinned the full hash
+  `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954`
+  before any model ran.
+- The campaign (start 2026-11-30T17:01:15Z, after the merge) used those
+  bytes; its report pins the same hash as the instrument intent fixture
+  (`docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md`
+  §2.1, "Intent fixture").
+- Lineage summary: `b46218fd` (Part 1: 29 SOUND / 1 AMBIGUOUS /
+  6 GATE-UNFAIR / 0 FLAWED / 0 DUPLICATE) → A1–A7 + B1–B13 + C →
+  `0f12e0f9` (Part 2: 34 SOUND / 0 AMBIGUOUS / 2 GATE-UNFAIR; freeze
+  approved only after M1 + M2) → M1 + M2 applied exactly as pre-approved,
+  plus the M3 status/archival edits → `5c7d882a` (frozen; campaign
+  bytes).
+
+## 4. Design-doc status correction (2026-12-06)
+
+`eval/frontier/intents-v3-design.md` (Status and §8) said the freeze was
+"proposed but not yet executed" — accurate when written at `524c8f7e`,
+stale after the campaign. On 2026-12-06 the design doc was corrected to
+record the executed freeze (this change is documentation, not fixture
+evidence; the design doc was never a frozen artifact). The same frozen
+sentence remains inside the fixture's `description` field and stays:
+editing it would change the hash and void the campaign identity. The
+fixture `description` is superseded by this addendum and the corrected
+design-doc Status.
+
+## 5. Frozen-stats note: `is_primary_contrast` vs the per-provider primary
+
+Without rewriting any frozen statistic: in the committed sanitized
+instrument output
+`docs/superpowers/audits/data/ai-synthesis-ablation-v3-20261201-010115-stats.json`,
+the pooled comparison `comparisons.arm_c_vs_arm_b` carries
+`is_primary_contrast = true`, while the pre-registered top-level
+`primary_test` is `exact_two_sided_mcnemar_holm_per_provider` — the
+primary Arm B vs Arm C tests are per provider alias, and the pooled
+provider-stratified test is the pre-registered secondary (campaign
+report §1 question 2 and §4). The `is_primary_contrast` flag marks the
+instrument's pooled contrast row and must not be read as "the primary
+outcome". Future instruments should make the flag's population explicit
+(e.g. name the test population beside the marker), and a validator
+asserting marker-vs-plan consistency is desirable; that validator is a
+code change deferred from this documentation-only item (issue #1520
+OPT-15), to be picked up with the next campaign-planning work.
+
+## 6. Process rule for future campaigns (recorded)
+
+A fixture's recorded hash must match a committed audit record for that
+exact hash before a campaign starts. Pre-approval of edits (Part 2's
+"Yes after M1 + M2") is not a substitute: the post-edit bytes need their
+own committed record naming the final hash — a re-audit, a delta
+confirmation like this addendum, or a pre-registration that pins the
+full hash together with the diff evidence. Indirect lineage leaves the
+campaign bytes audited by inference and is not acceptable for a held-out
+claim.
