@@ -23,6 +23,9 @@
 //! | Fail-closed refusal | unusable `OXO_FLOW_CGROUP_ROOT` | run failed, reason logged, no CLI executed, quota released |
 //! | Symlink-planted retry (BLOCKER B1) | rule plants `.run-home -> /etc`; retry re-runs setup as root | retry refused, `/etc` untouched, no CLI executed |
 //! | Symlinked workdir top-level | userns-predecessor case: workdir replaced by `-> /etc` | setup AND the real retry refuse (no root write into the target) |
+//! | Symlinked `.exit-code` | rule plants `-> tenant B victim file`, exits 0 | root wrapper refuses (noclobber); victim unchanged |
+//! | Symlinked `execution.log` | rule plants `-> victim file`; retry opens the log as root | retry refused; victim unchanged |
+//! | Symlinked `metrics.jsonl` | rule plants `-> victim file`; sampler ticks | sampler refuses; victim unchanged |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -226,6 +229,20 @@ if [ "$do_alloc" = "1" ]; then
   wait "$child"
   echo "child-exit: $?" >> "$res"
   echo "oom-kills: $(awk -F' ' '$1=="oom_kill" {print $2}' "/sys/fs/cgroup$cgself/memory.events" 2>/dev/null)" >> "$res"
+fi
+
+if [ -n "${RB01U_EXITCODE_TARGET:-}" ]; then
+  # Root's exit-code wrapper must refuse an existing file/symlink (set -C).
+  rm -f "$dir/.exit-code" && ln -s "$RB01U_EXITCODE_TARGET" "$dir/.exit-code" || exit 1
+fi
+if [ -n "${RB01U_LOG_TARGET:-}" ]; then
+  # The next spawn (retry) opens execution.log as ROOT: it must refuse.
+  rm -f "$dir/execution.log" && ln -s "$RB01U_LOG_TARGET" "$dir/execution.log" || exit 1
+fi
+if [ -n "${RB01U_METRICS_TARGET:-}" ]; then
+  # Give the 5 s sampler at least one tick while the link exists.
+  rm -f "$dir/metrics.jsonl" && ln -s "$RB01U_METRICS_TARGET" "$dir/metrics.jsonl" || exit 1
+  sleep 6
 fi
 
 if [ "${RB01U_PLANT_HOME_SYMLINK:-0}" = "1" ]; then
@@ -458,7 +475,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE,RB01U_EXITCODE_TARGET,RB01U_LOG_TARGET,RB01U_METRICS_TARGET",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -843,6 +860,124 @@ shell = "echo rb01c-probe"
     // SAFETY: the plant/retry runs are terminal and the plant variable was
     // already removed; clearing the exit code lets later legs complete.
     unsafe { std::env::remove_var("RB01U_EXIT_CODE") };
+
+    // ── Delta review: root-side workdir writes must refuse symlinks ──────
+    // (1) `.exit-code`: the ROOT wrapper writes after the rule exits; a
+    // rule can plant `.exit-code -> tenant B victim`. The wrapper now runs
+    // with `set -C` (noclobber), so the write is refused and B's file must
+    // stay byte-identical.
+    let victim_exitcode = b_dir.join("victim-exitcode.txt");
+    std::fs::write(&victim_exitcode, b"ORIGINAL").expect("write exit-code victim");
+    // SAFETY: no spawn is mid-clone; the exit-code run below is terminal
+    // before the variable is cleared.
+    unsafe { std::env::set_var("RB01U_EXITCODE_TARGET", &victim_exitcode) };
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "exit-code-symlink run accepted: {body}"
+    );
+    let ec_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(wait_terminal(&ec_id, 60).await, "completed");
+    let ec_dir = oxo_flow_web::workspace::get_run_directory(A_ID, &ec_id).expect("ec run dir");
+    assert!(
+        std::fs::symlink_metadata(ec_dir.join(".exit-code"))
+            .expect("the planted record must still exist")
+            .file_type()
+            .is_symlink(),
+        "the wrapper must NOT replace the planted .exit-code symlink"
+    );
+    assert_eq!(
+        std::fs::read(&victim_exitcode).expect("victim readable"),
+        b"ORIGINAL",
+        "root must not write through a planted .exit-code symlink"
+    );
+    // SAFETY: the exit-code-symlink run is terminal.
+    unsafe { std::env::remove_var("RB01U_EXITCODE_TARGET") };
+    eprintln!("RB01C symlink .exit-code: refused=true victim_unchanged=true");
+
+    // (2) `execution.log`: a rule plants it as a symlink; the next RETRY
+    // opens the log as ROOT. O_NOFOLLOW must refuse the spawn and the
+    // victim must stay intact.
+    let victim_log = root.join("victim-log.txt");
+    std::fs::write(&victim_log, b"ORIGINAL").expect("write log victim");
+    // SAFETY: no spawn is mid-clone.
+    unsafe {
+        std::env::set_var("RB01U_LOG_TARGET", &victim_log);
+        std::env::set_var("RB01U_EXIT_CODE", "1");
+    }
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "log-symlink plant run accepted: {body}"
+    );
+    let logplant_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(wait_terminal(&logplant_id, 60).await, "failed");
+    // SAFETY: the plant run is terminal; the retry must not re-plant.
+    unsafe {
+        std::env::remove_var("RB01U_LOG_TARGET");
+        std::env::remove_var("RB01U_EXIT_CODE");
+    }
+    let (status, body) = post_retry(&app, A_TOKEN, &logplant_id).await;
+    assert_eq!(status, StatusCode::OK, "log-symlink retry accepted: {body}");
+    let logretry_id = body["new_run_id"].as_str().expect("new_run_id").to_string();
+    assert_eq!(
+        wait_terminal(&logretry_id, 60).await,
+        "failed",
+        "a retry must refuse a symlinked execution.log (O_NOFOLLOW)"
+    );
+    assert_eq!(
+        std::fs::read(&victim_log).expect("victim readable"),
+        b"ORIGINAL",
+        "root must not truncate a planted execution.log target"
+    );
+    let logplant_dir =
+        oxo_flow_web::workspace::get_run_directory(A_ID, &logplant_id).expect("log plant dir");
+    assert!(
+        std::fs::symlink_metadata(logplant_dir.join("execution.log"))
+            .expect("planted log entry")
+            .file_type()
+            .is_symlink(),
+        "the planted execution.log symlink must survive (never replaced)"
+    );
+    eprintln!("RB01C symlink execution.log: retry_refused=true victim_unchanged=true");
+
+    // (3) `metrics.jsonl`: the sampler is a ROOT-side writer appending every
+    // 5 s; a planted symlink must be refused (victim unchanged).
+    let victim_metrics = root.join("victim-metrics.txt");
+    std::fs::write(&victim_metrics, b"ORIGINAL").expect("write metrics victim");
+    // SAFETY: no spawn is mid-clone.
+    unsafe { std::env::set_var("RB01U_METRICS_TARGET", &victim_metrics) };
+    let (status, body) = post_run(&app, A_TOKEN, PROBE_WORKFLOW).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "metrics-symlink run accepted: {body}"
+    );
+    let metrics_id = body["run_id"].as_str().expect("run_id").to_string();
+    assert_eq!(
+        wait_terminal(&metrics_id, 60).await,
+        "completed",
+        "the metrics leg stub sleeps one sampler tick then exits 0"
+    );
+    let metrics_dir =
+        oxo_flow_web::workspace::get_run_directory(A_ID, &metrics_id).expect("metrics run dir");
+    assert!(
+        std::fs::symlink_metadata(metrics_dir.join("metrics.jsonl"))
+            .expect("planted metrics entry")
+            .file_type()
+            .is_symlink(),
+        "the sampler must NOT replace the planted metrics.jsonl symlink"
+    );
+    assert_eq!(
+        std::fs::read(&victim_metrics).expect("victim readable"),
+        b"ORIGINAL",
+        "the sampler must not append or rewrite through a planted metrics.jsonl symlink"
+    );
+    // SAFETY: the metrics run is terminal.
+    unsafe { std::env::remove_var("RB01U_METRICS_TARGET") };
+    eprintln!("RB01C symlink metrics.jsonl: refused=true victim_unchanged=true");
 
     // ── Memory-charge partitioning: A spikes, B is unaffected ────────────
     // A's run gets a 32 MiB memory.max (operator knob) and allocates

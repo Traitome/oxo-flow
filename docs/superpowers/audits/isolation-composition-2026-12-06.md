@@ -331,6 +331,39 @@ The `OXO_FLOW_WEB_ISOLATION` row there now lists all three accepted values
 (`off`, `userns`, `cgroupv2-uid`), the seven new knob rows live beside it,
 and AGENTS.md keeps only a one-sentence pointer in the boundary bullet.
 
+**Delta review (same day): root-side workdir writes (FIXED).** A follow-up
+review found that a tenant could plant SYMLINKS at engine-written paths in
+its workdir and have the ROOT server follow them on the next write:
+
+- `.exit-code`: the exit-code wrapper (`sh -c`, run as root after the rule
+  exits) truncated whatever the tenant pointed `.exit-code` at (a victim
+  file, another tenant's checkpoint, `/etc/passwd`). The wrapper now runs
+  under `set -C` (noclobber), whose `O_EXCL` redirection refuses an
+  existing file or symlink while creating a fresh record; a refused write
+  leaves no record, and crash attribution treats that as unknown
+  (fail-safe), never writing through the link.
+- `execution.log`: created/truncated/appended by the root spawn path (the
+  main create, three fail-closed diagnostics, and the spawn-error append).
+  Every one now opens with `O_NOFOLLOW` (`open_write_nofollow`), so a
+  planted symlink fails `ELOOP` and the run is refused.
+- `metrics.jsonl`: the sampler's gate used `metadata` (which FOLLOWS a
+  symlink) and then appended/truncated. The gate is now
+  `symlink_metadata` requiring a regular non-symlink, and both the append
+  and the trim-rewrite open `O_NOFOLLOW` (plus `O_NONBLOCK`, so a raced
+  FIFO cannot block the open).
+- the SSE log TAILER read `execution.log` through `File::open`; it now
+  gates on `symlink_metadata` and opens `O_NOFOLLOW`.
+
+The adversarial suite gained three legs: (D) a rule plants
+`.exit-code -> tenant B victim`, exits 0 — the wrapper refuses, B's file
+is byte-identical and the planted symlink survives; (E) a rule plants
+`execution.log -> victim` and the RETRY (whose spawn opens the log as
+root) is refused, victim unchanged; (F) a rule plants
+`metrics.jsonl -> victim`, the sampler ticks for 6 s — no append, victim
+unchanged. Unit tests pin the same contracts locally (noclobber wrapper;
+the no-follow open helpers), and `read_exit_record_after` already refused
+to READ a symlink.
+
 **Minor fixes (all done):** every knob is parsed before any host state is
 claimed (an invalid `OXO_FLOW_CGROUP_SWAP_MAX` cannot leave an empty
 cgroup); the workdir-ownership flag is set only after both `fchown` and
@@ -360,6 +393,9 @@ including the new legs:
 | Symlink retry (B1) | `refused=true etc_untouched=true cli_executed=false` |
 | Symlinked workdir (B1, userns-predecessor case; setup) | `refused=true etc_untouched=true` |
 | Symlinked workdir through a REAL retry (executor pre-setup writes) | `status=failed refused=true etc_untouched=true no_root_write=true` |
+| Symlinked `.exit-code` (root wrapper) | `refused=true victim_unchanged=true` |
+| Symlinked `execution.log` (root open on retry) | `retry_refused=true victim_unchanged=true` |
+| Symlinked `metrics.jsonl` (root sampler) | `refused=true victim_unchanged=true` |
 | Fail-closed root, uid partitioning, control-leak denials, cgroup limits, exit-code, memory OOM (A only, B completed), cancel/teardown/uid reuse | all as in §4 |
 
 An INTERIM post-remediation run

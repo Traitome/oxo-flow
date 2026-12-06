@@ -1046,10 +1046,12 @@ fn setup_run(
         // children are created with mkdirat/openat under this fd).
         let workdir_fd = open_dir_nofollow(workdir)
             .map_err(|e| format!("refusing the run workdir as an ownership target: {e}"))?;
+        // Mark the workdir as touched BEFORE the ownership change: fchown
+        // can succeed while fchmod fails, and the failure path must restore
+        // the recorded ownership in that case too (review #1520 delta).
+        workdir_chowned = true;
         fchown_fchmod(&workdir_fd, uid, gid, Some(0o700))
             .map_err(|e| format!("confining the run workdir to the run uid: {e}"))?;
-        // Only now is the workdir ours: the failure path below restores it.
-        workdir_chowned = true;
         ensure_run_subdir(&workdir_fd, ".run-home", uid, gid)?;
         ensure_run_subdir(&workdir_fd, ".run-tmp", uid, gid)?;
         Ok(())

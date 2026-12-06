@@ -2615,6 +2615,13 @@ the remote host's controls.
   descriptors (a tenant-planted `.run-home`/`.run-tmp` symlink, or a
   userns predecessor replacing the whole workdir with a symlink, refuses
   the spawn instead of redirecting a root chown);
+- every ROOT-side write into the run workdir refuses terminal symlinks:
+  the `.exit-code` wrapper writes under `set -C` (noclobber refuses an
+  existing file or symlink), `execution.log` is created/appended with
+  `O_NOFOLLOW`, `metrics.jsonl` is gated with `symlink_metadata` and
+  opened `O_NOFOLLOW`, and the SSE log tailer reads `O_NOFOLLOW` — a
+  tenant-planted symlink at any of these paths is refused, never
+  followed;
 - files the run created keep the run uid after teardown (they show
   numerically in `ls`; the server manages them as root);
 - already-open inherited file descriptors (the execution-log handle) stay
