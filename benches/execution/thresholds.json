@@ -61,6 +61,22 @@
       "max_ms": 35,
       "enabled": true,
       "note": "OPT-04 acceptance (issue #1520): the per-run content-hash memo deduplicated the producer output-manifest hash out of every consumer's pre/post input snapshots, taking chain-bigfile-N200 from 54.66 ms/rule (OPT-01 baseline, same host — note the baseline predates OPT-02/OPT-03, whose write-protocol and DAG-fix gains also accrue here; the memo-attributable share is plausibly ~-30-35%) to 22.88 ms/rule on the OPT-04 evidence host; the pin is measured x ~1.5. Hashing a removed entry (e.g. dropping the memo) lands near 38-42 ms/rule and fails this pin."
+    },
+    {
+      "id": "opt10-tempsweep-sweep-phase-n200",
+      "type": "endofrun_sweep_ms_max",
+      "cell": "tempsweep-N200",
+      "max_ms": 500,
+      "enabled": true,
+      "note": "OPT-10 hook (issue #1520): the end-of-run temporary sweep must stay a bounded phase on the small tempsweep fixture (20 output_pattern producers / 200 rules). The tempsweep cells are opt-in — when the default matrix ran, this entry SKIPS (visible, not silent). A present cell without an `endofrun_sweep` event FAILs: unknown is never fabricated into a pass."
+    },
+    {
+      "id": "opt10-tempsweep-sweep-phase-n1000",
+      "type": "endofrun_sweep_ms_max",
+      "cell": "tempsweep-N1000",
+      "max_ms": 2000,
+      "enabled": true,
+      "note": "OPT-10 measurement-point hook (issue #1520): the P=100/N=1000 tempsweep fixture's sweep phase. The pin exists to catch a future QUADRATIC regression of candidate discovery (which would blow past seconds at this shape), not to cap the phase at its measured milliseconds; tighten it only alongside a committed re-measurement."
     }
   ],
   "regression": [

@@ -478,10 +478,24 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
             EndOfRunPruneDecision::Sweep => true,
         };
         let mut new_tombstones: Vec<(String, Vec<String>)> = Vec::new();
+        // OPT-10 (issue #1520): the sweep is a delimited one-shot phase —
+        // time it as a whole (gate → discovery → tombstone persistence →
+        // deletion) and emit one structured event so the bench-execution
+        // harness can isolate the end-of-run phase from total wall time.
+        let sweep_started = std::time::Instant::now();
+        let mut sweep_temporary_candidates = 0usize;
+        let mut sweep_pattern_producers = 0usize;
+        let mut sweep_discovery = std::time::Duration::ZERO;
+        let sweep_rule_count = ctx.config.rules.len();
         for rule in &ctx.config.rules {
             if !sweep_outputs || !rule.temporary || !ctx.checkpoint.is_completed(&rule.name) {
                 continue;
             }
+            sweep_temporary_candidates += 1;
+            if rule.output_pattern.is_some() {
+                sweep_pattern_producers += 1;
+            }
+            let discovery_started = std::time::Instant::now();
             // #843: mid-run reclamation may already have tombstoned this
             // rule — re-deleting would double-unlink. Skip only while the
             // reclaimed outputs are genuinely gone; a tombstoned rule whose
@@ -531,6 +545,7 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
                     }
                 }
             }
+            sweep_discovery += discovery_started.elapsed();
             if consumers.is_empty() {
                 progress_narrate(
                     format_args!(
@@ -737,6 +752,14 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
                 }
             }
         }
+        emit_execution_event(oxo_flow_core::executor::ExecutionEvent::EndOfRunSweep {
+            duration_ms: sweep_started.elapsed().as_millis() as u64,
+            discovery_ms: sweep_discovery.as_millis() as u64,
+            rules: sweep_rule_count,
+            temporary_candidates: sweep_temporary_candidates,
+            pattern_producers: sweep_pattern_producers,
+            tombstones: new_tombstones.len(),
+        });
     }
 
     // Pilot summary: after a --samples subset run, report what the pilot
