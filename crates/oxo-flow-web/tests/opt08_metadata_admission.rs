@@ -449,7 +449,14 @@ shell = "touch out.txt"
             .fetch_one(pool)
             .await
             .expect("run row exists");
-    assert_eq!(status_row, "queued", "the admitted run is queued");
+    // The spawned run task's prologue may already have marked the row
+    // `running` by the time this SELECT lands (mark_run_running fires at
+    // first poll) — the only stable claim at claim time is that the row
+    // exists and carries a live status, not which one.
+    assert!(
+        status_row == "queued" || status_row == "running",
+        "the admitted run is queued or already running: {status_row}"
+    );
     let workdir = PathBuf::from(workdir.expect("workdir"));
     assert!(workdir.exists(), "the admitted run gets its workdir");
     assert!(
