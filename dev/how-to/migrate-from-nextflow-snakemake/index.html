@@ -2022,6 +2022,8 @@
       
         
       
+        
+      
     
     
     
@@ -2441,6 +2443,34 @@
     
   
     export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-cwl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export-cwl
   
 
     
@@ -4670,7 +4700,9 @@ running it; the playbook is guidance, not a version-matched specification.</p>
 <li>The reverse lane exists for leaving again: <code>oxo-flow export-dsl</code> emits a
   parsed workflow back to Nextflow DSL2 over the same subset the importer
   accepts (see <a href="../../commands/export-dsl/">export-dsl</a>); constructs outside
-  it are hard errors, never silent loss.</li>
+  it are hard errors, never silent loss. An archival CWL v1.2 export for
+  concrete workflows also exists (<a href="../../commands/export-cwl/">export-cwl</a>)
+  — it is a record of the declarations, not a migration lane.</li>
 </ul>
 
 

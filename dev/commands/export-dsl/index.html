@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://traitome.github.io/oxo-flow/dev/commands/export-dsl/">
       
       
-        <link rel="prev" href="../export/">
+        <link rel="prev" href="../export-cwl/">
       
       
         <link rel="next" href="../format/">
@@ -1837,6 +1837,8 @@
       
         
       
+        
+      
     
     
     
@@ -2256,6 +2258,34 @@
     
   
     export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-cwl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export-cwl
   
 
     
@@ -4471,8 +4501,10 @@
 <h1 id="oxo-flow-export-dsl">oxo-flow export-dsl<a class="headerlink" href="#oxo-flow-export-dsl" title="Permanent link">#</a></h1>
 <blockquote>
 <p><strong>Migrating a whole pipeline?</strong> <code>export-dsl</code> is the reverse lane of
-<a href="../import/"><code>import</code></a>: it hands an oxo-flow workflow back to Nextflow. This
-page is the command reference; the subset contract mirrors the importer's.</p>
+<a href="../import/"><code>import</code></a>: it hands an oxo-flow workflow back to Nextflow.
+For CWL v1.2 (archival, concrete workflows only) see
+<a href="../export-cwl/"><code>export-cwl</code></a>. This page is the command reference; the
+subset contract mirrors the importer's.</p>
 </blockquote>
 <p>Export a <code>.oxoflow</code> workflow back to a <strong>Nextflow DSL2 document</strong> over the
 same deterministic subset the importer accepts. It is the export half of the
@@ -4628,8 +4660,9 @@ declaration order:</p>
   backslashes, dollars and quotes are escaped into the emitted Groovy string
   and round-trip byte-identically.</li>
 <li><code>--format snakemake</code> (or any other target): the exporter covers Nextflow
-  DSL2 only — it refuses rather than guessing. CWL/WDL export remains out
-  of scope (see the roadmap).</li>
+  DSL2 only — it refuses rather than guessing. A separate CWL v1.2 export
+  exists (<a href="../export-cwl/"><code>export-cwl</code></a>, archival subset); WDL export
+  remains out of scope.</li>
 </ul>
 <h2 id="determinism-and-round-trip-fidelity">Determinism and round-trip fidelity<a class="headerlink" href="#determinism-and-round-trip-fidelity" title="Permanent link">#</a></h2>
 <p>Two exports of the same workflow are byte-identical (pinned by tests). The
@@ -4767,7 +4800,7 @@ verbatim — the export warns about it.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../export/" class="md-footer__link md-footer__link--prev" aria-label="Previous: export">
+          <a href="../export-cwl/" class="md-footer__link md-footer__link--prev" aria-label="Previous: export-cwl">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -4777,7 +4810,7 @@ verbatim — the export warns about it.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                export
+                export-cwl
               </div>
             </div>
           </a>
