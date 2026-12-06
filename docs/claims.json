@@ -650,13 +650,13 @@
         },
         {
           "path": "docs/guide/src/reference/execution-backends.md",
-          "contains": ["kubernetes-live-matrix-2026-12-07.md", "HA/multi-control-plane and cloud-provider volumes"],
+          "contains": ["kubernetes-live-matrix-2026-12-07.md", "HA/multi-control-plane and cloud-provider volumes", "baseline 2/2, image 6/6, static PVC 1/1, and multinode 3/3"],
           "not_contains": "re-attach is mock-tested only"
         },
         {
           "path": "ROADMAP.md",
           "row_starts_with": "| Kubernetes and cloud batch executors |",
-          "row_contains": ["kubernetes-live-matrix-2026-12-07.md", "residual Kubernetes gaps are HA/multi-control-plane and cloud-provider volumes"],
+          "row_contains": ["kubernetes-live-matrix-2026-12-07.md", "residual Kubernetes gaps are HA/multi-control-plane and cloud-provider volumes", "provenance closure was recorded for the baseline (2/2)"],
           "row_not_contains": "PVC provisioning, HA/multi-control-plane, cloud-provider volumes, and image mode combined"
         },
         {
