@@ -85,6 +85,17 @@ class EngineTerminalLineTests(unittest.TestCase):
         self.assertEqual(failure["class"], "cli_nonzero")
         self.assertEqual(failure["detail"], "panic: the engine crashed")
 
+    def test_an_empty_stderr_cannot_mask_stdout_evidence(self):
+        # The cli.log separator line is never terminal evidence: with an
+        # empty stderr half the last STDOUT line is what classifies.
+        failure = run_eval.classify_failure(
+            cli_output="panic: the engine crashed\n"
+                       + run_eval._CLI_LOG_STDERR_MARK + "\n",
+            exit_code=101,
+        )
+        self.assertEqual(failure["class"], "cli_nonzero")
+        self.assertEqual(failure["detail"], "panic: the engine crashed")
+
 
 class ArmADirectErrorTests(unittest.TestCase):
     """Arm A's direct-call error strings classify like the engine's."""
@@ -106,6 +117,25 @@ class ArmADirectErrorTests(unittest.TestCase):
         self.assertEqual(
             run_eval.classify_failure(error="HTTP status 429 returned")["class"],
             "http_429")
+
+    def test_a_2xx_mention_is_never_a_failure_class(self):
+        # Only 4xx/5xx are provider error statuses; a "http 201" mention
+        # in an error line must not classify as (or inflate) infrastructure.
+        failure = run_eval.classify_failure(
+            error="the request returned http 201 but the body was unusable",
+            exit_code=1)
+        self.assertNotEqual(failure["class"], "http_201")
+        self.assertEqual(failure["class"], "cli_nonzero")
+
+    def test_infrastructure_predicate_accepts_only_4xx_5xx_http_classes(self):
+        self.assertTrue(
+            run_eval.is_infrastructure_failure_class("http_504"))
+        self.assertTrue(
+            run_eval.is_infrastructure_failure_class("http_429"))
+        self.assertFalse(
+            run_eval.is_infrastructure_failure_class("http_201"))
+        self.assertFalse(
+            run_eval.is_infrastructure_failure_class("http_302"))
 
     def test_harness_timeout_flag_outranks_the_text(self):
         failure = run_eval.classify_failure(error="generation timed out",
@@ -359,7 +389,9 @@ class IntegritySummaryTests(unittest.TestCase):
 
     def test_legacy_failed_rows_count_as_unclassified(self):
         # Frozen v1/v2/v3 rows carry no `failure` field; the summary says so
-        # instead of guessing a class from the opaque message.
+        # instead of guessing a class from the opaque message — and the
+        # arm's infrastructure rate is UNKNOWN (never a fabricated 0):
+        # those opaque failures may hide infrastructure.
         runs = [
             _row("syntax-only", "GLM", generated=False,
                  error="template exited 1"),
@@ -369,9 +401,29 @@ class IntegritySummaryTests(unittest.TestCase):
         self.assertEqual(summary["failure_classes"],
                          {"syntax-only": {"unclassified": 1}})
         self.assertEqual(summary["unclassified_failures"], 1)
-        self.assertEqual(summary["infrastructure_rate_by_model_arm"]
-                         ["GLM"]["syntax-only"]["infrastructure_failures"], 0)
+        stats = (summary["infrastructure_rate_by_model_arm"]
+                 ["GLM"]["syntax-only"])
+        self.assertEqual(stats["infrastructure_failures"], 0)
+        self.assertIsNone(stats["rate"])
         self.assertEqual(summary["warnings"], [])
+
+    def test_one_classified_failure_makes_the_rate_computable(self):
+        # A single classified failure in the arm turns the unknown into a
+        # real recorded rate (the classified part is evidence).
+        runs = [
+            _row("syntax-only", "GLM", generated=False,
+                 error="template exited 1",
+                 failure={"class": "cli_nonzero", "detail": "d"}),
+            _row("syntax-only", "GLM", generated=False,
+                 error="template exited 1"),
+            _row("syntax-only", "GLM"),
+            _row("syntax-only", "GLM"),
+        ]
+        stats = (run_eval.integrity_summary(runs)
+                 ["infrastructure_rate_by_model_arm"]["GLM"]["syntax-only"])
+        self.assertEqual(stats["cells"], 4)
+        self.assertEqual(stats["infrastructure_failures"], 0)
+        self.assertEqual(stats["rate"], 0.0)
 
     def test_budget_is_quoted_not_rederived(self):
         arm_sampling = {
@@ -446,9 +498,44 @@ class ReportIntegritySectionTests(unittest.TestCase):
         self.assertIn("## Integrity summary", report)
         self.assertIn("No threshold breaches", report)
 
-    def test_recorded_budget_blocks_alone_trigger_the_section(self):
-        # A clean campaign must still EVIDENCE zero infrastructure failures
-        # and quote its budget (the OPT-12/OPT-11 carry note).
+    def test_all_legacy_arm_renders_unknown_rate_never_zero(self):
+        # An arm whose failures are all legacy (unclassified) may be
+        # hiding infrastructure: the report says "unknown", never 0.0%.
+        rows = [
+            _row("syntax-only", "GLM", generated=False,
+                 error="template exited 1"),  # legacy arm: rate unknown
+            _row("syntax-only", "DeepSeek", generated=False,
+                 error="template exited 1",
+                 failure={"class": "rate_limited", "detail": "d"}),
+            _row("syntax-only", "DeepSeek"),
+            _row("syntax-only", "DeepSeek"),
+        ]
+        report = self._render(rows)
+        self.assertIn("| GLM | syntax-only | 1 | 0 | unknown |", report)
+        self.assertIn("| DeepSeek | syntax-only | 3 | 1 | 33.3% |", report)
+
+    def test_frozen_v3_shape_budget_env_alone_never_triggers_the_section(self):
+        """A v3-shaped dataset re-aggregates byte-identically.
+
+        The frozen v3 harness records `budget_env` (the analysis gate
+        reads it) but predates both `arm_sampling` (#1537) and the
+        per-cell `failure` field (OPT-11). The section gate keys on the
+        NEW-capture markers only: re-aggregating this payload must render
+        exactly the same bytes as a payload without any budget blocks,
+        so --report-only can never write a changed report into the
+        frozen campaign dir.
+        """
+        v3_shape = {"budget_env": {"OXO_FLOW_AI_MAX_TOKENS": "16384",
+                                   "OXO_FLOW_AI_TIMEOUT_SECS": "300"}}
+        without = self._render(self.LEGACY_ROWS)
+        with_budget = self._render(self.LEGACY_ROWS, budget_env=v3_shape)
+        self.assertNotIn("Integrity summary", with_budget)
+        self.assertEqual(without, with_budget)
+
+    def test_arm_sampling_alone_triggers_the_section_and_quotes_the_budget(self):
+        # A clean post-#1537 campaign must still EVIDENCE zero
+        # infrastructure failures and quote its budget (the OPT-12/OPT-11
+        # carry note) — arm_sampling is the new-capture marker.
         report = self._render(
             self.LEGACY_ROWS,
             arm_sampling={"unconstrained": {"max_tokens": 16384,

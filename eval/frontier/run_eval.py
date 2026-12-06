@@ -1124,8 +1124,15 @@ def template_command(variant: str, intent: str, run_dir: Path, binary: str,
 # taxonomy, e.g. ``transport_504``, documents THAT frozen instrument; this
 # is the new capture-time one).
 
+# The single separator run_generation writes between the captured stdout
+# and stderr halves of cli.log — named once so the writer and the
+# terminal-line selector cannot drift apart.
+_CLI_LOG_STDERR_MARK = "--- stderr ---"
+
+# Provider HTTP error statuses only: 4xx/5xx. A 2xx/3xx mention in an
+# error line is not a failure and must never classify as one.
 _HTTP_STATUS_RE = re.compile(
-    r"\bhttp(?:\s*(?:status|error|code))?\s*([1-5]\d{2})\b", re.IGNORECASE)
+    r"\bhttp(?:\s*(?:status|error|code))?\s*([45]\d{2})\b", re.IGNORECASE)
 
 # Phrases that denote an HTTP status without carrying the number. Checked
 # in this order so the most specific wins.
@@ -1161,11 +1168,14 @@ def _terminal_error_text(error: object, cli_output: object) -> str:
     Engine CLI logs carry one terminal ``Error:`` line after the engine's
     own retries (the same line the frozen post-hoc analysis greps); the
     LAST one is the real cause. Without one, the last non-empty captured
-    line is the best available evidence. A direct Arm A error passes
-    through unchanged.
+    line is the best available evidence — the cli.log section separators
+    are dropped from the candidates so an empty stderr cannot mask the
+    real stdout evidence behind the literal ``--- stderr ---`` line. A
+    direct Arm A error passes through unchanged.
     """
     if cli_output:
-        lines = [ln.strip() for ln in str(cli_output).splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in str(cli_output).splitlines()
+                 if ln.strip() and ln.strip() != _CLI_LOG_STDERR_MARK]
         error_lines = [ln for ln in lines if ln.startswith("Error:")]
         if error_lines:
             return error_lines[-1]
@@ -1296,7 +1306,8 @@ def run_generation(variant: str, intent: str, model: str, run_dir: Path,
         try:
             proc = subprocess.run(cmd, cwd=run_dir, env=env, timeout=args.timeout,
                                   capture_output=True, text=True)
-            cli_log = proc.stdout + "\n--- stderr ---\n" + proc.stderr
+            cli_log = (proc.stdout + "\n" + _CLI_LOG_STDERR_MARK + "\n"
+                       + proc.stderr)
             (run_dir / "cli.log").write_text(cli_log)
             if proc.returncode != 0:
                 meta["error"] = f"template exited {proc.returncode}"
@@ -1423,9 +1434,17 @@ INTEGRITY_THRESHOLDS = {
 
 
 def is_infrastructure_failure_class(failure_class: str | None) -> bool:
-    """True for classes the provider/proxy caused (never the product)."""
+    """True for classes the provider/proxy caused (never the product).
+
+    ``http_`` classes count only when they name a 4xx/5xx status — a
+    2xx/3xx mention is not infrastructure. (This taxonomy is pinned per
+    campaign; any rename must be frozen in the NEXT pre-registration
+    before data collection, never applied to recorded data.)
+    """
     return (failure_class in INFRASTRUCTURE_FAILURE_CLASSES
-            or bool(failure_class) and failure_class.startswith("http_"))
+            or bool(failure_class)
+            and (failure_class.startswith("http_4")
+                 or failure_class.startswith("http_5")))
 
 
 def integrity_summary(runs: list[dict], *, arm_sampling=None,
@@ -1436,12 +1455,17 @@ def integrity_summary(runs: list[dict], *, arm_sampling=None,
     {class, detail}``; a legacy row whose generation failed without the
     field counts as ``unclassified``. The infrastructure rate denominator
     is ALL cells of the arm/provider (the ITT denominator), matching the
-    plan §5 acceptance wording. Every dynamic collection is iterated
-    sorted, so the summary is deterministic for a given dataset.
+    plan §5 acceptance wording. Unknown is never zero: an arm whose
+    failures are ALL legacy unclassified has rate ``None`` (rendered
+    "unknown") — those failures may hide infrastructure, and a 0 must
+    never be fabricated. Every dynamic collection is iterated sorted, so
+    the summary is deterministic for a given dataset.
     """
     failure_classes: dict[str, dict[str, int]] = {}
     cells_by_model_arm: dict[tuple[str, str], int] = {}
     infra_by_model_arm: dict[tuple[str, str], int] = {}
+    classified_by_model_arm: dict[tuple[str, str], int] = {}
+    unclassified_by_model_arm: dict[tuple[str, str], int] = {}
     unclassified = 0
     for row in runs:
         arm = str(row.get("variant") or "unknown")
@@ -1455,11 +1479,17 @@ def integrity_summary(runs: list[dict], *, arm_sampling=None,
             if row.get("generated") is False and row.get("error"):
                 failure_class = UNCLASSIFIED_FAILURE_CLASS
                 unclassified += 1
+                key = (model, arm)
+                unclassified_by_model_arm[key] = \
+                    unclassified_by_model_arm.get(key, 0) + 1
             else:
                 continue
         else:
             failure_class = str(failure.get("class")
                                 or UNCLASSIFIED_FAILURE_CLASS)
+            key = (model, arm)
+            classified_by_model_arm[key] = \
+                classified_by_model_arm.get(key, 0) + 1
         arm_classes = failure_classes.setdefault(arm, {})
         arm_classes[failure_class] = arm_classes.get(failure_class, 0) + 1
         if is_infrastructure_failure_class(failure_class):
@@ -1474,13 +1504,22 @@ def integrity_summary(runs: list[dict], *, arm_sampling=None,
         infra_rate[model] = {}
         counts = {}
         for arm in arms:
-            cells = cells_by_model_arm[(model, arm)]
-            infra = infra_by_model_arm.get((model, arm), 0)
+            key = (model, arm)
+            cells = cells_by_model_arm[key]
+            infra = infra_by_model_arm.get(key, 0)
             counts[arm] = cells
+            # Unknown is never zero: an arm whose failures are ALL legacy
+            # (unclassified) may be hiding infrastructure failures — its
+            # rate is unknown, not 0. A single classified failure makes
+            # the recorded rate computable.
+            classified = classified_by_model_arm.get(key, 0)
+            legacy_only = (classified == 0
+                           and unclassified_by_model_arm.get(key, 0) > 0)
             infra_rate[model][arm] = {
                 "cells": cells,
                 "infrastructure_failures": infra,
-                "rate": round(infra / cells, 4) if cells else None,
+                "rate": None if (legacy_only or not cells)
+                else round(infra / cells, 4),
             }
         imbalance[model] = {
             "cells_by_arm": counts,
@@ -1550,7 +1589,8 @@ def render_integrity_summary(summary: dict) -> list[str]:
     ]
     for model, entry in summary["infrastructure_rate_by_model_arm"].items():
         for arm, stats in entry.items():
-            rate = "—" if stats["rate"] is None else f"{stats['rate']:.1%}"
+            rate = ("unknown" if stats["rate"] is None
+                    else f"{stats['rate']:.1%}")
             lines.append(
                 f"| {model} | {arm} | {stats['cells']} | "
                 f"{stats['infrastructure_failures']} | {rate} |")
@@ -1595,11 +1635,15 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str, *,
     byte-identical. Layer (d) is a named-step text proxy, stated as such
     in the v3 report.
 
-    OPT-11: when the campaign carries integrity inputs — a recorded
-    `arm_sampling`/`budget_env` block or any per-cell `failure` object —
-    an "## Integrity summary" section is appended (systematic plan §4.6).
-    Legacy rows without those fields render exactly as before, so
-    re-aggregating a frozen v1/v2/v3 dataset stays byte-identical.
+    OPT-11: when the campaign carries a NEW-CAPTURE marker — a recorded
+    `arm_sampling` block (#1537) or any per-cell `failure` object — an
+    "## Integrity summary" section is appended (systematic plan §4.6).
+    The gate deliberately does NOT key on `budget_env`: that field has
+    been recorded since the v3 harness itself, so a frozen v1/v2/v3
+    dataset carries it and must render exactly as before — re-aggregating
+    a frozen dataset stays byte-identical and never writes a changed
+    report into its campaign dir. `budget_env` is quoted INSIDE the
+    section whenever the section fires.
     """
     # A row's layer-(d) verdict marks a v3 campaign; absent on v1/v2 rows.
     has_method_steps = any("method_steps_pass" in r for r in runs)
@@ -1814,8 +1858,11 @@ def aggregate_report(runs: list[dict], profile: str, stamp: str, binary: str, *,
                     f"{r['input_tokens']:,} | {r['output_tokens']:,} | "
                     f"{r.get('wall_s', '')} | {note[:60]} |")
         lines.append("")
-    if (arm_sampling is not None or budget_env is not None
-            or any("failure" in r for r in runs)):
+    # New-capture markers ONLY (see the docstring): arm_sampling exists on
+    # post-#1537 datasets, per-cell failure on post-OPT-11 ones. budget_env
+    # predates both (the v3 harness records it), so it must never fire the
+    # gate — otherwise --report-only would rewrite a frozen v3 report.
+    if arm_sampling is not None or any("failure" in r for r in runs):
         lines += render_integrity_summary(integrity_summary(
             runs, arm_sampling=arm_sampling, budget_env=budget_env))
     return "\n".join(lines)
@@ -1980,8 +2027,11 @@ def main() -> None:
             profile=payload.get("profile", "compact"),
             stamp=payload.get("stamp", src.parent.name),
             binary=payload.get("binary", "unknown"),
-            # Additive: a payload recorded before #1537/OPT-11 carries
-            # neither block, so its report stays byte-identical.
+            # Additive: the integrity gate fires on new-capture markers
+            # only (arm_sampling / per-cell failure). A frozen v1/v2/v3
+            # payload carries budget_env but neither marker, so its report
+            # stays byte-identical; a post-#1537 payload renders the same
+            # section its live run rendered.
             arm_sampling=payload.get("arm_sampling"),
             budget_env=payload.get("budget_env"),
         ))
