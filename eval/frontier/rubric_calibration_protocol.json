@@ -1,0 +1,95 @@
+{
+  "corpus": {
+    "design": "one positive_control and one negative_control per paired v3 intent; each correct control implements the intent exactly and passes all three engine gates; each negative control violates a named frozen criterion dimension; the v3 over_constraint_control role is retired per \u00a77 (an intent-legitimate-but-different pipeline is ambiguous by construction under the criterion-1 bound)",
+    "fixture_sha256": {
+      "controls/correct_assembly_unicycler.oxoflow": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229",
+      "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7",
+      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:d389840cd9cf8f15f8b89b3d03e27e04e20b1eb87562ffca0c5d756b459ec926",
+      "controls/correct_qc_bbduk_phix.oxoflow": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd",
+      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:8a8a58bfa125b9827d4bb10a53cff7963eed0dbbfb4a669f3467bff248f5d450",
+      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:1dc62c274683f88c0fdbbc6ee0969f810f064f563b5cca0ef7ad313d58c4ee80",
+      "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7",
+      "controls/neg_mothur_order_and_reference.oxoflow": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae",
+      "controls/neg_not_a_workflow.oxoflow": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6",
+      "controls/neg_qc_param_corruption.oxoflow": "sha256:6c21a609e80fce3862cc94d9b7297c6c6045282400ede6a8f4ef83f7dfe46467",
+      "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c",
+      "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
+    },
+    "gate_evidence_sha256": "sha256:dc327fc0741c843de0b405aadf2651e644a2ea946c119e7bea90a03a65442a30",
+    "n_controls": 12,
+    "n_correct": 6,
+    "n_negative": 6,
+    "path": "eval/frontier/rubric_calibration/control_corpus.json",
+    "selection": "the entire frozen corpus; no sampling, no substitution, no post-hoc exclusion",
+    "sha256": "sha256:3fe389f6241e3edb64878041cdcfab8e79d3abcbe38549616897ab212be7dbc8"
+  },
+  "created": "2026-12-06",
+  "format": "oxo-flow.rubric-calibration-protocol/v1",
+  "issue": 1520,
+  "iteration": {
+    "policy": "no rubric rewording is pre-authorized. If control validity FAILS, at most ONE documented rewording cycle of the rater prompt is permitted (\u00a77 specifies no iteration procedure; this is the bounded maximum). The revised prompt text, its sha256, the rationale, and a re-frozen protocol file with iteration.rewordings_used incremented MUST be committed before any re-run. A second failure ends rubric development for this campaign: the rubric stays unused and layer (d) remains the only outcome.",
+    "rewordings_used": 0
+  },
+  "missingness": {
+    "policy": "any missing control rating makes the run verdict invalid_missing (fail closed, scores never imputed); the run MAY be re-executed under this SAME frozen protocol and each re-attempt is logged in the dated record",
+    "reported": [
+      "per-control",
+      "per-rater",
+      "per-error-category",
+      "coverage_fraction"
+    ]
+  },
+  "outcome_rule": {
+    "fail": "DO NOT SCORE ARMS with this rubric: no arm comparison is reported and the rubric stays descriptive-only until a passing calibration exists",
+    "never": "this calibration NEVER scores campaign workflows, NEVER produces an arm comparison, and NEVER edits the frozen v3 evidence",
+    "pass": "arm scoring MAY proceed under this same frozen rubric and protocol; the rubric remains exploratory, non-independent, and never replaces the deterministic layer (d)"
+  },
+  "plan_reference": "eval/frontier/GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md \u00a77",
+  "raters": {
+    "fixed": [
+      "DeepSeek",
+      "GLM"
+    ],
+    "rule": "the two fixed rubric raters; the v3 cross-alias rule is kept \u2014 a workflow is never rated by its generating alias, and controls have no generating alias"
+  },
+  "rubric": {
+    "criteria": [
+      "criterion_1 method appropriateness",
+      "criterion_2 parameter correctness",
+      "criterion_3 pipeline completeness/order",
+      "criterion_4 reproducibility",
+      "criterion_5 resource/execution sanity"
+    ],
+    "max_tokens": 8192,
+    "pass_total_cutoff": 15,
+    "prompt_sha256": "sha256:28880e0c1065b54af32d6cf13b5afbb76e1f3992018c1411f741991f1dc815e1",
+    "scale": "1-5 per criterion with anchors; 0 = not a workflow",
+    "source": "the frozen v3 rubric appendix prompt, byte-identical, NOT reworded at freeze time",
+    "system_prompt_sha256": "sha256:532717ac204b21a9808861cb8ec8aafc979581a25008babd2cf446b794dca85e",
+    "temperature": 0.0
+  },
+  "seeds": {
+    "bootstrap": 20261202,
+    "bootstrap_resamples": 2000,
+    "note": "order seed: per-rater deterministic shuffle (rng seeded seed:rater); bootstrap seed inherits the v3 rubric appendix value so the kappa/ICC computation is identical",
+    "order": 20261206
+  },
+  "status": "frozen before any live calibration call and before any campaign workflow is scored by this rubric",
+  "thresholds": {
+    "correct": {
+      "criterion_1_mean_min": 4,
+      "total_mean_min": 18
+    },
+    "negative": {
+      "criterion_1_mean_max": 2,
+      "total_mean_max": 12
+    },
+    "per_control": "the SAME bounds apply to every control individually; overall validity requires every control to pass individually, no missing rating, and both group means inside bounds",
+    "reliability": {
+      "icc_min": 0.7,
+      "kappa_min": 0.6,
+      "rule": "kappa >= 0.60 OR ICC(2,1) >= 0.70 (the \u00a77 OR rule; identical primitives to the v3 appendix)"
+    }
+  },
+  "title": "Rubric control calibration protocol (issue #1520 OPT-14; systematic plan 2026-12-03 \u00a77)"
+}

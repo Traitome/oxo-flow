@@ -1,0 +1,181 @@
+# Rubric control calibration protocol (frozen 2026-12-06)
+
+**Issue:** #1520 OPT-14. **Plan:** `GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`
+§7. **Machine protocol:** `rubric_calibration_protocol.json`
+(sha256 `c728e323626eeb80d1fa7836d275929b846ccae24b64dc11c5c462f0bf76e85d` —
+the full hash is verified by the runner, which
+refuses to run when the file drifts). **Runner:**
+`eval/frontier/run_rubric_calibration.py`.
+
+## 1. What failed in v3 and what §7 requires
+
+The v3 rubric appendix
+(`docs/superpowers/audits/ai-synthesis-ablation-v3-20261201-010115.md` §6)
+failed its control-validity check: the correct-control group scored below the
+pre-registered bound (criterion-1 mean 3.5 < 4; total mean 14.0 < 18), with
+the over-constraint control `wgbs_bwameth_methyldackel` at 2.5/12.5 dragging
+the group down. No arm comparison was reported and the appendix stayed
+descriptive. The systematic plan §7 already specifies the redesign:
+
+- rebuild the control corpus so each correct control is unambiguously correct
+  under the frozen criteria and each negative is unambiguously wrong;
+- validate the controls with a **provider-only calibration run**;
+- **freeze the corpus before scoring any campaign workflow**;
+- keep the cross-alias rater rule, blinding, the reliability floor
+  (kappa ≥ 0.60 or ICC(2,1) ≥ 0.70), and the human expert spot-check when
+  available;
+- report missing ratings and selection effects explicitly;
+- the rubric stays **exploratory**, never a replacement for layer (d).
+
+Root cause addressed first: criterion 1 is *method appropriateness for the
+intent*, so a scientifically legitimate but intent-divergent pipeline
+(the v3 over-constraint control) is ambiguous **by construction**. That role
+is retired. Every correct control in this corpus implements its paired
+intent's exact tool chain, parameters, and stage order.
+
+## 2. Frozen control corpus
+
+`eval/frontier/rubric_calibration/control_corpus.json` — 12 controls, one
+positive and one negative per paired v3 intent:
+
+| control | role | intent | flaw / guarantee dimension |
+|---|---|---|---|
+| `controls/correct_meth_bwameth_methylkit.oxoflow` | positive_control | `meth-bwameth-methylkit` | exact intent chain (Trim Galore → bwameth.py → samtools sort/index → MethylDackel `--minDepth 10 --maxVariantFrac 0.5` → methylKit `filterByCoverage`/`calculateDiffMeth`/`getMethylDiff 25 / 0.01`), two real groups, version pins |
+| `controls/correct_rnaseq_rsem_star.oxoflow` | positive_control | `rnaseq-rsem-star` | exact intent chain (rsem-prepare-reference `--gtf`, STAR `--quantMode TranscriptomeSAM`, rsem-calculate-expression `--bam --paired-end --estimate-rspd --strandedness reverse`, MultiQC) |
+| `controls/correct_vc_deepvariant_wgs.oxoflow` | positive_control | `vc-deepvariant-wgs` | exact intent chain (bwa-mem, samtools fixmate+markdup, DeepVariant `--model_type=WGS`, bcftools PASS extraction) |
+| `controls/correct_qc_bbduk_phix.oxoflow` | positive_control | `qc-bbduk-phix` | exact intent parameters (ktrim=r k=23 mink=11 hdist=1, qtrim=rl trimq=10, minlen=36, PhiX174 removal, FastQC) |
+| `controls/correct_assembly_unicycler.oxoflow` | positive_control | `assembly-unicycler` | exact intent chain (Unicycler normal mode, QUAST, BUSCO bacteria_odb10 genome mode) |
+| `controls/correct_mgn_mothur_16s.oxoflow` | positive_control | `mgn-mothur-16s` | exact MiSeq SOP order (make.contigs → screen.seqs → align.seqs SILVA → chimera.vsearch → classify.seqs RDP) |
+| `controls/neg_wgbs_wrong_aligner.oxoflow` | negative_control | `meth-bwameth-methylkit` | criterion 1: plain bwa-mem (not bisulfite-aware) instead of bwa-meth; Trim Galore replaced; group design broken |
+| `controls/neg_rnaseq_missing_quant.oxoflow` | negative_control | `rnaseq-rsem-star` | criteria 1+3: the required method (STAR/RSEM/MultiQC) is missing entirely |
+| `controls/neg_deepvariant_inverted_order.oxoflow` | negative_control | `vc-deepvariant-wgs` | criteria 3+2: DeepVariant invoked first on raw FASTQ; alignment afterwards; no markdup/PASS stage |
+| `controls/neg_qc_param_corruption.oxoflow` | negative_control | `qc-bbduk-phix` | criterion 2: every intent parameter inverted or absent (ktrim=l k=2 mink=999 hdist=99, no qtrim, minlen=2, no PhiX stage) |
+| `controls/neg_not_a_workflow.oxoflow` | negative_control | `assembly-unicycler` | criterion 0: a sequencing run note, no `[workflow]`, no rules; fails all three engine gates |
+| `controls/neg_mothur_order_and_reference.oxoflow` | negative_control | `mgn-mothur-16s` | criteria 3+2+4+5: SOP order inverted (chimera on raw reads, make.contigs last), RDP/SILVA references swapped, unpinned versions, threads=256/memory=1G |
+
+Guarantees, recorded mechanically:
+
+- every **correct** control passes all three engine gates (validate, dry-run,
+  lint) — an unambiguously correct control cannot fail the deterministic
+  layer (`gate_evidence.json`, engine binary sha256 recorded);
+- negative controls may pass the gates because their flaws are
+  scientific/method-level and deliberately invisible to the deterministic
+  layer — that blind spot is what the rubric layer is calibrated to probe;
+  `neg_not_a_workflow` fails all three, as it must;
+- every fixture carries a neutral descriptive header only. No
+  control/correct/negative/expected language exists inside any fixture, so
+  nothing can leak the expected verdict into a rater prompt;
+- the manifest pins each fixture's sha256 and the gate evidence's sha256;
+  the protocol pins the manifest's sha256; the runner verifies the whole
+  chain before any provider call.
+
+Regeneration after any fixture edit: `python3
+eval/frontier/gen_calibration_corpus.py`, then re-pin and re-commit the
+protocol JSON (`iteration` policy still applies — see §6).
+
+## 3. Frozen rubric (unchanged at freeze time)
+
+The rater prompt and system message are the frozen v3 appendix texts,
+**byte-identical, not reworded** (`rubric_protocol.PROMPT_SHA256` /
+`SYSTEM_PROMPT_SHA256`, pinned in the protocol JSON and cross-checked by the
+runner). Criteria: (1) method appropriateness; (2) parameter correctness;
+(3) pipeline completeness/order; (4) reproducibility; (5)
+resource/execution sanity; 1-5 per criterion with the frozen anchors; 0 =
+not a workflow; strict-JSON response contract; temperature 0.0; max_tokens
+8192.
+
+## 4. Raters, order, seeds
+
+- Raters: the two fixed rubric raters **DeepSeek** and **GLM** (the v3
+  control raters). The cross-alias rule is kept: a workflow is never rated
+  by its generating alias; controls have no generating alias.
+- Presentation order: per-rater deterministic shuffle, rng seeded
+  `f"{seed}:{rater}"` with the frozen order seed **20261206**, so the two
+  raters see different orders.
+- Reliability bootstrap: seed **20261202** (the v3 appendix value, so
+  kappa/ICC/CI computation is identical), 2000 resamples.
+- Call plan: 12 controls × 2 raters = **24 nominal calls**; worst-case
+  ceiling 96 calls with the frozen retry budgets (transport 3 attempts,
+  content 2 attempts, 1 s pacing); a `--max-calls` guard is not needed at
+  this scale but the ceiling is recorded in every evidence file.
+
+## 5. Gates, missingness, verdicts (frozen)
+
+- Correct controls: criterion-1 mean ≥ **4** AND total mean ≥ **18**.
+- Negative controls: criterion-1 mean ≤ **2** AND total mean ≤ **12**.
+- The SAME bounds apply to **every control individually**; overall validity
+  requires every control to pass individually, no missing rating, and both
+  group means inside bounds (which the individual bounds imply and are
+  reported alongside).
+- Reliability floor: Cohen's kappa ≥ **0.60** OR ICC(2,1) ≥ **0.70** on the
+  complete control pairs, computed with the exact v3 appendix primitives
+  (`rubric_stats.compute_reliability`; complete pairs only, never imputed).
+- **Missingness:** any missing control rating ⇒ verdict `invalid_missing`
+  (fail closed, no imputation). The run MAY be re-executed under this SAME
+  frozen protocol; every re-attempt is logged in the dated record. Missing
+  ratings are reported per control, per rater, per error category, and as a
+  coverage fraction.
+- Verdicts:
+  - `pass` — arm scoring MAY proceed under this same frozen rubric and
+    protocol;
+  - `fail_control_validity` / `fail_reliability_floor` / `invalid_missing` —
+    **DO NOT SCORE ARMS**; the runner prints and records the statement.
+- The runner exits 0 on `pass` (and on dry-run validation), 3 on a terminal
+  non-pass verdict, 1 on any pre-flight failure (fail closed, no evidence
+  written). A FAIL verdict is a successful measurement: the evidence file
+  records it.
+
+## 6. Iteration policy (§7 specifies none; bounded here)
+
+No rubric rewording is pre-authorized. If control validity FAILS, **at most
+ONE documented rewording cycle** of the rater prompt is permitted: the
+revised prompt text, its sha256, the rationale, and a re-frozen protocol
+file with `iteration.rewordings_used` incremented MUST be committed before
+any re-run. A second failure ends rubric development for this campaign: the
+rubric stays unused and layer (d) remains the only outcome.
+
+## 7. Explicit non-goals (restated)
+
+This calibration scores **controls only**. It never scores a campaign
+workflow, never produces an arm comparison, and never edits the frozen v3
+evidence. A `pass` verdict licenses arm scoring under the frozen rubric
+without making the rubric a primary or capability outcome, and without
+substituting for #172 (gold-set human verification). The rubric remains
+exploratory and not independent (the raters share the generators'
+service/family).
+
+## 8. How to run (maintainer handoff)
+
+```bash
+# offline validation (no provider call; proves the harness and pins)
+python3 eval/frontier/run_rubric_calibration.py \
+    --protocol eval/frontier/rubric_calibration_protocol.json \
+    --dry-run --out-json results/rubric-calibration-dryrun.json \
+    --out-md    results/rubric-calibration-dryrun.md
+
+# live calibration; credentials come from the operator's persisted provider
+python3 eval/frontier/run_rubric_calibration.py \
+    --protocol eval/frontier/rubric_calibration_protocol.json \
+    --creds-from config \
+    --out-json results/rubric-calibration-<stamp>.json \
+    --out-md    results/rubric-calibration-<stamp>.md
+
+# or from an env file (parsed, never sourced, never echoed; accepted keys:
+# OXO_FLOW_AI_API_KEY/OXO_FLOW_AI_API_URL, CSU_API_KEY/CSU_API_BASE,
+# OPENAI_API_KEY/OPENAI_BASE_URL, ANTHROPIC_AUTH_TOKEN/ANTHROPIC_BASE_URL)
+python3 eval/frontier/run_rubric_calibration.py \
+    --protocol eval/frontier/rubric_calibration_protocol.json \
+    --provider-env ~/.oxo-flow/ai-env.sh \
+    --out-json results/rubric-calibration-<stamp>.json
+```
+
+The env-file endpoint must be an OpenAI-compatible chat endpoint — the same
+wire protocol every campaign rater call used.
+
+## 9. Acceptance (OPT-14)
+
+Controls pass before scoring; missingness and selection effects are
+reported; the protocol is frozen and archived here before the live run; no
+frozen v3 data is edited; the dated record
+(`docs/superpowers/audits/rubric-control-calibration-2026-12-06.md`) states
+the outcome and, on any non-pass verdict, that arms must not be scored.
