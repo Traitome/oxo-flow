@@ -835,11 +835,10 @@ fn prepare_delegation_root(root: &Path) -> Result<(), String> {
         Ok(())
     })();
     let removed = std::fs::remove_dir(&scratch).is_ok();
-    probe_result.map_err(|e| {
+    probe_result.inspect_err(|_e| {
         if !removed {
             tracing::warn!("probe cgroup {} could not be removed", scratch.display());
         }
-        e
     })
 }
 
@@ -952,9 +951,8 @@ pub fn configure_env(
     // first, then whatever partial state was created.
     setup_run(run_id, workdir, uid, memory_limit_mb, nproc)
         .map(Arc::new)
-        .map_err(|e| {
+        .inspect_err(|_e| {
             release_uid(uid);
-            e
         })
 }
 
