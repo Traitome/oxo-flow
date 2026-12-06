@@ -1,0 +1,13 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+
+[config]
+token = { default = "SUPERSECRET", sensitive = true }
+
+[[rules]]
+name = "a"
+input = ["in.txt"]
+output = ["a.txt"]
+shell = "scan --token {config.token} {input} > {output}"

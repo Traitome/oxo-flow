@@ -137,6 +137,26 @@ const MAPPING: &[(&str, &str, bool)] = &[
         "shell references {config.motif} but [config] declares no value for 'motif'",
         true,
     ),
+    // Fields that refuse by construction (pin the truth table).
+    // `expand_inputs_baked` is engine-internal (not an authored key), so it
+    // has no authoring surface to pin.
+    ("singleton_field", "'singleton'", true),
+    ("input_function_field", "'input_function'", true),
+    ("checkpoint_manifest_field", "'checkpoint_manifest'", true),
+    ("format_hint_field", "'format_hint'", true),
+    ("pipe_field", "'pipe'", true),
+    ("checksum_field", "'checksum'", true),
+    ("resource_hint_field", "'resource_hint'", true),
+    // Review repros.
+    ("sensitive_config_value", "`sensitive = true`", true),
+    (
+        "duplicate_output_ids",
+        "sanitizes to the parameter id",
+        false,
+    ),
+    ("self_consuming_rule", "the rule itself produces", true),
+    // One rule declaring one output twice is ONE producer (the refusal
+    // must not read "produced by 2 rules (a, a)"); the fixture EXPORTS.
 ];
 
 fn fixture_dir() -> std::path::PathBuf {
@@ -162,6 +182,7 @@ fn the_corpus_matches_the_mapping_table_in_both_directions() {
 
     let mut mapped: Vec<&str> = MAPPING.iter().map(|(name, _, _)| *name).collect();
     mapped.push("concrete.ok");
+    mapped.push("duplicate_output_declaration");
     mapped.sort();
 
     assert_eq!(
@@ -174,19 +195,20 @@ fn the_corpus_matches_the_mapping_table_in_both_directions() {
 
 #[test]
 fn positive_fixtures_export_deterministically() {
-    let path = fixture_dir().join("concrete.ok.oxoflow");
-    let source = std::fs::read_to_string(&path).expect("fixture reads");
-    let config = WorkflowConfig::parse(&source).expect("the positive fixture parses");
-    let dag = WorkflowDag::from_rules(&config.rules).expect("dag builds");
-    let first = export_cwl(&config, &dag, &source).expect("exports");
-    let second = export_cwl(&config, &dag, &source).expect("exports");
-    assert_eq!(first.0, second.0, "double export must be byte-identical");
-    assert!(
-        first.0.contains("cwlVersion: v1.2") && first.0.contains("$graph:"),
-        "{}
-",
-        first.0
-    );
+    for name in ["concrete.ok", "duplicate_output_declaration"] {
+        let path = fixture_dir().join(format!("{name}.oxoflow"));
+        let source = std::fs::read_to_string(&path).expect("fixture reads");
+        let config = WorkflowConfig::parse(&source).expect("the positive fixture parses");
+        let dag = WorkflowDag::from_rules(&config.rules).expect("dag builds");
+        let first = export_cwl(&config, &dag, &source).expect("exports");
+        let second = export_cwl(&config, &dag, &source).expect("exports");
+        assert_eq!(first.0, second.0, "double export must be byte-identical");
+        assert!(
+            first.0.contains("cwlVersion: v1.2") && first.0.contains("$graph:"),
+            "{}",
+            first.0
+        );
+    }
 }
 
 #[test]

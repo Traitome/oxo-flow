@@ -1,0 +1,9 @@
+
+[workflow]
+name = "corpus_pipeline"
+version = "0.1.0"
+[[rules]]
+name = "a"
+resource_hint = { input_size = "large" }
+output = ["a.txt"]
+shell = "touch {output}"

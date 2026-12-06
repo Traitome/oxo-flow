@@ -162,6 +162,7 @@ pub fn export_cwl(
     check_workflow_surface(&config, &src)?;
     let mut warnings = Vec::new();
     warn_type_contracts(&config, &mut warnings);
+    warn_dead_env_groups(&config, &mut warnings);
 
     // Output-pattern → producing rule indices, in declaration order.
     // Mirrors the DAG's `output_to_node` exact-match semantics; multiple
@@ -171,7 +172,12 @@ pub fn export_cwl(
     let mut used_config_keys = BTreeSet::new();
     for (index, rule) in config.rules.iter().enumerate() {
         for output in rule_output_patterns(rule, &config, &src, &mut used_config_keys)? {
-            producers.entry(output).or_default().push(index);
+            let entry = producers.entry(output).or_default();
+            // A rule declaring the same output pattern twice is one
+            // producer, not two — count it once.
+            if entry.last() != Some(&index) {
+                entry.push(index);
+            }
         }
     }
     for (pattern, indices) in &producers {
@@ -196,9 +202,10 @@ pub fn export_cwl(
     // Per-rule translated state, computed once so the tool bodies and the
     // workflow skeleton agree.
     let mut rendered = Vec::with_capacity(config.rules.len());
-    for rule in &config.rules {
+    for (index, rule) in config.rules.iter().enumerate() {
         rendered.push(render_rule(
             rule,
+            index,
             &config,
             &producers,
             dag,
@@ -271,8 +278,13 @@ pub fn export_cwl(
     }
     let mut workflow_output_ids: BTreeMap<String, String> = BTreeMap::new();
     for pattern in workflow_outputs.keys() {
+        // The guard checks the assigned-ID keyspace (the map is keyed by
+        // pattern): two distinct patterns sanitizing to one id would
+        // otherwise emit a duplicate YAML key.
         let id = pattern_to_identifier(pattern, &|candidate: &str| {
-            workflow_output_ids.contains_key(candidate)
+            workflow_output_ids
+                .values()
+                .any(|existing| existing == candidate)
         })?;
         workflow_output_ids.insert(pattern.clone(), id);
     }
@@ -307,6 +319,23 @@ struct RenderedRule {
     description: Option<String>,
     /// For each input, the resolved wiring.
     feeds: Vec<Feed>,
+}
+
+impl RenderedRule {
+    /// The unique relative parent directories of the declared outputs, in
+    /// sorted order (the engine pre-creates these before the command runs).
+    fn output_dirs(&self) -> Vec<String> {
+        let mut dirs: Vec<String> = self
+            .output_patterns
+            .iter()
+            .filter_map(|pattern| pattern.rsplit_once('/'))
+            .map(|(dir, _)| dir.to_string())
+            .filter(|dir| !dir.is_empty() && !dir.starts_with('/'))
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs
+    }
 }
 
 /// One input's resolved wiring in the workflow skeleton.
@@ -480,6 +509,25 @@ fn check_workflow_surface(config: &WorkflowConfig, src: &SourceLines) -> Result<
     Ok(())
 }
 
+/// A declared environment group no rule references would vanish from the
+/// export silently (only consumed environments land on the rules through
+/// the fold) — like the types contracts, the loss is loud.
+fn warn_dead_env_groups(config: &WorkflowConfig, warnings: &mut Vec<String>) {
+    let mut names: Vec<&String> = config.env_groups.keys().collect();
+    names.sort();
+    for name in names {
+        let referenced = config
+            .rules
+            .iter()
+            .any(|rule| rule.env_group.as_deref() == Some(name.as_str()));
+        if !referenced {
+            warnings.push(format!(
+                "environment group '{name}' is not referenced by any rule's env_group —                  the exported document does not carry it"
+            ));
+        }
+    }
+}
+
 /// The `[types.*]` catalogs and per-rule `types` contracts: CWL has no
 /// counterpart (and guessing EDAM format IRIs would be a guess), so they
 /// travel as loud warnings — never silently.
@@ -513,6 +561,7 @@ fn warn_type_contracts(config: &WorkflowConfig, warnings: &mut Vec<String>) {
 /// export cannot carry.
 fn render_rule(
     rule: &Rule,
+    index: usize,
     config: &WorkflowConfig,
     producers: &BTreeMap<String, Vec<usize>>,
     dag: &WorkflowDag,
@@ -565,6 +614,20 @@ fn render_rule(
             }
         };
         match producer {
+            Some(producer_index) if producer_index == index => {
+                // The DAG builder drops self-edges, so this is an authoring
+                // typo (an input named like the rule's own output), not an
+                // engine/exporter disagreement.
+                return Err(export_error(
+                    src.rule_key_line(name, "input"),
+                    format!(
+                        "rule '{name}' declares input '{pattern}' that the rule itself \
+                         produces — the engine drops self-edges, so the input would be \
+                         read before it exists; rename the input or the output (a common \
+                         authoring typo)"
+                    ),
+                ));
+            }
             Some(producer_index) => {
                 let producer_rule = &config.rules[producer_index];
                 let producer_outputs =
@@ -882,6 +945,19 @@ fn expand_config_in_pattern(
                         ),
                     )
                 })?;
+                if sensitive_config_key(config, config_key) {
+                    return Err(export_error(
+                        src.rule_key_line(&rule.name, side),
+                        format!(
+                            "rule '{}' {side} '{pattern}' references '{{{key}}}' — [config] \
+                             declares '{config_key}' with `sensitive = true`, and the export \
+                             bakes consumed values into the document as plaintext, so the \
+                             secret would leak into the archived CWL; hand-port the workflow \
+                             or keep the value outside the workflow",
+                            rule.name
+                        ),
+                    ));
+                }
                 used_config_keys.insert(config_key.to_string());
                 value
             }
@@ -898,6 +974,13 @@ fn expand_config_in_pattern(
     }
     out.push_str(&pattern[last_match..]);
     Ok(out)
+}
+
+/// True when a `[config]` key is declared `sensitive = true` (the
+/// declarative inline-table form; `config_meta` never reaches the
+/// serialized document, so the surface gate cannot see the flag).
+fn sensitive_config_key(config: &WorkflowConfig, key: &str) -> bool {
+    config.config_meta.get(key).is_some_and(|def| def.sensitive)
 }
 
 /// The literal string a `{config.key}` placeholder resolves to. Non-scalar
@@ -1150,6 +1233,20 @@ fn translate_shell(
                                     ),
                                 ));
                             };
+                            if sensitive_config_key(config, config_key) {
+                                return Err(export_error(
+                                    shell_line.map(|base| {
+                                        base + shell[..whole.start()].lines().count() - 1
+                                    }),
+                                    format!(
+                                        "rule '{name}' shell references {{key}} — [config] \
+                                         declares '{config_key}' with `sensitive = true`, and the export bakes \
+                                         consumed values into the document as plaintext, so the secret would \
+                                         leak into the archived CWL; hand-port the workflow or keep the value \
+                                         outside the workflow"
+                                    ),
+                                ));
+                            }
                             used_config_keys.insert(config_key.to_string());
                             value
                         }
@@ -1431,6 +1528,29 @@ fn emit_document(
                 let _ = writeln!(out, "    ramMin: {ram}");
             }
         }
+        // The engine pre-creates every declared output's parent directory
+        // before the rule runs (`create_rule_dir`), so a command like
+        // `cat x > results/final.txt` works without an authored mkdir.
+        // An InitialWorkDirRequirement with an empty Directory entry
+        // reproduces that in the step's output directory — otherwise the
+        // redirected command fails there with ENOENT.
+        let output_dirs = rule.output_dirs();
+        if !output_dirs.is_empty() {
+            // The empty-Directory entry requires a JS expression in the
+            // runners' loading path, so the block carries
+            // InlineJavascriptRequirement; the expression is the
+            // exporter's own, never authored shell text.
+            let _ = writeln!(out, "  - class: InlineJavascriptRequirement");
+            let _ = writeln!(out, "  - class: InitialWorkDirRequirement");
+            let _ = writeln!(out, "    listing:");
+            for dir in &output_dirs {
+                let _ = writeln!(out, "    - entryname: {}", yaml_scalar(dir));
+                let _ = writeln!(
+                    out,
+                    "      entry: '$({{\"class\": \"Directory\", \"listing\": []}})'"
+                );
+            }
+        }
         let _ = writeln!(out, "  inputs:");
         if rule.input_patterns.is_empty() {
             let _ = writeln!(out, "    {{}}");
@@ -1458,7 +1578,14 @@ fn emit_document(
             let _ = writeln!(out, "        glob: {}", yaml_scalar(pattern));
         }
         let _ = writeln!(out, "  arguments:");
-        push_yaml_block(&mut out, "  - ", &rule.command, "    ");
+        // A bare `arguments` string is a CommandLineBinding whose
+        // `shellQuote` DEFAULTS TO TRUE: the whole command would reach
+        // `sh -c` as one quoted word (`command not found`). The explicit
+        // `shellQuote: false` valueFrom binding is what puts the raw
+        // command text under the shell.
+        let _ = writeln!(out, "  - shellQuote: false");
+        let _ = write!(out, "    valueFrom: ");
+        push_yaml_block(&mut out, "", &rule.command, "      ");
     }
     out
 }
@@ -2084,6 +2211,115 @@ types = { inputs = { in = "fastq" } }
     }
 
     #[test]
+    fn arguments_carry_explicit_shell_quote_false() {
+        // A bare `arguments` string is shell-quoted into ONE word (the CWL
+        // default), which reviewers proved unexecutable — the emitted
+        // binding must carry `shellQuote: false` on a valueFrom entry.
+        let exported = export_toml(TWO_STEP);
+        assert!(exported.contains("  arguments:"), "{exported}");
+        assert!(exported.contains("  - shellQuote: false"), "{exported}");
+        assert!(exported.contains("    valueFrom:"), "{exported}");
+        // Subdirectory outputs pre-create their parent directory the way
+        // the engine does (create_rule_dir) via an IWD entry.
+        assert!(
+            exported.contains("class: InitialWorkDirRequirement"),
+            "{exported}"
+        );
+        assert!(exported.contains("entryname: results"), "{exported}");
+    }
+
+    #[test]
+    fn sensitive_config_values_refuse_instead_of_baking_plaintext() {
+        let toml = r#"
+[workflow]
+name = "secret_pipeline"
+version = "0.1.0"
+
+[config]
+token = { default = "SUPERSECRET", sensitive = true }
+
+[[rules]]
+name = "scan"
+input = ["in.txt"]
+output = ["a.txt"]
+shell = "scan --token {config.token} {input} > {output}"
+"#;
+        let message = export_err(toml);
+        assert!(message.contains("`sensitive = true`"), "{message}");
+        assert!(message.contains("'token'"), "{message}");
+        assert!(
+            !message.contains("SUPERSECRET"),
+            "the secret must not appear in the refusal: {message}"
+        );
+    }
+
+    #[test]
+    fn a_rule_consuming_its_own_output_is_an_authoring_typo() {
+        let toml = r#"
+[workflow]
+name = "self_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+input = ["a.txt"]
+output = ["a.txt"]
+shell = "run {input} > {output}"
+"#;
+        let message = export_err(toml);
+        assert!(message.contains("the rule itself produces"), "{message}");
+        assert!(message.contains("authoring typo"), "{message}");
+        assert!(!message.contains("please report this"), "{message}");
+    }
+
+    #[test]
+    fn colliding_sink_output_ids_refuse() {
+        // `results/final.txt` and `results_final_txt` sanitize to the same
+        // skeleton output id; the guard must check the ASSIGNED-ID keyspace,
+        // not the pattern keys, or the YAML emits a duplicate key.
+        let toml = r#"
+[workflow]
+name = "collide_pipeline"
+version = "0.1.0"
+
+[[rules]]
+name = "a"
+output = ["results/final.txt", "results_final_txt"]
+shell = "run > {output[0]} > {output[1]}"
+"#;
+        let message = export_err(toml);
+        assert!(
+            message.contains("sanitizes to the parameter id"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn dead_env_groups_warn_instead_of_vanishing() {
+        let toml = r#"
+[workflow]
+name = "envy_pipeline"
+version = "0.1.0"
+
+[env_groups.unused_group]
+docker = "img:1"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "touch {output}"
+"#;
+        let (config, dag) = ready(toml);
+        let (_, warnings) = export_cwl(&config, &dag, toml).expect("exports");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("environment group 'unused_group'")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
     fn defaults_fold_via_the_engine_before_export() {
         // The CLI applies WorkflowConfig::apply_defaults before exporting;
         // the folded threads land in the ResourceRequirement.
@@ -2130,7 +2366,8 @@ echo {input}
         // The interior blank line is preserved bare in the block scalar and
         // the trailing newline selects clip (`|`) chomping.
         assert!(
-            exported.contains("  - |\n    echo start\n\n    echo $(inputs.in0.path)\n"),
+            exported
+                .contains("    valueFrom: |\n      echo start\n\n      echo $(inputs.in0.path)\n"),
             "{exported}"
         );
     }

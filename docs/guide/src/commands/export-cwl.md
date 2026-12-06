@@ -77,22 +77,27 @@ The same honesty policy as [`import`](import.md) and
 |---|---|
 | `[[rules]] name` (a CWL identifier) | one `CommandLineTool` node (`id` = rule name) + one workflow step |
 | `resources.threads` (effective, when ≠ 1) | `ResourceRequirement.coresMin` |
-| `resources.memory` (effective) | `ResourceRequirement.ramMin` (MiB) |
+| `resources.memory` (effective) | `ResourceRequirement.ramMin` (MiB — the engine's `M` values are 1024-based MB, so the mapping is exact) |
 | `environment.docker` | `requirements` entry `DockerRequirement` with `dockerPull` |
 | `envvars` | `EnvVarRequirement.envDef` (sorted by name) |
 | `description` | `doc` |
 | `input = ["…"]` (concrete paths) | tool inputs `in0`, `in1`, … of `type: File` |
 | `output = ["…"]` | tool outputs `out0`, `out1`, … of `type: File` with `outputBinding.glob` |
-| `shell` | `arguments` carrying the command as one shell string under `ShellCommandRequirement` |
+| `shell` | `arguments` with one `valueFrom` binding carrying the command as one shell string under `ShellCommandRequirement`, with explicit `shellQuote: false` — a bare string argument is shell-quoted into a single word (the CWL default), which would reach `sh -c` as one command name |
 | workflow-level source inputs (patterns no rule produces) | skeleton `inputs` of `type: File`; the declared pattern travels in each input's `doc` |
 | sink outputs (patterns no rule consumes) | skeleton `outputs` with `outputSource: <step>/out<N>` |
+| output paths with a parent directory | an `InitialWorkDirRequirement` entry pre-creating that directory (the engine pre-creates output parents via `create_rule_dir`; the empty-Directory entry uses the exporter's own inline expression under `InlineJavascriptRequirement`) |
 
 Glob syntax in an output pattern (`out/*.txt`) is literal CWL glob syntax
 and passes through to `outputBinding`. Engine wildcards in any pattern are
 fan-out and refuse. The command body is emitted under
-`ShellCommandRequirement` (`sh -c`) — the same execution model an
-oxo-flow rule shell has — so `>` redirects and uppercase environment
-references (`$PATH`) stay faithful.
+`ShellCommandRequirement` (`sh -c`) as a `valueFrom` binding with explicit
+`shellQuote: false` — the same execution model an oxo-flow rule shell has —
+so `>` redirects and uppercase environment references (`$PATH`) stay
+faithful. (A bare `arguments` string would be shell-quoted into one word:
+the reviewer-visible failure that motivated the explicit binding. The
+end-to-end probe runs an exported two-step document under `cwltool` and
+asserts the produced artifact for exactly this bug class.)
 
 ### Placeholder mapping
 
@@ -154,6 +159,11 @@ not authoring surface).
 - **Unrenderable config values.** A `{config.key}` whose declared value is
   a table or array has no command-text rendering; a `{config.key}` with no
   declared value refuses.
+- **Sensitive config values.** A consumed `[config]` key declared with the
+  inline `sensitive = true` form refuses: the export bakes consumed values
+  into the document as plaintext, and a sensitive key exists precisely so
+  its value never lands in a stored artifact. The refusal never echoes the
+  value.
 
 `[types.*]` catalogs and per-rule `types` contracts are **not** errors but
 loud warnings: CWL has no BioTypes counterpart, and guessing EDAM format
