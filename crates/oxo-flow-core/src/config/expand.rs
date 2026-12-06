@@ -3189,11 +3189,14 @@ impl WorkflowConfig {
         self.pending_output_pattern = still_pending;
         // `instantiate_output_pattern_consumer` pushed each new instance
         // onto `self.rules` (the only push this pass performs); refresh the
-        // OPT-09 name index once for the whole pass — a no-op when every
-        // consumer re-instantiated idempotently (`new_names` empty).
-        if !new_names.is_empty() {
-            self.rebuild_rule_index();
-        }
+        // OPT-09 name index unconditionally at pass end — the `new_names`
+        // emptiness gate was an insufficient proxy: a mid-pass `?` error
+        // (later combos) leaves the vector grown with an empty `new_names`
+        // on a retry, which would skip the rebuild and pin a stale length
+        // (correct answers — the len gate routes to the scan — but O(N)
+        // lookups for the config's remaining life). The rebuild is O(N),
+        // noise against this pass's O(P×N×I).
+        self.rebuild_rule_index();
         Ok(new_names)
     }
 

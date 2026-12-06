@@ -2540,11 +2540,19 @@ pub struct WorkflowConfig {
     /// rule vector — the end of `parse` (after `resolve_rule_templates`
     /// renames), the end of `expand_wildcards`, the
     /// `expand_output_pattern_consumers` instantiation pass, and the
-    /// checkpoint re-entry template restore. `rules` itself stays `pub`,
-    /// so `get_rule` re-verifies the indexed position's name and degrades
-    /// to the historical linear scan when the index is absent or was
-    /// mutated out from under it — a bypass can cost time, never
-    /// correctness.
+    /// checkpoint re-entry template restore. PRECONDITION: the
+    /// `from_file_with_discovery_fallback` path performs further rule-vector
+    /// mutations (include pushes, reference-builder injection, and a second
+    /// in-place template rename at parse.rs's file branch) while the index
+    /// is provably still empty — deserialization leaves `#[serde(skip)]`
+    /// fields at `Default` and nothing rebuilds earlier in that pipeline.
+    /// Any future early rebuild in `from_file` must be followed by a
+    /// rebuild after those mutations. `rules` itself stays `pub`, so
+    /// `get_rule` re-verifies the indexed position's name and degrades to
+    /// the historical linear scan when the index is absent, stale in
+    /// LENGTH, or was mutated out from under it — a bypass can cost time,
+    /// and (only via external same-length in-place renames of pub fields,
+    /// unreachable in-repo) ambiguity, never a fabricated answer.
     #[serde(skip)]
     pub(crate) rule_index: HashMap<String, usize>,
 
