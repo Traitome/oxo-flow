@@ -56,6 +56,11 @@ depends_on = ["stage_one"]
 input = ["stage_one.txt"]
 output = ["results/final.txt"]
 shell = "run2 {input} {output[0]}"
+
+[[rules]]
+name = "notes"
+output = ["report/notes.txt"]
+shell = "printf 'notes' > {output}"
 "#;
 
 fn export_concrete() -> String {
@@ -96,7 +101,7 @@ fn the_emitted_document_parses_under_cwltool_validate() {
     );
     eprintln!(
         "RECORDED cwltool --validate probe: {} validated the exported document \
-         (Workflow skeleton + 2 CommandLineTools)",
+         (Workflow skeleton + 3 CommandLineTools, incl. an input-less step)",
         cwltool.display()
     );
 }
