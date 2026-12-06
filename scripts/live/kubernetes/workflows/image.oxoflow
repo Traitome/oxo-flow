@@ -1,0 +1,25 @@
+[workflow]
+name = "k8s-image-mode"
+version = "1.0.0"
+description = "Image-mode environment rendering on kind (#1388)"
+
+[[rules]]
+name = "image_probe"
+output = ["os.txt", "socket.txt", "docker_cli.txt", "result.txt"]
+environment = { docker = "ubuntu:22.04" }
+shell = """
+. /etc/os-release
+printf 'VERSION_ID=%s\n' "$VERSION_ID" > os.txt
+if [ -S /var/run/docker.sock ]; then echo socket-present > socket.txt; else echo socket-absent > socket.txt; fi
+if command -v docker >/dev/null 2>&1; then echo docker-cli-present > docker_cli.txt; else echo docker-cli-absent > docker_cli.txt; fi
+echo image-mode-ok > result.txt
+"""
+
+[[rules]]
+name = "busybox_probe"
+output = ["bb.txt", "bb_bash.txt"]
+environment = { docker = "busybox:1.36" }
+shell = """
+echo busybox-ok > bb.txt
+if [ -x /bin/bash ]; then echo bash-present > bb_bash.txt; else echo bash-absent > bb_bash.txt; fi
+"""

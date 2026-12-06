@@ -1,0 +1,13 @@
+[workflow]
+name = "k8s-crash-recovery"
+version = "1.0.0"
+description = "SIGKILL the driver while the Job runs; resume must re-attach, not duplicate"
+
+[[rules]]
+name = "work"
+output = ["out.txt"]
+shell = """
+echo "work started pod=$(hostname) at=$(date -Is)"
+sleep 25
+echo crash-ok > out.txt
+"""

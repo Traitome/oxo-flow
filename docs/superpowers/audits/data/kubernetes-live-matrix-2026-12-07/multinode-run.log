@@ -1,0 +1,14 @@
+Info: Using workflow file: multinode.oxoflow
+Profile: Applied config values from profile 'k8s'
+2026-12-06T17:07:57.734733Z  INFO workflow run started (log: /srv/oxoflow/oxoflow-live-mn-1796576684-2242247/run/.oxo-flow/logs/oxo-flow.log) workflow=k8s-multinode-volume version=1.0.0 git_sha="(none)" workdir=/srv/oxoflow/oxoflow-live-mn-1796576684-2242247/run
+2026-12-06T17:07:57.737503Z  INFO {"event":"workflow_started","timestamp":"2026-12-06T17:07:57.737435528+00:00","total_rules":3,"workflow":"k8s-multinode-volume"}
+DAG: 3 rules in dependency order
+  1. make_all_S2
+  2. make_all_S1
+  3. fold
+  Note: checkpoint predates config tracking: recorded a baseline snapshot; future config changes will invalidate affected rules automatically
+Cluster: submitting 3 jobs to kubernetes (max 4 in flight)
+  run directory: /srv/oxoflow/oxoflow-live-mn-1796576684-2242247/run/.oxo-flow/runs/2026-12-06T17-07-58-619
+
+Cluster: 3 succeeded, 0 failed, 0 skipped
+✓ Report snapshot: /srv/oxoflow/oxoflow-live-mn-1796576684-2242247/run/.oxo-flow/reports/report-20261206-170836.json

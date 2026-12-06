@@ -1,0 +1,44 @@
+[workflow]
+name = "k8s-multinode-volume"
+version = "1.0.0"
+description = "Two-node kind + NFS PVC [cluster.volume] + image mode"
+
+[defaults]
+threads = 1
+memory = "256M"
+
+[[sample_groups]]
+name = "all"
+samples = ["S1", "S2"]
+
+[[rules]]
+name = "make"
+output = ["raw/{sample}.txt"]
+environment = { docker = "ubuntu:22.04" }
+shell = """
+mkdir -p raw
+{ printf 'sample=%s pod=%s kernel=%s at=%s\n' "{sample}" "$(hostname)" "$(uname -r)" "$(date -Is)"
+  printf 'workdir-fs=%s\n' "$(findmnt -T . -o SOURCE,FSTYPE -n | tr -s ' ')"
+} > raw/{sample}.txt
+sleep 20
+"""
+
+[rules.resources]
+threads = 3
+memory = "1024M"
+
+[[rules]]
+name = "fold"
+input = ["raw/S1.txt", "raw/S2.txt"]
+output = ["final.txt"]
+environment = { docker = "ubuntu:22.04" }
+shell = """
+{ printf 'fold pod=%s kernel=%s at=%s\n' "$(hostname)" "$(uname -r)" "$(date -Is)"
+  printf 'workdir-fs=%s\n' "$(findmnt -T . -o SOURCE,FSTYPE -n | tr -s ' ')"
+  cat raw/S1.txt raw/S2.txt
+} > final.txt
+"""
+
+[rules.resources]
+threads = 1
+memory = "2000M"

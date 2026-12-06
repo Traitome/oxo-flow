@@ -1,0 +1,83 @@
+==== host ====
+Linux VM-4-4-ubuntu 6.8.0-137-generic #137-Ubuntu SMP PREEMPT_DYNAMIC Fri Jul 17 20:28:23 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+4
+               total        used        free      shared  buff/cache   available
+Mem:            3723         966        1928           2        1102        2756
+/dev/vda2        59G   50G  7.1G  88% /
+==== tools ====
+server=29.7.2
+kind v0.25.0 go1.22.9 linux/amd64
+Client Version: v1.31.4+k3s1
+==== nfs ====
+/srv/oxoflow *(rw,sync,no_subtree_check,insecure,no_root_squash)
+==== harness ====
+kind-live-matrix: binary=<HOST_HOME>/oxo-flow-opt18/target/debug/oxo-flow mode=all workroot=<HOST_HOME>/oxo-live run_id=1796576684-2242247
+
+===== SCENARIO baseline: submit/observe/artifacts/logs =====
+PASS: baseline run exit (0)
+PASS: baseline all rules succeeded
+PASS: baseline make output
+PASS: baseline derive output
+PASS: baseline cluster logs returned the pod stdout
+PASS: baseline provenance verify 2/2
+
+===== SCENARIO image: #1388 image-based environment rendering =====
+PASS: image run exit (0)
+PASS: image all rules succeeded
+PASS: image pod OS is ubuntu 22.04 (host is not) (VERSION_ID=22.04)
+PASS: image pod has no docker socket (socket-absent)
+PASS: image pod has no docker CLI (docker-cli-absent)
+PASS: bash-less busybox image ran via the sh shim (bash-absent)
+PASS: image rendered pod images: busybox:1.36 ubuntu:22.04
+PASS: image provenance verify 6/6
+
+===== SCENARIO pvc: [cluster.volume] kind=pvc (dynamic + static PV) =====
+PASS: pvc dynamic run exit (0)
+PASS: pvc dynamic rule succeeded
+PASS: pvc dynamic claim bound by the provisioner (Bound)
+PASS: pvc dynamic pod wrote into the claim: pvc-ok pod=oxoflow-write-38b132da-lpf4b at=2026-12-06T17:05:55+00:00
+PASS: pvc static run exit (0)
+PASS: pvc static rule succeeded
+PASS: pvc static output visible on the submit host
+PASS: pvc static Job mounts the claim
+PASS: pvc mode renders no hostPath
+
+===== SCENARIO cancel: SIGINT cancellation reconciliation =====
+PASS: cancel drill reached a running Job
+PASS: SIGINT exit code (130)
+PASS: cancel narration names the interrupted job
+PASS: SIGINT deleted the in-flight Job (0)
+PASS: SIGINT recorded the rule as interrupted/failed (slow)
+
+===== SCENARIO crash: SIGKILL driver, resume re-attach (issue #1427) =====
+PASS: crash drill reached a running Job (oxoflow-work-3ae87853)
+PASS: SIGKILL exit code (137)
+PASS: checkpoint recorded the live scheduler job (work)
+PASS: resume re-attach exit (0)
+PASS: resume waited for and adopted the recorded job
+PASS: resume submitted nothing new
+PASS: adopted rule output exists
+PASS: no duplicate Job was submitted (1)
+-- resume --abandon-jobs variant --
+PASS: resume --abandon-jobs exit (0)
+PASS: abandon cancelled the recorded job
+PASS: abandon re-ran the rule to success
+PASS: abandon re-run output exists
+
+===== SCENARIO multinode: three-node kind + NFS PVC + image mode =====
+PASS: multinode cluster has 3 nodes (1 control-plane + 2 workers) (3)
+PASS: NFS export /srv/oxoflow is mountable from a kind node (server 172.20.0.1)
+PASS: multinode run exit (0)
+PASS: multinode all rules succeeded
+PASS: array elements ran on both workers (2)
+PASS: dependent rule landed on worker 2 (worker 1 cordoned) (oxoflow-live-multi-worker2)
+PASS: multinode Jobs mount the NFS-backed claim
+PASS: multinode mode renders no hostPath
+PASS: commands rewritten onto the in-pod mount root
+PASS: multinode rules run in image mode: ubuntu:22.04 ubuntu:22.04
+PASS: multinode outputs returned through NFS (S1)
+PASS: multinode outputs returned through NFS (S2)
+PASS: multinode dependent output returned through NFS
+PASS: multinode provenance verify 3/3
+
+kind-live-matrix summary: 54 passed, 0 failed, 0 skipped

@@ -1,0 +1,13 @@
+[workflow]
+name = "k8s-cancel-reconcile"
+version = "1.0.0"
+description = "Long-running rule for SIGINT cancellation reconciliation"
+
+[[rules]]
+name = "slow"
+output = ["slow.txt"]
+shell = """
+echo "slow started pod=$(hostname) at=$(date -Is)"
+sleep 600
+echo done > slow.txt
+"""

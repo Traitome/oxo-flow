@@ -1,0 +1,6 @@
+fold pod=oxoflow-fold-90740aec-fmztx kernel=6.8.0-137-generic at=2026-12-06T17:08:32+00:00
+workdir-fs=172.20.0.1:/srv/oxoflow nfs4
+sample=S1 pod=oxoflow-array-make-11d85b7d-0 kernel=6.8.0-137-generic at=2026-12-06T17:08:04+00:00
+workdir-fs=172.20.0.1:/srv/oxoflow nfs4
+sample=S2 pod=oxoflow-array-make-11d85b7d-1 kernel=6.8.0-137-generic at=2026-12-06T17:08:04+00:00
+workdir-fs=172.20.0.1:/srv/oxoflow nfs4

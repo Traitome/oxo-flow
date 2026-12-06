@@ -1,0 +1,13 @@
+[workflow]
+name = "k8s-cancel-abandon"
+version = "1.0.0"
+description = "SIGKILL the driver; resume --abandon-jobs must cancel the live Job and re-run"
+
+[[rules]]
+name = "short"
+output = ["short.txt"]
+shell = """
+echo "short started pod=$(hostname) at=$(date -Is)"
+sleep 15
+echo done > short.txt
+"""
