@@ -326,6 +326,13 @@ impl CgroupUidPlan {
                     self.restore_workdir();
                     release_uid(self.uid);
                 }
+                // Already gone (removed by an external cleanup or by the
+                // setup-failure path): nothing can still hold the uid, so
+                // release it rather than leaking a pool slot.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.restore_workdir();
+                    release_uid(self.uid);
+                }
                 Err(e) => retain_uid(
                     self.uid,
                     &self.cgroup_dir,

@@ -209,7 +209,15 @@ for probe in server tenantb; do
   fi
 done
 
+do_alloc=0
 if [ "${RB01U_ALLOC:-0}" = "1" ]; then
+  # The env passthrough is process-wide on the test side, so BOTH tenants
+  # see RB01U_ALLOC; the allocator marker scopes the spike to tenant A.
+  case "$dir" in
+    *"${RB01U_ALLOC_DIR_NEEDLE:-no-match}"*) do_alloc=1 ;;
+  esac
+fi
+if [ "$do_alloc" = "1" ]; then
   # The spike runs in a child subshell; the small parent survives the OOM
   # and records the kernel's own memory.events from INSIDE the cgroup.
   ( x=$(dd if=/dev/zero bs=1048576 count=128 2>/dev/null | base64); \
@@ -450,7 +458,7 @@ shell = "echo rb01c-probe"
         std::env::set_var("HOME", &home);
         std::env::set_var(
             "OXO_FLOW_ENV_PASSTHROUGH",
-            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK",
+            "RB01U_SERVER_PID,RB01U_B_PID,RB01U_B_WORKDIR,RB01U_ALLOC,RB01U_SLEEP_MARKER,RB01U_EXIT_CODE,RB01U_PLANT_HOME_SYMLINK,RB01U_ALLOC_DIR_NEEDLE",
         );
         std::env::set_var("RB01U_SERVER_PID", std::process::id().to_string());
         std::env::set_var("OXO_FLOW_CGROUP_ROOT", &cgroup_root);
@@ -808,6 +816,7 @@ shell = "echo rb01c-probe"
     // of swap; measured in the 2026-12-06 campaign).
     unsafe {
         std::env::set_var("RB01U_ALLOC", "1");
+        std::env::set_var("RB01U_ALLOC_DIR_NEEDLE", A_ID);
         std::env::set_var("OXO_FLOW_CGROUP_MEMORY_MAX", "33554432");
         std::env::set_var("OXO_FLOW_CGROUP_SWAP_MAX", "0");
     }
@@ -855,6 +864,7 @@ shell = "echo rb01c-probe"
     );
     // SAFETY: the alloc runs are terminal.
     unsafe { std::env::remove_var("RB01U_ALLOC") };
+    unsafe { std::env::remove_var("RB01U_ALLOC_DIR_NEEDLE") };
     unsafe { std::env::remove_var("OXO_FLOW_CGROUP_MEMORY_MAX") };
     unsafe { std::env::remove_var("OXO_FLOW_CGROUP_SWAP_MAX") };
 
