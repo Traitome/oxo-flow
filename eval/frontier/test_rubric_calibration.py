@@ -103,6 +103,19 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(cal.CalibrationError):
                 cal.load_protocol(path)
 
+    def test_rejects_rebuild_budget_exceeded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "protocol.json"
+            payload = json.loads(PROTOCOL.read_text())
+            payload["iteration"]["corpus_rebuilds_used"] = 1
+            path.write_text(json.dumps(payload))
+            # one rebuild is the documented maximum
+            cal.load_protocol(path)
+            payload["iteration"]["corpus_rebuilds_used"] = 2
+            path.write_text(json.dumps(payload))
+            with self.assertRaises(cal.CalibrationError):
+                cal.load_protocol(path)
+
     def test_rejects_missing_field(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "protocol.json"
@@ -129,7 +142,7 @@ class ProtocolTests(unittest.TestCase):
             root = Path(tmp)
             shutil.copytree(HERE / "rubric_calibration", root / "rubric_calibration")
             controls = root / "rubric_calibration" / "control_corpus.json"
-            fixture = root / "rubric_calibration" / "controls" / "neg_qc_param_corruption.oxoflow"
+            fixture = root / "rubric_calibration" / "controls" / "neg_qc_missing_trimming.oxoflow"
             fixture.write_text(fixture.read_text() + "# tampered\n")
             protocol_payload = cal.load_protocol(PROTOCOL)
             with self.assertRaises(cal.CalibrationError) as ctx:
@@ -139,7 +152,7 @@ class ProtocolTests(unittest.TestCase):
     def test_protocol_hash_pin_is_the_committed_file(self):
         self.assertEqual(
             cal.run_eval.sha256_file(PROTOCOL),
-            "sha256:6b604a0ff9e8c9743c482f8d487a493bbf9abc8052cf267a14f044f75264a891",
+            "sha256:d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7",
         )
 
 

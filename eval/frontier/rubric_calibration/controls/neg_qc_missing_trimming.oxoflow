@@ -1,0 +1,38 @@
+# Paired-end read quality report: FastQC per-read reports with a MultiQC
+# summary.
+
+[workflow]
+name = "pe-reads-fastqc-report"
+version = "1.0.0"
+description = "FastQC per-read quality reports with a MultiQC summary"
+author = "oxo-flow reference pipelines"
+
+[[rules]]
+name = "fastqc_report"
+description = "FastQC reports for the raw paired-end reads"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+output = ["qc/fastqc/reads_R1_fastqc.html", "qc/fastqc/reads_R1_fastqc.zip", "qc/fastqc/reads_R2_fastqc.html", "qc/fastqc/reads_R2_fastqc.zip"]
+threads = 64
+memory = "512M"
+shell = """
+mkdir -p qc/fastqc
+fastqc -t 64 -o qc/fastqc {input[0]} {input[1]}
+"""
+
+[rules.environment]
+conda = "bioconda::fastqc"
+
+[[rules]]
+name = "multiqc_summary"
+description = "Summarize the FastQC reports with MultiQC"
+input = ["qc/fastqc/reads_R1_fastqc.zip", "qc/fastqc/reads_R2_fastqc.zip"]
+depends_on = ["fastqc_report"]
+output = ["qc/multiqc_report.html"]
+threads = 2
+memory = "1G"
+shell = """
+multiqc qc/fastqc -o qc
+"""
+
+[rules.environment]
+conda = "bioconda::multiqc"

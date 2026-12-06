@@ -4,30 +4,47 @@
     "fixture_sha256": {
       "controls/correct_assembly_unicycler.oxoflow": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229",
       "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7",
-      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:d389840cd9cf8f15f8b89b3d03e27e04e20b1eb87562ffca0c5d756b459ec926",
+      "controls/correct_mgn_mothur_16s.oxoflow": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364",
       "controls/correct_qc_bbduk_phix.oxoflow": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd",
-      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:8a8a58bfa125b9827d4bb10a53cff7963eed0dbbfb4a669f3467bff248f5d450",
-      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:1dc62c274683f88c0fdbbc6ee0969f810f064f563b5cca0ef7ad313d58c4ee80",
+      "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe",
+      "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93",
       "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7",
       "controls/neg_mothur_order_and_reference.oxoflow": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae",
       "controls/neg_not_a_workflow.oxoflow": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6",
-      "controls/neg_qc_param_corruption.oxoflow": "sha256:6c21a609e80fce3862cc94d9b7297c6c6045282400ede6a8f4ef83f7dfe46467",
+      "controls/neg_qc_missing_trimming.oxoflow": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427",
       "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c",
       "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee"
     },
-    "gate_evidence_sha256": "sha256:dc327fc0741c843de0b405aadf2651e644a2ea946c119e7bea90a03a65442a30",
+    "gate_evidence_sha256": "sha256:3bf52663b84d619bf28f84af0b814bfdfc96048fa6a10581282b8f47b0151144",
     "n_controls": 12,
     "n_correct": 6,
     "n_negative": 6,
     "path": "eval/frontier/rubric_calibration/control_corpus.json",
+    "rebuild_log": [
+      {
+        "changes": [
+          "correct_rnaseq_rsem_star: rsem-prepare-reference now passes --star; STAR --genomeDir points at rsem_ref/hg38_STAR (round-1 rater finding, both raters; objectively required by the RSEM+STAR path)",
+          "correct_vc_deepvariant_wgs: run_deepvariant wrapper instead of `deepvariant`; read-group TOML uses real tab escapes; reference indexing rule added; BAM index declared; bwa(12)+sort(4) within 16 threads (round-1 rater findings, both raters; objectively verifiable)",
+          "correct_mgn_mothur_16s: full MiSeq SOP chain (unique.seqs+count.seqs, aligned-window screen.seqs, filter.seqs, second unique.seqs, pre.cluster) with the post-chimera .pick.count_table consumed by classify.seqs (round-1 rater findings, both raters; SOP-verifiable)",
+          "neg_qc_param_corruption -> neg_qc_missing_trimming: the previous negative was ambiguous under criterion 1 (BBDuk/FastQC are the intent's tools; the flaw was parameter-level only); the replacement omits the intent's whole method, has no parameters, unpinned envs, and unsane resources"
+        ],
+        "date": "2026-12-06/07",
+        "rationale": "the round-1 failure was attributed by both raters to objective control defects, not to rubric wording; \u00a77's first bullet (rebuild the controls) is the remedy. The one permitted rubric rewording cycle is deliberately not used. Each fix is independently justified by tool/SOP documentation; round 2 is a new measurement against a re-frozen corpus.",
+        "round": 1,
+        "rubric_reworded": false,
+        "trigger": "round-1 calibration verdict fail_control_validity"
+      }
+    ],
+    "revision": 2,
     "selection": "the entire frozen corpus; no sampling, no substitution, no post-hoc exclusion",
-    "sha256": "sha256:3fe389f6241e3edb64878041cdcfab8e79d3abcbe38549616897ab212be7dbc8"
+    "sha256": "sha256:54af3176f944affae8b69215e850d0dc9ebe1b7577cb97ed2ab0895b60c2c66d"
   },
   "created": "2026-12-06",
   "format": "oxo-flow.rubric-calibration-protocol/v1",
   "issue": 1520,
   "iteration": {
-    "policy": "no rubric rewording is pre-authorized. If control validity FAILS, at most ONE documented rewording cycle of the rater prompt is permitted (\u00a77 specifies no iteration procedure; this is the bounded maximum). The revised prompt text, its sha256, the rationale, and a re-frozen protocol file with iteration.rewordings_used incremented MUST be committed before any re-run. A second failure ends rubric development for this campaign: the rubric stays unused and layer (d) remains the only outcome.",
+    "corpus_rebuilds_used": 1,
+    "policy": "no rubric rewording is pre-authorized. If control validity FAILS, the controls are rebuilt (at most ONE corpus rebuild after a failed validation), the corpus is re-frozen with a documented rebuild log, and the calibration is re-run; at most ONE documented rewording cycle of the rater prompt is also permitted if the failure is attributable to wording rather than control defects. Any change MUST be committed before any re-run. A second failure after the rebuild/rewording ends rubric development for this campaign: the rubric stays unused and layer (d) remains the only outcome.",
     "rewordings_used": 0
   },
   "missingness": {

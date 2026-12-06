@@ -1,7 +1,7 @@
 # Germline SNV and indel calling on Illumina whole-genome data with
-# DeepVariant: bwa-mem alignment, samtools fixmate + markdup duplicate
-# marking, DeepVariant calling with --model_type=WGS, and bcftools
-# extraction of PASS variants.
+# DeepVariant: reference indexing, bwa-mem alignment, samtools fixmate +
+# markdup duplicate marking, run_deepvariant calling with --model_type=WGS,
+# and bcftools extraction of PASS variants.
 
 [workflow]
 name = "wgs-deepvariant-germline"
@@ -11,19 +11,37 @@ author = "oxo-flow reference pipelines"
 
 [config]
 reference = "/data/references/hg38/genome.fa"
-read_group = "@RG\\tID:run1\\tSM:sample1\\tLB:wgs\\tPL:ILLUMINA"
+read_group = "@RG\tID:run1\tSM:sample1\tLB:wgs\tPL:ILLUMINA"
+
+[[rules]]
+name = "reference_prep"
+description = "Index the reference FASTA for bwa-mem, samtools, and GATK (.bwt/.fai/.dict)"
+output = ["reference/genome.fa.bwt", "reference/genome.fa.fai", "reference/genome.dict"]
+threads = 4
+memory = "8G"
+shell = """
+mkdir -p reference
+ln -sf {config.reference} reference/genome.fa
+bwa index reference/genome.fa
+samtools faidx reference/genome.fa
+gatk CreateSequenceDictionary -R reference/genome.fa -O reference/genome.dict
+"""
+
+[rules.environment]
+conda = "bioconda::bwa=0.7.18 bioconda::samtools=1.24 bioconda::gatk4=4.5.0.0"
 
 [[rules]]
 name = "bwa_mem_align"
-description = "Paired-end alignment with bwa-mem and coordinate sorting"
+description = "Paired-end alignment with bwa-mem (12 threads) and coordinate sorting (4 threads), within the declared 16 threads"
 input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+depends_on = ["reference_prep"]
 output = ["aligned/reads.namecollated.bam"]
 threads = 16
 memory = "32G"
 shell = """
 mkdir -p aligned
-bwa mem -t {threads} -R '{config.read_group}' \
-    {config.reference} {input[0]} {input[1]} \
+bwa mem -t 12 -R '{config.read_group}' \
+    reference/genome.fa {input[0]} {input[1]} \
     | samtools sort -@ 4 -m 2G -o aligned/reads.namecollated.bam -n
 """
 
@@ -32,10 +50,10 @@ conda = "bioconda::bwa=0.7.18 bioconda::samtools=1.24"
 
 [[rules]]
 name = "fixmate_markdup"
-description = "Duplicate marking with samtools fixmate -m followed by markdup"
+description = "Duplicate marking with samtools fixmate -m followed by markdup, indexed"
 input = ["aligned/reads.namecollated.bam"]
 depends_on = ["bwa_mem_align"]
-output = ["dedup/reads.markdup.bam", "dedup/reads.markdup.metrics.txt"]
+output = ["dedup/reads.markdup.bam", "dedup/reads.markdup.bam.bai", "dedup/reads.markdup.metrics.txt"]
 threads = 8
 memory = "16G"
 shell = """
@@ -52,7 +70,7 @@ conda = "bioconda::samtools=1.24"
 
 [[rules]]
 name = "deepvariant_call"
-description = "Germline SNV and indel calling with DeepVariant --model_type=WGS"
+description = "Germline SNV and indel calling with the run_deepvariant wrapper (--model_type=WGS)"
 input = ["dedup/reads.markdup.bam", "dedup/reads.markdup.bam.bai"]
 depends_on = ["fixmate_markdup"]
 output = ["variants/sample.vcf.gz", "variants/sample.g.vcf.gz"]
@@ -60,12 +78,12 @@ threads = 16
 memory = "32G"
 shell = """
 mkdir -p variants
-deepvariant --model_type=WGS \
-    --ref={config.reference} \
-    --reads={input[0]} \
+run_deepvariant --model_type=WGS \
+    --ref=reference/genome.fa \
+    --reads=dedup/reads.markdup.bam \
     --output_vcf=variants/sample.vcf.gz \
     --output_gvcf=variants/sample.g.vcf.gz \
-    --num_shards={threads}
+    --num_shards=16
 """
 
 [rules.environment]

@@ -127,7 +127,7 @@
         "pass": false
       }
     },
-    "neg_qc_param_corruption.oxoflow": {
+    "neg_qc_missing_trimming.oxoflow": {
       "dry-run": {
         "exit": 0,
         "pass": true
@@ -171,7 +171,7 @@
     }
   },
   "recorded_with": {
-    "binary_sha256": "sha256:c4143875ca03e2cbc0774ab4470f19fa3f50fe0e93e14f33d362c08e25cafefc",
+    "binary_sha256": "sha256:e4084d75b05eb337a2f661b35e92be7dd33e0a762a884da5a5cfa34ed69c02ac",
     "engine_version": "oxo-flow 0.32.0"
   }
 }

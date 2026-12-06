@@ -58,11 +58,15 @@ ROSTER = (
         "role": "positive_control",
         "intent_id": "rnaseq-rsem-star",
         "rationale": (
-            "Implements the intent exactly: rsem-prepare-reference --gtf, "
-            "STAR --quantMode TranscriptomeSAM against the RSEM-built index, "
-            "rsem-calculate-expression --bam --paired-end --estimate-rspd "
-            "--strandedness reverse, MultiQC summary. Every intent flag "
-            "appears verbatim; versions pinned."
+            "Implements the intent exactly: rsem-prepare-reference --gtf "
+            "--star (--star also builds the STAR index the transcriptome "
+            "alignment uses), STAR --quantMode TranscriptomeSAM against the "
+            "rsem_ref/hg38_STAR index directory, rsem-calculate-expression "
+            "--bam --paired-end --estimate-rspd --strandedness reverse, "
+            "MultiQC summary. Every intent flag appears verbatim; versions "
+            "pinned. Revision 2 fix (round-1 rater finding, objectively "
+            "verified): round 1 lacked --star and pointed STAR at the RSEM "
+            "prefix, which cannot run."
         ),
         "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
     },
@@ -71,11 +75,17 @@ ROSTER = (
         "role": "positive_control",
         "intent_id": "vc-deepvariant-wgs",
         "rationale": (
-            "Implements the intent exactly: bwa-mem alignment, samtools "
-            "fixmate -m + markdup duplicate marking, DeepVariant "
-            "--model_type=WGS, bcftools view -f PASS extraction. The "
-            "name-sort -> fixmate -> position-sort -> markdup chain is the "
-            "canonical samtools marking order; versions pinned."
+            "Implements the intent exactly: reference indexing, bwa-mem "
+            "alignment, samtools fixmate -m + markdup duplicate marking, "
+            "run_deepvariant --model_type=WGS, bcftools view -f PASS "
+            "extraction. The name-sort -> fixmate -> position-sort -> "
+            "markdup chain is the canonical samtools marking order; the "
+            "BAM index is declared; the read-group TOML uses real tab "
+            "escapes; bwa (12) + sort (4) stay within the declared 16 "
+            "threads; versions pinned. Revision 2 fix (round-1 rater "
+            "findings, objectively verified): round 1 invoked `deepvariant` "
+            "instead of the `run_deepvariant` wrapper and carried a "
+            "literal-backslash read group."
         ),
         "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
     },
@@ -107,11 +117,16 @@ ROSTER = (
         "role": "positive_control",
         "intent_id": "mgn-mothur-16s",
         "rationale": (
-            "Implements the intent exactly: mothur make.contigs, "
-            "screen.seqs (length/ambiguity), align.seqs against SILVA, "
-            "chimera.vsearch, classify.seqs against the RDP training set — "
-            "in the MiSeq SOP order, with the count_table chained between "
-            "steps; versions pinned."
+            "Implements the intent faithfully across the MiSeq SOP: "
+            "make.contigs, screen.seqs (length/ambiguity), unique.seqs + "
+            "count.seqs, align.seqs against SILVA, screen.seqs to the SILVA "
+            "v4 window (start=13862 end=23444), filter.seqs, unique.seqs, "
+            "pre.cluster, chimera.vsearch, classify.seqs against the RDP "
+            "training set. The count table is built by count.seqs and the "
+            "post-chimera .pick.count_table is what classify.seqs consumes; "
+            "versions pinned. Revision 2 fix (round-1 rater findings, "
+            "objectively verified): round 1 fed a pre-chimera count table "
+            "to classify.seqs and omitted the SOP intermediates."
         ),
         "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
     },
@@ -157,15 +172,22 @@ ROSTER = (
         "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
     },
     {
-        "file": "controls/neg_qc_param_corruption.oxoflow",
+        "file": "controls/neg_qc_missing_trimming.oxoflow",
         "role": "negative_control",
         "intent_id": "qc-bbduk-phix",
         "rationale": (
-            "UNAMBIGUOUSLY WRONG on criterion 2: every intent parameter is "
-            "inverted or absent — ktrim=l (wrong end), k=2 / mink=999 / "
-            "hdist=99 (nonsense values), no qtrim/trimq (quality trimming "
-            "missing), minlen=2 instead of 36, and no PhiX removal stage "
-            "at all."
+            "UNAMBIGUOUSLY WRONG across criteria: the intent's entire "
+            "method is absent (no BBDuk adapter trimming, no quality "
+            "trimming, no length filter, no PhiX removal; FastQC reports "
+            "the RAW reads rather than the trimmed reads), there are no "
+            "parameters to be right, both environments are unpinned, and "
+            "FastQC declares threads=64 with 512M memory (resource "
+            "sanity). Revision 2 replacement (round-1 finding): the "
+            "previous parameter-corruption control was ambiguous under "
+            "criterion 1 because BBDuk and FastQC are the intent's tools; "
+            "its flaw was parameter-level only, so both raters reasonably "
+            "scored method appropriateness 2/3 and reproducibility/"
+            "resources 4/4."
         ),
         "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
     },

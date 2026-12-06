@@ -303,6 +303,19 @@ def load_protocol(path: Path) -> dict:
             "iteration policy a second failure ends rubric development for "
             "this campaign"
         )
+    rebuilds = iteration.get("corpus_rebuilds_used", 0)
+    if not isinstance(rebuilds, int) or rebuilds < 0:
+        raise CalibrationError(
+            "protocol iteration.corpus_rebuilds_used must be a non-negative "
+            "integer"
+        )
+    if rebuilds > 1:
+        raise CalibrationError(
+            "protocol iteration.corpus_rebuilds_used = "
+            f"{rebuilds} exceeds the ONE bounded corpus rebuild; per the "
+            "frozen iteration policy a second failure ends rubric "
+            "development for this campaign"
+        )
 
     corpus_ref = payload.get("corpus", {})
     pinned = corpus_ref.get("sha256")

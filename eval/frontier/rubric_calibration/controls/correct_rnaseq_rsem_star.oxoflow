@@ -16,13 +16,13 @@ annotation_gtf = "/data/references/hg38/genes.gtf"
 
 [[rules]]
 name = "rsem_prepare_reference"
-description = "Build the RSEM reference with rsem-prepare-reference --gtf"
-output = ["rsem_ref/hg38/genome", "rsem_ref/hg38/seq", "rsem_ref/hg38/ti"]
+description = "Build the RSEM reference with rsem-prepare-reference --gtf --star (the --star flag also builds the STAR index that the transcriptome alignment uses)"
+output = ["rsem_ref/hg38/genome", "rsem_ref/hg38/seq", "rsem_ref/hg38/ti", "rsem_ref/hg38_STAR/SA"]
 threads = 8
-memory = "16G"
+memory = "32G"
 shell = """
 mkdir -p rsem_ref
-rsem-prepare-reference --gtf {config.annotation_gtf} \
+rsem-prepare-reference --gtf {config.annotation_gtf} --star \
     {config.reference} rsem_ref/hg38
 """
 
@@ -31,7 +31,7 @@ conda = "bioconda::rsem=1.3.3"
 
 [[rules]]
 name = "star_align"
-description = "Paired-end alignment with STAR using --quantMode TranscriptomeSAM against the RSEM-built index"
+description = "Paired-end alignment with STAR using --quantMode TranscriptomeSAM against the RSEM+STAR index directory"
 input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
 depends_on = ["rsem_prepare_reference"]
 output = ["star/reads_Aligned.toTranscriptome.out.bam", "star/reads_Log.final.out"]
@@ -39,7 +39,7 @@ threads = 16
 memory = "64G"
 shell = """
 mkdir -p star
-STAR --genomeDir rsem_ref/hg38 \
+STAR --genomeDir rsem_ref/hg38_STAR \
     --readFilesIn {input[0]} {input[1]} \
     --readFilesCommand zcat \
     --quantMode TranscriptomeSAM \

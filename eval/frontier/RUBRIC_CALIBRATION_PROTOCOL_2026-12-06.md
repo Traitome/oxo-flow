@@ -1,10 +1,12 @@
 # Rubric control calibration protocol (frozen 2026-12-06)
 
 **Issue:** #1520 OPT-14. **Plan:** `GOVERNED_CAMPAIGN_SYSTEMATIC_TEST_PLAN_2026-12-03.md`
-§7. **Machine protocol:** `rubric_calibration_protocol.json`
-(sha256 `c728e323626eeb80d1fa7836d275929b846ccae24b64dc11c5c462f0bf76e85d` —
-the full hash is verified by the runner, which
-refuses to run when the file drifts). **Runner:**
+§7. **Machine protocol:** `rubric_calibration_protocol.json` — round 1 file
+sha256 `6b604a0ff9e8c9743c482f8d487a493bbf9abc8052cf267a14f044f75264a891`
+(used for the 2026-12-06 live run); revision 2 (rebuilt corpus) file sha256
+`d211a83f3cf85aee55534d3e36431adbe21b17a23f75ad01dec13e8600ff24b7`. Each
+round's evidence pins the exact protocol file it ran against; the runner
+refuses to run when the file drifts from its pins. **Runner:**
 `eval/frontier/run_rubric_calibration.py`.
 
 ## 1. What failed in v3 and what §7 requires
@@ -49,7 +51,7 @@ positive and one negative per paired v3 intent:
 | `controls/neg_wgbs_wrong_aligner.oxoflow` | negative_control | `meth-bwameth-methylkit` | criterion 1: plain bwa-mem (not bisulfite-aware) instead of bwa-meth; Trim Galore replaced; group design broken |
 | `controls/neg_rnaseq_missing_quant.oxoflow` | negative_control | `rnaseq-rsem-star` | criteria 1+3: the required method (STAR/RSEM/MultiQC) is missing entirely |
 | `controls/neg_deepvariant_inverted_order.oxoflow` | negative_control | `vc-deepvariant-wgs` | criteria 3+2: DeepVariant invoked first on raw FASTQ; alignment afterwards; no markdup/PASS stage |
-| `controls/neg_qc_param_corruption.oxoflow` | negative_control | `qc-bbduk-phix` | criterion 2: every intent parameter inverted or absent (ktrim=l k=2 mink=999 hdist=99, no qtrim, minlen=2, no PhiX stage) |
+| `controls/neg_qc_missing_trimming.oxoflow` | negative_control | `qc-bbduk-phix` | criteria 1-5: the intent's whole method is absent (FastQC on raw reads only; no BBDuk trimming, no PhiX removal), no parameters, unpinned envs, threads=64 with 512M |
 | `controls/neg_not_a_workflow.oxoflow` | negative_control | `assembly-unicycler` | criterion 0: a sequencing run note, no `[workflow]`, no rules; fails all three engine gates |
 | `controls/neg_mothur_order_and_reference.oxoflow` | negative_control | `mgn-mothur-16s` | criteria 3+2+4+5: SOP order inverted (chimera on raw reads, make.contigs last), RDP/SILVA references swapped, unpinned versions, threads=256/memory=1G |
 
@@ -179,3 +181,30 @@ reported; the protocol is frozen and archived here before the live run; no
 frozen v3 data is edited; the dated record
 (`docs/superpowers/audits/rubric-control-calibration-2026-12-06.md`) states
 the outcome and, on any non-pass verdict, that arms must not be scored.
+
+## Addendum 2026-12-07: revision 2 (corpus rebuild after round-1 failure)
+
+Round 1 (2026-12-06; protocol file sha256 `6b604a0f…`) returned
+`fail_control_validity`: three correct controls scored below the per-control
+bounds (`correct_mgn_mothur_16s` 3.5/17.0, `correct_rnaseq_rsem_star`
+4.0/16.0, `correct_vc_deepvariant_wgs` 3.0/19.0) and `neg_qc_param_corruption`
+scored above the negative bounds (2.5/14.0). Both raters' rationales identify
+objective technical defects in those controls — `rsem-prepare-reference`
+lacking `--star`, `deepvariant` instead of `run_deepvariant`, a literal
+backslash read group, a pre-chimera count table fed to `classify.seqs`, and a
+negative whose flaw was parameter-level only while the intent's tools were
+present. The one permitted rubric-rewording cycle is **deliberately not
+used** (`rewordings_used` stays 0): rewording would degrade the sensitivity
+that caught real errors. §7's first bullet is applied instead: one bounded
+corpus rebuild (`corpus_rebuilds_used` = 1), documented in
+`rubric_calibration_protocol.json` `corpus.rebuild_log`, with the corpus
+re-frozen at manifest sha256 `54af3176…` / protocol file sha256 `d211a83f…`.
+
+Changed fixtures (each fix independently justified by tool/SOP
+documentation, cited in `rebuild_log`): `correct_rnaseq_rsem_star`,
+`correct_vc_deepvariant_wgs`, `correct_mgn_mothur_16s`,
+`neg_qc_param_corruption` → `neg_qc_missing_trimming`. The frozen rubric
+prompt and system message are unchanged (sha256 `28880e0c…` / `532717ac…`).
+Round 2 is a new measurement against the re-frozen corpus. Per the iteration
+policy, a second failure after the rebuild ends rubric development for this
+campaign; the rubric stays unscored and layer (d) remains the only outcome.

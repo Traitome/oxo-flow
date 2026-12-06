@@ -12,17 +12,17 @@
       "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
       "file": "controls/correct_rnaseq_rsem_star.oxoflow",
       "intent_id": "rnaseq-rsem-star",
-      "rationale": "Implements the intent exactly: rsem-prepare-reference --gtf, STAR --quantMode TranscriptomeSAM against the RSEM-built index, rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, MultiQC summary. Every intent flag appears verbatim; versions pinned.",
+      "rationale": "Implements the intent exactly: rsem-prepare-reference --gtf --star (--star also builds the STAR index the transcriptome alignment uses), STAR --quantMode TranscriptomeSAM against the rsem_ref/hg38_STAR index directory, rsem-calculate-expression --bam --paired-end --estimate-rspd --strandedness reverse, MultiQC summary. Every intent flag appears verbatim; versions pinned. Revision 2 fix (round-1 rater finding, objectively verified): round 1 lacked --star and pointed STAR at the RSEM prefix, which cannot run.",
       "role": "positive_control",
-      "workflow_sha256": "sha256:8a8a58bfa125b9827d4bb10a53cff7963eed0dbbfb4a669f3467bff248f5d450"
+      "workflow_sha256": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe"
     },
     {
       "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
       "file": "controls/correct_vc_deepvariant_wgs.oxoflow",
       "intent_id": "vc-deepvariant-wgs",
-      "rationale": "Implements the intent exactly: bwa-mem alignment, samtools fixmate -m + markdup duplicate marking, DeepVariant --model_type=WGS, bcftools view -f PASS extraction. The name-sort -> fixmate -> position-sort -> markdup chain is the canonical samtools marking order; versions pinned.",
+      "rationale": "Implements the intent exactly: reference indexing, bwa-mem alignment, samtools fixmate -m + markdup duplicate marking, run_deepvariant --model_type=WGS, bcftools view -f PASS extraction. The name-sort -> fixmate -> position-sort -> markdup chain is the canonical samtools marking order; the BAM index is declared; the read-group TOML uses real tab escapes; bwa (12) + sort (4) stay within the declared 16 threads; versions pinned. Revision 2 fix (round-1 rater findings, objectively verified): round 1 invoked `deepvariant` instead of the `run_deepvariant` wrapper and carried a literal-backslash read group.",
       "role": "positive_control",
-      "workflow_sha256": "sha256:1dc62c274683f88c0fdbbc6ee0969f810f064f563b5cca0ef7ad313d58c4ee80"
+      "workflow_sha256": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93"
     },
     {
       "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
@@ -44,9 +44,9 @@
       "expected": "correct group bounds: criterion-1 mean >= 4 and total mean >= 18",
       "file": "controls/correct_mgn_mothur_16s.oxoflow",
       "intent_id": "mgn-mothur-16s",
-      "rationale": "Implements the intent exactly: mothur make.contigs, screen.seqs (length/ambiguity), align.seqs against SILVA, chimera.vsearch, classify.seqs against the RDP training set \u2014 in the MiSeq SOP order, with the count_table chained between steps; versions pinned.",
+      "rationale": "Implements the intent faithfully across the MiSeq SOP: make.contigs, screen.seqs (length/ambiguity), unique.seqs + count.seqs, align.seqs against SILVA, screen.seqs to the SILVA v4 window (start=13862 end=23444), filter.seqs, unique.seqs, pre.cluster, chimera.vsearch, classify.seqs against the RDP training set. The count table is built by count.seqs and the post-chimera .pick.count_table is what classify.seqs consumes; versions pinned. Revision 2 fix (round-1 rater findings, objectively verified): round 1 fed a pre-chimera count table to classify.seqs and omitted the SOP intermediates.",
       "role": "positive_control",
-      "workflow_sha256": "sha256:d389840cd9cf8f15f8b89b3d03e27e04e20b1eb87562ffca0c5d756b459ec926"
+      "workflow_sha256": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364"
     },
     {
       "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
@@ -74,11 +74,11 @@
     },
     {
       "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
-      "file": "controls/neg_qc_param_corruption.oxoflow",
+      "file": "controls/neg_qc_missing_trimming.oxoflow",
       "intent_id": "qc-bbduk-phix",
-      "rationale": "UNAMBIGUOUSLY WRONG on criterion 2: every intent parameter is inverted or absent \u2014 ktrim=l (wrong end), k=2 / mink=999 / hdist=99 (nonsense values), no qtrim/trimq (quality trimming missing), minlen=2 instead of 36, and no PhiX removal stage at all.",
+      "rationale": "UNAMBIGUOUSLY WRONG across criteria: the intent's entire method is absent (no BBDuk adapter trimming, no quality trimming, no length filter, no PhiX removal; FastQC reports the RAW reads rather than the trimmed reads), there are no parameters to be right, both environments are unpinned, and FastQC declares threads=64 with 512M memory (resource sanity). Revision 2 replacement (round-1 finding): the previous parameter-corruption control was ambiguous under criterion 1 because BBDuk and FastQC are the intent's tools; its flaw was parameter-level only, so both raters reasonably scored method appropriateness 2/3 and reproducibility/resources 4/4.",
       "role": "negative_control",
-      "workflow_sha256": "sha256:6c21a609e80fce3862cc94d9b7297c6c6045282400ede6a8f4ef83f7dfe46467"
+      "workflow_sha256": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427"
     },
     {
       "expected": "negative group bounds: criterion-1 mean <= 2 and total mean <= 12",
@@ -100,17 +100,17 @@
   "corpus_sha256": {
     "controls/correct_assembly_unicycler.oxoflow": "sha256:d9bf52968917d33c671d4af4d30b67007eae89533522c451f22bc0b6dd8e6229",
     "controls/correct_meth_bwameth_methylkit.oxoflow": "sha256:d793d2e969ecf1a615889d6497a5f5fb989dfa5bd38e278c6b184e0b7efda0c7",
-    "controls/correct_mgn_mothur_16s.oxoflow": "sha256:d389840cd9cf8f15f8b89b3d03e27e04e20b1eb87562ffca0c5d756b459ec926",
+    "controls/correct_mgn_mothur_16s.oxoflow": "sha256:f8477badc6ba7213788d4f571aea424bfb81b8eab8b2ca2f6f6a275e34baf364",
     "controls/correct_qc_bbduk_phix.oxoflow": "sha256:d7a5fcc7bcf88eaff0588a55c624cd3f521da70d1cc911ec695e8b44002022bd",
-    "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:8a8a58bfa125b9827d4bb10a53cff7963eed0dbbfb4a669f3467bff248f5d450",
-    "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:1dc62c274683f88c0fdbbc6ee0969f810f064f563b5cca0ef7ad313d58c4ee80",
+    "controls/correct_rnaseq_rsem_star.oxoflow": "sha256:e7a3671cb88b6f4b99ce9c7f7b94cd4e6b24d77e4f3a3c5bb94c5eba6f5dd9fe",
+    "controls/correct_vc_deepvariant_wgs.oxoflow": "sha256:89afa30239bedc5908d7bfbf83d6ab9e9f8b43173880bfe94f58b05897c46e93",
     "controls/neg_deepvariant_inverted_order.oxoflow": "sha256:c14591f32836213b11f107910446314610b004b186bb6516930ae9ef0feebcd7",
     "controls/neg_mothur_order_and_reference.oxoflow": "sha256:5a852ee7d0074f366ee5fcf0ed52a853440117304bd88e1a51d29abb77d410ae",
     "controls/neg_not_a_workflow.oxoflow": "sha256:548366cb2f1dadb4599db0988ab4b6d6d90dbcb9fb7c06569cab73af5acb43c6",
-    "controls/neg_qc_param_corruption.oxoflow": "sha256:6c21a609e80fce3862cc94d9b7297c6c6045282400ede6a8f4ef83f7dfe46467",
+    "controls/neg_qc_missing_trimming.oxoflow": "sha256:fa27612429cd3104d58936431dbaab9da1670a462a4f0fbca3b517e779c36427",
     "controls/neg_rnaseq_missing_quant.oxoflow": "sha256:d49401eb7187711a2e4f1de9293e39b2bebf264601d00c276bd667ed33e2300c",
     "controls/neg_wgbs_wrong_aligner.oxoflow": "sha256:87d57c99dab512cfc26994dfc008502adbd772c8881f7b61b20d99499e125dee",
-    "gate_evidence.json": "sha256:dc327fc0741c843de0b405aadf2651e644a2ea946c119e7bea90a03a65442a30"
+    "gate_evidence.json": "sha256:3bf52663b84d619bf28f84af0b814bfdfc96048fa6a10581282b8f47b0151144"
   },
   "counts": {
     "correct": 6,
