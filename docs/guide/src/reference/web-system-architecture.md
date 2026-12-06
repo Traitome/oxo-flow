@@ -194,8 +194,8 @@ under READ COMMITTED two concurrent transactions can both pass `NOT EXISTS`,
 and only `ON CONFLICT` decides the loser (zero rows affected → the documented
 `409 RUN_NOT_TERMINAL`). The saved-pipeline slot is global to the pipeline,
 not per user, so a `workspace`-shared pipeline admits one live run across all
-its readers. `retry` and `resume-checkpoint` are the only paths that
-deliberately continue a predecessor's workdir.
+its readers. `retry`, `resume-checkpoint`, and `apply-repair` are the
+only paths that deliberately continue a predecessor's workdir.
 
 Backend-equivalent admission is now asserted, not assumed (`tests/admission_backend_parity.rs`): one shared scenario driver runs the SAME claims through the SAME `claim_run_row` helper against BOTH backends and compares each backend's verdict vector to one canonical contract (workdir-serialized claim; pipeline-serialized claim; concurrent double-claim admits exactly one; a terminal predecessor releases the guard; a zero-affected-rows rejection is `Ok(false)` — the exact input the retry/resume arms map to `409 RUN_NOT_TERMINAL` — never a storage error). The SQLite arm runs unconditionally; the PostgreSQL arm gates on `OXO_PG_TEST_URL` and skips when unset. This proves backend-equal admission VERDICTS for these scenarios in a single process on a single host. The [2026-11-26 campaign](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md) measured the operational dimensions on one host: two instances in separate network namespaces shared admission and the audit chain, full and asymmetric partitions were survived, connection exhaustion produced bounded structured errors, clean and `SIGKILL` restarts recovered, and per-user quota was isolated. Separate physical hosts, production-scale load, per-query timeouts, database media corruption, and cross-host clock skew remain unmeasured, so no production-parity claim follows.
 

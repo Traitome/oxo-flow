@@ -1,7 +1,8 @@
 # Environment Variables
 
-This page is the canonical reference for every environment variable
-oxo-flow reads. The CLI, the `oxo-flow-web` server, and the desktop shell
+This page is the operator-facing reference for the main environment
+variables oxo-flow reads (a few narrow, page-local knobs are documented
+where they apply and linked from here). The CLI, the `oxo-flow-web` server, and the desktop shell
 share the same variables unless a row says otherwise. Subsystem contracts
 behind these knobs are documented in the linked pages; the `[engine]` and
 `[resource_budget]` workflow keys some variables override are in
@@ -13,7 +14,7 @@ behind these knobs are documented in the linked pages; the `[engine]` and
 | `OXO_FLOW_HOST` | No | `127.0.0.1` | Bind host for `oxo-flow serve` (same as `--host`) |
 | `OXO_FLOW_BASE_PATH` | No | `/` | Sub-path the app is mounted under (same as `--base-path`) |
 | `OXO_FLOW_ALLOWED_ORIGINS` | No | localhost origins | Comma-separated CORS allowlist for the web server; empty = only `localhost:3000`/`:5173` and `127.0.0.1:3000`/`:5173`. The same origin list is the server-side allowlist for OAuth redirect targets (issue #1141) |
-| `OXO_FLOW_AI_PROVIDER` | No | auto-detect | `"claude"`, `"openai"`, `"deepseek"`, `"ollama"`, or `"disabled"`. Unset = auto-detect from standard provider credentials (`ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OLLAMA_HOST`, …); `disabled` is only the outcome when nothing resolves, and an explicit `disabled` always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state `GET /api/health` reports `components.ai_provider.status = "disabled"`, the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV`, the persisted `PUT /api/ai/config/server\|user` still save (200, `applied_to_runtime: false`, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED`), and `POST /api/ai/test` answers `success: false` / `provider: "disabled"` without dialing out |
+| `OXO_FLOW_AI_PROVIDER` | No | auto-detect | `"claude"`, `"openai"`, `"deepseek"`, `"ollama"`, or `"disabled"`. Unset = auto-detect from standard provider credentials (`ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OLLAMA_HOST`, …); `disabled` is only the outcome when nothing resolves, and an explicit `disabled` always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state `GET /api/health` reports `components.ai_provider.status = "disabled"`, the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV`, the persisted the `PUT /api/ai/config/server` and `/api/ai/config/user` endpoints still save (200, `applied_to_runtime: false`, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED`), and `POST /api/ai/test` answers `success: false` / `provider: "disabled"` without dialing out |
 | `OXO_FLOW_AI_API_KEY` | No | — | Generic API key fallback |
 | `OXO_FLOW_AI_API_URL` | No | (provider default) | Custom API endpoint URL |
 | `OXO_FLOW_AI_MODEL` | No | (provider default) | Model name override |
