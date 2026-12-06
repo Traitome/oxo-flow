@@ -2941,6 +2941,7 @@ dependencies = [
  "oxo-flow-web",
  "oxo-license",
  "predicates",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
