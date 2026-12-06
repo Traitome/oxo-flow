@@ -381,7 +381,7 @@
         "ran": false,
         "reason": "exit 1: \u2717 rule 'align' failed: execution error in rule 'align': output pattern 'aligned/{sample}.bam' contains unbound wildcard {sample} for this instance \u2014 declare a value source (sample_pattern, [[values]], [[sample_groups]], input_groups) or remove it"
       },
-      "reason": "source arm: exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk\", line 7:",
+      "reason": "source arm: exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk\", line 7:",
       "source": {
         "artifacts": {},
         "command": [
@@ -393,7 +393,7 @@
           "--use-conda"
         ],
         "ran": false,
-        "reason": "exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk\", line 7:"
+        "reason": "exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_conda_chain_resources.ok.smk_src/conda_chain_resources.ok.smk\", line 7:"
       },
       "verdict": "SKIPPED"
     },
@@ -459,7 +459,7 @@
         "ran": false,
         "reason": "exit 1: \u2717 rule 'finalize' failed: execution error in rule 'finalize': output pattern 'results/{sample}.final.txt' contains unbound wildcard {sample} for this instance \u2014 declare a value source (sample_pattern, [[values]], [[sample_groups]], input_groups) or remove it"
       },
-      "reason": "source arm: exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk\", line 8:",
+      "reason": "source arm: exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk\", line 8:",
       "source": {
         "artifacts": {},
         "command": [
@@ -471,7 +471,7 @@
           "--use-conda"
         ],
         "ran": false,
-        "reason": "exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk\", line 8:"
+        "reason": "exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_protected_ancient.ok.smk_src/protected_ancient.ok.smk\", line 8:"
       },
       "verdict": "SKIPPED"
     },
@@ -555,7 +555,7 @@
         "ran": false,
         "reason": "exit 1: \u2717 rule 'samtools_index' failed: execution error in rule 'samtools_index': output pattern '{sample}.bam.bai' contains unbound wildcard {sample} for this instance \u2014 declare a value source (sample_pattern, [[values]], [[sample_groups]], input_groups) or remove it"
       },
-      "reason": "source arm: exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk\", line 6:",
+      "reason": "source arm: exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk\", line 6:",
       "source": {
         "artifacts": {},
         "command": [
@@ -567,7 +567,7 @@
           "--use-conda"
         ],
         "ran": false,
-        "reason": "exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk\", line 6:"
+        "reason": "exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_samtools_index.ok.smk_src/samtools_index.ok.smk\", line 6:"
       },
       "verdict": "SKIPPED"
     },
@@ -633,7 +633,7 @@
         "ran": false,
         "reason": "exit 1: \u2717 rule 'qc_stats' failed: execution error in rule 'qc_stats': output pattern 'qc/{sample}.stats.txt' contains unbound wildcard {sample} for this instance \u2014 declare a value source (sample_pattern, [[values]], [[sample_groups]], input_groups) or remove it"
       },
-      "reason": "source arm: exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk\", line 13:",
+      "reason": "source arm: exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk\", line 13:",
       "source": {
         "artifacts": {},
         "command": [
@@ -645,7 +645,7 @@
           "--use-conda"
         ],
         "ran": false,
-        "reason": "exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk\", line 13:"
+        "reason": "exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_singularity_container.ok.smk_src/singularity_container.ok.smk\", line 13:"
       },
       "verdict": "SKIPPED"
     },
@@ -665,7 +665,7 @@
         "ran": false,
         "reason": "exit 1: \u2717 rule 'trim' failed: execution error in rule 'trim': output pattern 'trimmed/{sample}_1.fastq.gz' contains unbound wildcard {sample} for this instance \u2014 declare a value source (sample_pattern, [[values]], [[sample_groups]], input_groups) or remove it"
       },
-      "reason": "source arm: exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk\", line 7:",
+      "reason": "source arm: exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk\", line 7:",
       "source": {
         "artifacts": {},
         "command": [
@@ -677,7 +677,7 @@
           "--use-conda"
         ],
         "ran": false,
-        "reason": "exit 1: WildcardError in rule all in file \"/private/var/folders/h0/s_35svc15n1glmp65lbbkx9w0000gn/T/tmp.mdfncPAcYa/snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk\", line 7:"
+        "reason": "exit 1: WildcardError in rule all in file \"<TMP_DIR>//snakemake_temp_chain.ok.smk_src/temp_chain.ok.smk\", line 7:"
       },
       "verdict": "SKIPPED"
     }
