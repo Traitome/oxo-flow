@@ -153,6 +153,105 @@ pub fn create_run_from_config(
     })
 }
 
+/// The metadata-contract verdict for one resolved workflow, at admission
+/// (issue #1368 contracts, #1520 OPT-08 web-admission parity).
+#[derive(Debug)]
+pub struct MetadataAdmissionVerdict {
+    /// Every finding — errors and warnings — in the core evaluator's
+    /// canonical `(code, row, column, id)` sort. This is the exact order the
+    /// CLI surfaces carry (`validate --json` / `dry-run --json` `metadata`
+    /// arrays), so web and CLI verdicts compare element-wise.
+    pub findings: Vec<oxo_flow_core::config::MetadataFinding>,
+    pub error_count: usize,
+    pub warning_count: usize,
+}
+
+impl MetadataAdmissionVerdict {
+    /// Whether the contract refuses the run (the CLI `run` preflight's
+    /// criterion, verbatim).
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        self.error_count > 0
+    }
+}
+
+/// Evaluate the workflow's `[workflow.metadata_schema]` contract with the
+/// SAME core evaluator the CLI `validate` / `dry-run` / `run` preflight uses
+/// (`WorkflowConfig::metadata_contract_report`) — never a web-side re-deriva-
+/// tion of the META codes. Pure and I/O-free: the metadata table (a staged
+/// `metadata_file` beside the workflow, or inline `[metadata]` rows) was
+/// already loaded by `from_file` during staging, so an admission that reaches
+/// this function always holds the complete table.
+///
+/// As-authored by construction: there is no `--samples` filter at admission,
+/// which is exactly the evaluation point the CLI's run preflight documents
+/// (a filtered cohort must not turn every other row into an out-of-domain
+/// finding). A workflow without any metadata evaluates to an empty verdict —
+/// the gate is a no-op for it, with no new I/O and no new error path.
+#[must_use]
+pub fn metadata_admission_verdict(wf: &WorkflowConfig) -> MetadataAdmissionVerdict {
+    let report = wf.metadata_contract_report();
+    MetadataAdmissionVerdict {
+        findings: report.findings,
+        error_count: report.error_count,
+        warning_count: report.warning_count,
+    }
+}
+
+/// The structured 400 body fields for a refused contract: message names the
+/// contract (the CLI preflight's wording), `detail` carries every finding —
+/// one line each, in the canonical sorted order — and `suggestion` mirrors
+/// the CLI's failure hint, naming the `[workflow.metadata_schema]` escape
+/// hatch only when a schema is declared.
+#[must_use]
+pub fn metadata_refusal_payload(
+    verdict: &MetadataAdmissionVerdict,
+    schema_declared: bool,
+) -> (String, String, String) {
+    let message = format!(
+        "metadata contract failed: {}",
+        oxo_flow_core::plural(verdict.error_count, "error", "errors"),
+    );
+    let detail = metadata_findings_detail(&verdict.findings);
+    let suggestion = if schema_declared {
+        "fix the metadata table or relax [workflow.metadata_schema]".to_string()
+    } else {
+        "fix the metadata table".to_string()
+    };
+    (message, detail, suggestion)
+}
+
+/// One line per finding for the structured error `detail`, in the report's
+/// canonical order. The CLI prints the same `severity [CODE]:` shape on
+/// stderr (`quality::print_metadata_findings`); the row/column/id location
+/// is carried between the code and the message so a client can parse the
+/// full `(code, severity, row, column, id)` tuple back out of the text.
+#[must_use]
+pub fn metadata_findings_detail(findings: &[oxo_flow_core::config::MetadataFinding]) -> String {
+    findings
+        .iter()
+        .map(|finding| {
+            let mut line = format!("{} [{}]", finding.severity, finding.code);
+            if let Some(row) = finding.row {
+                line.push_str(&format!(" row {row}"));
+            }
+            if let Some(column) = &finding.column {
+                line.push_str(&format!(" column '{column}'"));
+            }
+            if let Some(id) = &finding.id {
+                line.push_str(&format!(" id '{id}'"));
+            }
+            line.push_str(": ");
+            line.push_str(&finding.message);
+            if let Some(hint) = &finding.suggestion {
+                line.push_str(&format!(" — hint: {hint}"));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Serialize the EFFECTIVE workflow — includes merged and `extends` resolved
 /// — as a self-contained `.oxoflow` document.
 ///
