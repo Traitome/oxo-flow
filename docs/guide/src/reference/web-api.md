@@ -766,6 +766,33 @@ in an output path: the output-path gate is unconditional, so admission
 rejects those even with the escape hatch and the run never starts. See
 [`validate`](../commands/validate.md) for the diagnostic's full scope.
 
+Admission also evaluates the workflow's **metadata contract**
+(`[workflow.metadata_schema]` plus the `metadata_file` table, issue #1368) with
+the SAME core evaluator the CLI `validate` / `dry-run` / `run` preflight uses,
+on the same resolved, override-applied config, as-authored (admission has no
+`--samples` filter — exactly the evaluation point the CLI preflight documents).
+Error findings refuse the run with
+`400 {"code":"RUN_ERROR","message":"metadata contract failed: N errors …"}`
+BEFORE any run row, quota reservation, or workdir exists — the fail-before-row
+principle the E005/E024/BioType gates already follow, so a bad sheet no longer
+consumes quota and fails only inside the spawned CLI. `detail` carries every
+finding, one per line
+(`error [META-003] row 2 column 'sample' id 'S1': …`), in the evaluator's
+canonical `(code, row, column, id)` sort — the same tuples, in the same order,
+`validate --json` reports in its `metadata` array — and `suggestion` names the
+`[workflow.metadata_schema]` escape hatch. Warning findings (`coverage = "warn"`,
+or a schema-less table, which can only warn) are logged and the run proceeds,
+like the CLI. The contract is judged over the sheet staged BESIDE the workflow:
+pass the table through `include_files` (keyed by the declared `metadata_file`
+path) so admission can read it. An unstaged or unreadable table never reaches
+the contract gate: the resolved-workflow load fails closed with
+`400 RUN_ERROR` naming the file before anything is persisted — admission never
+guesses about a table it cannot read. Admission computes and stores no
+`metadata_digest` of its own; the engine records the canonical digest per run in
+the checkpoint (`provenance verify` reports it). A workflow without any
+metadata evaluates to an empty verdict — the gate is a no-op for it, with no new
+I/O and no new error path.
+
 The effective workflow (includes merged, `extends` resolved) is also persisted
 in the run's working directory as `.oxo-flow/resolved-workflow.oxoflow`.
 Retry, checkpoint resume (quota budgeting), `/dag-status`, `/status`,
