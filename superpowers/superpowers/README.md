@@ -68,6 +68,7 @@ remain retrievable with `git log -- <path>` and `git show <commit>:<path>`.
 - [`audits/cloud-live-campaigns-todo-2026-11-26.md`](audits/cloud-live-campaigns-todo-2026-11-26.md)
 - `[gate]` [`audits/cost-budget-enforcement-2026-11-26.md`](audits/cost-budget-enforcement-2026-11-26.md)
 - [`audits/userns-isolation-2026-11-27.md`](audits/userns-isolation-2026-11-27.md)
+- [`audits/isolation-composition-2026-12-06.md`](audits/isolation-composition-2026-12-06.md) — cgroup v2 + per-run uid composition (OPT-20 prototype) design and live acceptance
 
 ## 5. Publication-facing plans and status reports — `plans/`
 

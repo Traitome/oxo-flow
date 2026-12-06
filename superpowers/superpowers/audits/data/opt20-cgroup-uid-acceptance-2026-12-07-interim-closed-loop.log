@@ -1,0 +1,63 @@
+
+running 1 test
+test cgroup_uid_run_is_isolated_from_host_and_tenants ... RB01C fail-closed: run=43ae75ed-282e-4e95-bd16-8fe4d326364a status=failed log_names_reason=true no_cli_executed=true quota_active_runs=0
+RB01C TENANT B probe results:
+RB01C   cgroup: /oxo-flow-rb01c-2358121/2cb024b8-f98f-4136-a052-7ad99fcae02e
+RB01C   gid: 24801
+RB01C   home: /tmp/rb01c-2358121/workspace/users/rb01c-b-id/runs/2cb024b8-f98f-4136-a052-7ad99fcae02e/.run-home
+RB01C   memmax: max
+RB01C   nproc: 4096
+RB01C   pidsmax: 4096
+RB01C   signal-server: denied
+RB01C   signal-tenantb: denied
+RB01C   tmpdir: /tmp/rb01c-2358121/workspace/users/rb01c-b-id/runs/2cb024b8-f98f-4136-a052-7ad99fcae02e/.run-tmp
+RB01C   uid: 24801
+RB01C   workdir-write: pass
+RB01C CONTROL probe results:
+RB01C   cgroup: /user.slice/user-1000.slice/session-321878.scope
+RB01C   fs-list-tenantb: LISTED
+RB01C   fs-read-tenantb: LEAKED
+RB01C   gid: 0
+RB01C   home: /tmp/rb01c-2358121/home
+RB01C   memmax: max
+RB01C   nproc: 4096
+RB01C   pidsmax: max
+RB01C   signal-server: SIGNALLED
+RB01C   signal-tenantb: SIGNALLED
+RB01C   tmpdir: unset
+RB01C   uid: 0
+RB01C   workdir-write: pass
+RB01C ISOLATED A probe results:
+RB01C   cgroup: /oxo-flow-rb01c-2358121/c521048b-6a98-43e2-a94d-6ab10f2b2bbe
+RB01C   fs-list-tenantb: denied
+RB01C   fs-read-tenantb: denied
+RB01C   gid: 24802
+RB01C   home: /tmp/rb01c-2358121/workspace/users/rb01c-a-id/runs/c521048b-6a98-43e2-a94d-6ab10f2b2bbe/.run-home
+RB01C   memmax: max
+RB01C   nproc: 4096
+RB01C   pidsmax: 4096
+RB01C   signal-server: denied
+RB01C   signal-tenantb: denied
+RB01C   tmpdir: /tmp/rb01c-2358121/workspace/users/rb01c-a-id/runs/c521048b-6a98-43e2-a94d-6ab10f2b2bbe/.run-tmp
+RB01C   uid: 24802
+RB01C   workdir-write: pass
+RB01C uid-partitioning: server=0 tenant_a=24802 tenant_b=24801 distinct=true
+RB01C exit-code run: status=failed (CLI exit 7 through setpriv)
+RB01C symlink-retry (B1): run=4fbd81e1-734e-4a63-998a-331553b895b3 status=failed refused=true etc_untouched=true cli_executed=false
+RB01C symlink-workdir (B1 leg B): refused=true etc_untouched=true
+RB01C memory leg: alloc_run=completed concurrent_b_run=failed
+
+thread 'cgroup_uid_run_is_isolated_from_host_and_tenants' (2358122) panicked at crates/oxo-flow-web/tests/rb01_cgroup_uid_adversarial.rs:827:5:
+assertion `left == right` failed: tenant B must be unaffected by A's spike
+  left: "failed"
+ right: "completed"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    cgroup_uid_run_is_isolated_from_host_and_tenants
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+
