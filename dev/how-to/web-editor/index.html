@@ -4129,6 +4129,8 @@
       
         
       
+        
+      
     
     
     
@@ -4168,6 +4170,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/environment-variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Variables
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -4841,7 +4871,9 @@ shows the error count, the error list opens, and the save is refused with
 that count. Recovery is automatic — the next successful validation (a new
 edit or another <strong>Save</strong>) restores the run affordances.</p>
 <h2 id="look-feel">Look &amp; feel<a class="headerlink" href="#look-feel" title="Permanent link">#</a></h2>
-<p>Dark mode (follows the OS or the header 🌙 toggle), Chinese interface
+<p>Dark mode (follows the OS or the header 🌙 toggle; an explicit light/dark
+choice is persisted as the <code>oxo_theme</code> key, otherwise the theme follows
+<code>prefers-color-scheme</code>), Chinese interface
 chrome (header 中文 toggle), and bilingual glossary tooltips on core
 terms (pipeline, rule, wildcard, checkpoint, dry-run, depends_on).</p>
 <h2 id="browser-storage-and-account-switching">Browser storage and account switching<a class="headerlink" href="#browser-storage-and-account-switching" title="Permanent link">#</a></h2>
@@ -4884,6 +4916,15 @@ not lose it. That state is <strong>scoped to the account that created it</strong
 <p>Drafts saved by versions before this scoping existed were browser-wide and
 cannot be attributed to an account, so they are discarded on first load.
 Exports and saved pipelines are unaffected (they live on the server).</p>
+<p><strong>Implementation:</strong> the scoping lives in
+<code>frontend/src/utils/identityStorage.ts</code> (issue #1144 / UX-02): the draft,
+chat, and canvas buckets are keyed by the username the server reports
+(<code>oxo_identity</code> caches it, <code>GET /api/auth/me</code> must confirm it before the
+first paint and an unconfirmed identity fails closed with no drafts — never
+a cached-identity fallback), logout wipes every identity-scoped key and
+suppresses further writes, and the pre-#1144 browser-wide <code>oxo_session</code> blob
+is discarded on first load. Do not add new account-scoped <code>localStorage</code>
+keys outside this module.</p>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>
 <li><a href="../../reference/dag-edit-api/">DAG Edit API</a> — the command API behind the canvas</li>

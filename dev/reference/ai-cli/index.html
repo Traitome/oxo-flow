@@ -4194,6 +4194,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#implementation-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Implementation notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#roadmap" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4457,6 +4468,8 @@
       
         
       
+        
+      
     
     
     
@@ -4496,6 +4509,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../environment-variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Variables
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -5215,6 +5256,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#implementation-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Implementation notes
+      
+    </span>
+  </a>
   
 </li>
       
@@ -6240,6 +6292,51 @@ workflow, merge its PR, and re-dispatch the release.</p>
 <h3 id="rate-limiting">Rate Limiting<a class="headerlink" href="#rate-limiting" title="Permanent link">#</a></h3>
 <p>If you see rate limit errors, wait a few seconds and retry. For production use, consider upgrading your API plan or switching to a provider with higher rate limits.</p>
 <hr />
+<h2 id="implementation-notes">Implementation notes<a class="headerlink" href="#implementation-notes" title="Permanent link">#</a></h2>
+<ul>
+<li>The AI stack is five layers: L1 Provider → L2 Knowledge/Config → L3
+  Agent/Tools → L4 Command integration (template, dry-run, validate, lint,
+  debug, run, resume, ai) → Session archives. The <code>oxo-flow-ai</code> crate owns
+  L1–L3, <code>oxo-flow-cli</code> owns L4, and <code>oxo-flow-web</code> integrates over
+  <code>oxo-flow-ai</code> for the web surfaces.</li>
+<li>Providers are selected at startup (<code>OXO_FLOW_AI_PROVIDER</code>) and
+  initialized once through <code>AiProviderRegistry::global()</code> (web crate,
+  <code>crates/oxo-flow-web/src/ai_provider.rs</code>). <code>POST /api/ai/test</code> is
+  single-flight with a 10 s result cache.</li>
+<li>The <code>scripted</code> test backend is compiled out of production builds: its
+  constructors exist only under <code>cfg(test)</code> or the <code>test-scripted</code> Cargo
+  feature, which only dev-dependencies enable (issue #1040 B3), so a real
+  server cannot install a stub provider.</li>
+<li>Workflow generation is unified (issue #342): CLI <code>template --ai</code>,
+  <code>POST /api/ai/translate</code>, and pipeline-intent web chat all run the shared
+  <code>PipelineGenAgent</code> (<code>oxo-flow-ai</code>, <code>src/agent/pipeline_gen.rs</code>) through the
+  <code>Orchestrator</code> tool-calling + validation-feedback loop, differing only in
+  provider resolution, tool policy, session destination, and presentation.
+  Web chat routes each message deterministically (issue #1040 P2-4,
+  <code>domains/chat/intent.rs</code> — keyword/pattern classifier, no extra model
+  call): conversational turns answer with one plain-text completion
+  (<code>mode: "chat"</code>), while pipeline-intent turns (workflow vocabulary, omics
+  assays, attached data, or a <code>run_id</code> scope) run generation. The web keeps
+  its deterministic template-keyword fallback and per-user provider/caching.</li>
+<li>The harness-scoped <code>template --ai --ai-contract-feedback</code> flag (issue
+  #1315) adds the engine's BioType (<code>TYPE-*</code>), scientific-preflight
+  (<code>SCI-*</code>), and <code>deep_check</code> (<code>D00*</code>) <strong>blocking</strong> findings to the
+  validator feedback through <code>contract_feedback_errors</code> in <code>ai_template.rs</code>
+  (reusing <code>check_workflow_types</code> / <code>analyze_scientific_constraints</code> /
+  <code>compute_deep_check</code>). Advisory findings are filtered at that shared entry
+  point (issue #1445 L3c): deep-check warnings (D003 binary-not-in-PATH /
+  D004 reference-path-not-found and D002/D005/D006), unverifiable-edge
+  <code>TYPE-008</code>/<code>TYPE-009</code>/<code>TYPE-010</code>, and the advisory <code>SCI-*</code> codes in
+  <code>oxo_flow_core::scientific_catalog::ADVISORY_SCI_CODES</code> are never fed
+  back, so an advisory-only draft validates on the first round. The flag is
+  OFF by default — normal <code>template --ai</code> feedback stays syntax +
+  structural — and exists for the pre-registered matched three-arm ablation
+  (Arm A <code>unconstrained</code> / Arm B <code>syntax-only</code> / Arm C <code>full-contract</code>).</li>
+<li>The opt-in Scientist Team profile is <code>--ai-team-profile full</code> /
+  <code>[ai] team_profile</code> (<code>oxo-flow-ai</code>, <code>src/agent/team.rs</code>: bounded task
+  contract, deterministic Curator brief, independent review with one bounded
+  fix); compact is the shipped default.</li>
+</ul>
 <h2 id="roadmap">Roadmap<a class="headerlink" href="#roadmap" title="Permanent link">#</a></h2>
 <table>
 <thead>
