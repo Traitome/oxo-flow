@@ -861,6 +861,11 @@ If you see rate limit errors, wait a few seconds and retry. For production use, 
 
 ## Implementation notes
 
+- The AI stack is five layers: L1 Provider → L2 Knowledge/Config → L3
+  Agent/Tools → L4 Command integration (template, dry-run, validate, lint,
+  debug, run, resume, ai) → Session archives. The `oxo-flow-ai` crate owns
+  L1–L3, `oxo-flow-cli` owns L4, and `oxo-flow-web` integrates over
+  `oxo-flow-ai` for the web surfaces.
 - Providers are selected at startup (`OXO_FLOW_AI_PROVIDER`) and
   initialized once through `AiProviderRegistry::global()` (web crate,
   `crates/oxo-flow-web/src/ai_provider.rs`). `POST /api/ai/test` is
