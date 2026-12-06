@@ -1833,6 +1833,22 @@ def sha256_file(path: Path) -> str | None:
         return None
 
 
+def binary_identity(binary_path: Path) -> dict:
+    """Launch-time binary identity (OPT-11, systematic plan §4.5).
+
+    Hashed and stamped ONCE at campaign start, not at results.json write
+    time: a rebuild that lands mid-campaign cannot silently change what
+    later cells ran — the v3 campaign could only prove its binary
+    stability forensically after the fact. ``mtime_ns`` travels beside the
+    digest so a same-size touch is visible too.
+    """
+    return {
+        "sha256": sha256_file(binary_path),
+        "mtime_ns": (binary_path.stat().st_mtime_ns
+                     if binary_path.is_file() else None),
+    }
+
+
 def planned_cells(models: list[str], variants: list[str],
                   intents: list[dict], seeds: int,
                   order: str = "serial") -> list[tuple[str, str, dict, int]]:
@@ -1977,6 +1993,10 @@ def main() -> None:
     if not (Path(binary).is_file() or shutil.which(binary)):
         sys.exit(f"--binary {binary} does not exist")
     binary_path = Path(binary) if Path(binary).is_file() else Path(shutil.which(binary))
+    # OPT-11 (systematic plan §4.5): the binary is hashed at LAUNCH; the
+    # recorded digest is what the campaign actually ran, not what the file
+    # happened to be when the last cell finished.
+    binary_id = binary_identity(binary_path)
     default_model = creds["model"]
     models = [m for m in args.models.split(",") if m] or [default_model]
     variants = [v for v in args.variants.split(",") if v]
@@ -2131,7 +2151,9 @@ def main() -> None:
         "arm_a_protocol": resolve_arm_a_protocol(args.arm_a_protocol,
                                                  creds["provider"]),
         "binary": binary,
-        "binary_sha256": sha256_file(binary_path),
+        # §4.5: launch-time identity (hash + mtime), stamped once at start.
+        "binary_sha256": binary_id["sha256"],
+        "binary_mtime_ns": binary_id["mtime_ns"],
         "harness_sha256": sha256_file(Path(__file__).resolve()),
         "intents_file": intents_path.name,
         "intents_version": intents_version,

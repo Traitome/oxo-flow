@@ -238,7 +238,11 @@ operational lessons are pinned there:
   integrity summary (class counts, infrastructure rate per arm/provider,
   arm imbalance vs the plan thresholds, recorded `arm_sampling`
   budget) from a results.json alone. Frozen v2/v3 rows predate the field
-  and report as `unclassified`; they are never re-scored.
+  and report as `unclassified`; they are never re-scored. The recorded
+  `binary_sha256` is now stamped at campaign LAUNCH (with `binary_mtime_ns`),
+  so a rebuild that lands mid-campaign can no longer silently change what
+  later cells ran (systematic-plan §4.5; v3 could only prove this
+  forensically).
 - Gate success is not loop completion. Ten of C's 49 gate successes
   ended with a failed AI session: 9 exhausted the correction-round budget
   after advisory D003/D004 reference/binary warnings were fed back as

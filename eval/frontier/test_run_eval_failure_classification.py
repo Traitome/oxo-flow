@@ -475,5 +475,24 @@ class ReportIntegritySectionTests(unittest.TestCase):
                          self._render(rows, **kwargs))
 
 
+class BinaryIdentityTests(unittest.TestCase):
+    """§4.5: the binary is hashed and stamped at LAUNCH, not campaign end."""
+
+    def test_identity_carries_hash_and_mtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "oxo-flow"
+            binary.write_bytes(b"binary-bytes")
+            identity = run_eval.binary_identity(binary)
+            self.assertEqual(identity["sha256"], run_eval.sha256_file(binary))
+            self.assertTrue(identity["sha256"].startswith("sha256:"))
+            self.assertEqual(identity["mtime_ns"],
+                             binary.stat().st_mtime_ns)
+
+    def test_missing_binary_yields_nones_not_an_exception(self):
+        identity = run_eval.binary_identity(Path("/nonexistent/oxo-flow"))
+        self.assertIsNone(identity["sha256"])
+        self.assertIsNone(identity["mtime_ns"])
+
+
 if __name__ == "__main__":
     unittest.main()
