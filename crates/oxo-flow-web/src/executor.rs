@@ -704,6 +704,15 @@ pub fn spawn_background_run(
     );
 }
 
+/// True when `path` exists and is a real directory (never a symlink) —
+/// the precondition for writing diagnostic files beside a run under the
+/// cgroupv2-uid mode's privileged contract.
+fn workdir_is_real_dir(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
 /// Spawn a background CLI run with an explicit argument vector (used by
 /// the checkpoint-resume path, issue #81 web exposure).
 ///
@@ -792,6 +801,59 @@ pub fn spawn_background_run_with_args(
                 }
             },
         };
+
+        // OPT-20 (review B1, issue #1520): resolve the isolation knob BEFORE
+        // the first file operation on the workdir. The cgroupv2-uid mode
+        // runs a privileged (root) server and retry/resume reuse a
+        // tenant-writable workdir; a workdir replaced by a symlink (a userns
+        // predecessor can do that — root inside its namespace, the server
+        // uid outside) would redirect the pre-setup writes (exit-record
+        // clear, execution.log) at a root-controlled target. Refuse it
+        // before touching the tree; setup/teardown re-check with
+        // no-follow descriptors.
+        let isolation_mode = match crate::userns::resolve_mode_env() {
+            Ok(mode) => mode,
+            Err(e) => {
+                error!(
+                    "Isolation mode knob invalid for run {run_id} — refusing to spawn \
+                     (fail-closed): {e}"
+                );
+                if workdir_is_real_dir(&run_dir) {
+                    let _ = std::fs::write(
+                        run_dir.join("execution.log"),
+                        format!("run failed before spawn: isolation knob invalid: {e}\n"),
+                    );
+                }
+                mark_run_failed(&run_id).await;
+                return;
+            }
+        };
+        if isolation_mode == crate::userns::IsolationMode::CgroupUid {
+            match std::fs::symlink_metadata(&run_dir) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    error!(
+                        "Run workdir {} is a symlink or not a directory — refusing to \
+                         spawn under cgroupv2-uid (fail-closed): a tenant-replaceable \
+                         workdir may not receive privileged pre-setup writes",
+                        run_dir.display()
+                    );
+                    mark_run_failed(&run_id).await;
+                    return;
+                }
+                // A missing dir is not this guard's concern: the normal
+                // staging paths fail closed on their own.
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    error!(
+                        "Cannot stat run workdir {} — refusing to spawn (fail-closed): {e}",
+                        run_dir.display()
+                    );
+                    mark_run_failed(&run_id).await;
+                    return;
+                }
+            }
+        }
 
         // A retried/resumed run may reuse the predecessor's workdir; a
         // leftover `.exit-code` from that predecessor must never attribute
@@ -929,25 +991,11 @@ pub fn spawn_background_run_with_args(
         };
         // RB-01 residual (#1401) + OPT-20 (#1520): the opt-in per-run
         // isolation modes. One knob grammar (`OXO_FLOW_WEB_ISOLATION`),
-        // dispatched here at the single spawn choke point. Fail-closed: a
-        // requested-but-unavailable mode (or an invalid knob value, or a
-        // mode combination that cannot compose) refuses the spawn instead
-        // of silently degrading to an unisolated run.
-        let isolation_mode = match crate::userns::resolve_mode_env() {
-            Ok(mode) => mode,
-            Err(e) => {
-                error!(
-                    "Isolation mode knob invalid for run {run_id} — refusing to spawn \
-                     (fail-closed): {e}"
-                );
-                let _ = std::fs::write(
-                    run_dir.join("execution.log"),
-                    format!("run failed before spawn: isolation knob invalid: {e}\n"),
-                );
-                mark_run_failed(&run_id).await;
-                return;
-            }
-        };
+        // resolved above (before any workdir write) and dispatched here at
+        // the single spawn choke point. Fail-closed: a requested-but-
+        // unavailable mode (or a mode combination that cannot compose)
+        // refuses the spawn instead of silently degrading to an unisolated
+        // run.
         let userns_plan = match isolation_mode {
             crate::userns::IsolationMode::UserNamespace => {
                 match crate::userns::configure_env(auth_type == "sudo", sandbox_plan.is_some()) {

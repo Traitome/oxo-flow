@@ -22,7 +22,7 @@
 //! | Exit-code wrapper | run whose CLI exits 7 | run recorded `failed` |
 //! | Fail-closed refusal | unusable `OXO_FLOW_CGROUP_ROOT` | run failed, reason logged, no CLI executed, quota released |
 //! | Symlink-planted retry (BLOCKER B1) | rule plants `.run-home -> /etc`; retry re-runs setup as root | retry refused, `/etc` untouched, no CLI executed |
-//! | Symlinked workdir top-level | userns-predecessor case: workdir replaced by `-> /etc` | retry refused, `/etc` untouched |
+//! | Symlinked workdir top-level | userns-predecessor case: workdir replaced by `-> /etc` | setup AND the real retry refuse (no root write into the target) |
 //! | Cancel + teardown | POST cancel on tenant B | no survivor, cgroup removed, uid released and reused |
 //!
 //! Non-vacuity: the SAME probe stub first runs with the mode OFF (control)
@@ -776,9 +776,7 @@ shell = "echo rb01c-probe"
     );
     // Leg B (setup contract): a userns predecessor (root inside its
     // namespace, the server uid outside) can replace the WHOLE workdir with
-    // a symlink. The setup entry point must refuse it. Exercised directly:
-    // the executor's unrelated pre-spawn log write is outside this mode's
-    // contract and would touch the link target before setup runs.
+    // a symlink. The setup entry point must refuse it directly.
     {
         let tmp = root.join("b1-symlink-workdir");
         std::fs::create_dir_all(&tmp).expect("create workdir stand-in");
@@ -800,6 +798,47 @@ shell = "echo rb01c-probe"
         std::fs::remove_file(&link).expect("remove workdir link");
         let _ = std::fs::remove_dir(&tmp);
         eprintln!("RB01C symlink-workdir (B1 leg B): refused=true etc_untouched=true");
+    }
+    // Leg C (executor contract): the SAME symlinked-workdir scenario driven
+    // through the real retry path. The executor must refuse BEFORE its
+    // pre-setup writes (exit-record clear, execution.log), so no file may
+    // appear inside the link target.
+    {
+        let etc_log = std::path::Path::new("/etc/execution.log");
+        assert!(
+            etc_log.symlink_metadata().is_err(),
+            "precondition: /etc/execution.log must not exist before this leg"
+        );
+        let backup = plant_dir.with_extension("b1-real-workdir");
+        std::fs::rename(&plant_dir, &backup).expect("move the real workdir aside");
+        std::os::unix::fs::symlink("/etc", &plant_dir).expect("replace the workdir with a symlink");
+        let (status, body) = post_retry(&app, A_TOKEN, &plant_id).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "symlinked-workdir retry accepted: {body}"
+        );
+        let retry3_id = body["new_run_id"].as_str().expect("new_run_id").to_string();
+        assert_eq!(
+            wait_terminal(&retry3_id, 60).await,
+            "failed",
+            "a retry over a symlinked workdir must fail closed at the executor"
+        );
+        assert_eq!(
+            host_state(std::path::Path::new("/etc")),
+            etc_before,
+            "the refused retry must not have chowned or written /etc"
+        );
+        assert!(
+            etc_log.symlink_metadata().is_err(),
+            "the executor must not create files inside the link target"
+        );
+        std::fs::remove_file(&plant_dir).expect("remove the workdir symlink");
+        std::fs::rename(&backup, &plant_dir).expect("restore the real workdir");
+        eprintln!(
+            "RB01C symlink-workdir (B1 leg C, real retry): run={retry3_id} status=failed \
+             refused=true etc_untouched=true no_root_write=true"
+        );
     }
     // SAFETY: the plant/retry runs are terminal and the plant variable was
     // already removed; clearing the exit code lets later legs complete.
