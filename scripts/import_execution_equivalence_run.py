@@ -339,9 +339,36 @@ def measure(rel, expect, bin_, tmp, have, timeout, record_sink=None):
     entry = (expected.get(rel, {}) if isinstance(expected, dict) else {}) or {}
     execution = entry.get("execution") or {}
     src = os.path.join(expect.ROOT, "tests", "fixtures", "import", rel)
+
+    def skipped(reason, source_arm=None, imported_arm=None):
+        """SKIPPED verdict + raw record, even for a PREFLIGHT skip.
+
+        A preflight skip (no source runner, import failure, container
+        mismatch, missing environment) returns before either arm runs. It
+        must still leave one record row per enumerated fixture, so the
+        records file's fixture count matches the tally (#1520 OPT-19
+        review: 19 rows for a 23-fixture tally hid the four preflight
+        skips). Arm fields default to a not-ran stub.
+        """
+        if record_sink is not None:
+            record_sink.append({
+                "fixture": rel,
+                "verdict": "SKIPPED",
+                "reason": reason,
+                "source": source_arm or {
+                    "command": [], "ran": False,
+                    "reason": reason, "artifacts": {}},
+                "imported": imported_arm or {
+                    "command": [], "ran": False,
+                    "reason": reason, "artifacts": {}},
+                "execution": execution,
+            })
+        return "SKIPPED", reason
+
     runtime_bin, template = source_runtime(rel, entry)
     if runtime_bin is None:
-        return "SKIPPED", "no source runner for extension %s" % os.path.splitext(rel)[1]
+        return skipped("no source runner for extension %s"
+                       % os.path.splitext(rel)[1])
     # Read the imported workflow's environment block via the module-level
     # tomllib (guarded: main() refuses to run below the 3.11 floor).
     imp_dir = os.path.join(tmp, rel.replace("/", "_"))
@@ -350,19 +377,19 @@ def measure(rel, expect, bin_, tmp, have, timeout, record_sink=None):
     p = subprocess.run([bin_, "import", src, "-o", imported_wf],
                        capture_output=True, text=True)
     if p.returncode != 0:
-        return "SKIPPED", "import failed: %s" % error_line(p.stderr)
+        return skipped("import failed: %s" % error_line(p.stderr))
     with open(imported_wf, "rb") as fh:
         imported_doc = tomllib.load(fh)
     mismatch = container_mismatch(imported_doc, execution)
     if mismatch:
-        return "SKIPPED", mismatch
+        return skipped(mismatch)
     backends = required_backends(imported_doc)
     source_backend = execution.get("source_backend")
     if source_backend:
         backends.add(source_backend)
     reason = missing_reason(runtime_bin, backends, have)
     if reason:
-        return "SKIPPED", reason
+        return skipped(reason)
     src_dir = os.path.join(tmp, rel.replace("/", "_") + "_src")
     run_dir = os.path.join(tmp, rel.replace("/", "_") + "_run")
     for d in (src_dir, run_dir):
@@ -391,16 +418,25 @@ def measure(rel, expect, bin_, tmp, have, timeout, record_sink=None):
     # membership check (the artifact-set comparison still covers whatever the
     # arms produced).
     declared = declared_literal_outputs(imported_doc)
+
+    def arm_snapshot(command, ran, reason, artifacts):
+        return {"command": command, "ran": ran,
+                "reason": reason, "artifacts": artifacts}
+
     if s_ran and declared:
         missing = missing_declared_outputs(s_art, declared)
         if missing:
-            return "SKIPPED", ("source arm: declared output(s) missing: "
-                               + ", ".join(missing[:4]))
+            return skipped("source arm: declared output(s) missing: "
+                           + ", ".join(missing[:4]),
+                           arm_snapshot(source_argv, s_ran, s_reason, s_art),
+                           arm_snapshot(imported_argv, i_ran, i_reason, i_art))
     if i_ran and declared:
         missing = missing_declared_outputs(i_art, declared)
         if missing:
-            return "SKIPPED", ("imported arm: declared output(s) missing: "
-                               + ", ".join(missing[:4]))
+            return skipped("imported arm: declared output(s) missing: "
+                           + ", ".join(missing[:4]),
+                           arm_snapshot(source_argv, s_ran, s_reason, s_art),
+                           arm_snapshot(imported_argv, i_ran, i_reason, i_art))
     verdict, detail = classify({
         "source": {"ran": s_ran, "reason": "source arm: " + s_reason, "artifacts": s_art},
         "imported": {"ran": i_ran, "reason": "imported arm: " + i_reason, "artifacts": i_art},

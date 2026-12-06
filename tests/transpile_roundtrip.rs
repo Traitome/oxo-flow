@@ -15,9 +15,9 @@
 //!
 //! Current truth table (53 fixtures, OPT-19 corpus expansion 2026-12-06):
 //! - 30 rejected by the importer (out-of-subset constructs, each named)
-//! - 12 accepted fixtures -> exported, re-imported BYTE-IDENTICAL (9 Nextflow
-//!   plus the 3 Snakemake fixtures whose imported model carries none of the
-//!   unexportable fields)
+//! - 12 accepted fixtures -> exported, re-imported BYTE-IDENTICAL (11
+//!   Nextflow plus the single Snakemake fixture whose imported model carries
+//!   none of the unexportable fields)
 //! - 11 accepted Snakemake fixtures -> export refused, construct named
 //!   (the `[wildcard_constraints]` table, rule `benchmark`, rule `log`,
 //!   `ancient`, `temp_output`, `priority`, and `{output}` shell references —

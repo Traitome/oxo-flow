@@ -5,6 +5,12 @@ Every expected fact below was derived by READING THE SOURCE fixture
 (tests/fixtures/import/<fmt>/<name>) by hand -- NOT by copying the importer's
 output. `cited` records the source line ranges each fact came from.
 
+A rule spec's `environment` key follows one of three conventions:
+  - a dict: the imported rule's environment must equal it exactly;
+  - `None`: the source declares NO environment directive, and the imported
+    rule must carry no environment block (asserted absent, not skipped);
+  - omitted: do not check the environment for that rule.
+
 Memory strings are written in the canonical form the engine normalizes to
 (see crates/oxo-flow-core/src/transpile/mod.rs::normalize_memory and
 crates/oxo-flow-core/src/scheduler.rs::parse_memory_mb):

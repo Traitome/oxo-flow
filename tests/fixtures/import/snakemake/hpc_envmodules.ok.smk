@@ -6,8 +6,8 @@
 # NOTE (2026-12-06 campaign): the natural version of this rule also declared
 # `resources: runtime=120`; the importer emits an invalid bare `time_limit
 # '120'` for `runtime` (seconds without a unit) and refuses the workflow —
-# recorded as an importer defect with a minimal repro in the audit record
-# (transpiler-corpus-expansion-2026-12-06.md, defect D2), so this fixture
+# recorded as importer defect D2 (minimal repro in the issue body, #1544),
+# so this fixture
 # keeps the envmodules shape WITHOUT the runtime resource.
 rule all:
     input:

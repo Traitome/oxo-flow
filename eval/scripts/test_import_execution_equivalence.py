@@ -266,7 +266,7 @@ class MeasureEndToEndStubTests(unittest.TestCase):
         path.chmod(0o755)
 
     def _measure(self, src_content, imp_content, record_sink=None,
-                 import_body=None, expected=None):
+                 import_body=None, expected=None, have=lambda name: True):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
             fx = tmp / "ROOT" / "tests" / "fixtures" / "import" / "nextflow"
@@ -288,7 +288,7 @@ class MeasureEndToEndStubTests(unittest.TestCase):
                 {".nf": ("nextflow", [str(src_stub), "run", "{src}"])},
             ):
                 return runner.measure("nextflow/x.nf", expect, str(oxo_stub),
-                                      str(tmp / "work"), lambda n: True, 30,
+                                      str(tmp / "work"), have, 30,
                                       record_sink)
 
     def test_identical_stub_output_is_matched(self):
@@ -334,6 +334,32 @@ class MeasureEndToEndStubTests(unittest.TestCase):
         self.assertIn("out.txt", rec["imported"]["artifacts"])
         self.assertEqual(rec["source"]["artifacts"]["out.txt"],
                          rec["imported"]["artifacts"]["out.txt"])
+
+    def test_preflight_skip_leaves_a_record(self):
+        # #1520 OPT-19 review: a preflight skip (missing runtime/backend)
+        # returns before either arm runs, but it must still leave one raw
+        # record row so the records file's fixture count matches the tally.
+        records = []
+        expected = {
+            "nextflow/x.nf": {
+                "status": "supported",
+                "execution": {"source": ["nextflow", "run", "{src}"],
+                              "source_backend": "docker"},
+            }
+        }
+        verdict, reason = self._measure(
+            "same\n", "same\n", records,
+            expected=expected, have=lambda name: False)
+        self.assertEqual(verdict, "SKIPPED")
+        self.assertIn("no execution environment: missing", reason)
+        self.assertEqual(len(records), 1)
+        rec = records[0]
+        self.assertEqual(rec["fixture"], "nextflow/x.nf")
+        self.assertEqual(rec["verdict"], "SKIPPED")
+        self.assertIn("missing", rec["reason"])
+        self.assertFalse(rec["source"]["ran"])
+        self.assertFalse(rec["imported"]["ran"])
+        self.assertEqual(rec["source"]["artifacts"], {})
 
     def test_incidental_file_agreement_without_declared_output_is_skipped(self):
         # #1398 review: an incidental file that both arms happen to write must

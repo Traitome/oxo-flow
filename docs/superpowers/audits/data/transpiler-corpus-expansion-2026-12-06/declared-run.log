@@ -1,7 +1,7 @@
 # import-equivalence corpus run
 # binary: target/debug/oxo-flow (oxo-flow 0.32.0)
 # fixture root: <REPO_ROOT>/tests/fixtures/import
-# 2026-12-06T14:13:55Z
+# 2026-12-06T18:58:20Z
 
 case                                           arm        verdict          detail
 ----------------------------------------------------------------------------------------------------

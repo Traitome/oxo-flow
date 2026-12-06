@@ -13,8 +13,7 @@
 //   2. A single `module` is declared (the invoked tool). The natural HPC shape
 //      declares several `module` lines (e.g. bedtools + samtools); the importer
 //      currently keeps only the LAST one and silently drops the rest — recorded
-//      as importer defect D1 with a minimal repro in
-//      docs/superpowers/audits/transpiler-corpus-expansion-2026-12-06.md and
+//      as importer defect D1 (minimal repro in the issue body, #1543) and
 //      filed upstream, so this fixture stays inside the honest subset with one
 //      module.
 //   3. A `workflow { }` block is added (the upstream shape is a module).

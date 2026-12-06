@@ -43,7 +43,8 @@ changes fixtures, harness inputs, truth tables and docs only):
    carries a hand-derived truth-table entry
    (`scripts/import_equivalence_expectations.py`, criteria (a)–(f) of the
    2026-11-19 audit, unchanged); every rejection was captured from the real
-   CLI and names a documented construct.
+   CLI and names the construct it trips on — 10 documented out-of-subset
+   constructs plus 1 importer defect (names-only `envvars:`, §5–§6).
 2. **Execution-equivalence expansion within host capability.** Four new
    fixtures runnable AS COMMITTED without any container/conda/module
    backend (`posix_stats` and `samtools_view_header`, Nextflow + Snakemake
@@ -110,9 +111,14 @@ verbatim — no criterion was edited for this expansion:
   declared resources (after documented unit normalization), declared
   environments, declared I/O pattern lists, and the shell verb + placeholder
   tokens all equal the hand-derived truth (criteria (a)–(f),
-  `import-equivalence-2026-11-19.md` §4). A rejected fixture counts when the
-  real CLI exits non-zero naming a documented out-of-subset construct. Off
-  -criterion differences are observations, never folded into MATCHED.
+  `import-equivalence-2026-11-19.md` §4). Environment truth is three-state:
+  a dict must match exactly; `None` asserts the imported rule carries **no**
+  environment block (the source declares none — asserted absent, not
+  skipped); omitting the key means "do not check" (documented in
+  `scripts/import_equivalence_expectations.py`'s module docstring). A
+  rejected fixture counts when the real CLI exits non-zero naming a
+  documented out-of-subset construct. Off-criterion differences are
+  observations, never folded into MATCHED.
 - **Execution**: a fixture is MATCHED iff BOTH arms genuinely executed
   (exit 0) and their produced path→SHA-256 artifact maps are non-empty and
   equal; any missing runtime/backend/non-zero arm is SKIPPED with the
@@ -160,8 +166,9 @@ New supported fixtures (15): `nfcore_samtools_flagstat.ok.nf`,
 (retries/priority/disk_mb chain), `posix_stats.ok.{nf,smk}` and
 `samtools_view_header.ok.{nf,smk}` (the §7 execution fixtures).
 
-New rejected fixtures (11) — each hard-fails naming its construct (captured
-verbatim in the truth table): `nfcore_star_indexed_input.err.nf` (indexed
+New rejected fixtures (11): **10 documented out-of-subset constructs plus
+1 importer defect** (names-only `envvars:`, D3/#1545) — each hard-fails
+naming its construct (captured verbatim in the truth table): `nfcore_star_indexed_input.err.nf` (indexed
 input reference `${reads[0]}`), `nfcore_error_strategy_ignore.err.nf`
 (`errorStrategy 'ignore'`), `nfcore_store_dir.err.nf` (`storeDir`),
 `nfcore_params_interpolation.err.nf` (dynamic `cpus "${params.*}"`),
@@ -235,8 +242,9 @@ wildcard/constant outputs (fan-in collision) remains the most common single
 cause (4 fixtures); the OPT-19 additions spread across 10 further distinct
 documented constructs. Round trip (`tests/transpile_roundtrip.rs`, truth
 table updated deliberately): **12 accepted fixtures export and re-import
-byte-identically** (9 Nextflow + 3 Snakemake without unexportable fields),
-**11 accepted Snakemake fixtures are export-refused naming their construct**
+byte-identically** (11 Nextflow + the single Snakemake fixture without
+unexportable fields), **11 accepted Snakemake fixtures are export-refused
+naming their construct**
 (`[wildcard_constraints]`, `benchmark`, `log`, `ancient`, `temp_output`,
 `priority`, and the `{output}` shell reference × 5), and the 30
 importer-rejected fixtures have no model to export.
@@ -244,14 +252,15 @@ importer-rejected fixtures have no model to export.
 ## 6. Importer defects found by the new corpus (filed, NOT fixed)
 
 No engine change was made in this campaign (measurement + corpus only).
-Each defect below is pinned by a committed fixture or a minimal repro and
-was worked around in the corpus by a documented wrapper change, never by
-silently reshaping the source:
+Each defect below is pinned either by a committed fixture or by the minimal
+repro committed in its linked issue body, and was worked around in the
+corpus by a documented wrapper change, never by silently reshaping the
+source:
 
 | # | defect | filed | corpus handling |
 | :--- | :--- | :--- | :--- |
-| D1 | A second `module` directive silently overwrites the first (`environment.modules` keeps only the LAST entry) — violates the documented never-drops-a-directive contract | [#1543](https://github.com/Traitome/oxo-flow/issues/1543) | `nfcore_hpc_modules.ok.nf` declares one module; header documents the natural multi-module shape |
-| D2 | Snakemake `resources: runtime=N` emits an invalid bare `time_limit 'N'` and the import refuses (the engine's own validator rejects the emitter's output) | [#1544](https://github.com/Traitome/oxo-flow/issues/1544) | `hpc_envmodules.ok.smk` omits the `runtime` resource; header documents it |
+| D1 | A second `module` directive silently overwrites the first (`environment.modules` keeps only the LAST entry) — violates the documented never-drops-a-directive contract | [#1543](https://github.com/Traitome/oxo-flow/issues/1543) (minimal repro in the issue body) | `nfcore_hpc_modules.ok.nf` declares one module; header documents the natural multi-module shape |
+| D2 | Snakemake `resources: runtime=N` emits an invalid bare `time_limit 'N'` and the import refuses (the engine's own validator rejects the emitter's output) | [#1544](https://github.com/Traitome/oxo-flow/issues/1544) (minimal repro in the issue body) | `hpc_envmodules.ok.smk` omits the `runtime` resource; header documents it |
 | D3 | Snakemake names-only `envvars:` (the documented Snakemake syntax) is refused; the parser only accepts `NAME: value`, and the import guide's table omits the restriction | [#1545](https://github.com/Traitome/oxo-flow/issues/1545) | pinned as the REJECTED fixture `envvars_names_only.err.smk`; `singularity_container.ok.smk` drops the directive |
 | D4 | Snakemake `{{...}}` shell format escapes pass through verbatim into the emitted shell (Snakemake would render `{{`→`{` before the shell runs); harmless on BSD awk/gawk, a syntax error on mawk hosts | [#1546](https://github.com/Traitome/oxo-flow/issues/1546) | `posix_stats.ok.smk` keeps the realistic awk shape; both arms measured byte-identical on this host (BSD awk 20200816); host sensitivity recorded |
 
@@ -268,9 +277,12 @@ skip) — the declared corpus measures import, not runnability.
 ## 7. Execution-equivalence expansion (this host)
 
 Harness: `scripts/import-execution-equivalence.sh` +
-`scripts/import_execution_equivalence_run.py` (unchanged contract; additive
-planted inputs; the wrapper's `mktemp` line now honors `$TMPDIR` — §3).
-Enumerates all 23 supported fixtures; verdicts per the §4 criterion.
+`scripts/import_execution_equivalence_run.py` (unchanged verdict contract;
+additive planted inputs; the wrapper's `mktemp` line now honors `$TMPDIR` —
+§3; since the review fix, every enumerated fixture leaves one raw record
+row, preflight skips included, so the records file's fixture count equals
+the tally's 23 instead of 19). Enumerates all 23 supported fixtures;
+verdicts per the §4 criterion.
 
 ### Tools manifest (this host, pinned)
 
@@ -347,7 +359,10 @@ host facts were required and are recorded: (1) Docker Desktop here shares
 only `/Users` (NOT `/tmp` or `/var/folders`, `mktemp -d`'s default), and
 (2) BSD `mktemp -d` ignores `$TMPDIR` without a template — campaign 2 ran
 with every arm staged under `/var/folders` and the faidx source arm failed
-on an empty container mount (`…/.command.sh: No such file or directory`);
+on an empty container mount (`…/.command.sh: No such file or directory`;
+the exact-command reproduction captured at the time is committed, sanitized,
+as `data/transpiler-corpus-expansion-2026-12-06/execution-campaign-2-docker-mount-failure.log`
+— the campaign-2 harness log itself was overwritten by campaign 3);
 the wrapper now stages under `mktemp -d "${TMPDIR:-/tmp}/…"`, and with
 `TMPDIR=$HOME/…` the mount works (campaign 3). A pre-fix manual
 `docker run` reproduction from `$HOME` had already produced the identical
@@ -450,15 +465,19 @@ defects filed upstream.
 | Execution campaign log (final) | `docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign.log` |
 | Execution campaign raw records (final) | `docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign-records.json` |
 | Campaign 1 log + records (the `@PG` DRIFT evidence) | `docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign-1-pgdrift.log` / `-records.json` |
+| Campaign 2 docker-mount failure (exact-command reproduction; campaign-2 harness log was overwritten by campaign 3) | `docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/execution-campaign-2-docker-mount-failure.log` |
 | Campaign identity | `docs/superpowers/audits/data/transpiler-corpus-expansion-2026-12-06/identity.txt` |
 | Round-trip truth table | `tests/transpile_roundtrip.rs` (53 / 30 / 12 / 11) |
 | Hermetic harness tests | `eval/scripts/test_import_execution_equivalence.py`, `eval/scripts/test_import_declared_summary.py` (summary path re-pointed to the 2026-12-06 snapshot) |
 | Defects | #1543 (D1 module overwrite), #1544 (D2 `resources: runtime`), #1545 (D3 names-only `envvars:`), #1546 (D4 `{{...}}` passthrough) |
 
 **Evidence sanitization (2026-12-06).** The committed logs and records JSONs
-had absolute host paths (`/Users/wsx/...` repo, work-dir and home paths)
-replaced with the neutral placeholders `<REPO_ROOT>`, `<WORK_DIR>` and
-`<HOME>` at commit time (the same treatment as the 2026-11-29 #1398
-sanitization). Per-arm commands, exit codes, artifact SHA-256 values, the
-matched/drifted/skipped counts, and the identity digests are unchanged; the
-records remain the same measured runs with portable paths.
+had absolute host paths (`/Users/wsx/...` repo, work-dir and home paths, and
+the harness staging tmp under `/private/var/folders/...`) replaced with the
+neutral placeholders `<REPO_ROOT>`, `<WORK_DIR>`, `<HOME>` and `<TMP_DIR>`
+at commit time (the same treatment as the 2026-11-29 #1398 sanitization);
+the `RECORDS` line of a re-run log, which printed the temp staging file,
+names the committed evidence copy instead. Per-arm commands, exit codes,
+artifact SHA-256 values, the matched/drifted/skipped counts, and the
+identity digests are unchanged; the records remain the same measured runs
+with portable paths.
