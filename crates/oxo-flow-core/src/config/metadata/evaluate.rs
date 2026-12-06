@@ -96,9 +96,10 @@ fn sample_domain(config: &WorkflowConfig) -> BTreeSet<String> {
 /// Pure and deterministic: the same config always produces the same
 /// findings in the same order. Called by `validate`, `dry-run`, and `run`
 /// after the workflow has loaded — the metadata table, sample groups, pairs,
-/// and `sample_pattern` discovery are final at that point. The web layer
-/// surfaces a contract failure through the spawned CLI run, not at
-/// admission.
+/// and `sample_pattern` discovery are final at that point. Web run admission
+/// calls the SAME evaluator on the resolved config (issue #1520 OPT-08), so
+/// an error finding refuses the run before a run row or workdir exists
+/// instead of surfacing through the spawned CLI.
 #[must_use]
 pub fn evaluate(config: &WorkflowConfig) -> MetadataReport {
     let schema = resolved_schema(config);

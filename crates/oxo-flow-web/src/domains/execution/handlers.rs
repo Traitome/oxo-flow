@@ -1196,10 +1196,50 @@ pub async fn create_run(
             ));
         }
 
+        // Metadata-contract admission parity (issue #1368, #1520 OPT-08): the
+        // SAME core evaluator the CLI `validate` / `dry-run` / `run` preflight
+        // uses, on the SAME resolved, override-applied config, as-authored
+        // (admission has no `--samples` filter — exactly the point the CLI
+        // preflight documents). Error findings refuse the run BEFORE any row,
+        // quota reservation, or workdir exists — the fail-before-row principle
+        // the E005/E024/BioType gates already follow — instead of consuming
+        // quota and spawning a CLI that fails at its own gate. Warnings are
+        // logged and the run proceeds, like the CLI. There is no separate
+        // "metadata file unresolvable at admission" skip branch: an unstaged
+        // or unreadable `metadata_file` never reaches this gate, because the
+        // `from_file` load above already fails closed with
+        // `400 RUN_ERROR` naming the file — the table this function judges is
+        // always the complete one.
+        let metadata = service::metadata_admission_verdict(&effective_config);
+        if !metadata.findings.is_empty() {
+            tracing::warn!(
+                "metadata contract findings at admission for run {}: {} — {}",
+                resp.run_id,
+                oxo_flow_core::plural(metadata.findings.len(), "finding", "findings"),
+                service::metadata_findings_detail(&metadata.findings)
+            );
+        }
+        if metadata.has_errors() {
+            let (message, detail, suggestion) = service::metadata_refusal_payload(
+                &metadata,
+                effective_config.workflow.metadata_schema.is_some(),
+            );
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ApiError {
+                    code: "RUN_ERROR".into(),
+                    message,
+                    detail: Some(detail),
+                    suggestion: Some(suggestion),
+                }),
+            ));
+        }
+
         // Allocate the run's workdir only AFTER every 400-producing gate
-        // (parse, include resolution, DAG, BioType admission) has passed:
-        // a validation-rejected request must leave neither a run row nor an
-        // orphan `runs/<uuid>/` directory (review finding F2 on #1130).
+        // (parse, include resolution, DAG, BioType admission, metadata
+        // contract) has passed: a validation-rejected request must leave
+        // neither a run row nor an orphan `runs/<uuid>/` directory (review
+        // finding F2 on #1130).
         //
         // Every create-run — ad-hoc or from a saved pipeline — executes in
         // its own `runs/<run_id>/` directory (audit RB-02). A saved-pipeline
