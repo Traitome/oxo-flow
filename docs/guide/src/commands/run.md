@@ -1950,6 +1950,16 @@ reclaim_free_disk = "100G"   # optional reclaim trigger; defaults to min_free_di
 
 The response ladder:
 
+On every fully successful run, the end-of-run sweep that deletes
+`temporary = true` outputs also emits one structured
+`{"event":"end_of_run_sweep","duration_ms":…,"discovery_ms":…,
+"candidates":…,"tombstones":…}` log record (issue #1520 OPT-10) —
+`duration_ms` is the whole phase including the consumer-index build,
+`discovery_ms` the per-candidate discovery share (the index-build pass is
+inside `duration_ms` only), and `candidates`/`tombstones` the sweep's
+work counts. A monitor can read sweep cost directly instead of inferring
+it from the run wall.
+
 - **Reclaim** (`min ≤ free < reclaim`): completed rules' temporary outputs
   are tombstoned and unlinked mid-run — the same checkpoint-aware reclaim
   as `temporary = true` cleanup, but *while the run is still going*. Only

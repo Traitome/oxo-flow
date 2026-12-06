@@ -166,10 +166,14 @@ Decision gate — measured, then changed:
   `completion.rs` (fixed #844 fixtures + a seeded 40-round randomized
   corpus) that compare the index against the pre-OPT-10 brute scan
   producer by producer.
-- **What the index does NOT shrink**: the ~33 ms AFTER residual is the
-  tombstone persistence (a whole-checkpoint save) plus unlinking — the
-  event records `discovery_ms` separately from `duration_ms` precisely so
-  this attribution stays honest.
+- **What the index does NOT shrink**: the ~33 ms AFTER residual is
+  tombstone persistence (a whole-checkpoint save), unlinking, AND the
+  index-build pass itself (the one O(N×I) input-expansion sweep that
+  replaced the scanned work — ~5 ms at N1000). Attribution note: the
+  event's `discovery_ms` window excludes that build (it sits inside
+  `duration_ms` only), so the honest same-metric headline is
+  duration 174 → 33 ms; `discovery_ms` compares the per-candidate
+  discovery share across sides.
 - `suite.py check` against either file passes the structural guards and
   both OPT-10 hooks (13 ≤ 500, 33 ≤ 2000 after); the matrix-cell entries
   FAIL as the partial-view fail-closed contract (these docs carry only
