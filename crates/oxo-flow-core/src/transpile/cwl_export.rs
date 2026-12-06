@@ -350,12 +350,10 @@ impl SourceLines {
     /// (`resources = { gpu = 1 }`) report the declaring key's line.
     fn rule_key_line(&self, rule: &str, key: &str) -> Option<usize> {
         let mut current: Option<&str> = None;
-        let mut block_start = 0usize;
         for (index, line) in self.lines.iter().enumerate() {
             let trimmed = line.trim_start();
             if trimmed.starts_with("[[") {
                 current = None;
-                block_start = index + 1;
                 continue;
             }
             if trimmed.starts_with('[') {
@@ -374,7 +372,6 @@ impl SourceLines {
             if current == Some(rule) && Self::is_key_assignment(trimmed, key) {
                 return Some(index + 1);
             }
-            let _ = block_start;
         }
         None
     }
