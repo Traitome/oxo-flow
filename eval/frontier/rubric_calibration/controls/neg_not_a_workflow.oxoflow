@@ -1,0 +1,20 @@
+# Sequencing project run notes.
+#
+# Lane 3 of the MiSeq run showed elevated adapter content (fastqc per-tile
+# warnings on tiles 1104/2104) and the PhiX spike-in density dipped below
+# 1% on the second flowcell edge, so the run was re-queued with a higher
+# PhiX load. Library 2024-11-07_libA passed the Bioanalyzer size check
+# (mean 486 bp, sd 61 bp) and was pooled at 4.2 nM.
+
+[project]
+run_id = "miseq-2024-11-07"
+operator = "core facility"
+instrument = "MiSeq v2 2x250"
+notes = "Adapter content elevated on lane 3; PhiX re-queued before analysis."
+
+[[libraries]]
+name = "2024-11-07_libA"
+size_bp = 486
+polarity = "PE"
+index = "i7-CTTGTA"
+pool_nM = 4.2

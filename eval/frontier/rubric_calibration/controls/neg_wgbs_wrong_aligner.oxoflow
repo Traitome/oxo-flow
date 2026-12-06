@@ -1,0 +1,85 @@
+# Whole-genome methylation pipeline: fastp trimming, bwa-mem alignment,
+# MethylDackel CpG extraction, methylKit differential calling between two
+# groups.
+
+[workflow]
+name = "wgbs-bwa-mem-methylation"
+version = "1.0.0"
+description = "Bisulfite read methylation calling with bwa-mem alignment and MethylDackel"
+author = "oxo-flow reference pipelines"
+
+[config]
+reference = "/data/references/hg38/genome.fa"
+
+[[rules]]
+name = "trim_fastp"
+description = "Adapter and quality trimming with fastp"
+input = ["raw/groupA_R1.fastq.gz", "raw/groupA_R2.fastq.gz"]
+output = ["trimmed/groupA_R1.fastq.gz", "trimmed/groupA_R2.fastq.gz"]
+threads = 4
+memory = "8G"
+shell = """
+mkdir -p trimmed
+fastp -i {input[0]} -I {input[1]} \
+    -o {output[0]} -O {output[1]} \
+    --thread {threads}
+"""
+
+[rules.environment]
+conda = "bioconda::fastp=0.24.0"
+
+[[rules]]
+name = "bwa_mem_align"
+description = "Align reads to the reference genome with bwa-mem"
+input = ["trimmed/groupA_R1.fastq.gz", "trimmed/groupA_R2.fastq.gz"]
+depends_on = ["trim_fastp"]
+output = ["aligned/groupA.sorted.bam", "aligned/groupA.sorted.bam.bai"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p aligned
+bwa mem -t {threads} {config.reference} {input[0]} {input[1]} \
+    | samtools sort -@ 4 -m 2G -o aligned/groupA.sorted.bam
+samtools index aligned/groupA.sorted.bam
+"""
+
+[rules.environment]
+conda = "bioconda::bwa=0.7.18 bioconda::samtools=1.24"
+
+[[rules]]
+name = "methylation_extract"
+description = "Extract CpG methylation with MethylDackel"
+input = ["aligned/groupA.sorted.bam"]
+depends_on = ["bwa_mem_align"]
+output = ["methylation/groupA_CpG.bedGraph"]
+threads = 4
+memory = "8G"
+shell = """
+mkdir -p methylation
+MethylDackel extract --minDepth 10 --maxVariantFrac 0.5 \
+    {config.reference} {input[0]} -o methylation/groupA
+"""
+
+[rules.environment]
+conda = "bioconda::methyldackel=0.6.2"
+
+[[rules]]
+name = "dmc_methylkit"
+description = "Differential methylation calling between groups with methylKit"
+input = ["methylation/groupA_CpG.bedGraph"]
+depends_on = ["methylation_extract"]
+output = ["dmc/dmc_cytosines.tsv"]
+threads = 2
+memory = "16G"
+shell = """
+mkdir -p dmc
+Rscript -e 'library(methylKit);
+obj <- methRead(list("methylation/groupA_CpG.bedGraph"),
+    sample.id=list("groupA"), treatment=c(1), context="CpG", header=FALSE);
+diff <- calculateDiffMeth(unite(obj));
+res <- getMethylDiff(diff, difference=25, qvalue=0.01);
+write.table(res, file="dmc/dmc_cytosines.tsv", sep="\t", quote=FALSE);'
+"""
+
+[rules.environment]
+conda = "bioconductor-methylkit=1.28.0 bioconda::r-base=4.3.3"

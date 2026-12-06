@@ -1,0 +1,43 @@
+# RNA-seq read QC pipeline: adapter and quality trimming with fastp and
+# per-sample read quality reports with FastQC.
+
+[workflow]
+name = "rnaseq-read-qc"
+version = "1.0.0"
+description = "RNA-seq read QC with fastp trimming and FastQC reports"
+author = "oxo-flow reference pipelines"
+
+[[rules]]
+name = "fastp_trim"
+description = "Adapter and quality trimming of paired-end RNA-seq reads with fastp"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+output = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz", "qc/reads_fastp.json"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p trimmed qc
+fastp -i {input[0]} -I {input[1]} \
+    -o {output[0]} -O {output[1]} \
+    --json {output[2]} \
+    --thread {threads} \
+    --qualified_quality_phred 20 --length_required 50
+"""
+
+[rules.environment]
+conda = "bioconda::fastp=0.24.0"
+
+[[rules]]
+name = "fastqc_report"
+description = "FastQC quality reports for trimmed reads"
+input = ["trimmed/reads_R1.fastq.gz", "trimmed/reads_R2.fastq.gz"]
+depends_on = ["fastp_trim"]
+output = ["qc/fastqc/reads_R1_fastqc.html", "qc/fastqc/reads_R2_fastqc.html"]
+threads = 4
+memory = "4G"
+shell = """
+mkdir -p qc/fastqc
+fastqc -t {threads} -o qc/fastqc {input[0]} {input[1]}
+"""
+
+[rules.environment]
+conda = "bioconda::fastqc=0.12.1"

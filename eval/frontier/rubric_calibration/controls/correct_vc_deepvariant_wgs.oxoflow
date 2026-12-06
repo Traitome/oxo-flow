@@ -1,0 +1,88 @@
+# Germline SNV and indel calling on Illumina whole-genome data with
+# DeepVariant: bwa-mem alignment, samtools fixmate + markdup duplicate
+# marking, DeepVariant calling with --model_type=WGS, and bcftools
+# extraction of PASS variants.
+
+[workflow]
+name = "wgs-deepvariant-germline"
+version = "1.0.0"
+description = "WGS germline SNV/indel calling with DeepVariant after bwa-mem alignment and samtools duplicate marking"
+author = "oxo-flow reference pipelines"
+
+[config]
+reference = "/data/references/hg38/genome.fa"
+read_group = "@RG\\tID:run1\\tSM:sample1\\tLB:wgs\\tPL:ILLUMINA"
+
+[[rules]]
+name = "bwa_mem_align"
+description = "Paired-end alignment with bwa-mem and coordinate sorting"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+output = ["aligned/reads.namecollated.bam"]
+threads = 16
+memory = "32G"
+shell = """
+mkdir -p aligned
+bwa mem -t {threads} -R '{config.read_group}' \
+    {config.reference} {input[0]} {input[1]} \
+    | samtools sort -@ 4 -m 2G -o aligned/reads.namecollated.bam -n
+"""
+
+[rules.environment]
+conda = "bioconda::bwa=0.7.18 bioconda::samtools=1.24"
+
+[[rules]]
+name = "fixmate_markdup"
+description = "Duplicate marking with samtools fixmate -m followed by markdup"
+input = ["aligned/reads.namecollated.bam"]
+depends_on = ["bwa_mem_align"]
+output = ["dedup/reads.markdup.bam", "dedup/reads.markdup.metrics.txt"]
+threads = 8
+memory = "16G"
+shell = """
+mkdir -p dedup
+samtools fixmate -m -@ 4 aligned/reads.namecollated.bam dedup/reads.fixmate.bam
+samtools sort -@ 4 -m 2G -o dedup/reads.posonsorted.bam dedup/reads.fixmate.bam
+samtools markdup --stats dedup/reads.markdup.metrics.txt \
+    dedup/reads.posonsorted.bam dedup/reads.markdup.bam
+samtools index dedup/reads.markdup.bam
+"""
+
+[rules.environment]
+conda = "bioconda::samtools=1.24"
+
+[[rules]]
+name = "deepvariant_call"
+description = "Germline SNV and indel calling with DeepVariant --model_type=WGS"
+input = ["dedup/reads.markdup.bam", "dedup/reads.markdup.bam.bai"]
+depends_on = ["fixmate_markdup"]
+output = ["variants/sample.vcf.gz", "variants/sample.g.vcf.gz"]
+threads = 16
+memory = "32G"
+shell = """
+mkdir -p variants
+deepvariant --model_type=WGS \
+    --ref={config.reference} \
+    --reads={input[0]} \
+    --output_vcf=variants/sample.vcf.gz \
+    --output_gvcf=variants/sample.g.vcf.gz \
+    --num_shards={threads}
+"""
+
+[rules.environment]
+conda = "bioconda::deepvariant=1.8.0"
+
+[[rules]]
+name = "extract_pass_variants"
+description = "Extract PASS variants with bcftools view -f PASS"
+input = ["variants/sample.vcf.gz"]
+depends_on = ["deepvariant_call"]
+output = ["variants/sample.pass.vcf.gz", "variants/sample.pass.vcf.gz.csi"]
+threads = 2
+memory = "4G"
+shell = """
+bcftools view -f PASS -Oz -o {output[0]} {input[0]}
+bcftools index -c {output[0]}
+"""
+
+[rules.environment]
+conda = "bioconda::bcftools=1.21"

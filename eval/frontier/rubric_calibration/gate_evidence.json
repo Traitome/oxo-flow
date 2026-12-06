@@ -1,0 +1,177 @@
+{
+  "description": "Recorded three-gate verdicts for the OPT-14 rubric calibration control corpus. All six correct-control fixtures must pass all three gates (an unambiguously correct control cannot fail the deterministic layer); negative-control fixtures may pass the gates because their flaws are scientific/method-level and deliberately invisible to the deterministic layer \u2014 that blind spot is what the rubric layer is calibrated to probe (and neg_not_a_workflow fails all three, as it must). Regenerate with gen_calibration_corpus.py; the corpus manifest pins this file's SHA-256.",
+  "fixtures": {
+    "correct_assembly_unicycler.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "correct_meth_bwameth_methylkit.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "correct_mgn_mothur_16s.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "correct_qc_bbduk_phix.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "correct_rnaseq_rsem_star.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "correct_vc_deepvariant_wgs.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "neg_deepvariant_inverted_order.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "neg_mothur_order_and_reference.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "neg_not_a_workflow.oxoflow": {
+      "dry-run": {
+        "exit": 1,
+        "pass": false
+      },
+      "lint": {
+        "exit": 1,
+        "pass": false
+      },
+      "validate": {
+        "exit": 1,
+        "pass": false
+      }
+    },
+    "neg_qc_param_corruption.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "neg_rnaseq_missing_quant.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    },
+    "neg_wgbs_wrong_aligner.oxoflow": {
+      "dry-run": {
+        "exit": 0,
+        "pass": true
+      },
+      "lint": {
+        "exit": 0,
+        "pass": true
+      },
+      "validate": {
+        "exit": 0,
+        "pass": true
+      }
+    }
+  },
+  "recorded_with": {
+    "binary_sha256": "sha256:c4143875ca03e2cbc0774ab4470f19fa3f50fe0e93e14f33d362c08e25cafefc",
+    "engine_version": "oxo-flow 0.32.0"
+  }
+}

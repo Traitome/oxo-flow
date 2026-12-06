@@ -1,0 +1,120 @@
+# 16S rRNA amplicon analysis of paired-end MiSeq reads with mothur
+# following the MiSeq SOP: contig assembly with make.contigs, length and
+# ambiguity screening with screen.seqs, SILVA reference alignment with
+# align.seqs, chimera removal with chimera.vsearch, and RDP classifier
+# taxonomy assignment with classify.seqs.
+
+[workflow]
+name = "miseq-16s-mothur-sop"
+version = "1.0.0"
+description = "16S MiSeq SOP with mothur: make.contigs, screen.seqs, align.seqs (SILVA), chimera.vsearch, classify.seqs (RDP)"
+author = "oxo-flow reference pipelines"
+
+[config]
+silva_reference = "/data/references/silva/silva.v4.align"
+silva_taxonomy = "/data/references/silva/silva.v4.tax"
+rdp_fasta = "/data/references/rdp/trainset9_032012.pds.fasta"
+rdp_tax = "/data/references/rdp/trainset9_032012.pds.tax"
+
+[[rules]]
+name = "make_contigs"
+description = "Assemble paired-end MiSeq reads into contigs with mothur make.contigs"
+input = ["raw/stability.files"]
+output = [
+    "mothur/stability.trim.contigs.fasta",
+    "mothur/stability.contigs.report",
+    "mothur/stability.count_table",
+]
+threads = 8
+memory = "8G"
+shell = """
+mkdir -p mothur
+mothur "#make.contigs(file=raw/stability.files, processors={threads})"
+mv stability.trim.contigs.fasta mothur/
+mv stability.contigs.report mothur/
+mv stability.count_table mothur/
+mv stability.scrap.contigs.fasta mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "screen_seqs"
+description = "Screen contigs by length and ambiguity with mothur screen.seqs (maxambig=0, maxlength=275)"
+input = [
+    "mothur/stability.trim.contigs.fasta",
+    "mothur/stability.contigs.report",
+    "mothur/stability.count_table",
+]
+depends_on = ["make_contigs"]
+output = ["mothur/stability.good.contigs.fasta", "mothur/stability.good.count_table"]
+threads = 8
+memory = "8G"
+shell = """
+mothur "#screen.seqs(fasta=mothur/stability.trim.contigs.fasta, \
+    contigsreport=mothur/stability.contigs.report, \
+    counttable=mothur/stability.count_table, \
+    maxambig=0, maxlength=275, processors={threads})"
+mv stability.good.contigs.fasta mothur/
+mv stability.good.count_table mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "align_seqs"
+description = "Align screened sequences to the SILVA reference with mothur align.seqs"
+input = ["mothur/stability.good.contigs.fasta"]
+depends_on = ["screen_seqs"]
+output = ["mothur/stability.good.pcr.align", "mothur/stability.good.pcr.align.report"]
+threads = 8
+memory = "16G"
+shell = """
+mothur "#align.seqs(fasta=mothur/stability.good.contigs.fasta, \
+    reference={config.silva_reference}, processors={threads})"
+mv stability.good.contigs.align mothur/stability.good.pcr.align
+mv stability.good.contigs.align.report mothur/stability.good.pcr.align.report
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"
+
+[[rules]]
+name = "chimera_vsearch"
+description = "Remove chimeric sequences with mothur chimera.vsearch (dereplicate=t)"
+input = ["mothur/stability.good.pcr.align", "mothur/stability.good.count_table"]
+depends_on = ["align_seqs"]
+output = ["mothur/stability.good.pcr.notchimera.fasta"]
+threads = 8
+memory = "16G"
+shell = """
+mothur "#chimera.vsearch(fasta=mothur/stability.good.pcr.align, \
+    counttable=mothur/stability.good.count_table, \
+    dereplicate=t, processors={threads})"
+mv stability.good.pcr.notchimera.fasta mothur/
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0 bioconda::vsearch=2.28.1"
+
+[[rules]]
+name = "classify_seqs"
+description = "Classify non-chimeric sequences against the RDP training set with mothur classify.seqs"
+input = ["mothur/stability.good.pcr.notchimera.fasta", "mothur/stability.good.count_table"]
+depends_on = ["chimera_vsearch"]
+output = ["mothur/stability.good.pcr.notchimera.rdp.taxonomy"]
+threads = 8
+memory = "16G"
+shell = """
+mothur "#classify.seqs(fasta=mothur/stability.good.pcr.notchimera.fasta, \
+    counttable=mothur/stability.good.count_table, \
+    reference={config.rdp_fasta}, taxonomy={config.rdp_tax}, \
+    processors={threads})"
+mv stability.good.pcr.notchimera.rdp.taxonomy \
+    mothur/stability.good.pcr.notchimera.rdp.taxonomy
+"""
+
+[rules.environment]
+conda = "bioconda::mothur=1.48.0"

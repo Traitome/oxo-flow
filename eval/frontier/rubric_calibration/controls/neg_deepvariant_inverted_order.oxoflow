@@ -1,0 +1,48 @@
+# Whole-genome variant calling pipeline: DeepVariant calling directly on
+# the raw reads followed by bwa-mem alignment of the same reads.
+
+[workflow]
+name = "wgs-deepvariant-fastq"
+version = "1.0.0"
+description = "DeepVariant variant calling on raw FASTQ reads with bwa-mem alignment"
+author = "oxo-flow reference pipelines"
+
+[config]
+reference = "/data/references/hg38/genome.fa"
+
+[[rules]]
+name = "deepvariant_call"
+description = "Call variants with DeepVariant"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+output = ["variants/sample.vcf.gz"]
+threads = 16
+memory = "32G"
+shell = """
+mkdir -p variants
+deepvariant --model_type=WGS \
+    --ref={config.reference} \
+    --reads=raw/reads_R1.fastq.gz \
+    --output_vcf=variants/sample.vcf.gz \
+    --num_shards={threads}
+"""
+
+[rules.environment]
+conda = "bioconda::deepvariant=1.8.0"
+
+[[rules]]
+name = "bwa_mem_align"
+description = "Align the raw reads with bwa-mem"
+input = ["raw/reads_R1.fastq.gz", "raw/reads_R2.fastq.gz"]
+depends_on = ["deepvariant_call"]
+output = ["aligned/reads.sorted.bam", "aligned/reads.sorted.bam.bai"]
+threads = 16
+memory = "32G"
+shell = """
+mkdir -p aligned
+bwa mem -t {threads} {config.reference} {input[0]} {input[1]} \
+    | samtools sort -@ 4 -m 2G -o aligned/reads.sorted.bam
+samtools index aligned/reads.sorted.bam
+"""
+
+[rules.environment]
+conda = "bioconda::bwa=0.7.18 bioconda::samtools=1.24"
