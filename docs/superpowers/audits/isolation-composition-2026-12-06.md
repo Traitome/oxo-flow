@@ -413,10 +413,13 @@ failed`, 1.39 s / 1.30 s), two after the executor-side guard and the
 real-retry symlinked-workdir leg (`1.52 s / 1.26 s`;
 [`…-run5.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run5.log),
 [`…-run6.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run6.log)),
-and two after the delta-review write-path hardening (7.65 s / 7.55 s —
-the metrics leg sleeps one sampler tick;
+two after the delta-review write-path hardening (7.65 s / 7.55 s), and
+two after the read-side hardening (7.67 s / 7.74 s — the metrics leg
+sleeps one sampler tick;
 [`…-run7.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run7.log),
-[`…-run8.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run8.log)),
+[`…-run8.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run8.log),
+[`…-run9.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run9.log),
+[`…-run10.log`](data/opt20-cgroup-uid-acceptance-2026-12-07-run10.log)),
 including the new legs:
 
 | Leg | Result |
