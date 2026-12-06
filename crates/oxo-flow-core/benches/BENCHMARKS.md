@@ -188,10 +188,15 @@ path (~1 lookup per rule) and at N ≤ 1 000, but material for plan-only
 paths at the 10 000-instance scale the item names (~35% of a measured
 10k-instance dry-run). After the index, the 9-pass share of that dry-run
 is ~2 ms (negligible) and the 10k-instance skip-plan pass is 639× faster.
-Parse cost is unchanged within noise (same-session A/B across the two
-commits: `parse/10000_simple` 41.8 ms → 42.5 ms, `lifecycle/10000_simple`
-99.5 ms → 100.3 ms — one extra name-clone pass per mutator, sub-ms at
-10k rules).
+End-to-end on the release CLI (same host, `/usr/bin/time`, 3 runs,
+`--quiet`): the 10 000-instance fan-out `dry-run` went 3.10–3.19 s →
+1.66–1.68 s (-47%) and the 1 000-instance one 0.11–0.14 s → 0.08 s — the
+release-binary gain exceeds the 9-pass estimate because plan-time
+producer/`when`-gate lookups inside validate/preflight shared the same
+scan. Parse cost is unchanged within noise (same-session A/B across the
+two commits: `parse/10000_simple` 41.8 ms → 42.5 ms,
+`lifecycle/10000_simple` 99.5 ms → 100.3 ms — one extra name-clone pass
+per mutator, sub-ms at 10k rules).
 
 ## Measurement profile
 
