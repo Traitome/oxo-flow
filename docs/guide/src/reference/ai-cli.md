@@ -859,6 +859,46 @@ If you see rate limit errors, wait a few seconds and retry. For production use, 
 
 ---
 
+## Implementation notes
+
+- Providers are selected at startup (`OXO_FLOW_AI_PROVIDER`) and
+  initialized once through `AiProviderRegistry::global()` (web crate,
+  `crates/oxo-flow-web/src/ai_provider.rs`). `POST /api/ai/test` is
+  single-flight with a 10 s result cache.
+- The `scripted` test backend is compiled out of production builds: its
+  constructors exist only under `cfg(test)` or the `test-scripted` Cargo
+  feature, which only dev-dependencies enable (issue #1040 B3), so a real
+  server cannot install a stub provider.
+- Workflow generation is unified (issue #342): CLI `template --ai`,
+  `POST /api/ai/translate`, and pipeline-intent web chat all run the shared
+  `PipelineGenAgent` (`oxo-flow-ai`, `src/agent/pipeline_gen.rs`) through the
+  `Orchestrator` tool-calling + validation-feedback loop, differing only in
+  provider resolution, tool policy, session destination, and presentation.
+  Web chat routes each message deterministically (issue #1040 P2-4,
+  `domains/chat/intent.rs` — keyword/pattern classifier, no extra model
+  call): conversational turns answer with one plain-text completion
+  (`mode: "chat"`), while pipeline-intent turns (workflow vocabulary, omics
+  assays, attached data, or a `run_id` scope) run generation. The web keeps
+  its deterministic template-keyword fallback and per-user provider/caching.
+- The harness-scoped `template --ai --ai-contract-feedback` flag (issue
+  #1315) adds the engine's BioType (`TYPE-*`), scientific-preflight
+  (`SCI-*`), and `deep_check` (`D00*`) **blocking** findings to the
+  validator feedback through `contract_feedback_errors` in `ai_template.rs`
+  (reusing `check_workflow_types` / `analyze_scientific_constraints` /
+  `compute_deep_check`). Advisory findings are filtered at that shared entry
+  point (issue #1445 L3c): deep-check warnings (D003 binary-not-in-PATH /
+  D004 reference-path-not-found and D002/D005/D006), unverifiable-edge
+  `TYPE-008`/`TYPE-009`/`TYPE-010`, and the advisory `SCI-*` codes in
+  `oxo_flow_core::scientific_catalog::ADVISORY_SCI_CODES` are never fed
+  back, so an advisory-only draft validates on the first round. The flag is
+  OFF by default — normal `template --ai` feedback stays syntax +
+  structural — and exists for the pre-registered matched three-arm ablation
+  (Arm A `unconstrained` / Arm B `syntax-only` / Arm C `full-contract`).
+- The opt-in Scientist Team profile is `--ai-team-profile full` /
+  `[ai] team_profile` (`oxo-flow-ai`, `src/agent/team.rs`: bounded task
+  contract, deterministic Curator brief, independent review with one bounded
+  fix); compact is the shipped default.
+
 ## Roadmap
 
 | Phase | Features | Status |

@@ -264,6 +264,7 @@ nav:
       - Security Model: reference/security.md
       - Licensing: reference/license.md
   - Deployment:
+      - Environment Variables: reference/environment-variables.md
       - Deployment Modes: how-to/deploy-modes.md
       - Collaboration: how-to/collaboration.md
   - Development:

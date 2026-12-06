@@ -142,6 +142,21 @@ docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \
   oxo-flow run my-pipeline.oxoflow
 ```
 
+Build the image from a repository checkout and start it with the bundled
+Compose file instead (the server listens on 3000 and persists data in the
+`oxo-flow-data` volume):
+
+```bash
+docker build -t oxo-flow .
+docker compose up -d
+```
+
+Both forms forward host-exported AI/deployment environment variables
+(`docker-compose.yml` declares them as value-less `environment:` entries), so
+`OXO_FLOW_AI_PROVIDER=claude ANTHROPIC_AUTH_TOKEN=... docker compose up -d`
+works as written. The complete variable reference, including the Compose AI
+provider recipes, is [Environment Variables](../reference/environment-variables.md).
+
 !!! note "Port 3000 vs 8080"
     The Docker image (and the standalone `oxo-flow-web` binary it runs) serves the Web UI on **3000** by default, while the native `oxo-flow serve` command defaults to **8080**. Both honor the `OXO_FLOW_PORT` environment variable and a `--port` flag, so you can align them if you run both.
 
