@@ -453,3 +453,51 @@ python3 eval/frontier/statistical_report.py \
 
 The instrument validates the frozen cell plan and fails closed on any
 missing/extra cell; it does not see any provider credential.
+
+## Post-hoc disclosure (2026-12-06)
+
+This section is an APPEND-ONLY addendum, written after the report above
+was finalized (issue #1520, item OPT-12). Nothing in sections 1–7 — the
+execution record, numbers, conclusions, or limitations — has been
+rewritten, and the frozen campaign evidence and artifacts are untouched.
+
+**The A-arm result carries an undisclosed output-budget asymmetry.** The
+v3 campaign ran Arm A (unconstrained baseline) under a harness-hardcoded
+`max_tokens = 8192` on its direct provider call, while Arms B and C ran
+the engine under the frozen `OXO_FLOW_AI_MAX_TOKENS = 16384` that §2
+records as the campaign budget env. Section 5 already discloses the
+temperature asymmetry (Arm A pinned at 0.0, B/C at the provider
+default); the output-budget asymmetry was NOT listed there and is
+disclosed here for the first time. The §3 terminal-cause table even
+observed the consequence without naming the mechanism: 92 Arm A cells
+failed with "No extractable TOML", many "at the 8192-token cap" — a cap
+the engine arms never faced.
+
+**The A-arm headline is a bundle.** The Arm A 0/198 result is therefore
+not a single-manipulation contrast. It bundles prompt (bare one-shot
+prompt vs the engine's agent loop), tools (none vs the engine's tool
+calling), loop/rounds, feedback (none vs validation feedback),
+temperature (0.0 vs the provider default), and output budget (8192 vs
+16384). Every statement in sections 3–4 that reads Arm A as a baseline
+should be understood as carrying all six factors at once; in particular,
+some Arm A cells that produced no TOML were truncated at the smaller cap
+rather than demonstrating model inability.
+
+**Removed for future campaigns.** As of 2026-12-06 the collection
+harness (`eval/frontier/run_eval.py`) derives Arm A's budget from the
+same frozen constant the engine arms are verified against
+(`statistical_report.FROZEN_BUDGET_ENV["OXO_FLOW_AI_MAX_TOKENS"]`), so
+one pre-registered output budget (16384) governs every arm, and
+`eval/frontier/test_arm_budget_parity.py` fails the harness test suite
+if Arm A's wire budget ever differs from the engine budget env again.
+Temperature stays an explicit, per-arm declared constant (Arm A 0.0, B/C
+provider default) — still an asymmetry, still disclosed, no longer an
+accident of a helper default. The next campaign's pre-registration must
+state the single budget explicitly.
+
+**Note for OPT-11.** The integrity summary planned in #1520 OPT-11
+should carry the per-arm budget: `run_eval.py` now records an additive
+`arm_sampling` block in each dataset's `results.json` (the per-arm
+`max_tokens` and `temperature` as actually applied), and future
+integrity summaries should quote that block instead of re-deriving the
+budgets from harness source.
