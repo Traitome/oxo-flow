@@ -997,7 +997,8 @@ fn expand_pattern(mut inner: &str) -> Option<String> {
 }
 
 /// Whether the collapsed literal `{inner}` is a token the engine recognizes
-/// as a placeholder (and therefore substitutes at render time).
+/// as a placeholder — substituted at render time, or failed by the strict
+/// placeholders gate before the shell spawns.
 ///
 /// Recognition is delegated to the engine's own scanner
 /// ([`crate::executor::placeholder_gate::stale_placeholders`]) so the
@@ -1512,10 +1513,11 @@ fn quote_list(values: &[String]) -> String {
 ///
 /// An escaped literal that would collapse INTO an engine placeholder token
 /// (`{{input}}`, `{{params.x}}`, `{{log}}`, …) is refused: oxo-flow has no
-/// brace-escape mechanism, so the engine would substitute the collapsed text
-/// at render time and the imported workflow would run a different command.
-/// Recognition reuses the engine's own placeholder scanner, not a copied
-/// token list.
+/// brace-escape mechanism, so the engine would treat the collapsed text as a
+/// placeholder — substituting it at render time or failing the strict
+/// placeholders gate — and the imported workflow would not run the source
+/// command. Recognition reuses the engine's own placeholder scanner, not a
+/// copied token list.
 ///
 /// Only recognized Snakemake namespaces are touched; bash `${VAR}`, brace
 /// expansion, awk `{print ...}` text, and a single unmatched `}` pass
@@ -1556,9 +1558,11 @@ fn translate_shell(rule: &ParsedRule) -> Result<String> {
                     format!(
                         "Snakemake shell literal braces `{{{{{inner}}}}}` collapse to the \
                          oxo-flow placeholder `{{{inner}}}` — oxo-flow has no brace-escape \
-                         mechanism, so that literal cannot be preserved (the engine substitutes \
-                         `{{{inner}}}` at run time); rewrite the shell so the escaped braces do \
-                         not spell an engine placeholder, or hand-port this rule"
+                         mechanism, so that literal cannot be preserved (the engine treats a \
+                         bare `{{{inner}}}` as a placeholder: it substitutes it at render time \
+                         or fails the strict placeholders gate before the shell spawns); rewrite \
+                         the shell so the escaped braces do not spell an engine placeholder, or \
+                         hand-port this rule"
                     ),
                 ));
             }

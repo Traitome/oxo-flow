@@ -136,10 +136,12 @@ token. An escaped literal that DOES collapse into an engine placeholder
 token (`{{input}}`, `{{output}}`, `{{params.x}}`, `{{config.k}}`,
 `{{values.v}}`, `{{meta.c}}`, `{{log}}`, `{{memory}}`, `{{chunks}}`, and
 the other engine-recognized forms) is a **hard error**: oxo-flow has no
-brace-escape mechanism, so the engine would substitute the collapsed text
-at render time and the imported workflow would execute a different command.
-Rewrite the shell so the escaped braces do not spell an engine placeholder,
-or hand-port the rule. Brace text the importer does not recognize
+brace-escape mechanism, so the engine would treat the collapsed text as a
+placeholder (substituting it at render time or failing the strict
+placeholders gate), and the imported workflow would not run the source
+command. Rewrite the shell so the escaped braces do not spell an engine
+placeholder, or hand-port the rule. Brace text the importer does not
+recognize
 (bash `${VAR}`, brace expansion, awk `{print $1}`) passes through
 unchanged, as does a single unmatched `}`.
 
