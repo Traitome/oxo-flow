@@ -521,14 +521,19 @@ pub(crate) fn print_config_change_summary(
         return;
     }
     if report.is_legacy {
-        diagnostic_narrate(
-            format_args!(
-                "  {} checkpoint predates config tracking: recorded a baseline snapshot; \
-                 future config changes will invalidate affected rules automatically",
-                "Note:".yellow()
-            ),
-            run_log,
-        );
+        // A first run takes the same bootstrap path but has no pre-tracking
+        // checkpoint to announce (audit C10) — only say this when the
+        // checkpoint already recorded work.
+        if report.had_prior_state {
+            diagnostic_narrate(
+                format_args!(
+                    "  {} checkpoint predates config tracking: recorded a baseline snapshot; \
+                     future config changes will invalidate affected rules automatically",
+                    "Note:".yellow()
+                ),
+                run_log,
+            );
+        }
         return;
     }
     if report.changed_keys.is_empty()
