@@ -5,8 +5,10 @@
 # imported `.oxoflow` workflow run the same host tools over the same planted
 # input. `rule all` is the concrete target (dropped with a warning on import).
 # Snakemake shell formatting doubles awk braces (`{{...}}` -> `{...}` at run
-# time) — the notation difference between the source languages is erased
-# before the shell runs.
+# time). Since 2026-12-07 (#1546) the importer collapses those escapes
+# before mapping single-brace placeholders, so the imported shell carries the
+# same `BEGIN{n=0}` text Snakemake would have executed (mawk-safe), while
+# `{input}`/`{output}` still become engine placeholders.
 rule all:
     input:
         "stats/sample1.stats.txt"

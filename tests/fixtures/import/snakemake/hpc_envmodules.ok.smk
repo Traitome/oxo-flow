@@ -3,12 +3,13 @@
 # and community HPC Snakefiles declaring `envmodules:`; retrieved
 # 2026-12-06). Exercises the ACCEPTED `envmodules:` -> environment.modules
 # mapping on a second fixture family (expand.ok.smk already covers one).
-# NOTE (2026-12-06 campaign): the natural version of this rule also declared
-# `resources: runtime=120`; the importer emits an invalid bare `time_limit
-# '120'` for `runtime` (seconds without a unit) and refuses the workflow —
-# recorded as importer defect D2 (minimal repro in the issue body, #1544),
-# so this fixture
-# keeps the envmodules shape WITHOUT the runtime resource.
+# NOTE (2026-12-07): the natural version of this rule also declares
+# `resources: runtime=120`. The 2026-12-06 campaign had to omit it because
+# the importer emitted an invalid bare `time_limit '120'` for the Snakemake
+# seconds value (defect D2, #1544); the importer now normalizes a bare
+# integer `runtime`/`time` to an engine duration (`"120s"`), so the resource
+# is restored here and the expected declaration records `time_limit =
+# "120s"`.
 rule all:
     input:
         "quant/{sample}.sf"
@@ -24,6 +25,9 @@ rule quantify:
 
     envmodules:
         "salmon/1.10.0"
+
+    resources:
+        runtime=120
 
     shell:
         "salmon quant -i index -l A -r {input} -o {output}"

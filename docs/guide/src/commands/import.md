@@ -95,10 +95,10 @@ produces an unrunnable workflow, the import fails and no output file is written.
 | `temp(…)` / `protected(…)` / `ancient(…)` | `temporary` + `temp_output`, `protected_output`, `ancient` |
 | `touch(…)` | Treated as a plain output with a warning (the engine verifies declared outputs exist) |
 | `threads:` / `priority:` / `retries:` | Rule fields |
-| `resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb` | `resources` (exact MB; other resource keys are errors) |
+| `resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb` | `resources` (exact MB; other resource keys are errors). Snakemake `runtime`/`time` values are integer **seconds**, so a bare integer imports as a duration: `runtime=120` → `time_limit = "120s"`; an explicitly unit-suffixed value (`"2h"`) passes through unchanged |
 | `conda:` / `container:` / `singularity:` / `envmodules:` | `environment`; container wins over conda (warning); combining `envmodules` with conda/container is an error |
 | `log:` / `benchmark:` | Rule `log` / `benchmark` fields; `{log}` / `{benchmark}` placeholders are translated |
-| `envvars:` | `envvars` |
+| `envvars:` | `envvars` — only explicit `NAME: <value>` assignments; names-only `envvars:` is an out-of-subset error (see below) |
 | `localrules:` / global `wildcard_constraints:` | Rule flags / `[wildcard_constraints]` |
 | `shell:` | Single-line and triple-quoted bodies |
 | `{input}` / `{input.name}` / `{output.name}` / `{wildcards.X}` / `{threads}` | Engine placeholders (`{input[N]}` by declared position) |
@@ -108,20 +108,32 @@ produces an unrunnable workflow, the import fails and no output file is written.
 per-rule `wildcard_constraints:`, `shadow:`, `group:`, `default_target:`,
 `handlers:`, `include:`, `subworkflow`, `module`, `use rule`, `configfile:`,
 `ruleorder:`, `onsuccess:`, `onerror:`, `directory(...)`, lambda/config/params/
-checkpoints-based dynamic input/output, unknown directives, unknown resource
-keys, duplicate rule names, fan-in/mixed outputs (a wildcard input with no
-matching output wildcard, or wildcard inputs alongside a constant output that
-every instance would overwrite — use `expand_inputs` or hand-port), and
-`{params.*}` / `{resources.*}` / `{rule}` / `{checkpoints.*}` placeholders in
-`shell:`.
+checkpoints-based dynamic input/output, names-only `envvars:` (bare names are
+an ambient existence assertion with no value; oxo-flow has no per-rule
+ambient passthrough — declare `NAME: <value>` explicitly, or list the name in
+`OXO_FLOW_ENV_PASSTHROUGH` on the oxo-flow side), unknown directives, unknown
+resource keys, duplicate rule names, fan-in/mixed outputs (a wildcard input
+with no matching output wildcard, or wildcard inputs alongside a constant
+output that every instance would overwrite — use `expand_inputs` or
+hand-port), and `{params.*}` / `{resources.*}` / `{rule}` /
+`{checkpoints.*}` placeholders in `shell:`.
 
 For a fan-out `expand(pattern, key=[...])`, the explicit value list is **not
 materialized**: the pattern is imported, but the wildcard domain must be
 declared with `sample_pattern`, `[[sample_groups]]`, `[[pairs]]`, or
 `[[values]]` before running.
 
-Brace text the importer does not recognize (bash `${VAR}`, brace expansion,
-awk `{print $1}`) passes through unchanged.
+A Snakemake `shell:` body is a Python format string, so doubled braces are
+escapes that collapse before the shell runs: `{{`/`}}` import as literal
+`{`/`}` (e.g. awk `BEGIN{{n=0}}` becomes `BEGIN{n=0}`), while single-brace
+Snakemake placeholders still become engine placeholders. The escape is
+consumed first, so `{{input}}` is literal `{input}` text and `{{{input}}}`
+is a literal `{`, the engine `{input}` placeholder, and a literal `}`. (A
+collapsed literal that happens to spell an engine placeholder is
+indistinguishable to the engine's renderer, which substitutes it at run
+time.) Brace text the importer does not recognize (bash `${VAR}`, brace
+expansion, awk `{print $1}`) passes through unchanged, as does a single
+unmatched `}`.
 
 ## Nextflow wiring forms
 

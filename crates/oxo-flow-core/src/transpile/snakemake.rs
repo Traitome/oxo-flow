@@ -996,6 +996,20 @@ fn expand_pattern(mut inner: &str) -> Option<String> {
     Some(pattern.to_string())
 }
 
+/// Snakemake's `runtime` resource (and the `time` alias) is an integer
+/// number of SECONDS; oxo-flow wants a duration string. A bare integer is
+/// therefore normalized to `"<N>s"` (`runtime=120` → `"120s"`), which is
+/// what the engine validator accepts. A value that is already
+/// duration-shaped (`"2h"`, `"01:00:00"`) passes through unchanged, so an
+/// explicitly unit-suffixed resource is never double-suffixed.
+fn normalize_snakemake_time(value: &str) -> String {
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        format!("{value}s")
+    } else {
+        value.to_string()
+    }
+}
+
 fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
     for part in split_top_level(text) {
         let part = part.trim();
@@ -1029,7 +1043,7 @@ fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()>
                 })?;
                 rule.memory = Some(format!("{gb}G"));
             }
-            "time" | "runtime" => rule.time = Some(value.to_string()),
+            "time" | "runtime" => rule.time = Some(normalize_snakemake_time(value)),
             "gpu" => {
                 rule.gpu = Some(value.parse::<u32>().map_err(|_| {
                     line_error(
@@ -1062,7 +1076,15 @@ fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()>
     Ok(())
 }
 
-/// Parse simple `NAME: "value"` envvar assignments (Snakemake 7+ `envvars:`).
+/// Parse `NAME: "value"` envvar assignments.
+///
+/// Snakemake's documented `envvars:` form takes bare NAMES (an assertion
+/// that the variable exists in the execution environment) — it never
+/// carries values. oxo-flow's `Rule.envvars` map assigns values and the
+/// engine clears the ambient environment for rule shells, re-admitting only
+/// the operator-wide `OXO_FLOW_ENV_PASSTHROUGH` list. There is no per-rule
+/// ambient passthrough to map a bare name onto, so the names-only form is
+/// refused by name rather than faked with an empty value.
 fn parse_envvars(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
     for part in split_top_level(text) {
         let part = part.trim();
@@ -1070,9 +1092,17 @@ fn parse_envvars(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
             continue;
         }
         let Some((name, value)) = part.split_once(':') else {
+            let name = unquote(part);
             return Err(line_error(
                 line,
-                format!("cannot parse envvars entry `{part}` — expected `<NAME>: <value>`"),
+                format!(
+                    "names-only envvars entry `{name}` is not supported — Snakemake's bare-name \
+                     `envvars:` form only asserts the variable exists in the compute environment \
+                     and carries no value, and oxo-flow has no per-rule ambient-environment \
+                     passthrough; declare `{name}: <value>` explicitly (oxo-flow passes declared \
+                     `envvars` to the rule shell), or list `{name}` in OXO_FLOW_ENV_PASSTHROUGH \
+                     on the oxo-flow side"
+                ),
             ));
         };
         rule.envvars
@@ -1432,8 +1462,19 @@ fn quote_list(values: &[String]) -> String {
 
 /// Translate Snakemake shell placeholders into engine placeholders.
 ///
+/// A Snakemake `shell:` body is a Python format string, so its doubled
+/// braces are escapes that collapse before the shell runs: `{{` is the
+/// literal text `{` and `}}` is the literal text `}`. The traversal below
+/// consumes those escapes FIRST, then maps single-brace Snakemake tokens, so
+/// `BEGIN{{n=0}}` reaches the shell as `BEGIN{n=0}` while `{input}` still
+/// becomes the engine's `{input}`. The ordering also resolves the nested
+/// forms correctly: `{{input}}` is literal `{input}` text (never a
+/// placeholder), and `{{{input}}}` is a literal `{`, the engine `{input}`
+/// placeholder, and a literal `}`.
+///
 /// Only recognized Snakemake namespaces are touched; bash `${VAR}`, brace
-/// expansion, and awk `{print ...}` text pass through unchanged.
+/// expansion, awk `{print ...}` text, and a single unmatched `}` pass
+/// through unchanged.
 fn translate_shell(rule: &ParsedRule) -> Result<String> {
     let input_names: BTreeMap<&str, usize> = rule
         .inputs
@@ -1448,28 +1489,45 @@ fn translate_shell(rule: &ParsedRule) -> Result<String> {
         .filter_map(|(index, path)| path.name.as_deref().map(|name| (name, index)))
         .collect();
 
-    let mut out = String::with_capacity(rule.shell.len());
-    let mut rest = rule.shell.as_str();
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else {
-            out.push_str(&rest[open..]);
-            rest = "";
-            break;
-        };
-        let token = &after[..close];
-        match translate_token(token, &input_names, &output_names, rule)? {
-            Some(replacement) => out.push_str(&replacement),
-            None => {
-                out.push('{');
-                out.push_str(token);
-                out.push('}');
-            }
+    let shell = rule.shell.as_str();
+    let mut out = String::with_capacity(shell.len());
+    let mut index = 0usize;
+    while index < shell.len() {
+        let rest = &shell[index..];
+        if rest.starts_with("{{") {
+            out.push('{');
+            index += 2;
+            continue;
         }
-        rest = &after[close + 1..];
+        if rest.starts_with("}}") {
+            out.push('}');
+            index += 2;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('{') {
+            let Some(close) = after.find('}') else {
+                out.push_str(rest);
+                break;
+            };
+            let token = &after[..close];
+            match translate_token(token, &input_names, &output_names, rule)? {
+                Some(replacement) => out.push_str(&replacement),
+                None => {
+                    out.push('{');
+                    out.push_str(token);
+                    out.push('}');
+                }
+            }
+            index += 1 + close + 1;
+            continue;
+        }
+        let ch = rest
+            .chars()
+            .next()
+            .expect("a non-empty remainder always has a first char");
+        out.push(ch);
+        index += ch.len_utf8();
     }
-    out.push_str(rest);
     Ok(out)
 }
 
@@ -1767,6 +1825,99 @@ rule qc:
         assert!(rule.localrule);
         assert_eq!(rule.envvars.get("FOO").map(String::as_str), Some("bar"));
         assert_eq!(rule.environment.modules, vec!["fastqc/0.12.1".to_string()]);
+    }
+
+    /// Snakemake `resources: runtime=N` / `time=N` is integer SECONDS. A
+    /// bare integer must become an engine duration (`"Ns"`); the emitted
+    /// workflow has to pass the engine's own validator (the defect in
+    /// #1544 was an emitted bare `time_limit '120'`).
+    #[test]
+    fn runtime_and_time_resources_are_seconds() {
+        for (directive, expected) in [("runtime=120", "120s"), ("time=90", "90s")] {
+            let source = format!(
+                "rule timed:\n    input:\n        \"raw/{{sample}}.fastq\"\n    output:\n        \"quant/{{sample}}.sf\"\n    resources:\n        {directive}\n    shell:\n        \"tool {{input}} > {{output}}\"\n"
+            );
+            let toml = transpile_snakemake(&source).expect("a time resource must transpile");
+            assert!(
+                toml.contains(&format!("time_limit = \"{expected}\"")),
+                "{directive} must emit time_limit \"{expected}\": {toml}"
+            );
+            let config = WorkflowConfig::parse(&toml)
+                .expect("the normalized time_limit must pass the engine validator");
+            assert_eq!(
+                config.rules[0].resources.time_limit.as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    /// Snakemake `envvars:` takes BARE NAMES (ambient existence assertions).
+    /// The engine has no per-rule ambient passthrough, so the importer must
+    /// refuse that form loudly instead of inventing values.
+    #[test]
+    fn names_only_envvars_are_refused_naming_the_construct() {
+        let source = r#"
+rule qc:
+    input:
+        "data/{sample}.bam"
+    output:
+        "qc/{sample}.stats.txt"
+    envvars:
+        "SAMTOOLS_PARALLEL_THREADS"
+    shell:
+        "samtools stats {input} > {output}"
+"#;
+        let error = transpile_snakemake(source)
+            .expect_err("names-only envvars must be refused, never faked");
+        let message = error.to_string();
+        assert!(
+            message.contains("names-only envvars"),
+            "the refusal must name the construct: {message}"
+        );
+        assert!(
+            message.contains("SAMTOOLS_PARALLEL_THREADS")
+                && message.contains("OXO_FLOW_ENV_PASSTHROUGH"),
+            "the refusal must name the entry and the escape hatch: {message}"
+        );
+    }
+
+    fn translated_shell_text(shell: &str) -> String {
+        let rule = ParsedRule {
+            shell: shell.to_string(),
+            ..Default::default()
+        };
+        translate_shell(&rule).expect("literal shell text must translate")
+    }
+
+    /// A Snakemake `shell:` body is a Python format string: `{{`/`}}` are
+    /// escapes for literal braces and collapse BEFORE the shell runs. The
+    /// traversal must consume escapes first so nested forms resolve exactly
+    /// as Python's format would (#1546).
+    #[test]
+    fn shell_double_brace_escapes_collapse_before_placeholder_mapping() {
+        // awk one-liner: every doubled brace pair is an escape.
+        assert_eq!(
+            translated_shell_text("awk 'BEGIN{{n=0}} /^@/{{n++}} END{{print n}}'"),
+            "awk 'BEGIN{n=0} /^@/{n++} END{print n}'"
+        );
+        // `{{input}}` is literal text `{input}` — never a placeholder.
+        assert_eq!(
+            translated_shell_text("printf '{{input}}'"),
+            "printf '{input}'"
+        );
+        // `{{{input}}}` is literal `{` + the engine `{input}` + literal `}`.
+        assert_eq!(
+            translated_shell_text("printf '{{{input}}}'"),
+            "printf '{{input}}'"
+        );
+        // A plain single-brace placeholder still maps to the engine form,
+        // including namespace rewriting (`{wildcards.X}` -> `{X}`).
+        assert_eq!(
+            translated_shell_text("tool {input} {output} {wildcards.sample} {threads}"),
+            "tool {input} {output} {sample} {threads}"
+        );
+        // A single unmatched `}` outside an escape keeps passing through.
+        assert_eq!(translated_shell_text("echo }"), "echo }");
     }
 
     #[test]
