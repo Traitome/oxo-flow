@@ -283,9 +283,14 @@ oxo-flow env gc --dry-run
   resolved against that directory; inline conda package lists, bare
   environment names (for example `base`), and remote `conda` definitions
   (`https://…/environment.yaml`, which conda fetches itself) reach the
-  backend verbatim and need no local file. A missing local spec fails `env
-  check` with the resolved path instead of surfacing later as conda's
-  `EnvironmentFileNotFound` mid-run. The check does not verify that named
+  backend verbatim and need no local file. An unqualified inline package
+  list (`python=3.11 numpy`, with no `channel::package` token) is likewise
+  accepted by `env check` but is not the `inline_conda_packages` form the
+  backend creates from — it is treated as an environment name and fails at
+  execution, so qualify packages with a channel (for example
+  `conda-forge::numpy`) to use the inline-create path. A missing local spec
+  fails `env check` with the resolved path instead of surfacing later as
+  conda's `EnvironmentFileNotFound` mid-run. The check does not verify that named
   conda environments or Docker images are already present — it confirms that
   the required *type* of environment manager is installed.
 - Run `env check` before submitting to a cluster to catch environment issues early
