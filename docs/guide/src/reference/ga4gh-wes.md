@@ -94,23 +94,28 @@ against every variant of the core enum:
 
 Rules map onto the same enum through a second total function
 (`domains::ga4gh::service::wes_state_for_node`), unit-tested against every
-`NodeStatus` variant:
+`NodeStatus` variant. The web's `Skipped` bucket is NOT a success: it holds
+both `when`-gated rules and fail-fast abort collateral, so the task
+projection resolves it from checkpoint evidence (`task_state_with_evidence`,
+sharing `checkpoint_status::skip_class` with the SPA derivation) instead of
+mapping it blindly:
 
-| `NodeStatus` | WES `State`      | Meaning in oxo-flow                                        |
-| ------------ | ---------------- | ---------------------------------------------------------- |
-| `pending`    | `QUEUED`         | Recorded but not started (cluster submit placeholder)      |
-| `running`    | `RUNNING`        | The rule process is executing                              |
-| `success`    | `COMPLETE`       | The rule exited 0                                          |
-| `failed`     | `EXECUTOR_ERROR` | The rule failed or timed out                               |
-| `cancelled`  | `CANCELED`       | The rule was killed by the run's cancel                    |
-| `skipped`    | `COMPLETE`       | `when`-gated off or an up-to-date resume completion        |
+| `NodeStatus`         | WES `State`                     | Meaning in oxo-flow                                        |
+| -------------------- | ------------------------------- | ---------------------------------------------------------- |
+| `pending`            | `QUEUED`                        | Recorded but not started (cluster submit placeholder)      |
+| `running`            | `RUNNING`                       | The rule process is executing                              |
+| `success`            | `COMPLETE`                      | The rule exited 0 (includes an up-to-date resume reuse)    |
+| `failed`             | `EXECUTOR_ERROR`                | The rule failed or timed out                               |
+| `cancelled`          | `CANCELED`                      | The rule was killed by the run's cancel                    |
+| `skipped`            | `UNKNOWN` / `SYSTEM_ERROR`      | `when`-gated (UNKNOWN) or fail-fast abort collateral (`SYSTEM_ERROR`) |
 
-A task state is derived through the SAME node-status derivation the web
-status/DAG endpoints use, never a second implementation. `skipped` maps to
-`COMPLETE` because the engine treats a skip as a satisfied terminal outcome,
-never a failure, and WES has no `SKIPPED` value.
+A genuine up-to-date resume completion derives `Success` (not `Skipped`), so
+it is `COMPLETE` with no note. A `when`-gated task reports `UNKNOWN` (WES has
+no `SKIPPED`, and neither `COMPLETE` nor `EXECUTOR_ERROR` is true), and abort
+collateral reports `SYSTEM_ERROR`; both add a `system_logs` note, and the
+abort note carries the engine's recorded `skip_reason` verbatim.
 
-Five of the eleven spec values are **never emitted** from a run status the
+Five of the eleven spec values are **never emitted** from a RUN status the
 engine itself produced:
 
 - `UNKNOWN` — only for a run status string this server version does not
@@ -127,7 +132,9 @@ engine itself produced:
 
 `PAUSED` is emitted for a paused run (`paused` row status). A TASK is never
 `PAUSED`: the engine has no per-rule pause state, so the per-task mapping
-never produces it.
+never produces it. At the TASK level, `SYSTEM_ERROR` is emitted only for
+fail-fast abort collateral — a rule that failed on its own is
+`EXECUTOR_ERROR`.
 
 ## Submitting a run (`POST /ga4gh/wes/v1/runs`)
 
@@ -229,13 +236,18 @@ wrapper's `.exit-code` record read with the executor's own hardened reader
 before any rule recorded an attempt still names the CLI's exit), and absent
 when neither is known. Every other state carries no exit code.
 
-`task_logs_url` is the path of the paginated task list
-(`/ga4gh/wes/v1/runs/{run_id}/tasks`, resolved against the service origin);
-it is present for every owned run,
-including a run that has not started (that list is then empty). The
-deprecated unbounded `task_logs` array is deliberately omitted: the 1.1.0
-spec itself deprecates it in favor of `task_logs_url`, and returning every
-task's log inline would make a large run's log response unbounded.
+`task_logs_url` is an ABSOLUTE URL of the paginated task list
+(`…/ga4gh/wes/v1/runs/{run_id}/tasks`), built from deployment configuration:
+`OXO_FLOW_PUBLIC_URL` when declared (its mount path replaces `--base-path`),
+else the configured bind host/port plus the `--base-path` mount. It is never
+built from the request's `Host` or `X-Forwarded-*` headers —
+`OXO_FLOW_TRUSTED_PROXY` governs forwarded CLIENT-IP trust for rate
+limiting, not origin trust — so a client cannot spoof the advertised URL. It
+is present for every owned run, including a run that has not started (that
+list is then empty). The deprecated unbounded `task_logs` array is
+deliberately omitted: the 1.1.0 spec itself deprecates it in favor of
+`task_logs_url`, and returning every task's log inline would make a large
+run's log response unbounded.
 
 ### Outputs projection
 
@@ -265,14 +277,23 @@ and special files stay unhashed); and file existence is not re-checked here
 
 ### What is a task
 
-A task is one **terminal rule instance** recorded in the checkpoint's
-`rule_runs` map. The engine writes a `rule_runs` record when a rule
-succeeds, fails, times out, or is cancelled; a locally executing rule has no
-entry until it settles. This is therefore a recorded-execution view, not a
-planned-task view: a live rule appears only after its terminal record (the
-cluster path records submit-time `running` placeholders, which surface as
-`RUNNING`). A rule skipped by a `when` gate or an up-to-date resume has no
-record and is not listed.
+A task is one rule instance the checkpoint has a `rule_runs` record for —
+normally the record the engine writes when a rule succeeds, fails, times
+out, or is cancelled. This is a recorded-execution view, not a planned-task
+view, with two shapes worth naming:
+
+- The cluster path writes a submit-time `running` placeholder; it is listed
+  as `RUNNING`.
+- A resumed / re-attempted rule keeps its PREVIOUS invocation's `rule_runs`
+  record while it executes. The task is listed with its current state
+  (`RUNNING`), but the preserved attempt's command, logs, timings, and exit
+  code are suppressed and a `system_logs` note says the record predates the
+  current invocation — an old attempt is never presented as current
+  evidence.
+
+A `when`-gated rule normally has no `rule_runs` record (only the
+`when_verdicts` marker), so it is not listed. An up-to-date resume completion
+DOES keep its `rule_runs` record and is listed as `COMPLETE`.
 
 ### Task id scheme
 
@@ -292,8 +313,12 @@ so this is an honest identity rather than a derived guess.
 (the `rule_runs` `BTreeMap` key order) — the ordering is deterministic across
 calls. Pagination follows the spec's query parameters:
 
-- `page_size` — optional, default 50, clamped into `1..=500`; the server may
-  return fewer items than requested.
+- `page_size` — optional, default 50, capped at 500 (returning fewer items
+  than requested is allowed). A zero or negative value answers
+  `400 INVALID_PAGE_SIZE`: the spec forbids returning more than `page_size`,
+  and a zero-sized page cannot make progress (an empty page with an empty
+  continuation token would falsely tell the client the walk ended). A
+  non-numeric value is the shared query extractor's `400 INVALID_QUERY`.
 - `page_token` — the opaque `next_page_token` from the previous call, passed
   back verbatim. An absent or empty token starts at the first page. The
   token is `t1:<hex>` where the payload is the last task id served, so an
@@ -313,6 +338,10 @@ that walk.
 Each `TaskLog` carries the spec-required `id` and `name`, the `Log` fields,
 and the additive per-rule `state`:
 
+- `state` — the per-rule WES state (additive; the spec's `TaskLog` carries
+  none). It is evidence-aware: a `when`-gated rule is `UNKNOWN`, abort
+  collateral is `SYSTEM_ERROR`, and both carry a note; a preserved previous
+  attempt never changes the current `RUNNING` state.
 - `cmd` — the expanded command as a one-element array (the engine records a
   shell command string).
 - `start_time` / `end_time` — from the record's own attempt timestamps, in
@@ -326,8 +355,10 @@ and the additive per-rule `state`:
   empty success.
 - `exit_code` — the attempt's recorded code, absent when none was recorded
   (never fabricated as 0).
-- `system_logs` — only degradation notes; absent when both streams were
-  trustworthy.
+- `system_logs` — honest notes, absent when there is nothing to say: stream
+  degradation, a non-success skip reason (abort collateral names the
+  engine's recorded `skip_reason` verbatim), or a suppressed preserved
+  previous attempt.
 - `tes_uri` — omitted: this engine has no TES backend, so there is no
   extended task definition to reference.
 
@@ -382,11 +413,32 @@ Consolidated for a conformance reviewer:
 - The deprecated `RunLog.task_logs` array is omitted; `task_logs_url` is the
   supported paginated path.
 - A `TaskLog` carries an additive `state`; `tes_uri` is omitted.
-- Tasks are recorded terminal rule instances, not planned nodes; a task
-  skipped by a `when` gate is not listed.
-- `NodeStatus::Skipped` maps to `COMPLETE` (WES has no `SKIPPED`).
-- `UNKNOWN`, `INITIALIZING`, `PAUSED` (per task), `SYSTEM_ERROR`,
-  `CANCELING`, and `PREEMPTED` are never emitted from an engine status.
+- Tasks are recorded rule instances, not planned nodes: a `when`-gated rule
+  is normally not listed, an up-to-date resume completion is listed as
+  `COMPLETE`, and a resumed / re-attempted running rule keeps its previous
+  invocation's record in the checkpoint but suppresses that attempt's
+  command, logs, timings, and exit code (state `RUNNING`, with a note).
+- The web `Skipped` bucket is not success: a `when`-gated task reports
+  `UNKNOWN`, and fail-fast abort collateral reports `SYSTEM_ERROR` with the
+  engine's recorded skip reason; neither is `COMPLETE`.
+- `page_size = 0` and negative values are rejected with
+  `400 INVALID_PAGE_SIZE` rather than returning an empty page that would end
+  the walk without a continuation token.
+- `task_logs_url` is absolute and built from deployment configuration
+  (`OXO_FLOW_PUBLIC_URL`, else the bind host/port and `--base-path`), never
+  from the request `Host`/`X-Forwarded-*` headers. Behind a proxy that
+  rewrites the origin without declaring `OXO_FLOW_PUBLIC_URL`, the URL names
+  the internal bind.
+- WES task logs reuse the OPT-02 sidecar reader, which trusts the absolute
+  workdir recorded inside the tenant-writable checkpoint; reads are
+  constrained to `.oxo-flow/rule-logs` (no `..`, no symlinked parents or
+  terminals, exact recorded length), so a tenant that rewrites its own
+  `checkpoint.json` can redirect reads only within that shape. See
+  [security.md](security.md#layer-7-tenant-execution-isolation).
+- `UNKNOWN`, `INITIALIZING`, `PAUSED` (per task), `CANCELING`, and
+  `PREEMPTED` are never emitted from an ordinary engine status;
+  `SYSTEM_ERROR` is emitted at run level never, and at task level only for
+  abort collateral.
 - `RunLog.outputs` uses an implementation-defined manifest shape.
 
 ## Provenance of a WES-created run
