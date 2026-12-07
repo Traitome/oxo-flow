@@ -14,7 +14,7 @@ pub fn generate_report(
     pipeline_name: &str,
     files: &[ReportFile],
     log_summary: &str,
-    diagnostics: &[String],
+    diagnostics: &[ReportDiagnostic],
     run_status: &str,
     failed_rules: Vec<FailedRuleInfo>,
 ) -> ReportData {
@@ -23,31 +23,41 @@ pub fn generate_report(
     let mut suggested_next = Vec::new();
     let mut total_size: i64 = 0;
 
-    for f in files {
+    // Count and size FILES only: `file_tree` also lists directories (with
+    // size 0 on the web listing path), and the old `files.len()` reported
+    // "2 output files" for a run that produced 2 files + 2 directories
+    // (audit F8a).
+    let total_files = output_file_count(files);
+    for f in files.iter().filter(|f| !f.is_dir) {
         total_size += f.size_bytes;
     }
 
     // QC summary
     let qc_summary = serde_json::json!({
-        "total_files": files.len(),
+        "total_files": total_files,
         "total_size_mb": format!("{:.1}", total_size as f64 / 1048576.0),
         "directories": files.iter().filter(|f| f.is_dir).count(),
         "file_types": extract_file_types(files),
     });
 
-    // Generate key findings from log/diagnostics. The OOM match is
-    // case-insensitive so the engine's lowercase pattern ids
-    // (`oom_killed`) trigger it too, not just hand-written "OOM" strings.
-    if !diagnostics.is_empty() {
-        for diag in diagnostics {
-            let lower = diag.to_lowercase();
-            if lower.contains("oom") || lower.contains("out of memory") || diag.contains("137") {
-                findings.push(ReportFinding {
-                    finding: format!("Memory issue detected: {diag}"),
-                    significance: "high".into(),
-                    evidence: "System reported OOM".into(),
-                });
-            }
+    // Key findings classify from STRUCTURED diagnostics-engine output —
+    // never from a joined string. The old `contains("oom")` scan covered
+    // the rule NAME too, so a rule called `boom` that exited 3 produced
+    // "System reported OOM" (audit F2, fabricated evidence). The engine's
+    // `oom_killed` pattern is emitted for a genuine OOM signal (exit 137 /
+    // SIGKILL or its log patterns); that id is the only evidence here.
+    for diag in diagnostics {
+        if diag.error_pattern.as_deref() == Some("oom_killed") {
+            findings.push(ReportFinding {
+                finding: format!(
+                    "Memory issue detected: {}: oom_killed — {}",
+                    diag.rule, diag.likely_cause
+                ),
+                significance: "high".into(),
+                evidence: "Diagnostics engine classified the failure as oom_killed (exit 137 / \
+                     SIGKILL or an OOM-killer log pattern)"
+                    .into(),
+            });
         }
     }
 
@@ -292,10 +302,17 @@ fn suggest_charts(files: &[ReportFile], pipeline_name: &str) -> Vec<ChartConfig>
     charts
 }
 
+/// Number of FILE entries — directories are listed separately and must
+/// never inflate "output files" (audit F8a).
+fn output_file_count(files: &[ReportFile]) -> usize {
+    files.iter().filter(|f| !f.is_dir).count()
+}
+
 /// Extract unique file extensions from the file list.
 fn extract_file_types(files: &[ReportFile]) -> Vec<String> {
     let mut types: Vec<String> = files
         .iter()
+        .filter(|f| !f.is_dir)
         .filter_map(|f| {
             std::path::Path::new(&f.name)
                 .extension()
@@ -373,8 +390,13 @@ pub fn answer_question(report: &ReportData, question: &str) -> String {
     }
 
     if lower.contains("file") || lower.contains("output") || lower.contains("result") {
-        let total = report.file_tree.len();
-        let total_size: i64 = report.file_tree.iter().map(|f| f.size_bytes).sum();
+        let total = output_file_count(&report.file_tree);
+        let total_size: i64 = report
+            .file_tree
+            .iter()
+            .filter(|f| !f.is_dir)
+            .map(|f| f.size_bytes)
+            .sum();
         // plural() carries the count itself — see the narrative fix above.
         format!(
             "The pipeline produced {} totaling {:.1} MB. \
@@ -415,7 +437,11 @@ pub fn answer_question(report: &ReportData, question: &str) -> String {
         format!(
             "Based on the analysis report for this run: the pipeline completed with {}. \
              {}",
-            oxo_flow_core::plural(report.file_tree.len(), "output file", "output files"),
+            oxo_flow_core::plural(
+                output_file_count(&report.file_tree),
+                "output file",
+                "output files"
+            ),
             if report.key_findings.is_empty() {
                 "No unexpected findings reported.".to_string()
             } else {
@@ -478,7 +504,10 @@ mod tests {
         );
         assert!(report.narrative_md.contains("Pipeline Report"));
         assert!(!report.file_tree.is_empty());
-        assert!(report.qc_summary["total_files"].as_u64().unwrap() >= 4);
+        // 3 files + 1 directory: the directory is counted separately and
+        // must not inflate "output files" (audit F8a).
+        assert_eq!(report.qc_summary["total_files"].as_u64().unwrap(), 3);
+        assert_eq!(report.qc_summary["directories"].as_u64().unwrap(), 1);
         // D3 (#907): the deterministic report must not wear an AI badge, and
         // the stale hardcoded version string stayed gone.
         assert!(
@@ -548,16 +577,65 @@ mod tests {
 
     #[test]
     fn test_generate_report_with_diagnostics() {
+        // Genuine OOM evidence: the diagnostics engine's `oom_killed`
+        // pattern (exit 137 / SIGKILL) still produces the finding.
         let report = generate_report(
             "rnaseq-test",
             &sample_files(),
             "OOM error",
-            &["OOM detected at step 2".into()],
-            "completed",
+            &[ReportDiagnostic {
+                rule: "align".into(),
+                error_pattern: Some("oom_killed".into()),
+                likely_cause: "Process killed due to insufficient memory (OOM).".into(),
+            }],
+            "failed",
             Vec::new(),
         );
-        assert!(!report.key_findings.is_empty());
-        assert!(report.key_findings[0].finding.contains("OOM"));
+        assert_eq!(report.key_findings.len(), 1, "{:?}", report.key_findings);
+        assert!(report.key_findings[0].finding.contains("Memory issue"));
+        assert!(
+            report.key_findings[0]
+                .evidence
+                .contains("exit 137 / SIGKILL")
+        );
+        // The narrative carries the same true finding.
+        assert!(report.narrative_md.contains("Memory issue"));
+    }
+
+    #[test]
+    fn rule_names_containing_oom_are_not_memory_findings() {
+        // Audit F2: a rule named "boom" (also "bloom"/"room"/"loom") that
+        // exits 3 must never be reported as OOM. The diagnostics engine's
+        // `unknown_error` pattern is the only evidence, and it is not OOM.
+        for rule in ["boom", "bloom", "room", "loom"] {
+            let report = generate_report(
+                "generic-pipeline",
+                &sample_files(),
+                "Process exited with code 3",
+                &[ReportDiagnostic {
+                    rule: rule.into(),
+                    error_pattern: Some("unknown_error".into()),
+                    likely_cause: "Process exited with code 3. Check logs.".into(),
+                }],
+                "failed",
+                vec![FailedRuleInfo {
+                    rule: rule.into(),
+                    exit_code: Some(3),
+                    stderr_tail: None,
+                    stdout_tail: None,
+                }],
+            );
+            assert!(
+                report.key_findings.is_empty(),
+                "rule {rule} must produce no OOM finding: {:?}",
+                report.key_findings
+            );
+            assert!(
+                !report.narrative_md.contains("Memory issue")
+                    && !report.narrative_md.contains("System reported OOM"),
+                "the narrative must not repeat a fabricated OOM claim for {rule}"
+            );
+        }
     }
 
     #[test]
@@ -787,6 +865,51 @@ mod tests {
                 .contains("Total output size: **1.0 MB**"),
             "{}",
             report.narrative_md
+        );
+    }
+
+    #[test]
+    fn directories_are_not_output_files() {
+        // Audit F8a: 2 files + 2 directories must read "2 output files",
+        // not 4 — in the structured summary, the narrative, and the Q&A.
+        let files = vec![
+            ReportFile {
+                path: "/results/a.txt".into(),
+                name: "a.txt".into(),
+                size_bytes: 100,
+                is_dir: false,
+            },
+            ReportFile {
+                path: "/results/b.txt".into(),
+                name: "b.txt".into(),
+                size_bytes: 200,
+                is_dir: false,
+            },
+            ReportFile {
+                path: "/results/sub1".into(),
+                name: "sub1".into(),
+                size_bytes: 0,
+                is_dir: true,
+            },
+            ReportFile {
+                path: "/results/sub2".into(),
+                name: "sub2".into(),
+                size_bytes: 0,
+                is_dir: true,
+            },
+        ];
+        let report = generate_report("p", &files, "", &[], "completed", Vec::new());
+        assert_eq!(report.qc_summary["total_files"], 2);
+        assert_eq!(report.qc_summary["directories"], 2);
+        assert!(
+            report.narrative_md.contains("2 output files"),
+            "{}",
+            report.narrative_md
+        );
+        let answer = answer_question(&report, "What output files were generated?");
+        assert!(
+            answer.contains("2 output files"),
+            "directories must not be counted as output files: {answer}"
         );
     }
 }
