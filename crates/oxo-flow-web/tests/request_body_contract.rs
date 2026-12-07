@@ -46,6 +46,24 @@ async fn post(app: &axum::Router, uri: &str, body: Value) -> (StatusCode, Value)
     request(app, "POST", uri, Some(body)).await
 }
 
+/// POST a raw (possibly malformed) JSON body with an explicit content type.
+async fn post_raw(app: &axum::Router, uri: &str, raw: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(raw.to_string()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 2 * 1024 * 1024)
+        .await
+        .unwrap();
+    let value: Value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|e| panic!("POST {uri}: body is not JSON ({e}): {bytes:?}"));
+    (status, value)
+}
+
 async fn put(app: &axum::Router, uri: &str, body: Value) -> (StatusCode, Value) {
     request(app, "PUT", uri, Some(body)).await
 }
@@ -329,16 +347,20 @@ async fn webhook_accepts_documented_payload_and_preserves_scheme_errors() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Non-string signature_scheme keeps its dedicated structured error
-    // (the field is intentionally free-form at the serde layer).
-    let (status, body) = put(
-        &app,
-        "/api/webhook",
-        json!({"enabled": false, "signature_scheme": 5}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "INVALID_SIGNATURE_SCHEME", "{body}");
+    // Non-string signature_scheme keeps its dedicated structured error (the
+    // field is intentionally free-form at the serde layer). An explicit
+    // `null` is a present, non-string value — not omission — so it errors
+    // rather than silently preserving the stored scheme.
+    for value in [json!(5), Value::Null] {
+        let (status, body) = put(
+            &app,
+            "/api/webhook",
+            json!({"enabled": false, "signature_scheme": value}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], "INVALID_SIGNATURE_SCHEME", "{body}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -382,9 +404,37 @@ async fn run_scoped_bodies_deserialize_before_the_run_lookup() {
         );
     }
 
-    // A bodyless pause is the documented optional-body shape.
-    let (status, response) = request(&app, "POST", "/api/runs/does-not-exist/pause", None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    // The optional-body contract: an absent body is still accepted.
+    for path in [
+        "/api/runs/does-not-exist/pause",
+        "/api/runs/does-not-exist/resume",
+    ] {
+        let (status, response) = request(&app, "POST", path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {response}");
+    }
+
+    // Wrong-typed and malformed bodies answer the structured INVALID_BODY
+    // envelope (these endpoints use ApiJson, not axum's plain Json).
+    for (path, body) in [
+        ("/api/runs/does-not-exist/pause", json!({"reason": 5})),
+        ("/api/runs/does-not-exist/resume", json!({"from_rule": 5})),
+    ] {
+        let (status, response) = post(&app, path, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {response}");
+        assert_eq!(response["code"], "INVALID_BODY", "{path}: {response}");
+    }
+    for path in [
+        "/api/runs/does-not-exist/pause",
+        "/api/runs/does-not-exist/resume",
+    ] {
+        let (status, response) = post_raw(&app, path, "{").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {response}");
+        assert_eq!(response["code"], "INVALID_BODY", "{path}: {response}");
+        assert!(
+            response["detail"].as_str().is_some_and(|d| !d.is_empty()),
+            "{path}: detail must carry the parser message: {response}"
+        );
+    }
 
     // `type` is validated before the run lookup, pinning the serde rename.
     let (status, body) = post(

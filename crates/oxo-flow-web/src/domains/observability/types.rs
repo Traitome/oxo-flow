@@ -192,10 +192,24 @@ pub struct WebhookConfigRequest {
     pub secret: Option<String>,
     pub events: Option<Vec<String>>,
     /// `hmac-sha256` or `sha256-keyed`. Deliberately untyped at the serde
-    /// layer so a non-string value keeps the documented `400
-    /// INVALID_SIGNATURE_SCHEME` answer instead of becoming a generic body
-    /// error.
+    /// layer so a non-string value — including an explicit `null` — keeps
+    /// the documented `400 INVALID_SIGNATURE_SCHEME` answer instead of
+    /// becoming a generic body error. `deserialize_with` distinguishes an
+    /// omitted key (`None`, preserve the stored scheme) from a present
+    /// `null` (`Some(Value::Null)`, rejected).
+    #[serde(default, deserialize_with = "present_json_value")]
     pub signature_scheme: Option<serde_json::Value>,
+}
+
+/// Deserialize any present JSON value (including `null`) as `Some(value)`;
+/// `#[serde(default)]` supplies `None` for an omitted key. Without this,
+/// `Option<Value>` would map explicit `null` to `None` and silently treat it
+/// as omission.
+fn present_json_value<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <serde_json::Value as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 #[cfg(test)]

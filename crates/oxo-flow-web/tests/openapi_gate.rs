@@ -462,6 +462,148 @@ fn ai_routes_document_their_request_bodies() {
     );
 }
 
+/// Recursively collect every `.rs` source file under `dir`.
+fn collect_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("source dir is readable") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            collect_sources(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+            && path.file_name().and_then(|name| name.to_str()) != Some("extract.rs")
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// End offset of the `#[cfg(test)] mod|fn ...` item starting at `start`,
+/// matched by braces (string literals ignored). `None` for `cfg(test)`
+/// attributes on non-braced items (e.g. match arms), which cannot hide
+/// a handler.
+fn cfg_test_range(text: &str, start: usize) -> Option<usize> {
+    let after = start + "#[cfg(test)]".len();
+    let rest = &text[after..];
+    let mut probe = rest.trim_start();
+    if probe.starts_with("pub ") || probe.starts_with("pub(crate) ") {
+        probe = probe
+            .split_once(char::is_whitespace)
+            .map_or(probe, |(_, r)| r.trim_start());
+    }
+    if probe.starts_with("async ") {
+        probe = probe["async ".len()..].trim_start();
+    }
+    if !(probe.starts_with("mod ") || probe.starts_with("fn ")) {
+        return None;
+    }
+    let open = after + rest.find('{')?;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, ch) in text[open..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(text.len())
+}
+
+/// End offset of a balanced paren group starting at `open`, ignoring parens
+/// inside string literals (review I-1: an attribute
+/// `description = "...(...)"` must not truncate the block).
+fn matching_paren(text: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, ch) in text[open..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + offset + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// Whether `idx` sits in a line or block comment (doc comments mention
+/// `ApiJson<T>` in prose; they are not handler signatures).
+fn in_comment(text: &str, idx: usize) -> bool {
+    let line_start = text[..idx].rfind('\n').map_or(0, |line| line + 1);
+    if text[line_start..idx].contains("//") {
+        return true;
+    }
+    let before = &text[..idx];
+    let last_open = before.rfind("/*");
+    let last_close = before.rfind("*/");
+    last_open.is_some_and(|open| last_close.is_none_or(|close| open > close))
+}
+
+/// One scanned source file: its path, text, and the `#[cfg(test)]` ranges
+/// the scanners skip.
+struct ScannedSource {
+    path: std::path::PathBuf,
+    text: String,
+    skipped: Vec<(usize, usize)>,
+}
+
+/// The source files under `src/`, in a stable order, with every
+/// `#[cfg(test)]` range skipped by the scanners below.
+fn scanned_sources() -> Vec<ScannedSource> {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_sources(&src, &mut files);
+    assert!(!files.is_empty(), "no sources found under {src:?}");
+    files
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).expect("source is UTF-8");
+            let mut skipped: Vec<(usize, usize)> = text
+                .match_indices("#[cfg(test)]")
+                .filter_map(|(idx, _)| cfg_test_range(&text, idx).map(|end| (idx, end)))
+                .collect();
+            skipped.sort_unstable();
+            ScannedSource {
+                path,
+                text,
+                skipped,
+            }
+        })
+        .collect()
+}
+
 /// Task 7b / I3: a handler whose signature parses `ApiJson<T>` is a
 /// body-carrying operation, and the generated contract must say so. The
 /// check is mechanical over ALL crate sources (not a hand list): for every
@@ -478,128 +620,14 @@ fn ai_routes_document_their_request_bodies() {
 /// routes).
 #[test]
 fn every_api_json_handler_declares_a_request_body() {
-    fn collect_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).expect("source dir is readable") {
-            let path = entry.expect("dir entry").path();
-            if path.is_dir() {
-                collect_sources(&path, out);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs")
-                && path.file_name().and_then(|name| name.to_str()) != Some("extract.rs")
-            {
-                out.push(path);
-            }
-        }
-    }
-
-    /// End offset of the `#[cfg(test)] mod|fn ...` item starting at `start`,
-    /// matched by braces (string literals ignored). `None` for `cfg(test)`
-    /// attributes on non-braced items (e.g. match arms), which cannot hide
-    /// a handler.
-    fn cfg_test_range(text: &str, start: usize) -> Option<usize> {
-        let after = start + "#[cfg(test)]".len();
-        let rest = &text[after..];
-        let mut probe = rest.trim_start();
-        if probe.starts_with("pub ") || probe.starts_with("pub(crate) ") {
-            probe = probe
-                .split_once(char::is_whitespace)
-                .map_or(probe, |(_, r)| r.trim_start());
-        }
-        if probe.starts_with("async ") {
-            probe = probe["async ".len()..].trim_start();
-        }
-        if !(probe.starts_with("mod ") || probe.starts_with("fn ")) {
-            return None;
-        }
-        let open = after + rest.find('{')?;
-        let mut depth = 0usize;
-        let mut in_string = false;
-        let mut escaped = false;
-        for (offset, ch) in text[open..].char_indices() {
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_string = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => in_string = true,
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(open + offset + 1);
-                    }
-                }
-                _ => {}
-            }
-        }
-        Some(text.len())
-    }
-
-    /// End offset of a balanced paren group starting at `open`, ignoring
-    /// parens inside string literals (review I-1: an attribute
-    /// `description = "...(...)"` must not truncate the block).
-    fn matching_paren(text: &str, open: usize) -> usize {
-        let mut depth = 0usize;
-        let mut in_string = false;
-        let mut escaped = false;
-        for (offset, ch) in text[open..].char_indices() {
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_string = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => in_string = true,
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return open + offset + 1;
-                    }
-                }
-                _ => {}
-            }
-        }
-        text.len()
-    }
-
-    /// Whether `idx` sits in a line or block comment (doc comments mention
-    /// `ApiJson<T>` in prose; they are not handler signatures).
-    fn in_comment(text: &str, idx: usize) -> bool {
-        let line_start = text[..idx].rfind('\n').map_or(0, |line| line + 1);
-        if text[line_start..idx].contains("//") {
-            return true;
-        }
-        let before = &text[..idx];
-        let last_open = before.rfind("/*");
-        let last_close = before.rfind("*/");
-        last_open.is_some_and(|open| last_close.is_none_or(|close| open > close))
-    }
-
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    collect_sources(&src, &mut files);
-    assert!(!files.is_empty(), "no sources found under {src:?}");
-
     let mut offenders = Vec::new();
     let mut execution_handlers_scanned = 0usize;
-    for path in &files {
-        let text = std::fs::read_to_string(path).expect("source is UTF-8");
-        let mut skipped: Vec<(usize, usize)> = text
-            .match_indices("#[cfg(test)]")
-            .filter_map(|(idx, _)| cfg_test_range(&text, idx).map(|end| (idx, end)))
-            .collect();
-        skipped.sort_unstable();
+    for ScannedSource {
+        path,
+        text,
+        skipped,
+    } in scanned_sources()
+    {
         let is_execution_handlers = path.ends_with("domains/execution/handlers.rs");
 
         for (idx, _) in text.match_indices("ApiJson<") {
@@ -663,6 +691,144 @@ fn every_api_json_handler_declares_a_request_body() {
         "handlers that parse ApiJson<T> must declare `request_body` in their \
          #[utoipa::path]:\n  {}",
         offenders.join("\n  ")
+    );
+}
+
+/// Round-2 audit X1: a handler that parses a JSON body must use the
+/// structured [`oxo_flow_web::extract::ApiJson`] extractor. Axum's plain
+/// `Json<T>` rejects malformed or wrong-typed bodies with a bare-text
+/// `422/400`, bypassing the documented `{code, message, detail, suggestion}`
+/// envelope. This scan catches both `Json<T>` and `Option<Json<T>>` in
+/// handler PARAMETER lists (return types and `ApiJson<T>` are excluded).
+///
+/// A documented exception entry needs a written justification; the list is
+/// empty today.
+const PLAIN_JSON_BODY_EXCEPTIONS: &[&str] = &[];
+
+/// Routes in one source text whose handler signature parses a plain
+/// `Json<T>` / `Option<Json<T>>` body. `ApiJson<T>` bodies, response
+/// `Json<T>` types, and helpers defined after a handler are not flagged.
+fn plain_json_body_routes<'a>(text: &'a str, skipped: &[(usize, usize)]) -> Vec<&'a str> {
+    /// Whether the `Json<` at `idx` starts a parameter type
+    /// (`x: Json<T>`, `x: Option<Json<T>>`) rather than a response type.
+    fn is_body_param_type(text: &str, idx: usize) -> bool {
+        let before = text[..idx].trim_end();
+        // `ApiJson<` contains the `Json<` substring; the dedicated ApiJson
+        // gate covers it.
+        if before.ends_with("Api") {
+            return false;
+        }
+        before.ends_with(':')
+            || before.ends_with("Option<")
+            || before.ends_with("::")
+            || before.ends_with("Option<::")
+    }
+
+    let mut routes = Vec::new();
+    for (idx, _) in text.match_indices("Json<") {
+        if in_comment(text, idx)
+            || skipped
+                .iter()
+                .any(|(start, end)| idx >= *start && idx < *end)
+        {
+            continue;
+        }
+        if !is_body_param_type(text, idx) {
+            continue;
+        }
+        // Only documented handlers matter here: a non-route helper may
+        // legitimately mention `Json` in a return type or its own parameter
+        // list, and the route/spec gates cover undocumented routes.
+        let Some(attr_start) = text[..idx].rfind("#[utoipa::path(") else {
+            continue;
+        };
+        if skipped
+            .iter()
+            .any(|(start, end)| attr_start >= *start && attr_start < *end)
+        {
+            continue;
+        }
+        let open = attr_start
+            + text[attr_start..]
+                .find('(')
+                .expect("attribute has an opening paren");
+        let attr_end = matching_paren(text, open);
+        let block = &text[attr_start..attr_end];
+        // The occurrence must sit in the FIRST function signature after the
+        // attribute; a helper defined later must not borrow it.
+        let Some(fn_rel) = text[attr_end..idx].find("fn ") else {
+            continue;
+        };
+        let fn_start = attr_end + fn_rel;
+        if text[fn_start..idx].contains('{') {
+            continue;
+        }
+        let Some(params_rel) = text[fn_start..].find('(') else {
+            continue;
+        };
+        let params_open = fn_start + params_rel;
+        let params_close = matching_paren(text, params_open);
+        if idx < params_open || idx >= params_close {
+            continue;
+        }
+        let route = block
+            .split("path = \"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("<unknown path>");
+        routes.push(route);
+    }
+    routes
+}
+
+#[test]
+fn no_plain_json_body_extractor_bypasses_the_structured_error_contract() {
+    let mut offenders = Vec::new();
+    for ScannedSource {
+        path,
+        text,
+        skipped,
+    } in scanned_sources()
+    {
+        for route in plain_json_body_routes(&text, &skipped) {
+            if PLAIN_JSON_BODY_EXCEPTIONS.contains(&route) {
+                continue;
+            }
+            offenders.push(format!("{}: {route}", path.display()));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "JSON body handlers must use ApiJson<T> so malformed/wrong-typed bodies \
+         answer the structured 400 INVALID_BODY envelope (or add a justified \
+         PLAIN_JSON_BODY_EXCEPTIONS entry):\n  {}",
+        offenders.join("\n  ")
+    );
+}
+
+/// Negative control / regression pin: the scanner really does detect the
+/// exact shape that caused the round-2 regression (`Option<Json<T>>` in a
+/// documented handler signature) and does not flag the allowed shapes.
+#[test]
+fn plain_json_body_scanner_detects_the_regression_class() {
+    let regression = r#"
+#[utoipa::path(post, path = "/api/regression", request_body = X)]
+pub async fn regression(body: Option<Json<X>>) -> Json<X> { todo!() }
+"#;
+    assert_eq!(
+        plain_json_body_routes(regression, &[]),
+        vec!["/api/regression"],
+        "an Option<Json<T>> body parameter must be detected"
+    );
+
+    let clean = r#"
+#[utoipa::path(post, path = "/api/clean", request_body = X)]
+pub async fn clean(body: Option<ApiJson<X>>) -> Json<X> { helper() }
+fn helper(body: Json<X>) { let _ = body; }
+"#;
+    assert!(
+        plain_json_body_routes(clean, &[]).is_empty(),
+        "ApiJson bodies, response types, and later helpers must not be flagged"
     );
 }
 
@@ -855,7 +1021,7 @@ fn documented_properties<'a>(
 /// Audit batch B: an operation that declares an `application/json` request
 /// body must document a NON-EMPTY schema — a `$ref` to a component with
 /// properties, or an inline object with properties. The previous gate only
-/// checked that `requestBody` existed, so nineteen operations advertised
+/// checked that `requestBody` existed, so twenty operations advertised
 /// `{}` while parsing arbitrary `serde_json::Value` payloads.
 #[test]
 fn every_json_request_body_declares_a_non_empty_schema() {

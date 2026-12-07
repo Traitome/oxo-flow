@@ -3036,10 +3036,11 @@ fn remote_cluster_for_cancel(run: &models::RunRow, run_id: &str) -> Option<Strin
 pub async fn pause_run(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
-    // The body is optional; `Option` exempts an empty body from the JSON
-    // content-type demand (issue #324 F-6). The only consumed key is the
-    // optional `reason`.
-    body: Option<Json<PauseRunRequest>>,
+    // The body is optional; `Option` exempts an absent body from the JSON
+    // content-type demand (issue #324 F-6). `ApiJson` keeps malformed or
+    // wrong-typed bodies on the structured `400 INVALID_BODY` contract. The
+    // only consumed key is the optional `reason`.
+    body: Option<ApiJson<PauseRunRequest>>,
 ) -> ApiResult<serde_json::Value> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -3056,7 +3057,7 @@ pub async fn pause_run(
     }
     let reason = body
         .as_ref()
-        .and_then(|Json(v)| v.reason.as_deref())
+        .and_then(|ApiJson(v)| v.reason.as_deref())
         .unwrap_or("user_request");
 
     // Freeze the live process group (the CLI and every rule subprocess).
@@ -3164,9 +3165,11 @@ pub async fn pause_run(
 pub async fn resume_run(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
-    // `Option` exempts an empty body from the JSON content-type demand
-    // (issue #324 F-6); the only consumed key is the optional from_rule.
-    body: Option<Json<ResumeRunRequest>>,
+    // `Option` exempts an absent body from the JSON content-type demand
+    // (issue #324 F-6); `ApiJson` keeps malformed/wrong-typed bodies on the
+    // structured `400 INVALID_BODY` contract. The only consumed key is the
+    // optional from_rule.
+    body: Option<ApiJson<ResumeRunRequest>>,
 ) -> ApiResult<serde_json::Value> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -3190,7 +3193,7 @@ pub async fn resume_run(
     // echoing back a field that changes nothing.
     if body
         .as_ref()
-        .and_then(|Json(v)| v.from_rule.as_deref())
+        .and_then(|ApiJson(v)| v.from_rule.as_deref())
         .is_some()
     {
         return Err(err(
