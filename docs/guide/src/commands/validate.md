@@ -135,9 +135,22 @@ comparing the input against the concrete outputs those instances actually
 declare. A producer declaring `output = ["analysis/{sample}.stats.txt"]`
 satisfies `analysis/sampleA.stats.txt` **only when `sampleA` is an instance
 of the declared domain**; an out-of-domain name (`analysis/sampleZ.stats.txt`)
-or a domain that cannot be expanded is reported missing. That conservative
+or a domain that cannot be expanded is reported missing. The same expansion
+materializes `expand_inputs` entries, so an absent concrete reference such as
+`refs/{r}.fa` over `genomes = ["hg19", "hg38"]` is reported by `validate`,
+flagged by `lint` (W020), and listed by `dry-run` alike. That conservative
 verdict is deliberate: a path that cannot be proven producible is never
-silenced, so `validate`, `lint`, and `dry-run` report the same missing set.
+silenced, so `validate`, `lint`, and `dry-run` report the same missing set
+whenever the declared domains expand.
+
+When a domain cannot be expanded at all — for example a `sample_pattern` that
+matches no files — the preview surfaces diverge by design: `dry-run` and
+`run` exit with the expansion error, `validate` keeps its warning contract
+and reports the conservative missing set (unresolved domain templates carry
+an annotation such as `data/{sample}_R1.txt (declared sample domain binds no
+value)`), and `lint` flags the concrete unproducible inputs (W020) while
+emitting the expansion warning, without hard-failing. This keeps `validate`
+and `lint` usable before the data is mounted.
 
 ### Unbound wildcard and out-of-range input/output (W024/W034 surfaced in validate)
 

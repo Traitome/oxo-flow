@@ -10,7 +10,8 @@
 //!
 //! The gallery's parallel-samples example pins the sample-group case; the
 //! scatter, values-table, and sample_pattern cases pin the domains that a
-//! literal template match used to over-approximate.
+//! literal template match used to over-approximate. The `expand_inputs`
+//! cases pin entries that exist only after plan expansion (audit P1).
 
 mod common;
 use common::workspace_bin;
@@ -126,6 +127,48 @@ fn assert_missing_parity(dir: &Path, wf: &str, expected_missing: &[&str], produc
         expected_missing.iter().any(|path| stderr.contains(path)),
         "run must name at least one expected missing path: {stderr}"
     );
+}
+
+/// Assert the three preview surfaces agree on `missing_inputs`/W020 without
+/// asserting that `run` refuses at admission: an absent `expand_inputs`
+/// reference is materialized into the rule's arguments and surfaces at
+/// execution, which is out of scope for this pre-run check.
+fn assert_preview_parity(dir: &Path, wf: &str, expected_missing: &[&str], produced: &[&str]) {
+    let mut expected: Vec<String> = expected_missing.iter().map(|p| (*p).to_string()).collect();
+    expected.sort();
+
+    let validate = json_stdout(dir, &["validate", "--json", wf]);
+    let dry = json_stdout(dir, &["dry-run", "--json", wf]);
+    let lint = json_stdout(dir, &["lint", "--json", wf]);
+
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        expected,
+        "validate --json missing set"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        expected,
+        "dry-run --json missing set (the reference surface)"
+    );
+
+    let w020 = w020_messages(&lint);
+    for path in expected_missing {
+        assert!(
+            w020.iter().any(|m| m.contains(path)),
+            "lint must flag {path}: {w020:?}"
+        );
+    }
+    for path in produced {
+        assert!(
+            !w020.iter().any(|m| m.contains(path)),
+            "lint must not flag producible {path}: {w020:?}"
+        );
+        assert!(
+            !expected.contains(&(*path).to_string()),
+            "producible {path} must not be in the missing set"
+        );
+    }
 }
 
 #[test]
@@ -269,4 +312,86 @@ shell = "cat {input} > {output}"
     .unwrap();
 
     assert_missing_parity(dir.path(), "wf.oxoflow", &["out/S9.txt"], &["out/S1.txt"]);
+}
+
+#[test]
+fn expand_inputs_domain_reports_a_missing_reference() {
+    // Audit P1: `expand_inputs` materializes concrete entries only through
+    // plan expansion, so validate/lint used to stay green while dry-run
+    // reported the missing reference.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("refs")).unwrap();
+    std::fs::write(dir.path().join("refs/hg38.fa"), "x").unwrap();
+    std::fs::write(dir.path().join("input.txt"), "x").unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "expand-inputs"
+
+[config]
+genomes = ["hg19", "hg38"]
+
+[[rules]]
+name = "use_ref"
+input = ["input.txt"]
+output = ["out.txt"]
+shell = "cat {input} > {output}"
+
+[[rules]]
+name = "aggregate"
+output = ["final.txt"]
+shell = "cat {input} > {output}"
+
+[[rules.expand_inputs]]
+pattern = "refs/{r}.fa"
+variables = { r = "config.genomes" }
+"#,
+    )
+    .unwrap();
+
+    assert_preview_parity(
+        dir.path(),
+        "wf.oxoflow",
+        &["refs/hg19.fa"],
+        &["refs/hg38.fa"],
+    );
+}
+
+#[test]
+fn expand_inputs_fully_present_reports_nothing() {
+    // The same shape with every materialized entry on disk: no surface may
+    // invent a missing input.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("refs")).unwrap();
+    for genome in ["hg19", "hg38"] {
+        std::fs::write(dir.path().join("refs").join(format!("{genome}.fa")), "x").unwrap();
+    }
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "expand-inputs-present"
+
+[config]
+genomes = ["hg19", "hg38"]
+
+[[rules]]
+name = "aggregate"
+output = ["final.txt"]
+shell = "cat {input} > {output}"
+
+[[rules.expand_inputs]]
+pattern = "refs/{r}.fa"
+variables = { r = "config.genomes" }
+"#,
+    )
+    .unwrap();
+
+    assert_preview_parity(
+        dir.path(),
+        "wf.oxoflow",
+        &[],
+        &["refs/hg19.fa", "refs/hg38.fa"],
+    );
 }

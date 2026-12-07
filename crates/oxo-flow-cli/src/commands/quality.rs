@@ -1238,14 +1238,16 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             }
         }
     }
-    // A wildcard input with a DECLARED sample domain must be bound before it
-    // can be existence-checked. Bind it through the SAME expansion and
-    // readiness pass dry-run/run use (`expand_wildcards` +
+    // A wildcard input with a DECLARED sample domain — or any rule whose
+    // `expand_inputs` patterns only materialize through plan expansion — must
+    // be bound before it can be existence-checked. Bind it through the SAME
+    // expansion and readiness pass dry-run/run use (`expand_wildcards` +
     // `readiness::compute_readiness`) and report the concrete unproducible
-    // paths — otherwise validate stays green while run hard-fails on the very
-    // same inputs. Missing inputs remain warnings here, matching the
-    // documented validate contract.
-    if sample_domain_declared {
+    // paths — otherwise validate stays green while dry-run reports the very
+    // same inputs (audit P1: `refs/{r}.fa` from `expand_inputs`). Missing
+    // inputs remain warnings here, matching the documented validate
+    // contract.
+    if sample_domain_declared || cfg.rules.iter().any(|rule| !rule.expand_inputs.is_empty()) {
         for path in collect_bound_wildcard_missing_inputs(cfg, workflow_dir) {
             if !missing.contains(&path) {
                 missing.push(path);
@@ -1262,7 +1264,8 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
 }
 
 /// Concrete input paths that stay missing after binding every wildcard
-/// against the declared sample domain.
+/// against the declared sample domain and materializing every `expand_inputs`
+/// pattern.
 ///
 /// Delegates to the shared engine primitives — `expand_wildcards` (the
 /// executor's own expansion) and `readiness::compute_readiness` (the pass
