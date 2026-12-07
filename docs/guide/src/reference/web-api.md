@@ -57,6 +57,19 @@ endpoint-specific code instead (e.g. `POST /api/runs` without
 envelope and treat `code` as informative; the endpoint-specific sections
 below name the codes each route can return.
 
+Since the typed-body migration every JSON request body parses a typed
+schema, including the optional bodies of `POST /api/runs/{id}/pause` and
+`POST /api/runs/{id}/resume` (an absent body is still accepted). A value of
+the wrong JSON type now answers `400 INVALID_BODY` instead of being
+silently treated as absent: shapes that were previously tolerated — a
+numeric `from_rule`, a non-string `reason`, a non-array `tags` — are
+rejected. Required fields stay optional at the schema layer so a missing
+one still answers the endpoint's stable `MISSING` / `MISSING_FIELD` code,
+not a generic body error. The one deliberate exception is
+`PUT /api/webhook.signature_scheme`: its deserializer stays free-form so a
+non-string value (including an explicit `null`, which is not omission)
+answers the dedicated `400 INVALID_SIGNATURE_SCHEME`.
+
 ---
 
 ## Starting the Server
@@ -1946,29 +1959,35 @@ decision is returned as the `mode` field:
 
 | Mode | Trigger | Behavior |
 |------|---------|----------|
-| `pipeline` | Pipeline vocabulary (workflow/pipeline/rules/TOML/DAG, omics assays, file formats, tool names), a product name plus a generation cue or workflow artifact ("generate an oxo-flow workflow for X"), run-diagnosis wording, an attached `data_paths`/`samplesheet`, or an explicit `run_id` scope | The existing `PipelineGenAgent` loop: validated `.oxoflow` TOML plus `toml_content`, `rules`, and `dag` |
-| `chat` | Greetings/small talk, explanation questions ("What is FastQC?", "What is a pipeline?"), product questions ("What is oxo-flow?", "How do I install oxo-flow?"), meta-instructions ("Reply with the single word OK.") — i.e. no pipeline-generation intent | One plain-text completion; `message` carries the reply; **no** pipeline generation |
+| `pipeline` | Pipeline vocabulary (workflow/pipeline/rules/TOML/DAG, omics assays, file formats, tool names); a product name plus a workflow artifact or production cue ("generate an oxo-flow workflow for X"); an IMPERATIVE-SHAPED request leading with a production verb (build/create/design/generate/write/convert/translate/…) or carrying "for me"; run-diagnosis wording; an attached `data_paths`/`samplesheet`; or an explicit `run_id` scope | The existing `PipelineGenAgent` loop: validated `.oxoflow` TOML plus `toml_content`, `rules`, and `dag` |
+| `chat` | Greetings/small talk; any INTERROGATIVE-SHAPED turn that is not imperative-shaped — a trailing `?` or a leading what/why/how/where/who/is/are/does/can/explain/tell-me — including when it names the product or pipeline vocabulary; usage verbs (run/execute/update/edit/add/show) without a workflow artifact; meta-instructions ("Reply with the single word OK.") | One plain-text completion; `message` carries the reply; **no** pipeline generation |
 
-The bias is deliberately conservative: a message naming a workflow, an
-assay, a file format, or a tool routes to generation unless it is phrased
-as an explanation question. Two rules keep that bias from swallowing
-conversation about the product itself:
+The classifier's rules, in order:
 
 - A bare product name (`oxo-flow` / `oxoflow`) is NOT pipeline intent. It
   counts only when the same message also carries a workflow artifact
-  ("oxo-flow workflow") or an imperative generation cue (build/create/
-  generate/write/design, or "run a pipeline/workflow").
-- An interrogative turn that mentions the product (a question word —
-  what/why/how/where/who/is/are/does/can/… — or a trailing `?`) routes to
-  chat unless it carries an imperative generation cue. Thus "How do I
-  install oxo-flow?" and "In one sentence, what is oxo-flow?" are chat,
-  while "generate an oxo-flow workflow for X" is generation.
+  ("oxo-flow workflow") or a production cue (build/create/generate/write/
+  design/convert/translate, …). "run oxo-flow" and "I want to run
+  oxo-flow" are chat.
+- An interrogative-shaped turn is chat even when it mentions pipeline
+  vocabulary or the product, unless it is imperative-shaped. "What is a
+  pipeline?", "How do I build a pipeline?", "Can you explain how to build
+  a pipeline?", "Does oxo-flow update automatically?", and "Can oxo-flow
+  edit workflows?" are chat; "Build me a pipeline?", "generate an oxo-flow
+  workflow for X", and "Can you build a pipeline for me?" are generation
+  (leading production verb or explicit "for me").
+- Weak operational verbs — run, execute, update, edit, add, show — imply
+  generation only next to an actual workflow artifact AND outside an
+  interrogative shape: "run my samples" and "show me my data" are chat,
+  while "run my workflow" and "update my workflow" are generation.
 
 `context.data_paths` / `context.samplesheet`
 and a request-level `run_id` always force generation (data analysis and
 run diagnosis need the tool loop). `context.intent` is a pipeline label
 hint only — it never changes the route, so the SPA's page name cannot turn
-conversational turns into pipelines.
+conversational turns into pipelines. Run-diagnosis wording ("why did my run
+fail?") is checked before the interrogative override, because it needs the
+tool loop.
 
 ### `POST /api/chat/send/json` — response shapes
 

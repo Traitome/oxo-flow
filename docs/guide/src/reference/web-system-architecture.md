@@ -560,7 +560,7 @@ context carries the actionable text (e.g. `429` bodies carry
 | `DAG_EDIT_ERROR` | 400 | DAG edit command rejected (unknown operation, missing fields) |
 | `AUTH_REQUIRED` | 401 | Authentication required |
 | `AUTH_FAILED` | 401 | Invalid login credentials |
-| `TOKEN_EXPIRED` | 401 | A stored session token is past its expiry. A missing token answers `AUTH_REQUIRED`; an unknown/revoked token answers `INVALID_TOKEN` |
+| `TOKEN_EXPIRED` | 401 | Race-only: a session passes the storage lookup (`expires_at > now`) but crosses its expiry before the handler's comparison. An already-expired, unknown, or revoked token answers `INVALID_TOKEN` (the storage lookup filters it out); a missing token answers `AUTH_REQUIRED` |
 | `ACCESS_DENIED` | 403 | Permission denied |
 | `NOT_FOUND` | 404 | Resource not found |
 | `NO_UNDO` / `NO_REDO` | 404 | DAG edit history exists but the requested direction is exhausted |
