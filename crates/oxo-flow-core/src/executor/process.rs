@@ -5395,7 +5395,11 @@ async fn run_hook(
 /// arbitrary value map (`{config.*}`, run counters, `{workdir}`). Unknown
 /// keys stay literal so a typo is visible in the executed command.
 pub fn expand_placeholders(cmd: &str, values: &HashMap<String, String>) -> String {
-    super::expand_to_fixed_point(cmd, values, render_wildcard_value)
+    // Workflow-level hooks are shell commands too: mask `${...}` so a
+    // `{workdir}` inside a parameter expansion is never rewritten (R1).
+    super::placeholder_gate::map_shell_parameters(cmd, |masked| {
+        super::expand_to_fixed_point(masked, values, render_wildcard_value)
+    })
 }
 
 /// Execute a workflow-level terminal hook (`on_complete` / `on_error`) in
@@ -5483,13 +5487,25 @@ fn render_shell_command_inner(
     input_root: InputRoot<'_>,
     limits: crate::scheduler::ResourceLimits,
 ) -> String {
-    // Round-2 D4: `${...}` is shell-owned syntax. Mask it before the plain
-    // `replace` sequence below, or `{threads}` inside `${threads}` would be
-    // rewritten to `${4}` (and a `${q:-{sample}}` default rewritten too).
-    // The execution-time gate and W024 already skip these groups; the
-    // renderer now agrees.
-    let (mut expanded, shell_parameters) =
-        super::placeholder_gate::mask_shell_parameter_expansions(cmd);
+    // Round-2 D4 / round-3 R1: `${...}` is shell-owned syntax. Mask it
+    // before the plain `replace` sequence below, or `{threads}` inside
+    // `${threads}` would be rewritten to `${4}` (and a `${q:-{sample}}`
+    // default rewritten too). The execution-time gate and W024 already
+    // skip these groups; the renderer now agrees. `map_shell_parameters`
+    // is the same helper every config-time expansion uses.
+    super::placeholder_gate::map_shell_parameters(cmd, |cmd| {
+        render_shell_command_unmasked(cmd, rule, wildcard_values, input_root, limits)
+    })
+}
+
+fn render_shell_command_unmasked(
+    cmd: &str,
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    input_root: InputRoot<'_>,
+    limits: crate::scheduler::ResourceLimits,
+) -> String {
+    let mut expanded = cmd.to_string();
     // `{log}` resolves to the rule's log path with the same wildcard and
     // config expansion as every other path (W004's suggestion was unwired
     // before: `2> {log}` silently created a literal "{log}" file).
@@ -5647,7 +5663,7 @@ fn render_shell_command_inner(
             );
         });
     }
-    super::placeholder_gate::restore_shell_parameter_expansions(expanded, &shell_parameters)
+    expanded
 }
 
 /// Return the first `{bare_identifier}` token left in an expanded path
@@ -8711,6 +8727,37 @@ mod tests {
             render_shell_command("echo {a}", &rule, &values, limits),
             "echo x",
             "a real wildcard token outside a parameter expansion still renders"
+        );
+    }
+
+    #[test]
+    fn injected_sentinel_shapes_cannot_corrupt_parameter_masking() {
+        // Round-3 R3: the old mask used U+0001<index>U+0002 as its sentinel,
+        // which a TOML `\u0001`/`\u0002` escape can inject into the command.
+        // Restore order could then replace the later sentinel inside an
+        // earlier group. Such text must survive byte for byte, the bare
+        // token must still render, and no sentinel may leak.
+        let rule = Rule {
+            name: "sentinel-collision".to_string(),
+            resources: Resources {
+                threads: 4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 8,
+            memory_mb: 16_384,
+        };
+        let cmd = "echo \u{1}0\u{2} ${q:-\u{1}1\u{2}} \u{1}2\u{2} ${threads} {threads} \u{1}3\u{2}";
+        let rendered = render_shell_command(cmd, &rule, &HashMap::new(), limits);
+        assert_eq!(
+            rendered, "echo \u{1}0\u{2} ${q:-\u{1}1\u{2}} \u{1}2\u{2} ${threads} 4 \u{1}3\u{2}",
+            "injected control sequences and the shell group survive; the bare token still renders"
+        );
+        assert!(
+            !rendered.contains("__oxo_flow_shell_param_"),
+            "no masking sentinel may leak: {rendered:?}"
         );
     }
 

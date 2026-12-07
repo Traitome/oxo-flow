@@ -1894,15 +1894,25 @@ pub(crate) fn expand_rule_patterns(
 
 /// Expand a shell template with a wildcard combo, resolving both the bare
 /// `{name}` and namespaced `{values.name}` placeholder forms.
+///
+/// Fan-out expansion runs BEFORE the executor renderer, so it applies the
+/// same `${...}` mask: otherwise `{sample}` inside `${q:-{sample}}` would
+/// be baked at config time and the renderer's mask could never restore it
+/// (round-3 R1).
 pub(crate) fn expand_rule_shell(shell: &str, combo: &crate::wildcard::WildcardValues) -> String {
-    if crate::wildcard::has_wildcards(shell) || crate::wildcard::contains_values_namespace(shell) {
-        crate::wildcard::expand_values_namespace(
-            &crate::wildcard::expand_pattern(shell, combo).unwrap_or_else(|_| shell.to_string()),
-            combo,
-        )
-    } else {
-        shell.to_string()
-    }
+    crate::executor::placeholder_gate::map_shell_parameters(shell, |masked| {
+        if crate::wildcard::has_wildcards(masked)
+            || crate::wildcard::contains_values_namespace(masked)
+        {
+            crate::wildcard::expand_values_namespace(
+                &crate::wildcard::expand_pattern(masked, combo)
+                    .unwrap_or_else(|_| masked.to_string()),
+                combo,
+            )
+        } else {
+            masked.to_string()
+        }
+    })
 }
 
 /// Bake per-instance fan-out values into the free-text command fields

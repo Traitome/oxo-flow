@@ -2279,10 +2279,12 @@ the pool declaration through can keep the plain pair.
 **Shell `${...}` is not placeholder syntax**. Bash
 parameter expansion — `${#parts[@]}`, `${ch##*.clones_}`, `${config[x]}` —
 is never treated as an engine placeholder: validation skips the group and
-the renderer leaves it untouched. A shell variable named like a fan-out
-token therefore stays intact (`echo ${threads}` executes `${threads}`, not
-`${4}`), and a shell default keeps its braces (`${q:-{sample}}` reaches the
-shell as written). Only single-brace `{token}` forms from the table above
+both per-instance fan-out expansion and the executor renderer leave it
+untouched. A shell variable named like a fan-out token therefore stays
+intact (`echo ${threads}` executes `${threads}`, not `${4}`), and a shell
+default keeps its braces (`${q:-{sample}}` reaches the shell as written,
+even when `{sample}` is a bound fan-out value). Only single-brace
+`{token}` forms from the table above
 (and the fan-out vocabulary `{sample}`, `{group}`, `{pair_id}`,
 `{experiment}`, `{control}`, `{tumor}`, `{normal}`, `{chunks}`) are placeholders.
 Brace groups (`{ echo hi; }`), brace expansion (`{1..10}`, `{a,b}`), and
