@@ -1538,6 +1538,108 @@ async fn resumed_running_task_hides_the_preserved_attempt_evidence() {
     assert!(task.get("exit_code").is_none(), "{task}");
 }
 
+/// D2 residual: the checkpoint's in-flight set goes stale when the row is
+/// PAUSED (process stopped, checkpoint untouched) or TERMINAL (lease reaper
+/// finalized the row after a crash). Suppression must be gated on actual
+/// liveness: these rows render the last recorded attempt with its exit
+/// code, stderr, command, and timings, an honest state, and no "executing
+/// now" claim.
+#[tokio::test]
+async fn stale_in_flight_records_on_paused_and_terminal_rows_render_recorded_attempts() {
+    common::ensure_db().await;
+    let app = app();
+
+    for (run_id, row_status) in [
+        ("wes-stale-paused", "paused"),
+        ("wes-stale-terminal", "failed"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ck = CheckpointState::new();
+        ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+        ck.running.insert("re_S1".into());
+        ck.skipped_attempts.insert(
+            "re_S1".into(),
+            "preserved from an earlier invocation — not executed in this run".into(),
+        );
+        ck.rule_runs.insert(
+            "re_S1".into(),
+            RuleRunRecord {
+                status: Some("failed".into()),
+                exit_code: Some(4),
+                command: Some("OLD ATTEMPT command".into()),
+                started_at: chrono::DateTime::from_timestamp(10, 0),
+                finished_at: chrono::DateTime::from_timestamp(20, 0),
+                stderr_tail: Some("PREVIOUS-ATTEMPT-EVIDENCE".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+            .unwrap();
+        seed_run(
+            run_id,
+            row_status,
+            Some(tmp.path()),
+            Some("2026-01-01T00:00:00Z"),
+        )
+        .await;
+
+        let assert_recorded = |task: &Value, row_status: &str| {
+            assert_ne!(
+                task["state"], "RUNNING",
+                "a {row_status} row must not present the task as executing: {task}"
+            );
+            assert_eq!(
+                task["state"], "EXECUTOR_ERROR",
+                "the recorded failed attempt is the honest state: {task}"
+            );
+            assert_eq!(task["exit_code"], 4, "{task}");
+            assert_eq!(
+                task["stderr"],
+                Value::String("PREVIOUS-ATTEMPT-EVIDENCE".into()),
+                "{task}"
+            );
+            assert_eq!(
+                task["cmd"],
+                Value::Array(vec![Value::String("OLD ATTEMPT command".into())]),
+                "{task}"
+            );
+            assert!(task["start_time"].is_string(), "{task}");
+            assert!(task["end_time"].is_string(), "{task}");
+            let notes: String = task["system_logs"]
+                .as_array()
+                .expect("neutral note")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                notes.contains("predates the current invocation"),
+                "{row_status}: {notes}"
+            );
+            assert!(
+                !notes.contains("executing now") && !notes.contains("is executing"),
+                "a {row_status} row must not claim execution: {notes}"
+            );
+        };
+
+        // ListTasks renders the recorded attempt.
+        let (status, page) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let listed = page["task_logs"]
+            .as_array()
+            .expect("task_logs")
+            .iter()
+            .find(|task| task["id"] == "re_S1")
+            .unwrap_or_else(|| panic!("re_S1 must be listed: {page}"));
+        assert_recorded(listed, row_status);
+
+        // GetTask agrees with the list entry.
+        let (status, task) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks/re_S1")).await;
+        assert_eq!(status, StatusCode::OK, "{task}");
+        assert_recorded(&task, row_status);
+    }
+}
+
 /// `GetTask` returns one spec-shaped TaskLog (id/name required, Log fields,
 /// the additive per-rule state) and the documented structured 404s.
 #[tokio::test]

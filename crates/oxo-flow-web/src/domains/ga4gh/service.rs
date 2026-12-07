@@ -120,6 +120,32 @@ pub fn task_state(status: Option<NodeStatus>) -> WesState {
     status.map_or(WesState::Unknown, wes_state_for_node)
 }
 
+/// Map a recorded attempt's own outcome onto the WES state — the fallback
+/// for a `rule_runs` record the checkpoint's status sets do not account for,
+/// such as a stale in-flight entry after the run was paused or a terminal
+/// row was finalized by the lease reaper (neither touches the checkpoint).
+///
+/// The record's own terminal status is the evidence: `success → COMPLETE`,
+/// `failed`/`timed_out → EXECUTOR_ERROR`, `cancelled → CANCELED`, and the
+/// legacy exit-code-only shape maps by its code. A `running`/`pending`/absent
+/// outcome answers `UNKNOWN` — never a live-state claim from a stale record.
+#[must_use]
+pub fn record_state(record: &RuleRunRecord) -> WesState {
+    match record.status.as_deref() {
+        Some("success") => WesState::Complete,
+        Some("failed") | Some("timed_out") => WesState::ExecutorError,
+        Some("cancelled") => WesState::Canceled,
+        // "running"/"pending"/"skipped"/an unknown string: no terminal
+        // outcome to claim.
+        Some(_) => WesState::Unknown,
+        None => match record.exit_code {
+            Some(0) => WesState::Complete,
+            Some(_) => WesState::ExecutorError,
+            None => WesState::Unknown,
+        },
+    }
+}
+
 /// Map a checkpoint-derived per-rule status onto the WES state, resolving
 /// [`NodeStatus::Skipped`] from checkpoint evidence instead of pretending
 /// the rule succeeded.
@@ -137,6 +163,14 @@ pub fn task_state(status: Option<NodeStatus>) -> WesState {
 ///
 /// A genuine up-to-date resume completion derives `Success` and therefore
 /// maps to `COMPLETE` through the ordinary path.
+///
+/// With NO derived status, the rule is one the checkpoint's status sets do
+/// not account for (a stale in-flight entry after a pause or a reaped
+/// terminal row, or an inconsistent checkpoint): render the recorded
+/// attempt's own outcome through [`record_state`] — never a live-state
+/// claim. When the stale in-flight markers are present, a neutral note says
+/// the record predates the current invocation and is shown as recorded
+/// (never that the task is executing).
 #[must_use]
 pub fn task_state_with_evidence(
     status: Option<NodeStatus>,
@@ -171,7 +205,27 @@ pub fn task_state_with_evidence(
                 ),
             }
         }
-        other => (task_state(other), None),
+        Some(node) => (wes_state_for_node(node), None),
+        None => match checkpoint.rule_runs.get(rule) {
+            Some(record) => {
+                // The checkpoint's in-flight set is stale once the run is
+                // paused or terminal; the LAST RECORDED ATTEMPT is the
+                // evidence to render, with no claim that it is executing.
+                let note = if checkpoint.running.contains(rule)
+                    && checkpoint.skipped_attempts.contains_key(rule)
+                {
+                    Some(
+                        "the recorded attempt predates the current invocation; the run is not \
+                         executing, so the attempt is shown as recorded"
+                            .to_string(),
+                    )
+                } else {
+                    None
+                };
+                (record_state(record), note)
+            }
+            None => (WesState::Unknown, None),
+        },
     }
 }
 
@@ -185,9 +239,17 @@ pub fn task_state_with_evidence(
 /// cluster submit-time placeholder (`status == "running"`) is this
 /// invocation's own record even while the marker is still set, so it is not
 /// treated as preserved.
+///
+/// Suppression requires ACTUAL liveness: the run ROW must say `running`. The
+/// checkpoint's in-flight set goes stale when the user pauses a run (the row
+/// becomes `paused`, the process is stopped) or when the lease reaper
+/// finalizes a row after a server crash — neither touches the checkpoint, so
+/// a paused/terminal row must render the last recorded attempt instead of
+/// claiming the old attempt is executing now.
 #[must_use]
-pub fn record_is_preserved(checkpoint: &CheckpointState, rule: &str) -> bool {
-    checkpoint.running.contains(rule)
+pub fn record_is_preserved(checkpoint: &CheckpointState, rule: &str, run_status: &str) -> bool {
+    run_status == "running"
+        && checkpoint.running.contains(rule)
         && checkpoint.skipped_attempts.contains_key(rule)
         && checkpoint
             .rule_runs
@@ -1608,7 +1670,18 @@ mod tests {
                 ..RuleRunRecord::default()
             },
         );
-        assert!(record_is_preserved(&ck, "resumed_S1"));
+        assert!(record_is_preserved(&ck, "resumed_S1", "running"));
+
+        // Suppression requires ACTUAL liveness: the checkpoint's in-flight
+        // set is stale once the run row is paused or terminal (the process
+        // is stopped, or the lease reaper finalized the row) — the last
+        // recorded attempt must be rendered, not hidden as "executing now".
+        for stale_row in ["paused", "failed", "completed", "cancelled", "queued"] {
+            assert!(
+                !record_is_preserved(&ck, "resumed_S1", stale_row),
+                "a {stale_row} row must not suppress the recorded attempt"
+            );
+        }
 
         // A cluster submit-time placeholder is THIS invocation's record even
         // though the pass marker is still set.
@@ -1622,14 +1695,80 @@ mod tests {
         ck.running.insert("submitted_S1".into());
         ck.skipped_attempts
             .insert("submitted_S1".into(), "preserved".into());
-        assert!(!record_is_preserved(&ck, "submitted_S1"));
+        assert!(!record_is_preserved(&ck, "submitted_S1", "running"));
 
         // No marker / not in flight: ordinary current evidence.
-        assert!(!record_is_preserved(&ck, "other_S1"));
+        assert!(!record_is_preserved(&ck, "other_S1", "running"));
         ck.running.insert("fresh_S1".into());
         ck.rule_runs
             .insert("fresh_S1".into(), RuleRunRecord::default());
-        assert!(!record_is_preserved(&ck, "fresh_S1"));
+        assert!(!record_is_preserved(&ck, "fresh_S1", "running"));
+    }
+
+    /// A stale in-flight record on a PAUSED or terminal row renders the
+    /// recorded attempt's own outcome with a neutral note — never the live
+    /// "executing now" claim. `record_state` maps every recorded outcome.
+    #[test]
+    fn stale_in_flight_records_on_non_running_rows_render_recorded_outcomes() {
+        let mut ck = CheckpointState::new();
+        ck.running.insert("re_S1".into());
+        ck.skipped_attempts
+            .insert("re_S1".into(), "preserved".into());
+        ck.rule_runs.insert(
+            "re_S1".into(),
+            RuleRunRecord {
+                status: Some("failed".into()),
+                exit_code: Some(4),
+                stderr_tail: Some("PREVIOUS-ATTEMPT-EVIDENCE".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        for row in ["paused", "failed"] {
+            let (state, note) = task_state_with_evidence(None, &ck, "re_S1", row);
+            assert_eq!(
+                state,
+                WesState::ExecutorError,
+                "a recorded failure on a {row} row is EXECUTOR_ERROR, not a live state"
+            );
+            let note = note.expect("neutral preservation note");
+            assert!(
+                note.contains("predates the current invocation"),
+                "{row}: {note}"
+            );
+            assert!(
+                !note.contains("executing now") && !note.contains("is executing"),
+                "a {row} row must not claim the task is executing: {note}"
+            );
+        }
+
+        // Every recorded outcome maps honestly; a stale running placeholder
+        // never claims RUNNING.
+        let rec = |status: Option<&str>, exit: Option<i32>| RuleRunRecord {
+            status: status.map(str::to_string),
+            exit_code: exit,
+            ..RuleRunRecord::default()
+        };
+        assert_eq!(
+            record_state(&rec(Some("success"), Some(0))),
+            WesState::Complete
+        );
+        assert_eq!(
+            record_state(&rec(Some("failed"), Some(1))),
+            WesState::ExecutorError
+        );
+        assert_eq!(
+            record_state(&rec(Some("timed_out"), None)),
+            WesState::ExecutorError
+        );
+        assert_eq!(
+            record_state(&rec(Some("cancelled"), None)),
+            WesState::Canceled
+        );
+        assert_eq!(record_state(&rec(Some("skipped"), None)), WesState::Unknown);
+        assert_eq!(record_state(&rec(Some("running"), None)), WesState::Unknown);
+        assert_eq!(record_state(&rec(None, Some(0))), WesState::Complete);
+        assert_eq!(record_state(&rec(None, Some(3))), WesState::ExecutorError);
+        assert_eq!(record_state(&rec(None, None)), WesState::Unknown);
     }
 
     // -------------------------------------------------------- pagination

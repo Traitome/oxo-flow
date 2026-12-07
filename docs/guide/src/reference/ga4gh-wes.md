@@ -115,6 +115,12 @@ no `SKIPPED`, and neither `COMPLETE` nor `EXECUTOR_ERROR` is true), and abort
 collateral reports `SYSTEM_ERROR`; both add a `system_logs` note, and the
 abort note carries the engine's recorded `skip_reason` verbatim.
 
+A recorded attempt the checkpoint's status sets do not account for — a stale
+in-flight entry once the run row is paused or terminal, or an inconsistent
+checkpoint — renders that attempt's own outcome (`failed`/`timed_out` →
+`EXECUTOR_ERROR`, `success` → `COMPLETE`, `cancelled` → `CANCELED`), never a
+live-state claim and never `RUNNING` from a stale record.
+
 Five of the eleven spec values are **never emitted** from a RUN status the
 engine itself produced:
 
@@ -285,11 +291,16 @@ view, with two shapes worth naming:
 - The cluster path writes a submit-time `running` placeholder; it is listed
   as `RUNNING`.
 - A resumed / re-attempted rule keeps its PREVIOUS invocation's `rule_runs`
-  record while it executes. The task is listed with its current state
-  (`RUNNING`), but the preserved attempt's command, logs, timings, and exit
-  code are suppressed and a `system_logs` note says the record predates the
-  current invocation — an old attempt is never presented as current
-  evidence.
+  record while it executes. While the RUN ROW says `running`, the task is
+  listed with its current state (`RUNNING`), the preserved attempt's
+  command, logs, timings, and exit code are suppressed, and a `system_logs`
+  note says the record predates the current invocation — an old attempt is
+  never presented as current evidence. Suppression requires ACTUAL liveness:
+  once the row is `paused` or terminal (the process is stopped, or the lease
+  reaper finalized the row after a crash), the checkpoint's in-flight set is
+  stale, so the last recorded attempt is rendered instead — its own outcome
+  (`failed → EXECUTOR_ERROR`, `success → COMPLETE`, …), with a neutral note
+  and no "executing now" claim.
 
 A `when`-gated rule normally has no `rule_runs` record (only the
 `when_verdicts` marker), so it is not listed. An up-to-date resume completion
@@ -415,9 +426,12 @@ Consolidated for a conformance reviewer:
 - A `TaskLog` carries an additive `state`; `tes_uri` is omitted.
 - Tasks are recorded rule instances, not planned nodes: a `when`-gated rule
   is normally not listed, an up-to-date resume completion is listed as
-  `COMPLETE`, and a resumed / re-attempted running rule keeps its previous
-  invocation's record in the checkpoint but suppresses that attempt's
-  command, logs, timings, and exit code (state `RUNNING`, with a note).
+  `COMPLETE`, and a resumed / re-attempted rule keeps its previous
+  invocation's record in the checkpoint. While the run row is `running`
+  that attempt's command, logs, timings, and exit code are suppressed (state
+  `RUNNING`, with a note); on a `paused`/terminal row the last recorded
+  attempt is rendered with its own outcome and a neutral note, never as a
+  live execution.
 - The web `Skipped` bucket is not success: a `when`-gated task reports
   `UNKNOWN`, and fail-fast abort collateral reports `SYSTEM_ERROR` with the
   engine's recorded skip reason; neither is `COMPLETE`.

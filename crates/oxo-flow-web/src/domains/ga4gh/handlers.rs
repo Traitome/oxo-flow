@@ -438,7 +438,7 @@ pub async fn list_tasks_wes(
                     sidecar_workdir.as_deref(),
                     state,
                     note,
-                    service::record_is_preserved(&cp, id),
+                    service::record_is_preserved(&cp, id, &run_status),
                 ));
             }
             Ok(WesTaskListResponse {
@@ -515,7 +515,7 @@ pub async fn get_task_wes(
                 sidecar_workdir.as_deref(),
                 state,
                 note,
-                service::record_is_preserved(&cp, &task_for_closure),
+                service::record_is_preserved(&cp, &task_for_closure, &run_status),
             )))
         },
     )
