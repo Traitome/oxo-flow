@@ -565,8 +565,10 @@ async fn handle_status_inner(
     // no-run verdict (audit C12). Status follows its own documented failure
     // path: exit 1 with the CHECKPOINT envelope under --json.
     if !crate::commands::checkpoint_has_state(&state) {
+        // The exact shared sentence, with no command prefix: `wait` emits
+        // the identical wording (round-2 B4).
         anyhow::bail!(
-            "status: {}",
+            "{}",
             crate::commands::empty_checkpoint_message(&checkpoint_path)
         );
     }

@@ -337,9 +337,10 @@ document shape across `validate`, `lint`, `dry-run`, and `status`.
 A **zero-byte or whitespace-only** checkpoint is refused with the same
 `CHECKPOINT` envelope instead of reporting `Completed: 0` and exiting 0 — it
 is not a run that completed nothing, it is a file no run has written yet.
-The wording is shared with [`wait`](wait.md): `the checkpoint at '…' is
-empty — no run has written its state there` (`wait` keeps its documented
-no-run exit code `4`; `status` exits `1`).
+The wording is shared **verbatim** (the same sentence, no command prefix)
+with [`wait`](wait.md): `the checkpoint at '…' is empty — no run has
+written its state there` (`wait` keeps its documented no-run exit code `4`;
+`status` exits `1`).
 
 The read itself is stat-first and size-capped
 (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but is

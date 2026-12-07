@@ -385,10 +385,9 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
                 })
             );
         } else {
-            eprintln!(
-                "wait: {}",
-                crate::commands::empty_checkpoint_message(&checkpoint)
-            );
+            // The exact shared sentence, with no command prefix: `status`
+            // emits the identical wording (round-2 B4).
+            eprintln!("{}", crate::commands::empty_checkpoint_message(&checkpoint));
         }
         std::process::exit(EXIT_NO_RUN);
     }
@@ -449,9 +448,6 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
     }
 }
 
-/// Whether a checkpoint carries real run state (as opposed to a zero-byte
-/// pre-created file, which `load_from_file` tolerates as a default,
-/// issue #1078 R12).
 /// Report a run's `failed` status (exit 1). The status message names the
 /// top-level failure (a preflight refusal, for example); the checkpoint
 /// names the failed RULES when the run got that far.
