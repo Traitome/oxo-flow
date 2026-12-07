@@ -1,22 +1,24 @@
-//! Wire types of the GA4GH WES 1.1.0 surface (issue #1526, stage 1).
+//! Wire types of the GA4GH WES 1.1.0 surface (issue #1526, stages 1-2).
 //!
 //! The WES 1.1.0 schema's property names are the literal JSON wire names and
 //! they are SNAKE_CASE (`run_id`, `start_time`, `exit_code`,
-//! `next_page_token`, `workflow_type_versions`, …), so the structs here carry
-//! NO rename: the rust field names serialize verbatim as the spec spells
-//! them. The single exception is `documentation_url` — a field of the GA4GH
-//! DISCOVERY base schema (`Service`, service-info 1.0.0) that `ServiceInfo`
-//! extends, and that base spells camelCase (`documentationUrl`) — renamed
-//! per-field. The `State` enum's VALUES are SCREAMING_SNAKE_CASE. Stage 1
-//! implements the six core run operations (`GetServiceInfo`, `ListRuns`,
-//! `RunWorkflow`, `GetRunLog`, `GetRunStatus`, `CancelRun`);
-//! `ListTasks`/`GetTask` are stage 2 and their shapes are deliberately
-//! absent.
+//! `next_page_token`, `task_logs`, `workflow_type_versions`, …), so the
+//! structs here carry NO rename: the rust field names serialize verbatim as
+//! the spec spells them. The single exception is `documentation_url` — a
+//! field of the GA4GH DISCOVERY base schema (`Service`, service-info 1.0.0)
+//! that `ServiceInfo` extends, and that base spells camelCase
+//! (`documentationUrl`) — renamed per-field. The `State` enum's VALUES are
+//! SCREAMING_SNAKE_CASE. All eight 1.1.0 operations are implemented:
+//! `GetServiceInfo`, `ListRuns`, `RunWorkflow`, `GetRunLog`, `GetRunStatus`,
+//! `ListTasks`, `GetTask`, `CancelRun`.
 //!
-//! Honesty boundary: this surface is a PARTIAL WES 1.1.0 implementation.
-//! The state mapping never emits `UNKNOWN`, `SYSTEM_ERROR`, `CANCELING`, or
+//! Honesty boundary: implementing all eight operations is NOT a claim of
+//! GA4GH conformance (no official conformance suite exists). The run-state
+//! mapping never emits `UNKNOWN`, `SYSTEM_ERROR`, `CANCELING`, or
 //! `PREEMPTED` for a status the engine itself produced — see
-//! [`crate::domains::ga4gh::service::wes_state`].
+//! [`crate::domains::ga4gh::service::wes_state`]. The per-task state mapping
+//! (an additive `state` field on `TaskLog`, whose spec shape carries none)
+//! is [`crate::domains::ga4gh::service::wes_state_for_node`].
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -71,7 +73,7 @@ pub struct WesRunStatus {
 /// recommended item type over the deprecated bare `RunStatus`): identity,
 /// state, and the run's wall-clock window when the row records one. `tags` is
 /// required by the schema and always empty here: WES client tags are not
-/// persisted in stage 1 (documented in `docs/guide/src/reference/ga4gh-wes.md`).
+/// persisted (documented in `docs/guide/src/reference/ga4gh-wes.md`).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct WesRunSummary {
     pub run_id: String,
@@ -139,8 +141,8 @@ pub struct WesLog {
 }
 
 /// The echoed WES `RunRequest` inside `GetRunLog`'s response. Fields the
-/// stage-1 mapping does not consume (`tags`, `workflow_engine_parameters`)
-/// are echoed as parsed — echoed honestly as empty, never fabricated.
+/// mapping does not consume (`tags`, `workflow_engine_parameters`) are
+/// echoed as parsed — echoed honestly as empty, never fabricated.
 #[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
 pub struct WesRunRequestEcho {
     pub workflow_url: String,
@@ -157,9 +159,83 @@ pub struct WesRunRequestEcho {
     pub workflow_engine_parameters: Option<BTreeMap<String, String>>,
 }
 
-/// `GET /ga4gh/wes/v1/runs/{run_id}` — the WES `RunLog`. `task_logs` /
-/// `task_logs_url` are stage 2 and deliberately absent; `outputs` is omitted
-/// because stage 1 has no honest run-level output projection yet.
+/// One recorded output file in the run-level `outputs` projection,
+/// projected from the checkpoint's `output_manifests` (issue #1426).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct WesOutputEntry {
+    /// Workdir-relative path after config/wildcard expansion — the same
+    /// expanded key the checkpoint's output manifest records.
+    pub path: String,
+    /// File size in bytes as recorded at completion time.
+    pub size: u64,
+    /// `sha256:<hex>` when the engine recorded one. Absent for outputs the
+    /// engine did not hash (larger than the configured cap, a directory, or
+    /// a special file) — unknown is never fabricated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+/// One task of `ListTasks`/`GetTask` — the WES `TaskLog` message: the `Log`
+/// fields plus the spec-required `id`/`name` and optional `system_logs`.
+///
+/// `state` is a documented BEYOND-SPEC additive field: the 1.1.0 `TaskLog`
+/// schema carries no state (it is the task's log, not its status), so this
+/// extension is additive and spec clients ignore it. It is the per-rule
+/// mapping documented in `docs/guide/src/reference/ga4gh-wes.md`.
+/// `tes_uri` is omitted outright — this engine has no TES backend, so there
+/// is no extended task definition to point at.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct WesTaskLog {
+    /// The task id: the checkpoint's rule-instance key (e.g. `align_S1`),
+    /// stable for the lifetime of the checkpoint.
+    pub id: String,
+    /// The task's name. The checkpoint persists no separate per-instance
+    /// display name, so this is the rule-instance key verbatim (same value
+    /// as `id`) — an honest identity, never a derived guess.
+    pub name: String,
+    /// Per-rule WES state (beyond-spec additive field).
+    pub state: WesState,
+    /// The expanded command that was executed, as a one-element command
+    /// vector (the engine records a shell command string).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_time: Option<String>,
+    /// The recorded stdout evidence. Like stage 1's run log, this carries
+    /// the resolved text rather than a URL (documented deviation from the
+    /// spec's URL-typed `Log.stdout`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    /// The recorded stderr evidence; see [`Self::stdout`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
+    /// The attempt's recorded exit code; absent when none was recorded
+    /// (never fabricated as 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Honest degradation notes: present only when a referenced stream
+    /// sidecar could not be trusted and the inline excerpt was shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_logs: Option<Vec<String>>,
+}
+
+/// `GET /ga4gh/wes/v1/runs/{run_id}/tasks` — the WES `TaskListResponse`:
+/// one page of task logs plus the opaque continuation token. An EMPTY
+/// string means "no more pages" (the spec's convention).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct WesTaskListResponse {
+    pub task_logs: Vec<WesTaskLog>,
+    pub next_page_token: String,
+}
+
+/// `GET /ga4gh/wes/v1/runs/{run_id}` — the WES `RunLog`. `task_logs_url`
+/// points at the paginated task list; the deprecated unbounded `task_logs`
+/// array is deliberately omitted (documented deviation — the spec itself
+/// directs clients to `task_logs_url`). `outputs` is the recorded
+/// per-rule output manifest projection and is absent when the checkpoint
+/// records none.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct WesRunLog {
     pub run_id: String,
@@ -168,6 +244,15 @@ pub struct WesRunLog {
     pub request: Option<WesRunRequestEcho>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_log: Option<WesLog>,
+    /// Path of the task list operation (resolved against the service
+    /// origin) — always present: the operation answers 200 (an empty page)
+    /// for every owned run, including a run with no checkpoint yet.
+    pub task_logs_url: String,
+    /// Recorded output manifests keyed by rule instance. Absent entirely
+    /// when the checkpoint records no manifests — never an empty object
+    /// claiming the workflow produced no outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<BTreeMap<String, Vec<WesOutputEntry>>>,
 }
 
 /// `service-info` type block (GA4GH discovery `ServiceType`).
@@ -392,6 +477,78 @@ mod tests {
         assert!(
             serde_json::from_value::<WesState>(serde_json::Value::String("COMPLETE ".into()))
                 .is_err()
+        );
+    }
+
+    /// Stage 2 wire names: `TaskListResponse` spells its array `task_logs`
+    /// (NOT `tasks`), a `TaskLog` carries the spec-required `id`/`name` plus
+    /// the `Log` field names, and `RunLog` gains `task_logs_url`/`outputs`
+    /// with the spec's snake_case spelling.
+    #[test]
+    fn task_wire_field_names_match_the_wes_schema() {
+        let task = WesTaskLog {
+            id: "align_S1".into(),
+            name: "align_S1".into(),
+            state: WesState::Complete,
+            cmd: Some(vec!["align qc.txt".into()]),
+            start_time: Some("t".into()),
+            end_time: Some("u".into()),
+            stdout: Some("out".into()),
+            stderr: Some("err".into()),
+            exit_code: Some(0),
+            system_logs: None,
+        };
+        let doc = serde_json::to_value(&task).unwrap();
+        for key in [
+            "id",
+            "name",
+            "state",
+            "cmd",
+            "start_time",
+            "end_time",
+            "stdout",
+            "stderr",
+            "exit_code",
+        ] {
+            assert!(doc.get(key).is_some(), "TaskLog must carry {key}: {doc}");
+        }
+        for wrong in ["startTime", "endTime", "exitCode", "systemLogs"] {
+            assert!(doc.get(wrong).is_none(), "camelCase {wrong} leaked: {doc}");
+        }
+        assert!(
+            doc.get("system_logs").is_none(),
+            "an absent note list must be absent, not null: {doc}"
+        );
+
+        let page = WesTaskListResponse {
+            task_logs: vec![task],
+            next_page_token: String::new(),
+        };
+        let doc = serde_json::to_value(&page).unwrap();
+        assert!(doc.get("task_logs").is_some(), "{doc}");
+        assert!(doc.get("next_page_token").is_some(), "{doc}");
+        assert!(
+            doc.get("tasks").is_none() && doc.get("nextPageToken").is_none(),
+            "the spec's array is task_logs, never tasks: {doc}"
+        );
+
+        let run_log = WesRunLog {
+            run_id: "r".into(),
+            state: WesState::Running,
+            request: None,
+            run_log: None,
+            task_logs_url: "/ga4gh/wes/v1/runs/r/tasks".into(),
+            outputs: None,
+        };
+        let doc = serde_json::to_value(&run_log).unwrap();
+        assert!(doc.get("task_logs_url").is_some(), "{doc}");
+        assert!(
+            doc.get("outputs").is_none(),
+            "absent outputs must be omitted, not null/empty: {doc}"
+        );
+        assert!(
+            doc.get("taskLogsUrl").is_none(),
+            "camelCase taskLogsUrl leaked: {doc}"
         );
     }
 }

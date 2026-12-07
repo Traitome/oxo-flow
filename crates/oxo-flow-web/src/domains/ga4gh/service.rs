@@ -1,18 +1,22 @@
-//! Pure logic of the GA4GH WES stage-1 surface.
+//! Pure logic of the GA4GH WES 1.1.0 surface (stages 1-2).
 //!
 //! Everything here is a projection of data the engine already produced —
-//! state mapping, request translation onto the existing create-run contract,
-//! and the run-level log aggregation over the checkpoint's `rule_runs`
-//! records. No business logic is invented: the WES handler delegates run
-//! creation to the SAME `create_run` handler the SPA uses, so admission
-//! (`claim_run_row`), quota, rate limiting, staging, and the spawned CLI
-//! pipeline are byte-identical.
+//! state mapping (run-level and per-task), request translation onto the
+//! existing create-run contract, the run-level log aggregation, the
+//! per-task log projection, task pagination, and the recorded output
+//! manifest projection. No business logic is invented: the WES handler
+//! delegates run creation to the SAME `create_run` handler the SPA uses, so
+//! admission (`claim_run_row`), quota, rate limiting, staging, and the
+//! spawned CLI pipeline are byte-identical.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::domains::execution::types::RunStatus;
-use crate::domains::ga4gh::types::{StreamEvidence, WesRunRequestEcho, WesState};
+use crate::domains::execution::types::{NodeStatus, RunStatus};
+use crate::domains::ga4gh::types::{
+    StreamEvidence, WesOutputEntry, WesRunRequestEcho, WesState, WesTaskLog,
+};
+use oxo_flow_core::executor::CheckpointState;
 use oxo_flow_core::executor::checkpoint::RuleRunRecord;
 use oxo_flow_core::executor::rule_logs::{self, FullTail};
 
@@ -71,6 +75,145 @@ pub fn wes_state_from_row_status(raw: &str) -> WesState {
         Ok(status) => wes_state(status),
         Err(_) => WesState::Unknown,
     }
+}
+
+/// THE per-rule state mapping: the web's [`NodeStatus`] → the WES `State`
+/// enum as one `#[must_use]` function, exhaustive over the enum by
+/// construction (adding a `NodeStatus` variant fails to compile here instead
+/// of silently misreporting). Documented contract:
+///
+/// - `Pending → QUEUED`, `Running → RUNNING`, `Success → COMPLETE`,
+///   `Failed → EXECUTOR_ERROR`, `Cancelled → CANCELED`
+/// - `Skipped → COMPLETE`: the engine's skip is a satisfied terminal
+///   outcome (a `when` gate that did not fire, or an up-to-date resume
+///   completion), never a failure; WES has no `SKIPPED` value, so
+///   `COMPLETE` is the honest terminal-success bucket. Documented
+///   deviation.
+/// - `UNKNOWN` / `INITIALIZING` / `PAUSED` / `SYSTEM_ERROR` / `CANCELING` /
+///   `PREEMPTED` are never emitted from a per-rule status: the engine has
+///   no per-task initializing/pausing/preempting phase, a system-level
+///   failure surfaces as `failed` (hence `EXECUTOR_ERROR`), and cancellation
+///   is persisted as a single terminal write (no observable `CANCELING`
+///   window). `UNKNOWN` is produced only by [`task_state`] for a record the
+///   checkpoint's own status sets do not account for (an inconsistent or
+///   forward-compatible checkpoint — never a fabrication).
+#[must_use]
+pub fn wes_state_for_node(status: NodeStatus) -> WesState {
+    match status {
+        NodeStatus::Pending => WesState::Queued,
+        NodeStatus::Running => WesState::Running,
+        NodeStatus::Success => WesState::Complete,
+        NodeStatus::Failed => WesState::ExecutorError,
+        NodeStatus::Cancelled => WesState::Canceled,
+        NodeStatus::Skipped => WesState::Complete,
+    }
+}
+
+/// Map a checkpoint-derived per-rule status onto the WES state. A
+/// `rule_runs` record whose rule the checkpoint's status sets do not
+/// account for answers `UNKNOWN` (the spec's designed safe default) — never
+/// a guessed `COMPLETE`.
+#[must_use]
+pub fn task_state(status: Option<NodeStatus>) -> WesState {
+    status.map_or(WesState::Unknown, wes_state_for_node)
+}
+
+/// Prefix of the opaque `ListTasks` continuation token. The payload is the
+/// last task id served, hex-encoded so an arbitrary rule-instance name
+/// (spaces, `:`, `/`, non-ASCII) survives query-string transport; the
+/// scheme is versioned so a future encoding change is distinguishable.
+const TASK_PAGE_TOKEN_PREFIX: &str = "t1:";
+
+/// Encode the opaque continuation token for a task page: the last task id
+/// served, hex-encoded under the versioned prefix. Stable and deterministic
+/// — the same page always mints the same token.
+#[must_use]
+pub fn encode_task_page_token(last_task_id: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(TASK_PAGE_TOKEN_PREFIX.len() + last_task_id.len() * 2);
+    out.push_str(TASK_PAGE_TOKEN_PREFIX);
+    for byte in last_task_id.as_bytes() {
+        // Writing into a String cannot fail.
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Decode a `ListTasks` `page_token` into the last task id of the previous
+/// page. An absent or empty token starts at the first page (`Ok(None)`); a
+/// token this server did not mint is a structured `INVALID_PAGE_TOKEN`
+/// (400), never silently treated as "first page" (which would loop a
+/// client forever on a typo).
+pub fn decode_task_page_token(raw: Option<&str>) -> Result<Option<String>, WesFieldError> {
+    let Some(raw) = raw.map(str::trim).filter(|token| !token.is_empty()) else {
+        return Ok(None);
+    };
+    let invalid = |detail: &str| {
+        WesFieldError::new(
+            "INVALID_PAGE_TOKEN",
+            format!("page_token '{raw}' is not a task-list continuation token this server minted ({detail})"),
+        )
+        .with_suggestion(
+            "Pass the next_page_token value from the previous ListTasks response verbatim; \
+             an absent or empty token starts at the first page.",
+        )
+    };
+    let Some(hex) = raw.strip_prefix(TASK_PAGE_TOKEN_PREFIX) else {
+        return Err(invalid("unrecognized token scheme"));
+    };
+    if hex.is_empty() {
+        return Err(invalid("empty token payload"));
+    }
+    if hex.len() % 2 != 0 {
+        return Err(invalid("odd-length hex payload"));
+    }
+    let mut bytes = Vec::with_capacity(hex.len() / 2);
+    let chars: Vec<char> = hex.chars().collect();
+    for pair in chars.chunks(2) {
+        let hi = pair[0].to_digit(16);
+        let lo = pair.get(1).and_then(|c| c.to_digit(16));
+        match (hi, lo) {
+            (Some(hi), Some(lo)) => bytes.push((hi * 16 + lo) as u8),
+            _ => return Err(invalid("non-hex payload")),
+        }
+    }
+    let id = String::from_utf8(bytes).map_err(|_| invalid("payload is not UTF-8"))?;
+    Ok(Some(id))
+}
+
+/// Slice one page of task ids in the checkpoint's stable key order
+/// (ascending `rule_runs` key — the ordering `ListTasks` promises). `after`
+/// is the last id of the previous page (exclusive); the returned token is
+/// `None` when this page is the last. A `page_size` of 0 is treated as 1
+/// (the handler clamps anyway).
+#[must_use]
+pub fn paginate_task_ids<'a, I>(
+    ids: I,
+    after: Option<&str>,
+    page_size: usize,
+) -> (Vec<&'a str>, Option<String>)
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let page_size = page_size.max(1);
+    let mut selected: Vec<&'a str> = Vec::new();
+    let mut more = false;
+    for id in ids {
+        if after.is_some_and(|cursor| id <= cursor) {
+            continue;
+        }
+        if selected.len() == page_size {
+            more = true;
+            break;
+        }
+        selected.push(id);
+    }
+    let next = if more {
+        selected.last().copied().map(encode_task_page_token)
+    } else {
+        None
+    };
+    (selected, next)
 }
 
 /// One rejected WES run request, carrying the house structured-error fields.
@@ -145,7 +288,7 @@ pub struct TranslatedRun {
 ///   the same hardened include path the SPA uses (`INVALID_INCLUDE_PATH` —
 ///   no absolute paths, no `..`, no `workflow.oxoflow` key).
 /// - `tags` / `workflow_engine_parameters` are shape-validated but not
-///   persisted in stage 1 (explicitly documented non-behavior).
+///   persisted (explicitly documented non-behavior).
 pub fn translate_run_request(mut fields: WesRunFields) -> Result<TranslatedRun, WesFieldError> {
     let workflow_type = fields
         .workflow_type
@@ -328,8 +471,8 @@ struct ParsedParams {
     overrides: Vec<String>,
 }
 
-/// `workflow_params` is REQUIRED by this stage-1 mapping (the issue's
-/// acceptance names it explicitly) and must be a JSON object of scalars.
+/// `workflow_params` is REQUIRED by this mapping (the issue's acceptance
+/// names it explicitly) and must be a JSON object of scalars.
 /// Values are stringified exactly as JSON renders them — strings verbatim,
 /// numbers and booleans via their JSON text — because the engine's
 /// `[config]` overrides are typed strings the CLI validates against the
@@ -585,6 +728,112 @@ pub fn run_exit_code(
     }
 }
 
+/// Format a checkpoint timestamp the way the WES spec spells ISO 8601
+/// (`%Y-%m-%dT%H:%M:%SZ`): second precision, `Z` suffix.
+fn wes_timestamp(ts: chrono::DateTime<chrono::Utc>) -> String {
+    ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// Build the WES `TaskLog` for one checkpoint rule record.
+///
+/// Reuse, never retype: stdout/stderr resolve through
+/// [`resolve_stream_evidence`] — the SAME OPT-02 gated reader the run-level
+/// log uses (stat-first regular file + exact recorded length,
+/// no-follow semantics). A missing/truncated/oversized/FIFO sidecar
+/// degrades to the inline excerpt AND adds a `system_logs` note; nothing
+/// recorded stays absent (never an empty success). `exit_code` is the
+/// record's own value, absent when the engine recorded none (never
+/// fabricated as 0). `state` comes from the shared per-rule mapping.
+#[must_use]
+pub fn build_task_log(
+    task_id: &str,
+    record: &RuleRunRecord,
+    sidecar_workdir: Option<&Path>,
+    state: WesState,
+) -> WesTaskLog {
+    let stderr = resolve_stream_evidence(
+        sidecar_workdir,
+        record.stderr_tail.as_deref(),
+        record.stderr_tail_sidecar.as_deref(),
+        record.stderr_tail_sidecar_bytes,
+    );
+    let stdout = resolve_stream_evidence(
+        sidecar_workdir,
+        record.stdout_tail.as_deref(),
+        record.stdout_tail_sidecar.as_deref(),
+        record.stdout_tail_sidecar_bytes,
+    );
+    let mut system_logs = Vec::new();
+    if stderr.degraded {
+        system_logs.push(format!(
+            "the recorded full stderr tail of task '{task_id}' could not be read (the \
+             sidecar is missing, truncated, oversized, or not a regular file); the inline \
+             excerpt is shown instead"
+        ));
+    }
+    if stdout.degraded {
+        system_logs.push(format!(
+            "the recorded full stdout tail of task '{task_id}' could not be read (the \
+             sidecar is missing, truncated, oversized, or not a regular file); the inline \
+             excerpt is shown instead"
+        ));
+    }
+    WesTaskLog {
+        id: task_id.to_string(),
+        // The checkpoint persists no separate display name for an expanded
+        // instance; the instance key IS the engine's task name.
+        name: task_id.to_string(),
+        state,
+        cmd: record.command.clone().map(|command| vec![command]),
+        start_time: record.started_at.map(wes_timestamp),
+        end_time: record.finished_at.map(wes_timestamp),
+        stdout: stdout.text,
+        stderr: stderr.text,
+        exit_code: record.exit_code,
+        system_logs: if system_logs.is_empty() {
+            None
+        } else {
+            Some(system_logs)
+        },
+    }
+}
+
+/// Project the checkpoint's recorded output manifests onto the WES
+/// `RunLog.outputs` object (the spec leaves the object's shape
+/// implementation-defined).
+///
+/// `None` when the checkpoint records no manifests (a legacy checkpoint, or
+/// a run that produced no recorded outputs) — never `{}`, which would claim
+/// the workflow produced no outputs. Entries are reported exactly as
+/// recorded: a missing `sha256` stays absent, and file existence is NOT
+/// re-checked here (that is `provenance verify`'s job, not the log
+/// endpoint's).
+#[must_use]
+pub fn project_outputs(
+    checkpoint: &CheckpointState,
+) -> Option<BTreeMap<String, Vec<WesOutputEntry>>> {
+    if checkpoint.output_manifests.is_empty() {
+        return None;
+    }
+    Some(
+        checkpoint
+            .output_manifests
+            .iter()
+            .map(|(rule, entries)| {
+                let projected = entries
+                    .iter()
+                    .map(|entry| WesOutputEntry {
+                        path: entry.path.clone(),
+                        size: entry.size,
+                        sha256: entry.sha256.clone(),
+                    })
+                    .collect();
+                (rule.clone(), projected)
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,7 +858,7 @@ mod tests {
         for (core, wes) in &table {
             assert_eq!(wes_state(core.clone()), *wes, "{core:?} must map to {wes}");
         }
-        // The four never-emitted states stay unreachable from the six core
+        // The five never-emitted states stay unreachable from the six core
         // statuses.
         for (core, _) in &table {
             assert!(
@@ -1090,5 +1339,246 @@ mod tests {
             .expect("load");
         let picked = select_run_log_node(&loaded.rule_runs).expect("pick");
         assert_eq!(picked.instance, "align_S1");
+    }
+
+    // ------------------------------------------------- per-task states
+
+    /// THE per-rule mapping table: every variant of `NodeStatus`, mapped and
+    /// asserted — the complete domain, not an example. The exhaustive
+    /// `match` makes a future variant a compile error; this test pins the
+    /// VALUES.
+    #[test]
+    fn node_state_mapping_covers_every_node_status_variant() {
+        let table = [
+            (NodeStatus::Pending, WesState::Queued),
+            (NodeStatus::Running, WesState::Running),
+            (NodeStatus::Success, WesState::Complete),
+            (NodeStatus::Failed, WesState::ExecutorError),
+            (NodeStatus::Cancelled, WesState::Canceled),
+            // WES has no SKIPPED: a skip is the engine's satisfied terminal
+            // outcome, never a failure.
+            (NodeStatus::Skipped, WesState::Complete),
+        ];
+        for (node, wes) in &table {
+            assert_eq!(
+                wes_state_for_node(node.clone()),
+                *wes,
+                "{node:?} must map to {wes}"
+            );
+        }
+        // The never-emitted states stay unreachable from every per-rule
+        // status (UNKNOWN is only the missing-evidence answer below).
+        for (node, _) in &table {
+            assert!(
+                !matches!(
+                    wes_state_for_node(node.clone()),
+                    WesState::Unknown
+                        | WesState::Initializing
+                        | WesState::Paused
+                        | WesState::SystemError
+                        | WesState::Canceling
+                        | WesState::Preempted
+                ),
+                "{node:?} must never map to a never-emitted state"
+            );
+        }
+        assert_eq!(task_state(None), WesState::Unknown);
+        assert_eq!(task_state(Some(NodeStatus::Success)), WesState::Complete);
+    }
+
+    // -------------------------------------------------------- pagination
+
+    /// The token is opaque but decodable by this server alone; every
+    /// payload shape an instance name can take survives the round trip, and
+    /// a token this server did not mint is a structured rejection (never a
+    /// silent first-page restart).
+    #[test]
+    fn task_page_tokens_round_trip_and_reject_foreign_tokens() {
+        for id in [
+            "a",
+            "align_S1",
+            "trim:fastq_S1",
+            "样本_S1",
+            "with space / slash",
+        ] {
+            let token = encode_task_page_token(id);
+            assert!(token.starts_with("t1:"), "{token}");
+            assert_eq!(
+                decode_task_page_token(Some(&token))
+                    .expect("minted token decodes")
+                    .as_deref(),
+                Some(id),
+                "{token}"
+            );
+            assert_eq!(
+                decode_task_page_token(Some(&format!(" {token} ")))
+                    .expect("surrounding whitespace is trimmed")
+                    .as_deref(),
+                Some(id)
+            );
+        }
+        assert_eq!(decode_task_page_token(None).unwrap(), None);
+        assert_eq!(decode_task_page_token(Some("")).unwrap(), None);
+        assert_eq!(decode_task_page_token(Some("   ")).unwrap(), None);
+        for bad in [
+            "garbage", "t1", "t1:", "t1:abc", "t1:zz", "t2:61",
+            "t1:ff", // valid hex, invalid UTF-8
+        ] {
+            let err = decode_task_page_token(Some(bad)).expect_err(bad);
+            assert_eq!(err.code, "INVALID_PAGE_TOKEN", "{bad}");
+            assert!(err.suggestion.is_some(), "{bad}");
+        }
+    }
+
+    /// Pagination walks the stable key order exactly once, honours the
+    /// exclusive cursor, clamps a zero page size, and terminates with no
+    /// token.
+    #[test]
+    fn task_pagination_is_stable_complete_and_exclusive() {
+        let ids = ["alpha_S1", "beta_S1", "delta_S1", "gamma_S1", "omega_S1"];
+        let (page1, token1) = paginate_task_ids(ids, None, 2);
+        assert_eq!(page1, ["alpha_S1", "beta_S1"]);
+        let token1 = token1.expect("more pages remain");
+        assert_eq!(
+            decode_task_page_token(Some(&token1)).unwrap().as_deref(),
+            Some("beta_S1"),
+            "the token names the last id served"
+        );
+
+        let (page2, token2) = paginate_task_ids(ids, Some("beta_S1"), 2);
+        assert_eq!(page2, ["delta_S1", "gamma_S1"]);
+        assert!(token2.is_some(), "the last fixture has not been served");
+
+        let (page3, token3) = paginate_task_ids(ids, Some("gamma_S1"), 2);
+        assert_eq!(page3, ["omega_S1"]);
+        assert!(token3.is_none(), "the walk terminates");
+
+        // A cursor from outside the set is still exclusive, not a reset.
+        let (unknown_cursor, _) = paginate_task_ids(ids, Some("aaa"), 10);
+        assert_eq!(unknown_cursor, ids);
+        let (empty, token) = paginate_task_ids(ids, Some("zzz"), 2);
+        assert!(empty.is_empty(), "past-the-end answers an empty page");
+        assert!(token.is_none());
+
+        // page_size 0 behaves as 1 rather than looping forever.
+        let (one, _) = paginate_task_ids(ids, None, 0);
+        assert_eq!(one, ["alpha_S1"]);
+    }
+
+    // ---------------------------------------------- task logs / outputs
+
+    #[test]
+    fn task_log_reads_the_shared_sidecar_reader_and_never_fabricates() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let rel = rule_logs::sidecar_rel_path("align_S1", rule_logs::SidecarStream::Stderr);
+        let path = tmp.path().join(&rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        let full = "the full recorded tail\n";
+        std::fs::write(&path, full).expect("sidecar");
+
+        let record = RuleRunRecord {
+            status: Some("failed".into()),
+            exit_code: Some(1),
+            command: Some("align in > out".into()),
+            started_at: chrono::DateTime::from_timestamp(10, 0),
+            finished_at: chrono::DateTime::from_timestamp(20, 0),
+            stderr_tail: Some("inline excerpt".into()),
+            stderr_tail_sidecar: Some(rel.clone()),
+            stderr_tail_sidecar_bytes: Some(full.len() as u64),
+            ..RuleRunRecord::default()
+        };
+        let log = build_task_log(
+            "align_S1",
+            &record,
+            Some(tmp.path()),
+            WesState::ExecutorError,
+        );
+        assert_eq!(log.id, "align_S1");
+        assert_eq!(log.name, "align_S1", "name is the instance key verbatim");
+        assert_eq!(log.state, WesState::ExecutorError);
+        assert_eq!(log.stderr.as_deref(), Some(full));
+        assert_eq!(log.stdout, None, "nothing recorded is absent, never empty");
+        assert_eq!(log.exit_code, Some(1));
+        assert_eq!(log.cmd, Some(vec!["align in > out".to_string()]));
+        assert_eq!(log.start_time.as_deref(), Some("1970-01-01T00:00:10Z"));
+        assert_eq!(log.end_time.as_deref(), Some("1970-01-01T00:00:20Z"));
+        assert!(log.system_logs.is_none());
+
+        // Truncated behind the checkpoint's back: excerpt + an explicit
+        // note, never the untrusted partial bytes.
+        std::fs::write(&path, "short").expect("truncate");
+        let degraded = build_task_log(
+            "align_S1",
+            &record,
+            Some(tmp.path()),
+            WesState::ExecutorError,
+        );
+        assert_eq!(degraded.stderr.as_deref(), Some("inline excerpt"));
+        let notes = degraded.system_logs.expect("degradation note");
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("could not be read"), "{notes:?}");
+        assert!(notes[0].contains("align_S1"), "{notes:?}");
+
+        // Missing sidecar: the same unknown verdict, never an empty stream.
+        std::fs::remove_file(&path).expect("remove sidecar");
+        let missing = build_task_log(
+            "align_S1",
+            &record,
+            Some(tmp.path()),
+            WesState::ExecutorError,
+        );
+        assert_eq!(missing.stderr.as_deref(), Some("inline excerpt"));
+        assert!(
+            missing
+                .system_logs
+                .as_deref()
+                .is_some_and(|notes| notes[0].contains("could not be read"))
+        );
+
+        // Foreign reference with no derivable workdir: untrusted outright
+        // (the same verdict the CLI report renders for this shape).
+        let foreign = build_task_log("align_S1", &record, None, WesState::ExecutorError);
+        assert_eq!(foreign.stderr.as_deref(), Some("inline excerpt"));
+        assert!(foreign.system_logs.is_some());
+    }
+
+    /// The output projection is the checkpoint's recorded manifest, exactly:
+    /// absent when nothing was recorded, and a missing hash stays absent.
+    #[test]
+    fn outputs_projection_reports_recorded_manifests_only() {
+        use oxo_flow_core::executor::checkpoint::OutputManifestEntry;
+
+        let mut ck = CheckpointState::new();
+        assert!(
+            project_outputs(&ck).is_none(),
+            "no manifests must omit outputs entirely, never {{}}"
+        );
+
+        ck.record_output_manifest(
+            "align_S1",
+            vec![
+                OutputManifestEntry {
+                    path: "aligned.bam".into(),
+                    size: 4096,
+                    sha256: Some("sha256:abc".into()),
+                },
+                OutputManifestEntry {
+                    path: "very-large.bam".into(),
+                    size: 99_999_999,
+                    sha256: None,
+                },
+            ],
+        );
+        let outputs = project_outputs(&ck).expect("manifests recorded");
+        let entries = outputs.get("align_S1").expect("rule-instance key");
+        assert_eq!(entries[0].path, "aligned.bam");
+        assert_eq!(entries[0].size, 4096);
+        assert_eq!(entries[0].sha256.as_deref(), Some("sha256:abc"));
+        assert_eq!(entries[1].sha256, None, "an unhashed output stays unknown");
+        let doc = serde_json::to_value(entries).unwrap();
+        assert!(
+            doc[1].get("sha256").is_none(),
+            "unknown hash must be absent, never null or empty: {doc}"
+        );
     }
 }

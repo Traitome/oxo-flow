@@ -573,10 +573,10 @@ fn build_router_with_limiter(
         }
     }
 
-    // ---- GA4GH WES 1.1.0 routes (issue #1526, stage 1) ----
+    // ---- GA4GH WES 1.1.0 routes (issue #1526, stages 1-2) ----
     //
     // The spec's `{basePath}/{apiVersion}` template with its defaults
-    // (`ga4gh/wes` + `v1`) mounts the six core run operations under
+    // (`ga4gh/wes` + `v1`) mounts all eight operations under
     // `/ga4gh/wes/v1/...`. They are NOT public: the team/hpc auth middleware
     // covers them exactly like the `/api/runs` family, and the run spawn
     // surface inherits the same structured-503 storage-backend gate. The
@@ -603,6 +603,14 @@ fn build_router_with_limiter(
         .route(
             "/ga4gh/wes/v1/runs/{run_id}/status",
             get(ga4gh::handlers::get_run_status_wes),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}/tasks",
+            get(ga4gh::handlers::list_tasks_wes),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}",
+            get(ga4gh::handlers::get_task_wes),
         )
         .route(
             "/ga4gh/wes/v1/runs/{run_id}/cancel",

@@ -1,11 +1,11 @@
-//! HTTP handlers of the GA4GH WES 1.1.0 surface — stage 1 (issue #1526).
+//! HTTP handlers of the GA4GH WES 1.1.0 surface — stages 1-2 (issue #1526).
 //!
-//! The six core run operations mounted under the spec's
-//! `{basePath}/{apiVersion}` template (`ga4gh/wes` + `v1`):
-//! `GetServiceInfo`, `ListRuns`, `RunWorkflow`, `GetRunLog`, `GetRunStatus`,
-//! `CancelRun`. `ListTasks`/`GetTask` are stage 2 and deliberately absent —
-//! this surface is documented as a PARTIAL WES 1.1.0 implementation, never
-//! as "WES-compliant".
+//! All eight operations mounted under the spec's `{basePath}/{apiVersion}`
+//! template (`ga4gh/wes` + `v1`): `GetServiceInfo`, `ListRuns`,
+//! `RunWorkflow`, `GetRunLog`, `GetRunStatus`, `ListTasks`, `GetTask`,
+//! `CancelRun`. Implementing the full operation surface is NOT a claim of
+//! GA4GH conformance (no official conformance suite exists); the documented
+//! deviations live in `docs/guide/src/reference/ga4gh-wes.md`.
 //!
 //! Reuse, never retype: `run_workflow` translates the multipart form onto
 //! the web create-run contract and DELEGATES to the same
@@ -20,6 +20,7 @@
 //! same structured contract the SPA's `toApiError` understands.
 
 use std::collections::BTreeMap;
+use std::path::Path as FsPath;
 use std::sync::Arc;
 
 use axum::{
@@ -29,14 +30,16 @@ use axum::{
 };
 
 use crate::domains::auth::current_user::{self, CurrentUser};
+use crate::domains::execution::checkpoint_status;
 use crate::domains::execution::handlers as exec_handlers;
 use crate::domains::execution::run_limit::RunRateLimiter;
 use crate::domains::execution::service as exec_service;
+use crate::domains::execution::types::NodeStatus;
 use crate::domains::ga4gh::service;
 use crate::domains::ga4gh::types::{
-    WesLog, WesOrganization, WesRunId, WesRunListResponse, WesRunLog, WesRunRequestEcho,
-    WesRunStatus, WesRunSummary, WesServiceInfo, WesServiceType, WesState,
-    WesWorkflowEngineVersion, WesWorkflowTypeVersion,
+    WesLog, WesOrganization, WesOutputEntry, WesRunId, WesRunListResponse, WesRunLog,
+    WesRunRequestEcho, WesRunStatus, WesRunSummary, WesServiceInfo, WesServiceType, WesState,
+    WesTaskListResponse, WesTaskLog, WesWorkflowEngineVersion, WesWorkflowTypeVersion,
 };
 use crate::domains::workflow::handlers::{ApiError, db_err, err, get_backend};
 use crate::extract::{ApiJson, ApiQuery};
@@ -124,11 +127,15 @@ pub async fn get_service_info(
         },
     );
     let mut tags = BTreeMap::new();
+    // Honest self-description: the full 1.1.0 OPERATION surface is
+    // implemented, but no official conformance suite exists, so the claim
+    // is scoped to operations — never "GA4GH-compliant".
     tags.insert(
         "wes_implementation".to_string(),
-        "partial-stage-1".to_string(),
+        "8-of-8-operations".to_string(),
     );
-    tags.insert("task_operations".to_string(), "not-implemented".to_string());
+    tags.insert("task_operations".to_string(), "implemented".to_string());
+    tags.insert("conformance".to_string(), "no-official-suite".to_string());
     tags.insert("workflow_import".to_string(), "oxo-flow-only".to_string());
 
     Ok(Json(WesServiceInfo {
@@ -139,9 +146,11 @@ pub async fn get_service_info(
             artifact: "wes".to_string(),
             version: "1.1.0".to_string(),
         },
-        description: "oxo-flow pipeline engine exposing the GA4GH Workflow Execution Service \
-                      1.1.0 run operations over .oxoflow workflows (stage 1: the six core \
-                      run operations; ListTasks/GetTask are not implemented)."
+        description: "oxo-flow pipeline engine exposing all eight GA4GH Workflow Execution \
+                      Service 1.1.0 operations over .oxoflow workflows. No official GA4GH \
+                      conformance suite exists; deviations (never-emitted states, the \
+                      deprecated task_logs array omitted in favor of task_logs_url) are \
+                      documented in the reference."
             .to_string(),
         organization: WesOrganization {
             name: "oxo-flow".to_string(),
@@ -272,8 +281,10 @@ pub async fn list_runs_wes(
 /// latest completed attempt): stdout/stderr resolve through the OPT-02
 /// gated sidecar reader, so a missing/truncated/oversized/FIFO sidecar
 /// degrades to the inline excerpt plus an explicit `system_logs` note — never
-/// an empty success. `task_logs`/`task_logs_url` (stage 2) and `outputs`
-/// (no honest stage-1 projection) are omitted.
+/// an empty success. `task_logs_url` points at `ListTasks`; the deprecated
+/// unbounded `task_logs` array is deliberately omitted. `outputs` is the
+/// checkpoint's recorded per-rule output manifest, absent when nothing was
+/// recorded (never `{}`).
 pub async fn get_run_log(
     authenticated: Option<Extension<CurrentUser>>,
     Path(run_id): Path<String>,
@@ -282,12 +293,15 @@ pub async fn get_run_log(
     let user = current_user::resolve(authenticated.as_ref());
     let run = exec_handlers::load_owned_run(backend.as_ref(), &user, &run_id).await?;
     let state = derive_wes_state(&run).await?;
-    let log = build_run_log(&run, state).await?;
+    let (log, outputs) = build_run_log(&run, state).await?;
+    let task_logs_url = format!("/ga4gh/wes/v1/runs/{run_id}/tasks");
     Ok(Json(WesRunLog {
         run_id,
         state,
         request: Some(request_echo(&run)),
         run_log: Some(log),
+        task_logs_url,
+        outputs,
     }))
 }
 
@@ -315,6 +329,207 @@ pub async fn get_run_status_wes(
     let run = exec_handlers::load_owned_run(backend.as_ref(), &user, &run_id).await?;
     let state = derive_wes_state(&run).await?;
     Ok(Json(WesRunStatus { run_id, state }))
+}
+
+// ----------------------------------------------------------------- tasks
+
+/// Query parameters of `GET /ga4gh/wes/v1/runs/{run_id}/tasks` (the WES
+/// `ListTasks` params).
+#[derive(serde::Deserialize, Default, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct WesListTasksQuery {
+    /// Preferred page size. Optional; the server clamps it into 1..=500
+    /// (default 50) and may return fewer items than requested.
+    pub page_size: Option<i64>,
+    /// Opaque continuation token returned by a previous call as
+    /// `next_page_token`. An absent or empty token starts from the first
+    /// page; a malformed token is a structured 400, never a silent reset.
+    pub page_token: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/ga4gh/wes/v1/runs/{run_id}/tasks",
+    tag = "ga4gh-wes",
+    params(("run_id" = String, Path, description = "The run id"), WesListTasksQuery),
+    responses(
+        (status = 200, description = "One page of the run's recorded tasks", body = WesTaskListResponse),
+        (status = 400, description = "Error", body = ApiError),
+        (status = 404, description = "Run not found", body = ApiError),
+        (status = 503, description = "No storage backend", body = ApiError),
+    )
+)]
+/// GET /ga4gh/wes/v1/runs/{run_id}/tasks — the WES `ListTasks` operation.
+///
+/// A task is one TERMINAL rule instance recorded in the checkpoint's
+/// `rule_runs` map (the engine writes a record when a rule succeeds, fails,
+/// is cancelled, or times out; a live rule has no entry until it settles, so
+/// this is a recorded-execution view, not a planned-task view). The task id
+/// is the checkpoint's rule-instance key verbatim (e.g. `align_S1`); ids are
+/// returned in the checkpoint's stable ascending key order and paginated
+/// with the opaque `t1:<hex>` cursor from
+/// [`service::paginate_task_ids`]. Logs resolve through the SAME gated
+/// sidecar reader as `GetRunLog`.
+pub async fn list_tasks_wes(
+    authenticated: Option<Extension<CurrentUser>>,
+    Path(run_id): Path<String>,
+    ApiQuery(params): ApiQuery<WesListTasksQuery>,
+) -> ApiResult<WesTaskListResponse> {
+    let backend = get_backend()?;
+    let user = current_user::resolve(authenticated.as_ref());
+    let run = exec_handlers::load_owned_run(backend.as_ref(), &user, &run_id).await?;
+
+    // Token validation is pure — reject a foreign token before any I/O.
+    let after =
+        service::decode_task_page_token(params.page_token.as_deref()).map_err(field_error)?;
+    let page_size = params.page_size.unwrap_or(50).clamp(1, 500) as usize;
+
+    // A run that never started has no tasks: an honest empty page, not an
+    // error (the operation itself is applicable to every owned run).
+    let Some(workdir) = run.workdir.clone() else {
+        return Ok(Json(WesTaskListResponse {
+            task_logs: Vec::new(),
+            next_page_token: String::new(),
+        }));
+    };
+    let run_status = run.status.clone();
+    let page = exec_handlers::blocking_checkpoint_io(
+        move || -> oxo_flow_core::Result<WesTaskListResponse> {
+            let workdir = FsPath::new(&workdir);
+            // The SAME chain-gated loader every run-read endpoint uses: a
+            // missing checkpoint is "no tasks yet"; an untrustworthy one is
+            // surfaced as the structured INVALID_CHECKPOINT below.
+            let Some(cp) = checkpoint_status::load_web_checkpoint(workdir)? else {
+                return Ok(WesTaskListResponse {
+                    task_logs: Vec::new(),
+                    next_page_token: String::new(),
+                });
+            };
+            let statuses = task_statuses(&cp, &run_status, workdir)?;
+            let ids: Vec<&str> = cp.rule_runs.keys().map(String::as_str).collect();
+            let (selected, next) = service::paginate_task_ids(ids, after.as_deref(), page_size);
+            let checkpoint_path = oxo_flow_core::executor::CheckpointState::default_path(workdir);
+            let sidecar_workdir = oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(
+                &cp,
+                Some(&checkpoint_path),
+            );
+            let mut task_logs = Vec::with_capacity(selected.len());
+            for id in selected {
+                let Some(record) = cp.rule_runs.get(id) else {
+                    continue;
+                };
+                task_logs.push(service::build_task_log(
+                    id,
+                    record,
+                    sidecar_workdir.as_deref(),
+                    service::task_state(statuses.get(id).cloned()),
+                ));
+            }
+            Ok(WesTaskListResponse {
+                task_logs,
+                next_page_token: next.unwrap_or_default(),
+            })
+        },
+    )
+    .await;
+    page.map(Json).map_err(exec_handlers::checkpoint_load_err)
+}
+
+#[utoipa::path(
+    get,
+    path = "/ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}",
+    tag = "ga4gh-wes",
+    params(
+        ("run_id" = String, Path, description = "The run id"),
+        ("task_id" = String, Path, description = "The task id: the checkpoint's rule-instance key, URL-encoded"),
+    ),
+    responses(
+        (status = 200, description = "One task's log", body = WesTaskLog),
+        (status = 400, description = "Error", body = ApiError),
+        (status = 404, description = "Run or task not found", body = ApiError),
+    )
+)]
+/// GET /ga4gh/wes/v1/runs/{run_id}/tasks/{task_id} — the WES `GetTask`
+/// operation.
+///
+/// One spec-shaped `TaskLog` for a recorded rule instance. An unknown run or
+/// an unknown task answers the house structured 404 (no existence oracle);
+/// an existing-but-untrustworthy checkpoint answers the same structured
+/// `INVALID_CHECKPOINT` 400 as every sibling read.
+pub async fn get_task_wes(
+    authenticated: Option<Extension<CurrentUser>>,
+    Path((run_id, task_id)): Path<(String, String)>,
+) -> ApiResult<WesTaskLog> {
+    let backend = get_backend()?;
+    let user = current_user::resolve(authenticated.as_ref());
+    let run = exec_handlers::load_owned_run(backend.as_ref(), &user, &run_id).await?;
+
+    let Some(workdir) = run.workdir.clone() else {
+        return Err(task_not_found(&task_id));
+    };
+    let run_status = run.status.clone();
+    let task_for_closure = task_id.clone();
+    let task = exec_handlers::blocking_checkpoint_io(
+        move || -> oxo_flow_core::Result<Option<WesTaskLog>> {
+            let workdir = FsPath::new(&workdir);
+            let Some(cp) = checkpoint_status::load_web_checkpoint(workdir)? else {
+                return Ok(None);
+            };
+            let Some(record) = cp.rule_runs.get(&task_for_closure) else {
+                // Not an untrustworthy checkpoint — the task simply has no
+                // recorded execution (never ran, or the id does not match an
+                // expanded instance).
+                return Ok(None);
+            };
+            let statuses = task_statuses(&cp, &run_status, workdir)?;
+            let checkpoint_path = oxo_flow_core::executor::CheckpointState::default_path(workdir);
+            let sidecar_workdir = oxo_flow_core::executor::rule_logs::checkpoint_sidecar_workdir(
+                &cp,
+                Some(&checkpoint_path),
+            );
+            Ok(Some(service::build_task_log(
+                &task_for_closure,
+                record,
+                sidecar_workdir.as_deref(),
+                service::task_state(statuses.get(&task_for_closure).cloned()),
+            )))
+        },
+    )
+    .await
+    .map_err(exec_handlers::checkpoint_load_err)?;
+    task.map(Json).ok_or_else(|| task_not_found(&task_id))
+}
+
+/// Derive every recorded rule instance's [`NodeStatus`] from the checkpoint
+/// — the SAME derivation the SPA's status/DAG endpoints use, not a second
+/// implementation. `node_statuses_from_checkpoint` is documented valid only
+/// when the legacy `execution.log` in-flight fallback cannot be needed; in
+/// the one shape where it can (a `running` run whose checkpoint predates the
+/// persisted in-flight set) take the canonical loader instead, so the
+/// derivation is exact in every case.
+fn task_statuses(
+    cp: &oxo_flow_core::executor::CheckpointState,
+    run_status: &str,
+    workdir: &FsPath,
+) -> oxo_flow_core::Result<BTreeMap<String, NodeStatus>> {
+    let items = if run_status != "running" || !cp.running.is_empty() {
+        checkpoint_status::node_statuses_from_checkpoint(cp, run_status)
+    } else {
+        checkpoint_status::load_node_statuses(workdir, run_status)?
+    };
+    Ok(items
+        .into_iter()
+        .map(|item| (item.rule, item.status))
+        .collect())
+}
+
+/// The structured 404 for a task id the run's checkpoint does not record.
+fn task_not_found(task_id: &str) -> (StatusCode, Json<ApiError>) {
+    err(
+        StatusCode::NOT_FOUND,
+        "TASK_NOT_FOUND",
+        format!("Task '{task_id}' not found in this run"),
+    )
 }
 
 // ------------------------------------------------------------ run workflow
@@ -521,7 +736,7 @@ async fn derive_wes_state(run: &models::RunRow) -> Result<WesState, (StatusCode,
 async fn build_run_log(
     run: &models::RunRow,
     state: WesState,
-) -> Result<WesLog, (StatusCode, Json<ApiError>)> {
+) -> Result<(WesLog, Option<BTreeMap<String, Vec<WesOutputEntry>>>), (StatusCode, Json<ApiError>)> {
     let mut log = WesLog {
         name: Some(run.workflow_name.clone().unwrap_or_else(|| run.id.clone())),
         cmd: None,
@@ -534,7 +749,7 @@ async fn build_run_log(
     };
 
     let Some(workdir) = run.workdir.clone() else {
-        return Ok(log);
+        return Ok((log, None));
     };
     // The shared chain gate (workdir -> .oxo-flow -> leaf) refuses any
     // symlinked component (issue #1520 fourth delta).
@@ -552,7 +767,7 @@ async fn build_run_log(
             if state == WesState::ExecutorError {
                 log.exit_code = wrapper_exit_record(&workdir, run.started_at.as_deref());
             }
-            return Ok(log);
+            return Ok((log, None));
         }
     }
 
@@ -562,7 +777,7 @@ async fn build_run_log(
     let started_at = run.started_at.clone();
     let wd_for_exit = workdir.clone();
     let workdir_for_cp = workdir.clone();
-    let (selected, wrapper_exit) = exec_handlers::blocking_checkpoint_io(move || {
+    let (selected, wrapper_exit, outputs) = exec_handlers::blocking_checkpoint_io(move || {
         // The SAME chain-gated loader as the gate above (issue #1520
         // fourth delta); a vanished file between the two is an error.
         let cp = crate::domains::execution::checkpoint_status::load_web_checkpoint(
@@ -609,14 +824,15 @@ async fn build_run_log(
         } else {
             None
         };
-        Ok((evidence, wrapper_exit))
+        // The recorded output manifests come from the SAME checkpoint read.
+        Ok((evidence, wrapper_exit, service::project_outputs(&cp)))
     })
     .await
     .map_err(exec_handlers::checkpoint_load_err)?;
 
     let Some((instance, command, exit_code, stdout, stderr)) = selected else {
         log.exit_code = service::run_exit_code(state, None, wrapper_exit);
-        return Ok(log);
+        return Ok((log, outputs));
     };
 
     let mut system_logs = Vec::new();
@@ -655,7 +871,7 @@ async fn build_run_log(
         },
     };
     log.exit_code = service::run_exit_code(state, Some(&selected), wrapper_exit);
-    Ok(log)
+    Ok((log, outputs))
 }
 
 /// Read the CLI wrapper's `.exit-code` record through the executor's
@@ -670,9 +886,8 @@ fn wrapper_exit_record(workdir: &str, started_at: Option<&str>) -> Option<i32> {
 /// The `RunRequest` echo for `GetRunLog`: the staged primary document name
 /// every run this server creates executes (`workflow.oxoflow`), the only
 /// supported language/version, and the config overrides the run was admitted
-/// with re-projected into a params object. WES client tags are not persisted
-/// (stage 1), so `tags` echoes empty — an honest empty, never a fabricated
-/// tag set.
+/// with re-projected into a params object. WES client tags are not persisted,
+/// so `tags` echoes empty — an honest empty, never a fabricated tag set.
 fn request_echo(run: &models::RunRow) -> WesRunRequestEcho {
     let mut params = BTreeMap::new();
     if let Some(raw) = run.config_overrides.as_deref()

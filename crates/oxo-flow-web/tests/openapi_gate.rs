@@ -70,11 +70,13 @@ const ALL_ROUTES: &[&str] = &[
     // files
     "/api/runs/{id}/files",
     "/api/files",
-    // ga4gh — WES 1.1.0 stage 1 (issue #1526)
+    // ga4gh — WES 1.1.0 stages 1-2 (issue #1526)
     "/ga4gh/wes/v1/service-info",
     "/ga4gh/wes/v1/runs",
     "/ga4gh/wes/v1/runs/{run_id}",
     "/ga4gh/wes/v1/runs/{run_id}/status",
+    "/ga4gh/wes/v1/runs/{run_id}/tasks",
+    "/ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}",
     "/ga4gh/wes/v1/runs/{run_id}/cancel",
     // data
     "/api/data/analyze",
@@ -357,8 +359,8 @@ fn every_router_route_is_in_the_generated_spec() {
         })
         .count();
     assert!(
-        operation_count >= 102,
-        "expected >= 102 documented operations (one per route handler), got {operation_count}"
+        operation_count >= 120,
+        "expected >= 120 documented operations (one per route handler), got {operation_count}"
     );
 }
 
