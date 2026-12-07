@@ -123,9 +123,9 @@ fn reject_symlink_components(
     Ok(())
 }
 
-/// The shared "too many files" error. Enforced at EVERY push — including
-/// explicitly named files, so a long path list cannot bypass the cap that
-/// the directory walk and glob expansion apply (audit round 2).
+/// The shared "too many files" error. Enforced at every UNIQUE push —
+/// including explicitly named files, so a long path list cannot bypass the
+/// cap that the directory walk and glob expansion apply (audit rounds 2-3).
 fn too_many_files() -> String {
     format!(
         "data scan found more than {MAX_SCANNED_FILES} files — narrow the paths or \
@@ -133,13 +133,38 @@ fn too_many_files() -> String {
     )
 }
 
-/// Append one scanned file, enforcing [`MAX_SCANNED_FILES`].
-fn push_file(out: &mut Vec<ScannedFile>, file: ScannedFile) -> Result<(), String> {
-    out.push(file);
-    if out.len() > MAX_SCANNED_FILES {
-        return Err(too_many_files());
+/// Dedupe and cap state for one `analyze_files` request.
+///
+/// The cap counts UNIQUE files: the same file reached through several
+/// patterns, or a directory reached through several `**` matches, must not
+/// be pushed (and counted) twice — otherwise a 4 000-file tree can report
+/// "more than 10 000 files" (round-3 R2). Walks and file pushes share this
+/// state so dedupe happens before the cap, not as a later post-pass.
+#[derive(Default)]
+struct ScanAccumulator {
+    files: Vec<ScannedFile>,
+    seen_files: std::collections::HashSet<PathBuf>,
+    /// Directory → the largest depth budget it has already been walked
+    /// with. A directory re-offered with a budget no larger than that adds
+    /// nothing; one re-offered DEEPER (an explicit nested path after its
+    /// ancestor was walked) must still be walked to reach files the
+    /// ancestor's budget never reached.
+    walked_dirs: std::collections::HashMap<PathBuf, usize>,
+}
+
+impl ScanAccumulator {
+    /// Record one scanned file unless it was already reached, enforcing
+    /// [`MAX_SCANNED_FILES`] on the unique count.
+    fn push_file(&mut self, file: ScannedFile) -> Result<(), String> {
+        if !self.seen_files.insert(file.fs_path.clone()) {
+            return Ok(());
+        }
+        self.files.push(file);
+        if self.files.len() > MAX_SCANNED_FILES {
+            return Err(too_many_files());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Walk `dir` collecting regular files, descending at most `depth` levels
@@ -150,8 +175,21 @@ fn walk_directory(
     dir: &std::path::Path,
     depth: usize,
     scope: Option<&std::path::Path>,
-    out: &mut Vec<ScannedFile>,
+    scan: &mut ScanAccumulator,
 ) -> Result<(), String> {
+    // A `**` expansion matches every level of a tree, so the same directory
+    // (and its nested ones) can be offered more than once per request. Skip
+    // a directory only when an earlier walk already covered it with AT
+    // LEAST this depth budget: a deeper re-offer must run, or files below
+    // the ancestor walk's cutoff would be lost (round-3 R2). Files are
+    // deduped separately, so re-walking the covered upper levels cannot
+    // inflate the cap.
+    match scan.walked_dirs.get(dir) {
+        Some(&walked_depth) if walked_depth >= depth => return Ok(()),
+        _ => {
+            scan.walked_dirs.insert(dir.to_path_buf(), depth);
+        }
+    }
     let entries = std::fs::read_dir(dir)
         .map_err(|e| format!("cannot read directory '{}': {e}", dir.display()))?;
     let mut entries: Vec<std::fs::DirEntry> = entries.filter_map(Result::ok).collect();
@@ -166,17 +204,14 @@ fn walk_directory(
         }
         if meta.is_dir() {
             if depth > 0 {
-                walk_directory(&path, depth - 1, scope, out)?;
+                walk_directory(&path, depth - 1, scope, scan)?;
             }
         } else if meta.is_file() {
-            push_file(
-                out,
-                ScannedFile {
-                    display: display_path(&path, scope),
-                    fs_path: path,
-                    size: meta.len(),
-                },
-            )?;
+            scan.push_file(ScannedFile {
+                display: display_path(&path, scope),
+                fs_path: path,
+                size: meta.len(),
+            })?;
         }
     }
     Ok(())
@@ -241,9 +276,6 @@ fn expand_glob_parts(
             if meta.is_dir() && !meta.file_type().is_symlink() {
                 expand_glob_parts(&path, components, original, out)?;
             }
-            if out.len() > MAX_SCANNED_FILES {
-                return Err(too_many_files());
-            }
         }
         return Ok(());
     }
@@ -266,9 +298,6 @@ fn expand_glob_parts(
             Err(e) => {
                 return Err(format!("data path '{original}' is not accessible: {e}"));
             }
-        }
-        if out.len() > MAX_SCANNED_FILES {
-            return Err(too_many_files());
         }
         return Ok(());
     }
@@ -295,9 +324,6 @@ fn expand_glob_parts(
         } else if meta.is_dir() {
             expand_glob_parts(&path, rest, original, out)?;
         }
-        if out.len() > MAX_SCANNED_FILES {
-            return Err(too_many_files());
-        }
     }
     Ok(())
 }
@@ -311,7 +337,7 @@ fn scan_pattern(
     pattern: &str,
     depth: usize,
     scope: Option<&std::path::Path>,
-    out: &mut Vec<ScannedFile>,
+    scan: &mut ScanAccumulator,
 ) -> Result<(), String> {
     let resolved = resolve_pattern(pattern, scope)?;
     if has_glob_meta(pattern) {
@@ -325,16 +351,13 @@ fn scan_pattern(
             }
             matched_any = true;
             if meta.is_dir() {
-                walk_directory(&path, depth, scope, out)?;
+                walk_directory(&path, depth, scope, scan)?;
             } else if meta.is_file() {
-                push_file(
-                    out,
-                    ScannedFile {
-                        display: display_path(&path, scope),
-                        fs_path: path,
-                        size: meta.len(),
-                    },
-                )?;
+                scan.push_file(ScannedFile {
+                    display: display_path(&path, scope),
+                    fs_path: path,
+                    size: meta.len(),
+                })?;
             }
         }
         if !matched_any {
@@ -362,19 +385,16 @@ fn scan_pattern(
         return Err(symlink_error(pattern));
     }
     if meta.is_dir() {
-        walk_directory(&resolved, depth, scope, out)?;
+        walk_directory(&resolved, depth, scope, scan)?;
     } else if meta.is_file() {
-        push_file(
-            out,
-            ScannedFile {
-                // A directly named file echoes the client's own text,
-                // matching the previous contract (and never leaking the
-                // scope root).
-                display: pattern.to_string(),
-                fs_path: resolved,
-                size: meta.len(),
-            },
-        )?;
+        scan.push_file(ScannedFile {
+            // A directly named file echoes the client's own text,
+            // matching the previous contract (and never leaking the
+            // scope root).
+            display: pattern.to_string(),
+            fs_path: resolved,
+            size: meta.len(),
+        })?;
     } else {
         return Err(format!(
             "data path '{pattern}' is not a regular file or directory"
@@ -401,9 +421,12 @@ pub fn analyze_files(
     scope: Option<&std::path::Path>,
 ) -> Result<DataAnalysisResponse, String> {
     let depth = max_depth.unwrap_or(DEFAULT_DATA_SCAN_DEPTH);
-    let mut scanned: Vec<ScannedFile> = Vec::new();
+    // One accumulator spans every pattern: files reached through two
+    // patterns are deduped BEFORE the 10 000-file cap counts them, and a
+    // `**` match list does not re-walk a directory already walked (R2).
+    let mut scan = ScanAccumulator::default();
     for pattern in paths {
-        scan_pattern(pattern, depth, scope, &mut scanned)?;
+        scan_pattern(pattern, depth, scope, &mut scan)?;
     }
 
     // #521 second line of defence: the scanner already refuses symlinks
@@ -418,7 +441,7 @@ pub fn analyze_files(
         None => None,
     };
     if let Some(root) = &canonical_root {
-        for file in &scanned {
+        for file in &scan.files {
             let resolved = std::fs::canonicalize(&file.fs_path)
                 .map_err(|e| format!("data path '{}' is not accessible: {e}", file.display))?;
             if !resolved.starts_with(root) {
@@ -432,9 +455,8 @@ pub fn analyze_files(
     }
 
     // One file reached through two patterns (e.g. an explicit path plus a
-    // glob) is listed once.
-    let mut seen = std::collections::HashSet::new();
-    scanned.retain(|file| seen.insert(file.fs_path.clone()));
+    // glob) is listed once; the accumulator already deduped before the cap.
+    let scanned = scan.files;
 
     // Stable, order-independent format list (persisted/compared output
     // must not inherit hash iteration order).
@@ -884,6 +906,7 @@ mod tests {
             "solo3.bam",
             "notes.txt",
             "mystery.xyz",
+            "mystery_R1.xyz",
             "S1_R1.fastq.gz",
             "S1_R2.fastq.gz",
         ]);
@@ -894,6 +917,7 @@ mod tests {
                 "solo3.bam".into(),
                 "notes.txt".into(),
                 "mystery.xyz".into(),
+                "mystery_R1.xyz".into(),
                 "S1_R1.fastq.gz".into(),
                 "S1_R2.fastq.gz".into(),
             ],
@@ -919,6 +943,11 @@ mod tests {
             None,
             "an unknown extension claims no stem"
         );
+        assert_eq!(
+            sample("mystery_R1.xyz").as_deref(),
+            Some("mystery"),
+            "a paired-end marker still names the sample when the extension is unknown"
+        );
         assert_eq!(sample("S1_R1.fastq.gz").as_deref(), Some("S1"));
         assert_eq!(sample("S1_R2.fastq.gz").as_deref(), Some("S1"));
     }
@@ -936,6 +965,74 @@ mod tests {
         }
         let err = analyze_files(&paths, None, Some(dir.path())).unwrap_err();
         assert!(err.contains("more than"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_directory_walks_count_unique_files_only() {
+        // Round-3 R2: `inputs/dup4000/**` matches the base directory and
+        // every nested one, so the same 4 000 files used to be pushed (and
+        // counted) three times — a false "more than 10000 files".
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("inputs/dup4000/sub1/sub2");
+        std::fs::create_dir_all(&nested).unwrap();
+        for i in 0..4000 {
+            std::fs::write(nested.join(format!("f{i}.txt")), b"x").unwrap();
+        }
+        let result = analyze_files(&["inputs/dup4000/**".into()], None, Some(dir.path())).unwrap();
+        assert_eq!(result.files.len(), 4000);
+        let unique: std::collections::HashSet<&str> =
+            result.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(unique.len(), 4000, "every file is listed once");
+        assert!(
+            unique
+                .iter()
+                .all(|path| path.starts_with("inputs/dup4000/sub1/sub2/")),
+            "{unique:?}"
+        );
+    }
+
+    #[test]
+    fn a_nested_explicit_path_still_reaches_its_own_depth() {
+        // Walking `data` first must not suppress a later explicit
+        // `data/a/b` walk: the ancestor's depth budget stopped above the
+        // deep files, so the dedupe is by file, never by directory coverage.
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "data/root.txt",
+            "data/a/b/c/deep.txt",
+            "data/a/b/c/d/deeper.txt",
+        ] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let result =
+            analyze_files(&["data".into(), "data/a/b".into()], None, Some(dir.path())).unwrap();
+        let names: std::collections::HashSet<&str> =
+            result.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "data/root.txt",
+                "data/a/b/c/deep.txt",
+                "data/a/b/c/d/deeper.txt",
+            ]
+            .into_iter()
+            .collect(),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn exactly_the_unique_file_cap_is_allowed() {
+        // The cap counts UNIQUE files: exactly 10 000 is a valid data set;
+        // the 10 001st (see the explicit-path test) is not.
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..MAX_SCANNED_FILES {
+            std::fs::File::create(dir.path().join(format!("f{i}.fastq.gz"))).unwrap();
+        }
+        let result = analyze_files(&["**".into()], None, Some(dir.path())).unwrap();
+        assert_eq!(result.files.len(), MAX_SCANNED_FILES);
     }
 
     #[test]

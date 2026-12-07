@@ -161,7 +161,10 @@ async fn retry_rejects_an_unknown_from_rule_before_spawning() {
     .await
     .expect("seed run");
 
-    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
+    // Scope the count to this test's workflow name: other tests in this
+    // binary run concurrently and insert their own runs, so a global
+    // COUNT(*) flakes (round-3 R5). `probe` is used only here.
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE workflow_name = 'probe'")
         .fetch_one(pool())
         .await
         .expect("count runs before");
@@ -179,7 +182,7 @@ async fn retry_rejects_an_unknown_from_rule_before_spawning() {
         "the error must name the unknown rule: {body}"
     );
 
-    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE workflow_name = 'probe'")
         .fetch_one(pool())
         .await
         .expect("count runs after");

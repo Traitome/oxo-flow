@@ -515,8 +515,8 @@ pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
     // sample id and split quoted commas into ragged rows.
     if headers.iter().any(|header| header.contains('"')) {
         return Err(
-            "samplesheet header uses quoted fields — CSV quoting is not supported; remove \
-             the quotes or re-export the sheet unquoted"
+            "samplesheet header (row 1) uses quoted fields — CSV quoting is not supported; \
+             remove the quotes or re-export the sheet unquoted"
                 .into(),
         );
     }
@@ -982,6 +982,10 @@ shell = "cat {config.dir}/a.txt > b.done"
             let err = parse_samplesheet(content).unwrap_err();
             assert!(err.contains("quoted fields"), "{content:?}: {err}");
         }
+        // The quoted-header message names row 1, so the documented
+        // "message names the row" holds for every quoted-field shape.
+        let err = parse_samplesheet("\"sample\",fastq_r1\nS1,a\n").unwrap_err();
+        assert!(err.contains("row 1"), "{err}");
     }
 
     #[test]
