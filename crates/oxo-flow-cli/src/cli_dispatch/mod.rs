@@ -293,7 +293,7 @@ pub(crate) async fn run() -> Result<()> {
 /// The global flag is accepted by every subcommand, but most have no JSON
 /// output. This table is the single source for three surfaces that had
 /// drifted apart as hand-copied lists: the `--json` help text
-/// ([`json_flag_help`]), the rejection message in [`run`], and the support
+/// ([`json_flag_help`]), the rejection message in [`mod@run`], and the support
 /// check itself ([`json_supported`]). Sub-action families list only the
 /// actions that actually emit a document (`env create`/`gc`, `cluster
 /// submit` and `report` stay human/`-f json`).
