@@ -16,9 +16,75 @@ mod project;
 mod quality;
 mod run;
 
-use crate::{Cli, ClusterAction, Commands, EnvAction, ProvenanceAction};
+// `EnvAction` / `ProvenanceAction` are re-used by the child dispatch modules
+// through `super::` paths.
+use crate::{Cli, Commands, EnvAction, ProvenanceAction};
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches};
+
+/// Restore the platform-default SIGPIPE disposition for one-shot commands.
+///
+/// Rust's runtime sets SIGPIPE to `SIG_IGN` at startup, so a consumer that
+/// closes early (`oxo-flow knowledge search … | head -1`) turns the next
+/// `println!` into an EPIPE that panics with "failed printing to stdout"
+/// (exit 101). Every Unix CLI is expected to die quietly on SIGPIPE;
+/// restoring `SIG_DFL` gives that behavior without touching the hundreds of
+/// `println!` call sites.
+///
+/// Long-running servers keep Rust's ignore: a client disconnecting a TCP
+/// stream delivers SIGPIPE to the writer, and defaulting would kill
+/// `oxo-flow serve` instead of surfacing a write error.
+#[cfg(unix)]
+#[allow(unsafe_code)] // strictly justified by the SAFETY comment below
+fn restore_default_sigpipe(cli: &Cli) {
+    if matches!(cli.command, Commands::Serve { .. }) {
+        return;
+    }
+    // SAFETY: `signal(2)` with `SIG_DFL` is async-signal-safe, touches no
+    // Rust-owned memory, and is the process-wide disposition change this
+    // function exists to make. It runs before any output thread is spawned.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+#[cfg(not(unix))]
+fn restore_default_sigpipe(_cli: &Cli) {}
+
+/// Notice a global `--json` swallowed by a trailing override capture.
+///
+/// `run`/`dry-run` accept trailing `KEY=VALUE` / `--KEY VALUE` overrides via
+/// clap's `trailing_var_arg`; once that positional starts consuming, a later
+/// `--json` is captured as an override token instead of the global flag. The
+/// override parser deliberately rejects a command flag in that position with
+/// actionable guidance ("command flag, not a config override" — the object
+/// that swallows the flag must not silently run), but the rejection then
+/// exited with ZERO stdout because the dispatcher never saw `--json`
+/// (audit C13). Detect the swallowed token and enable the flag so the
+/// command's documented one-document-on-every-exit-path contract holds; the
+/// token itself stays in the override vector so the actionable placement
+/// error is preserved.
+fn recover_swallowed_json(cli: &mut Cli) {
+    let has_json = |args: &[String]| args.iter().any(|arg| arg == "--json");
+    let found = match &cli.command {
+        // The trailing override positional is `config_overrides`; `args` is
+        // the separate `--arg KEY=VALUE` vector (never trailing-captured).
+        Commands::Run {
+            args,
+            config_overrides,
+            ..
+        }
+        | Commands::DryRun {
+            args,
+            config_overrides,
+            ..
+        } => has_json(args) || has_json(config_overrides),
+        _ => false,
+    };
+    if found {
+        cli.json = true;
+    }
+}
 
 /// Process entry point: startup preflight, then subcommand dispatch.
 pub(crate) async fn run() -> Result<()> {
@@ -77,9 +143,19 @@ pub(crate) async fn run() -> Result<()> {
             // Also disable clap's own help styling (bold headings etc.).
             command = command.color(clap::ColorChoice::Never);
         }
+        // The `--json` help lists every JSON-emitting command; generate it
+        // from the one registry (`JSON_COMMAND_PATHS`) instead of a
+        // hand-copied prose list that drifts (audit C7).
+        command = command.mut_arg("json", |arg| arg.long_help(json_flag_help()));
         command.get_matches()
     };
-    let cli = Cli::from_arg_matches(&matches)?;
+    let mut cli = Cli::from_arg_matches(&matches)?;
+    recover_swallowed_json(&mut cli);
+
+    // Audit C6: a closed stdout pipe must terminate the process quietly via
+    // SIGPIPE, not panic through a `println!` EPIPE. Servers keep Rust's
+    // SIG_IGN (see the function docs).
+    restore_default_sigpipe(&cli);
 
     // One colour policy for every output surface: `--no-color`, NO_COLOR,
     // and background runs (whose stderr is the run log, issue #194 A3).
@@ -103,8 +179,8 @@ pub(crate) async fn run() -> Result<()> {
     // The global flag is accepted everywhere but only a subset of commands
     // emit a JSON document; the rest silently ignored it. Fail fast with
     // the command's name instead of exiting 0 with unusable stdout.
-    if cli.json && !json_supported(&cli.command) {
-        let name = matches.subcommand_name().unwrap_or("this command");
+    if cli.json && !json_supported(&matches) {
+        let name = command_path(&matches);
         let hint = match &cli.command {
             Commands::Report { .. } => " — `report` selects JSON with `-f json`",
             _ => "",
@@ -112,13 +188,8 @@ pub(crate) async fn run() -> Result<()> {
         anyhow::bail!(
             "`oxo-flow {name}` does not support --json yet{hint}.\n  \
              Drop --json to run it normally, or use a command whose JSON \
-             document is implemented (run, dry-run, validate, lint, test, \
-             status, wait, batch, resume, info, knowledge, diagnostics, \
-             schema, license, ai, provenance verify, provenance diff, \
-             provenance attest, provenance attest-verify, \
-             audit verify, verify-data, graph, runs gc, import, export-dsl, lock, \
-             diff (the workflow text diff), env list/check, cluster \
-             status/cancel/logs)."
+             document is implemented: {}.",
+            json_commands_doc()
         );
     }
     // A background run never executes the workflow in the foreground
@@ -216,79 +287,113 @@ pub(crate) async fn run() -> Result<()> {
     Ok(())
 }
 
-/// Commands whose `--json` document is implemented.
+/// Every command path that emits a JSON document under the global `--json`
+/// flag — THE canonical registry (audit C7).
 ///
 /// The global flag is accepted by every subcommand, but most have no JSON
-/// output — they used to ignore it and exit 0 with human text (or nothing)
-/// on stdout, which scripts read as a malformed document (audit finding).
-/// Unsupported commands now reject the flag instead; `report` additionally
-/// gets a pointer at its own `-f json`.
-fn json_supported(command: &Commands) -> bool {
-    match command {
-        Commands::Run { .. }
-        | Commands::DryRun { .. }
-        | Commands::Validate { .. }
-        | Commands::Lint { .. }
-        | Commands::Test { .. }
-        | Commands::Status { .. }
-        | Commands::Wait { .. }
-        | Commands::Batch { .. }
-        | Commands::Resume { .. }
-        | Commands::Info { .. }
-        | Commands::Knowledge { .. }
-        | Commands::Diagnostics { .. }
-        | Commands::Schema
-        | Commands::License { .. }
-        | Commands::Ai { .. } => true,
-        // `import --json` emits one machine-readable translation document
-        // (issue #1332).
-        Commands::Import { .. } => true,
-        // `export-dsl --json` emits one machine-readable export document
-        // (issue #1319), mirroring the import document's shape.
-        Commands::ExportDsl { .. } => true,
-        // `export-cwl --json` emits the same document shape for the CWL
-        // export (issue #1526).
-        Commands::ExportCwl { .. } => true,
-        // `diff --json` emits one machine-readable diff document (issue #1330).
-        Commands::Diff { .. } => true,
-        Commands::Provenance { action } => matches!(
-            action,
-            ProvenanceAction::Verify { .. }
-                | ProvenanceAction::Diff { .. }
-                | ProvenanceAction::Attest { .. }
-                | ProvenanceAction::AttestVerify { .. }
-                // `provenance export-crate --json` keeps stdout a single
-                // machine-readable document: the metadata itself without
-                // -o, a crate summary with it (issue #1526).
-                | ProvenanceAction::ExportCrate { .. }
-        ),
-        Commands::VerifyData { .. } => true,
-        // `audit verify --json` emits one machine-readable verification
-        // document (issue #1372).
-        Commands::Audit { .. } => true,
-        Commands::Runs { .. } => true,
-        // `graph --json` emits the machine-readable DAG document (nodes,
-        // edges, parallel_groups, critical_path, metrics) shared with the
-        // web API; the diagram formats are unaffected.
-        Commands::Graph { .. } => true,
-        // `lock --json` emits one machine-readable write/check report
-        // (issue #1399).
-        Commands::Lock { .. } => true,
-        // `env list` / `env check` emit documents (issue #1336); `env create`
-        // and `env gc` still run tools and keep their human output.
-        Commands::Env { action } => {
-            matches!(action, EnvAction::List { .. } | EnvAction::Check { .. })
+/// output. This table is the single source for three surfaces that had
+/// drifted apart as hand-copied lists: the `--json` help text
+/// ([`json_flag_help`]), the rejection message in [`mod@run`], and the support
+/// check itself ([`json_supported`]). Sub-action families list only the
+/// actions that actually emit a document (`env create`/`gc`, `cluster
+/// submit` and `report` stay human/`-f json`).
+///
+/// Keep entries ordered by family: [`json_commands_doc`] groups consecutive
+/// paths sharing their first word (`cluster status/cancel/logs`). A new
+/// JSON-emitting command must be added HERE, never in a docs prose list —
+/// `docs/guide/src/commands/init.md` points at this registry as canonical.
+pub(crate) const JSON_COMMAND_PATHS: &[&str] = &[
+    "run",
+    "dry-run",
+    "validate",
+    "lint",
+    "test",
+    "status",
+    "wait",
+    "batch",
+    "resume",
+    "info",
+    "knowledge search",
+    "knowledge get",
+    "knowledge list",
+    "knowledge stats",
+    "diagnostics list",
+    "schema",
+    "license",
+    "ai",
+    "import",
+    "export-dsl",
+    "export-cwl",
+    "diff",
+    "provenance verify",
+    "provenance diff",
+    "provenance attest",
+    "provenance attest-verify",
+    "provenance export-crate",
+    "verify-data",
+    "audit verify",
+    "runs gc",
+    "graph",
+    "lock",
+    "env list",
+    "env check",
+    "cluster status",
+    "cluster cancel",
+    "cluster logs",
+];
+
+/// Human-readable form of [`JSON_COMMAND_PATHS`], generated from the table
+/// so help text and the rejection message can never drift from behavior.
+pub(crate) fn json_commands_doc() -> String {
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for path in JSON_COMMAND_PATHS {
+        let (head, tail) = path.split_once(' ').unwrap_or((path, path));
+        match groups.last_mut() {
+            Some((group_head, tails)) if group_head == head => tails.push(tail.to_string()),
+            _ => groups.push((head.to_string(), vec![tail.to_string()])),
         }
-        // The monitoring half of the family emits JSON documents; `submit`
-        // still generates scripts and has no document to emit.
-        Commands::Cluster { action } => matches!(
-            action,
-            ClusterAction::Status { .. }
-                | ClusterAction::Cancel { .. }
-                | ClusterAction::Logs { .. }
-        ),
-        _ => false,
     }
+    groups
+        .into_iter()
+        .map(|(head, tails)| {
+            if tails.len() == 1 && tails[0] == head {
+                head
+            } else {
+                format!("{head} {}", tails.join("/"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Long help for the global `--json` flag (generated, see
+/// [`JSON_COMMAND_PATHS`]).
+fn json_flag_help() -> String {
+    format!(
+        "Output machine-readable JSON to stdout (human-readable logs stay on \
+         stderr). Implemented by {}; every other command rejects the flag \
+         instead of silently ignoring it. For info and knowledge, an explicit \
+         `--format text` takes precedence over `--json`.",
+        json_commands_doc()
+    )
+}
+
+/// The parsed `--json`-gated command path (`"cluster logs"`, `"run"`, …),
+/// built from clap's canonical subcommand names (aliases resolve to the
+/// canonical name).
+fn command_path(matches: &clap::ArgMatches) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut current = matches;
+    while let Some((name, sub)) = current.subcommand() {
+        parts.push(name);
+        current = sub;
+    }
+    parts.join(" ")
+}
+
+/// Whether the parsed command path appears in [`JSON_COMMAND_PATHS`].
+fn json_supported(matches: &clap::ArgMatches) -> bool {
+    JSON_COMMAND_PATHS.contains(&command_path(matches).as_str())
 }
 
 /// Migration hint for commands removed in v0.13 (issue #76).
@@ -343,9 +448,9 @@ fn legacy_command_hint() -> Option<String> {
 
 #[cfg(test)]
 mod cluster_json_tests {
-    use super::json_supported;
+    use super::{JSON_COMMAND_PATHS, command_path, json_commands_doc, json_supported};
     use crate::{Cli, ClusterAction, Commands};
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
 
     /// Parse a CLI in a thread with a generous stack.
     ///
@@ -365,6 +470,18 @@ mod cluster_json_tests {
             .expect("args parse")
     }
 
+    /// Parse clap matches (the input the dispatch-time support gate sees).
+    fn parse_matches(args: &[&str]) -> clap::ArgMatches {
+        let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || Cli::command().try_get_matches_from(owned))
+            .expect("test thread spawns")
+            .join()
+            .expect("test thread does not panic")
+            .expect("args parse")
+    }
+
     #[test]
     fn cluster_monitoring_subcommands_accept_global_json() {
         // Issue #1085 C5: `cluster status|cancel|logs --json` used to be
@@ -375,8 +492,97 @@ mod cluster_json_tests {
             vec!["oxo-flow", "cluster", "logs", "1", "--json"],
         ] {
             let cli = parse_cli(&args);
+            let matches = parse_matches(&args);
             assert!(cli.json, "{args:?}");
-            assert!(json_supported(&cli.command), "{args:?}");
+            assert!(json_supported(&matches), "{args:?}");
+            assert_eq!(command_path(&matches), args[1..3].join(" "), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn json_registry_is_the_single_source() {
+        // Audit C7: the supported set, the help text, and the rejection
+        // message must all come from `JSON_COMMAND_PATHS`. Every entry must
+        // name a real leaf command (typos/removals fail here), and the
+        // generated prose must name every family.
+        fn collect(cmd: &clap::Command, prefix: &mut Vec<String>, out: &mut Vec<String>) {
+            for sub in cmd.get_subcommands() {
+                let name = sub.get_name();
+                if name == "help" {
+                    continue;
+                }
+                prefix.push(name.to_string());
+                if sub.get_subcommands().next().is_none() {
+                    out.push(prefix.join(" "));
+                }
+                collect(sub, prefix, out);
+                prefix.pop();
+            }
+        }
+        // The full clap tree needs the generous stack (see `parse_cli`).
+        let leaves = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut leaves = Vec::new();
+                collect(&Cli::command(), &mut Vec::new(), &mut leaves);
+                leaves
+            })
+            .expect("test thread spawns")
+            .join()
+            .expect("clap tree walk does not panic");
+        let mut seen = std::collections::BTreeSet::new();
+        for path in JSON_COMMAND_PATHS {
+            assert!(
+                seen.insert((*path).to_string()),
+                "duplicate registry entry {path}"
+            );
+            assert!(
+                leaves.iter().any(|leaf| leaf == path),
+                "`{path}` is not a registered command path; known: {leaves:?}"
+            );
+        }
+        let doc = json_commands_doc();
+        for expected in [
+            "export-cwl",
+            "lock",
+            "provenance verify/diff/attest/attest-verify/export-crate",
+            "env list/check",
+            "cluster status/cancel/logs",
+            "knowledge search/get/list/stats",
+        ] {
+            assert!(
+                doc.contains(expected),
+                "generated doc lacks `{expected}`: {doc}"
+            );
+        }
+        // Every registry path is reachable through the generated prose.
+        for path in JSON_COMMAND_PATHS {
+            let head = path.split_once(' ').map_or(*path, |(head, _)| head);
+            assert!(doc.contains(head), "doc lacks `{head}` for `{path}`: {doc}");
+        }
+    }
+
+    #[test]
+    fn unsupported_commands_are_rejected_and_documented_paths_accepted() {
+        // `report` is the canonical unsupported command (it selects JSON
+        // with `-f json`); `export-cwl` and `provenance export-crate` were
+        // the entries missing from the old hand-copied lists.
+        for args in [
+            vec!["oxo-flow", "report", "--json"],
+            vec!["oxo-flow", "init", "proj", "--json"],
+            vec!["oxo-flow", "clean", "wf.oxoflow", "--json"],
+        ] {
+            let matches = parse_matches(&args);
+            assert!(!json_supported(&matches), "{args:?}");
+        }
+        for args in [
+            vec!["oxo-flow", "export-cwl", "wf.oxoflow", "--json"],
+            vec!["oxo-flow", "provenance", "export-crate", "c.json", "--json"],
+            vec!["oxo-flow", "lock", "wf.oxoflow", "--json"],
+            vec!["oxo-flow", "env", "check", "wf.oxoflow", "--json"],
+        ] {
+            let matches = parse_matches(&args);
+            assert!(json_supported(&matches), "{args:?}");
         }
     }
 
@@ -404,7 +610,9 @@ mod cluster_json_tests {
     fn cluster_submit_still_rejects_json() {
         // `submit` generates scripts; it has no JSON document to emit, and
         // silently ignoring the flag would violate the gate's contract.
-        let cli = parse_cli(&["oxo-flow", "cluster", "submit", "wf.oxoflow", "--json"]);
-        assert!(!json_supported(&cli.command));
+        let args = ["oxo-flow", "cluster", "submit", "wf.oxoflow", "--json"];
+        let cli = parse_cli(&args);
+        assert!(cli.json);
+        assert!(!json_supported(&parse_matches(&args)));
     }
 }

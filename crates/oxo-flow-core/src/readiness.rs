@@ -45,6 +45,72 @@ pub struct ReadinessReport {
     pub missing_global: Vec<String>,
 }
 
+/// Concrete paths the workflow's rules declare as produced.
+///
+/// The set is the expanded `output` list of every rule plus each rule's
+/// `protected_output` side effects concretized with the instance bindings
+/// the expansion pass recorded. Call it on an **expanded** config (after
+/// `apply_defaults` + `expand_wildcards`): every domain the expansion
+/// machinery understands — `[[sample_groups]]`, `[[pairs]]`, `scatter`
+/// (`values` / `values_from`), `[[values]]`, `sample_pattern` /
+/// `pairs_pattern`, and `expand_inputs` injections — is then materialized
+/// as concrete paths, so "is this path producible?" is answered
+/// conservatively: a template that matched no instance produces nothing.
+///
+/// One definition shared by readiness (intermediates are not entry inputs)
+/// and `validate`/`lint`'s producer check, so the surfaces cannot disagree
+/// about whether a concrete input has a producer (audit C2 / round-2 B1).
+pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<String> {
+    let wildcard_values = config_vars(config);
+    let mut produced: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for rule in &config.rules {
+        for output in rule.output.iter() {
+            produced.insert(crate::executor::checkpoint::expand_config_in_path(
+                output,
+                &wildcard_values,
+            ));
+        }
+        // `protected_output` side effects are workflow-produced too
+        // (issue #865): a rule may declare expensive secondary artifacts
+        // only in `protected_output` (deliberately absent from `output`),
+        // and downstream `expand_inputs` consumers legitimately read them.
+        // Fan-out expansion bakes `input`/`output` but never touches
+        // `protected_output`, so per-instance declarations stay raw
+        // `{wildcard}` templates — concretize them with the same
+        // per-instance bindings the `expand_inputs` pass resolves
+        // (`expansion_values` winning over `expansion_pairs`, the
+        // `expand_pattern_variables` order), then resolve `{config.*}`.
+        // Report-only: this set never feeds the executor DAG. Shell-glob
+        // declarations (`results/*.bam`, issue #473) are left out — a glob
+        // has no finite path set here, and glob-shaped *inputs* are skipped
+        // in the readiness loop anyway.
+        let mut bindings = std::collections::HashMap::new();
+        for source in [
+            config.expansion_values.get(&rule.name),
+            config.expansion_pairs.get(&rule.name),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for (name, value) in source {
+                bindings
+                    .entry(name.clone())
+                    .or_insert_with(|| value.clone());
+            }
+        }
+        for pattern in rule.protected_output.iter() {
+            let concrete = crate::config::expand_rule_shell(pattern, &bindings);
+            let concrete =
+                crate::executor::checkpoint::expand_config_in_path(&concrete, &wildcard_values);
+            if concrete.is_empty() || concrete.contains('{') || concrete.contains('*') {
+                continue;
+            }
+            produced.insert(concrete);
+        }
+    }
+    produced
+}
+
 /// Compute per-sample readiness on an expanded workflow config.
 ///
 /// Relative input paths resolve against `base_dir` — the directory the
@@ -92,52 +158,7 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
 
     // Inputs produced by the workflow itself are not readiness gatekeepers —
     // producing them is the DAG's job.
-    let mut produced: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for rule in &config.rules {
-        for output in rule.output.iter() {
-            produced.insert(crate::executor::checkpoint::expand_config_in_path(
-                output,
-                &wildcard_values,
-            ));
-        }
-        // `protected_output` side effects are workflow-produced too
-        // (issue #865): a rule may declare expensive secondary artifacts
-        // only in `protected_output` (deliberately absent from `output`),
-        // and downstream `expand_inputs` consumers legitimately read them.
-        // Fan-out expansion bakes `input`/`output` but never touches
-        // `protected_output`, so per-instance declarations stay raw
-        // `{wildcard}` templates — concretize them with the same
-        // per-instance bindings the `expand_inputs` pass resolves
-        // (`expansion_values` winning over `expansion_pairs`, the
-        // `expand_pattern_variables` order), then resolve `{config.*}`.
-        // Report-only: this set never feeds the executor DAG. Shell-glob
-        // declarations (`results/*.bam`, issue #473) are left out — a glob
-        // has no finite path set here, and glob-shaped *inputs* are skipped
-        // in the loop below anyway.
-        let mut bindings = std::collections::HashMap::new();
-        for source in [
-            config.expansion_values.get(&rule.name),
-            config.expansion_pairs.get(&rule.name),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            for (name, value) in source {
-                bindings
-                    .entry(name.clone())
-                    .or_insert_with(|| value.clone());
-            }
-        }
-        for pattern in rule.protected_output.iter() {
-            let concrete = crate::config::expand_rule_shell(pattern, &bindings);
-            let concrete =
-                crate::executor::checkpoint::expand_config_in_path(&concrete, &wildcard_values);
-            if concrete.is_empty() || concrete.contains('{') || concrete.contains('*') {
-                continue;
-            }
-            produced.insert(concrete);
-        }
-    }
+    let produced = produced_paths(config);
 
     let mut missing_by_sample: std::collections::HashMap<&str, Vec<String>> =
         std::collections::HashMap::new();

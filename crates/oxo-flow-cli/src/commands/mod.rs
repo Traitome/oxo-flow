@@ -4,6 +4,31 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use std::path::{Path, PathBuf};
 
+/// Whether a loaded checkpoint records any execution state.
+///
+/// A zero-byte or whitespace-only file parses as an empty state
+/// (`CheckpointState::default`); calling that a successful run would report
+/// work that never happened (issue #1078 R12). `status` and `wait` share
+/// this predicate and the [`empty_checkpoint_message`] verdict (audit C12).
+pub(crate) fn checkpoint_has_state(
+    state: &oxo_flow_core::executor::checkpoint::CheckpointState,
+) -> bool {
+    state.workflow_path.is_some()
+        || !state.completed_rules.is_empty()
+        || !state.failed_rules.is_empty()
+        || !state.running.is_empty()
+        || !state.benchmarks.is_empty()
+}
+
+/// The one human wording for an empty checkpoint (no run has written state).
+pub(crate) fn empty_checkpoint_message(checkpoint: &Path) -> String {
+    format!(
+        "the checkpoint at '{}' is empty — no run has written its state there; \
+         start the run and retry",
+        checkpoint.display()
+    )
+}
+
 /// Auto-discover workflow file in current directory.
 /// Priority: main.oxoflow > *.oxoflow (alphabetically first)
 pub fn discover_workflow_file() -> Result<PathBuf> {

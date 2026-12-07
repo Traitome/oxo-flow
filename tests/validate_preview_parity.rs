@@ -1,0 +1,397 @@
+//! Cross-command agreement for declared inputs (audit C2, round-2 B1).
+//!
+//! `validate`, `lint`, `dry-run`, and `run` must agree on which declared
+//! inputs are actually missing. The producer check is expansion-domain
+//! aware: a wildcard output template produces a concrete path only when the
+//! path is an instance of a declared domain (`[[sample_groups]]`, `[[pairs]]`,
+//! `scatter` `values`/`values_from`, `[[values]]`, `sample_pattern`), using
+//! the same expansion/readiness machinery dry-run and run use. A path that
+//! cannot be proven producible is reported missing — never silenced.
+//!
+//! The gallery's parallel-samples example pins the sample-group case; the
+//! scatter, values-table, and sample_pattern cases pin the domains that a
+//! literal template match used to over-approximate. The `expand_inputs`
+//! cases pin entries that exist only after plan expansion (audit P1).
+
+mod common;
+use common::workspace_bin;
+
+use assert_cmd::Command;
+use std::path::Path;
+
+fn oxo_flow() -> Command {
+    Command::new(workspace_bin("oxo-flow"))
+}
+
+fn json_stdout(dir: &Path, args: &[&str]) -> serde_json::Value {
+    let out = oxo_flow()
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap_or_else(|e| panic!("failed to spawn CLI with {args:?}: {e}"));
+    assert!(
+        out.status.success(),
+        "`oxo-flow {}` failed:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("`{} --json` is not JSON: {e}", args.join(" ")))
+}
+
+fn sorted_strings(value: &serde_json::Value) -> Vec<String> {
+    let mut paths: Vec<String> = value
+        .as_array()
+        .unwrap_or_else(|| panic!("missing_inputs must be an array: {value}"))
+        .iter()
+        .map(|entry| {
+            entry
+                .as_str()
+                .unwrap_or_else(|| panic!("missing_inputs entry must be a string: {entry}"))
+                .to_string()
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn w020_messages(lint: &serde_json::Value) -> Vec<String> {
+    lint["diagnostics"]
+        .as_array()
+        .expect("lint diagnostics array")
+        .iter()
+        .filter(|d| d["code"] == "W020")
+        .filter_map(|d| d["message"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Assert `validate --json`, `lint`, and `dry-run --json` agree that exactly
+/// `expected_missing` is unproducible, and that `run` refuses for the same
+/// path. `produced` paths must never appear as missing on any surface.
+fn assert_missing_parity(dir: &Path, wf: &str, expected_missing: &[&str], produced: &[&str]) {
+    let mut expected: Vec<String> = expected_missing.iter().map(|p| (*p).to_string()).collect();
+    expected.sort();
+
+    let validate = json_stdout(dir, &["validate", "--json", wf]);
+    let dry = json_stdout(dir, &["dry-run", "--json", wf]);
+    let lint = json_stdout(dir, &["lint", "--json", wf]);
+
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        expected,
+        "validate --json missing set"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        expected,
+        "dry-run --json missing set (the reference surface)"
+    );
+
+    let w020 = w020_messages(&lint);
+    for path in expected_missing {
+        assert!(
+            w020.iter().any(|m| m.contains(path)),
+            "lint must flag {path}: {w020:?}"
+        );
+    }
+    for path in produced {
+        assert!(
+            !w020.iter().any(|m| m.contains(path)),
+            "lint must not flag producible {path}: {w020:?}"
+        );
+        assert!(
+            !expected.contains(&(*path).to_string()),
+            "producible {path} must not be in the missing set"
+        );
+    }
+
+    let out = oxo_flow()
+        .args(["run", wf, "-j", "1"])
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn run");
+    assert!(
+        !out.status.success(),
+        "run must refuse the unproducible input:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("no rule produces it"),
+        "run must name the missing source input: {stderr}"
+    );
+    assert!(
+        expected_missing.iter().any(|path| stderr.contains(path)),
+        "run must name at least one expected missing path: {stderr}"
+    );
+}
+
+/// Assert the three preview surfaces agree on `missing_inputs`/W020 without
+/// asserting that `run` refuses at admission: an absent `expand_inputs`
+/// reference is materialized into the rule's arguments and surfaces at
+/// execution, which is out of scope for this pre-run check.
+fn assert_preview_parity(dir: &Path, wf: &str, expected_missing: &[&str], produced: &[&str]) {
+    let mut expected: Vec<String> = expected_missing.iter().map(|p| (*p).to_string()).collect();
+    expected.sort();
+
+    let validate = json_stdout(dir, &["validate", "--json", wf]);
+    let dry = json_stdout(dir, &["dry-run", "--json", wf]);
+    let lint = json_stdout(dir, &["lint", "--json", wf]);
+
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        expected,
+        "validate --json missing set"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        expected,
+        "dry-run --json missing set (the reference surface)"
+    );
+
+    let w020 = w020_messages(&lint);
+    for path in expected_missing {
+        assert!(
+            w020.iter().any(|m| m.contains(path)),
+            "lint must flag {path}: {w020:?}"
+        );
+    }
+    for path in produced {
+        assert!(
+            !w020.iter().any(|m| m.contains(path)),
+            "lint must not flag producible {path}: {w020:?}"
+        );
+        assert!(
+            !expected.contains(&(*path).to_string()),
+            "producible {path} must not be in the missing set"
+        );
+    }
+}
+
+#[test]
+fn gallery_wildcard_intermediates_are_known_producers() {
+    let dir = tempfile::tempdir().unwrap();
+    let gallery = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/gallery/03_parallel_samples.oxoflow"),
+    )
+    .expect("read the gallery example");
+    std::fs::write(dir.path().join("pipeline.oxoflow"), gallery).unwrap();
+
+    let validate = json_stdout(dir.path(), &["validate", "--json", "pipeline.oxoflow"]);
+    let dry_run = json_stdout(dir.path(), &["dry-run", "--json", "pipeline.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "pipeline.oxoflow"]);
+
+    let validate_missing = sorted_strings(&validate["missing_inputs"]);
+    let dry_missing = sorted_strings(&dry_run["missing_inputs"]);
+    assert_eq!(
+        validate_missing, dry_missing,
+        "validate --json and dry-run --json must report the same missing inputs"
+    );
+    assert!(
+        !validate_missing.iter().any(|p| p.starts_with("analysis/")),
+        "wildcard-produced intermediates must not be missing: {validate_missing:?}"
+    );
+    // The only genuinely absent declared inputs are the raw entry files.
+    assert_eq!(
+        validate_missing,
+        vec!["raw/sampleA.txt", "raw/sampleB.txt", "raw/sampleC.txt"]
+    );
+
+    let w020 = w020_messages(&lint);
+    assert!(
+        w020.iter().all(|m| !m.contains("analysis/")),
+        "lint must not flag wildcard-produced intermediates: {w020:?}"
+    );
+}
+
+#[test]
+fn scatter_domain_does_not_produce_an_out_of_domain_value() {
+    // Round-2 B1 live repro: scatter over config.chromosomes = [chr1, chr2]
+    // produces `variants/sample.chr1/2.g.vcf.gz`, never chr9. A literal
+    // template match used to silence chr9 on validate/lint while dry-run and
+    // run refused it.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "scatter-domain"
+
+[config]
+chromosomes = ["chr1", "chr2"]
+
+[[rules]]
+name = "producer"
+output = ["variants/sample.{chr}.g.vcf.gz"]
+shell = "mkdir -p variants && touch {output}"
+
+[rules.scatter]
+variable = "chr"
+values_from = "config.chromosomes"
+
+[[rules]]
+name = "consumer"
+input = ["variants/sample.chr1.g.vcf.gz", "variants/sample.chr9.g.vcf.gz"]
+output = ["out.txt"]
+shell = "cat {input} > {output}"
+"#,
+    )
+    .unwrap();
+
+    assert_missing_parity(
+        dir.path(),
+        "wf.oxoflow",
+        &["variants/sample.chr9.g.vcf.gz"],
+        &["variants/sample.chr1.g.vcf.gz"],
+    );
+}
+
+#[test]
+fn values_table_domain_does_not_produce_an_undeclared_value() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "values-domain"
+
+[[values]]
+name = "item"
+values = ["a", "b"]
+
+[[rules]]
+name = "producer"
+output = ["out/{item}.txt"]
+shell = "mkdir -p out && touch {output}"
+
+[[rules]]
+name = "consumer"
+input = ["out/a.txt", "out/c.txt"]
+output = ["final.txt"]
+shell = "cat {input} > {output}"
+"#,
+    )
+    .unwrap();
+
+    assert_missing_parity(
+        dir.path(),
+        "wf.oxoflow",
+        &["out/c.txt"],
+        &["out/a.txt", "out/b.txt"],
+    );
+}
+
+#[test]
+fn sample_pattern_domain_does_not_produce_an_undiscovered_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/S1_R1.txt"), "x").unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "pattern-domain"
+sample_pattern = "data/{sample}_R1.txt"
+
+[[rules]]
+name = "producer"
+input = ["data/{sample}_R1.txt"]
+output = ["out/{sample}.txt"]
+shell = "mkdir -p out && touch {output}"
+
+[[rules]]
+name = "consumer"
+input = ["out/S1.txt", "out/S9.txt"]
+output = ["final.txt"]
+shell = "cat {input} > {output}"
+"#,
+    )
+    .unwrap();
+
+    assert_missing_parity(dir.path(), "wf.oxoflow", &["out/S9.txt"], &["out/S1.txt"]);
+}
+
+#[test]
+fn expand_inputs_domain_reports_a_missing_reference() {
+    // Audit P1: `expand_inputs` materializes concrete entries only through
+    // plan expansion, so validate/lint used to stay green while dry-run
+    // reported the missing reference.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("refs")).unwrap();
+    std::fs::write(dir.path().join("refs/hg38.fa"), "x").unwrap();
+    std::fs::write(dir.path().join("input.txt"), "x").unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "expand-inputs"
+
+[config]
+genomes = ["hg19", "hg38"]
+
+[[rules]]
+name = "use_ref"
+input = ["input.txt"]
+output = ["out.txt"]
+shell = "cat {input} > {output}"
+
+[[rules]]
+name = "aggregate"
+output = ["final.txt"]
+shell = "cat {input} > {output}"
+
+[[rules.expand_inputs]]
+pattern = "refs/{r}.fa"
+variables = { r = "config.genomes" }
+"#,
+    )
+    .unwrap();
+
+    assert_preview_parity(
+        dir.path(),
+        "wf.oxoflow",
+        &["refs/hg19.fa"],
+        &["refs/hg38.fa"],
+    );
+}
+
+#[test]
+fn expand_inputs_fully_present_reports_nothing() {
+    // The same shape with every materialized entry on disk: no surface may
+    // invent a missing input.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("refs")).unwrap();
+    for genome in ["hg19", "hg38"] {
+        std::fs::write(dir.path().join("refs").join(format!("{genome}.fa")), "x").unwrap();
+    }
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "expand-inputs-present"
+
+[config]
+genomes = ["hg19", "hg38"]
+
+[[rules]]
+name = "aggregate"
+output = ["final.txt"]
+shell = "cat {input} > {output}"
+
+[[rules.expand_inputs]]
+pattern = "refs/{r}.fa"
+variables = { r = "config.genomes" }
+"#,
+    )
+    .unwrap();
+
+    assert_preview_parity(
+        dir.path(),
+        "wf.oxoflow",
+        &[],
+        &["refs/hg19.fa", "refs/hg38.fa"],
+    );
+}

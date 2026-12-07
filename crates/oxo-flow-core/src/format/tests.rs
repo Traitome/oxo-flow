@@ -5473,6 +5473,54 @@ shell = "cat res/x.txt > {{config.out}}/final.txt"
 }
 
 #[test]
+fn validate_wildcard_producer_satisfies_concrete_input() {
+    // Audit C2: a producer declaring `analysis/{sample}.stats.txt` produces
+    // `analysis/sampleA.stats.txt`, but the concrete consumer input was
+    // flagged W020 because producer matching compared expanded strings for
+    // exact equality. The shared matcher is wildcard-aware (the same
+    // template matching the DAG applies to concrete inputs).
+    let toml = r#"
+[workflow]
+name = "test"
+
+[[sample_groups]]
+name = "all"
+samples = ["sampleA", "sampleB"]
+
+[[rules]]
+name = "analyze"
+input = ["processed/{sample}.clean.txt"]
+output = ["analysis/{sample}.stats.txt"]
+shell = "wc -l {input} > {output}"
+
+[[rules]]
+name = "aggregate"
+input = ["analysis/sampleA.stats.txt", "analysis/sampleB.stats.txt"]
+output = ["results/combined.txt"]
+shell = "cat {input} > {output}"
+"#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let result = validate_format(&config);
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "W020" || d.code == "E010"),
+        "wildcard-produced intermediates must not be reported missing: {result:?}"
+    );
+    let produced =
+        crate::format::expanded_produced_paths(&config).expect("the declared domain expands");
+    assert!(
+        produced.contains("analysis/sampleA.stats.txt"),
+        "the shared helper must materialize the declared sample instance"
+    );
+    assert!(
+        !produced.contains("analysis/sampleZ.stats.txt"),
+        "a sample outside the declared domain is not produced"
+    );
+}
+
+#[test]
 fn validate_checks_existence_of_config_routed_input() {
     // Issue #467: a pure `{config.reference}` input was never
     // existence-checked (`is_concrete` keyed on the RAW template).

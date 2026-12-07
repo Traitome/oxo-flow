@@ -57,7 +57,13 @@ pub struct CostAccrual {
     pub gb_cost: Option<f64>,
     /// Total accrued cost, or `None` when it cannot be known (never a partial
     /// sum presented as complete).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ///
+    /// Always serialized (`null` when unknown) on every surface — the run
+    /// summary already emits `"accrued": null`, and the ledger's
+    /// `cost_accrual` must expose the same explicit unknown instead of
+    /// omitting the key (audit C5; docs promise `"accrued": null` plus
+    /// `unknown_rules`).
+    #[serde(default)]
     pub accrued: Option<f64>,
     /// Executed rules whose configured-rate input metric was missing.
     pub unknown_rules: Vec<String>,
@@ -350,6 +356,24 @@ mod tests {
         let acc = accrue_cost(&rules, &budget(None, Some(0.01)));
         assert_eq!(acc.accrued, None);
         assert_eq!(acc.unknown_rules, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn unknown_accrual_serializes_an_explicit_null() {
+        // Audit C5: the ledger's `cost_accrual` omitted `accrued` when it
+        // was unknown while the run summary emitted `"accrued": null`; the
+        // documented contract is an explicit null plus `unknown_rules` on
+        // BOTH surfaces.
+        let rules = vec![rule("no-cpu", None, None, None)];
+        let acc = accrue_cost(&rules, &budget(Some(0.001), None));
+        assert_eq!(acc.accrued, None);
+        let value = serde_json::to_value(&acc).expect("accrual serializes");
+        assert!(
+            value.get("accrued").is_some(),
+            "accrued must be present (null), got: {value}"
+        );
+        assert!(value["accrued"].is_null(), "unknown must be null: {value}");
+        assert_eq!(value["unknown_rules"], serde_json::json!(["no-cpu"]));
     }
 
     #[test]

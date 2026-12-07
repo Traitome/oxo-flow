@@ -68,7 +68,7 @@ keys matching nothing declared keep the literal spelling.
 | `--no-ai-recover` | — | — | Disable AI error recovery for this invocation, including the workflow's `[ai] enabled` auto-detect. The verified-repair loop passes this flag to its verification rerun so a fixed run can never start another repair cycle (see [AI error recovery](#ai-error-recovery-ai-recover)) |
 | `--ai-max-retries` | — | `1` | Maximum AI recovery attempts when a `--ai-recover` call fails (only a failed call is retried). This bounds **recovery** attempts; the generation-side `--ai-max-retries` on [`template`](template.md) (default 10, bounding orchestrator rounds) is a separate knob |
 | `--apply-patch` | `FILE` | — | Apply a **reviewed** repaired workflow from `FILE` when a required rule fails, instead of letting the AI decide the fix. `FILE` is a complete `.oxoflow` document (not a diff); it is written through the same apply/validate/archive path as the AI-decided repair and gets the same one-shot verification rerun and `REPAIR_*` contract. Mutually exclusive with `--ai-recover` (fail-closed) and suppressed by `--no-ai-recover` (see [Reviewed-patch repair](#reviewed-patch-repair-apply-patch)) |
-| `--samples` | — | all discovered samples | Sample selection: `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added); names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**. Repeatable, comma-separated |
+| `--samples` | — | all discovered samples | Sample selection: `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added), applied in the order given — a later `@path` resets earlier appends. Names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**; filters apply after every sheet operation and combine as a **union** (a sample is kept when any filter selects it). Repeatable, comma-separated |
 | `--rerun` | — | — | Force re-execution of this run's rules (ignore up-to-date checks). Checkpoint records for rules outside this run are kept |
 | `--no-report-snapshot` | — | — | Skip the automatic report snapshot written after the run (see [Report snapshots](#report-snapshots)); `resume` has the same flag |
 | `--background` / `--detach` | — | — | Detach the run into a background process and exit 0 immediately (see [Background runs (--background)](#background-runs-background)); `--detach` is an alias |
@@ -101,9 +101,16 @@ keys matching nothing declared keep the literal spelling.
 ### JSON output
 
 The document carries `command`, `status`, `results` counts, and `resources`.
-It is emitted on **every** exit path — completed, failed, and aborted
-(preflight failures, budget breaches, cluster runs, plain-failure aborts) —
-so `--json` consumers never get zero bytes. `status` is `"completed"` only
+It is emitted on **every** exit path after argument parsing — completed,
+failed, and aborted (preflight failures, budget breaches, cluster runs,
+plain-failure aborts, contradictory flag combinations) — so `--json`
+consumers never get zero bytes once the command has started. **Exception:**
+a clap-level parse error (unknown option/subcommand, missing required
+argument) exits `2` with clap's stderr diagnostics and **no** JSON document;
+there is no parsed command to report. A `--json` placed after trailing
+`KEY=VALUE` override tokens is still recognized as the global flag for this
+document; the misplaced flag itself is rejected with actionable guidance
+(command flags belong before the overrides). `status` is `"completed"` only
 when the run finished with zero required failures and was not interrupted;
 every other exit is `"failed"`. A run stopped by a `[resource_budget]
 max_cost` cap reports the structured status `cost_budget_exceeded` in this
@@ -1091,7 +1098,11 @@ Semantics:
   as a union. Because it is reserved, a sample literally named `ready`
   cannot be selected by name.
 - With zero ready samples `run` aborts and lists the waiting samples;
-  `dry-run --samples ready` instead reports the full cohort state.
+  `dry-run --samples ready` instead reports the full cohort state and exits
+  0 as a no-op preview (nothing is runnable yet, which is a fact, not an
+  error). Its JSON document carries an empty `plan`, the full `samples`
+  block, and the additive `nothing_runnable: true` marker — never a
+  wildcard-expansion failure.
 - For `[[pairs]]` workflows, a pair is kept only when **both** experiment
   and control inputs are complete; otherwise it is skipped with a note.
   Missing files that belong to no specific sample (shared references) are

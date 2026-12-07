@@ -55,8 +55,8 @@ impl SoftwareVersionsDoc {
     pub fn note(&self) -> &'static str {
         "Static declaration extracted from the workflow definition. Resolved \
          runtime package versions depend on the execution environment and are \
-         not recorded here; use `oxo-flow report --versions-yml` to export and \
-         diff this file in CI."
+         not recorded here. Commit this file (or generate it in CI) and diff \
+         it between revisions to catch undeclared dependency drift."
     }
 
     /// Render the document as a flat YAML file with no external YAML
@@ -467,9 +467,9 @@ impl ReportSectionGenerator for SoftwareVersionsGenerator {
                            definition (issue #280): docker image:tag, module \
                            tool/version, and env-file content hashes. Resolved \
                            runtime package versions depend on the execution \
-                           environment and are not recorded here. Export a \
-                           machine-readable copy with `oxo-flow report \
-                           --versions-yml`."
+                           environment and are not recorded here. The \
+                           `--versions-yml` flag writes a machine-readable \
+                           copy for diffing between revisions in CI."
                         .to_string(),
                 },
                 subsections: vec![],

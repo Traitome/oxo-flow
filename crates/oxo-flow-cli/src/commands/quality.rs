@@ -333,9 +333,15 @@ pub async fn validate_command(
                         "suggestion": suggestion,
                     }));
                 } else {
-                    eprintln!("  {} [E019]: {}", "error".red().bold(), suggestion);
+                    // Describe the finding, then offer the repair on a hint
+                    // line — the shape every other diagnostic uses (the
+                    // suggestion used to occupy the message slot).
+                    eprintln!(
+                        "  {} [E019]: pixi manifest '{spec}' declared by rule not found",
+                        "error".red().bold()
+                    );
                     eprintln!("    rule: {rule}");
-                    eprintln!("    pixi manifest: {spec}");
+                    eprintln!("    hint: {suggestion}");
                 }
             }
 
@@ -363,9 +369,12 @@ pub async fn validate_command(
                         "suggestion": suggestion,
                     }));
                 } else {
-                    eprintln!("  {} [E025]: {}", "error".red().bold(), suggestion);
+                    eprintln!(
+                        "  {} [E025]: script file '{script}' declared by rule not found",
+                        "error".red().bold()
+                    );
                     eprintln!("    rule: {rule}");
-                    eprintln!("    script file: {script}");
+                    eprintln!("    hint: {suggestion}");
                 }
             }
 
@@ -1176,6 +1185,11 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         || !cfg.pairs.is_empty()
         || cfg.workflow.sample_pattern.is_some();
     let expand = |path: &str| oxo_flow_core::config::expand_config_vars_in_path(path, &cfg.config);
+    // Expansion-domain-aware producer set: the SAME machinery dry-run/run use
+    // (`expand_wildcards` + `readiness::produced_paths`). Computed once; a
+    // domain that cannot be expanded yields `None`, so a path that cannot be
+    // proven producible is reported missing (never suppressed).
+    let producible = oxo_flow_core::format::expanded_produced_paths(cfg);
     let mut missing = Vec::new();
     for rule in &cfg.rules {
         // A `when`-gated-off rule can never run in this configuration —
@@ -1211,27 +1225,29 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 continue;
             }
             if !workflow_dir.join(&expanded).exists() {
-                // Also check if it's an output of another rule — outputs
-                // expand with the same map so a concrete input matches its
-                // config-routed producer template.
-                let is_generated = cfg
-                    .rules
-                    .iter()
-                    .any(|r| r.output.iter().any(|o| expand(o) == expanded));
+                // Produced only when the EXPANDED workflow declares this
+                // exact path (the same set dry-run treats as produced), so
+                // a scatter/values/sample domain cannot hide an unbound
+                // path behind a literal template.
+                let is_generated = producible
+                    .as_ref()
+                    .is_some_and(|produced| produced.contains(&expanded));
                 if !is_generated {
                     missing.push(expanded);
                 }
             }
         }
     }
-    // A wildcard input with a DECLARED sample domain must be bound before it
-    // can be existence-checked. Bind it through the SAME expansion and
-    // readiness pass dry-run/run use (`expand_wildcards` +
+    // A wildcard input with a DECLARED sample domain — or any rule whose
+    // `expand_inputs` patterns only materialize through plan expansion — must
+    // be bound before it can be existence-checked. Bind it through the SAME
+    // expansion and readiness pass dry-run/run use (`expand_wildcards` +
     // `readiness::compute_readiness`) and report the concrete unproducible
-    // paths — otherwise validate stays green while run hard-fails on the very
-    // same inputs. Missing inputs remain warnings here, matching the
-    // documented validate contract.
-    if sample_domain_declared {
+    // paths — otherwise validate stays green while dry-run reports the very
+    // same inputs (audit P1: `refs/{r}.fa` from `expand_inputs`). Missing
+    // inputs remain warnings here, matching the documented validate
+    // contract.
+    if sample_domain_declared || cfg.rules.iter().any(|rule| !rule.expand_inputs.is_empty()) {
         for path in collect_bound_wildcard_missing_inputs(cfg, workflow_dir) {
             if !missing.contains(&path) {
                 missing.push(path);
@@ -1248,7 +1264,8 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
 }
 
 /// Concrete input paths that stay missing after binding every wildcard
-/// against the declared sample domain.
+/// against the declared sample domain and materializing every `expand_inputs`
+/// pattern.
 ///
 /// Delegates to the shared engine primitives — `expand_wildcards` (the
 /// executor's own expansion) and `readiness::compute_readiness` (the pass

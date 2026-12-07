@@ -40,7 +40,7 @@ are up to date is predicted as skipped, exactly as `run` would skip it.
 |---|---|---|
 | `--target` | `-t` | Run only specific target rules and their dependencies (repeatable, prefix matching) |
 | `--module` | — | Run one include module and the producers of its declared inputs (repeatable; unions with `--target`). Module names are the include's `name` field or its file stem |
-| `--samples <LIST>` | — | Same semantics as [`run`](run.md#options): `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added); names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**. Repeatable, comma-separated |
+| `--samples <LIST>` | — | Same semantics as [`run`](run.md#options): `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added), applied in the given order; names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**. Filters apply after every sheet operation and combine as a **union**. Repeatable, comma-separated |
 | `--workdir <DIR>` | `-d` | Resolve relative paths against this directory (default: the workflow file's directory) |
 | `--profile <NAME>` | — | Execution profile loaded from `profiles/<NAME>.toml` — the SAME merge semantics as `run` |
 | `--arg <KEY=VALUE>` | — | Set a workflow config value (overrides `[config]` defaults). Repeatable |
@@ -154,6 +154,10 @@ Rules are judged per sample:
   `dry-run` from another directory.
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
+- When **zero** samples are ready the preview is an empty no-op: the command
+  exits 0 with the cohort report and an empty plan (`nothing_runnable: true`
+  in JSON), rather than failing wildcard expansion on the emptied sample
+  domain. `run --samples ready` then aborts with the waiting list.
 
 With `--json` the same report is machine-readable:
 
@@ -393,9 +397,12 @@ unproducible inputs without parsing the human text.
 ### `--json` error contract
 
 With `--json`, stdout is always exactly **one** JSON document, success or
-failure. When dry-run fails before the plan can be built (unreadable
-workflow, TOML parse error, invalid `--arg` override, …) that document is
-the shared failure envelope and the command exits 1:
+failure, once argument parsing succeeds. **Exception:** a clap-level parse
+error (unknown option/subcommand, missing required argument) exits `2` with
+clap's stderr diagnostics and **no** JSON document on stdout — there is no
+parsed command to report. When dry-run fails before the plan can be built
+(unreadable workflow, TOML parse error, invalid `--arg` override, …) that
+document is the shared failure envelope and the command exits 1:
 
 ```json
 {
@@ -407,7 +414,11 @@ the shared failure envelope and the command exits 1:
 
 `code` is `PARSE` for workflow parse/deserialization failures (the same code
 `validate --json` and `lint --json` report) and `ERROR` for other pre-plan
-failures. A failure detected **after** the plan document is printed (declared
+failures, including an unknown trailing `--flag` (the override parser's
+error is wrapped in the envelope). A `--json` placed after trailing
+override tokens is still recognized as the global flag for the envelope;
+the misplaced flag itself is reported with guidance. A failure detected
+**after** the plan document is printed (declared
 pixi manifests that do not exist) keeps the single-document contract: the
 plan is printed once and the command exits non-zero — no second document is
 emitted.

@@ -77,6 +77,10 @@ Done: 4 files touched, 0 wildcard patterns skipped
 - Updates the modification time of output files to the current time
 - If an output file does not exist, an empty file will be created
 - Useful for forcing the engine to skip rules when outputs were generated externally
-- Wildcard patterns are skipped as they cannot be touched without specific values
+- Wildcard output patterns (`results/{sample}.bam`) are **expanded** through
+  the workflow's declared sample/pair domain (and `--samples` / config
+  overrides) and every concrete instance is touched. A pattern is skipped
+  only when it cannot be expanded at all (no binding source, or an expansion
+  error) — the summary reports that count
 - Config overrides reuse `run`'s override machinery, so `touch` and `run`
   agree on what an override means and on the resolved output locations

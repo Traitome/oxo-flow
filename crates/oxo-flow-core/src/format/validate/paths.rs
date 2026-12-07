@@ -2,7 +2,103 @@ use crate::config::WorkflowConfig;
 use crate::config::expand_config_vars_in_path;
 use crate::format::{Diagnostic, Severity};
 
+/// Concrete output paths the workflow can actually produce, after expanding
+/// it with the same plan-time machinery `dry-run`/`run` use
+/// (`apply_defaults` + `expand_wildcards`).
+///
+/// The single producer definition shared by `validate`/`lint` (the CLI's
+/// `collect_missing_inputs`) and the W020 pass below — retyping this
+/// comparison is how wildcard-produced intermediates ended up reported as
+/// missing while `dry-run` called the same inputs produced (audit C2).
+///
+/// Matching is **expansion-domain aware**, never literal template matching:
+/// the clone is expanded through every declared domain (`[[sample_groups]]`,
+/// `[[pairs]]`, `scatter` `values`/`values_from`, `[[values]]`,
+/// `sample_pattern`/`pairs_pattern`, and `expand_inputs` injections), and
+/// [`crate::readiness::produced_paths`] yields the concrete outputs every
+/// instance declares. A path is producible only when it appears in that set.
+///
+/// `None` means the domain cannot be expanded (for example a declared
+/// `sample_pattern` that matched no files); callers must then treat the
+/// input as missing. The conservative verdict is deliberate: a path that
+/// cannot be proven producible must never be silently suppressed
+/// (round-2 B1 — `scatter = { variable = "chr", values_from = ... }` used
+/// to match `chr9` against the literal `{chr}` template).
+pub fn expanded_produced_paths(
+    config: &WorkflowConfig,
+) -> Option<std::collections::HashSet<String>> {
+    expand_for_plan(config).map(|expanded| crate::readiness::produced_paths(&expanded))
+}
+
+/// Plan-expand a workflow (`apply_defaults` + `expand_wildcards`) exactly as
+/// `dry-run`/`run` do, or `None` when a declared domain cannot be expanded.
+///
+/// One expansion feeds both previews below: the producible-output set and the
+/// concrete `expand_inputs` entries. Keeping them on the same clone is what
+/// makes validate/lint agree with dry-run on what the plan actually reads.
+fn expand_for_plan(config: &WorkflowConfig) -> Option<WorkflowConfig> {
+    let mut expanded = config.clone();
+    expanded.apply_defaults();
+    if expanded.expand_wildcards().is_err() {
+        return None;
+    }
+    Some(expanded)
+}
+
+/// Concrete `expand_inputs` entries the plan materialized into each rule's
+/// input list, grouped under the declaring rule template's name.
+///
+/// `expand_wildcards` bakes every pattern into `Rule::input` and records the
+/// candidate literals (pre-drop-filter) in `expand_inputs_baked`. The
+/// intersection is what the rule will actually read: entries dropped because
+/// a when-skipped producer no longer exists are absent from `input`, and
+/// `{config.*}` tokens are already expanded on both sides. Without this,
+/// `validate --json` reported an empty `missing_inputs` and `lint` stayed
+/// silent for a `refs/{r}.fa` pattern whose concrete entry was absent, while
+/// `dry-run` reported it (audit P1).
+///
+/// The map is keyed by template name so a fan-out instance's contributions
+/// report against the rule the author wrote, and is a `BTreeMap` so the lint
+/// stream is deterministic. Empty when expansion fails: lint keeps its
+/// warning contract and dry-run reports the expansion error (documented in
+/// `commands/validate.md`).
+fn materialized_expand_inputs(
+    expanded: &WorkflowConfig,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut by_rule: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for rule in &expanded.rules {
+        if rule.expand_inputs_baked.is_empty() {
+            continue;
+        }
+        let inputs: std::collections::HashSet<&str> =
+            rule.input.iter().map(|path| path.as_str()).collect();
+        let template = expanded
+            .expansion_templates
+            .get(&rule.name)
+            .map(|name| name.as_str())
+            .unwrap_or(rule.name.as_str());
+        let entry = by_rule.entry(template.to_string()).or_default();
+        for path in &rule.expand_inputs_baked {
+            if inputs.contains(path.as_str()) && !entry.contains(path) {
+                entry.push(path.clone());
+            }
+        }
+    }
+    by_rule
+}
+
 pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<Diagnostic>) {
+    // Plan-expand once: the producible-output set and the concrete
+    // `expand_inputs` entries must come from the SAME clone dry-run/run use.
+    // `None` means the domain cannot be expanded, in which case no concrete
+    // input can be *proven* producible (conservative missing).
+    let expanded = expand_for_plan(config);
+    let producible = expanded.as_ref().map(crate::readiness::produced_paths);
+    let materialized = expanded
+        .as_ref()
+        .map(materialized_expand_inputs)
+        .unwrap_or_default();
     // E009 + W020: Path safety + input existence validation
     for rule in &config.rules {
         // A rule whose `when` evaluates false under the current config can
@@ -32,6 +128,11 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
         // `values_from` is NOT empty — validate keeps the existence check
         // so a typo surfaces instead of silently passing.
         let rule_scatter_empty = config.scatter_fan_out_is_empty(rule);
+        // Concrete paths already covered by the declared `input` loop —
+        // an expand_inputs literal that also appears there must not be
+        // reported twice.
+        let mut checked_inputs: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         // Check for path traversal (..) in inputs
         for input in &rule.input {
             // W020: Warn about non-existent concrete input files (non-wildcard, non-generated)
@@ -46,6 +147,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             // flood legitimate absolute reference configs with W017 noise.
             let is_dir_pattern = matches!(&rule.input, crate::rule::FilePatterns::Dir { .. });
             let expanded_input = expand_config_vars_in_path(input, &config.config);
+            checked_inputs.insert(expanded_input.clone());
             let is_concrete = !expanded_input.contains('{')
                 && !expanded_input.contains('*')
                 && !expanded_input.contains('?')
@@ -56,45 +158,21 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 && !rule_scatter_empty
                 && !std::path::Path::new(&expanded_input).exists()
             {
-                // Check if this file would be generated by an upstream rule
-                // — outputs expand with the same map so a concrete input
-                // matches its config-routed producer template.
-                let generated_by_upstream = config.rules.iter().any(|r| {
-                    r.output
-                        .iter()
-                        .any(|o| expand_config_vars_in_path(o, &config.config) == expanded_input)
-                });
+                // A concrete input is produced only when the expanded
+                // workflow actually declares that path. Expansion-domain
+                // aware (`out/{sample}.txt` produces `out/A.txt` only when
+                // `A` is a declared sample instance), so a scatter/values
+                // domain can never hide a path it does not bind.
+                let generated_by_upstream = producible
+                    .as_ref()
+                    .is_some_and(|produced| produced.contains(&expanded_input));
                 if !generated_by_upstream {
-                    let is_absolute = expanded_input.starts_with('/');
-                    // Optional rules treat missing inputs as warnings, not errors
-                    let severity = if rule.optional.is_optional() {
-                        Severity::Warning
-                    } else if is_absolute {
-                        Severity::Error
-                    } else {
-                        Severity::Warning
-                    };
-                    diagnostics.push(Diagnostic {
-                        severity,
-                        message: format!("input file '{}' does not exist", expanded_input),
-                        rule: Some(rule.name.clone()),
-                        code: if severity == Severity::Error {
-                            "E010".to_string()
-                        } else {
-                            "W020".to_string()
-                        },
-                        suggestion: Some(
-                            if rule.optional.is_optional() {
-                                "this rule is optional — missing input will cause it to be skipped at execution time"
-                            } else if is_absolute {
-                                "verify the absolute file path; this file must exist before workflow execution"
-                            } else {
-                                "verify the file path relative to the workflow directory or ensure it is generated upstream"
-                            }
-                            .to_string(),
-                        ),
-                        coercion_rule: None,
-                    });
+                    push_missing_input(
+                        diagnostics,
+                        &rule.name,
+                        &expanded_input,
+                        rule.optional.is_optional(),
+                    );
                 }
             }
             if input.contains("..") {
@@ -138,6 +216,37 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     ),
                     coercion_rule: None,
                 });
+            }
+        }
+
+        // `expand_inputs` (audit P1): the pattern itself carries `{var}` so
+        // the loop above skips it, but plan-time expansion materializes
+        // concrete entries into the rule's input list. Check the SAME
+        // concrete paths dry-run/run will read — otherwise validate/lint
+        // stayed green while dry-run reported the missing reference. Gating,
+        // severity, and the produced check match the declared-input loop;
+        // entries also declared literally are already covered.
+        if !rule_gated_off
+            && !rule_scatter_empty
+            && let Some(paths) = materialized.get(&rule.name)
+        {
+            for path in paths {
+                let is_concrete = !path.contains('{')
+                    && !path.contains('*')
+                    && !path.contains('?')
+                    && !path.contains("..");
+                if !is_concrete
+                    || checked_inputs.contains(path)
+                    || std::path::Path::new(path).exists()
+                {
+                    continue;
+                }
+                let generated_by_upstream = producible
+                    .as_ref()
+                    .is_some_and(|produced| produced.contains(path));
+                if !generated_by_upstream {
+                    push_missing_input(diagnostics, &rule.name, path, rule.optional.is_optional());
+                }
             }
         }
 
@@ -187,4 +296,43 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             }
         }
     }
+}
+
+/// Emit the one missing-input diagnostic shape shared by declared inputs and
+/// materialized `expand_inputs` entries: optional rules warn (the executor
+/// skips them), an absent absolute path is E010, and every other absent
+/// relative path is W020.
+fn push_missing_input(
+    diagnostics: &mut Vec<Diagnostic>,
+    rule_name: &str,
+    path: &str,
+    optional: bool,
+) {
+    let is_absolute = path.starts_with('/');
+    let severity = if optional || !is_absolute {
+        Severity::Warning
+    } else {
+        Severity::Error
+    };
+    diagnostics.push(Diagnostic {
+        severity,
+        message: format!("input file '{path}' does not exist"),
+        rule: Some(rule_name.to_string()),
+        code: if severity == Severity::Error {
+            "E010".to_string()
+        } else {
+            "W020".to_string()
+        },
+        suggestion: Some(
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+            } else if is_absolute {
+                "verify the absolute file path; this file must exist before workflow execution"
+            } else {
+                "verify the file path relative to the workflow directory or ensure it is generated upstream"
+            }
+            .to_string(),
+        ),
+        coercion_rule: None,
+    });
 }

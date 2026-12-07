@@ -21,6 +21,7 @@
 //! found (no lock, no pid file, no checkpoint). `--json` emits the same
 //! verdict as one document on stdout.
 
+use crate::commands::checkpoint_has_state;
 use anyhow::{Context, Result};
 use oxo_flow_core::executor::timeout::process_exists;
 use oxo_flow_core::executor::{CheckpointState, WorkdirLock};
@@ -368,10 +369,11 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
             });
         }
     };
-    if !checkpoint_has_state(&state) && state.workdir.is_none() {
+    if !crate::commands::checkpoint_has_state(&state) && state.workdir.is_none() {
         // A zero-byte or whitespace-only file parses as an empty state;
         // calling that a success would report a run that never existed
-        // (issue #1078 R12).
+        // (issue #1078 R12). `status` shares the predicate and wording
+        // (audit C12).
         if request.json {
             println!(
                 "{}",
@@ -383,11 +385,9 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
                 })
             );
         } else {
-            eprintln!(
-                "wait: the checkpoint at '{}' is empty — no run has written its state \
-                 there; start the run and retry",
-                checkpoint.display()
-            );
+            // The exact shared sentence, with no command prefix: `status`
+            // emits the identical wording (round-2 B4).
+            eprintln!("{}", crate::commands::empty_checkpoint_message(&checkpoint));
         }
         std::process::exit(EXIT_NO_RUN);
     }
@@ -446,17 +446,6 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
     } else {
         std::process::exit(EXIT_FAILED);
     }
-}
-
-/// Whether a checkpoint carries real run state (as opposed to a zero-byte
-/// pre-created file, which `load_from_file` tolerates as a default,
-/// issue #1078 R12).
-fn checkpoint_has_state(state: &CheckpointState) -> bool {
-    state.workflow_path.is_some()
-        || !state.completed_rules.is_empty()
-        || !state.failed_rules.is_empty()
-        || !state.running.is_empty()
-        || !state.benchmarks.is_empty()
 }
 
 /// Report a run's `failed` status (exit 1). The status message names the
@@ -580,6 +569,33 @@ mod tests {
 
     fn state() -> CheckpointState {
         CheckpointState::default()
+    }
+
+    #[test]
+    fn empty_checkpoint_exits_with_the_documented_no_run_code() {
+        // Audit C12: `wait` defines exit 4 for an empty (zero-byte)
+        // checkpoint; `status` now shares the same verdict wording.
+        use assert_cmd::Command;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".oxo-flow")).unwrap();
+        std::fs::write(dir.path().join(".oxo-flow/checkpoint.json"), "").unwrap();
+        let assert = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args([
+                "wait",
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--timeout",
+                "1",
+            ])
+            .env("NO_COLOR", "1")
+            .assert()
+            .code(4);
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("is empty") && stderr.contains("no run has written"),
+            "wait must name the empty checkpoint: {stderr}"
+        );
     }
 
     #[test]

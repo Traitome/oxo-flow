@@ -664,6 +664,11 @@ pub struct ConfigChangeReport {
     /// a snapshot/fingerprints were recorded going forward (one-time window,
     /// documented behavior).
     pub is_legacy: bool,
+    /// [`Self::is_legacy`] was observed on a checkpoint that already recorded
+    /// execution work — a genuinely pre-tracking checkpoint. `false` on a
+    /// first run, which takes the same bootstrap path but has nothing to
+    /// announce.
+    pub had_prior_state: bool,
     /// Keys present in both snapshot and current config with different values.
     pub changed_keys: Vec<String>,
     /// Keys present only in the current config (previously expanded to the
@@ -761,6 +766,20 @@ pub fn detect_config_changes_with_replay(
     // tracking: bootstrap only (no invalidation) — documented one-time window.
     let is_legacy =
         checkpoint.config_snapshot.is_empty() && checkpoint.rule_fingerprints.is_empty();
+    // Distinguish a genuinely pre-tracking checkpoint (it already recorded
+    // work) from a FIRST run (empty state, same bootstrap path). Only the
+    // former deserves the "checkpoint predates config tracking" note; on a
+    // fresh run the snapshot is simply being created (audit C10). Run-shaping
+    // fields (`workdir`, `workflow_path`) are already set before this call,
+    // so only execution bookkeeping counts as prior state.
+    let had_prior_state = !checkpoint.completed_rules.is_empty()
+        || !checkpoint.failed_rules.is_empty()
+        || !checkpoint.running.is_empty()
+        || !checkpoint.benchmarks.is_empty()
+        || !checkpoint.input_manifests.is_empty()
+        || !checkpoint.rule_runs.is_empty()
+        || !checkpoint.tombstones.is_empty()
+        || !checkpoint.reentries.is_empty();
 
     // ── 1. Config key diff (engine-injected keys excluded) ───────────────
     let mut changed_keys: Vec<String> = Vec::new();
@@ -916,6 +935,7 @@ pub fn detect_config_changes_with_replay(
         checkpoint.when_verdicts.extend(current_verdicts);
         return ConfigChangeReport {
             is_legacy: true,
+            had_prior_state,
             ..Default::default()
         };
     }
@@ -1025,6 +1045,7 @@ pub fn detect_config_changes_with_replay(
 
     ConfigChangeReport {
         is_legacy: false,
+        had_prior_state: false,
         changed_keys,
         added_keys,
         removed_keys,
@@ -1939,6 +1960,10 @@ mod tests {
             None,
         );
         assert!(report.is_legacy);
+        assert!(
+            report.had_prior_state,
+            "a pre-tracking checkpoint with completions must be announced"
+        );
         assert!(report.invalidated.is_empty());
         assert_eq!(checkpoint.completed_rules.len(), 4);
         // Snapshot + fingerprints bootstrapped for all rules.
@@ -2480,6 +2505,10 @@ mod tests {
             Some(&config),
         );
         assert!(report.is_legacy, "first run must bootstrap");
+        assert!(
+            !report.had_prior_state,
+            "a first run has no pre-tracking checkpoint to announce (audit C10)"
+        );
         assert_eq!(
             checkpoint.when_verdicts.get("filter_cohort_S1"),
             Some(&false)

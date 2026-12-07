@@ -22,7 +22,7 @@ oxo-flow cluster <COMMAND>
 
 | Action | Description |
 |---|---|
-| `submit` | Submit a workflow to a cluster scheduler |
+| `submit` | Generate scheduler job scripts for a workflow — it **never submits**; hand the scripts (or the `submit.sh` wrapper) to the scheduler yourself |
 | `status` | Show submitted cluster jobs — per rule instance when a `run --profile` directory exists, raw scheduler view with `--all` |
 | `cancel` | Cancel submitted cluster jobs |
 | `logs` | Fetch a job's logs — engine-captured output first, then the accounting store, then the scheduler's controller record |
@@ -70,8 +70,14 @@ export OXO_FLOW_CLUSTER_BACKEND=pbs   # or sge / lsf / kubernetes / aws-batch / 
 | `--output` | `-o` | `cluster_scripts` | Directory for generated scripts |
 | `--target` | `-t` | — | Target rule(s) to execute |
 | `--module` | — | — | Run one include module plus the producers of its declared inputs (repeatable; unions with `--target`). Module names are the include's `name` field or its file stem |
-| `--with-dependencies` | — | — | Generate dependency-aware submit script with job chains |
-| `--dry-run` | — | — | Generate and write the scripts but submit nothing (and skip `submit.sh` even with `--with-dependencies`) |
+| `--with-dependencies` | — | — | Also write a dependency-aware `submit.sh` wrapper (job chains); the wrapper is generated, never run |
+| `--dry-run` | — | — | Same script generation without `submit.sh` (even with `--with-dependencies`) and without the submit-wrapper wording |
+
+Neither mode of `cluster submit` submits anything: the default writes the
+per-rule scripts plus (with `--with-dependencies`) a `submit.sh` wrapper that
+you run yourself; `--dry-run` writes only the per-rule scripts and omits the
+wrapper. Use `run --profile <NAME>` with a `[cluster]` profile for a run
+that actually submits and tracks jobs.
 
 One script is written per **rule instance**: wildcards expand first, so a
 scatter rule over three samples yields three scripts whose names match the
