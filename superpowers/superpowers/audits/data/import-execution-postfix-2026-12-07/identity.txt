@@ -1,0 +1,52 @@
+# Post-fix execution-equivalence re-run identity (2026-12-07)
+
+REPORT-ONLY measurement: `scripts/import-execution-equivalence.sh` was run
+without `--strict` and without `--require-executed` (the wrapper's default).
+This is additive evidence for the #1543/#1544/#1545/#1546 importer review; it
+is not a new `--strict` campaign and it supersedes no frozen record. The
+2026-12-06 execution campaign (`transpiler-corpus-expansion-2026-12-06.md`)
+predates the #1546 shell-brace fix, so its `snakemake/posix_stats.ok.smk`
+imported arm describes the pre-fix emitted shell; this re-run measures the
+post-fix importer, including that fixture.
+
+host            shixiangwangdeiMac.local
+uname           Darwin 25.6.0 (kernel); arm64 (Apple Silicon)
+cpus / memory   8 / 24 GiB (25769803776 bytes)
+repo            <REPO_ROOT> (git worktree)
+branch          fix/snakemake-importer-1544-1546
+commit          e9f69c45a07af9764768bfb94ba30f8896a3d56d (review fixes)
+binary          target/debug/oxo-flow
+binary_sha256   065bd9a261ad5ce5b3705f1415a2d224c3e42da8750d2d8e08f50e1222633293
+binary_version  oxo-flow 0.32.0
+date (UTC)      2026-12-07T05:36:26Z
+command         scripts/import-execution-equivalence.sh --bin target/debug/oxo-flow
+records         EQ_RECORDS_PATH=<TMP_DIR>/records.json (sanitized copy beside this file)
+
+toolchain (this host, this run):
+  nextflow    26.10.7 build 0
+  snakemake   9.27.2
+  samtools    1.25
+  docker      client 29.10.1 (server not recorded by the harness)
+  python      3.12.4 (stdlib tomllib)
+
+result (fixtures enumerated from scripts/import_equivalence_expectations.py,
+status == supported):
+  EXECUTED 4 / MATCHED 4 / DRIFTED 0 / NO_ARTIFACTS 0 / SKIPPED 19
+
+Executed fixtures (both arms ran, artifact SHA-256 maps agree):
+  nextflow/posix_stats.ok.nf
+  nextflow/samtools_view_header.ok.nf
+  snakemake/posix_stats.ok.smk
+  snakemake/samtools_view_header.ok.smk
+
+The 19 skips carry their per-arm reasons verbatim in `records.json`; no skip
+is counted as a match. In particular `nextflow/nfcore_faidx.ok.nf` is SKIPPED
+here because its SOURCE arm failed on this host ("Error executing process >
+'SAMTOOLS_FAIDX (genome.fna)'"), not because of a declared-artifact mismatch;
+the 2026-12-06 campaign matched that docker-backed fixture on the same pinned
+image. That historical result is unchanged; this run simply did not reproduce
+it.
+
+Sanitization: absolute host paths were replaced at commit time with
+`<REPO_ROOT>`, `<WORK_DIR>`, `<TMP_DIR>` and `<HOME>`; per-arm commands, exit
+states, verdicts and artifact SHA-256 values are unchanged.

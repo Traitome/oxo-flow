@@ -395,3 +395,27 @@ sample: 7 community-derived fixtures is a floor, not coverage. It does **not**
 close #1165 — execution equivalence on a container host and a second
 independent derivation of the truth table remain outstanding.
 
+
+## Amendment — superseded snapshot after the importer fixes (2026-12-07)
+
+This is an additive amendment. Every measured section above (including the
+headline and the lineage table) is unchanged historical evidence; nothing was
+rewritten.
+
+The 2026-12-06 snapshot cited above was regenerated with the same strict
+harness after the importer fixes for #1543 (multi-`module` accumulation),
+#1544 (Snakemake `runtime` integer seconds), #1545 (named names-only
+`envvars:` refusal) and #1546 (shell `{{...}}` escape collapse, with escaped
+literals that spell an engine placeholder refused at import). The corpus
+declarations evolved with those fixes, but the measured outcome is unchanged:
+**MATCHED 23 / DRIFTED 0 / IMPORTER-REJECTED 30 / NOT-ATTEMPTED 0 over a
+corpus of 53**.
+
+The current machine-readable snapshot is
+`docs/superpowers/audits/data/import-declared-equivalence-2026-12-07-r2.json`,
+written by `scripts/import-equivalence.sh --strict` from a clean worktree at
+the fixes commit; it records the run command, commit, binary SHA-256/version
+and clean git state, and `docs/claims.json` plus
+`eval/scripts/test_import_declared_summary.py` bind to it. The 2026-12-07
+snapshot from the first fix round and the 2026-11-29 snapshot remain committed
+as the historical evidence cited above.
