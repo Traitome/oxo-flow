@@ -253,6 +253,78 @@ async fn dry_run_command_inner(
         }
     }
 
+    // Audit C4: `--samples ready` with ZERO ready samples is a reportable
+    // cohort state, not a wildcard-expansion error. The filter emptied the
+    // declared sample domain, so `expand_wildcards` below would reject it
+    // ("no sample/pair domain produced any instance") and hide the readiness
+    // report behind a failure. Report the full cohort state and exit like a
+    // no-op dry-run — the same state `run` reports when it aborts with the
+    // waiting list (run.md, "Incremental data arrival").
+    if let Some(report) = &ready_report
+        && report.ready.is_empty()
+        // `filter_samples` keeps the group shells with an empty `samples`
+        // list rather than deleting them, so "no selection" means every
+        // group is empty (and no pairs survived).
+        && config
+            .sample_groups
+            .iter()
+            .all(|group| group.samples.is_empty())
+        && config.pairs.is_empty()
+    {
+        samples::print_readiness_section(report);
+        eprintln!(
+            "  {} no sample has complete entry inputs — nothing to preview; \
+             run `oxo-flow run --samples ready` as data arrives",
+            "Note:".yellow()
+        );
+        if json {
+            let output = serde_json::json!({
+                "command": "dry-run",
+                "schema_version": 1,
+                "workflow": workflow.display().to_string(),
+                "total_rules": 0,
+                "execution_order": [],
+                "rules": [],
+                "plan": [],
+                "summary": {
+                    "total_threads": 0,
+                    "max_threads_per_rule": 0,
+                    "memory_rules": 0,
+                    "would_execute": 0,
+                    "will_skip": 0,
+                    "total_rules": 0,
+                },
+                "sample_groups": [],
+                "pairs": [],
+                "suggested_jobs": 0,
+                "samples": readiness_json(report),
+                "missing_inputs": readiness_missing_inputs(Some(report)),
+                // Additive marker: the empty plan is the documented
+                // zero-ready cohort state, not a missing plan.
+                "nothing_runnable": true,
+                "metadata": crate::commands::quality::metadata_findings_json(&metadata_report.findings),
+                "metadata_digest": &config.metadata_digest,
+            });
+            println!("{}", serde_json::to_string_pretty(&output)?);
+            *json_written = true;
+        }
+        // A metadata-contract error is a workflow defect independent of the
+        // cohort state: report it after the (human/JSON) document, exactly
+        // like the normal path's post-document bail.
+        if metadata_report.has_errors() {
+            let hint = if config.workflow.metadata_schema.is_some() {
+                "fix the metadata table or relax [workflow.metadata_schema]"
+            } else {
+                "fix the metadata table"
+            };
+            anyhow::bail!(
+                "metadata contract failed: {} — {hint}",
+                oxo_flow_core::plural(metadata_report.error_count, "error", "errors")
+            );
+        }
+        return Ok(());
+    }
+
     config.apply_defaults();
     // Local-execution advice only: a profile that routes to a scheduler runs
     // on cluster nodes, so the submit host's capacity is irrelevant — the
@@ -789,42 +861,13 @@ async fn dry_run_command_inner(
             .collect();
 
         // Machine-readable sample readiness (issue #63).
-        let samples_block = readiness_report.as_ref().map(|report| {
-            let ready_names: Vec<&str> = report.ready.iter().map(|s| s.name.as_str()).collect();
-            let waiting: Vec<serde_json::Value> = report
-                .waiting
-                .iter()
-                .map(|s| {
-                    serde_json::json!({
-                        "name": s.name,
-                        "missing": s.missing,
-                    })
-                })
-                .collect();
-            serde_json::json!({
-                "total": report.total,
-                "ready": report.ready.len(),
-                "waiting_count": report.waiting.len(),
-                "ready_names": ready_names,
-                "waiting": waiting,
-                "missing_global": report.missing_global,
-            })
-        });
+        let samples_block = readiness_report.as_ref().map(readiness_json);
 
         // Static unproducible inputs, flattened from the same readiness pass
         // the human section prints — the machine surface behind `input ✗` /
         // "Sample readiness", so a `--json` consumer sees exactly what
         // `validate --json` reports in its `missing_inputs` field.
-        let missing_inputs: Vec<String> = {
-            let mut paths = std::collections::BTreeSet::new();
-            if let Some(report) = &readiness_report {
-                for status in &report.waiting {
-                    paths.extend(status.missing.iter().cloned());
-                }
-                paths.extend(report.missing_global.iter().cloned());
-            }
-            paths.into_iter().collect()
-        };
+        let missing_inputs = readiness_missing_inputs(readiness_report.as_ref());
 
         // Machine-readable checkpoint preview (issue #66): the predicted
         // execution plan with per-rule status + reason.
@@ -1061,8 +1104,122 @@ async fn dry_run_command_inner(
     Ok(())
 }
 
+/// The machine-readable sample-readiness block (`samples` in the dry-run
+/// document). One definition shared by the normal plan document and the
+/// zero-ready cohort short-circuit, so both shapes stay identical.
+fn readiness_json(report: &oxo_flow_core::readiness::ReadinessReport) -> serde_json::Value {
+    let ready_names: Vec<&str> = report.ready.iter().map(|s| s.name.as_str()).collect();
+    let waiting: Vec<serde_json::Value> = report
+        .waiting
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "name": s.name,
+                "missing": s.missing,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "total": report.total,
+        "ready": report.ready.len(),
+        "waiting_count": report.waiting.len(),
+        "ready_names": ready_names,
+        "waiting": waiting,
+        "missing_global": report.missing_global,
+    })
+}
+
+/// Flatten the static unproducible inputs from a readiness report — the
+/// `missing_inputs` field `validate --json` reports under the same name.
+fn readiness_missing_inputs(
+    report: Option<&oxo_flow_core::readiness::ReadinessReport>,
+) -> Vec<String> {
+    let mut paths = std::collections::BTreeSet::new();
+    if let Some(report) = report {
+        for status in &report.waiting {
+            paths.extend(status.missing.iter().cloned());
+        }
+        paths.extend(report.missing_global.iter().cloned());
+    }
+    paths.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dry_run_zero_ready_samples_reports_the_cohort_state() {
+        // Audit C4: `--samples ready` with zero ready samples used to fail
+        // with "failed to expand wildcard rules ... no sample/pair domain
+        // produced any instance": the filter emptied the domain and the
+        // expansion rejected it before the readiness report was printed.
+        use assert_cmd::Command;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        // Discovery matches both samples; the R2 entry inputs are absent, so
+        // every sample is waiting.
+        std::fs::write(dir.path().join("data/S1_R1.txt"), "x").unwrap();
+        std::fs::write(dir.path().join("data/S2_R1.txt"), "x").unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+        std::fs::write(
+            &wf,
+            r#"
+[workflow]
+name = "zero-ready"
+sample_pattern = "data/{sample}_R1.txt"
+
+[[rules]]
+name = "pair"
+input = ["data/{sample}_R1.txt", "data/{sample}_R2.txt"]
+output = ["out/{sample}.txt"]
+shell = "mkdir -p out && cat {input} > {output}"
+"#,
+        )
+        .unwrap();
+
+        let human = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args(["dry-run", wf.to_str().unwrap(), "--samples", "ready"])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&human.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("Sample readiness: 0/2 complete, 2 waiting"),
+            "the cohort state must be reported, got: {stderr}"
+        );
+        assert!(
+            stderr.contains("nothing to preview"),
+            "the zero-ready no-op must be explained, got: {stderr}"
+        );
+        assert!(
+            !stderr.contains("failed to expand wildcard rules"),
+            "zero ready samples is not an expansion error: {stderr}"
+        );
+
+        let json = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args([
+                "dry-run",
+                "--json",
+                wf.to_str().unwrap(),
+                "--samples",
+                "ready",
+            ])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success();
+        let stdout = String::from_utf8_lossy(&json.get_output().stdout).to_string();
+        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(parsed["nothing_runnable"], serde_json::json!(true));
+        assert_eq!(parsed["plan"], serde_json::json!([]));
+        assert_eq!(parsed["samples"]["ready"], serde_json::json!(0));
+        assert_eq!(parsed["samples"]["waiting_count"], serde_json::json!(2));
+        assert_eq!(
+            parsed["missing_inputs"],
+            serde_json::json!(["data/S1_R2.txt", "data/S2_R2.txt"])
+        );
+    }
 
     // ── Issue #432: dry-run headline + status --workdir / staleness ──────
 
