@@ -311,7 +311,7 @@ pub fn reserved_placeholder_check(
 ///   advance one char and keep scanning (issue #1078 R6).
 /// - A doubled `{{...}}` is the host-language escape (Python f-string
 ///   `{{sample}}`), so it stays untouched.
-fn engine_brace_bodies(text: &str) -> Vec<&str> {
+pub(crate) fn engine_brace_bodies(text: &str) -> Vec<&str> {
     let mut bodies = Vec::new();
     let mut cursor = 0usize;
     while let Some(offset) = text[cursor..].find('{') {
