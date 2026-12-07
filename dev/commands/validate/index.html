@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4738,6 +4738,29 @@ concrete path that does not exist (and is not produced by another rule) in
 the same contract as the literal-path case above. <code>dry-run --json</code> reports
 the identical list in its own <code>missing_inputs</code> field, so a CI gate can catch
 the unproducible input before <code>run</code> hard-fails on it.</p>
+<p>"Produced by another rule" is decided by <strong>fully expanding the workflow</strong>
+through the same plan-time machinery <code>dry-run</code>/<code>run</code> use — sample groups,
+pairs, <code>scatter</code> <code>values</code>/<code>values_from</code>, <code>[[values]]</code>,
+<code>sample_pattern</code>/<code>pairs_pattern</code>, and <code>expand_inputs</code> injections — and then
+comparing the input against the concrete outputs those instances actually
+declare. A producer declaring <code>output = ["analysis/{sample}.stats.txt"]</code>
+satisfies <code>analysis/sampleA.stats.txt</code> <strong>only when <code>sampleA</code> is an instance
+of the declared domain</strong>; an out-of-domain name (<code>analysis/sampleZ.stats.txt</code>)
+or a domain that cannot be expanded is reported missing. The same expansion
+materializes <code>expand_inputs</code> entries, so an absent concrete reference such as
+<code>refs/{r}.fa</code> over <code>genomes = ["hg19", "hg38"]</code> is reported by <code>validate</code>,
+flagged by <code>lint</code> (W020), and listed by <code>dry-run</code> alike. That conservative
+verdict is deliberate: a path that cannot be proven producible is never
+silenced, so <code>validate</code>, <code>lint</code>, and <code>dry-run</code> report the same missing set
+whenever the declared domains expand.</p>
+<p>When a domain cannot be expanded at all — for example a <code>sample_pattern</code> that
+matches no files — the preview surfaces diverge by design: <code>dry-run</code> and
+<code>run</code> exit with the expansion error, <code>validate</code> keeps its warning contract
+and reports the conservative missing set (unresolved domain templates carry
+an annotation such as <code>data/{sample}_R1.txt (declared sample domain binds no
+value)</code>), and <code>lint</code> flags the concrete unproducible inputs (W020) while
+emitting the expansion warning, without hard-failing. This keeps <code>validate</code>
+and <code>lint</code> usable before the data is mounted.</p>
 <h3 id="unbound-wildcard-and-out-of-range-inputoutput-w024w034-surfaced-in-validate">Unbound wildcard and out-of-range input/output (W024/W034 surfaced in validate)<a class="headerlink" href="#unbound-wildcard-and-out-of-range-inputoutput-w024w034-surfaced-in-validate" title="Permanent link">#</a></h3>
 <p>A rule that uses a wildcard no rule in the workflow declares a source for
 (<code>output = ["out/{sample}.txt"]</code> with no <code>[[sample_groups]]</code>, <code>[[pairs]]</code>,

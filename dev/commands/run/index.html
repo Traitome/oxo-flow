@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -5959,7 +5959,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--samples</code></td>
 <td>—</td>
 <td>all discovered samples</td>
-<td>Sample selection: <code>@path</code> <strong>replaces</strong> the workflow's samples from a samplesheet, <code>+@path</code> <strong>appends</strong> (same-name groups merge, new groups added); names <strong>filter</strong> (or <strong>declare</strong> when the workflow ships no samples), <code>first:N</code> (pilot) and <code>ready</code> (samples whose entry inputs are complete) <strong>filter</strong>. Repeatable, comma-separated</td>
+<td>Sample selection: <code>@path</code> <strong>replaces</strong> the workflow's samples from a samplesheet, <code>+@path</code> <strong>appends</strong> (same-name groups merge, new groups added), applied in the order given — a later <code>@path</code> resets earlier appends. Names <strong>filter</strong> (or <strong>declare</strong> when the workflow ships no samples), <code>first:N</code> (pilot) and <code>ready</code> (samples whose entry inputs are complete) <strong>filter</strong>; filters apply after every sheet operation and combine as a <strong>union</strong> (a sample is kept when any filter selects it). Repeatable, comma-separated</td>
 </tr>
 <tr>
 <td><code>--rerun</code></td>
@@ -6039,9 +6039,16 @@ to the per-rule <code>[resources]</code> block and the <code>[cluster]</code> pr
 </div>
 <h3 id="json-output">JSON output<a class="headerlink" href="#json-output" title="Permanent link">#</a></h3>
 <p>The document carries <code>command</code>, <code>status</code>, <code>results</code> counts, and <code>resources</code>.
-It is emitted on <strong>every</strong> exit path — completed, failed, and aborted
-(preflight failures, budget breaches, cluster runs, plain-failure aborts) —
-so <code>--json</code> consumers never get zero bytes. <code>status</code> is <code>"completed"</code> only
+It is emitted on <strong>every</strong> exit path after argument parsing — completed,
+failed, and aborted (preflight failures, budget breaches, cluster runs,
+plain-failure aborts, contradictory flag combinations) — so <code>--json</code>
+consumers never get zero bytes once the command has started. <strong>Exception:</strong>
+a clap-level parse error (unknown option/subcommand, missing required
+argument) exits <code>2</code> with clap's stderr diagnostics and <strong>no</strong> JSON document;
+there is no parsed command to report. A <code>--json</code> placed after trailing
+<code>KEY=VALUE</code> override tokens is still recognized as the global flag for this
+document; the misplaced flag itself is rejected with actionable guidance
+(command flags belong before the overrides). <code>status</code> is <code>"completed"</code> only
 when the run finished with zero required failures and was not interrupted;
 every other exit is <code>"failed"</code>. A run stopped by a <code>[resource_budget]
 max_cost</code> cap reports the structured status <code>cost_budget_exceeded</code> in this
@@ -6915,7 +6922,11 @@ Relative paths resolve against the workflow file's directory (or
   as a union. Because it is reserved, a sample literally named <code>ready</code>
   cannot be selected by name.</li>
 <li>With zero ready samples <code>run</code> aborts and lists the waiting samples;
-  <code>dry-run --samples ready</code> instead reports the full cohort state.</li>
+  <code>dry-run --samples ready</code> instead reports the full cohort state and exits
+  0 as a no-op preview (nothing is runnable yet, which is a fact, not an
+  error). Its JSON document carries an empty <code>plan</code>, the full <code>samples</code>
+  block, and the additive <code>nothing_runnable: true</code> marker — never a
+  wildcard-expansion failure.</li>
 <li>For <code>[[pairs]]</code> workflows, a pair is kept only when <strong>both</strong> experiment
   and control inputs are complete; otherwise it is skipped with a note.
   Missing files that belong to no specific sample (shared references) are

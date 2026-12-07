@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4569,7 +4569,7 @@
 </tbody>
 </table>
 <blockquote>
-<p>The global <code>--json</code> flag is <strong>not supported</strong> by this command — passing it fails fast instead of being silently ignored. Machine-readable output is available from: <code>run</code>, <code>dry-run</code>, <code>validate</code>, <code>lint</code>, <code>test</code>, <code>status</code>, <code>wait</code>, <code>batch</code>, <code>resume</code>, <code>info</code>, <code>knowledge</code>, <code>diagnostics</code>, <code>schema</code>, <code>verify-data</code>, <code>license</code>, <code>ai</code>, <code>graph</code>, <code>provenance verify</code>, <code>provenance diff</code>, <code>provenance attest</code>, <code>provenance attest-verify</code>, <code>diff</code>, <code>runs gc</code>, <code>import</code>, <code>env list</code>/<code>check</code>, and <code>cluster status</code>/<code>cancel</code>/<code>logs</code>.</p>
+<p>The global <code>--json</code> flag is <strong>not supported</strong> by this command — passing it fails fast instead of being silently ignored. This list is <strong>canonical</strong> (generated in the CLI from the <code>JSON_COMMAND_PATHS</code> registry, and the other command pages point here). Machine-readable output is available from: <code>run</code>, <code>dry-run</code>, <code>validate</code>, <code>lint</code>, <code>test</code>, <code>status</code>, <code>wait</code>, <code>batch</code>, <code>resume</code>, <code>info</code>, <code>knowledge</code> (<code>search</code>/<code>get</code>/<code>list</code>/<code>stats</code>), <code>diagnostics list</code>, <code>schema</code>, <code>license</code>, <code>ai</code>, <code>import</code>, <code>export-dsl</code>, <code>export-cwl</code>, <code>diff</code>, <code>provenance verify</code>/<code>diff</code>/<code>attest</code>/<code>attest-verify</code>/<code>export-crate</code>, <code>verify-data</code>, <code>audit verify</code>, <code>runs gc</code>, <code>graph</code>, <code>lock</code>, <code>env list</code>/<code>check</code>, and <code>cluster status</code>/<code>cancel</code>/<code>logs</code>.</p>
 </blockquote>
 <hr />
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
@@ -4603,11 +4603,12 @@ these files in an existing project.</p>
 </span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>  my-pipeline/my-pipeline.oxoflow
 </span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>  my-pipeline/envs/example.yaml
 </span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>  my-pipeline/scripts/example.sh
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>  my-pipeline/.gitignore
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>  Next steps: To run your first workflow:
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    cd my-pipeline
-</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    oxo-flow run my-pipeline.oxoflow
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>  my-pipeline/data/input.txt
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>  my-pipeline/.gitignore
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>  Next steps: To run your first workflow:
+</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    cd my-pipeline
+</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>    oxo-flow run my-pipeline.oxoflow
 </span></code></pre></div>
 <p>All output (including the version banner) goes to stderr; the banner appears
 only on an interactive terminal and is suppressed by <code>--quiet</code>.</p>

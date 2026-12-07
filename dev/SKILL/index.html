@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4581,8 +4581,8 @@ ends with a <strong>Done when</strong> condition — do not proceed without it.<
 <li><code>oxo-flow init</code> scaffolds the project; write the workflow TOML (+ scripts);
   keep it in git — versioning is reproducibility.</li>
 <li><strong>Mandatory static gates, in order, before any compute:</strong></li>
-<li><code>oxo-flow validate --json &lt;workflow.oxoflow&gt;</code> — structure, missing inputs, capacity</li>
-<li><code>oxo-flow dry-run --json &lt;workflow.oxoflow&gt;</code> — expansion preview, resource audit, <code>-j</code> suggestion</li>
+<li><code>oxo-flow validate --json &lt;workflow.oxoflow&gt;</code> — structure, missing inputs</li>
+<li><code>oxo-flow dry-run --json &lt;workflow.oxoflow&gt;</code> — expansion preview, resource audit (capacity/budget), <code>-j</code> suggestion</li>
 <li><code>oxo-flow lint &lt;workflow.oxoflow&gt;</code> — best practices</li>
 <li>Fix and re-run until clean; <code>oxo-flow graph</code> to eyeball the DAG.
   Edge inference is best-effort but broad: exact strings, globs, and

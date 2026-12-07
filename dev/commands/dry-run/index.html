@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4711,7 +4711,7 @@ are up to date is predicted as skipped, exactly as <code>run</code> would skip i
 <tr>
 <td><code>--samples &lt;LIST&gt;</code></td>
 <td>—</td>
-<td>Same semantics as <a href="../run/#options"><code>run</code></a>: <code>@path</code> <strong>replaces</strong> the workflow's samples from a samplesheet, <code>+@path</code> <strong>appends</strong> (same-name groups merge, new groups added); names <strong>filter</strong> (or <strong>declare</strong> when the workflow ships no samples), <code>first:N</code> (pilot) and <code>ready</code> (samples whose entry inputs are complete) <strong>filter</strong>. Repeatable, comma-separated</td>
+<td>Same semantics as <a href="../run/#options"><code>run</code></a>: <code>@path</code> <strong>replaces</strong> the workflow's samples from a samplesheet, <code>+@path</code> <strong>appends</strong> (same-name groups merge, new groups added), applied in the given order; names <strong>filter</strong> (or <strong>declare</strong> when the workflow ships no samples), <code>first:N</code> (pilot) and <code>ready</code> (samples whose entry inputs are complete) <strong>filter</strong>. Filters apply after every sheet operation and combine as a <strong>union</strong>. Repeatable, comma-separated</td>
 </tr>
 <tr>
 <td><code>--workdir &lt;DIR&gt;</code></td>
@@ -4867,6 +4867,10 @@ batches:</p>
   <code>dry-run</code> from another directory.</li>
 <li><code>--samples ready</code> previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.</li>
+<li>When <strong>zero</strong> samples are ready the preview is an empty no-op: the command
+  exits 0 with the cohort report and an empty plan (<code>nothing_runnable: true</code>
+  in JSON), rather than failing wildcard expansion on the emptied sample
+  domain. <code>run --samples ready</code> then aborts with the waiting list.</li>
 </ul>
 <p>With <code>--json</code> the same report is machine-readable:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">"samples"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
@@ -5100,9 +5104,12 @@ field and semantics <code>validate --json</code> reports, so a CI gate sees the 
 unproducible inputs without parsing the human text.</p>
 <h3 id="-json-error-contract"><code>--json</code> error contract<a class="headerlink" href="#-json-error-contract" title="Permanent link">#</a></h3>
 <p>With <code>--json</code>, stdout is always exactly <strong>one</strong> JSON document, success or
-failure. When dry-run fails before the plan can be built (unreadable
-workflow, TOML parse error, invalid <code>--arg</code> override, …) that document is
-the shared failure envelope and the command exits 1:</p>
+failure, once argument parsing succeeds. <strong>Exception:</strong> a clap-level parse
+error (unknown option/subcommand, missing required argument) exits <code>2</code> with
+clap's stderr diagnostics and <strong>no</strong> JSON document on stdout — there is no
+parsed command to report. When dry-run fails before the plan can be built
+(unreadable workflow, TOML parse error, invalid <code>--arg</code> override, …) that
+document is the shared failure envelope and the command exits 1:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="p">{</span>
 </span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dry-run"</span><span class="p">,</span>
 </span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"PARSE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
@@ -5111,7 +5118,11 @@ the shared failure envelope and the command exits 1:</p>
 </span></code></pre></div>
 <p><code>code</code> is <code>PARSE</code> for workflow parse/deserialization failures (the same code
 <code>validate --json</code> and <code>lint --json</code> report) and <code>ERROR</code> for other pre-plan
-failures. A failure detected <strong>after</strong> the plan document is printed (declared
+failures, including an unknown trailing <code>--flag</code> (the override parser's
+error is wrapped in the envelope). A <code>--json</code> placed after trailing
+override tokens is still recognized as the global flag for the envelope;
+the misplaced flag itself is reported with guidance. A failure detected
+<strong>after</strong> the plan document is printed (declared
 pixi manifests that do not exist) keeps the single-document contract: the
 plan is printed once and the command exits non-zero — no second document is
 emitted.</p>

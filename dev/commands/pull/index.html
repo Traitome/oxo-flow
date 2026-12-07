@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4543,10 +4543,12 @@
 </table>
 <p>The distinction is deterministic: <code>@tag</code> selects the GitHub Release namespace
 (bundle); without <code>@</code> (or a <code>.git</code> URL / a directory path) the repository is
-cloned. Repository mode auto-discovers the workflow (<code>main.oxoflow</code> first,
-else the alphabetically first <code>*.oxoflow</code>), sanity-parses it with the engine,
-and prints the <code>oxo-flow run</code> command to use. Private repositories work
-through your normal git credentials.</p>
+cloned. A <code>scheme://</code> prefix outside this table (<code>foo://bar</code>, <code>ftp://…</code>) is
+rejected up front with an error naming the supported forms — it is never
+treated as a local path. Repository mode auto-discovers the workflow
+(<code>main.oxoflow</code> first, else the alphabetically first <code>*.oxoflow</code>),
+sanity-parses it with the engine, and prints the <code>oxo-flow run</code> command to
+use. Private repositories work through your normal git credentials.</p>
 <h3 id="china-mirror-fallback">China mirror fallback<a class="headerlink" href="#china-mirror-fallback" title="Permanent link">#</a></h3>
 <p>For <code>github.com</code> clones, the official URL is tried first; if it fails, the
 <code>ghfast.top</code> and <code>gh-proxy.com</code> mirrors are tried automatically in order.

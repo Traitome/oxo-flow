@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -5095,7 +5095,7 @@ or cancel/collect jobs after an interrupted run.</p>
 <tbody>
 <tr>
 <td><code>submit</code></td>
-<td>Submit a workflow to a cluster scheduler</td>
+<td>Generate scheduler job scripts for a workflow — it <strong>never submits</strong>; hand the scripts (or the <code>submit.sh</code> wrapper) to the scheduler yourself</td>
 </tr>
 <tr>
 <td><code>status</code></td>
@@ -5221,16 +5221,21 @@ profile:</p>
 <td><code>--with-dependencies</code></td>
 <td>—</td>
 <td>—</td>
-<td>Generate dependency-aware submit script with job chains</td>
+<td>Also write a dependency-aware <code>submit.sh</code> wrapper (job chains); the wrapper is generated, never run</td>
 </tr>
 <tr>
 <td><code>--dry-run</code></td>
 <td>—</td>
 <td>—</td>
-<td>Generate and write the scripts but submit nothing (and skip <code>submit.sh</code> even with <code>--with-dependencies</code>)</td>
+<td>Same script generation without <code>submit.sh</code> (even with <code>--with-dependencies</code>) and without the submit-wrapper wording</td>
 </tr>
 </tbody>
 </table>
+<p>Neither mode of <code>cluster submit</code> submits anything: the default writes the
+per-rule scripts plus (with <code>--with-dependencies</code>) a <code>submit.sh</code> wrapper that
+you run yourself; <code>--dry-run</code> writes only the per-rule scripts and omits the
+wrapper. Use <code>run --profile &lt;NAME&gt;</code> with a <code>[cluster]</code> profile for a run
+that actually submits and tracks jobs.</p>
 <p>One script is written per <strong>rule instance</strong>: wildcards expand first, so a
 scatter rule over three samples yields three scripts whose names match the
 instances <code>dry-run</code> plans.</p>

@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4723,11 +4723,29 @@ and exits — there is nothing to collect.</p>
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>
 <li><code>env check</code> exits with code <code>1</code> if any environment validation fails</li>
-<li>The check verifies backend availability, not that specific conda environments or Docker images exist — it confirms that the required <em>type</em> of environment manager is installed</li>
+<li>The check verifies backend availability <strong>and</strong> that a declared file-backed
+  environment spec exists: <code>conda</code>/<code>mamba</code> YAML files and the <code>pixi</code> manifest
+  are stat-checked at their resolved path (relative specs resolve against the
+  workflow file's directory). Only genuinely <strong>file-backed local</strong> specs are
+  resolved against that directory; inline conda package lists, bare
+  environment names (for example <code>base</code>), and remote <code>conda</code> definitions
+  (<code>https://…/environment.yaml</code>, which conda fetches itself) reach the
+  backend verbatim and need no local file. An unqualified inline package
+  list (<code>python=3.11 numpy</code>, with no <code>channel::package</code> token) is likewise
+  accepted by <code>env check</code> but is not the <code>inline_conda_packages</code> form the
+  backend creates from — it is treated as an environment name and fails at
+  execution, so qualify packages with a channel (for example
+  <code>conda-forge::numpy</code>) to use the inline-create path. A missing local spec
+  fails <code>env check</code> with the resolved path instead of surfacing later as
+  conda's <code>EnvironmentFileNotFound</code> mid-run. The check does not verify that named
+  conda environments or Docker images are already present — it confirms that
+  the required <em>type</em> of environment manager is installed.</li>
 <li>Run <code>env check</code> before submitting to a cluster to catch environment issues early</li>
-<li>To check that environment <strong>definition files</strong> exist (conda YAML, venv
-  directories, <code>pixi.toml</code>), use
-  <a href="../test/#deep-checks-deep"><code>oxo-flow test --deep</code></a> (finding <a href="../../reference/glossary/#diagnostic-codes">D002</a>)</li>
+<li><a href="../test/#deep-checks-deep"><code>oxo-flow test --deep</code></a> additionally reports
+  warning <a href="../../reference/glossary/#diagnostic-codes">D002</a> for every
+  environment definition candidate, including venv directories and
+  <code>venv_requirements</code> files (whose absence at run time is a warning, not a
+  failure — the setup step skips <code>pip install</code>)</li>
 <li>Only <strong>pixi</strong> and <strong>venv</strong> environments participate in the shared store — by
   design, not an omission. Conda/mamba name-based environments already live in
   a shared central prefix (the engine's store could not deduplicate them

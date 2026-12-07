@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4538,7 +4538,11 @@
 <li>Updates the modification time of output files to the current time</li>
 <li>If an output file does not exist, an empty file will be created</li>
 <li>Useful for forcing the engine to skip rules when outputs were generated externally</li>
-<li>Wildcard patterns are skipped as they cannot be touched without specific values</li>
+<li>Wildcard output patterns (<code>results/{sample}.bam</code>) are <strong>expanded</strong> through
+  the workflow's declared sample/pair domain (and <code>--samples</code> / config
+  overrides) and every concrete instance is touched. A pattern is skipped
+  only when it cannot be expanded at all (no binding source, or an expansion
+  error) — the summary reports that count</li>
 <li>Config overrides reuse <code>run</code>'s override machinery, so <code>touch</code> and <code>run</code>
   agree on what an override means and on the resolved output locations</li>
 </ul>

@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">30</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
     </ul>
     
   </div>
@@ -4727,8 +4727,13 @@ plain completed/failed listing:</p>
 </span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>The classification is read-only: it never writes to the checkpoint or
-records baselines on disk. When the workflow file is missing or no longer
-parses, the section degrades to the plain completed/failed listing.</p>
+records baselines on disk. Staleness is judged against the <strong>workdir the
+run recorded in the checkpoint</strong> — the directory the original <code>run</code>
+executed in — so a <code>run -d &lt;scratch&gt;</code> whose workflow file lives elsewhere is
+classified exactly like <code>dry-run --workdir &lt;scratch&gt;</code> (a legacy checkpoint
+without a recorded workdir falls back to the workflow file's directory).
+When the workflow file is missing or no longer parses, the section degrades
+to the plain completed/failed listing.</p>
 <h3 id="orphaned-completions">Orphaned completions<a class="headerlink" href="#orphaned-completions" title="Permanent link">#</a></h3>
 <p>A <a href="../../reference/workflow-format/"><code>sample_pattern</code></a> discovery domain is
 re-derived from disk on every plan. The checkpoint persists the domain the
@@ -4839,6 +4844,13 @@ and still exits 1:</p>
 carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
 document shape across <code>validate</code>, <code>lint</code>, <code>dry-run</code>, and <code>status</code>.</p>
+<p>A <strong>zero-byte or whitespace-only</strong> checkpoint is refused with the same
+<code>CHECKPOINT</code> envelope instead of reporting <code>Completed: 0</code> and exiting 0 — it
+is not a run that completed nothing, it is a file no run has written yet.
+The wording is shared <strong>verbatim</strong> (the same sentence, no command prefix)
+with <a href="../wait/"><code>wait</code></a>: <code>the checkpoint at '…' is empty — no run has
+written its state there</code> (<code>wait</code> keeps its documented no-run exit code <code>4</code>;
+<code>status</code> exits <code>1</code>).</p>
 <p>The read itself is stat-first and size-capped
 (<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 64 MiB): a path that exists but is
 not a regular file (a FIFO, socket, or device — opening a writer-less FIFO
