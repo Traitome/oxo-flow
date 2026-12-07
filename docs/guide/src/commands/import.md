@@ -95,10 +95,10 @@ produces an unrunnable workflow, the import fails and no output file is written.
 | `temp(…)` / `protected(…)` / `ancient(…)` | `temporary` + `temp_output`, `protected_output`, `ancient` |
 | `touch(…)` | Treated as a plain output with a warning (the engine verifies declared outputs exist) |
 | `threads:` / `priority:` / `retries:` | Rule fields |
-| `resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb` | `resources` (exact MB; other resource keys are errors) |
+| `resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb` | `resources` (exact MB; other resource keys are errors). Snakemake `runtime`/`time` is an integer number of **seconds** (a Python int literal: `120`, `+120`, `1_000`), so it imports as a duration: `runtime=120` → `time_limit = "120s"`; a non-integer value (`-5`, `1.5`, `2h`) is a named resource error |
 | `conda:` / `container:` / `singularity:` / `envmodules:` | `environment`; container wins over conda (warning); combining `envmodules` with conda/container is an error |
 | `log:` / `benchmark:` | Rule `log` / `benchmark` fields; `{log}` / `{benchmark}` placeholders are translated |
-| `envvars:` | `envvars` |
+| `envvars:` | `envvars` — only explicit `NAME: <value>` assignments; names-only `envvars:` is an out-of-subset error (see below) |
 | `localrules:` / global `wildcard_constraints:` | Rule flags / `[wildcard_constraints]` |
 | `shell:` | Single-line and triple-quoted bodies |
 | `{input}` / `{input.name}` / `{output.name}` / `{wildcards.X}` / `{threads}` | Engine placeholders (`{input[N]}` by declared position) |
@@ -108,20 +108,54 @@ produces an unrunnable workflow, the import fails and no output file is written.
 per-rule `wildcard_constraints:`, `shadow:`, `group:`, `default_target:`,
 `handlers:`, `include:`, `subworkflow`, `module`, `use rule`, `configfile:`,
 `ruleorder:`, `onsuccess:`, `onerror:`, `directory(...)`, lambda/config/params/
-checkpoints-based dynamic input/output, unknown directives, unknown resource
-keys, duplicate rule names, fan-in/mixed outputs (a wildcard input with no
-matching output wildcard, or wildcard inputs alongside a constant output that
-every instance would overwrite — use `expand_inputs` or hand-port), and
-`{params.*}` / `{resources.*}` / `{rule}` / `{checkpoints.*}` placeholders in
-`shell:`.
+checkpoints-based dynamic input/output, names-only `envvars:` (bare names are
+an ambient existence assertion with no value; oxo-flow has no per-rule
+ambient passthrough — declare `NAME: <value>` explicitly, or list the name in
+`OXO_FLOW_ENV_PASSTHROUGH` on the oxo-flow side), escaped `{{...}}` shell
+literals that collapse into an engine placeholder token (`{{input}}`,
+`{{params.x}}`, `{{log}}`, …) or a wildcard name declared by the imported
+workflow's input/output patterns (`{{unit}}` when a pattern contains
+`{unit}`) — oxo-flow has no brace-escape mechanism, so the literal cannot be
+preserved), unknown directives, unknown
+resource keys, duplicate rule names, fan-in/mixed outputs (a wildcard input
+with no matching output wildcard, or wildcard inputs alongside a constant
+output that every instance would overwrite — use `expand_inputs` or
+hand-port), and `{params.*}` / `{resources.*}` / `{rule}` /
+`{checkpoints.*}` placeholders in `shell:`.
 
 For a fan-out `expand(pattern, key=[...])`, the explicit value list is **not
 materialized**: the pattern is imported, but the wildcard domain must be
 declared with `sample_pattern`, `[[sample_groups]]`, `[[pairs]]`, or
 `[[values]]` before running.
 
-Brace text the importer does not recognize (bash `${VAR}`, brace expansion,
-awk `{print $1}`) passes through unchanged.
+A Snakemake `shell:` body is a Python format string, so doubled braces are
+escapes that collapse before the shell runs: `{{`/`}}` import as literal
+`{`/`}` (e.g. awk `BEGIN{{n=0}}` becomes `BEGIN{n=0}` and `{{n++}}` becomes
+`{n++}`), while single-brace Snakemake placeholders still become engine
+placeholders. `{{{input}}}` becomes a literal `{`, the engine `{input}`
+placeholder, and a literal `}`, because the outer escapes do not form a
+token. An escaped literal that DOES collapse into an engine placeholder
+token (`{{input}}`, `{{output}}`, `{{params.x}}`, `{{config.k}}`,
+`{{values.v}}`, `{{meta.c}}`, `{{log}}`, `{{memory}}`, `{{chunks}}`, and
+the other engine-recognized forms) **or** into any wildcard name declared by
+the imported workflow's input/output patterns (`{{unit}}` when some pattern
+contains `{unit}`; the check is workflow-wide and conservative across
+rules) is a **hard error**: oxo-flow has no brace-escape mechanism, so the
+engine would substitute the collapsed text at render time (or fail the
+strict placeholders gate), and the imported workflow would not run the
+source command. Rewrite the shell so the escaped braces do not spell an
+engine placeholder or a declared wildcard name, or hand-port the rule.
+Brace text the importer does not recognize
+(bash `${VAR}`, brace expansion, awk `{print $1}`) passes through
+unchanged, as does a single unmatched `}`.
+
+The wildcard half of that check can only see names the imported patterns
+declare. A binding name introduced **after** import by hand — adding a
+`[[sample_groups]]` metadata column, a `[[values]]` table, or a new
+wildcard in an edited pattern — cannot be seen at import time; if such a
+name matches a collapsed `{{...}}` literal in a shell, the renderer can
+still substitute it. Avoid introducing new binding names that collide with
+literal brace text in imported shells.
 
 ## Nextflow wiring forms
 

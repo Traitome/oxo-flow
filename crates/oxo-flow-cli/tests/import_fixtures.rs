@@ -290,7 +290,7 @@ fn assert_fixture_invariants(file_name: &str, toml: &str, config: &WorkflowConfi
             "grep -c",
         ],
         "nfcore_hpc_modules.ok.nf" => &[
-            r#"environment = { modules = ["bedtools/2.31.1"] }"#,
+            r#"environment = { modules = ["samtools/1.19", "bedtools/2.31.1"] }"#,
             r#"partition = "short""#,
             "scratch = true",
             r#"memory = "6G""#,
@@ -329,6 +329,7 @@ fn assert_fixture_invariants(file_name: &str, toml: &str, config: &WorkflowConfi
         "hpc_envmodules.ok.smk" => &[
             r#"environment = { modules = ["salmon/1.10.0"] }"#,
             r#"output = ["quant/{sample}.sf"]"#,
+            r#"time_limit = "120s""#,
         ],
         "singularity_container.ok.smk" => &[
             r#"environment = { docker = "biocontainers/samtools:v1.19.2_cv1" }"#,
@@ -344,6 +345,11 @@ fn assert_fixture_invariants(file_name: &str, toml: &str, config: &WorkflowConfi
         "posix_stats.ok.smk" => &[
             r#"input = ["data/sample1.fastq.gz"]"#,
             r#"output = ["stats/sample1.stats.txt"]"#,
+            // Snakemake format escapes collapse before exec (#1546): the
+            // emitted shell must be the mawk-safe single-brace awk program.
+            "BEGIN{n=0}",
+            "{n++}",
+            "END{print n",
         ],
         "samtools_view_header.ok.smk" => &[
             r#"input = ["data/sample1.sam"]"#,

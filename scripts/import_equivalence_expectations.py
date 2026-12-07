@@ -105,7 +105,8 @@ EXPECTED = {
         "edges": [["trim", "align"], ["align", "count"]],
         "rule_specs": {
             "trim": {
-                "threads": 4, "memory": "8000M", "time_limit": "2h",
+                # Snakemake runtime is integer SECONDS: source says 7200.
+                "threads": 4, "memory": "8000M", "time_limit": "7200s",
                 "environment": {"conda": "envs/trimmomatic.yaml"},
                 "input": ["data/{sample}_1.fastq.gz", "data/{sample}_2.fastq.gz"],
                 "output": ["trimmed/{sample}_1.fastq.gz", "trimmed/{sample}_2.fastq.gz"],
@@ -312,11 +313,11 @@ EXPECTED = {
         "rule_specs": {
             "bedtools_genomecov": {
                 "threads": 2, "memory": "6G", "time_limit": "12h",
-                # ONE module declared (the invoked tool): the natural HPC shape
-                # lists several module lines, but the importer keeps only the
-                # LAST one and silently drops the rest -- importer defect D1
-                # (minimal repro in the audit record; filed upstream).
-                "environment": {"modules": ["bedtools/2.31.1"]},
+                # Both declared modules, in declaration order (the natural HPC
+                # shape). The 2026-12-06 campaign reduced this to one because
+                # the importer kept only the LAST directive (defect D1, #1543);
+                # the fixture restores both after the fix.
+                "environment": {"modules": ["samtools/1.19", "bedtools/2.31.1"]},
                 "input": ["data/{sample}.bam"],
                 "output": ["{sample}.coverage.bg"],
                 "shell_verb": "bedtools",
@@ -461,13 +462,15 @@ EXPECTED = {
     "snakemake/hpc_envmodules.ok.smk": {
         "status": "supported",
         "cited": "OPT-19 corpus expansion (2026-12-06): NBIS workshop / community HPC envmodules pattern "
-                 "(retrieved 2026-12-06): rule quantify with envmodules + threads",
+                 "(retrieved 2026-12-06): rule quantify with envmodules + threads; the natural "
+                 "`resources: runtime=120` was restored 2026-12-07 (#1544) — Snakemake runtime is "
+                 "integer seconds, so the expected engine declaration is `120s`",
         "workflow_name_advisory": "quantify_pipeline",
         "rules": ["quantify"],
         "edges": [],
         "rule_specs": {
             "quantify": {
-                "threads": 2, "memory": None, "time_limit": None,
+                "threads": 2, "memory": None, "time_limit": "120s",
                 "environment": {"modules": ["salmon/1.10.0"]},
                 "input": ["raw/{sample}.fastq"],
                 "output": ["quant/{sample}.sf"],
@@ -609,5 +612,5 @@ REJECTED = {
     "snakemake/shadow.err.smk": "Snakemake `shadow:` is not supported by the importer",
     "snakemake/use_rule.err.smk": "`use rule ... from ...` is a global Snakemake directive that changes which rules run",
     "snakemake/shell_params_placeholder.err.smk": "shell references `{params.leading}`, which depends on Snakemake's runtime object model",
-    "snakemake/envvars_names_only.err.smk": "cannot parse envvars entry — expected `<NAME>: <value>` (the documented Snakemake names-only `envvars:` syntax; defect D3)",
+    "snakemake/envvars_names_only.err.smk": "names-only envvars entry — Snakemake's bare-name `envvars:` form asserts ambient existence with no value and oxo-flow has no per-rule ambient passthrough; refused by name with both remediations (#1545)",
 }

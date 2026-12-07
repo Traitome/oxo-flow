@@ -996,6 +996,87 @@ fn expand_pattern(mut inner: &str) -> Option<String> {
     Some(pattern.to_string())
 }
 
+/// Why a collapsed `{inner}` literal cannot be preserved by oxo-flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CollapsedLiteralCollision {
+    /// The token is in the engine's closed placeholder vocabulary
+    /// (substituted at render time, or failed by the strict placeholders
+    /// gate before the shell spawns).
+    EnginePlaceholder,
+    /// The token is a wildcard name declared by a workflow input/output
+    /// pattern, which the renderer binds and substitutes per instance.
+    DeclaredWildcard,
+}
+
+/// Classify a collapsed `{inner}` literal, or `None` when it is inert text.
+///
+/// Engine recognition is delegated to the engine's own scanner
+/// ([`crate::executor::placeholder_gate::stale_placeholders`]) so the
+/// importer cannot drift from what the E024 check and the execution-time
+/// gate consider engine syntax. That scanner's I/O namespace requires a
+/// selector, so the two bare renderer-substituted tokens (`{input}` /
+/// `{output}`) are checked with the engine's `contains_placeholder_token`
+/// helper — exactly the way the E024 output-surface scan closes the same gap.
+///
+/// The renderer ALSO substitutes every wildcard key it is handed per
+/// instance (including sample-group metadata columns), so a bare name that
+/// appears in ANY rule's input/output patterns collides even when the engine
+/// gate vocabulary does not name it. `declared_wildcards` is the
+/// workflow-wide set extracted with [`crate::wildcard::extract_wildcards`];
+/// staying workflow-wide is deliberately conservative — a name declared by
+/// another rule can bind in a multi-wildcard instance or fail the plan gate.
+fn collapsed_literal_collision(
+    inner: &str,
+    declared_wildcards: &BTreeSet<String>,
+) -> Option<CollapsedLiteralCollision> {
+    use crate::executor::placeholder_gate::{contains_placeholder_token, stale_placeholders};
+    let token = format!("{{{inner}}}");
+    if !stale_placeholders(&token).is_empty()
+        || contains_placeholder_token(&token, "{input}")
+        || contains_placeholder_token(&token, "{output}")
+    {
+        return Some(CollapsedLiteralCollision::EnginePlaceholder);
+    }
+    if declared_wildcards.contains(inner) {
+        return Some(CollapsedLiteralCollision::DeclaredWildcard);
+    }
+    None
+}
+
+/// Parse a Snakemake `runtime` resource value (the `time` alias is mapped
+/// the same way): Snakemake accepts a Python int literal number of SECONDS,
+/// so an optional leading `+` and `_` digit separators are accepted
+/// (`+120`, `1_000`). The engine wants a duration string, so the parsed
+/// integer is emitted as `"<N>s"`. Anything that is not a non-negative
+/// integer — `-5`, `1.5`, `2h`, arbitrary text — is a named resource error,
+/// never a value handed to the engine validator.
+fn normalize_snakemake_time(value: &str, line: usize) -> Result<String> {
+    let trimmed = value.trim();
+    let digits = trimmed.strip_prefix('+').unwrap_or(trimmed);
+    // Python int literals allow single underscores BETWEEN digits only.
+    let valid_shape = !digits.is_empty()
+        && !digits.starts_with('_')
+        && !digits.ends_with('_')
+        && !digits.contains("__")
+        && digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'_');
+    let seconds = if valid_shape {
+        digits.replace('_', "").parse::<u64>().ok()
+    } else {
+        None
+    };
+    match seconds {
+        Some(seconds) => Ok(format!("{seconds}s")),
+        None => Err(line_error(
+            line,
+            format!(
+                "resource `runtime`/`time` must be an integer number of seconds, got `{value}`"
+            ),
+        )),
+    }
+}
+
 fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
     for part in split_top_level(text) {
         let part = part.trim();
@@ -1029,7 +1110,7 @@ fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()>
                 })?;
                 rule.memory = Some(format!("{gb}G"));
             }
-            "time" | "runtime" => rule.time = Some(value.to_string()),
+            "time" | "runtime" => rule.time = Some(normalize_snakemake_time(value, line)?),
             "gpu" => {
                 rule.gpu = Some(value.parse::<u32>().map_err(|_| {
                     line_error(
@@ -1062,7 +1143,15 @@ fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()>
     Ok(())
 }
 
-/// Parse simple `NAME: "value"` envvar assignments (Snakemake 7+ `envvars:`).
+/// Parse `NAME: "value"` envvar assignments.
+///
+/// Snakemake's documented `envvars:` form takes bare NAMES (an assertion
+/// that the variable exists in the execution environment) — it never
+/// carries values. oxo-flow's `Rule.envvars` map assigns values and the
+/// engine clears the ambient environment for rule shells, re-admitting only
+/// the operator-wide `OXO_FLOW_ENV_PASSTHROUGH` list. There is no per-rule
+/// ambient passthrough to map a bare name onto, so the names-only form is
+/// refused by name rather than faked with an empty value.
 fn parse_envvars(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
     for part in split_top_level(text) {
         let part = part.trim();
@@ -1070,13 +1159,23 @@ fn parse_envvars(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
             continue;
         }
         let Some((name, value)) = part.split_once(':') else {
+            let name = unquote(part);
             return Err(line_error(
                 line,
-                format!("cannot parse envvars entry `{part}` — expected `<NAME>: <value>`"),
+                format!(
+                    "names-only envvars entry `{name}` is not supported — Snakemake's bare-name \
+                     `envvars:` form only asserts the variable exists in the compute environment \
+                     and carries no value, and oxo-flow has no per-rule ambient-environment \
+                     passthrough; declare `{name}: <value>` explicitly (oxo-flow passes declared \
+                     `envvars` to the rule shell), or list `{name}` in OXO_FLOW_ENV_PASSTHROUGH \
+                     on the oxo-flow side"
+                ),
             ));
         };
-        rule.envvars
-            .insert(name.trim().to_string(), unquote(value.trim()).to_string());
+        rule.envvars.insert(
+            unquote(name.trim()).to_string(),
+            unquote(value.trim()).to_string(),
+        );
     }
     Ok(())
 }
@@ -1249,8 +1348,26 @@ fn emit_workflow(
         );
     }
 
+    // Every wildcard name any rule's input/output pattern declares (sink
+    // rules included: the check is deliberately conservative across the
+    // whole parsed workflow). The renderer binds and substitutes these per
+    // instance (sample-group metadata columns enter the combo under the same
+    // names), so a collapsed `{{name}}` literal matching any of them is a
+    // collision even when the engine gate vocabulary does not name it.
+    // Workflow-wide on purpose: a name declared by another rule can bind in
+    // a multi-wildcard instance or fail the plan gate.
+    let declared_wildcards: BTreeSet<String> = rules
+        .iter()
+        .flat_map(|rule| {
+            literal_paths(&rule.inputs)
+                .into_iter()
+                .chain(literal_paths(&rule.outputs))
+        })
+        .flat_map(|pattern| crate::wildcard::extract_wildcards(&pattern))
+        .collect();
+
     for (index, rule) in active.iter().enumerate() {
-        let shell = translate_shell(rule)?;
+        let shell = translate_shell(rule, &declared_wildcards)?;
         toml.push_str("[[rules]]\n");
         toml.push_str(&format!("name = \"{}\"\n", escape_toml_basic(&rule.name)));
         if !rule.depends_on.is_empty() {
@@ -1432,9 +1549,27 @@ fn quote_list(values: &[String]) -> String {
 
 /// Translate Snakemake shell placeholders into engine placeholders.
 ///
+/// A Snakemake `shell:` body is a Python format string, so its doubled
+/// braces are escapes that collapse before the shell runs: `{{` is the
+/// literal text `{` and `}}` is the literal text `}`. The traversal below
+/// consumes those escapes FIRST, then maps single-brace Snakemake tokens, so
+/// `BEGIN{{n=0}}` reaches the shell as `BEGIN{n=0}` while `{input}` still
+/// becomes the engine's `{input}`. The nested form `{{{input}}}` resolves to
+/// a literal `{`, the engine `{input}` placeholder, and a literal `}`.
+///
+/// An escaped literal that would collapse INTO an engine placeholder token
+/// (`{{input}}`, `{{params.x}}`, `{{log}}`, …) or a workflow-declared
+/// wildcard name (`{{unit}}`) is refused: oxo-flow has no brace-escape
+/// mechanism, so the engine would substitute the collapsed text at render
+/// time (or fail the strict placeholders gate) and the imported workflow
+/// would not run the source command. Recognition reuses the engine's own
+/// placeholder scanner and [`crate::wildcard::extract_wildcards`], not a
+/// copied token list.
+///
 /// Only recognized Snakemake namespaces are touched; bash `${VAR}`, brace
-/// expansion, and awk `{print ...}` text pass through unchanged.
-fn translate_shell(rule: &ParsedRule) -> Result<String> {
+/// expansion, awk `{print ...}` text, and a single unmatched `}` pass
+/// through unchanged.
+fn translate_shell(rule: &ParsedRule, declared_wildcards: &BTreeSet<String>) -> Result<String> {
     let input_names: BTreeMap<&str, usize> = rule
         .inputs
         .iter()
@@ -1448,28 +1583,87 @@ fn translate_shell(rule: &ParsedRule) -> Result<String> {
         .filter_map(|(index, path)| path.name.as_deref().map(|name| (name, index)))
         .collect();
 
-    let mut out = String::with_capacity(rule.shell.len());
-    let mut rest = rule.shell.as_str();
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else {
-            out.push_str(&rest[open..]);
-            rest = "";
-            break;
-        };
-        let token = &after[..close];
-        match translate_token(token, &input_names, &output_names, rule)? {
-            Some(replacement) => out.push_str(&replacement),
-            None => {
-                out.push('{');
-                out.push_str(token);
-                out.push('}');
+    let shell = rule.shell.as_str();
+    let mut out = String::with_capacity(shell.len());
+    let mut index = 0usize;
+    while index < shell.len() {
+        let rest = &shell[index..];
+        if let Some(after) = rest.strip_prefix("{{") {
+            // A doubled brace is a Python-format escape that collapses to a
+            // literal brace BEFORE the shell runs. If the collapsed literal
+            // spells an engine placeholder token or a workflow-declared
+            // wildcard name, the renderer substitutes it at run time — and
+            // oxo-flow has no brace-escape syntax to preserve the literal,
+            // so refuse rather than emit a workflow that executes a
+            // different command (or fails the strict_placeholders gate
+            // after a clean import).
+            if let Some(close) = after.find('}')
+                && let Some(collision) =
+                    collapsed_literal_collision(&after[..close], declared_wildcards)
+            {
+                let inner = &after[..close];
+                let (kind, outcome) = match collision {
+                    CollapsedLiteralCollision::EnginePlaceholder => (
+                        "an oxo-flow engine placeholder",
+                        format!(
+                            "the engine treats a bare `{{{inner}}}` as a placeholder: it \
+                             substitutes it at render time or fails the strict placeholders \
+                             gate before the shell spawns"
+                        ),
+                    ),
+                    CollapsedLiteralCollision::DeclaredWildcard => (
+                        "a workflow-declared wildcard name",
+                        format!(
+                            "`{{{inner}}}` is a wildcard name declared by the workflow's \
+                             input/output patterns, which oxo-flow binds and substitutes at \
+                             render time"
+                        ),
+                    ),
+                };
+                return Err(line_error(
+                    rule.line,
+                    format!(
+                        "Snakemake shell literal braces `{{{{{inner}}}}}` collapse to \
+                         `{{{inner}}}` — {kind} — oxo-flow has no brace-escape mechanism, so \
+                         that literal cannot be preserved ({outcome}); rewrite the shell so the \
+                         escaped braces do not spell an engine placeholder or a declared \
+                         wildcard name, or hand-port this rule"
+                    ),
+                ));
             }
+            out.push('{');
+            index += 2;
+            continue;
         }
-        rest = &after[close + 1..];
+        if rest.starts_with("}}") {
+            out.push('}');
+            index += 2;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('{') {
+            let Some(close) = after.find('}') else {
+                out.push_str(rest);
+                break;
+            };
+            let token = &after[..close];
+            match translate_token(token, &input_names, &output_names, rule)? {
+                Some(replacement) => out.push_str(&replacement),
+                None => {
+                    out.push('{');
+                    out.push_str(token);
+                    out.push('}');
+                }
+            }
+            index += 1 + close + 1;
+            continue;
+        }
+        let ch = rest
+            .chars()
+            .next()
+            .expect("a non-empty remainder always has a first char");
+        out.push(ch);
+        index += ch.len_utf8();
     }
-    out.push_str(rest);
     Ok(out)
 }
 
@@ -1721,7 +1915,7 @@ rule qc:
     threads: 4
     resources:
         mem_mb=8000,
-        runtime="2h",
+        runtime=7200,
         gpu=1,
         disk_mb=1024
     log:
@@ -1757,7 +1951,7 @@ rule qc:
         assert_eq!(rule.name, "qc");
         assert_eq!(rule.resources.threads, 4);
         assert_eq!(rule.resources.memory.as_deref(), Some("8000M"));
-        assert_eq!(rule.resources.time_limit.as_deref(), Some("2h"));
+        assert_eq!(rule.resources.time_limit.as_deref(), Some("7200s"));
         assert_eq!(rule.resources.gpu, Some(1));
         assert_eq!(rule.resources.disk.as_deref(), Some("1024M"));
         assert_eq!(rule.log.as_deref(), Some("logs/{sample}.log"));
@@ -1767,6 +1961,258 @@ rule qc:
         assert!(rule.localrule);
         assert_eq!(rule.envvars.get("FOO").map(String::as_str), Some("bar"));
         assert_eq!(rule.environment.modules, vec!["fastqc/0.12.1".to_string()]);
+    }
+
+    /// Snakemake `resources: runtime=N` / `time=N` is integer SECONDS. A
+    /// Python int literal (optional `+`, `_` separators) must become an
+    /// engine duration (`"Ns"`); the emitted workflow has to pass the
+    /// engine's own validator (the defect in #1544 was an emitted bare
+    /// `time_limit '120'`). Non-integers are named resource errors.
+    #[test]
+    fn runtime_and_time_resources_are_seconds() {
+        for (directive, expected) in [
+            ("runtime=120", "120s"),
+            ("time=90", "90s"),
+            ("runtime=+120", "120s"),
+            ("runtime=1_000", "1000s"),
+            ("runtime=+1_000", "1000s"),
+        ] {
+            let source = format!(
+                "rule timed:\n    input:\n        \"raw/{{sample}}.fastq\"\n    output:\n        \"quant/{{sample}}.sf\"\n    resources:\n        {directive}\n    shell:\n        \"tool {{input}} > {{output}}\"\n"
+            );
+            let toml = transpile_snakemake(&source).expect("a time resource must transpile");
+            assert!(
+                toml.contains(&format!("time_limit = \"{expected}\"")),
+                "{directive} must emit time_limit \"{expected}\": {toml}"
+            );
+            let config = WorkflowConfig::parse(&toml)
+                .expect("the normalized time_limit must pass the engine validator");
+            assert_eq!(
+                config.rules[0].resources.time_limit.as_deref(),
+                Some(expected)
+            );
+        }
+
+        for (directive, bad_value) in [
+            ("runtime=-5", "-5"),
+            ("runtime=1.5", "1.5"),
+            ("runtime=2h", "2h"),
+            ("time=abc", "abc"),
+            ("runtime=1__0", "1__0"),
+        ] {
+            let source = format!(
+                "rule timed:\n    input:\n        \"raw/{{sample}}.fastq\"\n    output:\n        \"quant/{{sample}}.sf\"\n    resources:\n        {directive}\n    shell:\n        \"tool {{input}} > {{output}}\"\n"
+            );
+            let error = transpile_snakemake(&source)
+                .expect_err("a non-integer runtime must be refused by name");
+            let message = error.to_string();
+            assert!(
+                message.contains("must be an integer number of seconds")
+                    && message.contains(bad_value),
+                "{directive} must produce a named resource error quoting `{bad_value}`: {message}"
+            );
+        }
+    }
+
+    /// `envvars:` assignment NAMES may be quoted (`"FOO": "bar"`); the
+    /// quotes belong to the source syntax, not to the variable name.
+    #[test]
+    fn quoted_envvar_names_are_unquoted() {
+        let source = r#"
+rule qc:
+    input:
+        "data/{sample}.bam"
+    output:
+        "qc/{sample}.stats.txt"
+    envvars:
+        "FOO": "bar"
+    shell:
+        "tool {input} > {output}"
+"#;
+        let toml = transpile_snakemake(source).expect("quoted envvar names must transpile");
+        let config = WorkflowConfig::parse(&toml).expect("valid workflow");
+        assert_eq!(
+            config.rules[0].envvars.get("FOO").map(String::as_str),
+            Some("bar")
+        );
+        assert!(
+            !config.rules[0]
+                .envvars
+                .keys()
+                .any(|name| name.contains('"'))
+        );
+    }
+
+    /// Snakemake `envvars:` takes BARE NAMES (ambient existence assertions).
+    /// The engine has no per-rule ambient passthrough, so the importer must
+    /// refuse that form loudly instead of inventing values.
+    #[test]
+    fn names_only_envvars_are_refused_naming_the_construct() {
+        let source = r#"
+rule qc:
+    input:
+        "data/{sample}.bam"
+    output:
+        "qc/{sample}.stats.txt"
+    envvars:
+        "SAMTOOLS_PARALLEL_THREADS"
+    shell:
+        "samtools stats {input} > {output}"
+"#;
+        let error = transpile_snakemake(source)
+            .expect_err("names-only envvars must be refused, never faked");
+        let message = error.to_string();
+        assert!(
+            message.contains("names-only envvars"),
+            "the refusal must name the construct: {message}"
+        );
+        assert!(
+            message.contains("SAMTOOLS_PARALLEL_THREADS")
+                && message.contains("OXO_FLOW_ENV_PASSTHROUGH"),
+            "the refusal must name the entry and the escape hatch: {message}"
+        );
+    }
+
+    fn translated_shell_text(shell: &str) -> String {
+        let rule = ParsedRule {
+            shell: shell.to_string(),
+            ..Default::default()
+        };
+        translate_shell(&rule, &BTreeSet::new()).expect("literal shell text must translate")
+    }
+
+    /// A Snakemake `shell:` body is a Python format string: `{{`/`}}` are
+    /// escapes for literal braces and collapse BEFORE the shell runs. The
+    /// traversal must consume escapes first so nested forms resolve exactly
+    /// as Python's format would (#1546).
+    #[test]
+    fn shell_double_brace_escapes_collapse_before_placeholder_mapping() {
+        // awk one-liner: every doubled brace pair is an escape.
+        assert_eq!(
+            translated_shell_text("awk 'BEGIN{{n=0}} /^@/{{n++}} END{{print n}}'"),
+            "awk 'BEGIN{n=0} /^@/{n++} END{print n}'"
+        );
+        // `{{{input}}}` is literal `{` + the engine `{input}` + literal `}`.
+        assert_eq!(
+            translated_shell_text("printf '{{{input}}}'"),
+            "printf '{{input}}'"
+        );
+        // A plain single-brace placeholder still maps to the engine form,
+        // including namespace rewriting (`{wildcards.X}` -> `{X}`).
+        assert_eq!(
+            translated_shell_text("tool {input} {output} {wildcards.sample} {threads}"),
+            "tool {input} {output} {sample} {threads}"
+        );
+        // A single unmatched `}` outside an escape keeps passing through.
+        assert_eq!(translated_shell_text("echo }"), "echo }");
+
+        // A collapsed literal that spells an ENGINE placeholder cannot be
+        // preserved: the engine would substitute it at render time. Every
+        // engine-recognized form is refused by name (#1546 review).
+        for literal in [
+            "{{input}}",
+            "{{output}}",
+            "{{params.x}}",
+            "{{config.k}}",
+            "{{values.v}}",
+            "{{meta.c}}",
+            "{{log}}",
+            "{{memory}}",
+            "{{chunks}}",
+            "{{threads}}",
+        ] {
+            let shell = format!("echo {literal}");
+            let rule = ParsedRule {
+                shell: shell.clone(),
+                ..Default::default()
+            };
+            let error = translate_shell(&rule, &BTreeSet::new())
+                .expect_err("a collapsed engine placeholder must be refused");
+            let message = error.to_string();
+            let inner = literal.trim_matches(|c| c == '{' || c == '}');
+            assert!(
+                message.contains("Snakemake shell literal braces")
+                    && message.contains(literal)
+                    && message.contains(&format!("{{{inner}}}"))
+                    && message.contains("hand-port"),
+                "the refusal for {literal} must name the construct and remediation: {message}"
+            );
+        }
+    }
+
+    /// The reviewer's exact shape (#1546 delta): a collapsed literal that
+    /// matches a wildcard name declared by ANY rule's input/output pattern
+    /// is refused — the renderer binds and substitutes that name per
+    /// instance (sample-group metadata columns enter the combo under the
+    /// same keys), so the literal cannot be preserved.
+    #[test]
+    fn collapsed_literal_matching_a_declared_wildcard_is_refused() {
+        let same_rule = r#"
+rule quantify:
+    input:
+        "data/{sample}_{unit}.txt"
+    output:
+        "out/{sample}_{unit}.txt"
+    shell:
+        "echo '{{unit}}' {input} > {output}"
+"#;
+        let error = transpile_snakemake(same_rule)
+            .expect_err("a collapsed literal matching a declared wildcard must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("Snakemake shell literal braces `{{unit}}`")
+                && message.contains("workflow-declared wildcard name")
+                && message.contains("`{unit}`")
+                && message.contains("hand-port"),
+            "the refusal must name the wildcard construct and remediation: {message}"
+        );
+
+        // Workflow-wide: the name is declared only by a DIFFERENT rule's
+        // patterns, and the collapsed literal is still refused (a name
+        // declared elsewhere can bind in a multi-wildcard instance or fail
+        // the plan gate).
+        let cross_rule = r#"
+rule producer:
+    input:
+        "raw/{unit}.fastq"
+    output:
+        "trimmed/{unit}.fastq"
+    shell:
+        "trim {input} > {output}"
+
+rule consumer:
+    input:
+        "trimmed/{sample}.fastq"
+    output:
+        "counts/{sample}.txt"
+    shell:
+        "echo '{{unit}}' {input} > {output}"
+"#;
+        let error = transpile_snakemake(cross_rule)
+            .expect_err("a wildcard declared by another rule must still refuse");
+        assert!(
+            error
+                .to_string()
+                .contains("workflow-declared wildcard name"),
+            "cross-rule declaration must refuse by name: {error}"
+        );
+
+        // A name in NO pattern (and not engine syntax) still collapses to
+        // the literal text.
+        let undeclared = r#"
+rule quantify:
+    input:
+        "data/{sample}.txt"
+    output:
+        "out/{sample}.txt"
+    shell:
+        "echo '{{other}}' {input} > {output}"
+"#;
+        let toml = transpile_snakemake(undeclared).expect("an undeclared literal must collapse");
+        assert!(
+            toml.contains("echo '{other}'"),
+            "undeclared brace text must collapse to a literal: {toml}"
+        );
     }
 
     #[test]

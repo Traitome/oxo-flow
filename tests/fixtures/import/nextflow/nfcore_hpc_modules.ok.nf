@@ -10,18 +10,19 @@
 // Wrapper changes, all listed:
 //   1. Resource values are materialized from the `process_long` label default
 //      (`time '12h'`).
-//   2. A single `module` is declared (the invoked tool). The natural HPC shape
-//      declares several `module` lines (e.g. bedtools + samtools); the importer
-//      currently keeps only the LAST one and silently drops the rest — recorded
-//      as importer defect D1 (minimal repro in the issue body, #1543) and
-//      filed upstream, so this fixture stays inside the honest subset with one
-//      module.
+//   2. TWO `module` lines are declared (the natural HPC shape: the invoked
+//      tool plus a shared runtime library). The 2026-12-06 campaign had to
+//      reduce this to one because the importer kept only the LAST directive
+//      and silently dropped the rest (defect D1, #1543); the importer now
+//      accumulates every `module` directive in declaration order, so both
+//      modules are restored here and the expected environment records both.
 //   3. A `workflow { }` block is added (the upstream shape is a module).
 // The bedtools command body is upstream's genomecov invocation in house style.
 process BEDTOOLS_GENOMECOV {
     tag "${meta.id}"
     label 'process_long'
 
+    module 'samtools/1.19'
     module 'bedtools/2.31.1'
 
     queue 'short'

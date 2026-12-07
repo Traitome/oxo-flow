@@ -125,8 +125,8 @@ The authoritative construct-by-construct tables live in
 |---|---|---|
 | Unit | `process` blocks | `rule` blocks |
 | I/O | `path`/`file` channels, literal patterns, workflow wiring (call/pipe/upstream/emit) | quoted literals, fan-OUT `expand` (output carries the same wildcard), `rules.X.output` |
-| Resources | `cpus`, `memory`, `time`, `disk`, `queue`, `maxRetries`, `scratch` | `threads`, `priority`, `retries`, `resources` (mem/time/gpu/disk) |
-| Environment | literal `conda`/`container`, `module`, `env` | `conda`/`container`/`singularity`/`envmodules`, `envvars` |
+| Resources | `cpus`, `memory`, `time`, `disk`, `queue`, `maxRetries`, `scratch` | `threads`, `priority`, `retries`, `resources` (mem/time/gpu/disk; bare `runtime`/`time` integers are seconds) |
+| Environment | literal `conda`/`container`, `module`, `env` | `conda`/`container`/`singularity`/`envmodules`, `envvars` (`NAME: value` assignments only; bare names are a hard error — declare values or use `OXO_FLOW_ENV_PASSTHROUGH`) |
 | Script | `$task.cpus`, input variables, `meta.id`, `task.ext.args/prefix`, `def` args/prefix preludes | `{input}`/`{output}`/`{wildcards.X}`/`{threads}`/`{log}`/`{benchmark}` |
 | Metadata | `tag` ignored; `label`/`publishDir` warned | `log`/`benchmark` mapped |
 | Sink rules | n/a | `rule all` dropped with a warning |
