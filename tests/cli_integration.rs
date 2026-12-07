@@ -15347,3 +15347,138 @@ shell = "echo z > z.txt"
         "validate must name the unexecutable cap: {stderr}"
     );
 }
+
+/// Audit C6: a consumer that closed stdout must terminate the CLI quietly via
+/// SIGPIPE (the Unix convention), not panic through `println!`'s EPIPE
+/// ("failed printing to stdout", exit 101). A pre-closed socket is used so
+/// the very first write hits the dead end deterministically.
+#[cfg(unix)]
+#[test]
+fn closed_stdout_reader_terminates_by_sigpipe_not_panic() {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let (writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(reader);
+    let stdout: OwnedFd = writer.into();
+
+    let status = std::process::Command::new(workspace_bin("oxo-flow"))
+        .args(["knowledge", "search", "samtools", "--format", "text"])
+        .stdout(std::process::Stdio::from(stdout))
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("spawn oxo-flow");
+
+    assert_ne!(
+        status.code(),
+        Some(101),
+        "broken stdout must not panic (exit 101): {status:?}"
+    );
+    assert_eq!(
+        status.signal(),
+        Some(13),
+        "the default SIGPIPE disposition must terminate the process: {status:?}"
+    );
+}
+
+/// Audit C10: a FRESH run (no prior checkpoint) must not claim the
+/// checkpoint "predates config tracking" — the baseline is being created
+/// for the first time. Only a checkpoint that already recorded work earns
+/// that note (core unit tests cover the legacy branch).
+#[test]
+fn fresh_run_does_not_report_a_pretracking_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "fresh"
+
+[[rules]]
+name = "one"
+output = ["out.txt"]
+shell = "echo one > out.txt"
+"#,
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["run", "wf.oxoflow"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "run failed: {out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("predates config tracking"),
+        "a first run has no stale checkpoint to announce: {stderr}"
+    );
+}
+
+/// Audit C13: the documented "one JSON document on every exit path" contract
+/// for `run` / `dry-run` must hold for the two shapes that used to emit zero
+/// bytes: the `--apply-patch`/`--ai-recover` conflict (checked before the
+/// summary guard existed) and an unknown trailing `--flag` that swallowed a
+/// later `--json` into the override capture.
+#[test]
+fn run_and_dry_run_json_failures_always_emit_one_document() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "json-failures"
+
+[[rules]]
+name = "one"
+output = ["out.txt"]
+shell = "echo one > out.txt"
+"#,
+    )
+    .unwrap();
+
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (
+            vec![
+                "run",
+                "wf.oxoflow",
+                "--apply-patch",
+                "patch.json",
+                "--ai-recover",
+                "--json",
+            ],
+            "run",
+        ),
+        (
+            vec!["run", "wf.oxoflow", "--bogus", "value", "--json"],
+            "run",
+        ),
+        (
+            vec!["dry-run", "wf.oxoflow", "--bogus", "value", "--json"],
+            "dry-run",
+        ),
+    ];
+
+    for (args, command) in cases {
+        let out = oxo_flow_cmd()
+            .args(&args)
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} must fail, got: {out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !stdout.trim().is_empty(),
+            "{args:?} exited with zero stdout under --json"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|e| panic!("{args:?} stdout is not one JSON document: {e}\n{stdout}"));
+        assert_eq!(
+            parsed["command"],
+            serde_json::json!(command),
+            "{args:?}: {parsed}"
+        );
+    }
+}

@@ -2935,6 +2935,7 @@ dependencies = [
  "glob",
  "hex",
  "indicatif",
+ "libc",
  "md-5",
  "oxo-flow-ai",
  "oxo-flow-core",

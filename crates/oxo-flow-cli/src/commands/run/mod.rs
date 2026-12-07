@@ -299,6 +299,14 @@ async fn run_command_inner(
 ) -> Result<()> {
     print_banner();
 
+    // `--json` consumers get the summary document on every exit path — the
+    // guard emits it from `Drop` when a path returns before the explicit
+    // emission below (audit finding: preflight/parse aborts exited 1 with
+    // zero bytes on stdout). Constructed BEFORE every argument conflict
+    // check, so even the `--apply-patch`/`--ai-recover` refusal below emits
+    // a document (audit C13).
+    let mut json_summary = RunJsonSummary::new(json, workflow.as_deref());
+
     // Issue #1302: `--apply-patch` supplies a reviewed repair via the same
     // verified-repair path `--ai-recover` uses. The two are contradictory
     // authorizations (one reviewed by a human, one auto-decided by the
@@ -310,12 +318,6 @@ async fn run_command_inner(
              the AI decide and apply its own fix. Pick one."
         );
     }
-
-    // `--json` consumers get the summary document on every exit path — the
-    // guard emits it from `Drop` when a path returns before the explicit
-    // emission below (audit finding: preflight/parse aborts exited 1 with
-    // zero bytes on stdout).
-    let mut json_summary = RunJsonSummary::new(json, workflow.as_deref());
     // A detached background child removes the pid file its launcher wrote
     // when this run finishes; a foreground run gets an inert guard.
     let _background_pid_file = crate::background::BackgroundPidFileGuard::from_env();

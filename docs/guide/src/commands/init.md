@@ -31,7 +31,7 @@ oxo-flow init [OPTIONS] <NAME>
 | `--quiet` | — | — | Suppress informational output (the version banner and scaffold listings are omitted; errors and warnings are unaffected) |
 | `--no-color` | — | — | Disable colored output |
 
-> The global `--json` flag is **not supported** by this command — passing it fails fast instead of being silently ignored. Machine-readable output is available from: `run`, `dry-run`, `validate`, `lint`, `test`, `status`, `wait`, `batch`, `resume`, `info`, `knowledge`, `diagnostics`, `schema`, `verify-data`, `license`, `ai`, `graph`, `provenance verify`, `provenance diff`, `provenance attest`, `provenance attest-verify`, `diff`, `runs gc`, `import`, `env list`/`check`, and `cluster status`/`cancel`/`logs`.
+> The global `--json` flag is **not supported** by this command — passing it fails fast instead of being silently ignored. This list is **canonical** (generated in the CLI from the `JSON_COMMAND_PATHS` registry, and the other command pages point here). Machine-readable output is available from: `run`, `dry-run`, `validate`, `lint`, `test`, `status`, `wait`, `batch`, `resume`, `info`, `knowledge` (`search`/`get`/`list`/`stats`), `diagnostics list`, `schema`, `license`, `ai`, `import`, `export-dsl`, `export-cwl`, `diff`, `provenance verify`/`diff`/`attest`/`attest-verify`/`export-crate`, `verify-data`, `audit verify`, `runs gc`, `graph`, `lock`, `env list`/`check`, and `cluster status`/`cancel`/`logs`.
 
 ---
 
@@ -83,6 +83,7 @@ oxo-flow v0.33.0 — Rust-native bioinformatics pipeline engine
   my-pipeline/my-pipeline.oxoflow
   my-pipeline/envs/example.yaml
   my-pipeline/scripts/example.sh
+  my-pipeline/data/input.txt
   my-pipeline/.gitignore
 
   Next steps: To run your first workflow:

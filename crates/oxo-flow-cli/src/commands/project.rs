@@ -192,9 +192,12 @@ Thumbs.db
         "✓".green().bold(),
         project_dir.display()
     );
+    // List every file the scaffold actually created (the starter
+    // data/input.txt was omitted, so `init` appeared to skip it).
     eprintln!("  {}", workflow_path.display());
     eprintln!("  {}/example.yaml", envs_dir.display());
     eprintln!("  {}/example.sh", scripts_dir.display());
+    eprintln!("  {}", input_path.display());
     eprintln!("  {}", gitignore_path.display());
     // Agent docs are scaffolded only on request: AGENTS.md is an editable
     // project file, so init never overwrites it (no force here) even when

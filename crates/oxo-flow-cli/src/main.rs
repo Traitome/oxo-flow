@@ -1,4 +1,9 @@
-#![forbid(unsafe_code)]
+// The crate is unsafe-free by default. The single escape hatch is the
+// startup SIGPIPE disposition restore (`cli_dispatch::restore_default_sigpipe`),
+// which needs one libc `signal(2)` call; it carries a SAFETY justification
+// and an explicit `#[allow(unsafe_code)]`, so any second unsafe block still
+// fails the build.
+#![deny(unsafe_code)]
 //! oxo-flow CLI — Bioinformatics pipeline engine.
 //!
 //! Provides subcommands for running, validating, and managing workflows.
@@ -17,6 +22,24 @@ use crate::commands::web::ServeMode;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+
+// The `--samples` long help, shared by every command that accepts the flag
+// (`run`, `dry-run`, `test`) — one definition so the semantics cannot drift
+// between surfaces (audit C11).
+//
+// Filter semantics: sheet operations apply in order (`@path` replaces,
+// `+@path` appends), then name / `first:N` / `ready` filters apply after
+// every sheet operation and combine as a UNION — not "later entries
+// override".
+const SAMPLES_LONG_HELP: &str = "Sample selection. Each entry is one of: \
+    '@path' — REPLACE the workflow's sample set with a samplesheet; \
+    '+@path' — APPEND a samplesheet (same-name groups merge, new groups are \
+    added). Sheet operations apply in the order given, so a later '@path' \
+    resets earlier appends. Explicit sample names, 'first:N' (pilot subset), \
+    and 'ready' (samples whose entry inputs are complete) are FILTERS: they \
+    apply after every sheet operation, regardless of where they appear in \
+    the list, and they combine as a UNION (a sample is kept when ANY filter \
+    selects it). Entries may be repeated and/or comma-separated.";
 
 /// oxo-flow — A Rust-native bioinformatics pipeline engine.
 ///
@@ -54,16 +77,10 @@ pub struct Cli {
     no_color: bool,
 
     /// Output machine-readable JSON to stdout (human-readable logs stay on stderr).
-    /// Implemented by run, dry-run, validate, lint, test, status, wait, batch,
-    /// resume, info, knowledge, diagnostics, schema, verify-data, license,
-    /// provenance verify, provenance diff, provenance attest, provenance
-    /// attest-verify, provenance export-crate, audit verify, ai, graph,
-    /// runs gc, diff (the
-    /// workflow text diff), import, export-dsl, lock, env list/check,
-    /// and the cluster status/cancel/logs monitors;
-    /// every other command rejects the flag instead of silently ignoring it.
-    /// For info and knowledge, an explicit `--format text` takes precedence
-    /// over `--json`.
+    ///
+    /// The full support list is generated from the canonical registry
+    /// (`cli_dispatch::JSON_COMMAND_PATHS`) at startup, so the help text,
+    /// the rejection message, and the gate itself cannot drift apart.
     #[arg(global = true, long)]
     json: bool,
 }
@@ -221,7 +238,7 @@ pub enum Commands {
             long = "samples",
             value_name = "LIST",
             help = "Sample selection: '@path' samplesheet, '+@path' append, names / first:N / ready (repeatable, comma-separated)",
-            long_help = "Sample selection filter. Each entry is one of: '@path' — replace the workflow's samples with a samplesheet; '+@path' — append a samplesheet (same-name groups merge); 'ready' — keep only samples whose inputs are complete; 'first:N' — take the first N samples as a pilot; or an explicit sample name. Entries may be repeated and/or comma-separated; later entries override or narrow earlier ones."
+            long_help = SAMPLES_LONG_HELP
         )]
         samples_filter: Vec<String>,
         /// Re-execute every rule selected for this run even if outputs are
@@ -261,9 +278,9 @@ pub enum Commands {
         allow_protected_drift: bool,
         /// Strict environment mode: a stale pixi.lock install failure
         /// hard-fails instead of gracefully re-solving from the manifest
-        /// (re-solve is the default; enable this flag for reproducibility-
-        /// sensitive GxP-style deployments that must never proceed on a
-        /// divergent solution).
+        /// (re-solve is the default; enable this flag for
+        /// reproducibility-sensitive GxP-style deployments that must never
+        /// proceed on a divergent solution).
         #[arg(long)]
         strict_envs: bool,
         /// Apply a repaired workflow document from FILE when a rule fails:
@@ -402,7 +419,7 @@ pub enum Commands {
             long = "samples",
             value_name = "LIST",
             help = "Sample selection: '@path' samplesheet, '+@path' append, names / first:N / ready (repeatable, comma-separated)",
-            long_help = "Sample selection filter. Each entry is one of: '@path' — replace the workflow's samples with a samplesheet; '+@path' — append a samplesheet (same-name groups merge); 'ready' — keep only samples whose inputs are complete; 'first:N' — take the first N samples as a pilot; or an explicit sample name. Entries may be repeated and/or comma-separated; later entries override or narrow earlier ones."
+            long_help = SAMPLES_LONG_HELP
         )]
         samples_filter: Vec<String>,
         #[arg(
@@ -1115,7 +1132,7 @@ pub enum Commands {
             long = "samples",
             value_name = "LIST",
             help = "Sample selection: '@path' samplesheet, '+@path' append, names / first:N / ready (repeatable, comma-separated)",
-            long_help = "Sample selection filter. Each entry is one of: '@path' — replace the workflow's samples with a samplesheet; '+@path' — append a samplesheet (same-name groups merge); 'ready' — keep only samples whose inputs are complete; 'first:N' — take the first N samples as a pilot; or an explicit sample name. Entries may be repeated and/or comma-separated; later entries override or narrow earlier ones."
+            long_help = SAMPLES_LONG_HELP
         )]
         samples_filter: Vec<String>,
         /// Run deep health checks (script files, environment definition files,
@@ -1379,10 +1396,17 @@ pub enum ClusterAction {
             help = "Run one include module and the producers of its declared inputs (repeatable; unions with --target). Module names are the include's `name` field or its file stem"
         )]
         module: Vec<String>,
-        #[arg(long, help = "Generate scripts without submitting")]
+        #[arg(
+            long,
+            help = "Omit submit.sh and the submit-wrapper wording; both modes only write scripts (nothing is ever submitted)"
+        )]
         dry_run: bool,
-        /// Generate job scripts with dependency support and a wrapper script
-        #[arg(long, help = "Generate job scripts with dependency support")]
+        /// Also write a submit.sh wrapper for the dependency chain (still
+        /// only generates files; the operator submits)
+        #[arg(
+            long,
+            help = "Also write a submit.sh wrapper for the dependency chain (nothing is submitted)"
+        )]
         with_dependencies: bool,
     },
     /// Show the status of submitted cluster jobs. When a run directory
