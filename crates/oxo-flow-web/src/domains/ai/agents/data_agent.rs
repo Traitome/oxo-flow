@@ -263,6 +263,30 @@ mod tests {
     }
 
     #[test]
+    fn test_analyze_paths_counts_sample_groups_by_stripped_stem() {
+        // Round-2 D1: sample_name used to keep the whole file name, so a
+        // sample with two file types counted as two groups.
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for name in ["s1.fastq.gz", "s1.bam", "s2.fastq.gz", "s3.fastq.gz"] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+            paths.push(name.to_string());
+        }
+        let report = analyze_paths(&paths, dir.path()).unwrap();
+        let groups = report
+            .findings
+            .iter()
+            .find(|f| f.field == "sample_groups")
+            .expect("sample_groups finding");
+        assert_eq!(
+            groups.value,
+            serde_json::json!(3),
+            "s1.fastq.gz and s1.bam share one stem: {:?}",
+            report.findings
+        );
+    }
+
+    #[test]
     fn test_analyze_description_pe() {
         let report = analyze_description("RNA-seq paired-end 150bp hg38 3x replicates");
         assert!(report.findings.iter().any(|f| f.field == "read_type"));

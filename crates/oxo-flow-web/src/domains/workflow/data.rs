@@ -52,8 +52,7 @@ struct ScannedFile {
 }
 
 /// Whether a client path contains glob syntax. The workspace path gate has
-/// already rejected `..`/absolute forms; `glob` then expands only inside
-/// the scoped root.
+/// already rejected `..`/absolute forms.
 fn has_glob_meta(pattern: &str) -> bool {
     pattern.contains(['*', '?', '['])
 }
@@ -89,10 +88,64 @@ fn display_path(path: &std::path::Path, scope: Option<&std::path::Path>) -> Stri
     path.to_string_lossy().to_string()
 }
 
+/// The 400 message for a client path that is, or runs through, a symlink.
+///
+/// The message names the CLIENT's path text only — never the link target,
+/// which may live outside the workspace and must not be disclosed.
+fn symlink_error(display: &str) -> String {
+    format!(
+        "data path '{display}' is a symlink or runs through one — the scanner never \
+         follows symlinks; stage the target inside the workspace"
+    )
+}
+
+/// Reject a symlink on any component of `relative` below `root`, using
+/// `lstat` only: the link target is never touched or named.
+///
+/// The scope root itself is deliberately not checked — a deployment may
+/// legitimately point the workspace at a symlinked volume.
+fn reject_symlink_components(
+    root: &std::path::Path,
+    relative: &std::path::Path,
+    display: &str,
+) -> Result<(), String> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        if let std::path::Component::Normal(part) = component {
+            current.push(part);
+            if let Ok(meta) = std::fs::symlink_metadata(&current)
+                && meta.file_type().is_symlink()
+            {
+                return Err(symlink_error(display));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The shared "too many files" error. Enforced at EVERY push — including
+/// explicitly named files, so a long path list cannot bypass the cap that
+/// the directory walk and glob expansion apply (audit round 2).
+fn too_many_files() -> String {
+    format!(
+        "data scan found more than {MAX_SCANNED_FILES} files — narrow the paths or \
+         lower max_depth"
+    )
+}
+
+/// Append one scanned file, enforcing [`MAX_SCANNED_FILES`].
+fn push_file(out: &mut Vec<ScannedFile>, file: ScannedFile) -> Result<(), String> {
+    out.push(file);
+    if out.len() > MAX_SCANNED_FILES {
+        return Err(too_many_files());
+    }
+    Ok(())
+}
+
 /// Walk `dir` collecting regular files, descending at most `depth` levels
-/// into subdirectories. Symlinks are skipped: a link planted in the tenant
-/// workspace must not turn directory recursion into an arbitrary
-/// server-path walk (the same rule the results browser applies).
+/// into subdirectories. Symlinks are skipped (never followed): a link
+/// planted in the tenant workspace cannot turn directory recursion into an
+/// arbitrary server-path walk.
 fn walk_directory(
     dir: &std::path::Path,
     depth: usize,
@@ -116,17 +169,134 @@ fn walk_directory(
                 walk_directory(&path, depth - 1, scope, out)?;
             }
         } else if meta.is_file() {
-            out.push(ScannedFile {
-                display: display_path(&path, scope),
-                fs_path: path,
-                size: meta.len(),
-            });
-            if out.len() > MAX_SCANNED_FILES {
-                return Err(format!(
-                    "data scan found more than {MAX_SCANNED_FILES} files — narrow the \
-                     paths or lower max_depth"
-                ));
+            push_file(
+                out,
+                ScannedFile {
+                    display: display_path(&path, scope),
+                    fs_path: path,
+                    size: meta.len(),
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Expand a client glob WITHOUT following symlinks.
+///
+/// The `glob` crate's own expansion follows symlinked directories while
+/// walking `*`/`**`, which would `read_dir` an outside tree before any
+/// post-filter could stop it. This expander owns the traversal: every
+/// directory entry is `lstat`ed and symlinks are skipped (a literal path
+/// segment that is a symlink is refused outright), while
+/// [`glob::Pattern`] still supplies the per-segment matching grammar.
+fn expand_glob(pattern: &str, scope: Option<&std::path::Path>) -> Result<Vec<PathBuf>, String> {
+    let trimmed = pattern.trim_end_matches('/');
+    let (base, components): (PathBuf, Vec<&str>) = match scope {
+        Some(root) => (
+            root.to_path_buf(),
+            trimmed.split('/').filter(|part| !part.is_empty()).collect(),
+        ),
+        None if trimmed.starts_with('/') => (
+            PathBuf::from("/"),
+            trimmed[1..]
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .collect(),
+        ),
+        None => (
+            PathBuf::from("."),
+            trimmed.split('/').filter(|part| !part.is_empty()).collect(),
+        ),
+    };
+    let mut matched = Vec::new();
+    expand_glob_parts(&base, &components, pattern, &mut matched)?;
+    Ok(matched)
+}
+
+fn expand_glob_parts(
+    dir: &std::path::Path,
+    components: &[&str],
+    original: &str,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let Some((head, rest)) = components.split_first() else {
+        out.push(dir.to_path_buf());
+        return Ok(());
+    };
+    if *head == "**" {
+        // Zero directory levels: match the rest here.
+        expand_glob_parts(dir, rest, original, out)?;
+        // One or more: every REAL subdirectory (never a symlink).
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Ok(()); // an unreadable branch contributes no matches
+        };
+        let mut entries: Vec<std::fs::DirEntry> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                expand_glob_parts(&path, components, original, out)?;
             }
+            if out.len() > MAX_SCANNED_FILES {
+                return Err(too_many_files());
+            }
+        }
+        return Ok(());
+    }
+    if !has_glob_meta(head) {
+        // Literal segment: lstat and refuse a symlink outright (naming the
+        // client pattern, never the target).
+        let path = dir.join(head);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(symlink_error(original));
+                }
+                if rest.is_empty() {
+                    out.push(path);
+                } else if meta.is_dir() {
+                    expand_glob_parts(&path, rest, original, out)?;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!("data path '{original}' is not accessible: {e}"));
+            }
+        }
+        if out.len() > MAX_SCANNED_FILES {
+            return Err(too_many_files());
+        }
+        return Ok(());
+    }
+    let pattern = glob::Pattern::new(head)
+        .map_err(|e| format!("invalid data path pattern '{original}': {e}"))?;
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("data path '{original}' is not accessible: {e}"))?;
+    let mut entries: Vec<std::fs::DirEntry> = entries.filter_map(Result::ok).collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue; // never follow a planted link
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !pattern.matches(&name) {
+            continue;
+        }
+        if rest.is_empty() {
+            out.push(path);
+        } else if meta.is_dir() {
+            expand_glob_parts(&path, rest, original, out)?;
+        }
+        if out.len() > MAX_SCANNED_FILES {
+            return Err(too_many_files());
         }
     }
     Ok(())
@@ -145,40 +315,26 @@ fn scan_pattern(
 ) -> Result<(), String> {
     let resolved = resolve_pattern(pattern, scope)?;
     if has_glob_meta(pattern) {
-        // The scope ROOT is a literal path even when it contains glob
-        // metacharacters (`/tmp/run[1]`); only the client's pattern may be a
-        // glob. Escape the root half.
-        let pattern_text = match scope {
-            Some(root) => format!(
-                "{}/{}",
-                glob::Pattern::escape(&root.to_string_lossy()),
-                pattern.trim_end_matches('/')
-            ),
-            None => resolved.to_string_lossy().to_string(),
-        };
-        let matches = glob::glob(&pattern_text)
-            .map_err(|e| format!("invalid data path pattern '{pattern}': {e}"))?;
         let mut matched_any = false;
-        for entry in matches {
-            let path = entry.map_err(|e| format!("cannot expand pattern '{pattern}': {e}"))?;
-            matched_any = true;
+        for path in expand_glob(pattern, scope)? {
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
+                continue; // raced away between expansion and stat
             };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            matched_any = true;
             if meta.is_dir() {
                 walk_directory(&path, depth, scope, out)?;
             } else if meta.is_file() {
-                out.push(ScannedFile {
-                    display: display_path(&path, scope),
-                    fs_path: path,
-                    size: meta.len(),
-                });
-            }
-            if out.len() > MAX_SCANNED_FILES {
-                return Err(format!(
-                    "data scan found more than {MAX_SCANNED_FILES} files — narrow the \
-                     paths or lower max_depth"
-                ));
+                push_file(
+                    out,
+                    ScannedFile {
+                        display: display_path(&path, scope),
+                        fs_path: path,
+                        size: meta.len(),
+                    },
+                )?;
             }
         }
         if !matched_any {
@@ -190,18 +346,35 @@ fn scan_pattern(
         return Ok(());
     }
 
-    let meta = std::fs::metadata(&resolved)
+    // #521: refuse symlinks BEFORE any traversal. `lstat` every component
+    // below the scope root so an explicitly named link (or a path through a
+    // linked directory) is never walked, stat'ed, or named by its target.
+    if let Some(root) = scope {
+        reject_symlink_components(
+            root,
+            std::path::Path::new(pattern.trim_end_matches('/')),
+            pattern,
+        )?;
+    }
+    let meta = std::fs::symlink_metadata(&resolved)
         .map_err(|e| format!("data path '{pattern}' is not accessible: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err(symlink_error(pattern));
+    }
     if meta.is_dir() {
         walk_directory(&resolved, depth, scope, out)?;
     } else if meta.is_file() {
-        out.push(ScannedFile {
-            // A directly named file echoes the client's own text, matching
-            // the previous contract (and never leaking the scope root).
-            display: pattern.to_string(),
-            fs_path: resolved,
-            size: meta.len(),
-        });
+        push_file(
+            out,
+            ScannedFile {
+                // A directly named file echoes the client's own text,
+                // matching the previous contract (and never leaking the
+                // scope root).
+                display: pattern.to_string(),
+                fs_path: resolved,
+                size: meta.len(),
+            },
+        )?;
     } else {
         return Err(format!(
             "data path '{pattern}' is not a regular file or directory"
@@ -209,6 +382,7 @@ fn scan_pattern(
     }
     Ok(())
 }
+
 /// Analyze data paths: expand globs, walk directories to `max_depth`, and
 /// derive format/paired-end/sample facts from the REAL files (audit F4).
 ///
@@ -232,11 +406,10 @@ pub fn analyze_files(
         scan_pattern(pattern, depth, scope, &mut scanned)?;
     }
 
-    // #521: the probe must stay inside the workspace even through symlinks.
-    // Directory walks skip links, but a glob's `**` traversal and an
-    // explicitly named link can still resolve outside; canonical
-    // containment turns both into a structured error instead of an
-    // enumeration/existence oracle over arbitrary server paths.
+    // #521 second line of defence: the scanner already refuses symlinks
+    // before traversal (explicit components and every directory entry), so
+    // this canonical containment check only catches a link planted in the
+    // race window between `lstat` and the walk/stat.
     let canonical_root = match scope {
         Some(root) => Some(
             std::fs::canonicalize(root)
@@ -382,28 +555,42 @@ fn mate_path(path: &str) -> Option<String> {
     Some(format!("{prefix}{mate_name}"))
 }
 
+/// The [`FORMAT_MAP`] entry `(extension, label)` matching a real file name.
+///
+/// The TABLE ORDER matters: the gzipped extensions (`.fastq.gz`, `.fq.gz`,
+/// `.vcf.gz`) precede their plain forms, so the longest suffix wins.
+fn matched_extension(filename: &str) -> Option<(&'static str, &'static str)> {
+    FORMAT_MAP
+        .iter()
+        .copied()
+        .find(|(extension, _)| filename.ends_with(extension))
+}
+
 /// Map a real file name to its format label + confidence via the shared
 /// extension table.
 fn detect_format(filename: &str) -> (&'static str, f64) {
-    FORMAT_MAP
-        .iter()
-        .find(|(ext, _)| filename.ends_with(ext))
-        .map(|(_, name)| (*name, 0.95))
+    matched_extension(filename)
+        .map(|(_, name)| (name, 0.95))
         .unwrap_or((UNKNOWN_FORMAT, 0.0))
 }
 
 /// Infer a sample name from a real file name: the prefix before a
-/// paired-end marker (`S1_R1.fastq.gz` → `S1`), or the extension-stripped
-/// stem when no marker is present. A sample name containing underscores
-/// keeps them; the old first-underscore split truncated `tumor_a_R1` to
-/// `tumor`.
+/// paired-end marker (`S1_R1.fastq.gz` → `S1`), otherwise the name with its
+/// RECOGNIZED [`FORMAT_MAP`] extension stripped (`solo.fastq.gz` → `solo`).
+///
+/// A sample name containing underscores keeps them; the old first-underscore
+/// split truncated `tumor_a_R1` to `tumor`. A file whose extension is not in
+/// the table returns `None` — there is no recognized suffix to strip, and
+/// claiming a stem would be a format inference the scanner cannot make
+/// (round-2 review D1: the old code stripped the format LABEL — `"FASTQ
+/// (gzipped)"` — which never matched, leaving the full file name).
 fn sample_name_from_filename(filename: &str) -> Option<String> {
     let sample = match pair_marker(filename) {
         Some((index, _, _)) => &filename[..index],
-        None => {
-            let (extension, _) = detect_format(filename);
-            filename.strip_suffix(extension).unwrap_or(filename)
-        }
+        None => match matched_extension(filename) {
+            Some((extension, _)) => filename.strip_suffix(extension).unwrap_or(filename),
+            None => return None,
+        },
     };
     (!sample.is_empty()).then(|| sample.to_string())
 }
@@ -687,6 +874,71 @@ mod tests {
     }
 
     #[test]
+    fn sample_name_strips_the_matched_extension() {
+        // Round-2 D1: the old helper stripped detect_format()'s LABEL
+        // ("FASTQ (gzipped)"), which never matched a file name, leaving
+        // `solo.fastq.gz` as its own sample name.
+        let dir = fixture(&[
+            "solo.fastq.gz",
+            "solo2.fq.gz",
+            "solo3.bam",
+            "notes.txt",
+            "mystery.xyz",
+            "S1_R1.fastq.gz",
+            "S1_R2.fastq.gz",
+        ]);
+        let result = analyze_files(
+            &[
+                "solo.fastq.gz".into(),
+                "solo2.fq.gz".into(),
+                "solo3.bam".into(),
+                "notes.txt".into(),
+                "mystery.xyz".into(),
+                "S1_R1.fastq.gz".into(),
+                "S1_R2.fastq.gz".into(),
+            ],
+            None,
+            Some(dir.path()),
+        )
+        .unwrap();
+        let sample = |path: &str| {
+            result
+                .files
+                .iter()
+                .find(|file| file.path == path)
+                .unwrap_or_else(|| panic!("{path} missing from {:?}", result.files))
+                .sample_name
+                .clone()
+        };
+        assert_eq!(sample("solo.fastq.gz").as_deref(), Some("solo"));
+        assert_eq!(sample("solo2.fq.gz").as_deref(), Some("solo2"));
+        assert_eq!(sample("solo3.bam").as_deref(), Some("solo3"));
+        assert_eq!(sample("notes.txt").as_deref(), Some("notes"));
+        assert_eq!(
+            sample("mystery.xyz"),
+            None,
+            "an unknown extension claims no stem"
+        );
+        assert_eq!(sample("S1_R1.fastq.gz").as_deref(), Some("S1"));
+        assert_eq!(sample("S1_R2.fastq.gz").as_deref(), Some("S1"));
+    }
+
+    #[test]
+    fn explicit_path_lists_cannot_bypass_the_file_cap() {
+        // Round-2 D3: the cap lived only in the walk/glob loops, so a long
+        // explicit path list returned 10,001 rows.
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::with_capacity(MAX_SCANNED_FILES + 1);
+        for i in 0..=MAX_SCANNED_FILES {
+            let name = format!("f{i}.fastq.gz");
+            std::fs::File::create(dir.path().join(&name)).unwrap();
+            paths.push(name);
+        }
+        let err = analyze_files(&paths, None, Some(dir.path())).unwrap_err();
+        assert!(err.contains("more than"), "{err}");
+    }
+
+    #[test]
     fn scoped_mode_echoes_only_the_client_mate_path() {
         let dir = fixture(&["s_R1.fastq.gz", "s_R2.fastq.gz"]);
         let result = analyze_files(
@@ -738,11 +990,144 @@ mod tests {
     #[test]
     fn scoped_analyze_rejects_a_symlink_that_escapes_the_workspace() {
         // A link planted in the workspace must not widen the probe to an
-        // arbitrary server path (#521).
+        // arbitrary server path (#521). The refusal must not disclose the
+        // link target.
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.path().join("leak.txt")).unwrap();
         let err = analyze_files(&["leak.txt".into()], None, Some(dir.path())).unwrap_err();
-        assert!(err.contains("resolves outside the workspace"), "{err}");
+        assert!(err.contains("symlink"), "{err}");
+        assert!(
+            !err.contains("/etc/passwd"),
+            "the link target must never be named: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_symlink_inside_the_workspace_is_rejected_too() {
+        // Policy (documented): the scanner never follows symlinks, even a
+        // contained one — a consistent rule is easier to reason about than
+        // a target-dependent one.
+        let dir = fixture(&["real.fastq.gz"]);
+        std::os::unix::fs::symlink(
+            dir.path().join("real.fastq.gz"),
+            dir.path().join("alias.fastq.gz"),
+        )
+        .unwrap();
+        let err = analyze_files(&["alias.fastq.gz".into()], None, Some(dir.path())).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_symlinked_directory_is_rejected_before_traversal() {
+        // Round-2 D2: the old code followed the link, walked the outside
+        // tree, and only then rejected — naming the external file.
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.fastq.gz"), b"x").unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.join("outside_link")).unwrap();
+
+        let err = analyze_files(&["data/outside_link".into()], None, Some(dir.path())).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(
+            !err.contains("secret") && !err.contains(outside.path().to_str().unwrap()),
+            "an outside tree must be neither walked nor named: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_path_through_a_symlinked_directory_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.fastq.gz"), b"x").unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.join("outside_link")).unwrap();
+
+        let err = analyze_files(
+            &["data/outside_link/secret.fastq.gz".into()],
+            None,
+            Some(dir.path()),
+        )
+        .unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(
+            !err.contains(outside.path().to_str().unwrap()),
+            "the link target root must never be named: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn empty_external_directory_cannot_be_scanned_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.join("outside_link")).unwrap();
+
+        let err = analyze_files(&["data/outside_link".into()], None, Some(dir.path())).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn glob_never_traverses_a_symlinked_directory() {
+        // Round-2 D2: the glob crate's `*`/`**` expansion follows symlinked
+        // directories. The scanner's own expander must not.
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.fastq.gz"), b"x").unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("real")).unwrap();
+        std::fs::write(data.join("real").join("S1_R1.fastq.gz"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.join("outside_link")).unwrap();
+
+        // A wildcard segment skips the linked entry and reports only real
+        // matches.
+        let result = analyze_files(&["data/*/*.fastq.gz".into()], None, Some(dir.path())).unwrap();
+        assert_eq!(result.files.len(), 1, "{:?}", result.files);
+        assert_eq!(result.files[0].path, "data/real/S1_R1.fastq.gz");
+
+        // A literal linked prefix is refused outright, without naming the
+        // outside tree.
+        let err = analyze_files(
+            &["data/outside_link/*.fastq.gz".into()],
+            None,
+            Some(dir.path()),
+        )
+        .unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(!err.contains("secret"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_walk_skips_planted_symlink_entries() {
+        // Discovery through a directory listing skips links silently (the
+        // client did not name them); the walk must never descend or list
+        // the target.
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.fastq.gz"), b"x").unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("S1_R1.fastq.gz"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.join("outside_link")).unwrap();
+
+        let result = analyze_files(&["data".into()], None, Some(dir.path())).unwrap();
+        assert_eq!(
+            result
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["data/S1_R1.fastq.gz"]
+        );
     }
 
     #[test]
@@ -822,6 +1207,36 @@ mod tests {
             "the default depth reaches two levels: {:?}",
             default.files
         );
+    }
+
+    #[test]
+    fn double_star_globs_recurse_real_directories() {
+        let dir = fixture(&["data/a.txt", "data/sub/b.txt", "data/sub/deep/c.txt"]);
+        let result = analyze_files(&["data/**/*.txt".into()], None, Some(dir.path())).unwrap();
+        let mut paths: Vec<&str> = result.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec!["data/a.txt", "data/sub/b.txt", "data/sub/deep/c.txt"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn double_star_globs_never_descend_symlinked_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), b"x").unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("sub")).unwrap();
+        std::fs::write(data.join("a.txt"), b"x").unwrap();
+        std::fs::write(data.join("sub").join("b.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.join("outside_link")).unwrap();
+
+        let result = analyze_files(&["data/**/*.txt".into()], None, Some(dir.path())).unwrap();
+        let mut paths: Vec<&str> = result.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, vec!["data/a.txt", "data/sub/b.txt"]);
     }
 
     #[test]
