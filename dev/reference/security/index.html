@@ -5024,8 +5024,13 @@ mapping, per-real-uid <code>RLIMIT_NPROC</code> (partitioned only by the cgroup+
 mode), UDP/ICMP, no filesystem confinement under namespaces alone, host
 prerequisites (unprivileged userns; Ubuntu 24.04 needs an AppArmor
 <code>userns,</code> profile; the cgroup mode needs root + <code>setpriv</code> + a delegation
-root), and remote/cluster runs are outside the boundary.
-See <a href="../web-api/#tenant-isolation-and-the-run-sandbox">Create Run → Tenant isolation</a>
+root), and remote/cluster runs are outside the boundary.</p>
+<p>A WES-specific residual: task logs reuse the OPT-02 sidecar reader, which
+trusts the absolute workdir recorded inside the tenant-writable checkpoint.
+Reads are constrained to <code>.oxo-flow/rule-logs</code> (no <code>..</code>, no symlinked
+parents or terminals, exact recorded length), so a tenant that rewrites its
+own <code>checkpoint.json</code> can redirect reads only within that shape.</p>
+<p>See <a href="../web-api/#tenant-isolation-and-the-run-sandbox">Create Run → Tenant isolation</a>
 for the enforced-vs-residual matrix and the adversarial test evidence.</p>
 <hr />
 <h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">#</a></h2>

@@ -80,7 +80,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#ga4gh-wes-110-server-surface-stage-1" class="md-skip">
+        <a href="#ga4gh-wes-110-server-surface" class="md-skip">
           Skip to content
         </a>
       
@@ -3646,6 +3646,84 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Reading a run">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#outputs-projection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Outputs projection
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tasks-listtasks-gettask" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tasks (ListTasks, GetTask)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tasks (ListTasks, GetTask)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-is-a-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is a task
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-id-scheme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task id scheme
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ordering-and-pagination" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ordering and pagination
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-log-projection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task log projection
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3664,6 +3742,17 @@
     <span class="md-ellipsis">
       
         service-info
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#documented-deviations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documented deviations
       
     </span>
   </a>
@@ -4346,6 +4435,84 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Reading a run">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#outputs-projection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Outputs projection
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tasks-listtasks-gettask" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tasks (ListTasks, GetTask)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tasks (ListTasks, GetTask)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-is-a-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is a task
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-id-scheme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task id scheme
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ordering-and-pagination" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ordering and pagination
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#task-log-projection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Task log projection
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4364,6 +4531,17 @@
     <span class="md-ellipsis">
       
         service-info
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#documented-deviations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documented deviations
       
     </span>
   </a>
@@ -4406,30 +4584,60 @@
   
 
 
-<h1 id="ga4gh-wes-110-server-surface-stage-1">GA4GH WES 1.1.0 Server Surface (Stage 1)<a class="headerlink" href="#ga4gh-wes-110-server-surface-stage-1" title="Permanent link">#</a></h1>
-<p>oxo-flow's web server exposes the <a href="https://github.com/ga4gh/workflow-execution-service-schemas">GA4GH Workflow Execution Service (WES)</a>
-1.1.0 run operations under the spec's mount template (<code>basePath</code> + <code>apiVersion</code>,
-using the defaults <code>ga4gh/wes</code> + <code>v1</code>).</p>
-<p><strong>This is a partial WES implementation, not a "WES-compliant" server.</strong> The
-1.1.0 spec defines eight operations over seven paths; stage 1 ships the six
-core run operations and documents every deviation below. There is no official
-conformance suite to test against, so the honest claim is exactly this page:
-the operations listed here behave as described, and nothing beyond them is
-claimed.</p>
-<p>Implemented (stage 1):</p>
-<ul>
-<li><code>GET /ga4gh/wes/v1/service-info</code> — <code>GetServiceInfo</code></li>
-<li><code>GET /ga4gh/wes/v1/runs</code> — <code>ListRuns</code></li>
-<li><code>POST /ga4gh/wes/v1/runs</code> — <code>RunWorkflow</code></li>
-<li><code>GET /ga4gh/wes/v1/runs/{run_id}</code> — <code>GetRunLog</code></li>
-<li><code>GET /ga4gh/wes/v1/runs/{run_id}/status</code> — <code>GetRunStatus</code></li>
-<li><code>POST /ga4gh/wes/v1/runs/{run_id}/cancel</code> — <code>CancelRun</code></li>
-</ul>
-<p>Not implemented (stage 2, issue #1526):</p>
-<ul>
-<li><code>GET /ga4gh/wes/v1/runs/{run_id}/tasks</code> — <code>ListTasks</code></li>
-<li><code>GET /ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}</code> — <code>GetTask</code></li>
-</ul>
+<h1 id="ga4gh-wes-110-server-surface">GA4GH WES 1.1.0 Server Surface<a class="headerlink" href="#ga4gh-wes-110-server-surface" title="Permanent link">#</a></h1>
+<p>oxo-flow's web server exposes all eight operations of the
+<a href="https://github.com/ga4gh/workflow-execution-service-schemas">GA4GH Workflow Execution Service (WES)</a>
+1.1.0 specification under the spec's mount template (<code>basePath</code> +
+<code>apiVersion</code>, using the defaults <code>ga4gh/wes</code> + <code>v1</code>).</p>
+<p><strong>This is an honest WES 1.1.0 operation implementation, not a certified
+"WES-compliant" server.</strong> The 1.1.0 spec defines eight operations over seven
+paths; all eight are implemented and every deviation is documented below.
+There is no official conformance suite to test against, so the claim is
+exactly this page: the operations listed here behave as described, and
+nothing beyond them is claimed — in particular <code>PREEMPTED</code> and <code>CANCELING</code>
+are never emitted.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Method and path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GetServiceInfo</code></td>
+<td><code>GET /ga4gh/wes/v1/service-info</code></td>
+</tr>
+<tr>
+<td><code>ListRuns</code></td>
+<td><code>GET /ga4gh/wes/v1/runs</code></td>
+</tr>
+<tr>
+<td><code>RunWorkflow</code></td>
+<td><code>POST /ga4gh/wes/v1/runs</code></td>
+</tr>
+<tr>
+<td><code>GetRunLog</code></td>
+<td><code>GET /ga4gh/wes/v1/runs/{run_id}</code></td>
+</tr>
+<tr>
+<td><code>GetRunStatus</code></td>
+<td><code>GET /ga4gh/wes/v1/runs/{run_id}/status</code></td>
+</tr>
+<tr>
+<td><code>ListTasks</code></td>
+<td><code>GET /ga4gh/wes/v1/runs/{run_id}/tasks</code></td>
+</tr>
+<tr>
+<td><code>GetTask</code></td>
+<td><code>GET /ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}</code></td>
+</tr>
+<tr>
+<td><code>CancelRun</code></td>
+<td><code>POST /ga4gh/wes/v1/runs/{run_id}/cancel</code></td>
+</tr>
+</tbody>
+</table>
 <h2 id="authentication-and-errors">Authentication and errors<a class="headerlink" href="#authentication-and-errors" title="Permanent link">#</a></h2>
 <p>WES routes are not public. They sit behind the same authentication as the
 <code>/api/runs</code> family: a session bearer token (<code>Authorization: Bearer …</code>) or an
@@ -4449,19 +4657,21 @@ one error contract covers the whole server. Ownership applies: a non-admin
 sees only their own runs; a foreign or unknown run id answers <code>404</code> with no
 existence oracle.</p>
 <p><code>POST /ga4gh/wes/v1/runs</code> and <code>POST …/cancel</code> additionally require at least
-the <code>user</code> role (viewers are read-only), and all six operations answer
+the <code>user</code> role (viewers are read-only), and all eight operations answer
 <code>503 {"code": "RUNS_REQUIRE_STORAGE_BACKEND"}</code> when no storage backend is
 initialized — the same gate the <code>/api/runs</code> surface applies.</p>
 <h2 id="wire-format-property-casing">Wire format (property casing)<a class="headerlink" href="#wire-format-property-casing" title="Permanent link">#</a></h2>
 <p>The 1.1.0 schema's property names are the literal JSON wire names and they
 are SNAKE_CASE — <code>run_id</code>, <code>start_time</code>, <code>end_time</code>, <code>exit_code</code>,
-<code>system_logs</code>, <code>next_page_token</code>, <code>total_runs</code>, and the required
-<code>service-info</code> fields <code>workflow_type_versions</code>, <code>supported_wes_versions</code>,
-<code>supported_filesystem_protocols</code>, <code>workflow_engine_versions</code>,
-<code>default_workflow_engine_parameters</code>, <code>system_state_counts</code>,
-<code>auth_instructions_url</code>. This surface follows the spec exactly (a pinning
-test asserts the serialized keys, including that no camelCase alias
-appears). Two explicit notes:</p>
+<code>system_logs</code>, <code>next_page_token</code>, <code>task_logs</code>, <code>task_logs_url</code>, <code>outputs</code>,
+and the required <code>service-info</code> fields <code>workflow_type_versions</code>,
+<code>supported_wes_versions</code>, <code>supported_filesystem_protocols</code>,
+<code>workflow_engine_versions</code>, <code>default_workflow_engine_parameters</code>,
+<code>system_state_counts</code>, <code>auth_instructions_url</code>. A <code>TaskLog</code> likewise uses
+the spec's <code>id</code>, <code>name</code>, and <code>cmd</code> spellings (<code>tes_uri</code> is omitted — see
+<a href="#tasks-listtasks-gettask">Tasks</a>). This surface follows
+the spec exactly (pinning tests assert the serialized keys, including that no
+camelCase alias appears). Three explicit notes:</p>
 <ul>
 <li><code>documentationUrl</code> (with <code>organization</code>, <code>type</code>, <code>version</code>) comes from the
   GA4GH DISCOVERY base schema (<code>Service</code>, service-info 1.0.0) that
@@ -4470,6 +4680,9 @@ appears). Two explicit notes:</p>
 <li><code>total_runs</code> on a run-list page is a beyond-spec extension: the 1.1.0
   <code>RunListResponse</code> defines only <code>runs</code> and <code>next_page_token</code>, and spec
   clients ignore unknown properties.</li>
+<li><code>state</code> on a <code>TaskLog</code> is a beyond-spec extension: the 1.1.0 <code>TaskLog</code>
+  schema carries no state (it is the task's log, not its status; see
+  <a href="#tasks-listtasks-gettask">Tasks</a>). Additive and ignorable by spec clients.</li>
 </ul>
 <h2 id="state-mapping">State mapping<a class="headerlink" href="#state-mapping" title="Permanent link">#</a></h2>
 <p>The engine's run status maps onto the WES <code>State</code> enum through one total
@@ -4516,12 +4729,71 @@ against every variant of the core enum:</p>
 </tr>
 </tbody>
 </table>
-<p>Five of the eleven spec values are <strong>never emitted</strong> from a status the
+<p>Rules map onto the same enum through a second total function
+(<code>domains::ga4gh::service::wes_state_for_node</code>), unit-tested against every
+<code>NodeStatus</code> variant. The web's <code>Skipped</code> bucket is NOT a success: it holds
+both <code>when</code>-gated rules and fail-fast abort collateral, so the task
+projection resolves it from checkpoint evidence (<code>task_state_with_evidence</code>,
+sharing <code>checkpoint_status::skip_class</code> with the SPA derivation) instead of
+mapping it blindly:</p>
+<table>
+<thead>
+<tr>
+<th><code>NodeStatus</code></th>
+<th>WES <code>State</code></th>
+<th>Meaning in oxo-flow</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pending</code></td>
+<td><code>QUEUED</code></td>
+<td>Recorded but not started (cluster submit placeholder)</td>
+</tr>
+<tr>
+<td><code>running</code></td>
+<td><code>RUNNING</code></td>
+<td>The rule process is executing</td>
+</tr>
+<tr>
+<td><code>success</code></td>
+<td><code>COMPLETE</code></td>
+<td>The rule exited 0 (includes an up-to-date resume reuse)</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td><code>EXECUTOR_ERROR</code></td>
+<td>The rule failed or timed out</td>
+</tr>
+<tr>
+<td><code>cancelled</code></td>
+<td><code>CANCELED</code></td>
+<td>The rule was killed by the run's cancel</td>
+</tr>
+<tr>
+<td><code>skipped</code></td>
+<td><code>UNKNOWN</code> / <code>SYSTEM_ERROR</code></td>
+<td><code>when</code>-gated (UNKNOWN) or fail-fast abort collateral (<code>SYSTEM_ERROR</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>A genuine up-to-date resume completion derives <code>Success</code> (not <code>Skipped</code>), so
+it is <code>COMPLETE</code> with no note. A <code>when</code>-gated task reports <code>UNKNOWN</code> (WES has
+no <code>SKIPPED</code>, and neither <code>COMPLETE</code> nor <code>EXECUTOR_ERROR</code> is true), and abort
+collateral reports <code>SYSTEM_ERROR</code>; both add a <code>system_logs</code> note, and the
+abort note carries the engine's recorded <code>skip_reason</code> verbatim.</p>
+<p>A recorded attempt the checkpoint's status sets do not account for — a stale
+in-flight entry once the run row is paused or terminal, or an inconsistent
+checkpoint — renders that attempt's own outcome (<code>failed</code>/<code>timed_out</code> →
+<code>EXECUTOR_ERROR</code>, <code>success</code> → <code>COMPLETE</code>, <code>cancelled</code> → <code>CANCELED</code>), never a
+live-state claim and never <code>RUNNING</code> from a stale record.</p>
+<p>Five of the eleven spec values are <strong>never emitted</strong> from a RUN status the
 engine itself produced:</p>
 <ul>
-<li><code>UNKNOWN</code> — only for a status string this server version does not
-  recognize (a forward-compatibility answer; the six canonical strings never
-  produce it).</li>
+<li><code>UNKNOWN</code> — only for a run status string this server version does not
+  recognize, or for a task record the checkpoint's own status sets do not
+  account for (forward-compatibility / inconsistency answers; the six
+  canonical run strings and every accounted task never produce it).</li>
 <li><code>INITIALIZING</code> — the engine has no separate assigning/preparing phase on
   this surface; a dispatched run is <code>RUNNING</code>.</li>
 <li><code>SYSTEM_ERROR</code> — a system-level failure (spawn failure, disk guard abort)
@@ -4530,6 +4802,11 @@ engine itself produced:</p>
   no observable in-progress cancellation state on this API.</li>
 <li><code>PREEMPTED</code> — nothing in the engine preempts runs.</li>
 </ul>
+<p><code>PAUSED</code> is emitted for a paused run (<code>paused</code> row status). A TASK is never
+<code>PAUSED</code>: the engine has no per-rule pause state, so the per-task mapping
+never produces it. At the TASK level, <code>SYSTEM_ERROR</code> is emitted only for
+fail-fast abort collateral — a rule that failed on its own is
+<code>EXECUTOR_ERROR</code>.</p>
 <h2 id="submitting-a-run-post-ga4ghwesv1runs">Submitting a run (<code>POST /ga4gh/wes/v1/runs</code>)<a class="headerlink" href="#submitting-a-run-post-ga4ghwesv1runs" title="Permanent link">#</a></h2>
 <p>The request is the spec's <code>multipart/form-data</code> form. The accepted mapping:</p>
 <ul>
@@ -4565,8 +4842,8 @@ engine itself produced:</p>
   <code>workflow.oxoflow</code> key). Malicious filenames cannot escape the run
   workdir.</li>
 <li><code>tags</code>, <code>workflow_engine_parameters</code> — shape-validated (<code>{string: string}</code>
-  JSON) but <strong>not persisted / not applied</strong> in stage 1. Documented
-  non-behavior, not silent acceptance.</li>
+  JSON) but <strong>not persisted / not applied</strong>. Documented non-behavior, not
+  silent acceptance.</li>
 <li><code>workflow_engine</code> — optional; if present it must be <code>OXO-FLOW</code>
   (<code>400 UNSUPPORTED_WORKFLOW_ENGINE</code> otherwise). <code>workflow_engine_version</code>
   is accepted and recorded in the <code>GetRunLog</code> request echo only.</li>
@@ -4593,7 +4870,8 @@ directly.</p>
 echoed <code>request</code> (the staged primary document name <code>workflow.oxoflow</code>, the
 only supported language/version, and the run's config overrides re-projected
 into a params object; <code>tags</code> echoes empty because client tags are not
-persisted), and <code>run_log</code>.</p>
+persisted), <code>run_log</code>, <code>task_logs_url</code>, and — when the checkpoint records
+output manifests — <code>outputs</code>.</p>
 <p>The run-level <code>Log</code> aggregates ONE rule instance's evidence. The selection
 rule (deliberate, and the most truthful mapping of a multi-rule run onto a
 single log):</p>
@@ -4622,9 +4900,132 @@ wrapper's <code>.exit-code</code> record read with the executor's own hardened r
 (regular file, bounded, mtime-guarded against the run's start — a kill
 before any rule recorded an attempt still names the CLI's exit), and absent
 when neither is known. Every other state carries no exit code.</p>
-<p><code>task_logs</code> / <code>task_logs_url</code> and <code>outputs</code> are omitted in stage 1: the task
-operations are stage 2, and there is no honest run-level output projection
-yet.</p>
+<p><code>task_logs_url</code> is an ABSOLUTE URL of the paginated task list
+(<code>…/ga4gh/wes/v1/runs/{run_id}/tasks</code>), built from deployment configuration:
+<code>OXO_FLOW_PUBLIC_URL</code> when declared (its mount path replaces <code>--base-path</code>),
+else the configured bind host/port plus the <code>--base-path</code> mount. It is never
+built from the request's <code>Host</code> or <code>X-Forwarded-*</code> headers —
+<code>OXO_FLOW_TRUSTED_PROXY</code> governs forwarded CLIENT-IP trust for rate
+limiting, not origin trust — so a client cannot spoof the advertised URL. It
+is present for every owned run, including a run that has not started (that
+list is then empty). The deprecated unbounded <code>task_logs</code> array is
+deliberately omitted: the 1.1.0 spec itself deprecates it in favor of
+<code>task_logs_url</code>, and returning every task's log inline would make a large
+run's log response unbounded.</p>
+<h3 id="outputs-projection">Outputs projection<a class="headerlink" href="#outputs-projection" title="Permanent link">#</a></h3>
+<p><code>outputs</code> is the checkpoint's recorded per-rule output manifest
+(issue #1426), keyed by rule instance:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="nt">"align_S1"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">      </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"aligned.bam"</span><span class="p">,</span><span class="w"> </span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="mi">4096</span><span class="p">,</span><span class="w"> </span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">},</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">      </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"very-large.bam"</span><span class="p">,</span><span class="w"> </span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="mi">99999999</span><span class="p">}</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">    </span><span class="p">]</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>The spec leaves the <code>outputs</code> object shape implementation-defined. Honesty
+rules: the key is absent entirely when the checkpoint records no manifests
+(a legacy checkpoint, or a run that produced no recorded outputs) — never an
+empty object claiming the workflow produced nothing; <code>sha256</code> is present only
+when the engine recorded one (outputs larger than the hash cap, directories,
+and special files stay unhashed); and file existence is not re-checked here
+— <code>provenance verify</code> owns that check.</p>
+<h2 id="tasks-listtasks-gettask">Tasks (<code>ListTasks</code>, <code>GetTask</code>)<a class="headerlink" href="#tasks-listtasks-gettask" title="Permanent link">#</a></h2>
+<h3 id="what-is-a-task">What is a task<a class="headerlink" href="#what-is-a-task" title="Permanent link">#</a></h3>
+<p>A task is one rule instance the checkpoint has a <code>rule_runs</code> record for —
+normally the record the engine writes when a rule succeeds, fails, times
+out, or is cancelled. This is a recorded-execution view, not a planned-task
+view, with two shapes worth naming:</p>
+<ul>
+<li>The cluster path writes a submit-time <code>running</code> placeholder; it is listed
+  as <code>RUNNING</code>.</li>
+<li>A resumed / re-attempted rule keeps its PREVIOUS invocation's <code>rule_runs</code>
+  record while it executes. While the RUN ROW says <code>running</code>, the task is
+  listed with its current state (<code>RUNNING</code>), the preserved attempt's
+  command, logs, timings, and exit code are suppressed, and a <code>system_logs</code>
+  note says the record predates the current invocation — an old attempt is
+  never presented as current evidence. Suppression requires ACTUAL liveness:
+  once the row is <code>paused</code> or terminal (the process is stopped, or the lease
+  reaper finalized the row after a crash), the checkpoint's in-flight set is
+  stale, so the last recorded attempt is rendered instead — its own outcome
+  (<code>failed → EXECUTOR_ERROR</code>, <code>success → COMPLETE</code>, …), with a neutral note
+  and no "executing now" claim. A record that is still a <code>running</code>
+  submit-time placeholder (written by the current invocation, whose pass
+  marker a pause leaves set) is reported <code>UNKNOWN</code> with the accurate note
+  that a submit placeholder is recorded and the run is not executing — it is
+  never called a predating attempt.</li>
+</ul>
+<p>A <code>when</code>-gated rule normally has no <code>rule_runs</code> record (only the
+<code>when_verdicts</code> marker), so it is not listed. An up-to-date resume completion
+DOES keep its <code>rule_runs</code> record and is listed as <code>COMPLETE</code>.</p>
+<h3 id="task-id-scheme">Task id scheme<a class="headerlink" href="#task-id-scheme" title="Permanent link">#</a></h3>
+<p><code>task_id</code> is the checkpoint's rule-instance key <strong>verbatim</strong> (for example
+<code>align_S1</code>, the expanded <code>rule_sample</code> identity). It is stable for the
+lifetime of the checkpoint, identical in <code>ListTasks</code> items and the
+<code>GetTask</code> path, and the same key <code>rule_runs</code> uses. Clients must
+percent-encode reserved characters in the path (a task id containing <code>:</code>
+is requested as <code>trim%3Afastq_S1</code>); the server decodes the segment and
+matches the key byte-for-byte. The <code>name</code> field of a <code>TaskLog</code> is the same
+instance key: the checkpoint persists no separate per-instance display name,
+so this is an honest identity rather than a derived guess.</p>
+<h3 id="ordering-and-pagination">Ordering and pagination<a class="headerlink" href="#ordering-and-pagination" title="Permanent link">#</a></h3>
+<p><code>ListTasks</code> returns tasks in the checkpoint's stable ascending task-id order
+(the <code>rule_runs</code> <code>BTreeMap</code> key order) — the ordering is deterministic across
+calls. Pagination follows the spec's query parameters:</p>
+<ul>
+<li><code>page_size</code> — optional, default 50, capped at 500 (returning fewer items
+  than requested is allowed). A zero or negative value answers
+  <code>400 INVALID_PAGE_SIZE</code>: the spec forbids returning more than <code>page_size</code>,
+  and a zero-sized page cannot make progress (an empty page with an empty
+  continuation token would falsely tell the client the walk ended). A
+  non-numeric value is the shared query extractor's <code>400 INVALID_QUERY</code>.</li>
+<li><code>page_token</code> — the opaque <code>next_page_token</code> from the previous call, passed
+  back verbatim. An absent or empty token starts at the first page. The
+  token is <code>t1:&lt;hex&gt;</code> where the payload is the last task id served, so an
+  arbitrary instance name survives query-string transport. A token this
+  server did not mint answers <code>400 INVALID_PAGE_TOKEN</code> — never a silent
+  first-page reset (which would loop a client forever). A well-formed token
+  naming an id the checkpoint no longer has is simply an exclusive cursor.</li>
+<li>An empty <code>next_page_token</code> terminates the walk, per the spec.</li>
+</ul>
+<p>The page walk is cursor-based, not a snapshot: rules that settle between
+pages appear after the cursor and are never repeated, but a task id inserted
+<em>before</em> the cursor by a concurrent checkpoint update is not revisited in
+that walk.</p>
+<h3 id="task-log-projection">Task log projection<a class="headerlink" href="#task-log-projection" title="Permanent link">#</a></h3>
+<p>Each <code>TaskLog</code> carries the spec-required <code>id</code> and <code>name</code>, the <code>Log</code> fields,
+and the additive per-rule <code>state</code>:</p>
+<ul>
+<li><code>state</code> — the per-rule WES state (additive; the spec's <code>TaskLog</code> carries
+  none). It is evidence-aware: a <code>when</code>-gated rule is <code>UNKNOWN</code>, abort
+  collateral is <code>SYSTEM_ERROR</code>, and both carry a note; a preserved previous
+  attempt never changes the current <code>RUNNING</code> state.</li>
+<li><code>cmd</code> — the expanded command as a one-element array (the engine records a
+  shell command string).</li>
+<li><code>start_time</code> / <code>end_time</code> — from the record's own attempt timestamps, in
+  the spec's <code>%Y-%m-%dT%H:%M:%SZ</code> form; absent when the record has none.</li>
+<li><code>stdout</code> / <code>stderr</code> — the SAME OPT-02 gated sidecar reader as the run log
+  (stat-first regular file + exact recorded length). Note the spec types
+  these as URLs; this implementation returns the resolved text instead (the
+  same documented deviation as the run-level log). A missing, truncated,
+  oversized, or non-regular sidecar degrades to the inline excerpt plus an
+  explicit <code>system_logs</code> note; nothing recorded stays absent — never an
+  empty success.</li>
+<li><code>exit_code</code> — the attempt's recorded code, absent when none was recorded
+  (never fabricated as 0).</li>
+<li><code>system_logs</code> — honest notes, absent when there is nothing to say: stream
+  degradation, a non-success skip reason (abort collateral names the
+  engine's recorded <code>skip_reason</code> verbatim), or a suppressed preserved
+  previous attempt.</li>
+<li><code>tes_uri</code> — omitted: this engine has no TES backend, so there is no
+  extended task definition to reference.</li>
+</ul>
+<p>An unknown run or task answers the house structured <code>404</code> (<code>NOT_FOUND</code> for
+the run, <code>TASK_NOT_FOUND</code> for the task). A run that never started has no
+tasks: <code>ListTasks</code> answers an empty page, <code>GetTask</code> a <code>TASK_NOT_FOUND</code>. An
+existing-but-untrustworthy checkpoint answers the same structured
+<code>400 INVALID_CHECKPOINT</code> as every sibling read.</p>
 <h2 id="listing-runs-get-ga4ghwesv1runs">Listing runs (<code>GET /ga4gh/wes/v1/runs</code>)<a class="headerlink" href="#listing-runs-get-ga4ghwesv1runs" title="Permanent link">#</a></h2>
 <p><code>page_size</code> maps onto the run list's page limit (default 50, clamped into
 1..=500; the server may return fewer items than requested). <code>page_token</code> is
@@ -4650,15 +5051,60 @@ the checkpoint.</p>
 <li><code>system_state_counts</code>: the caller-visible runs grouped by their mapped
   state (aggregate <code>GROUP BY</code> counts, scoped like the run list; absent keys
   have zero runs)</li>
-<li><code>tags</code>: <code>wes_implementation=partial-stage-1</code>, <code>task_operations=not-implemented</code>,
-  <code>workflow_import=oxo-flow-only</code></li>
+<li><code>tags</code>: <code>wes_implementation=8-of-8-operations</code>, <code>task_operations=implemented</code>,
+  <code>conformance=no-official-suite</code>, <code>workflow_import=oxo-flow-only</code></li>
+</ul>
+<p>The tags state exactly what is true: the full 1.1.0 operation surface is
+implemented, and no official conformance suite was run because none exists.</p>
+<h2 id="documented-deviations">Documented deviations<a class="headerlink" href="#documented-deviations" title="Permanent link">#</a></h2>
+<p>Consolidated for a conformance reviewer:</p>
+<ul>
+<li>Error bodies use the house <code>{code, message, detail, suggestion}</code> envelope,
+  not the spec's optional <code>{msg, status_code}</code>.</li>
+<li><code>Log.stdout</code> / <code>Log.stderr</code> carry resolved text, not URLs (run and task
+  logs alike).</li>
+<li>The deprecated <code>RunLog.task_logs</code> array is omitted; <code>task_logs_url</code> is the
+  supported paginated path.</li>
+<li>A <code>TaskLog</code> carries an additive <code>state</code>; <code>tes_uri</code> is omitted.</li>
+<li>Tasks are recorded rule instances, not planned nodes: a <code>when</code>-gated rule
+  is normally not listed, an up-to-date resume completion is listed as
+  <code>COMPLETE</code>, and a resumed / re-attempted rule keeps its previous
+  invocation's record in the checkpoint. While the run row is <code>running</code>
+  that attempt's command, logs, timings, and exit code are suppressed (state
+  <code>RUNNING</code>, with a note); on a <code>paused</code>/terminal row the last recorded
+  attempt is rendered with its own outcome and a neutral note, never as a
+  live execution (a current <code>running</code> submit placeholder is <code>UNKNOWN</code> with
+  an accurate placeholder note, not a "predating attempt" claim).</li>
+<li>The web <code>Skipped</code> bucket is not success: a <code>when</code>-gated task reports
+  <code>UNKNOWN</code>, and fail-fast abort collateral reports <code>SYSTEM_ERROR</code> with the
+  engine's recorded skip reason; neither is <code>COMPLETE</code>.</li>
+<li><code>page_size = 0</code> and negative values are rejected with
+  <code>400 INVALID_PAGE_SIZE</code> rather than returning an empty page that would end
+  the walk without a continuation token.</li>
+<li><code>task_logs_url</code> is absolute and built from deployment configuration
+  (<code>OXO_FLOW_PUBLIC_URL</code>, else the bind host/port and <code>--base-path</code>), never
+  from the request <code>Host</code>/<code>X-Forwarded-*</code> headers. Behind a proxy that
+  rewrites the origin without declaring <code>OXO_FLOW_PUBLIC_URL</code>, the URL names
+  the internal bind.</li>
+<li>WES task logs reuse the OPT-02 sidecar reader, which trusts the absolute
+  workdir recorded inside the tenant-writable checkpoint; reads are
+  constrained to <code>.oxo-flow/rule-logs</code> (no <code>..</code>, no symlinked parents or
+  terminals, exact recorded length), so a tenant that rewrites its own
+  <code>checkpoint.json</code> can redirect reads only within that shape. See
+  <a href="../security/#layer-7-tenant-execution-isolation">security.md</a>.</li>
+<li><code>UNKNOWN</code>, <code>INITIALIZING</code>, <code>PAUSED</code> (per task), <code>CANCELING</code>, and
+  <code>PREEMPTED</code> are never emitted from an ordinary engine status;
+  <code>SYSTEM_ERROR</code> is emitted at run level never, and at task level only for
+  abort collateral.</li>
+<li><code>RunLog.outputs</code> uses an implementation-defined manifest shape.</li>
 </ul>
 <h2 id="provenance-of-a-wes-created-run">Provenance of a WES-created run<a class="headerlink" href="#provenance-of-a-wes-created-run" title="Permanent link">#</a></h2>
 <p>A run submitted through WES is a normal oxo-flow run in every respect: it
 appears in the web UI and <code>GET /api/runs</code>, executes in its own workdir with
 a checkpoint, and its provenance/attestation surfaces apply unchanged.
 <code>GetRunLog</code>'s request echo reports the config overrides the run was admitted
-with, re-projected as a params object.</p>
+with, re-projected as a params object, and <code>outputs</code> reports the recorded
+output manifest.</p>
 
 
 
