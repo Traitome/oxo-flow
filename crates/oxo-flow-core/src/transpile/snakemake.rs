@@ -996,23 +996,51 @@ fn expand_pattern(mut inner: &str) -> Option<String> {
     Some(pattern.to_string())
 }
 
-/// Whether the collapsed literal `{inner}` is a token the engine recognizes
-/// as a placeholder — substituted at render time, or failed by the strict
-/// placeholders gate before the shell spawns.
+/// Why a collapsed `{inner}` literal cannot be preserved by oxo-flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CollapsedLiteralCollision {
+    /// The token is in the engine's closed placeholder vocabulary
+    /// (substituted at render time, or failed by the strict placeholders
+    /// gate before the shell spawns).
+    EnginePlaceholder,
+    /// The token is a wildcard name declared by a workflow input/output
+    /// pattern, which the renderer binds and substitutes per instance.
+    DeclaredWildcard,
+}
+
+/// Classify a collapsed `{inner}` literal, or `None` when it is inert text.
 ///
-/// Recognition is delegated to the engine's own scanner
+/// Engine recognition is delegated to the engine's own scanner
 /// ([`crate::executor::placeholder_gate::stale_placeholders`]) so the
 /// importer cannot drift from what the E024 check and the execution-time
 /// gate consider engine syntax. That scanner's I/O namespace requires a
 /// selector, so the two bare renderer-substituted tokens (`{input}` /
 /// `{output}`) are checked with the engine's `contains_placeholder_token`
 /// helper — exactly the way the E024 output-surface scan closes the same gap.
-fn collapsed_literal_is_engine_placeholder(inner: &str) -> bool {
+///
+/// The renderer ALSO substitutes every wildcard key it is handed per
+/// instance (including sample-group metadata columns), so a bare name that
+/// appears in ANY rule's input/output patterns collides even when the engine
+/// gate vocabulary does not name it. `declared_wildcards` is the
+/// workflow-wide set extracted with [`crate::wildcard::extract_wildcards`];
+/// staying workflow-wide is deliberately conservative — a name declared by
+/// another rule can bind in a multi-wildcard instance or fail the plan gate.
+fn collapsed_literal_collision(
+    inner: &str,
+    declared_wildcards: &BTreeSet<String>,
+) -> Option<CollapsedLiteralCollision> {
     use crate::executor::placeholder_gate::{contains_placeholder_token, stale_placeholders};
     let token = format!("{{{inner}}}");
-    !stale_placeholders(&token).is_empty()
+    if !stale_placeholders(&token).is_empty()
         || contains_placeholder_token(&token, "{input}")
         || contains_placeholder_token(&token, "{output}")
+    {
+        return Some(CollapsedLiteralCollision::EnginePlaceholder);
+    }
+    if declared_wildcards.contains(inner) {
+        return Some(CollapsedLiteralCollision::DeclaredWildcard);
+    }
+    None
 }
 
 /// Parse a Snakemake `runtime` resource value (the `time` alias is mapped
@@ -1320,8 +1348,26 @@ fn emit_workflow(
         );
     }
 
+    // Every wildcard name any rule's input/output pattern declares (sink
+    // rules included: the check is deliberately conservative across the
+    // whole parsed workflow). The renderer binds and substitutes these per
+    // instance (sample-group metadata columns enter the combo under the same
+    // names), so a collapsed `{{name}}` literal matching any of them is a
+    // collision even when the engine gate vocabulary does not name it.
+    // Workflow-wide on purpose: a name declared by another rule can bind in
+    // a multi-wildcard instance or fail the plan gate.
+    let declared_wildcards: BTreeSet<String> = rules
+        .iter()
+        .flat_map(|rule| {
+            literal_paths(&rule.inputs)
+                .into_iter()
+                .chain(literal_paths(&rule.outputs))
+        })
+        .flat_map(|pattern| crate::wildcard::extract_wildcards(&pattern))
+        .collect();
+
     for (index, rule) in active.iter().enumerate() {
-        let shell = translate_shell(rule)?;
+        let shell = translate_shell(rule, &declared_wildcards)?;
         toml.push_str("[[rules]]\n");
         toml.push_str(&format!("name = \"{}\"\n", escape_toml_basic(&rule.name)));
         if !rule.depends_on.is_empty() {
@@ -1512,17 +1558,18 @@ fn quote_list(values: &[String]) -> String {
 /// a literal `{`, the engine `{input}` placeholder, and a literal `}`.
 ///
 /// An escaped literal that would collapse INTO an engine placeholder token
-/// (`{{input}}`, `{{params.x}}`, `{{log}}`, …) is refused: oxo-flow has no
-/// brace-escape mechanism, so the engine would treat the collapsed text as a
-/// placeholder — substituting it at render time or failing the strict
-/// placeholders gate — and the imported workflow would not run the source
-/// command. Recognition reuses the engine's own placeholder scanner, not a
+/// (`{{input}}`, `{{params.x}}`, `{{log}}`, …) or a workflow-declared
+/// wildcard name (`{{unit}}`) is refused: oxo-flow has no brace-escape
+/// mechanism, so the engine would substitute the collapsed text at render
+/// time (or fail the strict placeholders gate) and the imported workflow
+/// would not run the source command. Recognition reuses the engine's own
+/// placeholder scanner and [`crate::wildcard::extract_wildcards`], not a
 /// copied token list.
 ///
 /// Only recognized Snakemake namespaces are touched; bash `${VAR}`, brace
 /// expansion, awk `{print ...}` text, and a single unmatched `}` pass
 /// through unchanged.
-fn translate_shell(rule: &ParsedRule) -> Result<String> {
+fn translate_shell(rule: &ParsedRule, declared_wildcards: &BTreeSet<String>) -> Result<String> {
     let input_names: BTreeMap<&str, usize> = rule
         .inputs
         .iter()
@@ -1544,25 +1591,43 @@ fn translate_shell(rule: &ParsedRule) -> Result<String> {
         if let Some(after) = rest.strip_prefix("{{") {
             // A doubled brace is a Python-format escape that collapses to a
             // literal brace BEFORE the shell runs. If the collapsed literal
-            // spells an engine placeholder token, the renderer substitutes
-            // it at run time — and oxo-flow has no brace-escape syntax to
-            // preserve the literal, so refuse rather than emit a workflow
-            // that executes a different command (or fails the
-            // strict_placeholders gate after a clean import).
+            // spells an engine placeholder token or a workflow-declared
+            // wildcard name, the renderer substitutes it at run time — and
+            // oxo-flow has no brace-escape syntax to preserve the literal,
+            // so refuse rather than emit a workflow that executes a
+            // different command (or fails the strict_placeholders gate
+            // after a clean import).
             if let Some(close) = after.find('}')
-                && collapsed_literal_is_engine_placeholder(&after[..close])
+                && let Some(collision) =
+                    collapsed_literal_collision(&after[..close], declared_wildcards)
             {
                 let inner = &after[..close];
+                let (kind, outcome) = match collision {
+                    CollapsedLiteralCollision::EnginePlaceholder => (
+                        "an oxo-flow engine placeholder",
+                        format!(
+                            "the engine treats a bare `{{{inner}}}` as a placeholder: it \
+                             substitutes it at render time or fails the strict placeholders \
+                             gate before the shell spawns"
+                        ),
+                    ),
+                    CollapsedLiteralCollision::DeclaredWildcard => (
+                        "a workflow-declared wildcard name",
+                        format!(
+                            "`{{{inner}}}` is a wildcard name declared by the workflow's \
+                             input/output patterns, which oxo-flow binds and substitutes at \
+                             render time"
+                        ),
+                    ),
+                };
                 return Err(line_error(
                     rule.line,
                     format!(
-                        "Snakemake shell literal braces `{{{{{inner}}}}}` collapse to the \
-                         oxo-flow placeholder `{{{inner}}}` — oxo-flow has no brace-escape \
-                         mechanism, so that literal cannot be preserved (the engine treats a \
-                         bare `{{{inner}}}` as a placeholder: it substitutes it at render time \
-                         or fails the strict placeholders gate before the shell spawns); rewrite \
-                         the shell so the escaped braces do not spell an engine placeholder, or \
-                         hand-port this rule"
+                        "Snakemake shell literal braces `{{{{{inner}}}}}` collapse to \
+                         `{{{inner}}}` — {kind} — oxo-flow has no brace-escape mechanism, so \
+                         that literal cannot be preserved ({outcome}); rewrite the shell so the \
+                         escaped braces do not spell an engine placeholder or a declared \
+                         wildcard name, or hand-port this rule"
                     ),
                 ));
             }
@@ -2013,7 +2078,7 @@ rule qc:
             shell: shell.to_string(),
             ..Default::default()
         };
-        translate_shell(&rule).expect("literal shell text must translate")
+        translate_shell(&rule, &BTreeSet::new()).expect("literal shell text must translate")
     }
 
     /// A Snakemake `shell:` body is a Python format string: `{{`/`}}` are
@@ -2061,8 +2126,8 @@ rule qc:
                 shell: shell.clone(),
                 ..Default::default()
             };
-            let error =
-                translate_shell(&rule).expect_err("a collapsed engine placeholder must be refused");
+            let error = translate_shell(&rule, &BTreeSet::new())
+                .expect_err("a collapsed engine placeholder must be refused");
             let message = error.to_string();
             let inner = literal.trim_matches(|c| c == '{' || c == '}');
             assert!(
@@ -2073,6 +2138,81 @@ rule qc:
                 "the refusal for {literal} must name the construct and remediation: {message}"
             );
         }
+    }
+
+    /// The reviewer's exact shape (#1546 delta): a collapsed literal that
+    /// matches a wildcard name declared by ANY rule's input/output pattern
+    /// is refused — the renderer binds and substitutes that name per
+    /// instance (sample-group metadata columns enter the combo under the
+    /// same keys), so the literal cannot be preserved.
+    #[test]
+    fn collapsed_literal_matching_a_declared_wildcard_is_refused() {
+        let same_rule = r#"
+rule quantify:
+    input:
+        "data/{sample}_{unit}.txt"
+    output:
+        "out/{sample}_{unit}.txt"
+    shell:
+        "echo '{{unit}}' {input} > {output}"
+"#;
+        let error = transpile_snakemake(same_rule)
+            .expect_err("a collapsed literal matching a declared wildcard must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("Snakemake shell literal braces `{{unit}}`")
+                && message.contains("workflow-declared wildcard name")
+                && message.contains("`{unit}`")
+                && message.contains("hand-port"),
+            "the refusal must name the wildcard construct and remediation: {message}"
+        );
+
+        // Workflow-wide: the name is declared only by a DIFFERENT rule's
+        // patterns, and the collapsed literal is still refused (a name
+        // declared elsewhere can bind in a multi-wildcard instance or fail
+        // the plan gate).
+        let cross_rule = r#"
+rule producer:
+    input:
+        "raw/{unit}.fastq"
+    output:
+        "trimmed/{unit}.fastq"
+    shell:
+        "trim {input} > {output}"
+
+rule consumer:
+    input:
+        "trimmed/{sample}.fastq"
+    output:
+        "counts/{sample}.txt"
+    shell:
+        "echo '{{unit}}' {input} > {output}"
+"#;
+        let error = transpile_snakemake(cross_rule)
+            .expect_err("a wildcard declared by another rule must still refuse");
+        assert!(
+            error
+                .to_string()
+                .contains("workflow-declared wildcard name"),
+            "cross-rule declaration must refuse by name: {error}"
+        );
+
+        // A name in NO pattern (and not engine syntax) still collapses to
+        // the literal text.
+        let undeclared = r#"
+rule quantify:
+    input:
+        "data/{sample}.txt"
+    output:
+        "out/{sample}.txt"
+    shell:
+        "echo '{{other}}' {input} > {output}"
+"#;
+        let toml = transpile_snakemake(undeclared).expect("an undeclared literal must collapse");
+        assert!(
+            toml.contains("echo '{other}'"),
+            "undeclared brace text must collapse to a literal: {toml}"
+        );
     }
 
     #[test]

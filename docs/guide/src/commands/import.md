@@ -113,8 +113,10 @@ an ambient existence assertion with no value; oxo-flow has no per-rule
 ambient passthrough — declare `NAME: <value>` explicitly, or list the name in
 `OXO_FLOW_ENV_PASSTHROUGH` on the oxo-flow side), escaped `{{...}}` shell
 literals that collapse into an engine placeholder token (`{{input}}`,
-`{{params.x}}`, `{{log}}`, … — oxo-flow has no brace-escape mechanism, so the
-literal cannot be preserved), unknown directives, unknown
+`{{params.x}}`, `{{log}}`, …) or a wildcard name declared by the imported
+workflow's input/output patterns (`{{unit}}` when a pattern contains
+`{unit}`) — oxo-flow has no brace-escape mechanism, so the literal cannot be
+preserved), unknown directives, unknown
 resource keys, duplicate rule names, fan-in/mixed outputs (a wildcard input
 with no matching output wildcard, or wildcard inputs alongside a constant
 output that every instance would overwrite — use `expand_inputs` or
@@ -135,15 +137,25 @@ placeholder, and a literal `}`, because the outer escapes do not form a
 token. An escaped literal that DOES collapse into an engine placeholder
 token (`{{input}}`, `{{output}}`, `{{params.x}}`, `{{config.k}}`,
 `{{values.v}}`, `{{meta.c}}`, `{{log}}`, `{{memory}}`, `{{chunks}}`, and
-the other engine-recognized forms) is a **hard error**: oxo-flow has no
-brace-escape mechanism, so the engine would treat the collapsed text as a
-placeholder (substituting it at render time or failing the strict
-placeholders gate), and the imported workflow would not run the source
-command. Rewrite the shell so the escaped braces do not spell an engine
-placeholder, or hand-port the rule. Brace text the importer does not
-recognize
+the other engine-recognized forms) **or** into any wildcard name declared by
+the imported workflow's input/output patterns (`{{unit}}` when some pattern
+contains `{unit}`; the check is workflow-wide and conservative across
+rules) is a **hard error**: oxo-flow has no brace-escape mechanism, so the
+engine would substitute the collapsed text at render time (or fail the
+strict placeholders gate), and the imported workflow would not run the
+source command. Rewrite the shell so the escaped braces do not spell an
+engine placeholder or a declared wildcard name, or hand-port the rule.
+Brace text the importer does not recognize
 (bash `${VAR}`, brace expansion, awk `{print $1}`) passes through
 unchanged, as does a single unmatched `}`.
+
+The wildcard half of that check can only see names the imported patterns
+declare. A binding name introduced **after** import by hand — adding a
+`[[sample_groups]]` metadata column, a `[[values]]` table, or a new
+wildcard in an edited pattern — cannot be seen at import time; if such a
+name matches a collapsed `{{...}}` literal in a shell, the renderer can
+still substitute it. Avoid introducing new binding names that collide with
+literal brace text in imported shells.
 
 ## Nextflow wiring forms
 
