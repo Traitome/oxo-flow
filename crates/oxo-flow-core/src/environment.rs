@@ -171,6 +171,47 @@ fn conda_env_name_parts(kind: &str, spec: &str) -> Result<(String, String)> {
     }
 }
 
+/// Missing-file check for a conda/mamba environment spec (see
+/// [`EnvironmentResolver::validate_spec`], which calls this for both).
+///
+/// A file-backed spec (`environment.conda = "envs/qc.yaml"`, or any path
+/// carrying a directory component) is consumed by `conda env create -f
+/// <spec>`; when the file is absent the run fails with conda's
+/// `EnvironmentFileNotFound` only after `env check` had already reported the
+/// rule ready (audit finding). Inline package lists
+/// (`bioconda::fastp=0.23.4`) and bare environment names need no file, and
+/// remote definitions (`https://…/environment.yaml`) are fetched by conda
+/// itself — only local file-backed specs are stat-checked.
+pub fn validate_conda_spec_file(kind: &str, spec: &str) -> Result<()> {
+    if crate::rule::EnvironmentSpec::inline_conda_packages(spec).is_some()
+        || !crate::rule::EnvironmentSpec::spec_is_file_backed(spec)
+        || has_remote_scheme(spec)
+    {
+        return Ok(());
+    }
+    if std::path::Path::new(spec).is_file() {
+        return Ok(());
+    }
+    Err(OxoFlowError::Environment {
+        kind: kind.to_string(),
+        message: format!(
+            "environment file '{spec}' not found — the rule declares it via \
+             `{kind} = \"{spec}\"` (resolved relative to the workflow directory), \
+             so the backend cannot create the environment"
+        ),
+    })
+}
+
+/// Whether a spec is a remote URL (`scheme://…`) the backend fetches itself.
+fn has_remote_scheme(spec: &str) -> bool {
+    spec.split_once("://").is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
 /// Missing-manifest check for pixi manifest specs (see
 /// [`EnvironmentResolver::validate_spec`], which calls this for pixi).
 ///
@@ -2564,9 +2605,15 @@ impl EnvironmentResolver {
         ensure_no_backend_conflict(env_spec)?;
         if let Some(ref conda) = env_spec.conda {
             ensure_conda_dependencies_nonempty("conda", conda)?;
+            // The declared spec file must exist before the backend can
+            // consume it — checked before the backend-availability gate so
+            // the diagnosis is the actionable one on every host (and so a
+            // host without conda still reports the missing file).
+            validate_conda_spec_file("conda", conda)?;
         }
         if let Some(ref mamba) = env_spec.mamba {
             ensure_conda_dependencies_nonempty("mamba", mamba)?;
+            validate_conda_spec_file("mamba", mamba)?;
         }
         if env_spec.mamba.is_some() && !self.mamba.is_available() {
             return Err(OxoFlowError::Environment {
@@ -5197,6 +5244,71 @@ mod tests {
             err.to_string().contains("absent.toml"),
             "the diagnosis must name the declared path: {err}"
         );
+    }
+
+    #[test]
+    fn validate_spec_rejects_a_missing_conda_or_mamba_spec_file() {
+        // Audit C3: `env check` reported ✓ for a declared-but-absent
+        // conda/venv environment file, then `run` died with conda's
+        // EnvironmentFileNotFound. The file gate runs before the backend
+        // availability probe, so this test is host-independent.
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("envs/nope.yaml");
+        let resolver = EnvironmentResolver::new();
+
+        for (kind, spec) in [
+            (
+                "conda",
+                EnvironmentSpec {
+                    conda: Some(missing.to_string_lossy().into_owned()),
+                    ..EnvironmentSpec::default()
+                },
+            ),
+            (
+                "mamba",
+                EnvironmentSpec {
+                    mamba: Some(missing.to_string_lossy().into_owned()),
+                    ..EnvironmentSpec::default()
+                },
+            ),
+        ] {
+            let err = resolver.validate_spec(&spec).unwrap_err().to_string();
+            assert!(
+                err.contains("environment file") && err.contains("nope.yaml"),
+                "{kind}: the diagnosis must name the missing file, got: {err}"
+            );
+            assert!(
+                err.contains(kind),
+                "{kind}: the diagnosis must name the backend, got: {err}"
+            );
+        }
+
+        // The present-file path stays clean through the file gate.
+        let present = dir.path().join("envs/present.yaml");
+        std::fs::create_dir_all(present.parent().unwrap()).unwrap();
+        std::fs::write(&present, "name: x\ndependencies:\n  - python=3.11\n").unwrap();
+        assert!(
+            validate_conda_spec_file("conda", present.to_str().unwrap()).is_ok(),
+            "an existing YAML spec must pass the file gate"
+        );
+    }
+
+    #[test]
+    fn conda_spec_file_gate_skips_inline_names_and_remote_urls() {
+        // Inline package lists need no file; bare env names are legacy
+        // non-file specs; remote definitions are fetched by conda itself —
+        // none of these may become a local existence failure.
+        for spec in [
+            "bioconda::fastp=0.23.4 bioconda::samtools=1.24",
+            "my-shared-env",
+            "https://example.com/envs/qc.yaml",
+            "s3://bucket/envs/qc.yaml",
+        ] {
+            assert!(
+                validate_conda_spec_file("conda", spec).is_ok(),
+                "'{spec}' must not be treated as a local file"
+            );
+        }
     }
 
     // ── Bootstrap progress (conda/mamba setup no longer self-mutes) ──

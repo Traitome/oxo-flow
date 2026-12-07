@@ -276,11 +276,22 @@ oxo-flow env gc --dry-run
 ## Notes
 
 - `env check` exits with code `1` if any environment validation fails
-- The check verifies backend availability, not that specific conda environments or Docker images exist — it confirms that the required *type* of environment manager is installed
+- The check verifies backend availability **and** that a declared file-backed
+  environment spec exists: `conda`/`mamba` YAML files and the `pixi` manifest
+  are stat-checked at their resolved path (relative specs resolve against the
+  workflow file's directory). Inline conda package lists, bare environment
+  names, and remote `conda` definitions (`https://…/environment.yaml`, which
+  conda fetches itself) need no local file. A missing local spec fails `env
+  check` with the resolved path instead of surfacing later as conda's
+  `EnvironmentFileNotFound` mid-run. The check does not verify that named
+  conda environments or Docker images are already present — it confirms that
+  the required *type* of environment manager is installed.
 - Run `env check` before submitting to a cluster to catch environment issues early
-- To check that environment **definition files** exist (conda YAML, venv
-  directories, `pixi.toml`), use
-  [`oxo-flow test --deep`](test.md#deep-checks-deep) (finding [D002](../reference/glossary.md#diagnostic-codes))
+- [`oxo-flow test --deep`](test.md#deep-checks-deep) additionally reports
+  warning [D002](../reference/glossary.md#diagnostic-codes) for every
+  environment definition candidate, including venv directories and
+  `venv_requirements` files (whose absence at run time is a warning, not a
+  failure — the setup step skips `pip install`)
 - Only **pixi** and **venv** environments participate in the shared store — by
   design, not an omission. Conda/mamba name-based environments already live in
   a shared central prefix (the engine's store could not deduplicate them
