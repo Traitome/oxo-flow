@@ -4647,12 +4647,12 @@ place to catch a mistranslated path.</p>
 <tr>
 <td>Resources</td>
 <td><code>cpus</code>, <code>memory</code>, <code>time</code>, <code>disk</code>, <code>queue</code>, <code>maxRetries</code>, <code>scratch</code></td>
-<td><code>threads</code>, <code>priority</code>, <code>retries</code>, <code>resources</code> (mem/time/gpu/disk)</td>
+<td><code>threads</code>, <code>priority</code>, <code>retries</code>, <code>resources</code> (mem/time/gpu/disk; bare <code>runtime</code>/<code>time</code> integers are seconds)</td>
 </tr>
 <tr>
 <td>Environment</td>
 <td>literal <code>conda</code>/<code>container</code>, <code>module</code>, <code>env</code></td>
-<td><code>conda</code>/<code>container</code>/<code>singularity</code>/<code>envmodules</code>, <code>envvars</code></td>
+<td><code>conda</code>/<code>container</code>/<code>singularity</code>/<code>envmodules</code>, <code>envvars</code> (<code>NAME: value</code> assignments only; bare names are a hard error — declare values or use <code>OXO_FLOW_ENV_PASSTHROUGH</code>)</td>
 </tr>
 <tr>
 <td>Script</td>

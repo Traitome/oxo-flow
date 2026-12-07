@@ -4667,7 +4667,7 @@ produces an unrunnable workflow, the import fails and no output file is written.
 </tr>
 <tr>
 <td><code>resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb</code></td>
-<td><code>resources</code> (exact MB; other resource keys are errors)</td>
+<td><code>resources</code> (exact MB; other resource keys are errors). Snakemake <code>runtime</code>/<code>time</code> is an integer number of <strong>seconds</strong> (a Python int literal: <code>120</code>, <code>+120</code>, <code>1_000</code>), so it imports as a duration: <code>runtime=120</code> → <code>time_limit = "120s"</code>; a non-integer value (<code>-5</code>, <code>1.5</code>, <code>2h</code>) is a named resource error</td>
 </tr>
 <tr>
 <td><code>conda:</code> / <code>container:</code> / <code>singularity:</code> / <code>envmodules:</code></td>
@@ -4679,7 +4679,7 @@ produces an unrunnable workflow, the import fails and no output file is written.
 </tr>
 <tr>
 <td><code>envvars:</code></td>
-<td><code>envvars</code></td>
+<td><code>envvars</code> — only explicit <code>NAME: &lt;value&gt;</code> assignments; names-only <code>envvars:</code> is an out-of-subset error (see below)</td>
 </tr>
 <tr>
 <td><code>localrules:</code> / global <code>wildcard_constraints:</code></td>
@@ -4703,18 +4703,51 @@ produces an unrunnable workflow, the import fails and no output file is written.
 per-rule <code>wildcard_constraints:</code>, <code>shadow:</code>, <code>group:</code>, <code>default_target:</code>,
 <code>handlers:</code>, <code>include:</code>, <code>subworkflow</code>, <code>module</code>, <code>use rule</code>, <code>configfile:</code>,
 <code>ruleorder:</code>, <code>onsuccess:</code>, <code>onerror:</code>, <code>directory(...)</code>, lambda/config/params/
-checkpoints-based dynamic input/output, unknown directives, unknown resource
-keys, duplicate rule names, fan-in/mixed outputs (a wildcard input with no
-matching output wildcard, or wildcard inputs alongside a constant output that
-every instance would overwrite — use <code>expand_inputs</code> or hand-port), and
-<code>{params.*}</code> / <code>{resources.*}</code> / <code>{rule}</code> / <code>{checkpoints.*}</code> placeholders in
-<code>shell:</code>.</p>
+checkpoints-based dynamic input/output, names-only <code>envvars:</code> (bare names are
+an ambient existence assertion with no value; oxo-flow has no per-rule
+ambient passthrough — declare <code>NAME: &lt;value&gt;</code> explicitly, or list the name in
+<code>OXO_FLOW_ENV_PASSTHROUGH</code> on the oxo-flow side), escaped <code>{{...}}</code> shell
+literals that collapse into an engine placeholder token (<code>{{input}}</code>,
+<code>{{params.x}}</code>, <code>{{log}}</code>, …) or a wildcard name declared by the imported
+workflow's input/output patterns (<code>{{unit}}</code> when a pattern contains
+<code>{unit}</code>) — oxo-flow has no brace-escape mechanism, so the literal cannot be
+preserved), unknown directives, unknown
+resource keys, duplicate rule names, fan-in/mixed outputs (a wildcard input
+with no matching output wildcard, or wildcard inputs alongside a constant
+output that every instance would overwrite — use <code>expand_inputs</code> or
+hand-port), and <code>{params.*}</code> / <code>{resources.*}</code> / <code>{rule}</code> /
+<code>{checkpoints.*}</code> placeholders in <code>shell:</code>.</p>
 <p>For a fan-out <code>expand(pattern, key=[...])</code>, the explicit value list is <strong>not
 materialized</strong>: the pattern is imported, but the wildcard domain must be
 declared with <code>sample_pattern</code>, <code>[[sample_groups]]</code>, <code>[[pairs]]</code>, or
 <code>[[values]]</code> before running.</p>
-<p>Brace text the importer does not recognize (bash <code>${VAR}</code>, brace expansion,
-awk <code>{print $1}</code>) passes through unchanged.</p>
+<p>A Snakemake <code>shell:</code> body is a Python format string, so doubled braces are
+escapes that collapse before the shell runs: <code>{{</code>/<code>}}</code> import as literal
+<code>{</code>/<code>}</code> (e.g. awk <code>BEGIN{{n=0}}</code> becomes <code>BEGIN{n=0}</code> and <code>{{n++}}</code> becomes
+<code>{n++}</code>), while single-brace Snakemake placeholders still become engine
+placeholders. <code>{{{input}}}</code> becomes a literal <code>{</code>, the engine <code>{input}</code>
+placeholder, and a literal <code>}</code>, because the outer escapes do not form a
+token. An escaped literal that DOES collapse into an engine placeholder
+token (<code>{{input}}</code>, <code>{{output}}</code>, <code>{{params.x}}</code>, <code>{{config.k}}</code>,
+<code>{{values.v}}</code>, <code>{{meta.c}}</code>, <code>{{log}}</code>, <code>{{memory}}</code>, <code>{{chunks}}</code>, and
+the other engine-recognized forms) <strong>or</strong> into any wildcard name declared by
+the imported workflow's input/output patterns (<code>{{unit}}</code> when some pattern
+contains <code>{unit}</code>; the check is workflow-wide and conservative across
+rules) is a <strong>hard error</strong>: oxo-flow has no brace-escape mechanism, so the
+engine would substitute the collapsed text at render time (or fail the
+strict placeholders gate), and the imported workflow would not run the
+source command. Rewrite the shell so the escaped braces do not spell an
+engine placeholder or a declared wildcard name, or hand-port the rule.
+Brace text the importer does not recognize
+(bash <code>${VAR}</code>, brace expansion, awk <code>{print $1}</code>) passes through
+unchanged, as does a single unmatched <code>}</code>.</p>
+<p>The wildcard half of that check can only see names the imported patterns
+declare. A binding name introduced <strong>after</strong> import by hand — adding a
+<code>[[sample_groups]]</code> metadata column, a <code>[[values]]</code> table, or a new
+wildcard in an edited pattern — cannot be seen at import time; if such a
+name matches a collapsed <code>{{...}}</code> literal in a shell, the renderer can
+still substitute it. Avoid introducing new binding names that collide with
+literal brace text in imported shells.</p>
 <h2 id="nextflow-wiring-forms">Nextflow wiring forms<a class="headerlink" href="#nextflow-wiring-forms" title="Permanent link">#</a></h2>
 <p>The importer resolves a process's input channels, in the order the process
 declares them, from exactly these forms:</p>
