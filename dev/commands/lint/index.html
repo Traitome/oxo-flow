@@ -4545,6 +4545,17 @@ rejected by <code>run</code> before the rule spawns, an unbound wildcard in an
 <code>input</code> path stays literal, and a shell-only token executes literally.
 When the wildcard name matches a <code>[config]</code> key, W024's hint names the
 likely typo (<code>{outdir}</code> → <code>{config.outdir}</code>).</p>
+<p>W024 scans the <strong>shell</strong> surface with the engine's shell-aware brace
+traversal (the same one behind the execution-time placeholder gate):
+<code>${VAR}</code> is shell parameter expansion, not an engine placeholder, so
+<code>shell = "X=1; echo ${X} &gt; {output}"</code> produces no wildcard warning. Both
+per-instance fan-out expansion and the executor renderer apply the same
+rule and leave the whole <code>${...}</code> group intact (<code>echo ${threads}</code> reaches
+the shell as written, never as <code>${4}</code>; <code>${q:-{sample}}</code> stays literal even
+when <code>{sample}</code> fans out). Path
+surfaces — <code>input</code>, <code>output</code>, <code>log</code>, <code>benchmark</code>, and <code>script</code> — are
+rendered by the engine rather than parsed by a shell, so they keep the
+plain wildcard scan; <code>script</code> is a path, not a command.</p>
 <p><a href="../../reference/glossary/#diagnostic-codes">W007</a>
 suggests <code>target = true</code>: a rule marked as a target is built by default
 when <code>oxo-flow run</code> is invoked without an explicit <code>-t</code>, so marking the

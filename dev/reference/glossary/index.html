@@ -6265,7 +6265,7 @@ for the field semantics.</p>
 </tr>
 <tr>
 <td><code>W024</code></td>
-<td>A wildcard has no declared source — it will stay literal at run time. Also surfaced by <code>validate</code> (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it</td>
+<td>A wildcard has no declared source — it will stay literal at run time. Shell <code>${VAR}</code> parameter expansion is not a wildcard (the shell surface uses the execution-time gate's shell-aware scan; path surfaces keep the plain scan). Also surfaced by <code>validate</code> (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it</td>
 </tr>
 <tr>
 <td><code>W025</code></td>

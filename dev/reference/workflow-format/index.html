@@ -10546,10 +10546,13 @@ resource-sized flags should use the effective pair; rules that only pass
 the pool declaration through can keep the plain pair.</p>
 <p><strong>Shell <code>${...}</code> is not placeholder syntax</strong>. Bash
 parameter expansion — <code>${#parts[@]}</code>, <code>${ch##*.clones_}</code>, <code>${config[x]}</code> —
-is never treated as an engine placeholder by the validation gate. Rendering
-is textual, though: a <strong>bound</strong> fan-out name inside <code>${...}</code> is substituted
-(<code>${sample}</code> renders as <code>$&lt;sample value&gt;</code>), so keep shell variable names
-distinct from fan-out names. Only single-brace <code>{token}</code> forms from the table above
+is never treated as an engine placeholder: validation skips the group and
+both per-instance fan-out expansion and the executor renderer leave it
+untouched. A shell variable named like a fan-out token therefore stays
+intact (<code>echo ${threads}</code> executes <code>${threads}</code>, not <code>${4}</code>), and a shell
+default keeps its braces (<code>${q:-{sample}}</code> reaches the shell as written,
+even when <code>{sample}</code> is a bound fan-out value). Only single-brace
+<code>{token}</code> forms from the table above
 (and the fan-out vocabulary <code>{sample}</code>, <code>{group}</code>, <code>{pair_id}</code>,
 <code>{experiment}</code>, <code>{control}</code>, <code>{tumor}</code>, <code>{normal}</code>, <code>{chunks}</code>) are placeholders.
 Brace groups (<code>{ echo hi; }</code>), brace expansion (<code>{1..10}</code>, <code>{a,b}</code>), and
