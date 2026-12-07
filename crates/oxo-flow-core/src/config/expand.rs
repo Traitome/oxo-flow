@@ -1527,8 +1527,15 @@ impl WorkflowConfig {
                     all_chunk_outputs.push(chunk_output.clone());
 
                     let map_rule_name = format!("{}_{}", rule.name, value);
-                    // Replace only {split_var} in map shell, keep other placeholders for execution
-                    let map_shell = transform.map.replace(&format!("{{{split_var}}}"), value);
+                    // Replace only {split_var} in map shell, keep other
+                    // placeholders for execution. The authored map text is
+                    // shell text, so mask `${...}` first: a default such as
+                    // `${q:-{chr}}` must keep its braces while a bare
+                    // `{chr}` still bakes to this chunk's value (round-4 Q2).
+                    let map_shell = crate::executor::placeholder_gate::map_shell_parameters(
+                        &transform.map,
+                        |masked| masked.replace(&format!("{{{split_var}}}"), value),
+                    );
                     // The declared input is shared by every chunk, so a
                     // `{split_var}` reference in it must bake per value too
                     // — cloning it verbatim left the braces in the input
@@ -1602,10 +1609,16 @@ impl WorkflowConfig {
                     let combine_rule_name = format!("{}_combine", rule.name);
                     let combine_shell = if let Some(ref shell) = combine.shell {
                         let chunks_str = all_chunk_outputs.join(" ");
-                        shell
-                            .replace("{chunks}", &chunks_str)
-                            .replace("{input}", &chunks_str)
-                            .replace("{output}", &rule.output.join(" "))
+                        // Round-4 Q2: these three substitutions are shell
+                        // text too; mask `${...}` so `${q:-{chunks}}` keeps
+                        // its braces while bare {chunks}/{input}/{output}
+                        // still bind.
+                        crate::executor::placeholder_gate::map_shell_parameters(shell, |masked| {
+                            masked
+                                .replace("{chunks}", &chunks_str)
+                                .replace("{input}", &chunks_str)
+                                .replace("{output}", &rule.output.join(" "))
+                        })
                     } else if combine.aggregate {
                         let method = combine.method.as_deref().unwrap_or("concat");
                         let chunks_str = all_chunk_outputs.join(" ");

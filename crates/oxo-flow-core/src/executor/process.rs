@@ -5493,26 +5493,35 @@ fn render_shell_command_inner(
     // default rewritten too). The execution-time gate and W024 already
     // skip these groups; the renderer now agrees. `map_shell_parameters`
     // is the same helper every config-time expansion uses.
-    super::placeholder_gate::map_shell_parameters(cmd, |cmd| {
-        render_shell_command_unmasked(cmd, rule, wildcard_values, input_root, limits)
+    super::placeholder_gate::map_shell_parameters(cmd, |masked| {
+        render_shell_command_unmasked(cmd, masked, rule, wildcard_values, input_root, limits)
     })
 }
 
+/// Substitute engine placeholders into `masked`, the `${...}`-masked form
+/// of `command`.
+///
+/// The pre-mask `command` is kept for the `log` self-reference guard:
+/// comparing the MASKED text to the unmasked `rule.log` never matches when
+/// the log path contains a shell parameter group, so rendering the log path
+/// recursed into itself until the stack overflowed (round-4 Q1).
 fn render_shell_command_unmasked(
-    cmd: &str,
+    command: &str,
+    masked: &str,
     rule: &Rule,
     wildcard_values: &HashMap<String, String>,
     input_root: InputRoot<'_>,
     limits: crate::scheduler::ResourceLimits,
 ) -> String {
-    let mut expanded = cmd.to_string();
+    let mut expanded = masked.to_string();
     // `{log}` resolves to the rule's log path with the same wildcard and
     // config expansion as every other path (W004's suggestion was unwired
     // before: `2> {log}` silently created a literal "{log}" file).
     if let Some(log_path) = &rule.log {
         // Recursing on the log path itself (or a log path referencing
-        // `{log}`) would loop forever — keep the literal instead.
-        let expanded_log = if cmd == log_path || log_path.contains("{log}") {
+        // `{log}`) would loop forever — keep the literal instead. The
+        // comparison uses the ORIGINAL command, never the masked text.
+        let expanded_log = if command == log_path || log_path.contains("{log}") {
             log_path.clone()
         } else {
             render_shell_command_inner(log_path, rule, wildcard_values, input_root, limits)
@@ -8758,6 +8767,38 @@ mod tests {
         assert!(
             !rendered.contains("__oxo_flow_shell_param_"),
             "no masking sentinel may leak: {rendered:?}"
+        );
+    }
+
+    #[test]
+    fn log_path_with_a_shell_parameter_group_never_recurses() {
+        // Round-4 Q1: masking ran BEFORE the log self-reference guard, so
+        // `log = "a${b}c.log"` compared the masked command with the
+        // unmasked path, recursed into the log render forever, and
+        // stack-overflowed `dry-run` and `run`.
+        let rule = Rule {
+            name: "log-param".to_string(),
+            log: Some("a${b}c.log".to_string()),
+            ..Default::default()
+        };
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 2,
+            memory_mb: 8_192,
+        };
+        assert_eq!(
+            render_shell_command("echo hi > out.txt", &rule, &HashMap::new(), limits),
+            "echo hi > out.txt"
+        );
+        assert_eq!(
+            render_shell_command("echo {log}", &rule, &HashMap::new(), limits),
+            "echo a${b}c.log",
+            "the log path still renders when a command references {{log}}"
+        );
+        // A log path legitimately equal to the command must stay literal:
+        // the guard compares the ORIGINAL text, not the masked form.
+        assert_eq!(
+            render_shell_command("a${b}c.log", &rule, &HashMap::new(), limits),
+            "a${b}c.log"
         );
     }
 
