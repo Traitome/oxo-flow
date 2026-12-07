@@ -397,9 +397,12 @@ unproducible inputs without parsing the human text.
 ### `--json` error contract
 
 With `--json`, stdout is always exactly **one** JSON document, success or
-failure. When dry-run fails before the plan can be built (unreadable
-workflow, TOML parse error, invalid `--arg` override, …) that document is
-the shared failure envelope and the command exits 1:
+failure, once argument parsing succeeds. **Exception:** a clap-level parse
+error (unknown option/subcommand, missing required argument) exits `2` with
+clap's stderr diagnostics and **no** JSON document on stdout — there is no
+parsed command to report. When dry-run fails before the plan can be built
+(unreadable workflow, TOML parse error, invalid `--arg` override, …) that
+document is the shared failure envelope and the command exits 1:
 
 ```json
 {

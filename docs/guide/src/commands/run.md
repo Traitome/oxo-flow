@@ -101,13 +101,16 @@ keys matching nothing declared keep the literal spelling.
 ### JSON output
 
 The document carries `command`, `status`, `results` counts, and `resources`.
-It is emitted on **every** exit path — completed, failed, and aborted
-(preflight failures, budget breaches, cluster runs, plain-failure aborts,
-contradictory flag combinations) — so `--json` consumers never get zero
-bytes. A `--json` placed after trailing `KEY=VALUE` override tokens is
-still recognized as the global flag for this document; the misplaced flag
-itself is rejected with actionable guidance (command flags belong before
-the overrides). `status` is `"completed"` only
+It is emitted on **every** exit path after argument parsing — completed,
+failed, and aborted (preflight failures, budget breaches, cluster runs,
+plain-failure aborts, contradictory flag combinations) — so `--json`
+consumers never get zero bytes once the command has started. **Exception:**
+a clap-level parse error (unknown option/subcommand, missing required
+argument) exits `2` with clap's stderr diagnostics and **no** JSON document;
+there is no parsed command to report. A `--json` placed after trailing
+`KEY=VALUE` override tokens is still recognized as the global flag for this
+document; the misplaced flag itself is rejected with actionable guidance
+(command flags belong before the overrides). `status` is `"completed"` only
 when the run finished with zero required failures and was not interrupted;
 every other exit is `"failed"`. A run stopped by a `[resource_budget]
 max_cost` cap reports the structured status `cost_budget_exceeded` in this
