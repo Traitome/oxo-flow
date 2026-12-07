@@ -2,7 +2,7 @@
 """Internal-consistency gate for the committed import-equivalence summary.
 
 `scripts/import-equivalence.sh --json` writes
-`docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json`.
+`docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json`.
 The claims gate reads its counts to assert the docs, so the summary must be
 self-consistent, carry real provenance (command with the true `--strict`
 flag, commit, binary SHA-256, clean git state), and still describe the
@@ -20,7 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-SUMMARY = REPO / "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json"
+SUMMARY = REPO / "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json"
 FIXTURE_ROOT = REPO / "tests" / "fixtures" / "import"
 EXPECTATIONS = REPO / "scripts" / "import_equivalence_expectations.py"
 HARNESS = REPO / "scripts" / "import-equivalence.sh"

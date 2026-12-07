@@ -449,12 +449,12 @@
       "source": {
         "kind": "json_fields",
         "fields": [
-          {"name": "fixture_count", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json", "key": "fixture_count"},
-          {"name": "accepted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json", "key": "accepted"},
-          {"name": "matched", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json", "key": "matched"},
-          {"name": "drifted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json", "key": "drifted"},
-          {"name": "rejected", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json", "key": "rejected"},
-          {"name": "not_attempted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-06.json", "key": "not_attempted"}
+          {"name": "fixture_count", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json", "key": "fixture_count"},
+          {"name": "accepted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json", "key": "accepted"},
+          {"name": "matched", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json", "key": "matched"},
+          {"name": "drifted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json", "key": "drifted"},
+          {"name": "rejected", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json", "key": "rejected"},
+          {"name": "not_attempted", "path": "docs/superpowers/audits/data/import-declared-equivalence-2026-12-07.json", "key": "not_attempted"}
         ]
       },
       "checks": [
