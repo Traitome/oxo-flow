@@ -44,8 +44,11 @@ pub fn generate_report(
     // never from a joined string. The old `contains("oom")` scan covered
     // the rule NAME too, so a rule called `boom` that exited 3 produced
     // "System reported OOM" (audit F2, fabricated evidence). The engine's
-    // `oom_killed` pattern is emitted for a genuine OOM signal (exit 137 /
-    // SIGKILL or its log patterns); that id is the only evidence here.
+    // `oom_killed` pattern is emitted either by the explicit SIGKILL signal
+    // (exit 137 / signal 9) or by an OOM log pattern matched TOGETHER WITH
+    // an OOM exit code (137/9) — an exit-3 rule that merely logs "out of
+    // memory" is not classified as OOM (round-2 review D5a). That id is the
+    // only evidence here.
     for diag in diagnostics {
         if diag.error_pattern.as_deref() == Some("oom_killed") {
             findings.push(ReportFinding {
@@ -54,8 +57,9 @@ pub fn generate_report(
                     diag.rule, diag.likely_cause
                 ),
                 significance: "high".into(),
-                evidence: "Diagnostics engine classified the failure as oom_killed (exit 137 / \
-                     SIGKILL or an OOM-killer log pattern)"
+                evidence: "Diagnostics engine classified the failure as oom_killed: exit \
+                     137/SIGKILL, or an OOM-killer log pattern matched together with an OOM \
+                     exit code (137/9)"
                     .into(),
             });
         }
@@ -593,11 +597,7 @@ mod tests {
         );
         assert_eq!(report.key_findings.len(), 1, "{:?}", report.key_findings);
         assert!(report.key_findings[0].finding.contains("Memory issue"));
-        assert!(
-            report.key_findings[0]
-                .evidence
-                .contains("exit 137 / SIGKILL")
-        );
+        assert!(report.key_findings[0].evidence.contains("exit 137/SIGKILL"));
         // The narrative carries the same true finding.
         assert!(report.narrative_md.contains("Memory issue"));
     }

@@ -55,10 +55,12 @@ pub fn uptime_secs() -> u64 {
     START_TIME.get_or_init(Instant::now).elapsed().as_secs()
 }
 
-/// Completed HTTP requests since process start, counted by the router's
-/// tracing layer. `/api/metrics` used to report the total RUN count under
+/// Completed HTTP requests handled by the traced application router since
+/// process start. `/api/metrics` used to report the total RUN count under
 /// `total_requests` (audit F8d); a real counter matches the documented
-/// field, and the run count stays available through the runs endpoints.
+/// field, and the run count stays available through the runs endpoints. A
+/// base-path deployment's outer `GET {base}/` SPA shell route is mounted
+/// outside this router and is not counted (documented).
 static TOTAL_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Count one completed HTTP response. Called by the router middleware.
@@ -66,7 +68,7 @@ pub fn note_request() {
     TOTAL_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Completed HTTP requests since process start.
+/// Completed HTTP requests handled by the traced application router.
 #[must_use]
 pub fn total_requests() -> u64 {
     TOTAL_REQUESTS.load(std::sync::atomic::Ordering::Relaxed)

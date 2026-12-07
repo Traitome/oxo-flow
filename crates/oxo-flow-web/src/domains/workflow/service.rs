@@ -486,7 +486,9 @@ pub struct ParsedSamplesheet {
 ///
 /// Malformed input is a client error, never a silent misparse (audit F6):
 /// empty content, a header without a `sample`/`sample_name` column, a
-/// ragged row, or an empty sample id all return `Err` with the row number.
+/// ragged row, an empty sample id, or a QUOTED field (RFC 4180 quoting is
+/// not implemented — silently keeping `"S1"` as the sample id was the
+/// round-2 D5d trap) all return `Err` with the row number.
 pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
     // A spreadsheet export commonly carries a UTF-8 BOM; left in place it
     // glues itself to the first header name and hides the sample column.
@@ -508,6 +510,16 @@ pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
         .split(delimiter)
         .map(|header| header.trim().to_string())
         .collect();
+    // RFC 4180 quoting is deliberately unsupported. Rejecting a quote is
+    // honest; the old parser silently kept the quote characters in the
+    // sample id and split quoted commas into ragged rows.
+    if headers.iter().any(|header| header.contains('"')) {
+        return Err(
+            "samplesheet header uses quoted fields — CSV quoting is not supported; remove \
+             the quotes or re-export the sheet unquoted"
+                .into(),
+        );
+    }
     let sample_index = headers
         .iter()
         .position(|header| {
@@ -529,6 +541,13 @@ pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
             continue;
         }
         let fields: Vec<&str> = line.split(delimiter).map(str::trim).collect();
+        if fields.iter().any(|field| field.contains('"')) {
+            return Err(format!(
+                "samplesheet row {} uses quoted fields — CSV quoting is not supported; \
+                 remove the quotes or re-export the sheet unquoted",
+                index + 1
+            ));
+        }
         if fields.len() != headers.len() {
             return Err(format!(
                 "samplesheet row {} has {} fields but the header has {} — the \
@@ -952,6 +971,17 @@ shell = "cat {config.dir}/a.txt > b.done"
         // Empty sample id.
         let err = parse_samplesheet("sample,fastq_r1\n,a\n").unwrap_err();
         assert!(err.contains("empty sample id"), "{err}");
+        // RFC 4180 quoting is not implemented: a quoted header, a quoted
+        // sample id, or an embedded quoted comma must be rejected instead
+        // of silently kept/split (round-2 D5d).
+        for content in [
+            "\"sample\",fastq_r1\nS1,a\n",
+            "sample,fastq_r1\n\"S1\",a\n",
+            "sample,condition\nS1,\"a,b\"\n",
+        ] {
+            let err = parse_samplesheet(content).unwrap_err();
+            assert!(err.contains("quoted fields"), "{content:?}: {err}");
+        }
     }
 
     #[test]

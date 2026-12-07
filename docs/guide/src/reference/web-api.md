@@ -122,7 +122,7 @@ The response also carries `engine` — the same engine-CLI info as `/api/health`
 ```
 GET /api/metrics
 ```
-Returns real-time resource metrics: CPU%, memory (used/total/swap), active workflows, CPU count, and `total_requests` — completed HTTP requests since process start (all routes, counted by the router middleware; it is NOT a run count — list `/api/runs` for run totals). **Team/hpc modes require authentication.**
+Returns real-time resource metrics: CPU%, memory (used/total/swap), active workflows, CPU count, and `total_requests` — completed HTTP requests handled by the traced application router since process start. Every API route is counted; in a `--base-path` deployment the outer `GET {base}/` SPA shell route is mounted outside the traced router and is not counted. It is NOT a run count — list `/api/runs` for run totals. **Team/hpc modes require authentication.**
 
 ### Audit Logs
 ```
@@ -1123,7 +1123,7 @@ Node-level execution statuses pulled from the run's checkpoint — the input the
 ```
 GET /api/runs/{id}/report
 ```
-The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data. `key_findings` are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's `oom_killed` pattern (exit 137 / SIGKILL or an OOM-killer log pattern); rule names and free text are never substring-matched, so a rule called `boom` that exits 3 is not a memory issue. `qc_summary.total_files` counts FILES (directories are reported separately in `qc_summary.directories`), matching the "Output Files" stat the report page renders.
+The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data. `key_findings` are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's `oom_killed` pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched **together with** an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called `boom` that exits 3 is not a memory issue. `qc_summary.total_files` counts FILES (directories are reported separately in `qc_summary.directories`), matching the "Output Files" stat the report page renders.
 
 The normalized resource/cost ledger (`oxo-flow.resource-ledger/v1`) is a **CLI surface**: `oxo-flow report --run <DIR> --resource-ledger -f json|csv` (reconciliation against `--acct <sacct.csv>` is JSON-only — CSV + `--acct` fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See [`report`](../commands/report.md#resource-ledger-resource-ledger) for the schema and unknown-vs-zero semantics, and [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits) for the per-scheduler coverage matrix.
 
@@ -1511,9 +1511,13 @@ GET  /api/files        # list the acting user's uploaded inputs
 ```
 Uploads land in `workspace/users/<user>/inputs/` (chunked to disk, 8 GiB
 per-file cap). A request whose body is not a readable
-`multipart/form-data` form answers `400 INVALID_MULTIPART` in the structured
+`multipart/form-data` form (no boundary, wrong content type) answers
+`400 INVALID_MULTIPART` in the structured
 `{code, message, detail, suggestion}` envelope — never axum's plain-text
-extractor rejection.
+extractor rejection. Once a valid boundary has been parsed, a malformed or
+aborted stream is `413 UPLOAD_READ_ERROR` instead (a failure reading a plain
+field value is `400 UPLOAD_READ_ERROR`); either way a partial upload is
+removed and never silently reported as complete.
 
 ---
 
@@ -1528,7 +1532,9 @@ Content-Type: application/json
 ```
 Deterministic file scanning + format inference + pipeline recommendation. Returns `{ files: [{ path, size, format, format_confidence, paired_with?, sample_name? }], summary, suggested_workflow }`.
 
-Each `paths` entry is a workspace-relative file, directory, or glob (absolute paths and `..` are rejected; a trailing `/` is accepted for a directory). Globs expand against real files; a named directory is walked recursively, descending at most `max_depth` levels below it (`0` = only its direct files; omitted = 2). Entries reached through a glob or directory walk are echoed as workspace-relative paths; a directly named file echoes the client's own text. Symlinks are skipped during directory walks, and a scanned path (or glob match) whose canonical target lies outside the workspace answers `400` — a planted link cannot turn scanning into an arbitrary server-path enumeration. A path that does not exist, a glob that matches nothing, or an unreadable directory answers a structured `400 DATA_ERROR` — the endpoint never returns a fabricated row for pattern text. Format detection uses the REAL file's extension (`filename extension matching`, **not AI**), and `sample_name` is derived from the real name (prefix before `_R1`/`_R2`/`_1.`/`_2.`, otherwise the extension-stripped stem). `paired_with` echoes the mate's path when the scanned set contains a mutual pair (`_R1`/`_R2` or `_1.`/`_2.` in the file name) and both files share a detected, non-unknown format; it is `null` otherwise. A scan finding more than 10 000 files is a `400`, never a silently truncated list.
+Each `paths` entry is a workspace-relative file, directory, or glob (absolute paths and `..` are rejected; a trailing `/` is accepted for a directory). Globs expand against real files; a named directory is walked recursively, descending at most `max_depth` levels below it (`0` = only its direct files; omitted = 2). Entries reached through a glob or directory walk are echoed as workspace-relative paths; a directly named file echoes the client's own text.
+
+**The scanner never follows symlinks.** An explicitly named file or directory that is, or runs through, a symlink is rejected with `400 DATA_ERROR` — the message names only the client-supplied path, never the link target. During a directory walk or a glob expansion, symlink entries are skipped and never descended (a glob whose literal prefix is a symlink is rejected outright), so an outside tree is neither read nor named. A path that does not exist, a glob that matches nothing, or an unreadable directory also answers a structured `400 DATA_ERROR` — the endpoint never returns a fabricated row for pattern text. Format detection uses the REAL file's extension (`filename extension matching`, **not AI**). `sample_name` is the real name with a paired-end marker (`_R1`/`_R2`, `_1.`/`_2.`) or else its recognized extension (`.fastq.gz`, `.fq.gz`, `.bam`, `.txt`, …) stripped; a file whose extension is NOT in the format table reports `sample_name: null` rather than claiming a stem. `paired_with` echoes the mate's path when the scanned set contains a mutual pair and both files share a detected, non-unknown format; it is `null` otherwise. A scan finding more than 10 000 files — including a long explicit `paths` list, not just directory walks and globs — is a `400`, never a silently truncated list.
 
 ### Reference Discovery
 ```
@@ -1575,7 +1581,7 @@ Content-Type: application/json
 
 {"content": "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fastq.gz,a_R2.fastq.gz,ctrl"}
 ```
-Parses pasted CSV/TSV samplesheet content into the standard column structure (`sample`, `fastq_r1`, `fastq_r2`, `condition`). The delimiter is detected from the header line — a tab makes it a TSV, otherwise a comma (semicolon-separated sheets are not supported and are rejected, not silently split on commas). Columns are mapped by header NAME, so a reordered standard sheet parses correctly; unknown columns are echoed in `detected_headers`. Returns `{ format: "standard", samples: [...], samples_count, detected_headers }` — the bridge from a spreadsheet to `[[sample_groups]]`. Malformed content is a structured `400 INVALID_SAMPLESHEET`, never a silent misparse: empty content, a header without a `sample`/`sample_name` column, a ragged row, or an empty sample id (the message names the row). A leading UTF-8 BOM is stripped, and a header-only sheet parses as zero samples.
+Parses pasted CSV/TSV samplesheet content into the standard column structure (`sample`, `fastq_r1`, `fastq_r2`, `condition`). The delimiter is detected from the header line — a tab makes it a TSV, otherwise a comma (semicolon-separated sheets are not supported and are rejected, not silently split on commas). Columns are mapped by header NAME, so a reordered standard sheet parses correctly; unknown columns are echoed in `detected_headers`. Returns `{ format: "standard", samples: [...], samples_count, detected_headers }` — the bridge from a spreadsheet to `[[sample_groups]]`. Malformed content is a structured `400 INVALID_SAMPLESHEET`, never a silent misparse: empty content, a header without a `sample`/`sample_name` column, a ragged row, an empty sample id, or a quoted field (the message names the row). RFC 4180 quoting is deliberately not supported — a header or value containing `"` is rejected rather than silently keeping the quotes or splitting an embedded comma (re-export the sheet unquoted). A leading UTF-8 BOM is stripped, and a header-only sheet parses as zero samples.
 
 ### Verify Data
 ```

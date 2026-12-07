@@ -360,7 +360,7 @@ async fn report_does_not_invent_oom_from_a_rule_named_boom() {
 
 #[tokio::test]
 async fn report_keeps_a_genuine_oom_finding() {
-    // The canonical diagnostics-engine evidence: exit 137 / SIGKILL.
+    // The canonical diagnostics-engine evidence: exit 137/SIGKILL.
     common::ensure_db().await;
     seed_report_run("report-align-137", "align", 137).await;
     let resp = get_json("/api/runs/report-align-137/report").await;
@@ -379,7 +379,7 @@ async fn report_keeps_a_genuine_oom_finding() {
         findings[0]["evidence"]
             .as_str()
             .unwrap_or("")
-            .contains("exit 137 / SIGKILL"),
+            .contains("exit 137/SIGKILL"),
         "{body}"
     );
 }
