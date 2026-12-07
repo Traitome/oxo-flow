@@ -197,8 +197,13 @@ Rules shown as up to date would keep their checkpoint credit on the next
 ```
 
 The classification is read-only: it never writes to the checkpoint or
-records baselines on disk. When the workflow file is missing or no longer
-parses, the section degrades to the plain completed/failed listing.
+records baselines on disk. Staleness is judged against the **workdir the
+run recorded in the checkpoint** — the directory the original `run`
+executed in — so a `run -d <scratch>` whose workflow file lives elsewhere is
+classified exactly like `dry-run --workdir <scratch>` (a legacy checkpoint
+without a recorded workdir falls back to the workflow file's directory).
+When the workflow file is missing or no longer parses, the section degrades
+to the plain completed/failed listing.
 
 ### Orphaned completions
 
@@ -328,6 +333,13 @@ and still exits 1:
 carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
 document shape across `validate`, `lint`, `dry-run`, and `status`.
+
+A **zero-byte or whitespace-only** checkpoint is refused with the same
+`CHECKPOINT` envelope instead of reporting `Completed: 0` and exiting 0 — it
+is not a run that completed nothing, it is a file no run has written yet.
+The wording is shared with [`wait`](wait.md): `the checkpoint at '…' is
+empty — no run has written its state there` (`wait` keeps its documented
+no-run exit code `4`; `status` exits `1`).
 
 The read itself is stat-first and size-capped
 (`OXO_FLOW_CHECKPOINT_MAX_BYTES`, default 64 MiB): a path that exists but is

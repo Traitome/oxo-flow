@@ -304,7 +304,18 @@ pub(crate) fn compute_staleness_reasons(
         return WorkflowPlanView::unavailable();
     };
     let plan = compute_current_plan(&config);
-    let workflow_dir = oxo_flow_core::parent_dir(&workflow).to_path_buf();
+    // Classify against the workdir the RUN actually used — the checkpoint
+    // records it (state.workdir, written absolute by `run`). Falling back to
+    // the workflow file's directory made every staleness verdict wrong for
+    // `run -d <scratch>`: output paths resolve under the workdir, so
+    // "recorded output is gone" / "input manifest changed" fired for files
+    // that were intact in the run directory (audit finding). Legacy
+    // checkpoints without a recorded workdir keep the workflow-dir fallback.
+    let plan_workdir = state
+        .workdir
+        .as_deref()
+        .map(|dir| normalize_dots(std::path::PathBuf::from(dir)))
+        .unwrap_or_else(|| oxo_flow_core::parent_dir(&workflow).to_path_buf());
     let Ok(dag) = WorkflowDag::from_rules_with_config(
         &config.rules,
         &config_placeholder_values(&config.config),
@@ -351,7 +362,7 @@ pub(crate) fn compute_staleness_reasons(
         &config,
         &dag,
         &order,
-        &workflow_dir,
+        &plan_workdir,
         &wildcard_values,
         &sensitive_keys,
         &interpreter_map,
@@ -548,6 +559,17 @@ async fn handle_status_inner(
             checkpoint_path.display()
         )
     })?;
+    // A zero-byte or whitespace-only checkpoint parses as an empty state.
+    // Reporting "Completed: 0" and exiting 0 claimed a run that never
+    // existed; `wait` already refused the same input with its documented
+    // no-run verdict (audit C12). Status follows its own documented failure
+    // path: exit 1 with the CHECKPOINT envelope under --json.
+    if !crate::commands::checkpoint_has_state(&state) {
+        anyhow::bail!(
+            "status: {}",
+            crate::commands::empty_checkpoint_message(&checkpoint_path)
+        );
+    }
 
     // Issue #1309: `status` is a read-only viewer — it still SHOWS a
     // checkpoint written by a NEWER build (inspection is its purpose, and
@@ -976,6 +998,124 @@ shell = "touch out.txt"
         let parsed: serde_json::Value =
             serde_json::from_str(&stdout).expect("status --json must emit JSON");
         assert_eq!(parsed["completed"], serde_json::json!(["step"]));
+    }
+
+    #[test]
+    fn status_rejects_an_empty_checkpoint_like_wait() {
+        // Audit C12: a zero-byte checkpoint used to exit 0 as
+        // "Completed: 0"; `wait` already refused the same input (exit 4,
+        // "checkpoint is empty"). Status follows its documented CHECKPOINT
+        // failure envelope and exits 1.
+        use assert_cmd::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("checkpoint.json");
+        std::fs::write(&checkpoint, "").unwrap();
+
+        let human = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args(["status", checkpoint.to_str().unwrap()])
+            .env("NO_COLOR", "1")
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&human.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("is empty") && stderr.contains("no run has written"),
+            "status must share the empty-checkpoint verdict: {stderr}"
+        );
+
+        let json = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args(["status", checkpoint.to_str().unwrap(), "--json"])
+            .env("NO_COLOR", "1")
+            .assert()
+            .failure();
+        let stdout = String::from_utf8_lossy(&json.get_output().stdout).to_string();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&stdout).expect("status --json failure must emit a document");
+        assert_eq!(parsed["command"], serde_json::json!("status"));
+        assert_eq!(parsed["errors"][0]["code"], serde_json::json!("CHECKPOINT"));
+        assert!(
+            parsed["errors"][0]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("is empty"),
+            "the envelope must carry the empty-checkpoint message: {parsed}"
+        );
+    }
+
+    #[test]
+    fn status_classifies_against_the_recorded_run_workdir() {
+        // Audit C1: staleness must be judged against the workdir the RUN
+        // used (recorded in the checkpoint), not the workflow file's
+        // directory. A `run -d <scratch>` whose workflow lives elsewhere
+        // was reported stale ("output missing"/"input changed") although
+        // the run directory was intact; dry-run against the same workdir
+        // said up to date.
+        use assert_cmd::Command;
+        let wf_toml = r#"
+[workflow]
+name = "workdir-staleness"
+
+[[rules]]
+name = "copy"
+input = ["data/a.txt"]
+output = ["results/a.txt"]
+shell = "mkdir -p results && cat {input} > {output}"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let wf_dir = dir.path().join("wf");
+        std::fs::create_dir_all(wf_dir.join("data")).unwrap();
+        std::fs::write(wf_dir.join("data/a.txt"), "hello\n").unwrap();
+        let wf = wf_dir.join("wf.oxoflow");
+        std::fs::write(&wf, wf_toml).unwrap();
+
+        let status_staleness = |checkpoint: &std::path::Path| -> Option<serde_json::Value> {
+            let assert = Command::cargo_bin("oxo-flow")
+                .unwrap()
+                .args(["status", checkpoint.to_str().unwrap(), "--json"])
+                .env("NO_COLOR", "1")
+                .assert()
+                .success();
+            let stdout = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
+            let parsed: serde_json::Value =
+                serde_json::from_str(&stdout).expect("status --json must emit JSON");
+            parsed.get("staleness").cloned()
+        };
+
+        // (a) Default workdir (the workflow's own directory): clean.
+        Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success();
+        let same_dir_checkpoint = wf_dir.join(".oxo-flow/checkpoint.json");
+        assert!(
+            status_staleness(&same_dir_checkpoint).is_none(),
+            "a freshly completed same-directory run must not report staleness"
+        );
+
+        // (b) Scratch workdir outside the workflow directory: the recorded
+        // workdir must drive the classification, so still clean.
+        let scratch = dir.path().join("scratch");
+        Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args([
+                "run",
+                wf.to_str().unwrap(),
+                "-d",
+                scratch.to_str().unwrap(),
+                "-j",
+                "1",
+            ])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success();
+        let scratch_checkpoint = scratch.join(".oxo-flow/checkpoint.json");
+        assert!(
+            status_staleness(&scratch_checkpoint).is_none(),
+            "status must classify against the checkpoint's recorded workdir"
+        );
     }
 
     #[test]
