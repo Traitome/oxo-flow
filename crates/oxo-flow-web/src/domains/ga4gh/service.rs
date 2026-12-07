@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::domains::execution::checkpoint_status;
 use crate::domains::execution::types::{NodeStatus, RunStatus};
 use crate::domains::ga4gh::types::{
     StreamEvidence, WesOutputEntry, WesRunRequestEcho, WesState, WesTaskLog,
@@ -84,19 +85,20 @@ pub fn wes_state_from_row_status(raw: &str) -> WesState {
 ///
 /// - `Pending → QUEUED`, `Running → RUNNING`, `Success → COMPLETE`,
 ///   `Failed → EXECUTOR_ERROR`, `Cancelled → CANCELED`
-/// - `Skipped → COMPLETE`: the engine's skip is a satisfied terminal
-///   outcome (a `when` gate that did not fire, or an up-to-date resume
-///   completion), never a failure; WES has no `SKIPPED` value, so
-///   `COMPLETE` is the honest terminal-success bucket. Documented
-///   deviation.
-/// - `UNKNOWN` / `INITIALIZING` / `PAUSED` / `SYSTEM_ERROR` / `CANCELING` /
-///   `PREEMPTED` are never emitted from a per-rule status: the engine has
-///   no per-task initializing/pausing/preempting phase, a system-level
-///   failure surfaces as `failed` (hence `EXECUTOR_ERROR`), and cancellation
-///   is persisted as a single terminal write (no observable `CANCELING`
-///   window). `UNKNOWN` is produced only by [`task_state`] for a record the
-///   checkpoint's own status sets do not account for (an inconsistent or
-///   forward-compatible checkpoint — never a fabrication).
+/// - `Skipped → UNKNOWN`: the web's skipped bucket conflates two outcomes
+///   that are NOT successes — a `when` gate that never fired, and
+///   fail-fast-abort collateral (a sibling killed after a required rule
+///   failed). Mapping it to `COMPLETE` would claim a killed rule succeeded.
+///   Consumers must call [`task_state_with_evidence`], which classifies the
+///   skip from checkpoint evidence; this total mapping is the safe fallback
+///   for a caller with no evidence.
+/// - `INITIALIZING` / `PAUSED` / `CANCELING` / `PREEMPTED` are never
+///   emitted from a per-rule status: the engine has no per-task
+///   initializing/pausing/preempting phase, and cancellation is persisted as
+///   a single terminal write (no observable `CANCELING` window).
+///   `SYSTEM_ERROR` is emitted only for abort collateral (via
+///   [`task_state_with_evidence`]); a genuine rule failure is
+///   `EXECUTOR_ERROR`.
 #[must_use]
 pub fn wes_state_for_node(status: NodeStatus) -> WesState {
     match status {
@@ -105,7 +107,7 @@ pub fn wes_state_for_node(status: NodeStatus) -> WesState {
         NodeStatus::Success => WesState::Complete,
         NodeStatus::Failed => WesState::ExecutorError,
         NodeStatus::Cancelled => WesState::Canceled,
-        NodeStatus::Skipped => WesState::Complete,
+        NodeStatus::Skipped => WesState::Unknown,
     }
 }
 
@@ -116,6 +118,81 @@ pub fn wes_state_for_node(status: NodeStatus) -> WesState {
 #[must_use]
 pub fn task_state(status: Option<NodeStatus>) -> WesState {
     status.map_or(WesState::Unknown, wes_state_for_node)
+}
+
+/// Map a checkpoint-derived per-rule status onto the WES state, resolving
+/// [`NodeStatus::Skipped`] from checkpoint evidence instead of pretending
+/// the rule succeeded.
+///
+/// The shared [`checkpoint_status::skip_class`] classification (the same
+/// predicates the SPA derivation uses) decides:
+///
+/// - abort collateral (the run's fail-fast abort killed the rule) →
+///   `SYSTEM_ERROR`, with a `system_logs` note carrying the engine's
+///   recorded `skip_reason` verbatim — the rule never completed;
+/// - a `when`-gated rule → `UNKNOWN`, with a note saying it never executed
+///   (WES has no SKIPPED value, and neither COMPLETE nor EXECUTOR_ERROR is
+///   true);
+/// - an unclassified skip → `UNKNOWN`, never a fabricated success.
+///
+/// A genuine up-to-date resume completion derives `Success` and therefore
+/// maps to `COMPLETE` through the ordinary path.
+#[must_use]
+pub fn task_state_with_evidence(
+    status: Option<NodeStatus>,
+    checkpoint: &CheckpointState,
+    rule: &str,
+    run_status: &str,
+) -> (WesState, Option<String>) {
+    match status {
+        Some(NodeStatus::Skipped) => {
+            match checkpoint_status::skip_class(checkpoint, rule, run_status) {
+                Some(checkpoint_status::SkipClass::AbortCollateral) => {
+                    let reason = checkpoint
+                        .rule_runs
+                        .get(rule)
+                        .and_then(|record| record.skip_reason.as_deref())
+                        .unwrap_or("the engine recorded no skip reason");
+                    (
+                        WesState::SystemError,
+                        Some(format!(
+                            "the rule did not complete: the run's fail-fast abort killed it before \
+                         it finished (recorded skip reason: {reason})"
+                        )),
+                    )
+                }
+                Some(checkpoint_status::SkipClass::WhenGated) => (
+                    WesState::Unknown,
+                    Some("the rule never executed: its `when` gate evaluated false".to_string()),
+                ),
+                None => (
+                    WesState::Unknown,
+                    Some("the rule did not execute in this run".to_string()),
+                ),
+            }
+        }
+        other => (task_state(other), None),
+    }
+}
+
+/// Whether a checkpoint record describes an attempt from an EARLIER
+/// invocation of the same workdir rather than the current one.
+///
+/// A resumed/re-attempted rule is in the persisted in-flight set while its
+/// previous invocation's `rule_runs` record is still present and marked in
+/// `skipped_attempts` (`begin_execution_pass`); presenting that preserved
+/// record's logs/exit code as the current attempt would be false. A fresh
+/// cluster submit-time placeholder (`status == "running"`) is this
+/// invocation's own record even while the marker is still set, so it is not
+/// treated as preserved.
+#[must_use]
+pub fn record_is_preserved(checkpoint: &CheckpointState, rule: &str) -> bool {
+    checkpoint.running.contains(rule)
+        && checkpoint.skipped_attempts.contains_key(rule)
+        && checkpoint
+            .rule_runs
+            .get(rule)
+            .is_some_and(|record| record.status.as_deref() != Some("running"))
 }
 
 /// Prefix of the opaque `ListTasks` continuation token. The payload is the
@@ -214,6 +291,30 @@ where
         None
     };
     (selected, next)
+}
+
+/// Resolve the spec's `page_size` query parameter for `ListTasks`.
+///
+/// The 1.1.0 schema says the implementation "must not return more items
+/// than `page_size`", so a zero page size cannot make progress and is
+/// refused with a structured 400 `INVALID_PAGE_SIZE` (the literal
+/// empty-page reading would return an empty page AND an empty continuation
+/// token, falsely telling the client the walk ended). A negative value is
+/// refused the same way; an oversized value is capped at 500 (returning
+/// fewer items than requested is allowed). An absent value defaults to 50.
+pub fn resolve_task_page_size(raw: Option<i64>) -> Result<usize, WesFieldError> {
+    match raw {
+        None => Ok(50),
+        Some(size) if size <= 0 => Err(WesFieldError::new(
+            "INVALID_PAGE_SIZE",
+            format!("page_size {size} cannot make progress; it must be a positive integer"),
+        )
+        .with_suggestion(
+            "Omit page_size (default 50) or send a positive value; the server caps a page \
+             at 500 items.",
+        )),
+        Some(size) => Ok(size.min(500) as usize),
+    }
 }
 
 /// One rejected WES run request, carrying the house structured-error fields.
@@ -750,7 +851,39 @@ pub fn build_task_log(
     record: &RuleRunRecord,
     sidecar_workdir: Option<&Path>,
     state: WesState,
+    state_note: Option<String>,
+    preserved_attempt: bool,
 ) -> WesTaskLog {
+    let mut system_logs = Vec::new();
+    if let Some(note) = state_note {
+        system_logs.push(note);
+    }
+
+    // A preserved record belongs to an earlier invocation: its command,
+    // logs, timings, and exit code describe work that is not this task's
+    // current execution. Show none of it — unknown is never evidence — and
+    // say why.
+    if preserved_attempt {
+        system_logs.push(
+            "the recorded attempt for this rule predates the current invocation; the task is \
+             executing now — the previous attempt's command, logs, timings, and exit code are \
+             not shown"
+                .to_string(),
+        );
+        return WesTaskLog {
+            id: task_id.to_string(),
+            name: task_id.to_string(),
+            state,
+            cmd: None,
+            start_time: None,
+            end_time: None,
+            stdout: None,
+            stderr: None,
+            exit_code: None,
+            system_logs: Some(system_logs),
+        };
+    }
+
     let stderr = resolve_stream_evidence(
         sidecar_workdir,
         record.stderr_tail.as_deref(),
@@ -763,7 +896,6 @@ pub fn build_task_log(
         record.stdout_tail_sidecar.as_deref(),
         record.stdout_tail_sidecar_bytes,
     );
-    let mut system_logs = Vec::new();
     if stderr.degraded {
         system_logs.push(format!(
             "the recorded full stderr tail of task '{task_id}' could not be read (the \
@@ -1355,9 +1487,13 @@ mod tests {
             (NodeStatus::Success, WesState::Complete),
             (NodeStatus::Failed, WesState::ExecutorError),
             (NodeStatus::Cancelled, WesState::Canceled),
-            // WES has no SKIPPED: a skip is the engine's satisfied terminal
-            // outcome, never a failure.
-            (NodeStatus::Skipped, WesState::Complete),
+            // WES has no SKIPPED, and the web's skipped bucket holds abort
+            // collateral (a rule killed by the run's fail-fast abort) as
+            // well as when-gates — mapping it to COMPLETE would claim the
+            // rule succeeded. The total mapping is the safe UNKNOWN;
+            // `task_state_with_evidence` classifies abort collateral to
+            // SYSTEM_ERROR with the recorded reason.
+            (NodeStatus::Skipped, WesState::Unknown),
         ];
         for (node, wes) in &table {
             assert_eq!(
@@ -1367,8 +1503,11 @@ mod tests {
             );
         }
         // The never-emitted states stay unreachable from every per-rule
-        // status (UNKNOWN is only the missing-evidence answer below).
+        // status other than the documented skip fallback.
         for (node, _) in &table {
+            if *node == NodeStatus::Skipped {
+                continue;
+            }
             assert!(
                 !matches!(
                     wes_state_for_node(node.clone()),
@@ -1384,6 +1523,113 @@ mod tests {
         }
         assert_eq!(task_state(None), WesState::Unknown);
         assert_eq!(task_state(Some(NodeStatus::Success)), WesState::Complete);
+    }
+
+    /// `Skipped` is evidence-dependent: abort collateral is `SYSTEM_ERROR`
+    /// with the engine's skip reason verbatim, a when-gate is `UNKNOWN`,
+    /// and a genuine up-to-date reuse is `COMPLETE` through Success.
+    #[test]
+    fn skipped_tasks_are_classified_from_checkpoint_evidence() {
+        let mut ck = CheckpointState::new();
+        ck.failed_rules.insert("beta_S1".into());
+        ck.rule_runs.insert(
+            "beta_S1".into(),
+            RuleRunRecord {
+                status: Some("failed".into()),
+                exit_code: Some(1),
+                ..RuleRunRecord::default()
+            },
+        );
+        let reason = "run aborted before this rule finished — required rule 'beta_S1' failed";
+        ck.rule_runs.insert(
+            "gamma_S1".into(),
+            RuleRunRecord {
+                status: Some("cancelled".into()),
+                skip_reason: Some(reason.into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.when_verdicts.insert("gated_S1".into(), false);
+        ck.completed_rules.insert("reused_S1".into());
+        ck.rule_runs.insert(
+            "reused_S1".into(),
+            RuleRunRecord {
+                status: Some("success".into()),
+                exit_code: Some(0),
+                ..RuleRunRecord::default()
+            },
+        );
+
+        // Abort collateral: not COMPLETE, and the note carries the recorded
+        // reason verbatim.
+        let (state, note) =
+            task_state_with_evidence(Some(NodeStatus::Skipped), &ck, "gamma_S1", "failed");
+        assert_eq!(state, WesState::SystemError);
+        assert!(
+            note.as_deref().is_some_and(|n| n.contains(reason)),
+            "{note:?}"
+        );
+
+        // A when-gated rule never executed: UNKNOWN, never a success.
+        let (state, note) =
+            task_state_with_evidence(Some(NodeStatus::Skipped), &ck, "gated_S1", "completed");
+        assert_eq!(state, WesState::Unknown);
+        assert!(
+            note.as_deref().is_some_and(|n| n.contains("`when` gate")),
+            "{note:?}"
+        );
+
+        // Up-to-date reuse derives Success, so it is COMPLETE with no note.
+        let (state, note) =
+            task_state_with_evidence(Some(NodeStatus::Success), &ck, "reused_S1", "completed");
+        assert_eq!(state, WesState::Complete);
+        assert_eq!(note, None);
+
+        // Unknown status: UNKNOWN, never a guess.
+        assert_eq!(
+            task_state_with_evidence(None, &ck, "whatever", "completed"),
+            (WesState::Unknown, None)
+        );
+    }
+
+    /// A preserved `rule_runs` record from an earlier invocation is not the
+    /// current attempt; a fresh cluster submit placeholder is.
+    #[test]
+    fn preserved_records_are_detected_only_for_earlier_attempts() {
+        let mut ck = CheckpointState::new();
+        ck.running.insert("resumed_S1".into());
+        ck.skipped_attempts
+            .insert("resumed_S1".into(), "preserved".into());
+        ck.rule_runs.insert(
+            "resumed_S1".into(),
+            RuleRunRecord {
+                status: Some("failed".into()),
+                exit_code: Some(7),
+                ..RuleRunRecord::default()
+            },
+        );
+        assert!(record_is_preserved(&ck, "resumed_S1"));
+
+        // A cluster submit-time placeholder is THIS invocation's record even
+        // though the pass marker is still set.
+        ck.rule_runs.insert(
+            "submitted_S1".into(),
+            RuleRunRecord {
+                status: Some("running".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.running.insert("submitted_S1".into());
+        ck.skipped_attempts
+            .insert("submitted_S1".into(), "preserved".into());
+        assert!(!record_is_preserved(&ck, "submitted_S1"));
+
+        // No marker / not in flight: ordinary current evidence.
+        assert!(!record_is_preserved(&ck, "other_S1"));
+        ck.running.insert("fresh_S1".into());
+        ck.rule_runs
+            .insert("fresh_S1".into(), RuleRunRecord::default());
+        assert!(!record_is_preserved(&ck, "fresh_S1"));
     }
 
     // -------------------------------------------------------- pagination
@@ -1459,10 +1705,22 @@ mod tests {
         let (empty, token) = paginate_task_ids(ids, Some("zzz"), 2);
         assert!(empty.is_empty(), "past-the-end answers an empty page");
         assert!(token.is_none());
+    }
 
-        // page_size 0 behaves as 1 rather than looping forever.
-        let (one, _) = paginate_task_ids(ids, None, 0);
-        assert_eq!(one, ["alpha_S1"]);
+    /// `page_size` validation: absent defaults to 50, an oversized value is
+    /// capped, and a zero/negative value is a structured 400 — a zero-sized
+    /// page cannot satisfy a meaningful walk.
+    #[test]
+    fn task_page_size_rejects_values_that_cannot_make_progress() {
+        assert_eq!(resolve_task_page_size(None).unwrap(), 50);
+        assert_eq!(resolve_task_page_size(Some(1)).unwrap(), 1);
+        assert_eq!(resolve_task_page_size(Some(250)).unwrap(), 250);
+        assert_eq!(resolve_task_page_size(Some(9999)).unwrap(), 500);
+        for bad in [0, -1, -500] {
+            let err = resolve_task_page_size(Some(bad)).expect_err("must reject");
+            assert_eq!(err.code, "INVALID_PAGE_SIZE", "{bad}");
+            assert!(err.suggestion.is_some(), "{bad}");
+        }
     }
 
     // ---------------------------------------------- task logs / outputs
@@ -1492,6 +1750,8 @@ mod tests {
             &record,
             Some(tmp.path()),
             WesState::ExecutorError,
+            None,
+            false,
         );
         assert_eq!(log.id, "align_S1");
         assert_eq!(log.name, "align_S1", "name is the instance key verbatim");
@@ -1512,6 +1772,8 @@ mod tests {
             &record,
             Some(tmp.path()),
             WesState::ExecutorError,
+            None,
+            false,
         );
         assert_eq!(degraded.stderr.as_deref(), Some("inline excerpt"));
         let notes = degraded.system_logs.expect("degradation note");
@@ -1526,6 +1788,8 @@ mod tests {
             &record,
             Some(tmp.path()),
             WesState::ExecutorError,
+            None,
+            false,
         );
         assert_eq!(missing.stderr.as_deref(), Some("inline excerpt"));
         assert!(
@@ -1537,9 +1801,53 @@ mod tests {
 
         // Foreign reference with no derivable workdir: untrusted outright
         // (the same verdict the CLI report renders for this shape).
-        let foreign = build_task_log("align_S1", &record, None, WesState::ExecutorError);
+        let foreign = build_task_log(
+            "align_S1",
+            &record,
+            None,
+            WesState::ExecutorError,
+            None,
+            false,
+        );
         assert_eq!(foreign.stderr.as_deref(), Some("inline excerpt"));
         assert!(foreign.system_logs.is_some());
+    }
+
+    /// A preserved record describes an EARLIER invocation: its command,
+    /// logs, timings, and exit code are suppressed (never presented as the
+    /// current attempt's evidence) and the log says why.
+    #[test]
+    fn preserved_attempt_evidence_is_suppressed_not_rendered() {
+        let record = RuleRunRecord {
+            status: Some("failed".into()),
+            exit_code: Some(7),
+            command: Some("old command".into()),
+            started_at: chrono::DateTime::from_timestamp(10, 0),
+            finished_at: chrono::DateTime::from_timestamp(20, 0),
+            stderr_tail: Some("OLD ATTEMPT stderr".into()),
+            ..RuleRunRecord::default()
+        };
+        let log = build_task_log(
+            "align_S1",
+            &record,
+            Some(Path::new("/unused")),
+            WesState::Running,
+            None,
+            true,
+        );
+        assert_eq!(log.state, WesState::Running);
+        assert_eq!(log.cmd, None);
+        assert_eq!(log.start_time, None);
+        assert_eq!(log.end_time, None);
+        assert_eq!(log.stdout, None);
+        assert_eq!(log.stderr, None);
+        assert_eq!(log.exit_code, None);
+        let notes = log.system_logs.expect("preservation note");
+        assert_eq!(notes.len(), 1);
+        assert!(
+            notes[0].contains("predates the current invocation"),
+            "{notes:?}"
+        );
     }
 
     /// The output projection is the checkpoint's recorded manifest, exactly:

@@ -153,6 +153,66 @@ fn load_checkpoint(run_dir: &Path) -> oxo_flow_core::Result<CheckpointState> {
     Ok(load_web_checkpoint(run_dir)?.unwrap_or_else(CheckpointState::new))
 }
 
+/// Why the shared node-status derivation buckets a rule as
+/// [`NodeStatus::Skipped`].
+///
+/// The bucket has exactly two known producers; a genuine up-to-date resume
+/// completion is in `completed_rules` and derives [`NodeStatus::Success`],
+/// never this bucket:
+///
+/// - [`Self::WhenGated`] — `when_verdicts[rule] == false`: the `when` gate
+///   never fired, so the rule did not execute.
+/// - [`Self::AbortCollateral`] — a `rule_runs`-only cancelled attempt
+///   while the RUN itself was not cancelled: a fail-fast abort killed an
+///   in-flight sibling after a required rule failed (issue #767). The rule
+///   did not complete; presenting it as a success is a lie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipClass {
+    /// The rule's `when` gate evaluated false; it never executed.
+    WhenGated,
+    /// The run's fail-fast abort killed the rule before it finished.
+    AbortCollateral,
+}
+
+/// Whether a `rule_runs` record is the CLI's abort-collateral marker
+/// (issue #767): a modern `status == "cancelled"` attempt, or the pre-#498
+/// legacy shape (a `skip_reason` with no exit code and no status field).
+///
+/// Shared by the node-status derivation and the WES task projection so the
+/// two can never disagree about which records are abort collateral.
+#[must_use]
+pub fn is_abort_collateral_record(record: &RuleRunRecord) -> bool {
+    record.status.as_deref() == Some("cancelled")
+        || (record.status.is_none() && record.skip_reason.is_some() && record.exit_code.is_none())
+}
+
+/// Classify a rule the shared derivation reports as [`NodeStatus::Skipped`].
+///
+/// This is the ONE classification both consumers share: the derivation uses
+/// the same predicates to decide the status, and the WES task projection
+/// uses this function to avoid presenting abort collateral as a success.
+/// Returns `None` for a rule whose checkpoint evidence does not put it in
+/// the skipped bucket (a completed/failed/running rule, or abort collateral
+/// in a cancelled run, which derives [`NodeStatus::Cancelled`]).
+#[must_use]
+pub fn skip_class(checkpoint: &CheckpointState, rule: &str, run_status: &str) -> Option<SkipClass> {
+    if checkpoint.when_verdicts.get(rule) == Some(&false) {
+        return Some(SkipClass::WhenGated);
+    }
+    let run_cancelled = run_status == "cancelled";
+    if !run_cancelled
+        && !checkpoint.completed_rules.contains(rule)
+        && !checkpoint.failed_rules.contains(rule)
+        && checkpoint
+            .rule_runs
+            .get(rule)
+            .is_some_and(is_abort_collateral_record)
+    {
+        return Some(SkipClass::AbortCollateral);
+    }
+    None
+}
+
 /// Derive node statuses from the run's checkpoint file.
 ///
 /// `run_status` is the run record's own terminal/runtime status and drives
@@ -303,7 +363,7 @@ fn node_statuses_from_parts(
         // demote-to-cancelled reconciliation when the web server terminates
         // the whole process tree), so surface Cancelled. An exit code means
         // the rule failed on its own — keep Failed.
-        let status = if checkpoint.when_verdicts.get(rule) == Some(&false) {
+        let status = if skip_class(checkpoint, rule, run_status) == Some(SkipClass::WhenGated) {
             NodeStatus::Skipped
         } else if run_cancelled && record.is_none_or(|r| r.exit_code.is_none()) {
             NodeStatus::Cancelled
@@ -396,14 +456,10 @@ fn node_statuses_from_parts(
             .rule_runs
             .iter()
             .filter(|(name, rec)| {
-                // Modern records carry status "cancelled"; pre-#498 legacy
-                // records only have skip_reason + no exit_code (the status
-                // field was added later) — treat both as abort-cancelled.
-                let cancelled = rec.status.as_deref() == Some("cancelled")
-                    || (rec.status.is_none()
-                        && rec.skip_reason.is_some()
-                        && rec.exit_code.is_none());
-                cancelled
+                // The SHARED abort-collateral marker (modern "cancelled" or
+                // the pre-#498 legacy shape) — one definition for the
+                // derivation and the WES task projection.
+                is_abort_collateral_record(rec)
                     && !accounted.contains(*name)
                     && checkpoint.when_verdicts.get(*name) != Some(&false)
                     && !running.iter().any(|r| r == *name)
@@ -1020,6 +1076,83 @@ mod tests {
         );
         let trim = items.iter().find(|i| i.rule == "trim").unwrap();
         assert!(matches!(trim.status, NodeStatus::Failed));
+
+        // The shared classification names WHY the derivation skipped the
+        // sibling, so consumers (the WES task projection) never present
+        // abort collateral as a success.
+        let ck = load_checkpoint(&dir).unwrap();
+        assert_eq!(
+            skip_class(&ck, "align", "completed"),
+            Some(SkipClass::AbortCollateral)
+        );
+        // The failed rule itself is not skipped, and a run-level cancel
+        // derives NodeStatus::Cancelled (not Skipped) for the same record.
+        assert_eq!(skip_class(&ck, "trim", "completed"), None);
+        assert_eq!(skip_class(&ck, "align", "cancelled"), None);
+    }
+
+    /// `Skipped` has two producers and neither is "the rule succeeded":
+    /// a `when` gate that never fired, and abort collateral. A genuine
+    /// up-to-date resume completion derives Success and is never skipped —
+    /// this pins the classification that lets consumers tell them apart.
+    #[test]
+    fn skip_class_distinguishes_when_gates_abort_collateral_and_reuse() {
+        use oxo_flow_core::executor::checkpoint::BenchmarkRecord;
+
+        let mut ck = CheckpointState::new();
+        ck.when_verdicts.insert("gated".into(), false);
+        ck.completed_rules.insert("reused".into());
+        ck.rule_runs.insert(
+            "reused".into(),
+            RuleRunRecord {
+                status: Some("success".into()),
+                exit_code: Some(0),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.benchmarks.insert(
+            "reused".into(),
+            BenchmarkRecord {
+                rule: "reused".into(),
+                wall_time_secs: 0.0,
+                max_memory_mb: None,
+                memory_limit_mb: None,
+                cpu_seconds: None,
+                retries: 0,
+                recorded_as: Some("outputs up-to-date".into()),
+            },
+        );
+        ck.rule_runs.insert(
+            "killed".into(),
+            RuleRunRecord {
+                status: Some("cancelled".into()),
+                skip_reason: Some(
+                    "run aborted before this rule finished — required rule 'x' failed".into(),
+                ),
+                ..RuleRunRecord::default()
+            },
+        );
+
+        assert_eq!(
+            skip_class(&ck, "gated", "running"),
+            Some(SkipClass::WhenGated)
+        );
+        assert_eq!(
+            skip_class(&ck, "killed", "failed"),
+            Some(SkipClass::AbortCollateral)
+        );
+        assert_eq!(
+            skip_class(&ck, "reused", "completed"),
+            None,
+            "an up-to-date resume completion is Success, never Skipped"
+        );
+        let items = node_statuses_from_parts(&ck, "completed", None);
+        let reused = items.iter().find(|i| i.rule == "reused").unwrap();
+        assert_eq!(
+            reused.status,
+            NodeStatus::Success,
+            "the SPA derivation keeps reporting reused work as Success"
+        );
     }
 
     #[test]
@@ -1048,6 +1181,13 @@ mod tests {
             matches!(align.status, NodeStatus::Skipped),
             "{:?}",
             align.status
+        );
+        // The legacy marker classifies as abort collateral too — a consumer
+        // must not present it as a success.
+        let ck = load_checkpoint(&dir).unwrap();
+        assert_eq!(
+            skip_class(&ck, "align", "completed"),
+            Some(SkipClass::AbortCollateral)
         );
     }
 

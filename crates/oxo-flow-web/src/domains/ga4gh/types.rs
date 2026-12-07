@@ -244,9 +244,11 @@ pub struct WesRunLog {
     pub request: Option<WesRunRequestEcho>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_log: Option<WesLog>,
-    /// Path of the task list operation (resolved against the service
-    /// origin) — always present: the operation answers 200 (an empty page)
-    /// for every owned run, including a run with no checkpoint yet.
+    /// Absolute URL of the task list operation, built from the deployment
+    /// configuration (`OXO_FLOW_PUBLIC_URL`, else the bind host/port and
+    /// `--base-path`; never from the client's Host header) — always
+    /// present: the operation answers 200 (an empty page) for every owned
+    /// run, including a run with no checkpoint yet.
     pub task_logs_url: String,
     /// Recorded output manifests keyed by rule instance. Absent entirely
     /// when the checkpoint records no manifests — never an empty object

@@ -281,10 +281,11 @@ pub async fn list_runs_wes(
 /// latest completed attempt): stdout/stderr resolve through the OPT-02
 /// gated sidecar reader, so a missing/truncated/oversized/FIFO sidecar
 /// degrades to the inline excerpt plus an explicit `system_logs` note — never
-/// an empty success. `task_logs_url` points at `ListTasks`; the deprecated
-/// unbounded `task_logs` array is deliberately omitted. `outputs` is the
-/// checkpoint's recorded per-rule output manifest, absent when nothing was
-/// recorded (never `{}`).
+/// an empty success. `task_logs_url` is an absolute URL of `ListTasks`
+/// built from deployment configuration; the deprecated unbounded
+/// `task_logs` array is deliberately omitted. `outputs` is the checkpoint's
+/// recorded per-rule output manifest, absent when nothing was recorded
+/// (never `{}`).
 pub async fn get_run_log(
     authenticated: Option<Extension<CurrentUser>>,
     Path(run_id): Path<String>,
@@ -294,7 +295,11 @@ pub async fn get_run_log(
     let run = exec_handlers::load_owned_run(backend.as_ref(), &user, &run_id).await?;
     let state = derive_wes_state(&run).await?;
     let (log, outputs) = build_run_log(&run, state).await?;
-    let task_logs_url = format!("/ga4gh/wes/v1/runs/{run_id}/tasks");
+    // The spec types `task_logs_url` as "the complete url". Build it from
+    // the deployment configuration (OXO_FLOW_PUBLIC_URL, else bind host +
+    // port + --base-path) — never from the request Host header, which a
+    // client could spoof.
+    let task_logs_url = crate::server::absolute_url(&format!("/ga4gh/wes/v1/runs/{run_id}/tasks"));
     Ok(Json(WesRunLog {
         run_id,
         state,
@@ -338,8 +343,10 @@ pub async fn get_run_status_wes(
 #[derive(serde::Deserialize, Default, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct WesListTasksQuery {
-    /// Preferred page size. Optional; the server clamps it into 1..=500
-    /// (default 50) and may return fewer items than requested.
+    /// Preferred page size. Optional; default 50, capped at 500 (returning
+    /// fewer items is allowed). A zero or negative value is a structured
+    /// 400 `INVALID_PAGE_SIZE`: the spec forbids returning more than
+    /// `page_size`, and a zero-sized page cannot make progress.
     pub page_size: Option<i64>,
     /// Opaque continuation token returned by a previous call as
     /// `next_page_token`. An absent or empty token starts from the first
@@ -379,10 +386,11 @@ pub async fn list_tasks_wes(
     let user = current_user::resolve(authenticated.as_ref());
     let run = exec_handlers::load_owned_run(backend.as_ref(), &user, &run_id).await?;
 
-    // Token validation is pure — reject a foreign token before any I/O.
+    // Parameter validation is pure — reject a foreign token or a page size
+    // that cannot make progress before any I/O.
     let after =
         service::decode_task_page_token(params.page_token.as_deref()).map_err(field_error)?;
-    let page_size = params.page_size.unwrap_or(50).clamp(1, 500) as usize;
+    let page_size = service::resolve_task_page_size(params.page_size).map_err(field_error)?;
 
     // A run that never started has no tasks: an honest empty page, not an
     // error (the operation itself is applicable to every owned run).
@@ -418,11 +426,19 @@ pub async fn list_tasks_wes(
                 let Some(record) = cp.rule_runs.get(id) else {
                     continue;
                 };
+                let (state, note) = service::task_state_with_evidence(
+                    statuses.get(id).cloned(),
+                    &cp,
+                    id,
+                    &run_status,
+                );
                 task_logs.push(service::build_task_log(
                     id,
                     record,
                     sidecar_workdir.as_deref(),
-                    service::task_state(statuses.get(id).cloned()),
+                    state,
+                    note,
+                    service::record_is_preserved(&cp, id),
                 ));
             }
             Ok(WesTaskListResponse {
@@ -487,11 +503,19 @@ pub async fn get_task_wes(
                 &cp,
                 Some(&checkpoint_path),
             );
+            let (state, note) = service::task_state_with_evidence(
+                statuses.get(&task_for_closure).cloned(),
+                &cp,
+                &task_for_closure,
+                &run_status,
+            );
             Ok(Some(service::build_task_log(
                 &task_for_closure,
                 record,
                 sidecar_workdir.as_deref(),
-                service::task_state(statuses.get(&task_for_closure).cloned()),
+                state,
+                note,
+                service::record_is_preserved(&cp, &task_for_closure),
             )))
         },
     )
