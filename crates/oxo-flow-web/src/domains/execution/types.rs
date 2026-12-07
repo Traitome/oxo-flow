@@ -571,6 +571,52 @@ pub struct RetryResponse {
     pub note: Option<String>,
 }
 
+/// Optional body of `POST /api/runs/{id}/pause` — a free-text reason
+/// recorded in the audit/event payload (default `user_request`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct PauseRunRequest {
+    pub reason: Option<String>,
+}
+
+/// Optional body of `POST /api/runs/{id}/resume`. A paused run continues in
+/// place, so a non-null `from_rule` is rejected with `400 UNSUPPORTED_FIELD`
+/// (cancel and retry to re-execute from a rule).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ResumeRunRequest {
+    pub from_rule: Option<String>,
+}
+
+/// Body of `POST /api/runs/{id}/retry`. `from_rule` re-executes that rule
+/// and its transitive dependents; `skip_succeeded` (default `true`) reuses
+/// completed rules outside that closure.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RetryRunRequest {
+    pub from_rule: Option<String>,
+    pub skip_succeeded: Option<bool>,
+}
+
+/// Body of `POST /api/runs/{id}/resume-checkpoint`. `max_jobs` is the
+/// engine's `-j` for the resumed run (default `1`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ResumeCheckpointRequest {
+    pub max_jobs: Option<u64>,
+}
+
+/// Body of `POST /api/runs/{id}/report/ask`. The question is answered from
+/// the deterministic run report (default `what are the results`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ReportAskRequest {
+    pub question: Option<String>,
+}
+
+/// Body of `POST /api/runs/{id}/report/visualize`. `type` selects the chart
+/// (default `volcano`); unknown values answer `400 INVALID_CHART_TYPE`.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ReportVisualizeRequest {
+    #[serde(rename = "type")]
+    pub chart_type: Option<String>,
+}
+
 /// Body of `POST /api/runs/{id}/apply-repair` (issue #1302): the reviewed
 /// repair document — a WHOLE `.oxoflow` workflow in the exact shape the CLI's
 /// verified-repair path writes (`apply_fix`). The web layer never writes the

@@ -308,9 +308,16 @@ pub async fn translate(
 )]
 /// POST /api/ai/translate?stream=true — SSE streaming response.
 ///
-/// Streams progress events: intent → data → match → generate → validate → done.
-/// Each event has `type` and `data` fields. The final event contains the full
-/// TranslateResponse as JSON.
+/// Streams named SSE events (`event:` field plus a JSON `data:` payload):
+/// - `progress` with `{step, message, ...}` for the `intent`, `match`,
+///   `generate`, and `validate` steps;
+/// - `done` carrying the full `TranslateResponse` as JSON (or `{}` after an
+///   error);
+/// - `error` carrying the structured `{code, message, detail, suggestion}`
+///   envelope when the intent is empty or generation fails.
+///
+/// An error always terminates with `done`, so an SSE client can branch on
+/// the envelope `code` and never hangs waiting for a terminal event.
 pub async fn translate_sse(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<TranslateRequest>,
@@ -1063,7 +1070,7 @@ pub async fn get_server_ai_config(
     put,
     path = "/api/ai/config/server",
     tag = "ai",
-    request_body = serde_json::Value,
+    request_body = AiConfigRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 403, description = "Error", body = ApiError),
@@ -1072,7 +1079,7 @@ pub async fn get_server_ai_config(
 /// PUT /api/ai/config/server
 pub async fn update_server_ai_config(
     authenticated: Option<Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<AiConfigRequest>,
 ) -> ApiResult<serde_json::Value> {
     let user = resolve(authenticated.as_ref());
     require_ai_admin(&user)?;
@@ -1088,14 +1095,14 @@ pub async fn update_server_ai_config(
         .map_err(|e| ai_db_error("loading server AI provider config", e))?;
 
     let provider = req
-        .get("provider")
-        .and_then(|v| v.as_str())
+        .provider
+        .as_deref()
         .unwrap_or("disabled")
         .trim()
         .to_ascii_lowercase();
-    let api_url = req.get("api_url").and_then(|v| v.as_str()).unwrap_or("");
-    let model = req.get("model").and_then(|v| v.as_str()).unwrap_or("");
-    let api_key = req.get("api_key").and_then(|v| v.as_str()).unwrap_or("");
+    let api_url = req.api_url.as_deref().unwrap_or("");
+    let model = req.model.as_deref().unwrap_or("");
+    let api_key = req.api_key.as_deref().unwrap_or("");
     crate::ai_provider::validate_provider_kind(&provider).map_err(|error| {
         err(
             StatusCode::BAD_REQUEST,
@@ -1339,7 +1346,7 @@ pub async fn get_user_ai_config(
     put,
     path = "/api/ai/config/user",
     tag = "ai",
-    request_body = serde_json::Value,
+    request_body = UserAiConfigRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -1348,7 +1355,7 @@ pub async fn get_user_ai_config(
 /// PUT /api/ai/config/user
 pub async fn update_user_ai_config(
     authenticated: Option<Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<UserAiConfigRequest>,
 ) -> ApiResult<serde_json::Value> {
     let user = resolve(authenticated.as_ref());
     // Same contract as the server tier: persist the row (Settings stays
@@ -1358,14 +1365,14 @@ pub async fn update_user_ai_config(
     let backend = get_backend()?;
 
     let provider = req
-        .get("provider")
-        .and_then(|v| v.as_str())
+        .provider
+        .as_deref()
         .unwrap_or("disabled")
         .trim()
         .to_ascii_lowercase();
-    let api_url = req.get("api_url").and_then(|v| v.as_str()).unwrap_or("");
-    let model = req.get("model").and_then(|v| v.as_str()).unwrap_or("");
-    let api_key = req.get("api_key").and_then(|v| v.as_str()).unwrap_or("");
+    let api_url = req.api_url.as_deref().unwrap_or("");
+    let model = req.model.as_deref().unwrap_or("");
+    let api_key = req.api_key.as_deref().unwrap_or("");
     crate::ai_provider::validate_provider_kind(&provider).map_err(|error| {
         err(
             StatusCode::BAD_REQUEST,
@@ -1379,22 +1386,10 @@ pub async fn update_user_ai_config(
     let request_key = api_key.trim();
     let request_key_blank = request_key.is_empty();
     let stored_api_key = crate::infra::crypto::seal(request_key);
-    let search_enabled = req
-        .get("search_enabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let monitor_enabled = req
-        .get("monitor_enabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let auto_retry_enabled = req
-        .get("auto_retry_enabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let max_correction_rounds = req
-        .get("max_correction_rounds")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(3);
+    let search_enabled = req.search_enabled.unwrap_or(true);
+    let monitor_enabled = req.monitor_enabled.unwrap_or(true);
+    let auto_retry_enabled = req.auto_retry_enabled.unwrap_or(false);
+    let max_correction_rounds = req.max_correction_rounds.unwrap_or(3);
     let now = chrono::Utc::now().to_rfc3339();
     let row = models::AiProviderConfigRow {
         id: uuid::Uuid::new_v4().to_string(),

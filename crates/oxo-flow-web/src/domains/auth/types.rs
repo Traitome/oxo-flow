@@ -39,6 +39,21 @@ pub struct CreateUserRequest {
     pub password: Option<String>,
 }
 
+/// Body of `POST /api/auth/keys`: a human label for the new machine
+/// credential (1–64 characters after trimming; default `unnamed`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CreateApiKeyRequest {
+    pub name: Option<String>,
+}
+
+/// Body of `POST /api/license/upload`: the license blob (bounded to
+/// 64 KiB). The raw blob is never persisted — only its size and SHA-256
+/// travel into audit metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LicenseUploadRequest {
+    pub license_data: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct LicenseResponse {
     pub valid: bool,

@@ -181,6 +181,23 @@ pub struct ReferenceResponse {
     pub download_commands: Vec<String>,
 }
 
+/// Body of `PUT /api/webhook`. Every field is optional: `enabled` defaults
+/// to `false`, `url` to `""`, `events` to both terminal events, and an
+/// omitted `signature_scheme` preserves the stored one (new rows use
+/// `hmac-sha256`). A blank `secret` keeps the stored signing secret.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WebhookConfigRequest {
+    pub enabled: Option<bool>,
+    pub url: Option<String>,
+    pub secret: Option<String>,
+    pub events: Option<Vec<String>>,
+    /// `hmac-sha256` or `sha256-keyed`. Deliberately untyped at the serde
+    /// layer so a non-string value keeps the documented `400
+    /// INVALID_SIGNATURE_SCHEME` answer instead of becoming a generic body
+    /// error.
+    pub signature_scheme: Option<serde_json::Value>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

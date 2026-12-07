@@ -230,7 +230,7 @@ pub async fn parse_pipeline(ApiJson(req): ApiJson<ParseRequest>) -> ApiResult<Pa
     post,
     path = "/api/pipelines/validate",
     tag = "workflow",
-    request_body = serde_json::Value,
+    request_body = ValidatePipelineRequest,
     responses(
         (status = 200, description = "Success", body = ValidateResponse),
         (status = 400, description = "Error", body = ApiError),
@@ -238,28 +238,27 @@ pub async fn parse_pipeline(ApiJson(req): ApiJson<ParseRequest>) -> ApiResult<Pa
 )]
 /// POST /api/pipelines/validate
 ///
-/// Accepts TOML content directly so the endpoint is self-contained.
+/// Accepts TOML content directly so the endpoint is self-contained. The
+/// request reads `toml_content` and the optional workspace-relative
+/// `base_dir`; a `pipeline_id` is not resolved here.
 pub async fn validate_pipeline(
     authenticated: Option<Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<ValidatePipelineRequest>,
 ) -> ApiResult<ValidateResponse> {
     let user = resolve(authenticated.as_ref());
-    let toml = req
-        .get("toml_content")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "MISSING_FIELD",
-                "toml_content is required".into(),
-            )
-        })?;
+    let toml = req.toml_content.as_deref().ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "MISSING_FIELD",
+            "toml_content is required".into(),
+        )
+    })?;
     // Missing-input existence checks resolve against the caller's base_dir
     // (issue #81 parity: the CLI checks against the workflow's directory).
     // Sandbox (#521): base_dir must be relative (no `..`) and resolves
     // inside the acting user's workspace — an arbitrary base_dir turned the
     // missing-input checks into a directory-existence oracle.
-    let base_dir = match req.get("base_dir").and_then(|v| v.as_str()) {
+    let base_dir = match req.base_dir.as_deref() {
         Some(raw) => Some(
             crate::workspace::resolve_user_scoped_path(&user.id, raw)
                 .map_err(|e| err(StatusCode::BAD_REQUEST, "INVALID_BASE_DIR", e))?,
@@ -275,7 +274,7 @@ pub async fn validate_pipeline(
     post,
     path = "/api/pipelines/prepare",
     tag = "workflow",
-    request_body = serde_json::Value,
+    request_body = PreparePipelineRequest,
     responses(
         (status = 200, description = "Success", body = PrepareResponse),
         (status = 400, description = "Error", body = ApiError),
@@ -283,26 +282,17 @@ pub async fn validate_pipeline(
 )]
 /// POST /api/pipelines/prepare
 pub async fn prepare_pipeline(
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<PreparePipelineRequest>,
 ) -> ApiResult<PrepareResponse> {
-    let toml = req
-        .get("toml_content")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "MISSING_FIELD",
-                "toml_content is required".into(),
-            )
-        })?;
-    let resolve = req
-        .get("resolve_wildcards")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let apply = req
-        .get("apply_defaults")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+    let toml = req.toml_content.as_deref().ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "MISSING_FIELD",
+            "toml_content is required".into(),
+        )
+    })?;
+    let resolve = req.resolve_wildcards.unwrap_or(true);
+    let apply = req.apply_defaults.unwrap_or(true);
     service::prepare_pipeline(toml, resolve, apply)
         .map(Json)
         .map_err(|e| err(StatusCode::BAD_REQUEST, "PREPARE_ERROR", e))
@@ -312,24 +302,23 @@ pub async fn prepare_pipeline(
     post,
     path = "/api/pipelines/dag",
     tag = "workflow",
-    request_body = serde_json::Value,
+    request_body = DagRequest,
     responses(
         (status = 200, description = "Success", body = DagJsonResponse),
         (status = 400, description = "Error", body = ApiError),
     )
 )]
 /// POST /api/pipelines/dag
-pub async fn build_dag(ApiJson(req): ApiJson<serde_json::Value>) -> ApiResult<DagJsonResponse> {
-    let toml = req
-        .get("toml_content")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "MISSING_FIELD",
-                "toml_content is required".into(),
-            )
-        })?;
+///
+/// Reads the inline `toml_content`; a `pipeline_id` is not resolved here.
+pub async fn build_dag(ApiJson(req): ApiJson<DagRequest>) -> ApiResult<DagJsonResponse> {
+    let toml = req.toml_content.as_deref().ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "MISSING_FIELD",
+            "toml_content is required".into(),
+        )
+    })?;
     service::build_dag(toml)
         .map(Json)
         .map_err(|e| err(StatusCode::BAD_REQUEST, "DAG_ERROR", e))
@@ -563,7 +552,7 @@ pub async fn search_pipelines(
     post,
     path = "/api/pipelines",
     tag = "workflow",
-    request_body = serde_json::Value,
+    request_body = SavePipelineRequest,
     responses(
         (status = 200, description = "Success", body = Pipeline),
         (status = 400, description = "Error", body = ApiError),
@@ -575,7 +564,7 @@ pub async fn search_pipelines(
 /// the new pipeline (issue #1136).
 pub async fn save_pipeline(
     authenticated: Option<axum::Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<SavePipelineRequest>,
 ) -> PipelineResult {
     let user = crate::domains::auth::current_user::resolve(authenticated.as_ref());
     crate::domains::auth::current_user::require_role_outside_personal(
@@ -583,24 +572,15 @@ pub async fn save_pipeline(
         "user",
         "Viewer role is read-only — the user role (or admin) is required to modify pipelines",
     )?;
-    let toml_content = req
-        .get("toml_content")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "MISSING",
-                "toml_content required".into(),
-            )
-        })?;
-    let name = req
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("untitled");
-    let visibility = req
-        .get("visibility")
-        .and_then(|v| v.as_str())
-        .unwrap_or("private");
+    let toml_content = req.toml_content.as_deref().ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "MISSING",
+            "toml_content required".into(),
+        )
+    })?;
+    let name = req.name.as_deref().unwrap_or("untitled");
+    let visibility = req.visibility.as_deref().unwrap_or("private");
     if !matches!(visibility, "private" | "workspace" | "link") {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -760,7 +740,7 @@ pub async fn get_pipeline(
     put,
     path = "/api/pipelines/{id}",
     tag = "workflow",
-    request_body = serde_json::Value,
+    request_body = UpdatePipelineRequest,
     responses(
         (status = 200, description = "Success (ETag carries the new revision)", body = Pipeline),
         (status = 400, description = "Malformed If-Match (INVALID_IF_MATCH)", body = ApiError),
@@ -782,7 +762,7 @@ pub async fn update_pipeline(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<UpdatePipelineRequest>,
 ) -> PipelineResult {
     let user = resolve(authenticated.as_ref());
     crate::domains::auth::current_user::require_role_outside_personal(
@@ -816,21 +796,14 @@ pub async fn update_pipeline(
         ));
     }
 
-    let name = req
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&existing.name)
-        .to_string();
+    let has_toml = req.toml_content.is_some();
+    let name = req.name.unwrap_or_else(|| existing.name.clone());
     let toml_content = req
-        .get("toml_content")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&existing.toml_content)
-        .to_string();
+        .toml_content
+        .unwrap_or_else(|| existing.toml_content.clone());
     let visibility = req
-        .get("visibility")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&existing.visibility)
-        .to_string();
+        .visibility
+        .unwrap_or_else(|| existing.visibility.clone());
     if !matches!(visibility.as_str(), "private" | "workspace" | "link") {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -844,8 +817,8 @@ pub async fn update_pipeline(
     // mask an unrunnable definition. Content-bearing updates re-derive the
     // version from the new TOML so the stored column tracks `[workflow]`
     // version (issue #907 P2-5); renames keep the existing version.
-    let parsed = match req.get("toml_content").and_then(|v| v.as_str()) {
-        Some(_) => Some(
+    let parsed = if has_toml {
+        Some(
             oxo_flow_core::WorkflowConfig::parse(&toml_content).map_err(|e| {
                 err(
                     StatusCode::BAD_REQUEST,
@@ -853,8 +826,9 @@ pub async fn update_pipeline(
                     format!("toml_content is not a valid workflow: {e}"),
                 )
             })?,
-        ),
-        None => None,
+        )
+    } else {
+        None
     };
     let rules_count = match &parsed {
         Some(wf) => wf.rules.len() as i64,
@@ -1068,7 +1042,7 @@ pub async fn get_template(Path(id): Path<String>) -> ApiResult<Template> {
     post,
     path = "/api/templates",
     tag = "templates",
-    request_body = serde_json::Value,
+    request_body = SaveTemplateRequest,
     responses(
         (status = 200, description = "Success", body = Template),
         (status = 400, description = "Error", body = ApiError),
@@ -1077,7 +1051,7 @@ pub async fn get_template(Path(id): Path<String>) -> ApiResult<Template> {
 /// POST /api/templates
 pub async fn save_template(
     authenticated: Option<Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<SaveTemplateRequest>,
 ) -> ApiResult<Template> {
     let user = resolve(authenticated.as_ref());
     crate::domains::auth::current_user::require_role_outside_personal(
@@ -1087,41 +1061,21 @@ pub async fn save_template(
     )?;
 
     let name = req
-        .get("name")
-        .and_then(|v| v.as_str())
+        .name
+        .as_deref()
         .ok_or_else(|| err(StatusCode::BAD_REQUEST, "MISSING", "name required".into()))?;
-    let category = req
-        .get("category")
-        .and_then(|v| v.as_str())
-        .unwrap_or("general");
-    let description = req
-        .get("description")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let toml_content = req
-        .get("toml_content")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "MISSING",
-                "toml_content required".into(),
-            )
-        })?;
-    let tags: Vec<String> = req
-        .get("tags")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    let template_id = req.get("id").and_then(|v| v.as_str()).unwrap_or("");
-    let is_system = req
-        .get("is_system")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let category = req.category.as_deref().unwrap_or("general");
+    let description = req.description.as_deref().unwrap_or("");
+    let toml_content = req.toml_content.as_deref().ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "MISSING",
+            "toml_content required".into(),
+        )
+    })?;
+    let tags: Vec<String> = req.tags.unwrap_or_default();
+    let template_id = req.id.as_deref().unwrap_or("");
+    let is_system = req.is_system.unwrap_or(false);
     // System templates are shared resources — only admins may create or
     // promote them (issue #81 template-DELETE-auth companion fix).
     if is_system && !user.is_admin() {
@@ -1342,7 +1296,7 @@ pub async fn validate_plugin(
     post,
     path = "/api/data/perceive",
     tag = "data",
-    request_body = serde_json::Value,
+    request_body = PerceiveDataRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -1351,7 +1305,7 @@ pub async fn validate_plugin(
 /// POST /api/data/perceive
 pub async fn perceive_data(
     authenticated: Option<Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<PerceiveDataRequest>,
 ) -> ApiResult<serde_json::Value> {
     use crate::domains::ai::agents::data_agent;
 
@@ -1359,14 +1313,8 @@ pub async fn perceive_data(
     let scope = crate::workspace::user_root(&user.id)
         .map_err(|e| err(StatusCode::BAD_REQUEST, "DATA_ERROR", e.to_string()))?;
 
-    let paths = req.get("paths").and_then(|v| v.as_array()).map(|a| {
-        a.iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect::<Vec<_>>()
-    });
-    let description = req
-        .get("description")
-        .and_then(|v| v.as_str().map(String::from));
+    let paths = req.paths;
+    let description = req.description;
 
     // Paths are scanned through the shared scanner and fail closed: a
     // nonexistent/unreadable path or a glob matching nothing answers a
@@ -1519,7 +1467,7 @@ pub async fn reference_status() -> ApiResult<serde_json::Value> {
     post,
     path = "/api/data/samplesheet/parse",
     tag = "data",
-    request_body = serde_json::Value,
+    request_body = ParseSamplesheetRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -1527,9 +1475,9 @@ pub async fn reference_status() -> ApiResult<serde_json::Value> {
 )]
 /// POST /api/data/samplesheet/parse
 pub async fn parse_samplesheet(
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<ParseSamplesheetRequest>,
 ) -> ApiResult<serde_json::Value> {
-    let content = req.get("content").and_then(|v| v.as_str()).unwrap_or("");
+    let content = req.content.as_deref().unwrap_or("");
     // Audit F6: the parser used to split only on ',' (a TSV silently became
     // one column per row) and answer 200 with `format: "unknown"` for a
     // malformed sheet. It now detects CSV vs TSV and fails closed.
@@ -1607,12 +1555,19 @@ pub async fn list_revisions(
     get,
     path = "/api/pipelines/{id}/revisions/{rev}",
     tag = "workflow",
+    params(
+        ("id" = String, Path, description = "Pipeline id"),
+        ("rev" = String, Path, description = "Revision id (the snapshot UUID from the revisions list), not an ordinal"),
+    ),
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 404, description = "Error", body = ApiError),
     )
 )]
 /// GET /api/pipelines/{id}/revisions/{rev} — one snapshot's full TOML.
+///
+/// `rev` is the snapshot's UUID (`id` in the revisions list), not an
+/// ordinal: `GET /revisions/1` is a 404, not the first snapshot.
 pub async fn get_revision(
     authenticated: Option<Extension<CurrentUser>>,
     Path((id, rev)): Path<(String, String)>,
@@ -1663,7 +1618,7 @@ pub async fn get_revision(
     post,
     path = "/api/pipelines/{id}/rollback",
     tag = "workflow",
-    request_body = serde_json::Value,
+    request_body = RollbackPipelineRequest,
     responses(
         (status = 200, description = "Success (ETag carries the new revision)", body = Pipeline),
         (status = 400, description = "Unparsable revision / malformed If-Match", body = ApiError),
@@ -1685,7 +1640,7 @@ pub async fn rollback_pipeline(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<RollbackPipelineRequest>,
 ) -> PipelineResult {
     let user = resolve(authenticated.as_ref());
     crate::domains::auth::current_user::require_role_outside_personal(
@@ -1715,16 +1670,13 @@ pub async fn rollback_pipeline(
         ));
     }
 
-    let revision_id = req
-        .get("revision_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "MISSING",
-                "revision_id required".into(),
-            )
-        })?;
+    let revision_id = req.revision_id.as_deref().ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "MISSING",
+            "revision_id required".into(),
+        )
+    })?;
     let rev_row = backend
         .get_pipeline_revision(&id, revision_id)
         .await

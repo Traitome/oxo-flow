@@ -796,6 +796,272 @@ fn representative_write_routes_document_request_bodies() {
     }
 }
 
+/// JSON request bodies that are allowed to stay free-form (`{}` schema).
+///
+/// Empty by design after audit batch B: every body-parsing operation names a
+/// typed `ToSchema` struct, so generated clients see the accepted fields.
+/// Adding an entry here is a deliberate contract decision and needs a
+/// written justification next to it.
+const FREE_FORM_JSON_BODIES: &[(&str, &str)] = &[];
+
+/// The first component `$ref` in a schema, following the composition
+/// wrappers utoipa emits: `oneOf`/`anyOf` for an optional body
+/// (`Option<T>` → `oneOf [$ref T, null]`) and `allOf` for flattened structs.
+fn first_schema_ref(schema: &serde_json::Value) -> Option<&str> {
+    if let Some(name) = schema.get("$ref").and_then(serde_json::Value::as_str) {
+        return Some(name);
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(parts) = schema.get(key).and_then(serde_json::Value::as_array) {
+            for part in parts {
+                if let Some(name) = first_schema_ref(part) {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether a schema documents at least one property, resolving `$ref` and
+/// composition wrappers (`oneOf` optional bodies, `allOf` flattened structs).
+fn documented_properties<'a>(
+    spec: &'a serde_json::Value,
+    schema: &'a serde_json::Value,
+) -> Option<&'a serde_json::Map<String, serde_json::Value>> {
+    if let Some(ref_name) = schema.get("$ref").and_then(serde_json::Value::as_str) {
+        let name = ref_name.rsplit('/').next()?;
+        return documented_properties(spec, &spec["components"]["schemas"][name]);
+    }
+    if let Some(properties) = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        && !properties.is_empty()
+    {
+        return Some(properties);
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(parts) = schema.get(key).and_then(serde_json::Value::as_array) {
+            for part in parts {
+                if let Some(properties) = documented_properties(spec, part) {
+                    return Some(properties);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Audit batch B: an operation that declares an `application/json` request
+/// body must document a NON-EMPTY schema — a `$ref` to a component with
+/// properties, or an inline object with properties. The previous gate only
+/// checked that `requestBody` existed, so nineteen operations advertised
+/// `{}` while parsing arbitrary `serde_json::Value` payloads.
+#[test]
+fn every_json_request_body_declares_a_non_empty_schema() {
+    let spec: serde_json::Value = serde_json::from_str(&oxo_flow_web::openapi::spec_json("hpc"))
+        .expect("generated spec must parse as JSON");
+    let paths = spec["paths"].as_object().expect("paths object");
+    let methods = [
+        "get", "put", "post", "delete", "patch", "options", "head", "trace",
+    ];
+
+    let mut offenders = Vec::new();
+    let mut checked = 0usize;
+    for (path, item) in paths {
+        for method in methods {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            let Some(schema) = operation
+                .get("requestBody")
+                .and_then(|body| body.get("content"))
+                .and_then(|content| content.get("application/json"))
+                .map(|media| &media["schema"])
+            else {
+                continue;
+            };
+            if FREE_FORM_JSON_BODIES.contains(&(path.as_str(), method)) {
+                continue;
+            }
+            checked += 1;
+            if documented_properties(&spec, schema).is_none() {
+                offenders.push(format!(
+                    "{method_upper} {path}: request body schema documents no properties: {schema}",
+                    method_upper = method.to_uppercase()
+                ));
+            }
+        }
+    }
+    assert!(
+        checked >= 20,
+        "expected at least 20 JSON request bodies in the spec, checked {checked}"
+    );
+    assert!(
+        offenders.is_empty(),
+        "JSON request bodies without a documented schema:\n  {}",
+        offenders.join("\n  ")
+    );
+}
+
+/// Audit batch B, per-operation pin: each operation that previously parsed an
+/// untyped `serde_json::Value` now references its typed request schema, and
+/// that component documents its fields (the last tuple element names one the
+/// handler actually reads).
+#[test]
+fn previously_untyped_request_bodies_now_name_their_schema() {
+    let spec: serde_json::Value = serde_json::from_str(&oxo_flow_web::openapi::spec_json("hpc"))
+        .expect("generated spec must parse as JSON");
+
+    let cases = [
+        (
+            "put",
+            "/api/ai/config/server",
+            "AiConfigRequest",
+            "provider",
+        ),
+        (
+            "put",
+            "/api/ai/config/user",
+            "UserAiConfigRequest",
+            "provider",
+        ),
+        ("post", "/api/auth/keys", "CreateApiKeyRequest", "name"),
+        ("post", "/api/data/perceive", "PerceiveDataRequest", "paths"),
+        (
+            "post",
+            "/api/data/samplesheet/parse",
+            "ParseSamplesheetRequest",
+            "content",
+        ),
+        (
+            "post",
+            "/api/pipelines",
+            "SavePipelineRequest",
+            "toml_content",
+        ),
+        ("post", "/api/pipelines/dag", "DagRequest", "toml_content"),
+        (
+            "post",
+            "/api/pipelines/prepare",
+            "PreparePipelineRequest",
+            "resolve_wildcards",
+        ),
+        (
+            "post",
+            "/api/pipelines/validate",
+            "ValidatePipelineRequest",
+            "base_dir",
+        ),
+        (
+            "put",
+            "/api/pipelines/{id}",
+            "UpdatePipelineRequest",
+            "visibility",
+        ),
+        (
+            "post",
+            "/api/pipelines/{id}/rollback",
+            "RollbackPipelineRequest",
+            "revision_id",
+        ),
+        ("post", "/api/runs/{id}/pause", "PauseRunRequest", "reason"),
+        (
+            "post",
+            "/api/runs/{id}/report/ask",
+            "ReportAskRequest",
+            "question",
+        ),
+        (
+            "post",
+            "/api/runs/{id}/report/visualize",
+            "ReportVisualizeRequest",
+            "type",
+        ),
+        (
+            "post",
+            "/api/runs/{id}/resume",
+            "ResumeRunRequest",
+            "from_rule",
+        ),
+        (
+            "post",
+            "/api/runs/{id}/resume-checkpoint",
+            "ResumeCheckpointRequest",
+            "max_jobs",
+        ),
+        (
+            "post",
+            "/api/runs/{id}/retry",
+            "RetryRunRequest",
+            "skip_succeeded",
+        ),
+        ("post", "/api/templates", "SaveTemplateRequest", "is_system"),
+        (
+            "put",
+            "/api/webhook",
+            "WebhookConfigRequest",
+            "signature_scheme",
+        ),
+        (
+            "post",
+            "/api/license/upload",
+            "LicenseUploadRequest",
+            "license_data",
+        ),
+    ];
+
+    for (method, path, expected_schema, field) in cases {
+        let operation = &spec["paths"][path][method];
+        let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+        let ref_name = first_schema_ref(schema).unwrap_or_else(|| {
+            panic!(
+                "{method_upper} {path} must $ref its typed request body, got {schema}",
+                method_upper = method.to_uppercase()
+            )
+        });
+        assert!(
+            ref_name.ends_with(expected_schema),
+            "{method_upper} {path} must reference {expected_schema}, got {ref_name}",
+            method_upper = method.to_uppercase()
+        );
+        let component = &spec["components"]["schemas"][expected_schema];
+        let properties = documented_properties(&spec, component).unwrap_or_else(|| {
+            panic!(
+                "{method_upper} {path}: {expected_schema} documents no properties: {component}",
+                method_upper = method.to_uppercase()
+            )
+        });
+        assert!(
+            properties.get(field).is_some(),
+            "{method_upper} {path}: {expected_schema}.{field} must be documented: {component}",
+            method_upper = method.to_uppercase()
+        );
+    }
+}
+
+/// Audit batch B: `{rev}` is a snapshot UUID, not an ordinal. The OpenAPI
+/// parameter description must say so (a client that sends `1` gets a 404).
+#[test]
+fn revision_path_param_is_documented_as_a_uuid() {
+    let spec: serde_json::Value = serde_json::from_str(&oxo_flow_web::openapi::spec_json("hpc"))
+        .expect("generated spec must parse as JSON");
+
+    let params = spec["paths"]["/api/pipelines/{id}/revisions/{rev}"]["get"]["parameters"]
+        .as_array()
+        .expect("GET /revisions/{rev} must document its path parameters");
+    let rev = params
+        .iter()
+        .find(|param| param["name"] == "rev")
+        .unwrap_or_else(|| panic!("missing rev path parameter: {params:?}"));
+    assert_eq!(rev["in"], "path", "{rev}");
+    let description = rev["description"].as_str().unwrap_or_default();
+    assert!(
+        description.contains("UUID") && description.contains("not an ordinal"),
+        "rev must be documented as a snapshot UUID, got {description:?}"
+    );
+}
+
 /// #914 review NIT: POST /api/events/ticket must document its response body
 /// (TicketResponse), not just an untyped 200 JSON blob.
 #[test]
