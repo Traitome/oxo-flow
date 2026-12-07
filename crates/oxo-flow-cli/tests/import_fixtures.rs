@@ -290,7 +290,7 @@ fn assert_fixture_invariants(file_name: &str, toml: &str, config: &WorkflowConfi
             "grep -c",
         ],
         "nfcore_hpc_modules.ok.nf" => &[
-            r#"environment = { modules = ["bedtools/2.31.1"] }"#,
+            r#"environment = { modules = ["samtools/1.19", "bedtools/2.31.1"] }"#,
             r#"partition = "short""#,
             "scratch = true",
             r#"memory = "6G""#,

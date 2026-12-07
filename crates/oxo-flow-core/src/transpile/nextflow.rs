@@ -918,12 +918,20 @@ fn parse_directive(
                     format!("`module {rest}` is empty or dynamic"),
                 ));
             }
-            proc.modules = value
+            // Every `module` directive contributes to the rule's environment
+            // (issue #1543): the previous assignment kept only the LAST
+            // directive and silently dropped the rest. Declaration order is
+            // preserved for the emitted list; exact duplicates are collapsed
+            // (a repeated directive is one module, not two).
+            for module in value
                 .split([',', ' '])
                 .map(str::trim)
                 .filter(|module| !module.is_empty())
-                .map(str::to_string)
-                .collect();
+            {
+                if !proc.modules.iter().any(|existing| existing == module) {
+                    proc.modules.push(module.to_string());
+                }
+            }
         }
         "env" => parse_env_directive(rest, process, line, proc)?,
         "scratch" => {
@@ -3101,6 +3109,32 @@ workflow { PAIR(Channel.fromPath("data/*_R1.fastq.gz")) }
         assert!(
             message.contains("declares 2 path input(s)") && message.contains("1 channel argument"),
             "the error must spell out the mismatch: {message}"
+        );
+    }
+
+    /// Issue #1543: every `module` directive is part of the rule's
+    /// environment. The importer used to REPLACE the list on each directive,
+    /// silently keeping only the last module of a normal multi-module HPC
+    /// process.
+    #[test]
+    fn multiple_module_directives_accumulate_in_declaration_order() {
+        let nf = r#"
+process P {
+    module 'samtools/1.19'
+    module 'bedtools/2.31.1'
+    module 'samtools/1.19'
+    input: path x
+    output: "${x}.bam"
+    script: "run $x"
+}
+workflow { P(Channel.fromPath("data/*.txt")) }
+"#;
+        let toml = transpile_nextflow(nf).expect("multiple module directives must accumulate");
+        let config = WorkflowConfig::parse(&toml).expect("valid workflow");
+        assert_eq!(
+            config.rules[0].environment.modules,
+            vec!["samtools/1.19".to_string(), "bedtools/2.31.1".to_string()],
+            "declaration order is preserved and exact duplicates collapse"
         );
     }
 

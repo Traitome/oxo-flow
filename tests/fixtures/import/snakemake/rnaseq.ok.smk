@@ -10,7 +10,7 @@ rule trim:
     threads: 4
     resources:
         mem_mb=8000,
-        runtime="2h"
+        runtime=7200
     conda:
         "envs/trimmomatic.yaml"
     log:

@@ -95,7 +95,7 @@ produces an unrunnable workflow, the import fails and no output file is written.
 | `temp(…)` / `protected(…)` / `ancient(…)` | `temporary` + `temp_output`, `protected_output`, `ancient` |
 | `touch(…)` | Treated as a plain output with a warning (the engine verifies declared outputs exist) |
 | `threads:` / `priority:` / `retries:` | Rule fields |
-| `resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb` | `resources` (exact MB; other resource keys are errors). Snakemake `runtime`/`time` values are integer **seconds**, so a bare integer imports as a duration: `runtime=120` → `time_limit = "120s"`; an explicitly unit-suffixed value (`"2h"`) passes through unchanged |
+| `resources: mem_mb, mem_gb, time/runtime, gpu, disk_mb` | `resources` (exact MB; other resource keys are errors). Snakemake `runtime`/`time` is an integer number of **seconds** (a Python int literal: `120`, `+120`, `1_000`), so it imports as a duration: `runtime=120` → `time_limit = "120s"`; a non-integer value (`-5`, `1.5`, `2h`) is a named resource error |
 | `conda:` / `container:` / `singularity:` / `envmodules:` | `environment`; container wins over conda (warning); combining `envmodules` with conda/container is an error |
 | `log:` / `benchmark:` | Rule `log` / `benchmark` fields; `{log}` / `{benchmark}` placeholders are translated |
 | `envvars:` | `envvars` — only explicit `NAME: <value>` assignments; names-only `envvars:` is an out-of-subset error (see below) |
@@ -111,7 +111,10 @@ per-rule `wildcard_constraints:`, `shadow:`, `group:`, `default_target:`,
 checkpoints-based dynamic input/output, names-only `envvars:` (bare names are
 an ambient existence assertion with no value; oxo-flow has no per-rule
 ambient passthrough — declare `NAME: <value>` explicitly, or list the name in
-`OXO_FLOW_ENV_PASSTHROUGH` on the oxo-flow side), unknown directives, unknown
+`OXO_FLOW_ENV_PASSTHROUGH` on the oxo-flow side), escaped `{{...}}` shell
+literals that collapse into an engine placeholder token (`{{input}}`,
+`{{params.x}}`, `{{log}}`, … — oxo-flow has no brace-escape mechanism, so the
+literal cannot be preserved), unknown directives, unknown
 resource keys, duplicate rule names, fan-in/mixed outputs (a wildcard input
 with no matching output wildcard, or wildcard inputs alongside a constant
 output that every instance would overwrite — use `expand_inputs` or
@@ -125,15 +128,20 @@ declared with `sample_pattern`, `[[sample_groups]]`, `[[pairs]]`, or
 
 A Snakemake `shell:` body is a Python format string, so doubled braces are
 escapes that collapse before the shell runs: `{{`/`}}` import as literal
-`{`/`}` (e.g. awk `BEGIN{{n=0}}` becomes `BEGIN{n=0}`), while single-brace
-Snakemake placeholders still become engine placeholders. The escape is
-consumed first, so `{{input}}` is literal `{input}` text and `{{{input}}}`
-is a literal `{`, the engine `{input}` placeholder, and a literal `}`. (A
-collapsed literal that happens to spell an engine placeholder is
-indistinguishable to the engine's renderer, which substitutes it at run
-time.) Brace text the importer does not recognize (bash `${VAR}`, brace
-expansion, awk `{print $1}`) passes through unchanged, as does a single
-unmatched `}`.
+`{`/`}` (e.g. awk `BEGIN{{n=0}}` becomes `BEGIN{n=0}` and `{{n++}}` becomes
+`{n++}`), while single-brace Snakemake placeholders still become engine
+placeholders. `{{{input}}}` becomes a literal `{`, the engine `{input}`
+placeholder, and a literal `}`, because the outer escapes do not form a
+token. An escaped literal that DOES collapse into an engine placeholder
+token (`{{input}}`, `{{output}}`, `{{params.x}}`, `{{config.k}}`,
+`{{values.v}}`, `{{meta.c}}`, `{{log}}`, `{{memory}}`, `{{chunks}}`, and
+the other engine-recognized forms) is a **hard error**: oxo-flow has no
+brace-escape mechanism, so the engine would substitute the collapsed text
+at render time and the imported workflow would execute a different command.
+Rewrite the shell so the escaped braces do not spell an engine placeholder,
+or hand-port the rule. Brace text the importer does not recognize
+(bash `${VAR}`, brace expansion, awk `{print $1}`) passes through
+unchanged, as does a single unmatched `}`.
 
 ## Nextflow wiring forms
 

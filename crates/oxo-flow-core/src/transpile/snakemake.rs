@@ -996,17 +996,55 @@ fn expand_pattern(mut inner: &str) -> Option<String> {
     Some(pattern.to_string())
 }
 
-/// Snakemake's `runtime` resource (and the `time` alias) is an integer
-/// number of SECONDS; oxo-flow wants a duration string. A bare integer is
-/// therefore normalized to `"<N>s"` (`runtime=120` → `"120s"`), which is
-/// what the engine validator accepts. A value that is already
-/// duration-shaped (`"2h"`, `"01:00:00"`) passes through unchanged, so an
-/// explicitly unit-suffixed resource is never double-suffixed.
-fn normalize_snakemake_time(value: &str) -> String {
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        format!("{value}s")
+/// Whether the collapsed literal `{inner}` is a token the engine recognizes
+/// as a placeholder (and therefore substitutes at render time).
+///
+/// Recognition is delegated to the engine's own scanner
+/// ([`crate::executor::placeholder_gate::stale_placeholders`]) so the
+/// importer cannot drift from what the E024 check and the execution-time
+/// gate consider engine syntax. That scanner's I/O namespace requires a
+/// selector, so the two bare renderer-substituted tokens (`{input}` /
+/// `{output}`) are checked with the engine's `contains_placeholder_token`
+/// helper — exactly the way the E024 output-surface scan closes the same gap.
+fn collapsed_literal_is_engine_placeholder(inner: &str) -> bool {
+    use crate::executor::placeholder_gate::{contains_placeholder_token, stale_placeholders};
+    let token = format!("{{{inner}}}");
+    !stale_placeholders(&token).is_empty()
+        || contains_placeholder_token(&token, "{input}")
+        || contains_placeholder_token(&token, "{output}")
+}
+
+/// Parse a Snakemake `runtime` resource value (the `time` alias is mapped
+/// the same way): Snakemake accepts a Python int literal number of SECONDS,
+/// so an optional leading `+` and `_` digit separators are accepted
+/// (`+120`, `1_000`). The engine wants a duration string, so the parsed
+/// integer is emitted as `"<N>s"`. Anything that is not a non-negative
+/// integer — `-5`, `1.5`, `2h`, arbitrary text — is a named resource error,
+/// never a value handed to the engine validator.
+fn normalize_snakemake_time(value: &str, line: usize) -> Result<String> {
+    let trimmed = value.trim();
+    let digits = trimmed.strip_prefix('+').unwrap_or(trimmed);
+    // Python int literals allow single underscores BETWEEN digits only.
+    let valid_shape = !digits.is_empty()
+        && !digits.starts_with('_')
+        && !digits.ends_with('_')
+        && !digits.contains("__")
+        && digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'_');
+    let seconds = if valid_shape {
+        digits.replace('_', "").parse::<u64>().ok()
     } else {
-        value.to_string()
+        None
+    };
+    match seconds {
+        Some(seconds) => Ok(format!("{seconds}s")),
+        None => Err(line_error(
+            line,
+            format!(
+                "resource `runtime`/`time` must be an integer number of seconds, got `{value}`"
+            ),
+        )),
     }
 }
 
@@ -1043,7 +1081,7 @@ fn parse_resources(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()>
                 })?;
                 rule.memory = Some(format!("{gb}G"));
             }
-            "time" | "runtime" => rule.time = Some(normalize_snakemake_time(value)),
+            "time" | "runtime" => rule.time = Some(normalize_snakemake_time(value, line)?),
             "gpu" => {
                 rule.gpu = Some(value.parse::<u32>().map_err(|_| {
                     line_error(
@@ -1105,8 +1143,10 @@ fn parse_envvars(text: &str, rule: &mut ParsedRule, line: usize) -> Result<()> {
                 ),
             ));
         };
-        rule.envvars
-            .insert(name.trim().to_string(), unquote(value.trim()).to_string());
+        rule.envvars.insert(
+            unquote(name.trim()).to_string(),
+            unquote(value.trim()).to_string(),
+        );
     }
     Ok(())
 }
@@ -1467,10 +1507,15 @@ fn quote_list(values: &[String]) -> String {
 /// literal text `{` and `}}` is the literal text `}`. The traversal below
 /// consumes those escapes FIRST, then maps single-brace Snakemake tokens, so
 /// `BEGIN{{n=0}}` reaches the shell as `BEGIN{n=0}` while `{input}` still
-/// becomes the engine's `{input}`. The ordering also resolves the nested
-/// forms correctly: `{{input}}` is literal `{input}` text (never a
-/// placeholder), and `{{{input}}}` is a literal `{`, the engine `{input}`
-/// placeholder, and a literal `}`.
+/// becomes the engine's `{input}`. The nested form `{{{input}}}` resolves to
+/// a literal `{`, the engine `{input}` placeholder, and a literal `}`.
+///
+/// An escaped literal that would collapse INTO an engine placeholder token
+/// (`{{input}}`, `{{params.x}}`, `{{log}}`, …) is refused: oxo-flow has no
+/// brace-escape mechanism, so the engine would substitute the collapsed text
+/// at render time and the imported workflow would run a different command.
+/// Recognition reuses the engine's own placeholder scanner, not a copied
+/// token list.
 ///
 /// Only recognized Snakemake namespaces are touched; bash `${VAR}`, brace
 /// expansion, awk `{print ...}` text, and a single unmatched `}` pass
@@ -1494,7 +1539,29 @@ fn translate_shell(rule: &ParsedRule) -> Result<String> {
     let mut index = 0usize;
     while index < shell.len() {
         let rest = &shell[index..];
-        if rest.starts_with("{{") {
+        if let Some(after) = rest.strip_prefix("{{") {
+            // A doubled brace is a Python-format escape that collapses to a
+            // literal brace BEFORE the shell runs. If the collapsed literal
+            // spells an engine placeholder token, the renderer substitutes
+            // it at run time — and oxo-flow has no brace-escape syntax to
+            // preserve the literal, so refuse rather than emit a workflow
+            // that executes a different command (or fails the
+            // strict_placeholders gate after a clean import).
+            if let Some(close) = after.find('}')
+                && collapsed_literal_is_engine_placeholder(&after[..close])
+            {
+                let inner = &after[..close];
+                return Err(line_error(
+                    rule.line,
+                    format!(
+                        "Snakemake shell literal braces `{{{{{inner}}}}}` collapse to the \
+                         oxo-flow placeholder `{{{inner}}}` — oxo-flow has no brace-escape \
+                         mechanism, so that literal cannot be preserved (the engine substitutes \
+                         `{{{inner}}}` at run time); rewrite the shell so the escaped braces do \
+                         not spell an engine placeholder, or hand-port this rule"
+                    ),
+                ));
+            }
             out.push('{');
             index += 2;
             continue;
@@ -1779,7 +1846,7 @@ rule qc:
     threads: 4
     resources:
         mem_mb=8000,
-        runtime="2h",
+        runtime=7200,
         gpu=1,
         disk_mb=1024
     log:
@@ -1815,7 +1882,7 @@ rule qc:
         assert_eq!(rule.name, "qc");
         assert_eq!(rule.resources.threads, 4);
         assert_eq!(rule.resources.memory.as_deref(), Some("8000M"));
-        assert_eq!(rule.resources.time_limit.as_deref(), Some("2h"));
+        assert_eq!(rule.resources.time_limit.as_deref(), Some("7200s"));
         assert_eq!(rule.resources.gpu, Some(1));
         assert_eq!(rule.resources.disk.as_deref(), Some("1024M"));
         assert_eq!(rule.log.as_deref(), Some("logs/{sample}.log"));
@@ -1828,12 +1895,19 @@ rule qc:
     }
 
     /// Snakemake `resources: runtime=N` / `time=N` is integer SECONDS. A
-    /// bare integer must become an engine duration (`"Ns"`); the emitted
-    /// workflow has to pass the engine's own validator (the defect in
-    /// #1544 was an emitted bare `time_limit '120'`).
+    /// Python int literal (optional `+`, `_` separators) must become an
+    /// engine duration (`"Ns"`); the emitted workflow has to pass the
+    /// engine's own validator (the defect in #1544 was an emitted bare
+    /// `time_limit '120'`). Non-integers are named resource errors.
     #[test]
     fn runtime_and_time_resources_are_seconds() {
-        for (directive, expected) in [("runtime=120", "120s"), ("time=90", "90s")] {
+        for (directive, expected) in [
+            ("runtime=120", "120s"),
+            ("time=90", "90s"),
+            ("runtime=+120", "120s"),
+            ("runtime=1_000", "1000s"),
+            ("runtime=+1_000", "1000s"),
+        ] {
             let source = format!(
                 "rule timed:\n    input:\n        \"raw/{{sample}}.fastq\"\n    output:\n        \"quant/{{sample}}.sf\"\n    resources:\n        {directive}\n    shell:\n        \"tool {{input}} > {{output}}\"\n"
             );
@@ -1849,6 +1923,55 @@ rule qc:
                 Some(expected)
             );
         }
+
+        for (directive, bad_value) in [
+            ("runtime=-5", "-5"),
+            ("runtime=1.5", "1.5"),
+            ("runtime=2h", "2h"),
+            ("time=abc", "abc"),
+            ("runtime=1__0", "1__0"),
+        ] {
+            let source = format!(
+                "rule timed:\n    input:\n        \"raw/{{sample}}.fastq\"\n    output:\n        \"quant/{{sample}}.sf\"\n    resources:\n        {directive}\n    shell:\n        \"tool {{input}} > {{output}}\"\n"
+            );
+            let error = transpile_snakemake(&source)
+                .expect_err("a non-integer runtime must be refused by name");
+            let message = error.to_string();
+            assert!(
+                message.contains("must be an integer number of seconds")
+                    && message.contains(bad_value),
+                "{directive} must produce a named resource error quoting `{bad_value}`: {message}"
+            );
+        }
+    }
+
+    /// `envvars:` assignment NAMES may be quoted (`"FOO": "bar"`); the
+    /// quotes belong to the source syntax, not to the variable name.
+    #[test]
+    fn quoted_envvar_names_are_unquoted() {
+        let source = r#"
+rule qc:
+    input:
+        "data/{sample}.bam"
+    output:
+        "qc/{sample}.stats.txt"
+    envvars:
+        "FOO": "bar"
+    shell:
+        "tool {input} > {output}"
+"#;
+        let toml = transpile_snakemake(source).expect("quoted envvar names must transpile");
+        let config = WorkflowConfig::parse(&toml).expect("valid workflow");
+        assert_eq!(
+            config.rules[0].envvars.get("FOO").map(String::as_str),
+            Some("bar")
+        );
+        assert!(
+            !config.rules[0]
+                .envvars
+                .keys()
+                .any(|name| name.contains('"'))
+        );
     }
 
     /// Snakemake `envvars:` takes BARE NAMES (ambient existence assertions).
@@ -1900,11 +2023,6 @@ rule qc:
             translated_shell_text("awk 'BEGIN{{n=0}} /^@/{{n++}} END{{print n}}'"),
             "awk 'BEGIN{n=0} /^@/{n++} END{print n}'"
         );
-        // `{{input}}` is literal text `{input}` — never a placeholder.
-        assert_eq!(
-            translated_shell_text("printf '{{input}}'"),
-            "printf '{input}'"
-        );
         // `{{{input}}}` is literal `{` + the engine `{input}` + literal `}`.
         assert_eq!(
             translated_shell_text("printf '{{{input}}}'"),
@@ -1918,6 +2036,39 @@ rule qc:
         );
         // A single unmatched `}` outside an escape keeps passing through.
         assert_eq!(translated_shell_text("echo }"), "echo }");
+
+        // A collapsed literal that spells an ENGINE placeholder cannot be
+        // preserved: the engine would substitute it at render time. Every
+        // engine-recognized form is refused by name (#1546 review).
+        for literal in [
+            "{{input}}",
+            "{{output}}",
+            "{{params.x}}",
+            "{{config.k}}",
+            "{{values.v}}",
+            "{{meta.c}}",
+            "{{log}}",
+            "{{memory}}",
+            "{{chunks}}",
+            "{{threads}}",
+        ] {
+            let shell = format!("echo {literal}");
+            let rule = ParsedRule {
+                shell: shell.clone(),
+                ..Default::default()
+            };
+            let error =
+                translate_shell(&rule).expect_err("a collapsed engine placeholder must be refused");
+            let message = error.to_string();
+            let inner = literal.trim_matches(|c| c == '{' || c == '}');
+            assert!(
+                message.contains("Snakemake shell literal braces")
+                    && message.contains(literal)
+                    && message.contains(&format!("{{{inner}}}"))
+                    && message.contains("hand-port"),
+                "the refusal for {literal} must name the construct and remediation: {message}"
+            );
+        }
     }
 
     #[test]

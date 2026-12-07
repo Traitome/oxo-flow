@@ -105,7 +105,8 @@ EXPECTED = {
         "edges": [["trim", "align"], ["align", "count"]],
         "rule_specs": {
             "trim": {
-                "threads": 4, "memory": "8000M", "time_limit": "2h",
+                # Snakemake runtime is integer SECONDS: source says 7200.
+                "threads": 4, "memory": "8000M", "time_limit": "7200s",
                 "environment": {"conda": "envs/trimmomatic.yaml"},
                 "input": ["data/{sample}_1.fastq.gz", "data/{sample}_2.fastq.gz"],
                 "output": ["trimmed/{sample}_1.fastq.gz", "trimmed/{sample}_2.fastq.gz"],
@@ -312,11 +313,11 @@ EXPECTED = {
         "rule_specs": {
             "bedtools_genomecov": {
                 "threads": 2, "memory": "6G", "time_limit": "12h",
-                # ONE module declared (the invoked tool): the natural HPC shape
-                # lists several module lines, but the importer keeps only the
-                # LAST one and silently drops the rest -- importer defect D1
-                # (minimal repro in the audit record; filed upstream).
-                "environment": {"modules": ["bedtools/2.31.1"]},
+                # Both declared modules, in declaration order (the natural HPC
+                # shape). The 2026-12-06 campaign reduced this to one because
+                # the importer kept only the LAST directive (defect D1, #1543);
+                # the fixture restores both after the fix.
+                "environment": {"modules": ["samtools/1.19", "bedtools/2.31.1"]},
                 "input": ["data/{sample}.bam"],
                 "output": ["{sample}.coverage.bg"],
                 "shell_verb": "bedtools",
