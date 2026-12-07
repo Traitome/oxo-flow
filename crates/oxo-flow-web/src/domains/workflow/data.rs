@@ -40,6 +40,11 @@ pub const DEFAULT_DATA_SCAN_DEPTH: usize = 2;
 /// silent truncation — a truncated list would misrepresent the data set.
 const MAX_SCANNED_FILES: usize = 10_000;
 
+/// Upper bound on directories VISITED by one scan. The file cap bounds the
+/// result; this bounds the work, so a tree of empty directories cannot make
+/// the scan arbitrarily slow before any file is pushed (round-4 Q3).
+const MAX_SCANNED_DIRS: usize = 10_000;
+
 /// One resolved file from the scanner.
 struct ScannedFile {
     /// Client-facing path text: the client-supplied pattern for a directly
@@ -133,6 +138,15 @@ fn too_many_files() -> String {
     )
 }
 
+/// The shared "too many directories" error: the work bound, enforced for
+/// glob expansion and directory walks alike.
+fn too_many_directories() -> String {
+    format!(
+        "data scan visited more than {MAX_SCANNED_DIRS} directories — narrow the paths or \
+         lower max_depth"
+    )
+}
+
 /// Dedupe and cap state for one `analyze_files` request.
 ///
 /// The cap counts UNIQUE files: the same file reached through several
@@ -150,6 +164,9 @@ struct ScanAccumulator {
     /// ancestor was walked) must still be walked to reach files the
     /// ancestor's budget never reached.
     walked_dirs: std::collections::HashMap<PathBuf, usize>,
+    /// Unique directories read during this request (glob expansion or
+    /// walk), checked against [`MAX_SCANNED_DIRS`].
+    seen_dirs: std::collections::HashSet<PathBuf>,
 }
 
 impl ScanAccumulator {
@@ -162,6 +179,16 @@ impl ScanAccumulator {
         self.files.push(file);
         if self.files.len() > MAX_SCANNED_FILES {
             return Err(too_many_files());
+        }
+        Ok(())
+    }
+
+    /// Record one directory read and enforce [`MAX_SCANNED_DIRS`]. Unique
+    /// paths only: re-reading a directory already counted (a `**` match
+    /// plus a walk, or overlapping patterns) is not new work.
+    fn note_dir(&mut self, dir: &std::path::Path) -> Result<(), String> {
+        if self.seen_dirs.insert(dir.to_path_buf()) && self.seen_dirs.len() > MAX_SCANNED_DIRS {
+            return Err(too_many_directories());
         }
         Ok(())
     }
@@ -190,6 +217,7 @@ fn walk_directory(
             scan.walked_dirs.insert(dir.to_path_buf(), depth);
         }
     }
+    scan.note_dir(dir)?;
     let entries = std::fs::read_dir(dir)
         .map_err(|e| format!("cannot read directory '{}': {e}", dir.display()))?;
     let mut entries: Vec<std::fs::DirEntry> = entries.filter_map(Result::ok).collect();
@@ -225,7 +253,11 @@ fn walk_directory(
 /// directory entry is `lstat`ed and symlinks are skipped (a literal path
 /// segment that is a symlink is refused outright), while
 /// [`glob::Pattern`] still supplies the per-segment matching grammar.
-fn expand_glob(pattern: &str, scope: Option<&std::path::Path>) -> Result<Vec<PathBuf>, String> {
+fn expand_glob(
+    pattern: &str,
+    scope: Option<&std::path::Path>,
+    scan: &mut ScanAccumulator,
+) -> Result<Vec<PathBuf>, String> {
     let trimmed = pattern.trim_end_matches('/');
     let (base, components): (PathBuf, Vec<&str>) = match scope {
         Some(root) => (
@@ -245,7 +277,7 @@ fn expand_glob(pattern: &str, scope: Option<&std::path::Path>) -> Result<Vec<Pat
         ),
     };
     let mut matched = Vec::new();
-    expand_glob_parts(&base, &components, pattern, &mut matched)?;
+    expand_glob_parts(&base, &components, pattern, &mut matched, scan)?;
     Ok(matched)
 }
 
@@ -254,6 +286,7 @@ fn expand_glob_parts(
     components: &[&str],
     original: &str,
     out: &mut Vec<PathBuf>,
+    scan: &mut ScanAccumulator,
 ) -> Result<(), String> {
     let Some((head, rest)) = components.split_first() else {
         out.push(dir.to_path_buf());
@@ -261,8 +294,9 @@ fn expand_glob_parts(
     };
     if *head == "**" {
         // Zero directory levels: match the rest here.
-        expand_glob_parts(dir, rest, original, out)?;
+        expand_glob_parts(dir, rest, original, out, scan)?;
         // One or more: every REAL subdirectory (never a symlink).
+        scan.note_dir(dir)?;
         let Ok(entries) = std::fs::read_dir(dir) else {
             return Ok(()); // an unreadable branch contributes no matches
         };
@@ -274,7 +308,7 @@ fn expand_glob_parts(
                 continue;
             };
             if meta.is_dir() && !meta.file_type().is_symlink() {
-                expand_glob_parts(&path, components, original, out)?;
+                expand_glob_parts(&path, components, original, out, scan)?;
             }
         }
         return Ok(());
@@ -291,7 +325,7 @@ fn expand_glob_parts(
                 if rest.is_empty() {
                     out.push(path);
                 } else if meta.is_dir() {
-                    expand_glob_parts(&path, rest, original, out)?;
+                    expand_glob_parts(&path, rest, original, out, scan)?;
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -303,6 +337,7 @@ fn expand_glob_parts(
     }
     let pattern = glob::Pattern::new(head)
         .map_err(|e| format!("invalid data path pattern '{original}': {e}"))?;
+    scan.note_dir(dir)?;
     let entries = std::fs::read_dir(dir)
         .map_err(|e| format!("data path '{original}' is not accessible: {e}"))?;
     let mut entries: Vec<std::fs::DirEntry> = entries.filter_map(Result::ok).collect();
@@ -322,7 +357,7 @@ fn expand_glob_parts(
         if rest.is_empty() {
             out.push(path);
         } else if meta.is_dir() {
-            expand_glob_parts(&path, rest, original, out)?;
+            expand_glob_parts(&path, rest, original, out, scan)?;
         }
     }
     Ok(())
@@ -342,7 +377,7 @@ fn scan_pattern(
     let resolved = resolve_pattern(pattern, scope)?;
     if has_glob_meta(pattern) {
         let mut matched_any = false;
-        for path in expand_glob(pattern, scope)? {
+        for path in expand_glob(pattern, scope, scan)? {
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue; // raced away between expansion and stat
             };
@@ -1033,6 +1068,23 @@ mod tests {
         }
         let result = analyze_files(&["**".into()], None, Some(dir.path())).unwrap();
         assert_eq!(result.files.len(), MAX_SCANNED_FILES);
+    }
+
+    #[test]
+    fn pathological_directory_trees_hit_the_work_bound() {
+        // Round-4 Q3: the file cap bounds the RESULT, not the work, so a
+        // tree of empty directories could make the scan arbitrarily slow.
+        // The accumulator bounds unique directories visited.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("inputs/manydirs");
+        std::fs::create_dir_all(&base).unwrap();
+        for i in 0..=MAX_SCANNED_DIRS {
+            std::fs::create_dir(base.join(format!("d{i}"))).unwrap();
+        }
+        let err =
+            analyze_files(&["inputs/manydirs/**".into()], None, Some(dir.path())).unwrap_err();
+        assert!(err.contains("directories"), "{err}");
+        assert!(err.contains(&MAX_SCANNED_DIRS.to_string()), "{err}");
     }
 
     #[test]
