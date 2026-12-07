@@ -105,7 +105,9 @@ likely typo (`{outdir}` → `{config.outdir}`).
 W024 scans the **shell** surface with the engine's shell-aware brace
 traversal (the same one behind the execution-time placeholder gate):
 `${VAR}` is shell parameter expansion, not an engine placeholder, so
-`shell = "X=1; echo ${X} > {output}"` produces no wildcard warning. Path
+`shell = "X=1; echo ${X} > {output}"` produces no wildcard warning. The
+renderer applies the same rule and leaves the whole `${...}` group intact
+(`echo ${threads}` reaches the shell as written, never as `${4}`). Path
 surfaces — `input`, `output`, `log`, `benchmark`, and `script` — are
 rendered by the engine rather than parsed by a shell, so they keep the
 plain wildcard scan; `script` is a path, not a command.

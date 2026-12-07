@@ -5483,7 +5483,13 @@ fn render_shell_command_inner(
     input_root: InputRoot<'_>,
     limits: crate::scheduler::ResourceLimits,
 ) -> String {
-    let mut expanded = cmd.to_string();
+    // Round-2 D4: `${...}` is shell-owned syntax. Mask it before the plain
+    // `replace` sequence below, or `{threads}` inside `${threads}` would be
+    // rewritten to `${4}` (and a `${q:-{sample}}` default rewritten too).
+    // The execution-time gate and W024 already skip these groups; the
+    // renderer now agrees.
+    let (mut expanded, shell_parameters) =
+        super::placeholder_gate::mask_shell_parameter_expansions(cmd);
     // `{log}` resolves to the rule's log path with the same wildcard and
     // config expansion as every other path (W004's suggestion was unwired
     // before: `2> {log}` silently created a literal "{log}" file).
@@ -5641,7 +5647,7 @@ fn render_shell_command_inner(
             );
         });
     }
-    expanded
+    super::placeholder_gate::restore_shell_parameter_expansions(expanded, &shell_parameters)
 }
 
 /// Return the first `{bare_identifier}` token left in an expanded path
@@ -8646,6 +8652,66 @@ mod tests {
             },
         );
         assert_eq!(rendered2, "tool --flag {wildcard.not_bound}");
+    }
+
+    #[test]
+    fn shell_parameter_expansions_are_never_rendered() {
+        // Round-2 D4: the renderer substituted engine tokens inside the
+        // shell's own `${...}` groups — `echo ${threads}` became `echo ${4}`
+        // and `${q:-{a}}` became `${q:-x}`. The renderer now masks the
+        // groups first, matching the execution-time gate and W024.
+        let rule = Rule {
+            name: "param-expansion".to_string(),
+            resources: Resources {
+                threads: 4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 8,
+            memory_mb: 16_384,
+        };
+        let render = |text: &str| render_shell_command(text, &rule, &HashMap::new(), limits);
+
+        assert_eq!(
+            render("threads=SH; echo ${threads} > t.txt"),
+            "threads=SH; echo ${threads} > t.txt",
+            "a shell variable named like an engine token keeps its expansion"
+        );
+        assert_eq!(
+            render("echo {threads}"),
+            "echo 4",
+            "bare tokens still render"
+        );
+        assert_eq!(
+            render("echo \"$(echo ${threads})\""),
+            "echo \"$(echo ${threads})\"",
+            "parameter expansion inside a command substitution stays shell text"
+        );
+        assert_eq!(
+            render("echo ${a:-${threads}}"),
+            "echo ${a:-${threads}}",
+            "nested parameter expansions are left intact"
+        );
+        assert_eq!(
+            render("echo \\${threads}"),
+            "echo \\${threads}",
+            "an escaped dollar still precedes a shell-owned group"
+        );
+
+        let mut values = HashMap::new();
+        values.insert("a".to_string(), "x".to_string());
+        assert_eq!(
+            render_shell_command("echo ${q:-{a}}", &rule, &values, limits),
+            "echo ${q:-{a}}",
+            "a wildcard token inside a parameter-expansion default is shell text"
+        );
+        assert_eq!(
+            render_shell_command("echo {a}", &rule, &values, limits),
+            "echo x",
+            "a real wildcard token outside a parameter expansion still renders"
+        );
     }
 
     #[test]

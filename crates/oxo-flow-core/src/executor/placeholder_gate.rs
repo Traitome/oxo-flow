@@ -339,6 +339,69 @@ pub(crate) fn engine_brace_bodies(text: &str) -> Vec<&str> {
     bodies
 }
 
+/// Byte ranges of shell parameter expansions (`${...}`) in `text`.
+///
+/// Uses the gate's traversal rule: the expansion runs from `${` to the
+/// FIRST following `}` (the same conservative rule that leaves
+/// `${x:-{sample}}` untouched). The renderer masks these ranges so engine
+/// placeholder substitution cannot rewrite shell-owned syntax.
+pub(crate) fn shell_parameter_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(offset) = text[cursor..].find("${") {
+        let start = cursor + offset;
+        match text[start + 2..].find('}') {
+            Some(end) => {
+                let stop = start + 2 + end + 1;
+                ranges.push(start..stop);
+                cursor = stop;
+            }
+            None => break,
+        }
+    }
+    ranges
+}
+
+/// Replace every `${...}` shell parameter expansion with a brace-free
+/// sentinel, returning the masked text and the original groups in order.
+///
+/// The renderer runs a sequence of plain `str::replace` calls over the
+/// command; masking the shell-owned ranges is the only way to make every
+/// one of them skip `${...}` without retyping the traversal at each call
+/// site. [`restore_shell_parameter_expansions`] puts the groups back after
+/// all engine substitutions have run.
+pub(crate) fn mask_shell_parameter_expansions(text: &str) -> (String, Vec<String>) {
+    let ranges = shell_parameter_ranges(text);
+    if ranges.is_empty() {
+        return (text.to_string(), Vec::new());
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut groups = Vec::with_capacity(ranges.len());
+    let mut cursor = 0usize;
+    for range in ranges {
+        masked.push_str(&text[cursor..range.start]);
+        let index = groups.len();
+        // SOH <index> STX: matches no engine placeholder grammar, no shell
+        // parameter syntax, and no typical command text.
+        masked.push('\u{1}');
+        masked.push_str(&index.to_string());
+        masked.push('\u{2}');
+        groups.push(text[range.clone()].to_string());
+        cursor = range.end;
+    }
+    masked.push_str(&text[cursor..]);
+    (masked, groups)
+}
+
+/// Restore the groups masked by [`mask_shell_parameter_expansions`].
+pub(crate) fn restore_shell_parameter_expansions(mut text: String, groups: &[String]) -> String {
+    for (index, group) in groups.iter().enumerate() {
+        let sentinel = format!("\u{1}{index}\u{2}");
+        text = text.replace(&sentinel, group);
+    }
+    text
+}
+
 /// Scan one rendered command text for surviving engine placeholders.
 ///
 /// The input must already have shell comments stripped
