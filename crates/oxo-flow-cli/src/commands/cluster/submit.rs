@@ -179,14 +179,16 @@ pub(super) fn submit_command(
 
     if dry_run {
         eprintln!(
-            "{} (dry-run) generating {} job scripts for {} rule instances — nothing is submitted",
+            "{} (dry-run) generating {} job scripts for {} rule instances — \
+             nothing is submitted, and submit.sh is omitted",
             "Cluster:".bold().yellow(),
             cluster_backend,
             order.len()
         );
     } else {
         eprintln!(
-            "{} Generating {} job scripts for {} rule instances",
+            "{} Generating {} job scripts for {} rule instances — \
+             `cluster submit` never submits; hand the scripts to the scheduler yourself",
             "Cluster:".bold().cyan(),
             cluster_backend,
             order.len()
