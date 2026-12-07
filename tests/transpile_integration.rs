@@ -173,7 +173,7 @@ rule bwa_mem:
     threads: 8
     resources:
         mem_mb=16000,
-        time="2h"
+        time=7200
     conda:
         "envs/bwa.yaml"
     container:
@@ -191,7 +191,7 @@ rule bwa_mem:
     assert!(toml_str.contains("name = \"bwa_mem\""));
     assert!(toml_str.contains("threads = 8"));
     assert!(toml_str.contains("memory = \"16000M\""));
-    assert!(toml_str.contains("time_limit = \"2h\""));
+    assert!(toml_str.contains("time_limit = \"7200s\""));
     assert!(toml_str.contains("docker = \"biocontainers/bwa:0.7.17\""));
 
     let config =
