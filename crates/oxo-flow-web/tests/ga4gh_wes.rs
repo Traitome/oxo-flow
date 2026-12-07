@@ -1,4 +1,5 @@
-//! Router-level tests for the GA4GH WES 1.1.0 stage-1 surface (issue #1526).
+//! Router-level tests for the GA4GH WES 1.1.0 surface (issue #1526,
+//! stages 1-2).
 //!
 //! Everything drives the production router (`build_router("personal")`) over
 //! the shared file-backed DB harness. Run-CREATING tests execute against a
@@ -14,7 +15,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use oxo_flow_core::executor::CheckpointState;
-use oxo_flow_core::executor::checkpoint::RuleRunRecord;
+use oxo_flow_core::executor::checkpoint::{OutputManifestEntry, RuleRunRecord};
 use oxo_flow_core::executor::rule_logs::{self, SidecarStream};
 use oxo_flow_web::server;
 use serde_json::Value;
@@ -305,6 +306,137 @@ fn write_sidecar_checkpoint(workdir: &Path, full_len: usize) -> String {
     full
 }
 
+/// A checkpoint with one rule instance per task-status class the surface
+/// projects: success, failure, abort collateral (rule_runs-only cancelled),
+/// a `when`-gated skip, and a live rule in the persisted in-flight set. The
+/// run row status decides how the shared node-status derivation interprets
+/// the ambiguous classes (seed the row as `running`).
+fn write_task_checkpoint(workdir: &Path) {
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(workdir.to_string_lossy().to_string());
+
+    ck.completed_rules.insert("alpha_S1".into());
+    ck.rule_runs.insert(
+        "alpha_S1".into(),
+        RuleRunRecord {
+            exit_code: Some(0),
+            status: Some("success".into()),
+            command: Some("alpha in > out".into()),
+            started_at: chrono::DateTime::from_timestamp(10, 0),
+            finished_at: chrono::DateTime::from_timestamp(11, 0),
+            stdout_tail: Some("alpha stdout\n".into()),
+            ..RuleRunRecord::default()
+        },
+    );
+
+    ck.failed_rules.insert("beta_S1".into());
+    ck.rule_runs.insert(
+        "beta_S1".into(),
+        RuleRunRecord {
+            exit_code: Some(2),
+            status: Some("failed".into()),
+            stderr_tail: Some("beta stderr\n".into()),
+            finished_at: chrono::DateTime::from_timestamp(20, 0),
+            ..RuleRunRecord::default()
+        },
+    );
+
+    // Abort collateral: a cancelled record the completed/failed sets do not
+    // account for (#767) — the shared derivation surfaces it as Skipped.
+    ck.rule_runs.insert(
+        "delta_S1".into(),
+        RuleRunRecord {
+            status: Some("cancelled".into()),
+            skip_reason: Some("run aborted before this rule finished".into()),
+            ..RuleRunRecord::default()
+        },
+    );
+
+    // A `when`-gated skip: only the verdict map records it.
+    ck.rule_runs.insert(
+        "epsilon_S1".into(),
+        RuleRunRecord {
+            status: Some("skipped".into()),
+            finished_at: chrono::DateTime::from_timestamp(30, 0),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.when_verdicts.insert("epsilon_S1".into(), false);
+
+    // Live rule: the persisted in-flight set is authoritative while the row
+    // says running.
+    ck.running.insert("live_S1".into());
+    ck.rule_runs.insert(
+        "live_S1".into(),
+        RuleRunRecord {
+            status: Some("running".into()),
+            ..RuleRunRecord::default()
+        },
+    );
+
+    ck.save_to_file(&CheckpointState::default_path(workdir))
+        .unwrap();
+}
+
+/// Add recorded output manifests to an existing checkpoint (the #1426
+/// evidence the `RunLog.outputs` projection reads).
+fn add_output_manifest(workdir: &Path) {
+    let path = CheckpointState::default_path(workdir);
+    let mut ck = CheckpointState::load_from_file(&path).unwrap();
+    ck.record_output_manifest(
+        FAILED_RULE,
+        vec![
+            OutputManifestEntry {
+                path: "aligned.bam".into(),
+                size: 7,
+                sha256: Some("sha256:aa".into()),
+            },
+            OutputManifestEntry {
+                path: "huge.bam".into(),
+                size: 1_000_000,
+                sha256: None,
+            },
+        ],
+    );
+    ck.save_to_file(&path).unwrap();
+}
+
+/// The `task_logs[].id` sequence of a `TaskListResponse`.
+fn task_ids(body: &Value) -> Vec<String> {
+    body["task_logs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("task_logs array: {body}"))
+        .iter()
+        .map(|task| task["id"].as_str().expect("task id").to_string())
+        .collect()
+}
+
+/// Assert the advertised task-list URL is ABSOLUTE (the spec says "the
+/// complete url") and names this run's task path; the host is deployment
+/// configuration (OXO_FLOW_PUBLIC_URL / bind host+port), not the request
+/// Host header.
+fn assert_task_logs_url(body: &Value, run_id: &str) {
+    let url = body["task_logs_url"].as_str().expect("task_logs_url");
+    assert!(
+        url.starts_with("http://") || url.starts_with("https://"),
+        "task_logs_url must be an absolute URL: {url}"
+    );
+    assert!(
+        url.ends_with(&format!("/ga4gh/wes/v1/runs/{run_id}/tasks")),
+        "task_logs_url must name this run's task path: {url}"
+    );
+}
+
+/// The `task_logs[].state` sequence of a `TaskListResponse`.
+fn task_states(body: &Value) -> Vec<String> {
+    body["task_logs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("task_logs array: {body}"))
+        .iter()
+        .map(|task| task["state"].as_str().expect("task state").to_string())
+        .collect()
+}
+
 // ------------------------------------------------------------- service-info
 
 #[tokio::test]
@@ -369,9 +501,18 @@ async fn service_info_advertises_the_real_surface() {
         assert!(legal.contains(&key.as_str()), "illegal state key {key}");
     }
 
-    // The self-description must stay honest.
-    assert_eq!(body["tags"]["wes_implementation"], "partial-stage-1");
-    assert_eq!(body["tags"]["task_operations"], "not-implemented");
+    // The self-description must stay honest: all eight OPERATIONS are
+    // implemented, and the claim is scoped to operations — no conformance
+    // suite exists, so "GA4GH-compliant" is never claimed.
+    assert_eq!(body["tags"]["wes_implementation"], "8-of-8-operations");
+    assert_eq!(body["tags"]["task_operations"], "implemented");
+    assert_eq!(body["tags"]["conformance"], "no-official-suite");
+    let description = body["description"].as_str().expect("description");
+    assert!(description.contains("eight"), "{description}");
+    assert!(
+        !description.to_ascii_lowercase().contains("compliant"),
+        "the description must not claim conformance: {description}"
+    );
 }
 
 // ------------------------------------------------------------- submission
@@ -836,6 +977,9 @@ async fn get_run_log_missing_workdir_and_unknown_run() {
     assert_eq!(body["state"], "QUEUED");
     assert!(body["run_log"].get("stdout").is_none());
     assert_eq!(body["run_log"]["name"], "wes-fixture");
+    // The task-list operation is applicable even before a checkpoint exists.
+    assert_task_logs_url(&body, "wes-log-nowd");
+    assert!(body.get("outputs").is_none(), "{body}");
 
     let (status, body) = get(&app(), "/ga4gh/wes/v1/runs/does-not-exist").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
@@ -1061,6 +1205,769 @@ async fn list_runs_maps_page_size_and_page_token_onto_the_cursor() {
     }
 }
 
+// ----------------------------------------------------------------- tasks
+
+/// `ListTasks` pagination: stable ascending task-id order, the opaque token
+/// walking every task exactly once, and the documented page-size clamp.
+#[tokio::test]
+async fn list_tasks_paginates_in_stable_task_id_order() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    write_task_checkpoint(tmp.path());
+    seed_run(
+        "wes-tasks-page",
+        "running",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    // Page 1: the first two instances in ascending key order.
+    let (status, page1) = get(&app, "/ga4gh/wes/v1/runs/wes-tasks-page/tasks?page_size=2").await;
+    assert_eq!(status, StatusCode::OK, "{page1}");
+    assert_eq!(task_ids(&page1), ["alpha_S1", "beta_S1"]);
+    assert_eq!(task_states(&page1), ["COMPLETE", "EXECUTOR_ERROR"]);
+    let token1 = page1["next_page_token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+    assert!(!token1.is_empty(), "more pages must remain: {page1}");
+
+    // Page 2: the token passes back verbatim; the same token always answers
+    // the same page (stability across calls).
+    let uri2 = format!("/ga4gh/wes/v1/runs/wes-tasks-page/tasks?page_size=2&page_token={token1}");
+    let (status, page2) = get(&app, &uri2).await;
+    assert_eq!(status, StatusCode::OK, "{page2}");
+    assert_eq!(task_ids(&page2), ["delta_S1", "epsilon_S1"]);
+    // Abort collateral is NOT a success: the rule was killed by the run's
+    // fail-fast abort, so it reports SYSTEM_ERROR. A `when`-gated rule
+    // never executed and reports UNKNOWN (WES has no SKIPPED value).
+    assert_eq!(task_states(&page2), ["SYSTEM_ERROR", "UNKNOWN"]);
+    let token2 = page2["next_page_token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+    let (_, page2_again) = get(&app, &uri2).await;
+    assert_eq!(page2, page2_again, "pagination must be stable across calls");
+
+    // Page 3: the live rule, then the walk terminates with an empty token.
+    let (status, page3) = get(
+        &app,
+        &format!("/ga4gh/wes/v1/runs/wes-tasks-page/tasks?page_size=2&page_token={token2}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page3}");
+    assert_eq!(task_ids(&page3), ["live_S1"]);
+    assert_eq!(task_states(&page3), ["RUNNING"]);
+    assert_eq!(
+        page3["next_page_token"], "",
+        "the last page terminates the walk: {page3}"
+    );
+
+    // The spec's TaskListResponse field is `task_logs`, never `tasks`.
+    assert!(page1.get("task_logs").is_some(), "{page1}");
+    assert!(page1.get("tasks").is_none(), "{page1}");
+
+    // An oversized page size is capped (returning fewer is allowed) and
+    // returns the whole small fixture in one page.
+    let (status, all) = get(
+        &app,
+        "/ga4gh/wes/v1/runs/wes-tasks-page/tasks?page_size=9999",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(
+        task_ids(&all),
+        ["alpha_S1", "beta_S1", "delta_S1", "epsilon_S1", "live_S1"]
+    );
+    assert_eq!(all["next_page_token"], "", "{all}");
+}
+
+/// D3: a zero or negative `page_size` cannot make progress (the spec forbids
+/// returning more than `page_size`) and is a structured 400, not a clamped
+/// one-item page. A non-numeric value stays the query extractor's 400.
+#[tokio::test]
+async fn list_tasks_rejects_page_sizes_that_cannot_make_progress() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    write_task_checkpoint(tmp.path());
+    seed_run(
+        "wes-tasks-pagesize",
+        "running",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    for bad in ["0", "-1", "-500"] {
+        let (status, body) = get(
+            &app,
+            &format!("/ga4gh/wes/v1/runs/wes-tasks-pagesize/tasks?page_size={bad}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+        assert_eq!(body["code"], "INVALID_PAGE_SIZE", "{bad}: {body}");
+        assert!(body["suggestion"].is_string(), "{bad}: {body}");
+    }
+
+    // Non-numeric: the shared query extractor's structured 400.
+    let (status, body) = get(
+        &app,
+        "/ga4gh/wes/v1/runs/wes-tasks-pagesize/tasks?page_size=lots",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "INVALID_QUERY", "{body}");
+}
+
+/// A malformed token is a structured 400 (never a silent first-page reset);
+/// a well-formed token from outside the set is simply past the end.
+#[tokio::test]
+async fn list_tasks_rejects_malformed_page_tokens() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    write_task_checkpoint(tmp.path());
+    seed_run(
+        "wes-tasks-token",
+        "running",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    for bad in ["garbage", "t1:zz", "t1:", "t2:61", "t1:ff"] {
+        let (status, body) = get(
+            &app,
+            &format!("/ga4gh/wes/v1/runs/wes-tasks-token/tasks?page_token={bad}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+        assert_eq!(body["code"], "INVALID_PAGE_TOKEN", "{bad}: {body}");
+        assert!(
+            body["suggestion"].is_string(),
+            "the structured envelope carries a suggestion: {body}"
+        );
+    }
+
+    // Well-formed but unknown cursor: an empty page, not a reset/repeat.
+    let (status, body) = get(
+        &app,
+        "/ga4gh/wes/v1/runs/wes-tasks-token/tasks?page_token=t1:7a7a7a",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(task_ids(&body).is_empty(), "{body}");
+    assert_eq!(body["next_page_token"], "", "{body}");
+
+    // A run that never started has no tasks — an honest empty page.
+    seed_run("wes-tasks-nowd", "queued", None, None).await;
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/wes-tasks-nowd/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(task_ids(&body).is_empty(), "{body}");
+    assert_eq!(body["next_page_token"], "", "{body}");
+}
+
+/// D1 regression: fail-fast abort collateral must never be reported as
+/// COMPLETE. Exact reviewer shape — run row failed, `beta_S1` failed, and
+/// `gamma_S1` carries the CLI's cancelled record with the abort
+/// `skip_reason` but is in none of the completed/failed/when sets.
+#[tokio::test]
+async fn abort_collateral_tasks_are_not_reported_complete() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    let reason = "run aborted before this rule finished — required rule 'beta_S1' failed";
+
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+    ck.failed_rules.insert("beta_S1".into());
+    ck.rule_runs.insert(
+        "beta_S1".into(),
+        RuleRunRecord {
+            status: Some("failed".into()),
+            exit_code: Some(1),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.rule_runs.insert(
+        "gamma_S1".into(),
+        RuleRunRecord {
+            status: Some("cancelled".into()),
+            exit_code: None,
+            skip_reason: Some(reason.into()),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+        .unwrap();
+    seed_run(
+        "wes-abort-collateral",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    // ListTasks: the collateral task is SYSTEM_ERROR, not COMPLETE, and the
+    // note carries the engine's recorded reason verbatim.
+    let (status, page) = get(&app, "/ga4gh/wes/v1/runs/wes-abort-collateral/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let gamma = page["task_logs"]
+        .as_array()
+        .expect("task_logs")
+        .iter()
+        .find(|task| task["id"] == "gamma_S1")
+        .unwrap_or_else(|| panic!("gamma_S1 must be listed: {page}"));
+    assert_eq!(
+        gamma["state"], "SYSTEM_ERROR",
+        "abort collateral never completed: {gamma}"
+    );
+    let notes = gamma["system_logs"].as_array().expect("note");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.as_str().is_some_and(|text| text.contains(reason))),
+        "the note must name the recorded skip reason verbatim: {gamma}"
+    );
+
+    // GetTask agrees with the list entry.
+    let (status, task) = get(
+        &app,
+        "/ga4gh/wes/v1/runs/wes-abort-collateral/tasks/gamma_S1",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["state"], "SYSTEM_ERROR", "{task}");
+    assert!(
+        task["system_logs"]
+            .as_array()
+            .expect("note")
+            .iter()
+            .any(|note| note.as_str().is_some_and(|text| text.contains(reason))),
+        "{task}"
+    );
+
+    // The genuinely failed rule stays EXECUTOR_ERROR.
+    let (_, task) = get(
+        &app,
+        "/ga4gh/wes/v1/runs/wes-abort-collateral/tasks/beta_S1",
+    )
+    .await;
+    assert_eq!(task["state"], "EXECUTOR_ERROR", "{task}");
+}
+
+/// D2 regression: a resumed rule is in the in-flight set while its PREVIOUS
+/// invocation's record survives. Presenting that record's logs/exit code as
+/// the current attempt is false — state stays RUNNING and the stale
+/// evidence is suppressed with an explicit note.
+#[tokio::test]
+async fn resumed_running_task_hides_the_preserved_attempt_evidence() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+    ck.running.insert("align_S1".into());
+    ck.skipped_attempts.insert(
+        "align_S1".into(),
+        "preserved from an earlier invocation — not executed in this run".into(),
+    );
+    ck.rule_runs.insert(
+        "align_S1".into(),
+        RuleRunRecord {
+            status: Some("failed".into()),
+            exit_code: Some(7),
+            command: Some("OLD ATTEMPT command".into()),
+            started_at: chrono::DateTime::from_timestamp(10, 0),
+            finished_at: chrono::DateTime::from_timestamp(20, 0),
+            stderr_tail: Some("OLD ATTEMPT stderr".into()),
+            stdout_tail: Some("OLD ATTEMPT stdout".into()),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+        .unwrap();
+    seed_run(
+        "wes-resumed-live",
+        "running",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    // ListTasks reports RUNNING with the preserved evidence suppressed.
+    let (status, page) = get(&app, "/ga4gh/wes/v1/runs/wes-resumed-live/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let task = page["task_logs"]
+        .as_array()
+        .expect("task_logs")
+        .iter()
+        .find(|task| task["id"] == "align_S1")
+        .unwrap_or_else(|| panic!("align_S1 must be listed: {page}"));
+    assert_eq!(task["state"], "RUNNING", "{task}");
+    for stale in [
+        "cmd",
+        "stdout",
+        "stderr",
+        "exit_code",
+        "start_time",
+        "end_time",
+    ] {
+        assert!(
+            task.get(stale).is_none(),
+            "preserved {stale} must not be rendered as the current attempt: {task}"
+        );
+    }
+    let notes = task["system_logs"].as_array().expect("note");
+    assert!(
+        notes.iter().any(|note| note
+            .as_str()
+            .is_some_and(|text| text.contains("predates the current invocation"))),
+        "{task}"
+    );
+
+    // GetTask agrees.
+    let (status, task) = get(&app, "/ga4gh/wes/v1/runs/wes-resumed-live/tasks/align_S1").await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["state"], "RUNNING", "{task}");
+    assert!(task.get("stderr").is_none(), "{task}");
+    assert!(task.get("exit_code").is_none(), "{task}");
+}
+
+/// D2 residual: the checkpoint's in-flight set goes stale when the row is
+/// PAUSED (process stopped, checkpoint untouched) or TERMINAL (lease reaper
+/// finalized the row after a crash). Suppression must be gated on actual
+/// liveness: these rows render the last recorded attempt with its exit
+/// code, stderr, command, and timings, an honest state, and no "executing
+/// now" claim.
+#[tokio::test]
+async fn stale_in_flight_records_on_paused_and_terminal_rows_render_recorded_attempts() {
+    common::ensure_db().await;
+    let app = app();
+
+    for (run_id, row_status) in [
+        ("wes-stale-paused", "paused"),
+        ("wes-stale-terminal", "failed"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ck = CheckpointState::new();
+        ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+        ck.running.insert("re_S1".into());
+        ck.skipped_attempts.insert(
+            "re_S1".into(),
+            "preserved from an earlier invocation — not executed in this run".into(),
+        );
+        ck.rule_runs.insert(
+            "re_S1".into(),
+            RuleRunRecord {
+                status: Some("failed".into()),
+                exit_code: Some(4),
+                command: Some("OLD ATTEMPT command".into()),
+                started_at: chrono::DateTime::from_timestamp(10, 0),
+                finished_at: chrono::DateTime::from_timestamp(20, 0),
+                stderr_tail: Some("PREVIOUS-ATTEMPT-EVIDENCE".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+            .unwrap();
+        seed_run(
+            run_id,
+            row_status,
+            Some(tmp.path()),
+            Some("2026-01-01T00:00:00Z"),
+        )
+        .await;
+
+        let assert_recorded = |task: &Value, row_status: &str| {
+            assert_ne!(
+                task["state"], "RUNNING",
+                "a {row_status} row must not present the task as executing: {task}"
+            );
+            assert_eq!(
+                task["state"], "EXECUTOR_ERROR",
+                "the recorded failed attempt is the honest state: {task}"
+            );
+            assert_eq!(task["exit_code"], 4, "{task}");
+            assert_eq!(
+                task["stderr"],
+                Value::String("PREVIOUS-ATTEMPT-EVIDENCE".into()),
+                "{task}"
+            );
+            assert_eq!(
+                task["cmd"],
+                Value::Array(vec![Value::String("OLD ATTEMPT command".into())]),
+                "{task}"
+            );
+            assert!(task["start_time"].is_string(), "{task}");
+            assert!(task["end_time"].is_string(), "{task}");
+            let notes: String = task["system_logs"]
+                .as_array()
+                .expect("neutral note")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                notes.contains("predates the current invocation"),
+                "{row_status}: {notes}"
+            );
+            assert!(
+                !notes.contains("executing now") && !notes.contains("is executing"),
+                "a {row_status} row must not claim execution: {notes}"
+            );
+        };
+
+        // ListTasks renders the recorded attempt.
+        let (status, page) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let listed = page["task_logs"]
+            .as_array()
+            .expect("task_logs")
+            .iter()
+            .find(|task| task["id"] == "re_S1")
+            .unwrap_or_else(|| panic!("re_S1 must be listed: {page}"));
+        assert_recorded(listed, row_status);
+
+        // GetTask agrees with the list entry.
+        let (status, task) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks/re_S1")).await;
+        assert_eq!(status, StatusCode::OK, "{task}");
+        assert_recorded(&task, row_status);
+    }
+}
+
+/// The provenance wording must mirror the liveness gate: a
+/// `status:"running"` record is a CURRENT cluster submit placeholder written
+/// by this invocation (the pass marker survives because `record_run` does
+/// not clear it for Running/Pending records), not an attempt that predates
+/// the invocation. A paused row must say so accurately.
+#[tokio::test]
+async fn current_submit_placeholder_on_paused_row_is_not_called_a_predating_attempt() {
+    common::ensure_db().await;
+    let app = app();
+
+    for (run_id, row_status) in [
+        ("wes-placeholder-paused", "paused"),
+        ("wes-placeholder-terminal", "failed"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ck = CheckpointState::new();
+        ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+        ck.running.insert("rule_S1".into());
+        ck.skipped_attempts
+            .insert("rule_S1".into(), "preserved".into());
+        ck.rule_runs.insert(
+            "rule_S1".into(),
+            RuleRunRecord {
+                status: Some("running".into()),
+                command: Some("CURRENT-SUBMIT cmd".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+            .unwrap();
+        seed_run(
+            run_id,
+            row_status,
+            Some(tmp.path()),
+            Some("2026-01-01T00:00:00Z"),
+        )
+        .await;
+
+        let assert_placeholder = |task: &Value, row_status: &str| {
+            assert_eq!(
+                task["state"], "UNKNOWN",
+                "a stale submit placeholder has no outcome to claim: {task}"
+            );
+            assert_eq!(
+                task["cmd"],
+                Value::Array(vec![Value::String("CURRENT-SUBMIT cmd".into())]),
+                "the current placeholder's own record is rendered: {task}"
+            );
+            assert!(task.get("exit_code").is_none(), "{task}");
+            let notes: String = task["system_logs"]
+                .as_array()
+                .expect("placeholder note")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                notes.contains("submit placeholder"),
+                "{row_status}: {notes}"
+            );
+            assert!(
+                !notes.contains("predates the current invocation"),
+                "a current submit placeholder must not be called a predating attempt: {notes}"
+            );
+            assert!(
+                !notes.contains("executing now") && !notes.contains("is executing"),
+                "a {row_status} row must not claim execution: {notes}"
+            );
+        };
+
+        let (status, page) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let listed = page["task_logs"]
+            .as_array()
+            .expect("task_logs")
+            .iter()
+            .find(|task| task["id"] == "rule_S1")
+            .unwrap_or_else(|| panic!("rule_S1 must be listed: {page}"));
+        assert_placeholder(listed, row_status);
+
+        let (status, task) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks/rule_S1")).await;
+        assert_eq!(status, StatusCode::OK, "{task}");
+        assert_placeholder(&task, row_status);
+    }
+}
+
+/// `GetTask` returns one spec-shaped TaskLog (id/name required, Log fields,
+/// the additive per-rule state) and the documented structured 404s.
+#[tokio::test]
+async fn get_task_returns_the_spec_shape_and_structured_404s() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    let full = write_sidecar_checkpoint(tmp.path(), 3 * EXCERPT_BYTES);
+    seed_run(
+        "wes-task-get",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    // The failed attempt: full trusted sidecar tail, inline stdout, recorded
+    // exit code and command, and the per-rule state.
+    let (status, task) = get(
+        &app,
+        &format!("/ga4gh/wes/v1/runs/wes-task-get/tasks/{FAILED_RULE}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["id"], FAILED_RULE, "{task}");
+    assert_eq!(
+        task["name"], FAILED_RULE,
+        "name is the instance key: {task}"
+    );
+    assert_eq!(task["state"], "EXECUTOR_ERROR", "{task}");
+    assert_eq!(task["stderr"], Value::String(full), "{task}");
+    assert_eq!(
+        task["stdout"],
+        Value::String(excerpt("stdout inline excerpt")),
+        "{task}"
+    );
+    assert_eq!(task["exit_code"], 1, "{task}");
+    assert_eq!(
+        task["cmd"],
+        Value::Array(vec![Value::String("align qc.txt > aligned.bam".into())]),
+        "{task}"
+    );
+    // The fixture records finished_at only — start_time stays absent, never
+    // fabricated.
+    assert!(
+        task.get("start_time").is_none(),
+        "an unrecorded start must be absent: {task}"
+    );
+    assert!(task["end_time"].is_string(), "{task}");
+    assert!(
+        task.get("system_logs").is_none(),
+        "a trusted sidecar needs no degradation note: {task}"
+    );
+
+    // The successful sibling maps to COMPLETE with its recorded exit 0.
+    let (status, task) = get(
+        &app,
+        &format!("/ga4gh/wes/v1/runs/wes-task-get/tasks/{OK_RULE}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["state"], "COMPLETE", "{task}");
+    assert_eq!(task["exit_code"], 0, "{task}");
+    assert!(task.get("stdout").is_none(), "{task}");
+
+    // Unknown task id → the house structured 404 (no existence oracle).
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/wes-task-get/tasks/no-such-task").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "TASK_NOT_FOUND", "{body}");
+
+    // Unknown run → the run-level 404.
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/no-such-run/tasks/whatever").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "NOT_FOUND", "{body}");
+
+    // A run without a workdir has no recorded task.
+    seed_run("wes-task-nowd", "queued", None, None).await;
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/wes-task-nowd/tasks/anything").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "TASK_NOT_FOUND", "{body}");
+
+    // An existing-but-untrustworthy checkpoint is the structured 400 the
+    // sibling run reads answer.
+    let corrupt = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(corrupt.path().join(".oxo-flow")).unwrap();
+    std::fs::write(
+        corrupt.path().join(".oxo-flow/checkpoint.json"),
+        b"\x00\x01not-json-at-all",
+    )
+    .unwrap();
+    seed_run("wes-task-corrupt", "failed", Some(corrupt.path()), None).await;
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/wes-task-corrupt/tasks/x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "INVALID_CHECKPOINT", "{body}");
+}
+
+/// The task log reuses the stage-1 gated reader: a truncated sidecar
+/// degrades to the inline excerpt plus an explicit note — never a partial
+/// success.
+#[tokio::test]
+async fn get_task_degrades_an_untrusted_sidecar_with_a_system_log_note() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    write_sidecar_checkpoint(tmp.path(), 3 * EXCERPT_BYTES);
+    let rel = rule_logs::sidecar_rel_path(FAILED_RULE, SidecarStream::Stderr);
+    let path = tmp.path().join(&rel);
+    let content = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &content[..content.len() - 16]).unwrap();
+    seed_run(
+        "wes-task-trunc",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, task) = get(
+        &app(),
+        &format!("/ga4gh/wes/v1/runs/wes-task-trunc/tasks/{FAILED_RULE}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(
+        task["stderr"],
+        Value::String(excerpt("stderr inline excerpt")),
+        "{task}"
+    );
+    let notes = task["system_logs"].as_array().expect("system_logs");
+    assert_eq!(notes.len(), 1, "{task}");
+    assert!(
+        notes[0].as_str().unwrap().contains("could not be read"),
+        "{task}"
+    );
+    assert!(notes[0].as_str().unwrap().contains(FAILED_RULE), "{task}");
+}
+
+/// Task ids are checkpoint keys and may contain reserved characters; the
+/// path extractor decodes the client's percent-encoding and the id round
+/// trips verbatim.
+#[tokio::test]
+async fn get_task_decodes_a_percent_encoded_instance_id() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ck = CheckpointState::new();
+    ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+    ck.completed_rules.insert("trim:fastq_S1".into());
+    ck.rule_runs.insert(
+        "trim:fastq_S1".into(),
+        RuleRunRecord {
+            exit_code: Some(0),
+            status: Some("success".into()),
+            ..RuleRunRecord::default()
+        },
+    );
+    ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+        .unwrap();
+    seed_run(
+        "wes-task-encoded",
+        "completed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, task) = get(
+        &app,
+        "/ga4gh/wes/v1/runs/wes-task-encoded/tasks/trim%3Afastq_S1",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{task}");
+    assert_eq!(task["id"], "trim:fastq_S1", "{task}");
+    assert_eq!(task["name"], "trim:fastq_S1", "{task}");
+    assert_eq!(task["state"], "COMPLETE", "{task}");
+
+    // The list operation reports the same raw id.
+    let (status, page) = get(&app, "/ga4gh/wes/v1/runs/wes-task-encoded/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(task_ids(&page), ["trim:fastq_S1"]);
+}
+
+/// Stage-2 `RunLog` additions: `task_logs_url` always points at the task
+/// list, and `outputs` is the recorded manifest projection — absent when the
+/// checkpoint records none, with a missing hash staying absent.
+#[tokio::test]
+async fn run_log_points_to_task_list_and_projects_recorded_outputs() {
+    common::ensure_db().await;
+    let app = app();
+    let tmp = tempfile::tempdir().unwrap();
+    write_sidecar_checkpoint(tmp.path(), EXCERPT_BYTES);
+    add_output_manifest(tmp.path());
+    seed_run(
+        "wes-log-stage2",
+        "failed",
+        Some(tmp.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/wes-log-stage2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_task_logs_url(&body, "wes-log-stage2");
+    // The deprecated unbounded array is deliberately omitted; the URL is
+    // the paginated contract.
+    assert!(
+        body.get("task_logs").is_none(),
+        "task_logs is deprecated and omitted: {body}"
+    );
+
+    let entries = body["outputs"][FAILED_RULE]
+        .as_array()
+        .unwrap_or_else(|| panic!("recorded outputs: {body}"));
+    assert_eq!(entries.len(), 2, "{body}");
+    assert_eq!(entries[0]["path"], "aligned.bam", "{body}");
+    assert_eq!(entries[0]["size"], 7, "{body}");
+    assert_eq!(entries[0]["sha256"], "sha256:aa", "{body}");
+    assert!(
+        entries[1].get("sha256").is_none(),
+        "an unrecorded hash must be absent: {}",
+        entries[1]
+    );
+
+    // A checkpoint that records no manifests omits `outputs` entirely —
+    // never `{}` claiming the workflow produced nothing.
+    let plain = tempfile::tempdir().unwrap();
+    write_sidecar_checkpoint(plain.path(), EXCERPT_BYTES);
+    seed_run(
+        "wes-log-nomanifest",
+        "failed",
+        Some(plain.path()),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await;
+    let (status, body) = get(&app, "/ga4gh/wes/v1/runs/wes-log-nomanifest").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("outputs").is_none(),
+        "no recorded manifests → no outputs key: {body}"
+    );
+    assert_task_logs_url(&body, "wes-log-nomanifest");
+}
+
 // ---------------------------------------------------------------- cancel
 
 #[tokio::test]
@@ -1113,6 +2020,8 @@ async fn wes_routes_require_authentication_in_team_mode() {
         "/ga4gh/wes/v1/runs",
         "/ga4gh/wes/v1/runs/some-id",
         "/ga4gh/wes/v1/runs/some-id/status",
+        "/ga4gh/wes/v1/runs/some-id/tasks",
+        "/ga4gh/wes/v1/runs/some-id/tasks/some-task",
     ] {
         let (status, body) = get(&app, uri).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {body}");

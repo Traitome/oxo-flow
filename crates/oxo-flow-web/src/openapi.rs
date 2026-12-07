@@ -228,12 +228,14 @@ fn operation_security(path: &str, method: &str) -> Vec<SecurityRequirement> {
         crate::domains::collaboration::handlers::share_pipeline,
         crate::domains::collaboration::handlers::import_pipeline,
         crate::domains::collaboration::handlers::get_share_landing,
-        // ga4gh (WES 1.1.0, stage 1 — issue #1526)
+        // ga4gh (WES 1.1.0, stages 1-2 — issue #1526)
         crate::domains::ga4gh::handlers::get_service_info,
         crate::domains::ga4gh::handlers::list_runs_wes,
         crate::domains::ga4gh::handlers::run_workflow,
         crate::domains::ga4gh::handlers::get_run_log,
         crate::domains::ga4gh::handlers::get_run_status_wes,
+        crate::domains::ga4gh::handlers::list_tasks_wes,
+        crate::domains::ga4gh::handlers::get_task_wes,
         crate::domains::ga4gh::handlers::cancel_run_wes,
         // observability
         crate::domains::observability::handlers::health,

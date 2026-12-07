@@ -573,10 +573,10 @@ fn build_router_with_limiter(
         }
     }
 
-    // ---- GA4GH WES 1.1.0 routes (issue #1526, stage 1) ----
+    // ---- GA4GH WES 1.1.0 routes (issue #1526, stages 1-2) ----
     //
     // The spec's `{basePath}/{apiVersion}` template with its defaults
-    // (`ga4gh/wes` + `v1`) mounts the six core run operations under
+    // (`ga4gh/wes` + `v1`) mounts all eight operations under
     // `/ga4gh/wes/v1/...`. They are NOT public: the team/hpc auth middleware
     // covers them exactly like the `/api/runs` family, and the run spawn
     // surface inherits the same structured-503 storage-backend gate. The
@@ -603,6 +603,14 @@ fn build_router_with_limiter(
         .route(
             "/ga4gh/wes/v1/runs/{run_id}/status",
             get(ga4gh::handlers::get_run_status_wes),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}/tasks",
+            get(ga4gh::handlers::list_tasks_wes),
+        )
+        .route(
+            "/ga4gh/wes/v1/runs/{run_id}/tasks/{task_id}",
+            get(ga4gh::handlers::get_task_wes),
         )
         .route(
             "/ga4gh/wes/v1/runs/{run_id}/cancel",
@@ -1091,18 +1099,45 @@ pub fn bound_port() -> Option<u16> {
 /// Import accepts both schemes, so URLs minted before this change keep
 /// working.
 pub fn share_url_for(token: &str) -> String {
+    format!("oxo+{}", absolute_url(&format!("/share/{token}")))
+}
+
+/// Build an absolute URL for a server path from DEPLOYMENT CONFIGURATION.
+///
+/// - `OXO_FLOW_PUBLIC_URL` declares the public origin; an override that
+///   carries its own mount path (`https://host/oxo-flow`) is the complete
+///   public origin and replaces the local `--base-path` prefix, while a
+///   host-only override keeps the local prefix (the same rules
+///   [`share_url_for`] documents).
+/// - Otherwise the configured bind host (`OXO_FLOW_HOST`, default
+///   `localhost`) and the actually bound port, plus the `--base-path`
+///   mount.
+///
+/// The request's `Host` / `X-Forwarded-*` headers are deliberately NEVER
+/// consulted: `OXO_FLOW_TRUSTED_PROXY` governs forwarded CLIENT-IP trust
+/// for rate limiting, not origin trust, and a client-supplied Host must not
+/// be able to change a URL the server advertises (host-header injection).
+/// A reverse proxy that rewrites the origin must declare it via
+/// `OXO_FLOW_PUBLIC_URL`.
+#[must_use]
+pub fn absolute_url(path: &str) -> String {
     let prefix = base_path().trim_end_matches('/');
+    let path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    };
     if let Some((scheme, authority)) = public_url_parts() {
         if authority.contains('/') {
             // The override includes its own mount path — it is the whole
             // public origin (deploy-modes.md's reverse-proxy recipe pairs
             // --base-path /oxo-flow with PUBLIC_URL=…/oxo-flow).
-            return format!("oxo+{scheme}://{authority}/share/{token}");
+            return format!("{scheme}://{authority}{path}");
         }
         // Bracket an IPv6 literal in a host-only override the same way
         // the default branch does (::1 alone parses nowhere).
         let authority = bracket_ipv6_host(&authority);
-        return format!("oxo+{scheme}://{authority}{prefix}/share/{token}");
+        return format!("{scheme}://{authority}{prefix}{path}");
     }
     let mut host = std::env::var("OXO_FLOW_HOST").unwrap_or_else(|_| "localhost".into());
     if host.trim().is_empty() {
@@ -1113,7 +1148,7 @@ pub fn share_url_for(token: &str) -> String {
     // Use the port the server actually bound (issue #82 P0-6: the URL was
     // hardcoded to 3000 even when serving on 8080 or any -p value).
     let port = bound_port().unwrap_or(3000);
-    format!("oxo+http://{host}:{port}{prefix}/share/{token}")
+    format!("http://{host}:{port}{prefix}{path}")
 }
 
 /// Parse `OXO_FLOW_PUBLIC_URL` into `(scheme, authority)` using the rules

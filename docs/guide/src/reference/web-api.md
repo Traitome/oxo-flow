@@ -2744,21 +2744,22 @@ See [DAG Edit API](dag-edit-api.md) for the full command reference.
 
 ---
 
-## GA4GH WES 1.1.0 Surface (Stage 1, Partial)
+## GA4GH WES 1.1.0 Surface
 
-The server mounts the GA4GH Workflow Execution Service 1.1.0 run operations
-under `/ga4gh/wes/v1/...`: `GetServiceInfo`, `ListRuns`, `RunWorkflow`
-(multipart form; `workflow_type` must be `OXO-FLOW` — CWL/WDL documents are
-refused with a structured 400), `GetRunLog`, `GetRunStatus`, and
-`CancelRun`. The routes inherit the bearer/X-API-Key authentication and the
-structured `{code, message, detail, suggestion}` error envelope of every
-other route on this page, and a run submitted through WES is a normal
-oxo-flow run (same admission, quota, staging, and spawned CLI pipeline as
-`POST /api/runs`). `ListTasks`/`GetTask` are not implemented — the surface
-is documented as a PARTIAL stage-1 implementation, never as
-"WES-compliant". See [GA4GH WES Surface](ga4gh-wes.md) for the full
-mapping contracts (state table, request mapping, log aggregation, and
-pagination).
+The server mounts all eight GA4GH Workflow Execution Service 1.1.0
+operations under `/ga4gh/wes/v1/...`: `GetServiceInfo`, `ListRuns`,
+`RunWorkflow` (multipart form; `workflow_type` must be `OXO-FLOW` —
+CWL/WDL documents are refused with a structured 400), `GetRunLog`,
+`GetRunStatus`, `ListTasks`, `GetTask`, and `CancelRun`. The routes inherit
+the bearer/X-API-Key authentication and the structured
+`{code, message, detail, suggestion}` error envelope of every other route on
+this page, and a run submitted through WES is a normal oxo-flow run (same
+admission, quota, staging, and spawned CLI pipeline as `POST /api/runs`).
+All eight operations are implemented, but the surface is never documented as
+"WES-compliant" — no official conformance suite exists, and the deviations
+are listed in [GA4GH WES Surface](ga4gh-wes.md), which also covers the full
+mapping contracts (state tables, request mapping, log aggregation, task
+pagination, and the outputs projection).
 
 ---
 
