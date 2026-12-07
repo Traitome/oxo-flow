@@ -586,11 +586,31 @@ impl EnvironmentSpec {
     ///   environment store outside the workflow tree, not at a
     ///   workflow-shipped file;
     /// - container / module references, which are not paths.
+    ///
+    /// `conda` / `mamba` are joined ONLY when the RAW spec is genuinely
+    /// file-backed ([`Self::spec_is_file_backed`]) and local
+    /// ([`Self::spec_is_remote`]): a bare environment name (`base`), an
+    /// inline package list, or a remote definition is not a workflow-relative
+    /// file and must reach the backend verbatim. Joining those turned
+    /// `base` into `<wfdir>/base` and a URL into `<wfdir>/https:/...`
+    /// (round-2 B2).
     #[must_use]
     pub fn resolve_relative_paths(&self, base_dir: Option<&std::path::Path>) -> EnvironmentSpec {
         let resolve = |field: Option<&String>| -> Option<String> {
             field.map(|spec| match base_dir {
                 Some(base) if !std::path::Path::new(spec).is_absolute() => {
+                    base.join(spec).to_string_lossy().into_owned()
+                }
+                _ => spec.clone(),
+            })
+        };
+        let resolve_file_backed = |field: Option<&String>| -> Option<String> {
+            field.map(|spec| match base_dir {
+                Some(base)
+                    if !std::path::Path::new(spec).is_absolute()
+                        && EnvironmentSpec::spec_is_file_backed(spec)
+                        && !EnvironmentSpec::spec_is_remote(spec) =>
+                {
                     base.join(spec).to_string_lossy().into_owned()
                 }
                 _ => spec.clone(),
@@ -603,8 +623,8 @@ impl EnvironmentSpec {
             _ => resolve(self.venv_requirements.as_ref()),
         };
         EnvironmentSpec {
-            conda: resolve(self.conda.as_ref()),
-            mamba: resolve(self.mamba.as_ref()),
+            conda: resolve_file_backed(self.conda.as_ref()),
+            mamba: resolve_file_backed(self.mamba.as_ref()),
             pixi: resolve(self.pixi.as_ref()),
             venv_requirements,
             ..self.clone()
@@ -711,6 +731,23 @@ impl EnvironmentSpec {
     #[must_use]
     pub fn spec_is_file_backed(spec: &str) -> bool {
         spec.contains('/') || spec.ends_with(".yaml") || spec.ends_with(".yml")
+    }
+
+    /// True when a spec is a remote URL (`scheme://…`) the backend fetches
+    /// itself (conda accepts remote environment definitions).
+    ///
+    /// Remote specs are not local files: they must never be joined against
+    /// the workflow directory or stat-checked there. One definition shared
+    /// by [`Self::resolve_relative_paths`] and the conda file gate in
+    /// [`crate::environment`] (round-2 B2), so classification cannot drift.
+    #[must_use]
+    pub fn spec_is_remote(spec: &str) -> bool {
+        spec.split_once("://").is_some_and(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        })
     }
 
     /// Convenience wrapper: the inline package list for THIS spec's `conda`
@@ -2485,6 +2522,48 @@ mod tests {
             raw.venv_requirements.is_none(),
             "without a base the default stays unresolved"
         );
+    }
+
+    #[test]
+    fn resolve_relative_paths_keeps_non_file_conda_specs_raw() {
+        // Round-2 B2: only genuinely file-backed local specs may be joined
+        // onto the workflow directory. A named env, an inline package list,
+        // and a remote definition must reach the backend verbatim — joining
+        // them produced `<wf>/base` / `<wf>/https:/...` and made `env check`
+        // refuse valid specs.
+        for spec in [
+            "base",
+            "my-shared-env",
+            "python=3.11 numpy",
+            "bioconda::fastp=0.23.4 bioconda::samtools=1.24",
+            "https://example.com/envs/qc.yaml",
+        ] {
+            let env = EnvironmentSpec {
+                conda: Some(spec.to_string()),
+                mamba: Some(spec.to_string()),
+                ..Default::default()
+            };
+            let resolved = env.resolve_relative_paths(Some(std::path::Path::new("/wf")));
+            assert_eq!(
+                resolved.conda.as_deref(),
+                Some(spec),
+                "conda '{spec}' must stay raw"
+            );
+            assert_eq!(
+                resolved.mamba.as_deref(),
+                Some(spec),
+                "mamba '{spec}' must stay raw"
+            );
+        }
+        // Genuinely file-backed local specs still anchor to the workflow.
+        let file_backed = EnvironmentSpec {
+            conda: Some("envs/qc.yaml".into()),
+            mamba: Some("envs/mamba.yml".into()),
+            ..Default::default()
+        };
+        let resolved = file_backed.resolve_relative_paths(Some(std::path::Path::new("/wf")));
+        assert_eq!(resolved.conda.as_deref(), Some("/wf/envs/qc.yaml"));
+        assert_eq!(resolved.mamba.as_deref(), Some("/wf/envs/mamba.yml"));
     }
 
     #[test]

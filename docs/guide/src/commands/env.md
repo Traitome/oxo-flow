@@ -279,9 +279,11 @@ oxo-flow env gc --dry-run
 - The check verifies backend availability **and** that a declared file-backed
   environment spec exists: `conda`/`mamba` YAML files and the `pixi` manifest
   are stat-checked at their resolved path (relative specs resolve against the
-  workflow file's directory). Inline conda package lists, bare environment
-  names, and remote `conda` definitions (`https://…/environment.yaml`, which
-  conda fetches itself) need no local file. A missing local spec fails `env
+  workflow file's directory). Only genuinely **file-backed local** specs are
+  resolved against that directory; inline conda package lists, bare
+  environment names (for example `base`), and remote `conda` definitions
+  (`https://…/environment.yaml`, which conda fetches itself) reach the
+  backend verbatim and need no local file. A missing local spec fails `env
   check` with the resolved path instead of surfacing later as conda's
   `EnvironmentFileNotFound` mid-run. The check does not verify that named
   conda environments or Docker images are already present — it confirms that

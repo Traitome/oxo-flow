@@ -182,10 +182,16 @@ fn conda_env_name_parts(kind: &str, spec: &str) -> Result<(String, String)> {
 /// (`bioconda::fastp=0.23.4`) and bare environment names need no file, and
 /// remote definitions (`https://…/environment.yaml`) are fetched by conda
 /// itself — only local file-backed specs are stat-checked.
+///
+/// Callers pass the spec after [`crate::rule::EnvironmentSpec::resolve_relative_paths`],
+/// which joins only RAW file-backed local specs; bare names, inline lists, and
+/// remote definitions therefore reach this gate unchanged and are classified
+/// correctly instead of being stat-checked as `<workflow-dir>/base` or
+/// `<workflow-dir>/https:/…` (round-2 B2).
 pub fn validate_conda_spec_file(kind: &str, spec: &str) -> Result<()> {
     if crate::rule::EnvironmentSpec::inline_conda_packages(spec).is_some()
         || !crate::rule::EnvironmentSpec::spec_is_file_backed(spec)
-        || has_remote_scheme(spec)
+        || crate::rule::EnvironmentSpec::spec_is_remote(spec)
     {
         return Ok(());
     }
@@ -199,16 +205,6 @@ pub fn validate_conda_spec_file(kind: &str, spec: &str) -> Result<()> {
              `{kind} = \"{spec}\"` (resolved relative to the workflow directory), \
              so the backend cannot create the environment"
         ),
-    })
-}
-
-/// Whether a spec is a remote URL (`scheme://…`) the backend fetches itself.
-fn has_remote_scheme(spec: &str) -> bool {
-    spec.split_once("://").is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     })
 }
 
@@ -5291,6 +5287,75 @@ mod tests {
             validate_conda_spec_file("conda", present.to_str().unwrap()).is_ok(),
             "an existing YAML spec must pass the file gate"
         );
+    }
+
+    #[test]
+    fn env_file_gate_classifies_specs_through_rule_resolution() {
+        // Round-2 B2: `env check` resolves `rule.environment` via
+        // `resolve_relative_paths` before validating it. Exercise that
+        // production path end to end: a bare named env, an inline package
+        // list, and a remote URL must stay raw (never `<wf>/base` or
+        // `<wf>/https:/...`); only a genuinely missing local file fails.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("envs")).unwrap();
+        std::fs::write(
+            dir.path().join("envs/ok.yaml"),
+            "name: x\ndependencies:\n  - python=3.11\n",
+        )
+        .unwrap();
+        let parse = |spec: &str| {
+            crate::config::WorkflowConfig::parse(&format!(
+                r#"
+[workflow]
+name = "env-gate"
+
+[[rules]]
+name = "r"
+output = ["o.txt"]
+shell = "touch o.txt"
+environment = {{ conda = "{spec}" }}
+"#
+            ))
+            .unwrap()
+        };
+
+        for spec in [
+            "base",
+            "my-shared-env",
+            "python=3.11 numpy",
+            "https://example.com/envs/qc.yaml",
+        ] {
+            let config = parse(spec);
+            let resolved = config.rules[0]
+                .environment
+                .resolve_relative_paths(Some(dir.path()));
+            let joined = resolved.conda.as_deref().expect("conda spec");
+            assert_eq!(joined, spec, "'{spec}' must reach the backend verbatim");
+            assert!(
+                validate_conda_spec_file("conda", joined).is_ok(),
+                "'{spec}' must pass the file gate"
+            );
+        }
+
+        let config = parse("envs/ok.yaml");
+        let resolved = config.rules[0]
+            .environment
+            .resolve_relative_paths(Some(dir.path()));
+        let joined = resolved.conda.as_deref().expect("conda spec");
+        assert_eq!(joined, dir.path().join("envs/ok.yaml").to_string_lossy());
+        assert!(
+            validate_conda_spec_file("conda", joined).is_ok(),
+            "an existing workflow-relative YAML must pass"
+        );
+
+        let config = parse("envs/nope.yaml");
+        let resolved = config.rules[0]
+            .environment
+            .resolve_relative_paths(Some(dir.path()));
+        let joined = resolved.conda.as_deref().expect("conda spec");
+        let err = validate_conda_spec_file("conda", joined)
+            .expect_err("a missing workflow-relative YAML must fail");
+        assert!(err.to_string().contains("nope.yaml"), "{err}");
     }
 
     #[test]
