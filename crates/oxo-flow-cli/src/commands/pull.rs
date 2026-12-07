@@ -35,9 +35,13 @@ pub(crate) enum PullSource {
 }
 
 /// Classify a pull URL deterministically — no silent fallbacks between modes.
-pub(crate) fn classify_pull_source(url: &str) -> PullSource {
+///
+/// An unsupported scheme (`foo://bar`, `ftp://…`) is a usage error naming the
+/// accepted forms, never a local path: treating it as one surfaced a
+/// confusing `ENOENT` for a relative directory called `foo:` (audit C14).
+pub(crate) fn classify_pull_source(url: &str) -> Result<PullSource> {
     if let Some(spec) = url.strip_prefix("gh:") {
-        return match spec.split_once('@') {
+        return Ok(match spec.split_once('@') {
             Some((repo, tag)) => PullSource::BundleGithub {
                 repo: repo.to_string(),
                 tag: tag.to_string(),
@@ -47,22 +51,40 @@ pub(crate) fn classify_pull_source(url: &str) -> PullSource {
                 url: format!("https://github.com/{spec}.git"),
                 dir_name: repo_dir_name(spec),
             },
-        };
+        });
     }
     if url.starts_with("https://") || url.starts_with("http://") {
         if url.ends_with(".git") {
-            return PullSource::RepoGit {
+            return Ok(PullSource::RepoGit {
                 url: url.to_string(),
                 dir_name: repo_dir_name(url.trim_end_matches(".git")),
-            };
+            });
         }
-        return PullSource::BundleHttp(url.to_string());
+        return Ok(PullSource::BundleHttp(url.to_string()));
     }
     if url.starts_with("file://") {
-        return PullSource::FileLocal(url.trim_start_matches("file://").to_string());
+        return Ok(PullSource::FileLocal(
+            url.trim_start_matches("file://").to_string(),
+        ));
+    }
+    // A `scheme://` prefix that is not one of the supported schemes is a
+    // usage error. Plain local paths never contain `://`, so this cannot
+    // misclassify a file name.
+    if url.split_once("://").is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    }) {
+        anyhow::bail!(
+            "unsupported pull source '{url}': unknown URL scheme. Supported forms: \
+             `gh:owner/repo[@ref]` (GitHub repo or release bundle), `https://…` / \
+             `http://…` (bundle download, or a `.git` repository clone), `file://…` \
+             (local bundle file or git repository), or a local path"
+        );
     }
     // Bare local path (bundle file or repo directory).
-    PullSource::FileLocal(url.to_string())
+    Ok(PullSource::FileLocal(url.to_string()))
 }
 
 /// Derive a clone directory name from a repo spec (last path segment).
@@ -134,7 +156,7 @@ pub(crate) async fn clone_repo(repo_url: &str, git_ref: Option<&str>, target: &P
 
 /// Download and verify a bundle, or clone a repository — see [`PullSource`].
 pub async fn pull_command(url: &str, output: Option<PathBuf>) -> Result<()> {
-    match classify_pull_source(url) {
+    match classify_pull_source(url)? {
         PullSource::RepoGit { url: repo_url, .. } => {
             pull_repo_git(&repo_url, output).await?;
             Ok(())
@@ -951,7 +973,7 @@ mod tests {
 
     #[test]
     fn classify_gh_repo_without_tag_is_git_clone() {
-        match classify_pull_source("gh:owner/pipeline") {
+        match classify_pull_source("gh:owner/pipeline").unwrap() {
             PullSource::RepoGit { url, dir_name } => {
                 assert_eq!(url, "https://github.com/owner/pipeline.git");
                 assert_eq!(dir_name, "pipeline");
@@ -962,7 +984,7 @@ mod tests {
 
     #[test]
     fn classify_gh_with_tag_is_release_bundle() {
-        match classify_pull_source("gh:owner/pipeline@v1.0.0") {
+        match classify_pull_source("gh:owner/pipeline@v1.0.0").unwrap() {
             PullSource::BundleGithub { repo, tag } => {
                 assert_eq!(repo, "owner/pipeline");
                 assert_eq!(tag, "v1.0.0");
@@ -973,7 +995,7 @@ mod tests {
 
     #[test]
     fn classify_dot_git_https_url_is_clone() {
-        match classify_pull_source("https://example.com/team/pipeline.git") {
+        match classify_pull_source("https://example.com/team/pipeline.git").unwrap() {
             PullSource::RepoGit { url, dir_name } => {
                 assert_eq!(url, "https://example.com/team/pipeline.git");
                 assert_eq!(dir_name, "pipeline");
@@ -984,15 +1006,37 @@ mod tests {
 
     #[test]
     fn classify_archive_url_is_bundle() {
-        match classify_pull_source("https://example.com/pipeline.tar.zst") {
+        match classify_pull_source("https://example.com/pipeline.tar.zst").unwrap() {
             PullSource::BundleHttp(u) => assert_eq!(u, "https://example.com/pipeline.tar.zst"),
             other => panic!("expected BundleHttp, got {other:?}"),
         }
     }
 
     #[test]
+    fn classify_unknown_scheme_is_a_structured_usage_error() {
+        // Audit C14: `pull foo://bar` used to be treated as a local path and
+        // reported ENOENT; the error must name the supported forms instead.
+        for url in [
+            "foo://bar",
+            "ftp://example.com/x.tar.zst",
+            "git://host/repo",
+        ] {
+            let err = classify_pull_source(url).unwrap_err().to_string();
+            assert!(err.contains("unsupported pull source"), "{url}: {err}");
+            assert!(err.contains("gh:owner/repo"), "{url}: {err}");
+            assert!(err.contains("https://"), "{url}: {err}");
+            assert!(err.contains("file://"), "{url}: {err}");
+        }
+        // A plain local path (no scheme) still classifies as local.
+        assert!(matches!(
+            classify_pull_source("bundles/pipeline.tar.zst").unwrap(),
+            PullSource::FileLocal(_)
+        ));
+    }
+
+    #[test]
     fn classify_file_url_is_local() {
-        match classify_pull_source("file:///tmp/pipeline") {
+        match classify_pull_source("file:///tmp/pipeline").unwrap() {
             PullSource::FileLocal(p) => assert_eq!(p, "/tmp/pipeline"),
             other => panic!("expected FileLocal, got {other:?}"),
         }

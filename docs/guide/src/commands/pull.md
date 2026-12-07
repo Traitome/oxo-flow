@@ -29,10 +29,12 @@ oxo-flow pull [OPTIONS] <URL>
 
 The distinction is deterministic: `@tag` selects the GitHub Release namespace
 (bundle); without `@` (or a `.git` URL / a directory path) the repository is
-cloned. Repository mode auto-discovers the workflow (`main.oxoflow` first,
-else the alphabetically first `*.oxoflow`), sanity-parses it with the engine,
-and prints the `oxo-flow run` command to use. Private repositories work
-through your normal git credentials.
+cloned. A `scheme://` prefix outside this table (`foo://bar`, `ftp://…`) is
+rejected up front with an error naming the supported forms — it is never
+treated as a local path. Repository mode auto-discovers the workflow
+(`main.oxoflow` first, else the alphabetically first `*.oxoflow`),
+sanity-parses it with the engine, and prints the `oxo-flow run` command to
+use. Private repositories work through your normal git credentials.
 
 ### China mirror fallback
 
