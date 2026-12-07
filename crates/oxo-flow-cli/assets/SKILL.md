@@ -65,8 +65,8 @@ ends with a **Done when** condition — do not proceed without it.
 - `oxo-flow init` scaffolds the project; write the workflow TOML (+ scripts);
   keep it in git — versioning is reproducibility.
 - **Mandatory static gates, in order, before any compute:**
-  1. `oxo-flow validate --json <workflow.oxoflow>` — structure, missing inputs, capacity
-  2. `oxo-flow dry-run --json <workflow.oxoflow>` — expansion preview, resource audit, `-j` suggestion
+  1. `oxo-flow validate --json <workflow.oxoflow>` — structure, missing inputs
+  2. `oxo-flow dry-run --json <workflow.oxoflow>` — expansion preview, resource audit (capacity/budget), `-j` suggestion
   3. `oxo-flow lint <workflow.oxoflow>` — best practices
 - Fix and re-run until clean; `oxo-flow graph` to eyeball the DAG.
   Edge inference is best-effort but broad: exact strings, globs, and
