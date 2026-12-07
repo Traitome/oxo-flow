@@ -43,13 +43,12 @@ impl ChatMode {
 
 /// Words that name the engine's own artifacts and environment vocabulary.
 /// These are pipeline intent on their own ("WGS variant calling workflow").
+/// Product names are deliberately NOT here — see [`PRODUCT_NAMES`].
 const PIPELINE_ARTIFACTS: &[&str] = &[
     "pipeline",
     "pipelines",
     "workflow",
     "workflows",
-    "oxoflow",
-    "oxo-flow",
     "toml",
     "rule",
     "rules",
@@ -71,6 +70,45 @@ const PIPELINE_ARTIFACTS: &[&str] = &[
     "depends_on",
     "dry-run",
     "lint",
+];
+
+/// Names of the product itself. A bare product name is a question ABOUT the
+/// tool ("what is oxo-flow?"), not a request to generate a workflow: it
+/// counts as pipeline intent only when it co-occurs with a workflow
+/// artifact or a generation cue, and an interrogative turn that mentions the
+/// product routes to chat unless it carries an imperative generation cue
+/// ("generate an oxo-flow workflow for X").
+const PRODUCT_NAMES: &[&str] = &["oxoflow", "oxo-flow"];
+
+/// Imperatives that ask to produce or edit a workflow. Deliberately narrower
+/// than [`ACTION_VERBS`]: usage/ops verbs ("install", "configure") describe
+/// questions about the product, not generation requests
+/// ("How do I install oxo-flow?" is chat).
+const GENERATION_CUES: &[&str] = &[
+    "build",
+    "create",
+    "design",
+    "generate",
+    "write",
+    "make",
+    "construct",
+    "scaffold",
+    "draft",
+    "produce",
+    "develop",
+    "implement",
+    "automate",
+    "port",
+    "migrate",
+    "convert",
+    "translate",
+    "add",
+    "modify",
+    "edit",
+    "update",
+    "extend",
+    "adapt",
+    "rewrite",
 ];
 
 /// Assays, file formats, and tools. A message naming one of these is
@@ -356,6 +394,15 @@ const QUESTION_PREFIXES: &[&str] = &[
     "are there ",
 ];
 
+/// Leading words that mark a question. Used only for the product-name rule:
+/// an interrogative turn about `oxo-flow` is chat unless it also carries an
+/// imperative generation cue.
+const INTERROGATIVE_STARTS: &[&str] = &[
+    "what", "whats", "why", "how", "who", "when", "where", "which", "is", "are", "was", "were",
+    "do", "does", "did", "can", "could", "should", "would", "will", "explain", "describe",
+    "define", "tell",
+];
+
 /// Small-talk phrases that are chat even when they mention an artifact
 /// ("thanks, that pipeline was great"). A co-occurring action verb disables
 /// this short-circuit so "thanks, build an RNA-seq pipeline" still routes
@@ -381,8 +428,10 @@ const SMALL_TALK_PHRASES: &[&str] = &[
 ///    (the diagnosis tools live in the agent loop);
 /// 3. pure small talk → chat;
 /// 4. no pipeline vocabulary at all → chat;
-/// 5. explanation questions without an action verb → chat;
-/// 6. otherwise → generation.
+/// 5. an interrogative turn naming the PRODUCT (`oxo-flow`) without an
+///    imperative generation cue → chat;
+/// 6. explanation questions without an action verb → chat;
+/// 7. otherwise → generation.
 pub fn classify_message(
     message: &str,
     context: Option<&ChatContext>,
@@ -401,6 +450,7 @@ pub fn classify_message(
     let has_artifact = contains_any(&tokens, PIPELINE_ARTIFACTS);
     let has_omics = contains_any(&tokens, OMICS_TERMS);
     let has_weak = contains_any(&tokens, WEAK_TERMS);
+    let has_product = contains_any(&tokens, PRODUCT_NAMES);
 
     if is_run_diagnosis(&tokens) {
         return ChatMode::Pipeline;
@@ -409,10 +459,26 @@ pub fn classify_message(
         return ChatMode::Chat;
     }
 
+    // "run a pipeline" is a generation request; a bare "run" is not. Product
+    // names only imply generation when paired with such a cue or an actual
+    // workflow artifact ("oxo-flow workflow").
+    let has_generation_cue = contains_any(&tokens, GENERATION_CUES)
+        || (contains_any(&tokens, &["run", "execute"]) && has_artifact);
+    let product_is_pipeline_intent = has_product && (has_generation_cue || has_artifact);
+
     // Weak vocabulary only counts when the caller asks to do something
     // ("analyze my data"); a bare "my data looks odd" is a chat turn.
-    let has_pipeline_vocabulary = has_artifact || has_omics || (has_weak && has_action);
+    let has_pipeline_vocabulary =
+        has_artifact || has_omics || (has_weak && has_action) || product_is_pipeline_intent;
     if !has_pipeline_vocabulary {
+        return ChatMode::Chat;
+    }
+
+    // "What is oxo-flow?", "How do I install oxo-flow?", and
+    // "In one sentence, what is oxo-flow?" are questions ABOUT the product,
+    // not generation requests. An imperative generation cue still wins
+    // ("generate an oxo-flow workflow for X").
+    if has_product && is_interrogative(message, &normalized) && !has_generation_cue {
         return ChatMode::Chat;
     }
 
@@ -484,6 +550,19 @@ fn is_question(normalized: &str) -> bool {
         .any(|prefix| prefixed.starts_with(prefix))
 }
 
+/// Interrogative shape: a trailing question mark, a question-word prefix, or
+/// a leading interrogative word not at the very start of the original
+/// sentence ("In one sentence, what is oxo-flow?").
+fn is_interrogative(message: &str, normalized: &str) -> bool {
+    if message.trim_end().ends_with('?') || is_question(normalized) {
+        return true;
+    }
+    normalized
+        .split_whitespace()
+        .next()
+        .is_some_and(|first| INTERROGATIVE_STARTS.contains(&first))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,6 +600,7 @@ mod tests {
             "Explain what a pipeline is",
             "How does STAR alignment work?",
             "What is a DAG?",
+            "What is a pipeline?",
             "Tell me about variant calling",
             "What is the difference between STAR and HISAT2?",
             "Can you explain RNA-seq quantification?",
@@ -530,9 +610,40 @@ mod tests {
     }
 
     #[test]
+    fn product_questions_are_chat() {
+        // A bare product name used to count as pipeline vocabulary, so these
+        // turns burned a full generation run (the "what is oxo-flow?" bug).
+        for message in [
+            "In one sentence, what is oxo-flow?",
+            "What is oxo-flow?",
+            "How do I install oxo-flow?",
+            "Does oxo-flow support Docker?",
+            "Tell me about oxo-flow",
+            "Explain oxoflow",
+            "oxo-flow",
+            "oxoflow",
+        ] {
+            assert_eq!(classify(message), ChatMode::Chat, "message: {message}");
+        }
+    }
+
+    #[test]
+    fn product_generation_requests_still_route_to_generation() {
+        for message in [
+            "generate an oxo-flow workflow for paired-end RNA-seq",
+            "Build an oxo-flow pipeline that counts reads with samtools flagstat",
+            "Create an oxoflow workflow for trimming",
+            "Convert this workflow to oxo-flow",
+        ] {
+            assert_eq!(classify(message), ChatMode::Pipeline, "message: {message}");
+        }
+    }
+
+    #[test]
     fn pipeline_requests_route_to_generation() {
         for message in [
             "Build an RNA-seq pipeline with STAR and featureCounts",
+            "Build me a pipeline that counts reads with samtools flagstat",
             "run fastqc on my samples",
             "Design a WGS germline variant calling workflow",
             "convert this nextflow workflow to oxo-flow",
