@@ -276,13 +276,25 @@ pub fn resolved_snapshot_toml(wf: &WorkflowConfig) -> Result<String, String> {
 
 /// Compute overall run status from node statuses.
 ///
-/// `db_status` is the executor-written status column. It is the terminal
-/// truth — the executor attributes it from the CLI's exit code — so terminal
-/// values override any node-level derivation (the checkpoint may lag the
-/// final write). For live runs whose nodes have nothing to say yet (no log
-/// lines, no checkpoint entries), the DB's running/paused must win over a
-/// derived `Queued` — the issue #79 P1-03 "stuck at queued while running"
-/// complaint.
+/// `db_status` is the executor-written status column and owns the run
+/// lifecycle. Concretely:
+///
+/// - A terminal DB status (`completed`/`failed`/`cancelled`) is the
+///   authoritative outcome — the executor attributes it from the CLI's exit
+///   code — and overrides any node-level derivation (the checkpoint may lag
+///   the final write).
+/// - An ACTIVE DB status (`queued`/`running`/`paused`) is likewise
+///   authoritative: the run is not terminal, whatever the node table says.
+///   This is what makes a continuation run honest. Retry and apply-repair
+///   spawn into the PREDECESSOR's workdir and share its checkpoint, so the
+///   first poll after spawn can still see the predecessor's failed node
+///   while the new CLI is parsing (`status=failed, phase=executing` before
+///   audit F7). The derived terminal state there is stale history, not this
+///   run's outcome; the status follows the DB lifecycle until the executor
+///   writes the continuation's terminal status. `paused` stays paused for
+///   the same reason.
+/// - With no DB row status (legacy rows, unit tests), the node derivation
+///   is all there is.
 pub fn compute_overall_status(nodes: &[NodeStatusItem], db_status: Option<&str>) -> RunStatus {
     let derived = if nodes.iter().any(|n| n.status == NodeStatus::Failed) {
         RunStatus::Failed
@@ -308,7 +320,10 @@ pub fn compute_overall_status(nodes: &[NodeStatusItem], db_status: Option<&str>)
         Some("failed") => RunStatus::Failed,
         Some("cancelled") => RunStatus::Cancelled,
         Some("paused") => RunStatus::Paused,
-        Some("running") if derived == RunStatus::Queued => RunStatus::Running,
+        // Active rows own the lifecycle: a derived terminal state can be a
+        // predecessor's checkpoint in a continuation run (audit F7).
+        Some("running") => RunStatus::Running,
+        Some("queued") => RunStatus::Queued,
         _ => derived,
     }
 }
@@ -372,11 +387,16 @@ pub fn compute_retry_plan(
     // closure; the named rule itself is always in the re-run set.
     if let Some(rule) = from_rule {
         let mut will_rerun: Vec<String> = vec![rule.to_string()];
-        if let Ok(closure) = dag.transitive_dependents(rule) {
-            for dep in closure {
-                if !will_rerun.contains(&dep) {
-                    will_rerun.push(dep);
-                }
+        // An unknown from_rule used to be swallowed here (`if let Ok`), so a
+        // typo produced a 200 plan and a doomed spawned run. Propagate the
+        // DAG's RuleNotFound; the handler turns it into a structured 400
+        // before anything is inserted or spawned (audit F5).
+        let closure = dag
+            .transitive_dependents(rule)
+            .map_err(|error| error.to_string())?;
+        for dep in closure {
+            if !will_rerun.contains(&dep) {
+                will_rerun.push(dep);
             }
         }
         // The spawned run targets the named rule (the CLI maps --from-rule
@@ -385,14 +405,15 @@ pub fn compute_retry_plan(
         // no success checkpoint record, so they re-execute too; omitting
         // them left the union of `will_rerun`/`will_skip` short of the
         // executed set (review wave 3 LOW-2).
-        if let Ok(target_set) = dag.execution_order_for_targets(&[rule]) {
-            for node in run_nodes {
-                if matches!(node.status, NodeStatus::Failed | NodeStatus::Cancelled)
-                    && target_set.contains(&node.rule)
-                    && !will_rerun.contains(&node.rule)
-                {
-                    will_rerun.push(node.rule.clone());
-                }
+        let target_set = dag
+            .execution_order_for_targets(&[rule])
+            .map_err(|error| error.to_string())?;
+        for node in run_nodes {
+            if matches!(node.status, NodeStatus::Failed | NodeStatus::Cancelled)
+                && target_set.contains(&node.rule)
+                && !will_rerun.contains(&node.rule)
+            {
+                will_rerun.push(node.rule.clone());
             }
         }
         // `--from-rule` subsumes the retry flag pair, so the checkpoint
@@ -534,6 +555,24 @@ pub fn run_row_to_list_item(r: &models::RunRow) -> serde_json::Value {
         "duration_secs": duration_secs,
     })
 }
+
+/// Chart types `POST /api/runs/{id}/report/visualize` accepts. `files`
+/// selects the workdir file-size dataset; every other type selects the
+/// per-rule duration dataset (the requested type is echoed in the spec).
+/// The list is the documented vocabulary's union: the runtime section names
+/// `files`/`durations`/`volcano`, and the report agent's chart suggestions
+/// emit `volcano`/`heatmap`/`bar`/`line`. One list feeds validation and the
+/// error text (audit F8b: `type: "bogus"` used to answer 200).
+pub const REPORT_CHART_TYPES: [&str; 8] = [
+    "files",
+    "durations",
+    "volcano",
+    "heatmap",
+    "coverage",
+    "pathway",
+    "bar",
+    "line",
+];
 
 /// Diagnose a failed run using the deterministic diagnostics engine.
 ///
@@ -906,6 +945,51 @@ output = ["b.txt"]
         assert!(plan.will_rerun.contains(&"step2".to_string()));
     }
 
+    #[test]
+    fn report_chart_vocabulary_covers_the_documented_types() {
+        // Audit F8b: the handler validates against this list; it must accept
+        // every documented type (the runtime section names `durations`, the
+        // report suggestions emit volcano/heatmap/bar/line) and nothing else.
+        for documented in [
+            "files",
+            "durations",
+            "volcano",
+            "heatmap",
+            "coverage",
+            "pathway",
+            "bar",
+            "line",
+        ] {
+            assert!(
+                REPORT_CHART_TYPES.contains(&documented),
+                "{documented} must stay accepted"
+            );
+        }
+        assert!(!REPORT_CHART_TYPES.contains(&"bogus"));
+    }
+
+    #[test]
+    fn retry_plan_rejects_an_unknown_from_rule() {
+        // Audit F5: the plan used to swallow the DAG's RuleNotFound and
+        // describe a run from a rule that does not exist.
+        let toml = r#"
+[workflow]
+name = "test"
+version = "0.1.0"
+[[rules]]
+name = "step1"
+shell = "echo 1"
+output = ["a.txt"]
+"#;
+        let wf = WorkflowConfig::parse(toml).unwrap();
+        let dag = WorkflowDag::from_rules(&wf.rules).unwrap();
+        let error = compute_retry_plan(&[], &dag, true, Some("nosuch")).unwrap_err();
+        assert!(
+            error.contains("nosuch"),
+            "the error must name the unknown rule: {error}"
+        );
+    }
+
     /// `skip_succeeded: false` spawns `--rerun`, which re-executes EVERY
     /// rule (including succeeded ones). The plan must list the same set —
     /// otherwise `will_rerun` understates the execution (review wave 2
@@ -1077,11 +1161,62 @@ output = ["b.txt"]
             },
         ];
         assert_eq!(compute_overall_status(&nodes, None), RunStatus::Cancelled);
-        // A still-"running" stored status cannot downgrade the derived
-        // terminal state to Queued/Running.
+        // Audit F7: an ACTIVE stored status owns the lifecycle. This node
+        // vector is exactly what a continuation run's first poll sees (the
+        // predecessor's checkpoint) while the new CLI is parsing — it must
+        // not surface as the continuation's terminal status.
         assert_eq!(
             compute_overall_status(&nodes, Some("running")),
+            RunStatus::Running
+        );
+        assert_eq!(
+            compute_overall_status(&nodes, Some("queued")),
+            RunStatus::Queued
+        );
+        // A terminal stored status still wins.
+        assert_eq!(
+            compute_overall_status(&nodes, Some("cancelled")),
             RunStatus::Cancelled
+        );
+    }
+
+    #[test]
+    fn continuation_run_never_reports_the_predecessors_terminal_state() {
+        // Audit F7: retry/apply-repair reuse the predecessor's workdir, so
+        // the first poll can read its failed node while the DB row is
+        // already running/executing. Status and phase must agree (active).
+        let failed = vec![NodeStatusItem {
+            rule: "boom".into(),
+            status: NodeStatus::Failed,
+            started_at: None,
+            duration_ms: None,
+            exit_code: Some(3),
+            progress_pct: None,
+            stderr_tail: None,
+            stdout_tail: None,
+        }];
+        assert_eq!(
+            compute_overall_status(&failed, Some("running")),
+            RunStatus::Running
+        );
+        assert_eq!(
+            compute_overall_status(&failed, Some("queued")),
+            RunStatus::Queued
+        );
+        // Once the executor writes the continuation's terminal status, it
+        // reports that outcome (no regression to terminal reporting).
+        assert_eq!(
+            compute_overall_status(&failed, Some("completed")),
+            RunStatus::Completed
+        );
+        assert_eq!(
+            compute_overall_status(&failed, Some("failed")),
+            RunStatus::Failed
+        );
+        // A live row with a queued derivation keeps issue #79 P1-03 fixed.
+        assert_eq!(
+            compute_overall_status(&[], Some("running")),
+            RunStatus::Running
         );
     }
 

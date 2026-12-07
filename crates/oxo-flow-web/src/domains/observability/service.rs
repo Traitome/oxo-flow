@@ -55,6 +55,25 @@ pub fn uptime_secs() -> u64 {
     START_TIME.get_or_init(Instant::now).elapsed().as_secs()
 }
 
+/// Completed HTTP requests handled by the traced application router since
+/// process start. `/api/metrics` used to report the total RUN count under
+/// `total_requests` (audit F8d); a real counter matches the documented
+/// field, and the run count stays available through the runs endpoints. A
+/// base-path deployment's outer `GET {base}/` SPA shell route is mounted
+/// outside this router and is not counted (documented).
+static TOTAL_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Count one completed HTTP response. Called by the router middleware.
+pub fn note_request() {
+    TOTAL_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Completed HTTP requests handled by the traced application router.
+#[must_use]
+pub fn total_requests() -> u64 {
+    TOTAL_REQUESTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Build health check response with component status.
 pub fn health_check(mode: &str, db_healthy: bool) -> HealthResponse {
     health_check_with(
@@ -238,6 +257,16 @@ mod tests {
         let h = health_check("team", false);
         assert_eq!(h.status, "degraded");
         assert_eq!(h.components.database.status, "error");
+    }
+
+    #[test]
+    fn request_counter_is_monotonic() {
+        // Audit F8d: /api/metrics reports a real request count, not the
+        // number of run rows.
+        let before = total_requests();
+        note_request();
+        // Parallel tests may also increment; monotonic is the invariant.
+        assert!(total_requests() > before);
     }
 
     #[test]

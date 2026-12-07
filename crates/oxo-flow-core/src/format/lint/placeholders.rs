@@ -381,7 +381,18 @@ pub(super) fn check_undeclared_wildcards(
             std::collections::BTreeSet<&'static str>,
         > = Default::default();
         for (surface, text) in &surfaces {
-            for wc in crate::wildcard::extract_wildcards(text) {
+            // The shell surface is the only one the SHELL will parse: a
+            // `${VAR}` there is parameter expansion, never an engine
+            // wildcard (the execution-time gate applies the same rule —
+            // AGENTS.md: "shell ${...} is never a placeholder"). Path
+            // surfaces (input/output/log/benchmark/script) are rendered by
+            // the engine, not a shell, so they keep the plain wildcard scan.
+            let wildcards = if *surface == "shell command" {
+                crate::wildcard::extract_shell_wildcards(text)
+            } else {
+                crate::wildcard::extract_wildcards(text)
+            };
+            for wc in wildcards {
                 if !by_surface.contains_key(&wc) {
                     order.push(wc.clone());
                 }

@@ -102,6 +102,18 @@ rejected by `run` before the rule spawns, an unbound wildcard in an
 When the wildcard name matches a `[config]` key, W024's hint names the
 likely typo (`{outdir}` → `{config.outdir}`).
 
+W024 scans the **shell** surface with the engine's shell-aware brace
+traversal (the same one behind the execution-time placeholder gate):
+`${VAR}` is shell parameter expansion, not an engine placeholder, so
+`shell = "X=1; echo ${X} > {output}"` produces no wildcard warning. Both
+per-instance fan-out expansion and the executor renderer apply the same
+rule and leave the whole `${...}` group intact (`echo ${threads}` reaches
+the shell as written, never as `${4}`; `${q:-{sample}}` stays literal even
+when `{sample}` fans out). Path
+surfaces — `input`, `output`, `log`, `benchmark`, and `script` — are
+rendered by the engine rather than parsed by a shell, so they keep the
+plain wildcard scan; `script` is a path, not a command.
+
 [W007](../reference/glossary.md#diagnostic-codes)
 suggests `target = true`: a rule marked as a target is built by default
 when `oxo-flow run` is invoked without an explicit `-t`, so marking the

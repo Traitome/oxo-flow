@@ -825,6 +825,76 @@ fn w024_shell_surface_keeps_the_literal_execution_wording() {
 }
 
 #[test]
+fn w024_ignores_shell_parameter_expansion_but_keeps_real_shell_wildcards() {
+    // Audit F1: the shell surface is parsed by a shell, so `${X}` is
+    // parameter expansion — never an engine wildcard. The old raw-regex
+    // scan warned "wildcard '{X}' has no declared source" for a perfectly
+    // ordinary shell command.
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "shell-expansion"
+        output = ["out.txt"]
+        shell = "X=1; echo ${X} > {output}"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let diagnostics = lint_format(&config, None);
+    assert!(
+        !diagnostics.iter().any(|d| d.code == "W024"),
+        "shell parameter expansion must not be a wildcard: {diagnostics:?}"
+    );
+
+    // A REAL bare token in the same shell still warns, and the path
+    // surfaces keep the plain scan (they are not shell text).
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "real-token"
+        input = ["in_{sample}.txt"]
+        output = ["out_{sample}.txt"]
+        shell = "X=1; echo ${X} {sample} > {output}"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let diagnostics = lint_format(&config, None);
+    let w024: Vec<&Diagnostic> = diagnostics.iter().filter(|d| d.code == "W024").collect();
+    assert_eq!(
+        w024.len(),
+        1,
+        "one W024 for the real {{sample}}: {diagnostics:?}"
+    );
+    assert!(w024[0].message.contains("{sample}"));
+}
+
+#[test]
+fn w024_treats_the_script_path_as_a_path_surface() {
+    // The script value is a PATH rendered by the engine, not shell text:
+    // `${X}` there is a literal path component, and the embedded `{X}`
+    // keeps the plain wildcard scan (documented in commands/lint.md).
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "script-path"
+        script = "scripts/${X}.sh"
+        output = ["out.txt"]
+        shell = "true"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let diagnostics = lint_format(&config, None);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "W024" && d.message.contains("{X}")),
+        "a path surface keeps the plain wildcard scan: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn validate_flags_reserved_placeholders_without_a_declaration() {
     // Issue #1463 F1: `{log}`/`{memory}`/`{chunks}` are engine-reserved
     // and only a rule declaration binds them. The three static gates

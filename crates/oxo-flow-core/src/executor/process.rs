@@ -5395,7 +5395,11 @@ async fn run_hook(
 /// arbitrary value map (`{config.*}`, run counters, `{workdir}`). Unknown
 /// keys stay literal so a typo is visible in the executed command.
 pub fn expand_placeholders(cmd: &str, values: &HashMap<String, String>) -> String {
-    super::expand_to_fixed_point(cmd, values, render_wildcard_value)
+    // Workflow-level hooks are shell commands too: mask `${...}` so a
+    // `{workdir}` inside a parameter expansion is never rewritten (R1).
+    super::placeholder_gate::map_shell_parameters(cmd, |masked| {
+        super::expand_to_fixed_point(masked, values, render_wildcard_value)
+    })
 }
 
 /// Execute a workflow-level terminal hook (`on_complete` / `on_error`) in
@@ -5483,14 +5487,41 @@ fn render_shell_command_inner(
     input_root: InputRoot<'_>,
     limits: crate::scheduler::ResourceLimits,
 ) -> String {
-    let mut expanded = cmd.to_string();
+    // Round-2 D4 / round-3 R1: `${...}` is shell-owned syntax. Mask it
+    // before the plain `replace` sequence below, or `{threads}` inside
+    // `${threads}` would be rewritten to `${4}` (and a `${q:-{sample}}`
+    // default rewritten too). The execution-time gate and W024 already
+    // skip these groups; the renderer now agrees. `map_shell_parameters`
+    // is the same helper every config-time expansion uses.
+    super::placeholder_gate::map_shell_parameters(cmd, |masked| {
+        render_shell_command_unmasked(cmd, masked, rule, wildcard_values, input_root, limits)
+    })
+}
+
+/// Substitute engine placeholders into `masked`, the `${...}`-masked form
+/// of `command`.
+///
+/// The pre-mask `command` is kept for the `log` self-reference guard:
+/// comparing the MASKED text to the unmasked `rule.log` never matches when
+/// the log path contains a shell parameter group, so rendering the log path
+/// recursed into itself until the stack overflowed (round-4 Q1).
+fn render_shell_command_unmasked(
+    command: &str,
+    masked: &str,
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    input_root: InputRoot<'_>,
+    limits: crate::scheduler::ResourceLimits,
+) -> String {
+    let mut expanded = masked.to_string();
     // `{log}` resolves to the rule's log path with the same wildcard and
     // config expansion as every other path (W004's suggestion was unwired
     // before: `2> {log}` silently created a literal "{log}" file).
     if let Some(log_path) = &rule.log {
         // Recursing on the log path itself (or a log path referencing
-        // `{log}`) would loop forever — keep the literal instead.
-        let expanded_log = if cmd == log_path || log_path.contains("{log}") {
+        // `{log}`) would loop forever — keep the literal instead. The
+        // comparison uses the ORIGINAL command, never the masked text.
+        let expanded_log = if command == log_path || log_path.contains("{log}") {
             log_path.clone()
         } else {
             render_shell_command_inner(log_path, rule, wildcard_values, input_root, limits)
@@ -8646,6 +8677,129 @@ mod tests {
             },
         );
         assert_eq!(rendered2, "tool --flag {wildcard.not_bound}");
+    }
+
+    #[test]
+    fn shell_parameter_expansions_are_never_rendered() {
+        // Round-2 D4: the renderer substituted engine tokens inside the
+        // shell's own `${...}` groups — `echo ${threads}` became `echo ${4}`
+        // and `${q:-{a}}` became `${q:-x}`. The renderer now masks the
+        // groups first, matching the execution-time gate and W024.
+        let rule = Rule {
+            name: "param-expansion".to_string(),
+            resources: Resources {
+                threads: 4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 8,
+            memory_mb: 16_384,
+        };
+        let render = |text: &str| render_shell_command(text, &rule, &HashMap::new(), limits);
+
+        assert_eq!(
+            render("threads=SH; echo ${threads} > t.txt"),
+            "threads=SH; echo ${threads} > t.txt",
+            "a shell variable named like an engine token keeps its expansion"
+        );
+        assert_eq!(
+            render("echo {threads}"),
+            "echo 4",
+            "bare tokens still render"
+        );
+        assert_eq!(
+            render("echo \"$(echo ${threads})\""),
+            "echo \"$(echo ${threads})\"",
+            "parameter expansion inside a command substitution stays shell text"
+        );
+        assert_eq!(
+            render("echo ${a:-${threads}}"),
+            "echo ${a:-${threads}}",
+            "nested parameter expansions are left intact"
+        );
+        assert_eq!(
+            render("echo \\${threads}"),
+            "echo \\${threads}",
+            "an escaped dollar still precedes a shell-owned group"
+        );
+
+        let mut values = HashMap::new();
+        values.insert("a".to_string(), "x".to_string());
+        assert_eq!(
+            render_shell_command("echo ${q:-{a}}", &rule, &values, limits),
+            "echo ${q:-{a}}",
+            "a wildcard token inside a parameter-expansion default is shell text"
+        );
+        assert_eq!(
+            render_shell_command("echo {a}", &rule, &values, limits),
+            "echo x",
+            "a real wildcard token outside a parameter expansion still renders"
+        );
+    }
+
+    #[test]
+    fn injected_sentinel_shapes_cannot_corrupt_parameter_masking() {
+        // Round-3 R3: the old mask used U+0001<index>U+0002 as its sentinel,
+        // which a TOML `\u0001`/`\u0002` escape can inject into the command.
+        // Restore order could then replace the later sentinel inside an
+        // earlier group. Such text must survive byte for byte, the bare
+        // token must still render, and no sentinel may leak.
+        let rule = Rule {
+            name: "sentinel-collision".to_string(),
+            resources: Resources {
+                threads: 4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 8,
+            memory_mb: 16_384,
+        };
+        let cmd = "echo \u{1}0\u{2} ${q:-\u{1}1\u{2}} \u{1}2\u{2} ${threads} {threads} \u{1}3\u{2}";
+        let rendered = render_shell_command(cmd, &rule, &HashMap::new(), limits);
+        assert_eq!(
+            rendered, "echo \u{1}0\u{2} ${q:-\u{1}1\u{2}} \u{1}2\u{2} ${threads} 4 \u{1}3\u{2}",
+            "injected control sequences and the shell group survive; the bare token still renders"
+        );
+        assert!(
+            !rendered.contains("__oxo_flow_shell_param_"),
+            "no masking sentinel may leak: {rendered:?}"
+        );
+    }
+
+    #[test]
+    fn log_path_with_a_shell_parameter_group_never_recurses() {
+        // Round-4 Q1: masking ran BEFORE the log self-reference guard, so
+        // `log = "a${b}c.log"` compared the masked command with the
+        // unmasked path, recursed into the log render forever, and
+        // stack-overflowed `dry-run` and `run`.
+        let rule = Rule {
+            name: "log-param".to_string(),
+            log: Some("a${b}c.log".to_string()),
+            ..Default::default()
+        };
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 2,
+            memory_mb: 8_192,
+        };
+        assert_eq!(
+            render_shell_command("echo hi > out.txt", &rule, &HashMap::new(), limits),
+            "echo hi > out.txt"
+        );
+        assert_eq!(
+            render_shell_command("echo {log}", &rule, &HashMap::new(), limits),
+            "echo a${b}c.log",
+            "the log path still renders when a command references {{log}}"
+        );
+        // A log path legitimately equal to the command must stay literal:
+        // the guard compares the ORIGINAL text, not the masked form.
+        assert_eq!(
+            render_shell_command("a${b}c.log", &rule, &HashMap::new(), limits),
+            "a${b}c.log"
+        );
     }
 
     #[test]

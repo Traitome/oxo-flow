@@ -445,9 +445,12 @@ pub async fn explain(
                     std::path::Path::new(wd),
                     &run_status,
                 );
+                // Same diagnostics window the execution diagnostics and
+                // report endpoints read (audit F8e: this used 1 MiB while
+                // they used 256 KiB).
                 let log = crate::domains::execution::checkpoint_status::read_tail_bounded(
                     std::path::Path::new(&format!("{wd}/execution.log")),
-                    1024 * 1024,
+                    crate::domains::execution::checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
                 );
                 let benchmarks = crate::domains::execution::checkpoint_status::load_benchmarks(
                     std::path::Path::new(wd),

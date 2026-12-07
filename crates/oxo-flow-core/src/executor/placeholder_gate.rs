@@ -311,7 +311,7 @@ pub fn reserved_placeholder_check(
 ///   advance one char and keep scanning (issue #1078 R6).
 /// - A doubled `{{...}}` is the host-language escape (Python f-string
 ///   `{{sample}}`), so it stays untouched.
-fn engine_brace_bodies(text: &str) -> Vec<&str> {
+pub(crate) fn engine_brace_bodies(text: &str) -> Vec<&str> {
     let mut bodies = Vec::new();
     let mut cursor = 0usize;
     while let Some(offset) = text[cursor..].find('{') {
@@ -337,6 +337,135 @@ fn engine_brace_bodies(text: &str) -> Vec<&str> {
         cursor = start + 1 + end + 1;
     }
     bodies
+}
+
+/// Byte ranges of shell parameter expansions (`${...}`) in `text`.
+///
+/// Uses the gate's traversal rule: the expansion runs from `${` to the
+/// FIRST following `}` (the same conservative rule that leaves
+/// `${x:-{sample}}` untouched). The renderer masks these ranges so engine
+/// placeholder substitution cannot rewrite shell-owned syntax.
+pub(crate) fn shell_parameter_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(offset) = text[cursor..].find("${") {
+        let start = cursor + offset;
+        match text[start + 2..].find('}') {
+            Some(end) => {
+                let stop = start + 2 + end + 1;
+                ranges.push(start..stop);
+                cursor = stop;
+            }
+            None => break,
+        }
+    }
+    ranges
+}
+
+/// A shell text whose `${...}` parameter expansions are replaced by
+/// brace-free sentinels.
+///
+/// Masking is the one mechanism that keeps every placeholder substitution
+/// — the executor renderer's `str::replace` sequence and the config-time
+/// regex/value passes — from rewriting shell-owned syntax such as
+/// `echo ${q:-{sample}}`. The sentinel is a per-call token checked against
+/// the input text, so an injected lookalike (the old `U+0001<index>U+0002`
+/// scheme collided with a TOML `\u0001`/`\u0002` escape) can never be
+/// mistaken for masking state, and no original group can contain a later
+/// sentinel that replacement order would corrupt (round-3 R3).
+pub(crate) struct MaskedShellParameters {
+    masked: String,
+    token: String,
+    groups: Vec<String>,
+}
+
+/// A per-call token that occurs nowhere in `text`.
+///
+/// The hasher seed is random (`RandomState`), so a rendered value cannot
+/// predict the token; the loop additionally guarantees it does not occur
+/// in the authored text, however many control characters that text holds.
+fn shell_parameter_token(text: &str) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as u64),
+    );
+    hasher.write_u32(std::process::id());
+    let mut value = hasher.finish();
+    loop {
+        let token = format!("__oxo_flow_shell_param_{value:016x}__");
+        if !text.contains(&token) {
+            return token;
+        }
+        value = value.wrapping_add(1);
+    }
+}
+
+/// Replace every `${...}` shell parameter expansion with a brace-free
+/// sentinel, returning the masked text and the original groups in order.
+///
+/// The renderer runs a sequence of plain `str::replace` calls over the
+/// command; masking the shell-owned ranges is the only way to make every
+/// one of them skip `${...}` without retyping the traversal at each call
+/// site. [`MaskedShellParameters::restore`] puts the groups back after all
+/// engine substitutions have run.
+pub(crate) fn mask_shell_parameter_expansions(text: &str) -> MaskedShellParameters {
+    let ranges = shell_parameter_ranges(text);
+    if ranges.is_empty() {
+        return MaskedShellParameters {
+            masked: text.to_string(),
+            token: String::new(),
+            groups: Vec::new(),
+        };
+    }
+    let token = shell_parameter_token(text);
+    let mut masked = String::with_capacity(text.len());
+    let mut groups = Vec::with_capacity(ranges.len());
+    let mut cursor = 0usize;
+    for range in ranges {
+        masked.push_str(&text[cursor..range.start]);
+        masked.push_str(&token);
+        masked.push('[');
+        masked.push_str(&groups.len().to_string());
+        masked.push(']');
+        groups.push(text[range.clone()].to_string());
+        cursor = range.end;
+    }
+    masked.push_str(&text[cursor..]);
+    MaskedShellParameters {
+        masked,
+        token,
+        groups,
+    }
+}
+
+/// Run `expand` over `text` with every shell `${...}` group masked, then
+/// restore the groups.
+///
+/// Shared by the executor renderer and every config-time placeholder pass,
+/// so no substitution site can rewrite shell parameter syntax that the
+/// shell itself owns (round-3 R1).
+pub(crate) fn map_shell_parameters(text: &str, expand: impl FnOnce(&str) -> String) -> String {
+    let masked = mask_shell_parameter_expansions(text);
+    let expanded = expand(masked.masked.as_str());
+    masked.restore(expanded)
+}
+
+impl MaskedShellParameters {
+    /// Put the original `${...}` groups back into `expanded`.
+    ///
+    /// The token was verified absent from the input and is random per call,
+    /// so neither a masked group nor a rendered value can contain a
+    /// sentinel; sequential replacement is therefore order-safe.
+    pub(crate) fn restore(self, expanded: String) -> String {
+        let mut out = expanded;
+        for (index, group) in self.groups.iter().enumerate() {
+            out = out.replace(&format!("{}[{index}]", self.token), group);
+        }
+        out
+    }
 }
 
 /// Scan one rendered command text for surviving engine placeholders.
@@ -714,5 +843,23 @@ mod tests {
             reserved_placeholder_check("{sample}", Rendered, false, false),
             NotReserved
         );
+    }
+
+    #[test]
+    fn masking_preserves_injected_control_sequences() {
+        // Round-3 R3: the old sentinel was U+0001<index>U+0002 — text a
+        // TOML `\u0001`/`\u0002` escape can inject. The token is now unique
+        // per call, so masked/restored text is byte-identical and no
+        // sentinel shape leaks into the result.
+        let text = "echo \u{1}0\u{2} ${q:-\u{1}1\u{2}} \u{1}2\u{2} ${x}";
+        assert_eq!(map_shell_parameters(text, |s| s.to_string()), text);
+        let masked = mask_shell_parameter_expansions(text);
+        assert!(
+            !masked.masked.contains('$'),
+            "every shell group is masked: {:?}",
+            masked.masked
+        );
+        let round_trip = masked.masked.clone();
+        assert_eq!(masked.restore(round_trip), text);
     }
 }

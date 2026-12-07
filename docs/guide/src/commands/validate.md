@@ -165,7 +165,10 @@ validate → dry-run → run path — now surfaces the same
 so a green validate no longer hides a workflow that cannot run. The wording
 follows the surface (output path = pre-spawn hard failure; input path or
 shell = literal text), and a wildcard name that matches a `[config]` key
-gets the likely-typo hint:
+gets the likely-typo hint. Shell `${VAR}` parameter expansion is not an
+engine wildcard and is not reported (the shell surface reuses the
+execution-time gate's shell-aware scan — see [`lint`](lint.md)); a real
+bare `{sample}` in the same command still is:
 
 ```
 ✓ p.oxoflow — 1 rule, 0 dependencies

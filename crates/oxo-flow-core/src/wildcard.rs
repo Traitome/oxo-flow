@@ -8,12 +8,22 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
+/// The grammar of a wildcard NAME (the body between the braces). Shared by
+/// the plain and shell-aware extractors so the two cannot drift.
+const WILDCARD_NAME_PATTERN: &str = r"\w+";
+
 /// Compiled regex that matches a single `{name}` wildcard placeholder.
 ///
 /// Using a module-level static avoids recompiling the same regex on every
 /// call to `extract_wildcards`, `expand_pattern`, `has_wildcards`, etc.
-static WILDCARD_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{(\w+)\}").expect("valid wildcard regex"));
+static WILDCARD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"\{{({WILDCARD_NAME_PATTERN})\}}")).expect("valid wildcard regex")
+});
+
+/// A brace BODY that is a wildcard name (no braces, word characters only).
+static WILDCARD_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!("^{WILDCARD_NAME_PATTERN}$")).expect("valid wildcard name regex")
+});
 
 /// A single wildcard binding, e.g., `sample = "TUMOR_01"`.
 pub type WildcardValues = HashMap<String, String>;
@@ -777,6 +787,31 @@ pub fn extract_wildcards(pattern: &str) -> Vec<String> {
     names
 }
 
+/// Extract wildcard names from SHELL command text, using the engine's
+/// shell-aware brace traversal (the `engine_brace_bodies` scanner behind
+/// the execution-time placeholder gate) so the two agree on what is engine
+/// syntax:
+///
+/// - `${VAR}` is shell parameter expansion, not an engine wildcard — the
+///   execution-time gate already documents and implements that rule, and
+///   W024 must not invent a wildcard out of a legitimate shell expansion.
+/// - `\{...}` is an escaped literal brace.
+///
+/// Use [`extract_wildcards`] for PATH surfaces (input/output/log/benchmark/
+/// script): paths are rendered by the engine, never by a shell, so a brace
+/// token there keeps the plain scan.
+#[must_use]
+pub fn extract_shell_wildcards(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut seen = HashSet::new();
+    for body in crate::executor::placeholder_gate::engine_brace_bodies(text) {
+        if WILDCARD_NAME_RE.is_match(body) && seen.insert(body.to_string()) {
+            names.push(body.to_string());
+        }
+    }
+    names
+}
+
 /// Strip `#` shell comments from a command text for *static scanning*.
 ///
 /// Diagnostic scanners (the `{meta.<column>}` typo check, the
@@ -1355,6 +1390,37 @@ mod tests {
     fn extract_wildcards_duplicate() {
         let names = extract_wildcards("{sample}_{sample}.txt");
         assert_eq!(names, vec!["sample"]);
+    }
+
+    #[test]
+    fn shell_extraction_ignores_shell_parameter_expansion() {
+        // `${X}` is bash variable syntax — the engine never substitutes it,
+        // and the execution-time gate already excludes it. W024's shell
+        // surface must use the same rule (audit F1).
+        assert!(extract_shell_wildcards("X=1; echo ${X} > out.txt").is_empty());
+        assert!(extract_shell_wildcards("echo ${#parts[@]} ${ch##*.clones_}").is_empty());
+        assert!(
+            extract_shell_wildcards("echo ${x:-{sample}}").is_empty(),
+            "a default value inside ${{...}} is shell text, not a wildcard"
+        );
+        // A real engine brace token is still a wildcard on the shell surface.
+        assert_eq!(
+            extract_shell_wildcards("X=1; echo ${X} {sample} > {output}"),
+            vec!["sample".to_string(), "output".to_string()]
+        );
+        // Escaped literal braces are not engine syntax either.
+        assert!(extract_shell_wildcards("echo \\{sample}").is_empty());
+    }
+
+    #[test]
+    fn shell_extraction_matches_the_plain_grammar() {
+        // Only `\w+` bodies are wildcards — `{config.sample}` / `{input[0]}`
+        // carry a dot or bracket and keep their own diagnostics.
+        assert!(extract_shell_wildcards("{config.sample} {input[0]}").is_empty());
+        assert_eq!(
+            extract_shell_wildcards("echo {sample} {sample}"),
+            vec!["sample".to_string()]
+        );
     }
 
     #[test]

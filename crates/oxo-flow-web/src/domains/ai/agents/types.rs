@@ -21,7 +21,9 @@ pub enum DataPerceptionLevel {
     FileSystemAccess = 3,
     /// Level 2: User provides metadata description
     UserDescription = 2,
-    /// Level 1: File naming convention only
+    /// Level 1: File naming convention only. The path-input producer is
+    /// retired (a scan failure fails closed); the variant stays part of the
+    /// numeric contract.
     FileNamingConvention = 1,
     /// Level 0: Pure knowledge, no data
     IntentOnly = 0,
@@ -128,6 +130,21 @@ pub struct ReportData {
     /// narrative and Q&A can name the failed rule and its error.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_rules: Vec<FailedRuleInfo>,
+}
+
+/// One deterministic diagnostics-engine finding for the report.
+///
+/// Key findings classify from these STRUCTURED fields. The old `&[String]`
+/// input joined the rule name, pattern, and cause into one blob and
+/// substring-matched "oom", so a rule named `boom` that exited 3 was
+/// reported as an OOM kill (audit F2). The pattern id comes from the shared
+/// `oxo_flow_core::diagnostics` engine (`oom_killed` for exit 137/SIGKILL).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportDiagnostic {
+    pub rule: String,
+    /// Stable diagnostics-engine pattern id (`oom_killed`, `bam_index_missing`, …).
+    pub error_pattern: Option<String>,
+    pub likely_cause: String,
 }
 
 /// One failed rule's structured failure data for the report (issue #759).

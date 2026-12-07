@@ -85,8 +85,7 @@ name = "fastp"
 description = "Trim and QC reads"
 input = ["raw/{{config.sample}}_R1.fastq.gz", "raw/{{config.sample}}_R2.fastq.gz"]
 output = ["trimmed/{{config.sample}}_R1.fq.gz", "trimmed/{{config.sample}}_R2.fq.gz", "qc/fastp.json"]
-threads = 4
-memory = "8G"
+resources = {{ threads = 4, memory = "8G" }}
 depends_on = []
 shell = """
 fastp \
@@ -106,8 +105,7 @@ name = "bwa_mem"
 description = "Align reads with BWA-MEM"
 input = ["trimmed/{{config.sample}}_R1.fq.gz", "trimmed/{{config.sample}}_R2.fq.gz"]
 output = ["aligned/{{config.sample}}.bam"]
-threads = 8
-memory = "24G"
+resources = {{ threads = 8, memory = "24G" }}
 depends_on = ["fastp"]
 shell = """
 bwa mem \
@@ -174,7 +172,7 @@ echo "hello" > {{output[0]}}
 5. When declared, environment tables [rules.environment] MUST appear directly after their [[rules]] block
 6. depends_on arrays list rule names, not file names
 7. ALL conda packages MUST include version: `bioconda::tool=X.Y.Z`
-8. NO `foreach`, `inputs`/`outputs` maps, or `[resources]` section — per-rule `threads`/`memory` fields
+8. NO `foreach`, `inputs`/`outputs` maps, or rule-level `threads`/`memory` — declare resources as an inline table: `resources = {{ threads = N, memory = "8G" }}`
 
 ## Bioinformatics Tool Reference
 {}
@@ -208,7 +206,7 @@ Full SKILL.md protocol docs for the embedded pipeline skills are available.
 6. **Pin software versions** — Every conda/container declaration must include a version. Use `lookup_tool` to get the current Bioconda version; fall back to your knowledge if the lookup misses.
 
 ## Safety Rules (NON-NEGOTIABLE)
-1. **Resource constraints required**: Every [[rules]] block MUST have threads and memory fields.
+1. **Resource constraints required**: Every [[rules]] block MUST declare `resources = {{ threads = N, memory = "8G" }}` (the inline table — rule-level `threads`/`memory` keys are deprecated and lint W025).
 2. **Environment selection**: A rule invoking ANY external bioinformatics/scientific tool MUST declare [rules.environment] with conda or container. A rule using only shell builtins and standard POSIX utilities MUST omit the environment table (system environment) and MUST NOT pin a conda/container package for those utilities.
 3. **Version pinning required**: conda packages MUST include version (e.g., `bioconda::star=2.7.11b`).
 4. **QC mandatory**: Include QC steps at critical junctures.
@@ -224,11 +222,11 @@ Your TOML MUST include:
 1. Complete [workflow] header with name derived from user intent
 2. [config] section with configurable paths/parameters as variables
 3. Well-named [[rules]] forming a coherent DAG via depends_on
-4. Every rule has: threads, memory, and shell; every rule invoking an external tool also has [rules.environment] (builtin/POSIX-only rules omit it)
+4. Every rule has: a `resources` table with threads and memory, and a shell; every rule invoking an external tool also has [rules.environment] (builtin/POSIX-only rules omit it)
 5. Functional shell commands using SINGLE-brace template syntax: `{{input[0]}}`, `{{output[0]}}`, `{{threads}}`, `{{config.key}}`
 
 ## Quality Checklist (self-verify before responding)
-- [ ] Every rule has threads AND memory set
+- [ ] Every rule declares `resources.threads` AND `resources.memory` (inline `resources = {{ threads = N, memory = "…" }}`, NOT rule-level keys)
 - [ ] Every rule invoking an external tool has [rules.environment] with a version-pinned package; builtin/POSIX-only rules have NO environment table
 - [ ] Container images use `docker`/`singularity` — NO `container` key anywhere
 - [ ] All depends_on references exist as rule names
@@ -724,6 +722,40 @@ mod tests {
         assert!(p.contains("lookup_tool"));
         assert!(p.contains("lookup_doc"));
         assert!(p.contains("NO `foreach`"));
+    }
+
+    #[test]
+    fn system_prompt_emits_the_canonical_resources_form() {
+        // Audit F9: the examples taught the deprecated rule-level
+        // `threads`/`memory` keys, so generated workflows tripped W025.
+        let p = generation_system_prompt();
+        assert!(
+            p.contains(r#"resources = { threads = 4, memory = "8G" }"#),
+            "fastp example must use the canonical resources form"
+        );
+        assert!(
+            p.contains(r#"resources = { threads = 8, memory = "24G" }"#),
+            "bwa example must use the canonical resources form"
+        );
+        assert!(p.contains("W025"), "the prompt must name the lint code");
+        // Only the [defaults] block may set a TOP-LEVEL threads/memory key;
+        // no rule example may.
+        let top_level_threads = p
+            .lines()
+            .filter(|line| line.starts_with("threads = "))
+            .count();
+        assert_eq!(
+            top_level_threads, 1,
+            "exactly the [defaults] block sets threads at top level:\n{p}"
+        );
+        let top_level_memory = p
+            .lines()
+            .filter(|line| line.starts_with("memory = "))
+            .count();
+        assert_eq!(
+            top_level_memory, 1,
+            "exactly the [defaults] block sets memory at top level:\n{p}"
+        );
     }
 
     #[test]

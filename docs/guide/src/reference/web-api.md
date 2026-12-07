@@ -122,7 +122,7 @@ The response also carries `engine` — the same engine-CLI info as `/api/health`
 ```
 GET /api/metrics
 ```
-Returns real-time resource metrics: CPU%, memory (used/total/swap), active workflows, total requests, CPU count. **Team/hpc modes require authentication.**
+Returns real-time resource metrics: CPU%, memory (used/total/swap), active workflows, CPU count, and `total_requests` — completed HTTP requests handled by the traced application router since process start. Every API route is counted; in a `--base-path` deployment the outer `GET {base}/` SPA shell route is mounted outside the traced router and is not counted. It is NOT a run count — list `/api/runs` for run totals. **Team/hpc modes require authentication.**
 
 ### Audit Logs
 ```
@@ -541,7 +541,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "format": "docker|singularity"}
 ```
-Generates Dockerfile or Singularity definition.
+Generates Dockerfile or Singularity definition. `format` must be `docker` or `singularity` (omitted defaults to `docker`); any other value answers `400 INVALID_FORMAT` — never a silent Dockerfile fallback.
 
 ### List / Save / Get / Update / Delete
 ```
@@ -1030,7 +1030,9 @@ page. Each item carries `dry_run` — see [Run Detail](#run-detail).
 ```
 GET /api/runs/{id}/status
 ```
-Real-time status: `{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }`. A rule that did not run — when-gated off (`when_verdicts == false`) or abort-cancelled (`rule_runs` status `cancelled`, which records no set membership) — is surfaced as `skipped`, never as a forever-`pending` node. An existing-but-unreadable checkpoint answers `400 INVALID_CHECKPOINT` — see [Checkpoint read gates](#checkpoint-read-gates). Since issue #1520 OPT-07 the default payload carries NO `stdout_tail`/`stderr_tail` on failed nodes (a 1000-failed-node cohort measured at 110 KB default vs 4.3 MB with excerpts for every poller, and no SPA component reads them here); pass `?include=tails` to add the bounded excerpts, and read the full recorded tail per node from [Per-node tail](#per-node-tail).
+Real-time status: `{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }`. A rule that did not run — when-gated off (`when_verdicts == false`) or abort-cancelled (`rule_runs` status `cancelled`, which records no set membership) — is surfaced as `skipped`, never as a forever-`pending` node. An existing-but-unreadable checkpoint answers `400 INVALID_CHECKPOINT` — see [Checkpoint read gates](#checkpoint-read-gates).
+
+**Continuation runs and status sources.** `retry`, `apply-repair`, and `resume-checkpoint` spawn a NEW run row that continues in the PREDECESSOR's workdir and therefore shares its checkpoint. `status` follows the executor-owned run row: while the row is `queued`, `running`, or `paused` the endpoint reports that active status even when the shared checkpoint still carries the predecessor's failed node — this closes the first-poll window after spawn that used to answer `status: failed, phase: executing` while the new CLI was still parsing. `phase` comes from the same row, so status and phase agree. A terminal status (`completed`/`failed`/`cancelled`) is the executor's outcome for THIS run. The `nodes` table always reflects the workdir's latest checkpoint: after a successor rewrites it, a predecessor's node table can show the successor's final node states while the predecessor's own terminal `status` stays its historical outcome — predecessor rows are never rewritten, and their `failed_rules` view is likewise read from the shared checkpoint. Since issue #1520 OPT-07 the default payload carries NO `stdout_tail`/`stderr_tail` on failed nodes (a 1000-failed-node cohort measured at 110 KB default vs 4.3 MB with excerpts for every poller, and no SPA component reads them here); pass `?include=tails` to add the bounded excerpts, and read the full recorded tail per node from [Per-node tail](#per-node-tail).
 
 Timing guarantees for `nodes[]`: a terminal node that actually executed (`success`, `failed`, or run-level `cancelled`) reports `started_at` (RFC 3339 UTC) and `duration_ms` from the checkpoint's `rule_runs` start/end pair — completed rules pair the recorded start with their benchmark wall time; failed and cancelled rules derive the duration from the pair. Both fields are `null` when the underlying data genuinely does not exist: `pending`, `running`, `skipped`, synthetic "outputs up-to-date" completions (the rule did not execute in this run), and checkpoints written by engines predating the timestamp fields. The one legacy exception is a `success` node from an old checkpoint that recorded a benchmark but no start: it keeps the real `duration_ms` with `started_at: null` rather than fabricating a start.
 
@@ -1044,7 +1046,7 @@ DAG JSON with per-node live status. Color-coded: green=completed, blue=running, 
 ```
 GET /api/runs/{id}/diagnostics
 ```
-Deterministic error analysis: `{ failed_nodes: [{ rule, error_pattern, likely_cause, suggestions, auto_fixable, fix_action, relevant_log_lines }], warnings, resource_bottlenecks }`. Uses 31 deterministic error patterns — zero AI in this endpoint. Diagnosis reads only the newest 256 KiB of `execution.log` (seek-based tail, torn first line dropped), never the whole file.
+Deterministic error analysis: `{ failed_nodes: [{ rule, error_pattern, likely_cause, suggestions, auto_fixable, fix_action, relevant_log_lines }], warnings, resource_bottlenecks }`. Uses 31 deterministic error patterns — zero AI in this endpoint. Diagnosis reads only the newest 256 KiB of `execution.log` (seek-based tail, torn first line dropped), never the whole file. The run report and the AI explain path (`POST /api/ai/explain`) share that exact `DIAGNOSTICS_LOG_TAIL_BYTES` window — the three surfaces cannot diverge.
 
 ### Run Detail
 ```
@@ -1121,7 +1123,7 @@ Node-level execution statuses pulled from the run's checkpoint — the input the
 ```
 GET /api/runs/{id}/report
 ```
-The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data.
+The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data. `key_findings` are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's `oom_killed` pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched **together with** an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called `boom` that exits 3 is not a memory issue. `qc_summary.total_files` counts FILES (directories are reported separately in `qc_summary.directories`), matching the "Output Files" stat the report page renders.
 
 The normalized resource/cost ledger (`oxo-flow.resource-ledger/v1`) is a **CLI surface**: `oxo-flow report --run <DIR> --resource-ledger -f json|csv` (reconciliation against `--acct <sacct.csv>` is JSON-only — CSV + `--acct` fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See [`report`](../commands/report.md#resource-ledger-resource-ledger) for the schema and unknown-vs-zero semantics, and [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits) for the per-scheduler coverage matrix.
 
@@ -1201,7 +1203,7 @@ Content-Type: application/json
 
 {"type": "files" | "durations" | "volcano"}
 ```
-Chart data built from real sources: `files` maps the run's file tree (`{name, size_bytes}`), everything else maps per-rule durations from the checkpoint. No canned rows.
+Chart data built from real sources: `files` maps the run's file tree (`{name, size_bytes}`), everything else maps per-rule durations from the checkpoint — no canned rows. Accepted types are `files`, `durations`, `volcano`, `heatmap`, `coverage`, `pathway`, `bar`, and `line`; the type selects the dataset and is echoed in `chart_type`. Any other value answers `400 INVALID_CHART_TYPE` with the supported list — it is never echoed into a 200 spec.
 
 ### Smart Retry
 ```
@@ -1261,8 +1263,11 @@ alongside the downstream closure. `--from-rule` subsumes
 `skip_succeeded` for the re-executed set: completed rules outside that set
 keep their checkpoint state, so the plan lists them in `will_skip`
 regardless of `skip_succeeded` (advisory: strict verification may still
-re-run a listed rule). A `from_rule` naming a rule not in the DAG
-surfaces as a `400 RuleNotFound` from the spawned CLI's own DAG walk.
+re-run a listed rule). A `from_rule` naming a rule not in the DAG is
+rejected **before** any run row is inserted or CLI spawned:
+`400 {"code": "RULE_NOT_FOUND", "message": "from_rule '<name>' is not a rule
+in the workflow this run executed — nothing was spawned"}`. The match is
+exact — a prefix is not expanded.
 
 The spawned CLI also carries `--verify-outputs`: a retry is a
 continuation of the predecessor run, so every completed rule the plan reuses
@@ -1505,7 +1510,14 @@ POST /api/files        # multipart: field "path" (optional subdir) + file parts
 GET  /api/files        # list the acting user's uploaded inputs
 ```
 Uploads land in `workspace/users/<user>/inputs/` (chunked to disk, 8 GiB
-per-file cap).
+per-file cap). A request whose body is not a readable
+`multipart/form-data` form (no boundary, wrong content type) answers
+`400 INVALID_MULTIPART` in the structured
+`{code, message, detail, suggestion}` envelope — never axum's plain-text
+extractor rejection. Once a valid boundary has been parsed, a malformed or
+aborted stream is `413 UPLOAD_READ_ERROR` instead (a failure reading a plain
+field value is `400 UPLOAD_READ_ERROR`); either way a partial upload is
+removed and never silently reported as complete.
 
 ---
 
@@ -1516,9 +1528,13 @@ per-file cap).
 POST /api/data/analyze
 Content-Type: application/json
 
-{"paths": ["/data/*.fastq.gz", "/data/*.bam"], "max_depth": 2}
+{"paths": ["data/*.fastq.gz", "data/bams"], "max_depth": 2}
 ```
-Deterministic file scanning + format inference + pipeline recommendation. Returns `{ files: [{ path, size, format, format_confidence, paired_with?, sample_name? }], summary, suggested_workflow }`. Format detection uses filename extension matching — **not AI**. `paired_with` echoes the mate's client-supplied path when the request contains a mutual pair (`_R1`/`_R2` or `_1.`/`_2.` in the file name) and both files share a detected, non-unknown format; it is `null` otherwise.
+Deterministic file scanning + format inference + pipeline recommendation. Returns `{ files: [{ path, size, format, format_confidence, paired_with?, sample_name? }], summary, suggested_workflow }`.
+
+Each `paths` entry is a workspace-relative file, directory, or glob (absolute paths and `..` are rejected; a trailing `/` is accepted for a directory). Globs expand against real files; a named directory is walked recursively, descending at most `max_depth` levels below it (`0` = only its direct files; omitted = 2). Entries reached through a glob or directory walk are echoed as workspace-relative paths; a directly named file echoes the client's own text.
+
+**The scanner never follows symlinks.** An explicitly named file or directory that is, or runs through, a symlink is rejected with `400 DATA_ERROR` — the message names only the client-supplied path, never the link target. During a directory walk or a glob expansion, symlink entries are skipped and never descended (a glob whose literal prefix is a symlink is rejected outright), so an outside tree is neither read nor named. A path that does not exist, a glob that matches nothing, or an unreadable directory also answers a structured `400 DATA_ERROR` — the endpoint never returns a fabricated row for pattern text. Format detection uses the REAL file's extension (`filename extension matching`, **not AI**). `sample_name` is the real name with a paired-end marker (`_R1`/`_R2`, `_1.`/`_2.`) or else its recognized extension (`.fastq.gz`, `.fq.gz`, `.bam`, `.txt`, …) stripped. When there is NO paired-end marker and the extension is not in the format table, `sample_name` is `null` rather than a made-up stem — `mystery.xyz` reports `null`, while `mystery_R1.xyz` still reports `mystery` because the marker wins. `paired_with` echoes the mate's path when the scanned set contains a mutual pair and both files share a detected, non-unknown format; it is `null` otherwise. A scan finding more than 10 000 UNIQUE files — including a long explicit `paths` list, not just directory walks and globs; a file reached through several patterns or a directory matched by several `**` levels counts once — is a `400`, never a silently truncated list. A scan VISITING more than 10 000 unique directories — even directories that contain no files — is likewise a `400`: that bound limits the scan's work, so a pathological tree cannot make the endpoint arbitrarily slow before the file cap is reachable.
 
 ### Reference Discovery
 ```
@@ -1554,9 +1570,9 @@ Which common reference genomes have their expected components present at the sta
 POST /api/data/perceive
 Content-Type: application/json
 
-{"paths": ["/data/"], "description": "RNA-seq paired-end human samples"}
+{"paths": ["data/"], "description": "RNA-seq paired-end human samples"}
 ```
-Data-profiling report built from paths (the same scanner as `/api/data/analyze`) or from a natural-language description. Powers the "what data do I have" panel.
+Data-profiling report built from paths (the SAME scanner as `/api/data/analyze`, with its glob/directory/max_depth semantics) or from a natural-language description. Powers the "what data do I have" panel. Path input fails closed exactly like Analyze Data: a nonexistent/unreadable path or a glob matching nothing is a structured `400 DATA_ERROR`, never a level-3 report with a fabricated "Scanned N files" claim. An existing path containing zero files is reported honestly (level 3, `Scanned 0 files`, a warning) with no format/`paired_end`/adapter claims. The old Level-1 "inferred from filenames" fallback is gone: it claimed files that never existed.
 
 ### Samplesheet Parsing
 ```
@@ -1565,7 +1581,7 @@ Content-Type: application/json
 
 {"content": "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fastq.gz,a_R2.fastq.gz,ctrl"}
 ```
-Parses pasted CSV/TSV samplesheet content into the standard column structure (`sample`, `fastq_r1`, `fastq_r2`, `condition`). Returns `{ format, samples: [...] }` — the bridge from a spreadsheet to `[[sample_groups]]`.
+Parses pasted CSV/TSV samplesheet content into the standard column structure (`sample`, `fastq_r1`, `fastq_r2`, `condition`). The delimiter is detected from the header line — a tab makes it a TSV, otherwise a comma (semicolon-separated sheets are not supported and are rejected, not silently split on commas). Columns are mapped by header NAME, so a reordered standard sheet parses correctly; unknown columns are echoed in `detected_headers`. Returns `{ format: "standard", samples: [...], samples_count, detected_headers }` — the bridge from a spreadsheet to `[[sample_groups]]`. Malformed content is a structured `400 INVALID_SAMPLESHEET`, never a silent misparse: empty content, a header without a `sample`/`sample_name` column, a ragged row, an empty sample id, or a quoted field (the message names the row — the header is row 1). RFC 4180 quoting is deliberately not supported — a header or value containing `"` is rejected rather than silently keeping the quotes or splitting an embedded comma (re-export the sheet unquoted). A leading UTF-8 BOM is stripped, and a header-only sheet parses as zero samples.
 
 ### Verify Data
 ```

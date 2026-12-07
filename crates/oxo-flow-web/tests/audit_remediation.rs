@@ -137,6 +137,61 @@ async fn retry_from_rule_on_corrupt_snapshot_is_a_500_not_a_silent_noop() {
     assert_eq!(body["code"], "DAG_ERROR", "{body}");
 }
 
+/// Audit F5: retry with an unknown `from_rule` used to answer 200 with a
+/// `will_rerun: ["nosuch"]` plan and spawn a doomed run. It must be a
+/// structured 400 before any run row is written or CLI spawned.
+#[tokio::test]
+async fn retry_rejects_an_unknown_from_rule_before_spawning() {
+    common::ensure_db().await;
+    let id = "run-retry-unknown-from-rule";
+    let workdir = std::env::temp_dir().join(format!("audit-remediation-f5-{}", std::process::id()));
+    std::fs::create_dir_all(&workdir).expect("seed workdir");
+    let snapshot = "[workflow]\nname = \"probe\"\nversion = \"0.1.0\"\n\n\
+                    [[rules]]\nname = \"hello\"\nshell = \"echo hi\"\noutput = [\"out.txt\"]\n";
+    sqlx::query(
+        "INSERT OR REPLACE INTO runs (id, user_id, pipeline_id, pipeline_snapshot, \
+         workflow_name, status, phase, pid, workdir, started_at, finished_at, created_at) \
+         VALUES (?, 'default', NULL, ?, 'probe', 'failed', 'failed', NULL, ?, NULL, NULL, ?)",
+    )
+    .bind(id)
+    .bind(snapshot)
+    .bind(workdir.to_string_lossy().to_string())
+    .bind("2026-01-01T00:00:00Z")
+    .execute(pool())
+    .await
+    .expect("seed run");
+
+    // Scope the count to this test's workflow name: other tests in this
+    // binary run concurrently and insert their own runs, so a global
+    // COUNT(*) flakes (round-3 R5). `probe` is used only here.
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE workflow_name = 'probe'")
+        .fetch_one(pool())
+        .await
+        .expect("count runs before");
+
+    let (status, body) = post(
+        &format!("/api/runs/{id}/retry"),
+        json!({"from_rule": "nosuch"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "RULE_NOT_FOUND", "{body}");
+    assert!(
+        body["message"].as_str().unwrap_or("").contains("nosuch"),
+        "the error must name the unknown rule: {body}"
+    );
+
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE workflow_name = 'probe'")
+        .fetch_one(pool())
+        .await
+        .expect("count runs after");
+    assert_eq!(
+        after, before,
+        "a rejected from_rule must not insert a ghost retry run"
+    );
+}
+
 /// Resuming unfreezes a process in place — a `from_rule` origin cannot
 /// change that plan either.
 #[tokio::test]

@@ -540,7 +540,7 @@ for the field semantics.
 | `W019` | Rule executes a command but declares no outputs |
 | `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
 | `W023` | Shell command uses flagged idioms (`$()`, backticks, `rm -rf`, `chmod 777`, `eval`, curl-pipe-shell) — aggregated one diagnostic per command; common in bioinformatics scripts, verify intentional |
-| `W024` | A wildcard has no declared source — it will stay literal at run time. Also surfaced by `validate` (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it |
+| `W024` | A wildcard has no declared source — it will stay literal at run time. Shell `${VAR}` parameter expansion is not a wildcard (the shell surface uses the execution-time gate's shell-aware scan; path surfaces keep the plain scan). Also surfaced by `validate` (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it |
 | `W025` | Legacy `threads =`/`memory =` keys under the rule body (use `resources.`) |
 | `W027` | A `when` condition references a wildcard nothing can bind — evaluates false |
 | `W028` | Docker image is not fully qualified (resolves against docker.io) |

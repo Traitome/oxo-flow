@@ -1395,26 +1395,23 @@ impl WorkflowConfig {
                         },
                     };
                     if let Some(ref shell) = scattered_rule.shell {
-                        scattered_rule.shell =
-                            Some(expand_pattern(shell, &combo).unwrap_or_else(|_| shell.clone()));
+                        scattered_rule.shell = Some(expand_shell_pattern(shell, &combo));
                     }
                     if let Some(ref log) = scattered_rule.log {
-                        scattered_rule.log =
-                            Some(expand_pattern(log, &combo).unwrap_or_else(|_| log.clone()));
+                        scattered_rule.log = Some(expand_shell_pattern(log, &combo));
                     }
                     // output_pattern (issue #227 item 5): the scatter
                     // variable joins the bound vocabulary baked into each
                     // scattered instance's pattern.
                     if let Some(ref op) = scattered_rule.output_pattern {
-                        scattered_rule.output_pattern =
-                            Some(expand_pattern(op, &combo).unwrap_or_else(|_| op.clone()));
+                        scattered_rule.output_pattern = Some(expand_shell_pattern(op, &combo));
                     }
                     // Script and hooks take the same substitution (issue #98):
                     // a script whose path or content depends on the scatter
                     // variable must resolve per instance (live: the pca rule
                     // had to be split into three explicit rules).
                     expand_command_text_fields(&mut scattered_rule, &rule, |text| {
-                        expand_pattern(text, &combo).unwrap_or_else(|_| text.to_string())
+                        expand_shell_pattern(text, &combo)
                     });
                     // `{meta.<column>}` resolves against the scatter binding
                     // when the scatter variable is a metadata lookup key
@@ -1530,8 +1527,15 @@ impl WorkflowConfig {
                     all_chunk_outputs.push(chunk_output.clone());
 
                     let map_rule_name = format!("{}_{}", rule.name, value);
-                    // Replace only {split_var} in map shell, keep other placeholders for execution
-                    let map_shell = transform.map.replace(&format!("{{{split_var}}}"), value);
+                    // Replace only {split_var} in map shell, keep other
+                    // placeholders for execution. The authored map text is
+                    // shell text, so mask `${...}` first: a default such as
+                    // `${q:-{chr}}` must keep its braces while a bare
+                    // `{chr}` still bakes to this chunk's value (round-4 Q2).
+                    let map_shell = crate::executor::placeholder_gate::map_shell_parameters(
+                        &transform.map,
+                        |masked| masked.replace(&format!("{{{split_var}}}"), value),
+                    );
                     // The declared input is shared by every chunk, so a
                     // `{split_var}` reference in it must bake per value too
                     // — cloning it verbatim left the braces in the input
@@ -1605,10 +1609,16 @@ impl WorkflowConfig {
                     let combine_rule_name = format!("{}_combine", rule.name);
                     let combine_shell = if let Some(ref shell) = combine.shell {
                         let chunks_str = all_chunk_outputs.join(" ");
-                        shell
-                            .replace("{chunks}", &chunks_str)
-                            .replace("{input}", &chunks_str)
-                            .replace("{output}", &rule.output.join(" "))
+                        // Round-4 Q2: these three substitutions are shell
+                        // text too; mask `${...}` so `${q:-{chunks}}` keeps
+                        // its braces while bare {chunks}/{input}/{output}
+                        // still bind.
+                        crate::executor::placeholder_gate::map_shell_parameters(shell, |masked| {
+                            masked
+                                .replace("{chunks}", &chunks_str)
+                                .replace("{input}", &chunks_str)
+                                .replace("{output}", &rule.output.join(" "))
+                        })
                     } else if combine.aggregate {
                         let method = combine.method.as_deref().unwrap_or("concat");
                         let chunks_str = all_chunk_outputs.join(" ");
@@ -2108,8 +2118,13 @@ impl WorkflowConfig {
         if !refers {
             return;
         }
-        let expand =
-            |text: &str| crate::wildcard::expand_meta_namespace(text, &self.metadata, combo);
+        let expand = |text: &str| {
+            // `{meta.*}` inside `${...}` is shell text, not engine syntax
+            // (round-3 R1): mask before the textual substitution.
+            crate::executor::placeholder_gate::map_shell_parameters(text, |masked| {
+                crate::wildcard::expand_meta_namespace(masked, &self.metadata, combo)
+            })
+        };
         let meta_expand_patterns = |patterns: &FilePatterns| -> FilePatterns {
             match patterns {
                 FilePatterns::List(v) => FilePatterns::List(v.iter().map(|p| expand(p)).collect()),
@@ -3595,6 +3610,15 @@ fn stage_text_names_values_table(
     !bare_is_engine_injected && split_by != Some(name) && text.contains(&format!("{{{name}}}"))
 }
 
+/// `expand_pattern` for shell text: mask `${...}` before the regex pass,
+/// like every other shell-text expansion (round-3 R1). The scatter path
+/// shares this helper so it cannot drift from `expand_rule_shell`.
+fn expand_shell_pattern(text: &str, combo: &crate::wildcard::WildcardValues) -> String {
+    crate::executor::placeholder_gate::map_shell_parameters(text, |masked| {
+        crate::wildcard::expand_pattern(masked, combo).unwrap_or_else(|_| masked.to_string())
+    })
+}
+
 /// Expand a rule text field with an input_groups instance: bake the bare
 /// wildcard bindings (`{sample}`, kept wildcards) and then the
 /// space-joined `{input_group.<wildcard>}` lists. `{input}` and the other
@@ -3605,11 +3629,16 @@ fn expand_group_text(
     combo: &crate::wildcard::WildcardValues,
     lists: &HashMap<String, String>,
 ) -> String {
-    let mut out = expand_rule_shell(text, combo);
-    for (name, joined) in lists {
-        out = out.replace(&format!("{{input_group.{name}}}"), joined);
-    }
-    out
+    // `{input_group.*}` is replaced textually AFTER `expand_rule_shell`;
+    // masking must therefore span both passes so a `${...}` group spanning
+    // either substitution stays shell-owned (round-3 R1).
+    crate::executor::placeholder_gate::map_shell_parameters(text, |masked| {
+        let mut out = expand_rule_shell(masked, combo);
+        for (name, joined) in lists {
+            out = out.replace(&format!("{{input_group.{name}}}"), joined);
+        }
+        out
+    })
 }
 
 /// Compact dedup key for a wildcard combo: sorted `key=value` parts joined

@@ -994,8 +994,22 @@ fn zip_content_disposition(dir_name: &str) -> HeaderValue {
 /// workspace (`workspace/users/{user}/inputs/...`).
 pub async fn upload_files(
     authenticated: Option<Extension<CurrentUser>>,
-    mut multipart: Multipart,
+    multipart: Result<Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Response {
+    // Audit F8c: a request without a readable multipart boundary used to be
+    // rejected by the extractor with axum's plain-text body, bypassing the
+    // structured `{code, message, detail, suggestion}` envelope.
+    let mut multipart = match multipart {
+        Ok(multipart) => multipart,
+        Err(rejection) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "INVALID_MULTIPART",
+                format!("the request is not a readable multipart/form-data body: {rejection}"),
+            )
+            .into_response();
+        }
+    };
     let user = resolve(authenticated.as_ref());
     if let Err(denied) = crate::domains::auth::current_user::require_role_outside_personal(
         &user,

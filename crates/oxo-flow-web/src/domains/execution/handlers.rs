@@ -2151,14 +2151,15 @@ pub async fn get_diagnostics(
         let node_items =
             checkpoint_status::load_node_statuses(std::path::Path::new(&dir), &run_status);
 
-        // Try to read log output from workdir — the newest 256 KiB only:
-        // execution.log is the run's full unbounded log, and diagnosis keys
-        // off trailing error context, so buffering the whole file per request
-        // is pure memory amplification (issue #710).
+        // Try to read log output from workdir — the newest
+        // DIAGNOSTICS_LOG_TAIL_BYTES only: execution.log is the run's full
+        // unbounded log, and diagnosis keys off trailing error context, so
+        // buffering the whole file per request is pure memory amplification
+        // (issue #710). The AI explain path reuses the same cap (audit F8e).
         let log_output = match workdir.as_deref() {
             Some(wd) => checkpoint_status::read_tail_bounded(
                 std::path::Path::new(&format!("{wd}/execution.log")),
-                256 * 1024,
+                checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
             ),
             None => String::new(),
         };
@@ -2596,6 +2597,24 @@ pub async fn retry_run(
                 "Failed to reconstruct DAG from the run's workflow sources".into(),
             )
         })?;
+
+    // Audit F5: reject an unknown `from_rule` BEFORE inserting the run row
+    // or spawning the CLI. The old path forwarded the typo verbatim, answered
+    // 200 with a `will_rerun: ["typo"]` plan, and left a doomed run behind.
+    // Exact membership (not the CLI's prefix target resolution): `from_rule`
+    // names one origin rule, and a typo is a client error.
+    if let Some(rule) = from_rule.as_deref()
+        && !dag.contains_rule(rule)
+    {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "RULE_NOT_FOUND",
+            format!(
+                "from_rule '{rule}' is not a rule in the workflow this run executed — \
+                 nothing was spawned"
+            ),
+        ));
+    }
 
     let plan = service::compute_retry_plan(&node_items, &dag, skip_succeeded, from_rule.as_deref())
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, "RETRY_ERROR", e))?;
@@ -3682,11 +3701,12 @@ async fn build_report_for_run(
     };
 
     // Bounded tail (issue #710): the report agent summarizes trailing
-    // error context, not the whole run log.
+    // error context, not the whole run log. Same shared diagnostics cap as
+    // `/diagnostics` and AI explain (audit F8e).
     let log_summary = match run.workdir.as_ref() {
         Some(wd) => checkpoint_status::read_tail_bounded(
             std::path::Path::new(&format!("{wd}/execution.log")),
-            256 * 1024,
+            checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
         ),
         None => String::new(),
     };
@@ -3728,40 +3748,31 @@ async fn build_report_for_run(
     };
 
     // Wire the same diagnostics /api/runs/{id}/diagnostics computes
-    // (issue #759): the OOM/137 finding branch in generate_report used to
-    // be unreachable because this call site passed &[].
-    let diagnostics: Vec<String> = match run.workdir.as_deref() {
-        Some(wd) => {
-            let dir = std::path::Path::new(wd);
-            // Report generation is infallible and already tolerates a bad or
-            // missing checkpoint elsewhere in this fn, so a checkpoint load
-            // failure degrades to empty diagnostics rather than failing the
-            // whole report (issue #1520 OPT-05).
-            let node_items =
-                checkpoint_status::load_node_statuses(dir, &run.status).unwrap_or_default();
-            let benchmarks = checkpoint_status::load_benchmarks(dir);
-            let diag = service::diagnose_run(&node_items, &log_summary, &benchmarks);
-            diag.failed_nodes
-                .iter()
-                .map(|n| {
-                    format!(
-                        "{}: {} — {}",
-                        n.rule,
-                        n.error_pattern
-                            .clone()
-                            .unwrap_or_else(|| "unknown_error".into()),
-                        n.likely_cause
-                    )
-                })
-                .chain(
-                    diag.warnings
-                        .iter()
-                        .map(|w| format!("{}: {}", w.rule, w.suggestion)),
-                )
-                .collect()
-        }
-        None => Vec::new(),
-    };
+    // (issue #759), keeping the engine's structured pattern id (audit F2:
+    // a joined string let the report substring-match rule names for "oom").
+    let diagnostics: Vec<crate::domains::ai::agents::types::ReportDiagnostic> =
+        match run.workdir.as_deref() {
+            Some(wd) => {
+                let dir = std::path::Path::new(wd);
+                // Report generation is infallible and already tolerates a bad
+                // or missing checkpoint elsewhere in this fn, so a checkpoint
+                // load failure degrades to empty diagnostics rather than
+                // failing the whole report (issue #1520 OPT-05).
+                let node_items =
+                    checkpoint_status::load_node_statuses(dir, &run.status).unwrap_or_default();
+                let benchmarks = checkpoint_status::load_benchmarks(dir);
+                let diag = service::diagnose_run(&node_items, &log_summary, &benchmarks);
+                diag.failed_nodes
+                    .iter()
+                    .map(|n| crate::domains::ai::agents::types::ReportDiagnostic {
+                        rule: n.rule.clone(),
+                        error_pattern: n.error_pattern.clone(),
+                        likely_cause: n.likely_cause.clone(),
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
 
     report_agent::generate_report(
         &pipeline_name,
@@ -3845,6 +3856,17 @@ pub async fn visualize_report(
         .get("type")
         .and_then(|v| v.as_str())
         .unwrap_or("volcano");
+    // Audit F8b: an unknown `type` used to be echoed into a 200 chart spec.
+    if !service::REPORT_CHART_TYPES.contains(&chart_type) {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CHART_TYPE",
+            format!(
+                "unknown chart type '{chart_type}' — supported: {}",
+                service::REPORT_CHART_TYPES.join(", ")
+            ),
+        ));
+    }
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
     let run = load_owned_run(backend.as_ref(), &user, &id).await?;

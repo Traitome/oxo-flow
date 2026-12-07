@@ -307,3 +307,58 @@ async fn fifo_checkpoint_answers_structured_400_on_every_poll() {
         );
     }
 }
+
+/// Audit F7: retry/apply-repair spawn a continuation into the predecessor's
+/// workdir, so the first poll can read its failed checkpoint while the DB
+/// row is already executing. The ACTIVE row owns the lifecycle: the
+/// endpoint must not report the predecessor's terminal `failed` (it used to
+/// answer `status: failed, phase: executing`). A terminal stored status is
+/// still reported unchanged.
+#[tokio::test]
+async fn continuation_status_follows_the_active_row_not_the_stale_checkpoint() {
+    common::ensure_db().await;
+    let dir = fixture_dir("continuation");
+    std::fs::write(
+        dir.join(".oxo-flow").join("checkpoint.json"),
+        r#"{"completed_rules":[],"failed_rules":["r1"],"benchmarks":{},"rule_runs":{"r1":{"exit_code":3}}}"#,
+    )
+    .unwrap();
+    seed_run("opt06-continuation", WORKFLOW_TOML, &dir).await;
+
+    // Window after POST /retry (queued before the spawn task flips it).
+    sqlx::query("UPDATE runs SET status = 'queued', phase = 'executing' WHERE id = ?")
+        .bind("opt06-continuation")
+        .execute(pool())
+        .await
+        .expect("flip to queued");
+    let queued = get("/api/runs/opt06-continuation/status").await;
+    assert_eq!(queued.0, StatusCode::OK);
+    assert_eq!(queued.1["status"], "queued", "{:?}", queued.1);
+    assert_eq!(queued.1["phase"], "executing", "{:?}", queued.1);
+
+    // Window while the spawned CLI is alive.
+    sqlx::query("UPDATE runs SET status = 'running', phase = 'executing' WHERE id = ?")
+        .bind("opt06-continuation")
+        .execute(pool())
+        .await
+        .expect("flip to running");
+    let running = get("/api/runs/opt06-continuation/status").await;
+    assert_eq!(running.0, StatusCode::OK);
+    assert_eq!(
+        running.1["status"], "running",
+        "a failed checkpoint must not surface as the continuation's terminal status: {:?}",
+        running.1
+    );
+    assert_eq!(running.1["phase"], "executing", "{:?}", running.1);
+
+    // The executor's terminal write is still reported (no regression).
+    sqlx::query("UPDATE runs SET status = 'failed', phase = 'failed' WHERE id = ?")
+        .bind("opt06-continuation")
+        .execute(pool())
+        .await
+        .expect("flip to failed");
+    let failed = get("/api/runs/opt06-continuation/status").await;
+    assert_eq!(failed.0, StatusCode::OK);
+    assert_eq!(failed.1["status"], "failed", "{:?}", failed.1);
+    assert_eq!(failed.1["phase"], "failed", "{:?}", failed.1);
+}

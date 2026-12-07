@@ -957,6 +957,17 @@ impl WorkflowDag {
             .collect())
     }
 
+    /// Exact membership test for a rule name.
+    ///
+    /// Deliberately exact, unlike [`Self::execution_order_for_targets`]'s
+    /// prefix resolution: a surface forwarding a user-supplied rule name
+    /// (web retry `from_rule`) must reject a typo instead of silently
+    /// expanding a prefix into an unintended rule set.
+    #[must_use]
+    pub fn contains_rule(&self, rule_name: &str) -> bool {
+        self.name_to_node.contains_key(rule_name)
+    }
+
     /// Returns the number of rules in the DAG.
     pub fn node_count(&self) -> usize {
         self.graph.node_count()

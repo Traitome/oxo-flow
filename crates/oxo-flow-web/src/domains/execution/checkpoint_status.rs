@@ -1583,6 +1583,14 @@ pub fn read_head_bounded(path: &Path, max_bytes: u64) -> String {
     }
 }
 
+/// Newest `execution.log` window every deterministic diagnostics surface
+/// reads: `/api/runs/{id}/diagnostics`, the run report (and its Q&A/visualize
+/// consumers), and the AI explain path. One constant so the caps cannot
+/// diverge (audit F8e: 256 KiB in the execution handlers vs 1 MiB in AI
+/// explain). Classification keys off trailing error context; the full log
+/// stays on `GET /api/runs/{id}/logs`.
+pub const DIAGNOSTICS_LOG_TAIL_BYTES: u64 = 256 * 1024;
+
 /// Read at most the newest `max_bytes` of a file, seeking to the tail
 /// first so a multi-gigabyte log is never buffered whole (issue #710).
 /// When the window starts mid-line the torn first line is dropped, so
