@@ -208,6 +208,16 @@ async fn test_ai_translate_sse_rejects_an_empty_intent_without_provider_io() {
         body.contains("INVALID_INTENT"),
         "empty intent must produce the structured error event: {body}"
     );
+    assert!(
+        body.contains("event: error"),
+        "the failure must be a named `error` event: {body}"
+    );
+    // The documented terminal contract: every error path also emits `done`,
+    // so a client never waits forever for a terminal event.
+    assert!(
+        body.contains("event: done"),
+        "the invalid-intent stream must terminate with `done`: {body}"
+    );
 }
 
 // ── GET /api/ai/config ──

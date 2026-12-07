@@ -353,6 +353,10 @@ pub async fn translate_sse(
                 "INVALID_INTENT",
                 "Intent must not be empty".into(),
             ).1));
+            // Terminal marker: the documented contract says every error path
+            // also terminates with `done`, so an SSE client can stop reading
+            // instead of waiting forever for a terminal event.
+            yield Ok::<_, Infallible>(Event::default().event("done").data("{}"));
             return;
         }
         let provider = provider.expect("provider resolved for non-empty intent");
