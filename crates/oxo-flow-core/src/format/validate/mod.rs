@@ -14,6 +14,10 @@ use crate::format::FORMAT_VERSION;
 use crate::format::placeholders;
 use crate::format::{Severity, ValidationResult};
 
+// One producer-matching definition for `validate`/`lint` and the W020 pass
+// (audit C2: wildcard-produced intermediates were reported missing).
+pub use paths::input_is_generated_by_upstream;
+
 /// Perform deep validation of a workflow configuration.
 ///
 /// Goes beyond basic TOML parsing to check:

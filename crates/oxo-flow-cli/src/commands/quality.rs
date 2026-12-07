@@ -333,9 +333,15 @@ pub async fn validate_command(
                         "suggestion": suggestion,
                     }));
                 } else {
-                    eprintln!("  {} [E019]: {}", "error".red().bold(), suggestion);
+                    // Describe the finding, then offer the repair on a hint
+                    // line — the shape every other diagnostic uses (the
+                    // suggestion used to occupy the message slot).
+                    eprintln!(
+                        "  {} [E019]: pixi manifest '{spec}' declared by rule not found",
+                        "error".red().bold()
+                    );
                     eprintln!("    rule: {rule}");
-                    eprintln!("    pixi manifest: {spec}");
+                    eprintln!("    hint: {suggestion}");
                 }
             }
 
@@ -363,9 +369,12 @@ pub async fn validate_command(
                         "suggestion": suggestion,
                     }));
                 } else {
-                    eprintln!("  {} [E025]: {}", "error".red().bold(), suggestion);
+                    eprintln!(
+                        "  {} [E025]: script file '{script}' declared by rule not found",
+                        "error".red().bold()
+                    );
                     eprintln!("    rule: {rule}");
-                    eprintln!("    script file: {script}");
+                    eprintln!("    hint: {suggestion}");
                 }
             }
 
@@ -1211,14 +1220,13 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 continue;
             }
             if !workflow_dir.join(&expanded).exists() {
-                // Also check if it's an output of another rule — outputs
-                // expand with the same map so a concrete input matches its
-                // config-routed producer template.
-                let is_generated = cfg
-                    .rules
-                    .iter()
-                    .any(|r| r.output.iter().any(|o| expand(o) == expanded));
-                if !is_generated {
+                // Also check if it's an output of another rule through the
+                // ONE shared producer matcher (config-expanded + wildcard
+                // templates) `validate`'s W020 pass uses — a wildcard output
+                // like `processed/{sample}.clean.txt` produces
+                // `processed/sampleA.clean.txt`, so that input is not
+                // missing just because the producer has not run yet.
+                if !oxo_flow_core::format::input_is_generated_by_upstream(cfg, &expanded) {
                     missing.push(expanded);
                 }
             }

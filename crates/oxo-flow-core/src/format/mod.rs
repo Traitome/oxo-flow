@@ -31,6 +31,7 @@ pub use schema::{check_format_version, verify_schema};
 pub use secrets::scan_for_secrets;
 pub use shell::shell_blocking_pattern;
 pub use stats::{WorkflowStats, workflow_stats};
+pub use validate::input_is_generated_by_upstream;
 pub use validate::validate_format;
 
 use serde::{Deserialize, Serialize};

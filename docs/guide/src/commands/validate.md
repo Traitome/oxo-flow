@@ -127,6 +127,14 @@ the same contract as the literal-path case above. `dry-run --json` reports
 the identical list in its own `missing_inputs` field, so a CI gate can catch
 the unproducible input before `run` hard-fails on it.
 
+"Produced by another rule" uses the same wildcard-aware producer matching
+the DAG applies to concrete inputs: a producer declaring
+`output = ["analysis/{sample}.stats.txt"]` satisfies a consumer's concrete
+`input = ["analysis/sampleA.stats.txt"]`, exactly like
+`analysis/sampleA.stats.txt` written literally. Wildcard-produced
+intermediates are therefore never reported as missing, and `validate`,
+`lint`, and `dry-run` agree on the missing set.
+
 ### Unbound wildcard and out-of-range input/output (W024/W034 surfaced in validate)
 
 A rule that uses a wildcard no rule in the workflow declares a source for

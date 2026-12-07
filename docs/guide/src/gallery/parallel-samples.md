@@ -56,12 +56,17 @@ $ oxo-flow validate examples/gallery/03_parallel_samples.oxoflow
 ✓ examples/gallery/03_parallel_samples.oxoflow — 3 rules, 2 dependencies
 
   ⚠ Warning: The following input files do not exist:
-    - analysis/sampleA.stats.txt
-    - analysis/sampleB.stats.txt
-    - analysis/sampleC.stats.txt
+    - raw/sampleA.txt
+    - raw/sampleB.txt
+    - raw/sampleC.txt
 ```
 
-The `✓` line is what matters — validate exits 0 and the workflow is well-formed; missing-input warnings are expected until data is staged ([details](index.md#reading-the-example-output)).
+Only the raw entry files are reported: `analysis/sampleA.stats.txt` (and its
+siblings) is produced by the wildcard output template
+`analysis/{sample}.stats.txt`, so validate recognizes the producer and does
+not call it missing. The `✓` line is what matters — validate exits 0 and the
+workflow is well-formed; missing-input warnings are expected until data is
+staged ([details](index.md#reading-the-example-output)).
 
 ### DAG Structure
 
