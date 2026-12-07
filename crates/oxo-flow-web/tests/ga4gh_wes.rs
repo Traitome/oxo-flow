@@ -1640,6 +1640,92 @@ async fn stale_in_flight_records_on_paused_and_terminal_rows_render_recorded_att
     }
 }
 
+/// The provenance wording must mirror the liveness gate: a
+/// `status:"running"` record is a CURRENT cluster submit placeholder written
+/// by this invocation (the pass marker survives because `record_run` does
+/// not clear it for Running/Pending records), not an attempt that predates
+/// the invocation. A paused row must say so accurately.
+#[tokio::test]
+async fn current_submit_placeholder_on_paused_row_is_not_called_a_predating_attempt() {
+    common::ensure_db().await;
+    let app = app();
+
+    for (run_id, row_status) in [
+        ("wes-placeholder-paused", "paused"),
+        ("wes-placeholder-terminal", "failed"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ck = CheckpointState::new();
+        ck.workdir = Some(tmp.path().to_string_lossy().to_string());
+        ck.running.insert("rule_S1".into());
+        ck.skipped_attempts
+            .insert("rule_S1".into(), "preserved".into());
+        ck.rule_runs.insert(
+            "rule_S1".into(),
+            RuleRunRecord {
+                status: Some("running".into()),
+                command: Some("CURRENT-SUBMIT cmd".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        ck.save_to_file(&CheckpointState::default_path(tmp.path()))
+            .unwrap();
+        seed_run(
+            run_id,
+            row_status,
+            Some(tmp.path()),
+            Some("2026-01-01T00:00:00Z"),
+        )
+        .await;
+
+        let assert_placeholder = |task: &Value, row_status: &str| {
+            assert_eq!(
+                task["state"], "UNKNOWN",
+                "a stale submit placeholder has no outcome to claim: {task}"
+            );
+            assert_eq!(
+                task["cmd"],
+                Value::Array(vec![Value::String("CURRENT-SUBMIT cmd".into())]),
+                "the current placeholder's own record is rendered: {task}"
+            );
+            assert!(task.get("exit_code").is_none(), "{task}");
+            let notes: String = task["system_logs"]
+                .as_array()
+                .expect("placeholder note")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                notes.contains("submit placeholder"),
+                "{row_status}: {notes}"
+            );
+            assert!(
+                !notes.contains("predates the current invocation"),
+                "a current submit placeholder must not be called a predating attempt: {notes}"
+            );
+            assert!(
+                !notes.contains("executing now") && !notes.contains("is executing"),
+                "a {row_status} row must not claim execution: {notes}"
+            );
+        };
+
+        let (status, page) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let listed = page["task_logs"]
+            .as_array()
+            .expect("task_logs")
+            .iter()
+            .find(|task| task["id"] == "rule_S1")
+            .unwrap_or_else(|| panic!("rule_S1 must be listed: {page}"));
+        assert_placeholder(listed, row_status);
+
+        let (status, task) = get(&app, &format!("/ga4gh/wes/v1/runs/{run_id}/tasks/rule_S1")).await;
+        assert_eq!(status, StatusCode::OK, "{task}");
+        assert_placeholder(&task, row_status);
+    }
+}
+
 /// `GetTask` returns one spec-shaped TaskLog (id/name required, Log fields,
 /// the additive per-rule state) and the documented structured 404s.
 #[tokio::test]

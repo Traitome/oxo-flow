@@ -211,7 +211,19 @@ pub fn task_state_with_evidence(
                 // The checkpoint's in-flight set is stale once the run is
                 // paused or terminal; the LAST RECORDED ATTEMPT is the
                 // evidence to render, with no claim that it is executing.
-                let note = if checkpoint.running.contains(rule)
+                // The provenance wording mirrors `record_is_preserved`'s
+                // record-status gate: a `status:"running"` record is a
+                // CURRENT submit placeholder (`begin_execution_pass` leaves
+                // its marker set, and a pause freezes the checkpoint), so
+                // calling it a predating attempt would be false.
+                let note = if run_status == "running" {
+                    None
+                } else if record.status.as_deref() == Some("running") {
+                    Some(
+                        "a cluster submit placeholder is recorded; the run is not executing"
+                            .to_string(),
+                    )
+                } else if checkpoint.running.contains(rule)
                     && checkpoint.skipped_attempts.contains_key(rule)
                 {
                     Some(
@@ -1738,6 +1750,38 @@ mod tests {
             assert!(
                 !note.contains("executing now") && !note.contains("is executing"),
                 "a {row} row must not claim the task is executing: {note}"
+            );
+        }
+
+        // A `status:"running"` record is a CURRENT cluster submit
+        // placeholder, not a predating attempt — even though
+        // `begin_execution_pass` leaves its marker set and a pause freezes
+        // the checkpoint. The note must say what is true.
+        let mut submit = CheckpointState::new();
+        submit.running.insert("sub_S1".into());
+        submit
+            .skipped_attempts
+            .insert("sub_S1".into(), "preserved".into());
+        submit.rule_runs.insert(
+            "sub_S1".into(),
+            RuleRunRecord {
+                status: Some("running".into()),
+                command: Some("CURRENT-SUBMIT cmd".into()),
+                ..RuleRunRecord::default()
+            },
+        );
+        for row in ["paused", "failed"] {
+            let (state, note) = task_state_with_evidence(None, &submit, "sub_S1", row);
+            assert_eq!(state, WesState::Unknown, "{row}");
+            let note = note.expect("placeholder note");
+            assert!(note.contains("submit placeholder"), "{row}: {note}");
+            assert!(
+                !note.contains("predates the current invocation"),
+                "a current submit placeholder must not be called a predating attempt: {note}"
+            );
+            assert!(
+                !note.contains("executing now") && !note.contains("is executing"),
+                "{row}: {note}"
             );
         }
 

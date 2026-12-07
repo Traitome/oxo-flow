@@ -300,7 +300,11 @@ view, with two shapes worth naming:
   reaper finalized the row after a crash), the checkpoint's in-flight set is
   stale, so the last recorded attempt is rendered instead — its own outcome
   (`failed → EXECUTOR_ERROR`, `success → COMPLETE`, …), with a neutral note
-  and no "executing now" claim.
+  and no "executing now" claim. A record that is still a `running`
+  submit-time placeholder (written by the current invocation, whose pass
+  marker a pause leaves set) is reported `UNKNOWN` with the accurate note
+  that a submit placeholder is recorded and the run is not executing — it is
+  never called a predating attempt.
 
 A `when`-gated rule normally has no `rule_runs` record (only the
 `when_verdicts` marker), so it is not listed. An up-to-date resume completion
@@ -431,7 +435,8 @@ Consolidated for a conformance reviewer:
   that attempt's command, logs, timings, and exit code are suppressed (state
   `RUNNING`, with a note); on a `paused`/terminal row the last recorded
   attempt is rendered with its own outcome and a neutral note, never as a
-  live execution.
+  live execution (a current `running` submit placeholder is `UNKNOWN` with
+  an accurate placeholder note, not a "predating attempt" claim).
 - The web `Skipped` bucket is not success: a `when`-gated task reports
   `UNKNOWN`, and fail-fast abort collateral reports `SYSTEM_ERROR` with the
   engine's recorded skip reason; neither is `COMPLETE`.
