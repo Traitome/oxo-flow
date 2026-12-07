@@ -5508,9 +5508,15 @@ shell = "cat {input} > {output}"
             .any(|d| d.code == "W020" || d.code == "E010"),
         "wildcard-produced intermediates must not be reported missing: {result:?}"
     );
+    let produced =
+        crate::format::expanded_produced_paths(&config).expect("the declared domain expands");
     assert!(
-        crate::format::input_is_generated_by_upstream(&config, "analysis/sampleA.stats.txt"),
-        "the shared helper must recognize the wildcard template producer"
+        produced.contains("analysis/sampleA.stats.txt"),
+        "the shared helper must materialize the declared sample instance"
+    );
+    assert!(
+        !produced.contains("analysis/sampleZ.stats.txt"),
+        "a sample outside the declared domain is not produced"
     );
 }
 

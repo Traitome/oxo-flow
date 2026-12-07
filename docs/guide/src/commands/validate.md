@@ -127,13 +127,17 @@ the same contract as the literal-path case above. `dry-run --json` reports
 the identical list in its own `missing_inputs` field, so a CI gate can catch
 the unproducible input before `run` hard-fails on it.
 
-"Produced by another rule" uses the same wildcard-aware producer matching
-the DAG applies to concrete inputs: a producer declaring
-`output = ["analysis/{sample}.stats.txt"]` satisfies a consumer's concrete
-`input = ["analysis/sampleA.stats.txt"]`, exactly like
-`analysis/sampleA.stats.txt` written literally. Wildcard-produced
-intermediates are therefore never reported as missing, and `validate`,
-`lint`, and `dry-run` agree on the missing set.
+"Produced by another rule" is decided by **fully expanding the workflow**
+through the same plan-time machinery `dry-run`/`run` use — sample groups,
+pairs, `scatter` `values`/`values_from`, `[[values]]`,
+`sample_pattern`/`pairs_pattern`, and `expand_inputs` injections — and then
+comparing the input against the concrete outputs those instances actually
+declare. A producer declaring `output = ["analysis/{sample}.stats.txt"]`
+satisfies `analysis/sampleA.stats.txt` **only when `sampleA` is an instance
+of the declared domain**; an out-of-domain name (`analysis/sampleZ.stats.txt`)
+or a domain that cannot be expanded is reported missing. That conservative
+verdict is deliberate: a path that cannot be proven producible is never
+silenced, so `validate`, `lint`, and `dry-run` report the same missing set.
 
 ### Unbound wildcard and out-of-range input/output (W024/W034 surfaced in validate)
 

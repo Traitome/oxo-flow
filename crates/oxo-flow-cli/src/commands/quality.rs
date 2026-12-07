@@ -1185,6 +1185,11 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         || !cfg.pairs.is_empty()
         || cfg.workflow.sample_pattern.is_some();
     let expand = |path: &str| oxo_flow_core::config::expand_config_vars_in_path(path, &cfg.config);
+    // Expansion-domain-aware producer set: the SAME machinery dry-run/run use
+    // (`expand_wildcards` + `readiness::produced_paths`). Computed once; a
+    // domain that cannot be expanded yields `None`, so a path that cannot be
+    // proven producible is reported missing (never suppressed).
+    let producible = oxo_flow_core::format::expanded_produced_paths(cfg);
     let mut missing = Vec::new();
     for rule in &cfg.rules {
         // A `when`-gated-off rule can never run in this configuration —
@@ -1220,13 +1225,14 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 continue;
             }
             if !workflow_dir.join(&expanded).exists() {
-                // Also check if it's an output of another rule through the
-                // ONE shared producer matcher (config-expanded + wildcard
-                // templates) `validate`'s W020 pass uses — a wildcard output
-                // like `processed/{sample}.clean.txt` produces
-                // `processed/sampleA.clean.txt`, so that input is not
-                // missing just because the producer has not run yet.
-                if !oxo_flow_core::format::input_is_generated_by_upstream(cfg, &expanded) {
+                // Produced only when the EXPANDED workflow declares this
+                // exact path (the same set dry-run treats as produced), so
+                // a scatter/values/sample domain cannot hide an unbound
+                // path behind a literal template.
+                let is_generated = producible
+                    .as_ref()
+                    .is_some_and(|produced| produced.contains(&expanded));
+                if !is_generated {
                     missing.push(expanded);
                 }
             }
