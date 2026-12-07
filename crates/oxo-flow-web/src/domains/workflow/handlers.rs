@@ -490,7 +490,11 @@ pub async fn export_pipeline(
             "toml_content or pipeline_id required".into(),
         ));
     };
-    service::export_pipeline(&toml_content, req.format.as_deref())
+    // Validate the documented vocabulary before generating anything: an
+    // unknown `format` must not silently fall back to Docker (audit F8b).
+    let format = service::resolve_export_format(req.format.as_deref())
+        .map_err(|e| err(StatusCode::BAD_REQUEST, "INVALID_FORMAT", e))?;
+    service::export_pipeline(&toml_content, Some(format))
         .map(Json)
         .map_err(|e| err(StatusCode::BAD_REQUEST, "EXPORT_ERROR", e))
 }
@@ -1364,18 +1368,24 @@ pub async fn perceive_data(
         .get("description")
         .and_then(|v| v.as_str().map(String::from));
 
+    // Paths are scanned through the shared scanner and fail closed: a
+    // nonexistent/unreadable path or a glob matching nothing answers a
+    // structured 400 instead of a fabricated level-3 report (audit F3).
     let report = if let Some(ref p) = paths {
         if !p.is_empty() {
             data_agent::analyze_paths(p, &scope)
+                .map_err(|e| err(StatusCode::BAD_REQUEST, "DATA_ERROR", e))?
         } else if let Some(ref desc) = description {
             data_agent::analyze_description(desc)
         } else {
             data_agent::analyze_paths(&[], &scope)
+                .map_err(|e| err(StatusCode::BAD_REQUEST, "DATA_ERROR", e))?
         }
     } else if let Some(ref desc) = description {
         data_agent::analyze_description(desc)
     } else {
         data_agent::analyze_paths(&[], &scope)
+            .map_err(|e| err(StatusCode::BAD_REQUEST, "DATA_ERROR", e))?
     };
 
     Ok(Json(serde_json::json!(report)))
@@ -1520,44 +1530,17 @@ pub async fn parse_samplesheet(
     ApiJson(req): ApiJson<serde_json::Value>,
 ) -> ApiResult<serde_json::Value> {
     let content = req.get("content").and_then(|v| v.as_str()).unwrap_or("");
-    let mut samples = Vec::new();
-    let mut format = "unknown";
-
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.len() >= 2 {
-        let header = lines[0].to_lowercase();
-        if header.contains("sample") || header.contains("sample_name") {
-            format = "standard";
-            for line in &lines[1..] {
-                let trimmed = line.trim();
-                if trimmed.is_empty() || trimmed.starts_with('#') {
-                    continue;
-                }
-                let parts: Vec<&str> = trimmed.split(',').collect();
-                if !parts.is_empty() {
-                    let mut entry = serde_json::json!({"sample": parts[0].trim()});
-                    if parts.len() >= 2 {
-                        entry["fastq_r1"] = serde_json::json!(parts[1].trim());
-                    }
-                    if parts.len() >= 3 {
-                        entry["fastq_r2"] = serde_json::json!(parts[2].trim());
-                    }
-                    if parts.len() >= 4 {
-                        entry["condition"] = serde_json::json!(parts[3].trim());
-                    }
-                    samples.push(entry);
-                }
-            }
-        }
-    }
+    // Audit F6: the parser used to split only on ',' (a TSV silently became
+    // one column per row) and answer 200 with `format: "unknown"` for a
+    // malformed sheet. It now detects CSV vs TSV and fails closed.
+    let parsed = service::parse_samplesheet(content)
+        .map_err(|e| err(StatusCode::BAD_REQUEST, "INVALID_SAMPLESHEET", e))?;
 
     Ok(Json(serde_json::json!({
-        "format": format,
-        "samples_count": samples.len(),
-        "samples": samples,
-        "detected_headers": if lines.is_empty() { Vec::<String>::new() } else {
-            lines[0].split(',').map(|s| s.trim().to_string()).collect::<Vec<_>>()
-        }
+        "format": "standard",
+        "samples_count": parsed.samples.len(),
+        "samples": parsed.samples,
+        "detected_headers": parsed.headers,
     })))
 }
 

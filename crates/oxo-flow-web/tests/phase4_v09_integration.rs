@@ -311,6 +311,79 @@ async fn test_monitor_ai_status_nonexistent() {
 
 // ── 5. Report API ──
 
+/// Seed a failed run whose checkpoint records `rule` with `exit_code`.
+async fn seed_report_run(id: &str, rule: &str, exit_code: i32) {
+    let dir = std::env::temp_dir().join(format!("phase4-report-{}-{}", id, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".oxo-flow")).unwrap();
+    let checkpoint = format!(
+        "{{\"completed_rules\":[],\"failed_rules\":[\"{rule}\"],\"benchmarks\":{{}},\
+         \"rule_runs\":{{\"{rule}\":{{\"exit_code\":{exit_code}}}}}}}"
+    );
+    std::fs::write(dir.join(".oxo-flow").join("checkpoint.json"), checkpoint).unwrap();
+    sqlx::query(
+        "INSERT OR REPLACE INTO runs (id, user_id, pipeline_id, pipeline_snapshot, \
+         workflow_name, status, phase, pid, workdir, started_at, finished_at, created_at) \
+         VALUES (?, 'default', NULL, ?, 'probe', 'failed', 'failed', NULL, ?, NULL, NULL, ?)",
+    )
+    .bind(id)
+    .bind("[workflow]\nname = \"probe\"\n")
+    .bind(dir.to_string_lossy().to_string())
+    .bind("2026-01-01T00:00:00Z")
+    .execute(oxo_flow_web::infra::db::sqlite::pool())
+    .await
+    .expect("seed report run");
+}
+
+#[tokio::test]
+async fn report_does_not_invent_oom_from_a_rule_named_boom() {
+    // Audit F2: rule "boom" + exit 3 used to produce
+    // `Memory issue detected ... System reported OOM`.
+    common::ensure_db().await;
+    seed_report_run("report-boom-exit3", "boom", 3).await;
+    let resp = get_json("/api/runs/report-boom-exit3/report").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = json_body(resp.into_body()).await;
+    assert_eq!(
+        body["key_findings"],
+        json!([]),
+        "exit 3 must not be classified as OOM: {body}"
+    );
+    assert!(
+        !body["narrative_md"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Memory issue"),
+        "the narrative must not repeat the false OOM claim: {body}"
+    );
+}
+
+#[tokio::test]
+async fn report_keeps_a_genuine_oom_finding() {
+    // The canonical diagnostics-engine evidence: exit 137 / SIGKILL.
+    common::ensure_db().await;
+    seed_report_run("report-align-137", "align", 137).await;
+    let resp = get_json("/api/runs/report-align-137/report").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = json_body(resp.into_body()).await;
+    let findings = body["key_findings"].as_array().expect("key_findings");
+    assert_eq!(findings.len(), 1, "{body}");
+    assert!(
+        findings[0]["finding"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Memory issue detected: align"),
+        "{body}"
+    );
+    assert!(
+        findings[0]["evidence"]
+            .as_str()
+            .unwrap_or("")
+            .contains("exit 137 / SIGKILL"),
+        "{body}"
+    );
+}
+
 #[tokio::test]
 async fn test_report_get_nonexistent() {
     common::ensure_db().await;
@@ -337,6 +410,40 @@ async fn test_report_ask_nonexistent() {
         "nonexistent run → {} (expected 404 or 5xx)",
         resp.status()
     );
+}
+
+#[tokio::test]
+async fn test_report_visualize_rejects_an_unknown_chart_type() {
+    // Audit F8b: `type: "bogus"` used to answer 200 with chart_type "bogus".
+    // Validation runs before any run lookup.
+    common::ensure_db().await;
+    let resp = post_json(
+        "/api/runs/any-id/report/visualize",
+        &json!({"type": "bogus"}),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body: Value = json_body(resp.into_body()).await;
+    assert_eq!(body["code"], "INVALID_CHART_TYPE", "{body}");
+    assert!(
+        body["message"].as_str().unwrap_or("").contains("bogus"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn test_pipeline_export_rejects_an_unknown_format() {
+    // Audit F8b: `format: "bogus"` used to generate a Dockerfile with 200.
+    common::ensure_db().await;
+    let resp = post_json(
+        "/api/pipelines/export",
+        &json!({"toml_content": "[workflow]\nname = \"x\"\n", "format": "bogus"}),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body: Value = json_body(resp.into_body()).await;
+    assert_eq!(body["code"], "INVALID_FORMAT", "{body}");
+    assert!(body["message"].as_str().unwrap_or("").contains("bogus"));
 }
 
 #[tokio::test]

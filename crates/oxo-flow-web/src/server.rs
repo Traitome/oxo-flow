@@ -933,6 +933,9 @@ fn build_router_with_limiter(
                     |response: &axum::response::Response,
                      latency: std::time::Duration,
                      span: &tracing::Span| {
+                        // One real request counter for /api/metrics
+                        // (audit F8d: `total_requests` was a run count).
+                        crate::domains::observability::service::note_request();
                         let status = response.status().as_u16();
                         let latency_ms = latency.as_millis();
                         if span

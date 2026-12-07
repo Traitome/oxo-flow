@@ -95,13 +95,19 @@ pub async fn runtime_metrics() -> ApiResult<RuntimeMetricsResponse> {
     // no process refresh is needed here.
     let host = crate::sys::get_host_resources();
 
-    // Count active runs from DB
-    let (active_workflows, total_requests) =
-        if let Some(backend) = crate::infra::db::global_backend() {
-            backend.get_run_metrics().await.unwrap_or((0, 0))
-        } else {
-            (0, 0)
-        };
+    // Active runs come from the DB; `total_requests` is the router's real
+    // completed-request counter (audit F8d — it used to report the total
+    // run count).
+    let active_workflows = if let Some(backend) = crate::infra::db::global_backend() {
+        backend
+            .get_run_metrics()
+            .await
+            .map(|(active, _total_runs)| active)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let total_requests = service::total_requests();
 
     // Process uptime via the shared START_TIME origin — the same source
     // /api/health and /api/system use. sysinfo::System::uptime() is HOST

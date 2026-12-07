@@ -3012,6 +3012,7 @@ dependencies = [
  "dashmap",
  "filetime",
  "futures",
+ "glob",
  "hex",
  "hmac",
  "md-5",

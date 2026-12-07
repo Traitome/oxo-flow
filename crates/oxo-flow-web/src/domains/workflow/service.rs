@@ -464,13 +464,134 @@ pub fn build_dag(toml_content: &str) -> Result<DagJsonResponse, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Samplesheet parsing
+// ---------------------------------------------------------------------------
+
+/// A parsed samplesheet: every detected header plus one entry per data row,
+/// keyed by the standard column names (`sample`, `fastq_r1`, `fastq_r2`,
+/// `condition`).
+#[derive(Debug)]
+pub struct ParsedSamplesheet {
+    pub headers: Vec<String>,
+    pub samples: Vec<std::collections::BTreeMap<String, String>>,
+}
+
+/// Parse pasted CSV/TSV samplesheet content.
+///
+/// The delimiter is detected from the header line: a tab makes the sheet a
+/// TSV, otherwise a comma (the two documented formats — a semicolon sheet
+/// is rejected, not silently split on commas). Columns are mapped by header
+/// NAME, so a reordered standard sheet parses correctly; unknown columns are
+/// echoed in `headers` but do not enter the entries.
+///
+/// Malformed input is a client error, never a silent misparse (audit F6):
+/// empty content, a header without a `sample`/`sample_name` column, a
+/// ragged row, or an empty sample id all return `Err` with the row number.
+pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
+    // A spreadsheet export commonly carries a UTF-8 BOM; left in place it
+    // glues itself to the first header name and hides the sample column.
+    let content = content.trim_start_matches('\u{feff}');
+    if content.trim().is_empty() {
+        return Err("samplesheet content is empty".into());
+    }
+    let header_line = content
+        .lines()
+        .next()
+        .expect("a non-empty trimmed string has a first line");
+    let delimiter = if header_line.contains('\t') {
+        '\t'
+    } else {
+        ','
+    };
+    let delimiter_name = if delimiter == '\t' { "tab" } else { "comma" };
+    let headers: Vec<String> = header_line
+        .split(delimiter)
+        .map(|header| header.trim().to_string())
+        .collect();
+    let sample_index = headers
+        .iter()
+        .position(|header| {
+            let normalized = header.to_lowercase();
+            normalized == "sample" || normalized == "sample_name"
+        })
+        .ok_or_else(|| {
+            format!(
+                "samplesheet header has no 'sample' or 'sample_name' column \
+                 (detected headers: {})",
+                headers.join(", ")
+            )
+        })?;
+
+    let mut samples = Vec::new();
+    for (index, line) in content.lines().enumerate().skip(1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split(delimiter).map(str::trim).collect();
+        if fields.len() != headers.len() {
+            return Err(format!(
+                "samplesheet row {} has {} fields but the header has {} — the \
+                 delimiter may be wrong (detected {delimiter_name})",
+                index + 1,
+                fields.len(),
+                headers.len()
+            ));
+        }
+        if fields[sample_index].is_empty() {
+            return Err(format!(
+                "samplesheet row {} has an empty sample id",
+                index + 1
+            ));
+        }
+        let mut entry = std::collections::BTreeMap::new();
+        for (header, value) in headers.iter().zip(&fields) {
+            let key = match header.to_lowercase().as_str() {
+                "sample" | "sample_name" => "sample",
+                "fastq_r1" => "fastq_r1",
+                "fastq_r2" => "fastq_r2",
+                "condition" => "condition",
+                _ => continue,
+            };
+            entry
+                .entry(key.to_string())
+                .or_insert_with(|| (*value).to_string());
+        }
+        samples.push(entry);
+    }
+
+    Ok(ParsedSamplesheet { headers, samples })
+}
+
+// ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
+
+/// Container-definition export formats the API accepts, in documented
+/// order. One list feeds validation, generation, and the error text.
+pub const EXPORT_FORMATS: [&str; 2] = ["docker", "singularity"];
+
+/// Resolve and validate an export format. `None` keeps the historical
+/// default (`docker`); an unknown value is a client error (audit F8b —
+/// `format: "bogus"` used to answer 200 with a Dockerfile).
+pub fn resolve_export_format(format: Option<&str>) -> Result<&'static str, String> {
+    let requested = format.unwrap_or("docker");
+    EXPORT_FORMATS
+        .iter()
+        .copied()
+        .find(|supported| *supported == requested)
+        .ok_or_else(|| {
+            format!(
+                "unsupported export format '{requested}' — supported formats: {}",
+                EXPORT_FORMATS.join(", ")
+            )
+        })
+}
 
 /// Export a pipeline as a Dockerfile or Singularity definition file.
 pub fn export_pipeline(toml_content: &str, format: Option<&str>) -> Result<ExportResponse, String> {
     let config = WorkflowConfig::parse(toml_content).map_err(|e| format!("Parse: {e}"))?;
-    let fmt = format.unwrap_or("docker");
+    let fmt = resolve_export_format(format)?;
     let pkg_config = oxo_flow_core::container::PackageConfig::default();
     let content = match fmt {
         "singularity" => oxo_flow_core::container::generate_singularity_def(&config, &pkg_config)
@@ -780,5 +901,80 @@ shell = "cat {config.dir}/a.txt > b.done"
             "config-routed edge a→b must be inferred: {:?}",
             dag.edges
         );
+    }
+
+    #[test]
+    fn samplesheet_csv_parses_into_the_standard_columns() {
+        let parsed = parse_samplesheet(
+            "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fq,a_R2.fq,ctrl\nS2,b_R1.fq,b_R2.fq,treat\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.samples.len(), 2);
+        assert_eq!(parsed.samples[0]["sample"], "S1");
+        assert_eq!(parsed.samples[0]["fastq_r1"], "a_R1.fq");
+        assert_eq!(parsed.samples[1]["condition"], "treat");
+    }
+
+    #[test]
+    fn samplesheet_tsv_is_detected_and_parsed() {
+        // Audit F6: TSV content split on ',' produced one column per row.
+        let parsed =
+            parse_samplesheet("sample\tfastq_r1\tfastq_r2\nS1\ta_R1.fastq.gz\ta_R2.fastq.gz\n")
+                .unwrap();
+        assert_eq!(parsed.headers, vec!["sample", "fastq_r1", "fastq_r2"]);
+        assert_eq!(
+            parsed.samples[0]["fastq_r1"], "a_R1.fastq.gz",
+            "{:?}",
+            parsed.samples[0]
+        );
+        assert_eq!(parsed.samples[0]["fastq_r2"], "a_R2.fastq.gz");
+    }
+
+    #[test]
+    fn samplesheet_columns_are_mapped_by_header_name() {
+        let parsed = parse_samplesheet("condition,sample,fastq_r1\nctrl,S1,a_R1.fq\n").unwrap();
+        assert_eq!(parsed.samples[0]["sample"], "S1");
+        assert_eq!(parsed.samples[0]["fastq_r1"], "a_R1.fq");
+        assert_eq!(parsed.samples[0]["condition"], "ctrl");
+    }
+
+    #[test]
+    fn samplesheet_malformed_input_fails_closed() {
+        // Empty content.
+        assert!(parse_samplesheet("   \n").is_err());
+        // No sample column: a semicolon sheet must be rejected, not split on
+        // commas into one bogus sample.
+        let err = parse_samplesheet("sample;fastq_r1;fastq_r2\nS1;a;b\n").unwrap_err();
+        assert!(err.contains("no 'sample'"), "{err}");
+        // Ragged row.
+        let err = parse_samplesheet("sample,fastq_r1\nS1,a\nS2\n").unwrap_err();
+        assert!(err.contains("row 3"), "{err}");
+        // Empty sample id.
+        let err = parse_samplesheet("sample,fastq_r1\n,a\n").unwrap_err();
+        assert!(err.contains("empty sample id"), "{err}");
+    }
+
+    #[test]
+    fn samplesheet_strips_a_utf8_bom_and_ignores_extra_columns() {
+        let parsed =
+            parse_samplesheet("\u{feff}sample,notes,fastq_r1\nS1,some note,a_R1.fq\n").unwrap();
+        assert_eq!(parsed.samples[0]["sample"], "S1");
+        assert_eq!(parsed.samples[0]["fastq_r1"], "a_R1.fq");
+        assert!(!parsed.samples[0].contains_key("notes"));
+    }
+
+    #[test]
+    fn export_format_vocabulary_fails_closed() {
+        // Audit F8b: `format: "bogus"` used to generate a Dockerfile.
+        assert_eq!(resolve_export_format(None).unwrap(), "docker");
+        assert_eq!(resolve_export_format(Some("docker")).unwrap(), "docker");
+        assert_eq!(
+            resolve_export_format(Some("singularity")).unwrap(),
+            "singularity"
+        );
+        let err = resolve_export_format(Some("bogus")).unwrap_err();
+        assert!(err.contains("unsupported export format 'bogus'"), "{err}");
+        assert!(err.contains("docker, singularity"), "{err}");
+        assert!(export_pipeline("[workflow]\nname=\"x\"\n", Some("bogus")).is_err());
     }
 }

@@ -26,8 +26,15 @@ async fn json_body(body: axum::body::Body) -> Value {
 #[tokio::test]
 async fn test_data_analyze_valid_paths() {
     common::ensure_db().await;
-    // Relative paths resolve inside the acting user's workspace (#521) —
-    // the file need not exist for format inference to answer 200.
+    // Relative paths resolve inside the acting user's workspace (#521) and
+    // the scanner reports REAL files only (audit F4): stage one first.
+    let root = std::env::temp_dir().join(format!("phase1-data-{}", std::process::id()));
+    let inputs = root.join("users").join("default").join("inputs");
+    std::fs::create_dir_all(&inputs).unwrap();
+    std::fs::write(inputs.join("test.fastq.gz"), b"x").unwrap();
+    // SAFETY: this binary's only workspace consumer is this test; the value
+    // is set before the request below reads it.
+    unsafe { std::env::set_var("OXO_FLOW_WORKSPACE", &root) };
     let req = Request::builder()
         .method("POST")
         .uri("/api/data/analyze")
@@ -41,6 +48,11 @@ async fn test_data_analyze_valid_paths() {
     let body: Value = json_body(resp.into_body()).await;
     assert!(body.get("files").is_some(), "should have files array");
     assert!(body.get("summary").is_some(), "should have summary");
+    assert_eq!(
+        body["files"][0]["path"], "inputs/test.fastq.gz",
+        "response echoes the client path: {body}"
+    );
+    assert_eq!(body["files"][0]["size"], 1, "real size: {body}");
 
     // Absolute paths are refused — the size probe must not stat arbitrary
     // server paths.
