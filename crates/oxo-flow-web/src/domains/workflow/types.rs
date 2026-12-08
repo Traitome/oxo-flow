@@ -554,4 +554,68 @@ mod tests {
         let back: Template = serde_json::from_str(&json).unwrap();
         assert_eq!(back.id, t.id);
     }
+
+    /// Pin the workflow-DAG wire contract (`POST /api/pipelines/dag`,
+    /// `POST /api/pipelines/parse`). The run-DAG response
+    /// (`execution::types::DagStatusResponse`) is a DELIBERATELY different
+    /// schema — execution nodes carry status/timing/tail fields, edges are
+    /// `{source,target}`, and metrics count run states — so the two cannot
+    /// be unified without changing JSON clients see. This test freezes the
+    /// workflow side; the execution-side twin lives in `execution/types.rs`.
+    #[test]
+    fn dag_json_wire_shape_is_pinned() {
+        let response = DagJsonResponse {
+            nodes: vec![DagJsonNode {
+                id: "align".into(),
+                label: "align".into(),
+                color: "#888".into(),
+                environment: "system".into(),
+                rule: serde_json::json!({"name": "align"}),
+            }],
+            edges: vec![DagJsonEdge {
+                from: "trim".into(),
+                to: "align".into(),
+                kind: "declared".into(),
+            }],
+            parallel_groups: vec![vec!["trim".into()]],
+            critical_path: vec!["trim".into(), "align".into()],
+            metrics: DagMetrics {
+                node_count: 2,
+                edge_count: 1,
+                max_depth: 2,
+                max_width: 1,
+                critical_path_length: 2,
+                parallel_group_count: 1,
+            },
+        };
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            value["nodes"][0],
+            serde_json::json!({
+                "id": "align",
+                "label": "align",
+                "color": "#888",
+                "environment": "system",
+                "rule": {"name": "align"},
+            }),
+            "workflow DAG node keys are a client contract: {value}"
+        );
+        assert_eq!(
+            value["edges"][0],
+            serde_json::json!({"from": "trim", "to": "align", "kind": "declared"}),
+            "workflow DAG edges use from/to/kind: {value}"
+        );
+        assert_eq!(
+            value["metrics"],
+            serde_json::json!({
+                "node_count": 2,
+                "edge_count": 1,
+                "max_depth": 2,
+                "max_width": 1,
+                "critical_path_length": 2,
+                "parallel_group_count": 1,
+            }),
+            "workflow DAG metrics are structural, not run-state counts: {value}"
+        );
+    }
 }

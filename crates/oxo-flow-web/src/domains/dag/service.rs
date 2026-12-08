@@ -17,6 +17,14 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DagEditCommand {
     pub source: String,
+    /// Operation name, validated by [`execute_edit`] — the SINGLE registry
+    /// of accepted edits (`add_rule`, `remove_rule`, `connect`,
+    /// `disconnect`, `update_rule`, `update_params`, `update_workflow`,
+    /// `rename_rule`). Deliberately a `String`, not a mirrored enum: the
+    /// former `dag::types::EditOperation` was never consulted by validation
+    /// and had already drifted from this match (it lacked `update_rule` and
+    /// `update_workflow`). Adding an operation means adding a match arm
+    /// here; there is no second list to update.
     pub operation: String,
     pub payload: serde_json::Value,
 }
