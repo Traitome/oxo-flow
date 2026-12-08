@@ -50,7 +50,7 @@ pub fn pgid(run_id: &str) -> Option<i32> {
 
 /// Send `sig` to the entire process group identified by `pgid`.
 ///
-/// The crate forbids `unsafe_code`, so this goes through `nix`'s safe
+/// The crate denies `unsafe_code`, so this goes through `nix`'s safe
 /// `killpg` wrapper instead of calling `libc::kill` directly.
 pub fn signal_group(pgid: i32, sig: nix::sys::signal::Signal) -> io::Result<()> {
     use nix::unistd::Pid;

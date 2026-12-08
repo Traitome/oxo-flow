@@ -419,17 +419,6 @@ pub async fn runs_command(action: RunsAction, json: bool) -> Result<()> {
     }
 }
 
-/// Human-readable per-run skip detail, keyed by reason (used only by the
-/// text report; the JSON report carries the full list).
-#[allow(dead_code)]
-fn summarize_skips(skipped: &[SkippedRun]) -> HashMap<String, usize> {
-    let mut by_reason: HashMap<String, usize> = HashMap::new();
-    for s in skipped {
-        *by_reason.entry(s.reason.clone()).or_insert(0) += 1;
-    }
-    by_reason
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
