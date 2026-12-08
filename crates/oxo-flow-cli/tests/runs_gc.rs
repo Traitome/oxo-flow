@@ -5,7 +5,7 @@
 //! SQL or a hand-built directory layout), and the sweep runs in a spawned
 //! `oxo-flow` binary so it sees its own `DATABASE_URL` / `OXO_FLOW_WORKSPACE`
 //! — the test process only sets its own env (integration test crates carry no
-//! `forbid(unsafe_code)`; that attribute lives in `src/main.rs`), never the
+//! `deny(unsafe_code)`; that attribute lives in `src/main.rs`), never the
 //! child's.
 //!
 //! Guards covered here (the unit tests in `commands::runs_gc` pin the pure

@@ -765,7 +765,6 @@ mod linux {
     /// a feature the kernel does not know would make ruleset creation fail
     /// with `EINVAL` inside `pre_exec`, so it is probed here in the parent
     /// (where it can be warned about and degraded) instead.
-    #[allow(unsafe_code)]
     pub fn probe_features(abi: u32) -> (bool, bool) {
         let handled_fs = handled_fs_for_abi(abi);
         let net = if abi >= 4 {
