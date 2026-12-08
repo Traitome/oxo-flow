@@ -1,0 +1,4975 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="oxo-flow Documentation — Rust-native bioinformatics pipeline engine">
+      
+      
+      
+        <link rel="canonical" href="https://traitome.github.io/oxo-flow/0.34.1/reference/environment-variables/">
+      
+      
+        <link rel="prev" href="../license/">
+      
+      
+        <link rel="next" href="../../how-to/deploy-modes/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Environment Variables - oxo-flow</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#environment-variables" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="oxo-flow" class="md-header__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            oxo-flow
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Environment Variables
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        
+
+
+<a href="https://github.com/Traitome/oxo-flow" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository md-source__repository--active">
+    Traitome/oxo-flow
+    
+    <ul class="md-source__facts">
+      <li class="md-source__fact md-source__fact--version">0.34.1</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
+    </ul>
+    
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="oxo-flow" class="md-nav__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    oxo-flow
+  </label>
+  
+    <div class="md-nav__source">
+      
+
+
+<a href="https://github.com/Traitome/oxo-flow" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository md-source__repository--active">
+    Traitome/oxo-flow
+    
+    <ul class="md-source__facts">
+      <li class="md-source__fact md-source__fact--version">0.34.1</li>
+      <li class="md-source__fact md-source__fact--stars">32</li>
+    </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SKILL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent Skill
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://oxo-flow-community.github.io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/first-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your First Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/custom-scripts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Custom Scripts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant Calling Pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/environment-management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../gallery/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Gallery
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Workflow Gallery
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    01 — Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/file-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    02 — File Pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/parallel-samples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    03 — Parallel Samples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/scatter-gather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    04 — Scatter-Gather
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/environment-mgmt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    05 — Environment Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    06 — RNA-seq Quantification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/wgs-germline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    07 — WGS Germline Calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/multiomics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    08 — Multi-Omics Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/single-cell-rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    09 — Single-Cell RNA-seq
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/transform-operator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    10 — Transform Operator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/conditional-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    11 — Conditional Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/cohort-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    12 — Cohort Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/simple-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    13 — Germline Variant Calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    14 — Paired Experiment-Control
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control-pairs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    15 — Paired Experiment-Control (Pairs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/16s-qiime2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    16 — 16S Amplicon (QIIME2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/typed-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    17 — Typed Germline Variant Calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/create-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Create a Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/web-editor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build on the Web Canvas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-environments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Environments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-on-cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run on a Cluster
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/resource-tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource Tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/generate-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generate Reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/experiment-control-pairing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiment-Control Pairing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/cohort-sample-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cohort Sample Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/concurrent-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concurrent Runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/conditional-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conditional Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/migrate-from-nextflow-snakemake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from Nextflow/Snakemake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    China Mirrors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/editor-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/agent-safety/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Safety & Workspace Discipline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop App Packaging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Command Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/agent-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    agent-docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    audit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/batch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    batch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/clean/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    clean
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    cluster
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/completions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    completions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    debug
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    diff
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/dry-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dry-run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/env/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    env
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-cwl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export-cwl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-dsl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export-dsl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    import
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/init/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    init
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/info/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    info
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    license
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/lint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/lock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/provenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    provenance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/publish/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    publish
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/pull/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    pull
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/serve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    serve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/wait/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    wait
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    template
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/test/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    test
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    touch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    validate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/verify-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    verify-data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture & Design
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture & Design
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vscode-extension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VS Code Extension
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Versioning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wildcards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wildcards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dag-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-subcommand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph Subcommand Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dag-edit-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG Edit API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../environment-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    China Network Mirrors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../execution-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution Backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reporting-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reporting System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../webhook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Webhooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ga4gh-wes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GA4GH WES Surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-system-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web System Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Translation Layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-Powered CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluate the AI Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../custom-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom Skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Deployment
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Variables
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Variables
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#docker-compose-ai-provider-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Compose AI provider examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See also
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/deploy-modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment Modes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Collaboration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#docker-compose-ai-provider-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Compose AI provider examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See also
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src/reference/environment-variables.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="environment-variables">Environment Variables<a class="headerlink" href="#environment-variables" title="Permanent link">#</a></h1>
+<p>This page is the operator-facing reference for the main environment
+variables oxo-flow reads (a few narrow, page-local knobs are documented
+where they apply and linked from here). The CLI, the <code>oxo-flow-web</code> server, and the desktop shell
+share the same variables unless a row says otherwise. Subsystem contracts
+behind these knobs are documented in the linked pages; the <code>[engine]</code> and
+<code>[resource_budget]</code> workflow keys some variables override are in
+<a href="../workflow-format/">Workflow Format</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Required</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OXO_FLOW_MODE</code></td>
+<td>No</td>
+<td><code>personal</code></td>
+<td>Serve mode for <code>oxo-flow serve</code>: <code>personal</code> (loopback, no auth), <code>team</code>, or <code>hpc</code> — same as <code>--mode</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_HOST</code></td>
+<td>No</td>
+<td><code>127.0.0.1</code></td>
+<td>Bind host for <code>oxo-flow serve</code> (same as <code>--host</code>)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_BASE_PATH</code></td>
+<td>No</td>
+<td><code>/</code></td>
+<td>Sub-path the app is mounted under (same as <code>--base-path</code>)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ALLOWED_ORIGINS</code></td>
+<td>No</td>
+<td>localhost origins</td>
+<td>Comma-separated CORS allowlist for the web server; empty = only <code>localhost:3000</code>/<code>:5173</code> and <code>127.0.0.1:3000</code>/<code>:5173</code>. The same origin list is the server-side allowlist for OAuth redirect targets (issue #1141)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_PROVIDER</code></td>
+<td>No</td>
+<td>auto-detect</td>
+<td><code>"claude"</code>, <code>"openai"</code>, <code>"deepseek"</code>, <code>"ollama"</code>, or <code>"disabled"</code>. Unset = auto-detect from standard provider credentials (<code>ANTHROPIC_AUTH_TOKEN</code>, <code>OPENAI_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, <code>OLLAMA_HOST</code>, …); <code>disabled</code> is only the outcome when nothing resolves, and an explicit <code>disabled</code> always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state <code>GET /api/health</code> reports <code>components.ai_provider.status = "disabled"</code>, the runtime-only <code>POST /api/ai/config</code> answers <code>409 AI_DISABLED_BY_ENV</code>, the persisted the <code>PUT /api/ai/config/server</code> and <code>/api/ai/config/user</code> endpoints still save (200, <code>applied_to_runtime: false</code>, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers <code>400 AI_KEY_REQUIRED</code>), and <code>POST /api/ai/test</code> answers <code>success: false</code> / <code>provider: "disabled"</code> without dialing out</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_API_KEY</code></td>
+<td>No</td>
+<td>—</td>
+<td>Generic API key fallback</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_API_URL</code></td>
+<td>No</td>
+<td>(provider default)</td>
+<td>Custom API endpoint URL</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_MODEL</code></td>
+<td>No</td>
+<td>(provider default)</td>
+<td>Model name override</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_CONFIG</code></td>
+<td>No</td>
+<td><code>$HOME/.oxo-flow/ai_config.json</code></td>
+<td>Explicit AI config file path, used for BOTH reads and writes (<code>ai_config_path()</code>). When set it is authoritative: the legacy <code>$HOME/.config/oxo-flow/ai_config.json</code> migration fallback is skipped. Empty = unset; a relative path anchors to the process cwd; parent directories are created on save. Hermetic knob for tests/CI — an in-process web test without it overwrote the operator's real config (test isolation incident). Test harnesses set it in <code>crates/oxo-flow-web/tests/common/mod.rs</code> and <code>tests/common/mod.rs</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
+<td>No</td>
+<td><code>16384</code> (Claude) / unset (OpenAI-compatible)</td>
+<td>Output-token ceiling. The Claude/Anthropic backend ALWAYS sends it (default 16384), calibrated for thinking-style backends whose reasoning blocks count against <code>max_tokens</code>. On OpenAI-compatible requests it is sent as <code>max_tokens</code> only when the variable is explicitly set (unset = omit the field and let the endpoint's default apply); invalid values warn once and stay omitted. The field is deliberately <code>max_tokens</code> — endpoints demanding <code>max_completion_tokens</code> are not auto-mapped. Ollama ignores it</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Declared context window for third-party proxies fronting a smaller model (e.g. <code>131072</code>). The shared estimator/clamp (1.5× safety factor + 4096-token margin, floored at 1024) subtracts estimated input from the window before the output budget is sent: always on the Claude backend; on OpenAI-compatible requests only when <code>OXO_FLOW_AI_MAX_TOKENS</code> is explicitly set. Unset = no clamping. Ollama ignores it</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_FALLBACK</code></td>
+<td>No</td>
+<td><code>auto</code></td>
+<td>Web <code>POST /api/ai/translate</code> provider-fallback policy. <code>auto</code> keeps the historical chain (acting user's provider → configured runtime → env-discovered Claude/OpenAI/Ollama) and logs a WARN on every fallback; <code>disabled</code> limits the chain to the first usable provider (acting user's, else runtime), so an explicit provider pin cannot spend a different credential. Unrecognized values warn and keep <code>auto</code>. In both modes a billed attempt (max rounds, empty/invalid response, tool error) is terminal — the next provider is NOT tried. The CLI and web chat have no cross-provider fallback chain — this knob affects translate only</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_TIMEOUT_SECS</code></td>
+<td>No</td>
+<td><code>300</code></td>
+<td>Per-request timeout for all AI provider backends. In one operator observation a GLM thinking round behind one Anthropic-compatible endpoint took 145 s (single provider/host; not a benchmark) — the old 120 s default killed it mid-round. Raise further for slower endpoints, together with OXO_FLOW_AI_MAX_TOKENS. Also the TOTAL budget for the non-streaming web AI JSON routes (<code>POST /api/chat/send/json</code>, <code>POST /api/ai/translate</code>): the route budget fires one second under the provider timeout and a timeout-class provider error is classified into the same <code>504 AI_TIMEOUT</code>, so the documented answer holds whichever timer expires first</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MASTER_KEY</code></td>
+<td>No</td>
+<td>—</td>
+<td>AES-256-GCM seed encrypting AI provider keys at rest (<code>v1:</code>-prefixed rows in the local DB). Unset = plaintext legacy mode</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_AUTH_TOKEN</code></td>
+<td>No</td>
+<td>—</td>
+<td>Claude/Anthropic API key (overrides OXO_FLOW_AI_API_KEY)</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_BASE_URL</code></td>
+<td>No</td>
+<td><code>https://api.anthropic.com/v1/messages</code> (endpoint; base <code>https://api.anthropic.com</code>)</td>
+<td>Anthropic-compatible API endpoint URL</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_MODEL</code></td>
+<td>No</td>
+<td><code>claude-sonnet-4-20250514</code></td>
+<td>Claude model name</td>
+</tr>
+<tr>
+<td><code>OPENAI_API_KEY</code></td>
+<td>No</td>
+<td>—</td>
+<td>OpenAI-compatible API key (overrides OXO_FLOW_AI_API_KEY)</td>
+</tr>
+<tr>
+<td><code>OPENAI_BASE_URL</code></td>
+<td>No</td>
+<td><code>https://api.openai.com/v1/chat/completions</code> (endpoint; base <code>https://api.openai.com/v1</code>)</td>
+<td>OpenAI-compatible API endpoint URL</td>
+</tr>
+<tr>
+<td><code>OPENAI_MODEL</code></td>
+<td>No</td>
+<td><code>gpt-4o</code></td>
+<td>OpenAI-compatible model name</td>
+</tr>
+<tr>
+<td><code>OLLAMA_HOST</code></td>
+<td>No</td>
+<td>—</td>
+<td>Local Ollama endpoint (enables Ollama auto-detection)</td>
+</tr>
+<tr>
+<td><code>OLLAMA_MODEL</code></td>
+<td>No</td>
+<td>(provider default)</td>
+<td>Ollama model name (rides the canonical model tier under an explicit <code>model</code> override; #948 P2-3)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_FRONTEND_DIR</code></td>
+<td>No</td>
+<td>—</td>
+<td>Path to built frontend dist directory. The web server also honors a bare <code>FRONTEND_DIR</code> as a legacy fallback (checked only when this variable is unset)</td>
+</tr>
+<tr>
+<td><code>NO_COLOR</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Standard no-color convention: when set, CLI output drops ANSI colors (same effect as the global <code>--no-color</code> flag); command-level <code>--no-color</code> flags win</td>
+</tr>
+<tr>
+<td><code>RUST_LOG</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Standard <code>tracing</code> env filter for CLI/web logs (e.g. <code>debug</code>, <code>oxo_flow=trace</code>); unset uses the default level driven by <code>-v</code>/<code>--quiet</code></td>
+</tr>
+<tr>
+<td><code>DATABASE_URL</code></td>
+<td>No</td>
+<td><code>sqlite://oxo-flow.db</code></td>
+<td>Database selection shared by <code>oxo-flow serve</code>, <code>oxo-flow-web</code>, desktop, and <code>oxo-flow runs gc</code>: a <code>postgres://</code>/<code>postgresql://</code> URL selects the PostgreSQL backend (requires the <code>postgres</code> compile feature; the published Docker image omits it), anything else stays SQLite. Web domain handlers route through the unified <code>StorageBackend</code>; a CI smoke test (<code>services: postgres</code>) verifies schema bootstrap + core <code>StorageBackend</code> CRUD on a live server, and the storage contract was live-verified against <code>postgres:16</code> (2026-11-05), single-host concurrency/crash-recovery/instance-sharing measurements exist (<code>docs/superpowers/audits/postgres-ledger-2026-11-19.md</code> and the #1402 campaign <code>docs/superpowers/audits/postgres-two-instance-2026-11-26.md</code>, ROADMAP 12.1 "Implemented and verified"), but separate physical hosts, production scale, per-query network timeouts, database media corruption, and cross-host clock skew remain unmeasured. Run endpoints gate on backend-agnostic <code>RUNS_REQUIRE_STORAGE_BACKEND</code> — absence of production parity must not be read from the gate</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_PORT</code></td>
+<td>No</td>
+<td><code>8080</code></td>
+<td>Web server port (also settable via <code>--port</code>). The standalone <code>oxo-flow-web</code> binary defaults to <code>3000</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ADMIN_PASSWORD</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>Admin sign-in password. Without at least one of ADMIN/USER/VIEWER_PASSWORD in team/hpc mode the server still starts but every login is rejected until one is set (warned at startup)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_USER_PASSWORD</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>Standard-user sign-in password</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_VIEWER_PASSWORD</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>Read-only sign-in password</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DEV_MODE</code></td>
+<td>No</td>
+<td>unset</td>
+<td><code>"1"</code> accepts <code>password == username</code> logins for any user (local development only). In team/hpc modes the server refuses to start on a non-loopback bind with it set; personal mode already force-binds loopback (it warns and ignores the requested non-loopback host), so it never starts network-exposed with dev mode either</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DISABLE_RATE_LIMIT</code></td>
+<td>No</td>
+<td>unset</td>
+<td><code>"1"</code> disables every rate limiter — the login/API limiter and the dedicated run-creation limiter (#213): "off means off" on both paths (tests only)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
+<td>No</td>
+<td><code>http://localhost:3000/api/auth/oauth/callback</code></td>
+<td>Redirect URI registered with the OAuth provider (ORCID); set when running behind a proxy or non-default port. Its origin is always on the OAuth redirect allowlist (issue #1141), and the issued <code>state</code> is bound to the exact URI</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_PULL_MAX_BYTES</code></td>
+<td>No</td>
+<td><code>1073741824</code> (1 GiB)</td>
+<td>Upper bound for <code>pull</code>/bundle downloads (buffered before checksum verify); raise for larger bundles</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_OUTPUT_TAIL_BYTES</code></td>
+<td>No</td>
+<td><code>65536</code> (64 KiB)</td>
+<td>Per-rule FULL stdout/stderr tail cap (issue #1520 OPT-02): the full capped tail is written ONCE per terminal attempt to a per-run sidecar <code>.oxo-flow/rule-logs/&lt;percent-encoded-instance&gt;.{stdout,stderr}.tail</code> (staged write, no fsync, best-effort — a write failure degrades to the inline excerpt and never fails the rule), referenced from the checkpoint record with its exact byte length; sidecar bytes are bounded by 2 × rules × this cap and die with the run workdir. The checkpoint's inline <code>stdout_tail</code>/<code>stderr_tail</code> are the bounded EXCERPTS (<code>OXO_FLOW_TAIL_EXCERPT_BYTES</code>); a sidecar read missing/non-regular/truncated/oversized is unknown, never an empty success. The in-RAM capture window widens to match when set above its 1 MiB floor. Invalid/zero values fall back to the default with a warning</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_TAIL_EXCERPT_BYTES</code></td>
+<td>No</td>
+<td><code>2048</code> (2 KiB)</td>
+<td>Inline stdout/stderr EXCERPT persisted per rule in checkpoint.json (<code>stdout_tail</code>/<code>stderr_tail</code>, issue #1520 OPT-02): the first half + last half of the stream joined by the <code>…</code> marker, so status/report/AI completion diagnostics stay cheap while the full tail lives in the per-run sidecar. <code>0</code> is valid (no inline excerpt — sidecar-only records); an invalid value falls back to the default with a warning</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code></td>
+<td>No</td>
+<td><code>67108864</code> (64 MiB)</td>
+<td>Content-hash cap for the per-rule <strong>output manifest</strong> recorded on every successful rule (issue #1426): each expanded declared output records its size plus, for regular files at or under this cap, a <code>sha256</code>. <code>resume</code> verifies the manifest by default (re-running a rule whose output is missing, resized, content-changed, or unhashed); outputs above the cap record size only and are treated as unverified, so raise this for large BAM/CRAM/VCF artifacts (at a proportional per-completion hashing cost) or pass <code>resume --trust-mtime</code>. Invalid/zero values fall back to the default with a warning — a typo never silently disables content hashing. Independent of <code>--provenance</code>; governs the output manifest only (input manifests keep their 64 MiB policy). The local web spawn environment allowlist forwards it, so locally web-spawned runs, retries, and resumes honor the same cap as direct CLI runs (web cluster runs execute the staged copy on the remote host with the remote CLI's own environment)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code></td>
+<td>No</td>
+<td><code>67108864</code> (64 MiB)</td>
+<td>Read-side cap for <strong>checkpoint file reads</strong> (issue #1520 OPT-05): the loader stats before reading, so an existing non-regular checkpoint path (FIFO/socket/device/directory) is refused without opening it (a writer-less FIFO would block forever) and a regular file over the cap is rejected with the size, cap, and this var named. Covers every reader that loads a checkpoint through <code>CheckpointState::load_from_file</code> (CLI <code>status</code>/<code>resume</code>/<code>wait</code>/<code>report</code>/<code>repair</code>, and the web run status/DAG/instances/diagnostics/ai-status/retry/explain reads); a missing checkpoint keeps its historical error contract. Tightened from 256 MiB after OPT-02 moved the tails into sidecars (measured: the noisy N=1000 checkpoint collapses to a few MB — <code>benches/execution/results/</code>; 64 MiB is ~10× that ceiling; a LEGACY pre-OPT-02 checkpoint that still carries full inline tails can exceed it, and reading one needs this var raised — the rejection names it). Invalid/zero values fall back to the default with a warning — a typo never silently disables the gate</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MAX_GPUS</code></td>
+<td>No</td>
+<td>unset (= enforcement off)</td>
+<td>Capacity-level <strong>local</strong> GPU concurrency cap (issue #1486 D1). Unset or <code>0</code> keeps the historical behavior: <code>resources.gpu</code>/<code>resources.gpu_spec</code> are metadata locally and never gate dispatch (the local executor warns, and <code>lint</code> reports the info-level <code>W044</code>). Set to <code>N</code> to admit at most <code>N</code> GPU units across concurrently running rules: a rule's demand is <code>max(resources.gpu, resources.gpu_spec.count)</code> (the two fields are alternative spellings, never summed), its reservation is <code>min(demand, N)</code>, and a rule over capacity reserves the whole pool and runs alone; every terminal path (success/failure/cancel) credits the STORED reservation, never the raw demand. An explicit <code>--max-gpus</code> wins over the env, including <code>--max-gpus 0</code> (the documented opt-out that forces enforcement off despite an exported env); with no flag the env applies, and <code>0</code>/unset is off, matching <code>--max-threads</code>/<code>--max-memory</code>. A non-numeric or negative env value is a <strong>hard error</strong> on the local path (a typo never silently disables the cap). Local-only: <code>run --profile</code> ignores flag/env with a warning, never parses the env (a malformed value cannot fail a cluster run), and leaves the rendered GPU directives unchanged (GPU allocation is the cluster scheduler's job). The pool is per process/run, not cross-process (independent <code>oxo-flow run</code> invocations do not coordinate; a host daemon would be needed). Capacity only — no GPU enumeration, device assignment, <code>CUDA_VISIBLE_DEVICES</code>, or device isolation; <code>environment.gpus</code> is a separate docker <code>--gpus</code> passthrough and is not counted as demand. The local web spawn environment allowlist forwards it, so web-spawned local runs honor the same cap. Docs: <code>docs/guide/src/commands/run.md</code> (Local GPU capacity), <code>docs/guide/src/reference/workflow-format.md</code>, <code>LIMITATIONS.md</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_HOOK_TIMEOUT_SECS</code></td>
+<td>No</td>
+<td><code>300</code></td>
+<td>Per-hook timeout for <code>pre_exec</code>, rule-level, and workflow-level hooks (issue #1015 H-3). Hook output is captured through the same capped collector as rule shells; a <code>pre_exec</code> hook past the deadline aborts the rule, best-effort hooks warn. Invalid or <code>0</code> values fall back to the default so a typo can never disable the abort</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_TMPDIR</code></td>
+<td>No</td>
+<td>—</td>
+<td>Per-invocation override for <code>[engine] tmp_dir</code> (#907): injects <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> pointing at this directory into every rule shell and hook (rule-level + workflow-level), and exports the same variables into every cluster job script (issue #1013 C2). Value used verbatim — must be absolute (no <code>~/</code> or <code>..</code> expansion); a relative value anchors to the process cwd, unlike the config key which anchors to the workflow directory. Created on demand at run start (nodes see the shared-filesystem path; submit host performs the mkdir)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ENV_PASSTHROUGH</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Comma-separated list of ambient environment variable names re-admitted into rule shells and hooks (issue #1108, RB-15). Rule/pre_exec/hook shells run under <code>env_clear()</code> plus a fixed allowlist (<code>PATH</code>, <code>HOME</code>, <code>LANG</code>, <code>LC_*</code>, declared <code>envvars</code>, and the <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> triple), so an env-less rule can no longer read the engine's <code>ANTHROPIC_AUTH_TOKEN</code>/cloud tokens from its own environment. Names not listed stay hidden; whitespace around each name is trimmed and empty entries are ignored. An environment variable (not an <code>[engine]</code> key) because the need is host/invocation-specific, mirroring <code>OXO_FLOW_TMPDIR</code>. The same allowlist isolates the HPC job scripts <code>oxo-flow cluster submit</code> generates for SLURM/PBS/SGE/LSF (they wrap the rule command and the array dispatch line in <code>env -i ...</code>, since schedulers export the submit host's environment by default), the reference-build shell and <code>batch</code> sugar shells (#1233), and the web spawn path forwards both this variable and the named values so web-spawned runs reproduce the CLI-direct contract (#1241, review). Local docker/singularity rules additionally re-admit the exact container-daemon names in <code>CONTAINER_DAEMON_ENV_VARS</code> (issue #1173, RB-15 residual: <code>DOCKER_HOST</code>, <code>DOCKER_CONFIG</code>, <code>DOCKER_CERT_PATH</code>, <code>DOCKER_TLS_VERIFY</code>, <code>DOCKER_BUILDKIT</code>, and the <code>APPTAINER_*</code>/<code>SINGULARITY_*</code> cachedir/bind/tmpdir/localcachedir pairs — exact names, never a prefix; declared <code>envvars</code> still win); remote cloud dispatch (k8s/aws/gcp) never forwards the submit host's environment into a job body — the job sees only the image's own <code>ENV</code>, declared <code>envvars</code>, and the routed <code>OXO_FLOW_SENSITIVE_&lt;n&gt;</code> secret references (boundary pinned per backend by tests, issue #1171); a future change that adds env forwarding there must route it through this same allowlist</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_STRICT_PLACEHOLDERS</code></td>
+<td>No</td>
+<td>unset (gate on)</td>
+<td>Per-invocation override for the execution-time placeholder gate (issue #1078 F2): <code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> restores the historical warn-and-execute behavior for workflows that still contain unbound engine placeholders; <code>1</code>/<code>true</code>/<code>yes</code>/<code>on</code> forces the gate on. An unparseable value warns and falls through to <code>[engine] strict_placeholders</code> (default on) — a typo never silently disables the gate</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DISK_TICK_SECS</code></td>
+<td>No</td>
+<td><code>60</code></td>
+<td>Seconds between disk-pressure measurements while a run parks under Hold (#843). Invalid or <code>0</code> values fall back to the default silently</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DISK_HOLD_ROUNDS</code></td>
+<td>No</td>
+<td><code>2</code></td>
+<td>Grace park rounds under Hold before the run aborts (#843); the abort message lists the exact count. Invalid or <code>0</code> values fall back to the default so a typo can never disable the abort</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_RLIMIT_CPU_SECS</code></td>
+<td>No</td>
+<td>unset (= do not install)</td>
+<td>Operator-wide <code>RLIMIT_CPU</code> ceiling, in CPU-seconds, installed by the web spawn path on the spawned CLI and its whole process tree (#1129, RB-01a). Unset <strong>and</strong> <code>0</code> mean "do not install"; an unparseable value is warned and treated as unset. A process past the ceiling takes <code>SIGXCPU</code> (then <code>SIGKILL</code>), so a runaway rule fails observably instead of pinning a server core. Linux-only — a no-op off Linux</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_RLIMIT_NPROC</code></td>
+<td>No</td>
+<td>unset (= do not install)</td>
+<td>Operator-wide <code>RLIMIT_NPROC</code> process cap, installed alongside <code>OXO_FLOW_WEB_RLIMIT_CPU_SECS</code> by the web spawn path (#1129, RB-01a). Unset <strong>and</strong> <code>0</code> mean "do not install". Counts every process owned by the server's <strong>real uid</strong>, not just this run's tree — set it well above the server's steady-state process count (fork-bomb backstop, not a per-run quota). Linux-only — a no-op off Linux</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_SANDBOX</code></td>
+<td>No</td>
+<td>unset (= sandbox off)</td>
+<td>Per-run OS filesystem/network sandbox for web-spawned runs (#1129, RB-01): <code>landlock</code> installs a kernel Landlock ruleset (Linux 5.13+) in a <code>pre_exec</code> hook so the CLI and every rule shell it spawns can only read+execute system dirs and the engine binary, and write the run workdir, the run scratch dir, and the operator's engine dirs — <code>/proc</code>, <code>/sys</code>, <code>/etc</code>, the server <code>$HOME</code>, and other tenants' workdirs are denied at the kernel level; TCP bind/connect is additionally denied on kernel 6.7+ (ABI v4), abstract-UNIX-socket and signal scoping on 6.10+/6.12+ (ABI v5/v6). <strong>Fail-closed</strong>: any configuration or kernel error refuses the spawn and marks the run failed — a typo'd value never silently disables the gate. Off Linux the requested mode is an error. See the web API reference for the enforced-vs-residual matrix</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SANDBOX_READ_PATHS</code></td>
+<td>No</td>
+<td>—</td>
+<td>Comma-separated absolute read-only trees granted to sandboxed runs (reference data, tool installs); the grant is read + directory-listing + execute, never write. Relative entries are rejected (fail-closed). Only read when <code>OXO_FLOW_WEB_SANDBOX</code> is enabled</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SANDBOX_WRITE_PATHS</code></td>
+<td>No</td>
+<td>—</td>
+<td>Comma-separated absolute read-write trees granted to sandboxed runs on top of the automatic write set (run workdir, <code>OXO_FLOW_TMPDIR</code>, <code>OXO_FLOW_MODULE_CACHE</code>, <code>OXO_FLOW_ENV_STORE</code>, <code>$HOME/.oxo-flow/locks</code>). CAUTION: a granted write tree is shared by ALL runs of the server account — grant data/tool trees, never another tenant's workspace. Relative entries are rejected (fail-closed)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_SANDBOX_NET</code></td>
+<td>No</td>
+<td><code>deny</code> (when the sandbox is on)</td>
+<td>Network posture for sandboxed runs: <code>deny</code> = TCP bind/connect denied where the kernel supports it (best-effort — a warning is logged on ABI &lt; 4 kernels), <code>require</code> = fail-closed when the kernel cannot deny TCP (operators who must never run network-capable tenants), <code>off</code> = no network restriction. Unrecognized values fail the spawn (fail-closed). Linux-only; UDP/ICMP are not covered by the Landlock ABI on 6.x kernels (documented residual)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_ISOLATION</code></td>
+<td>No</td>
+<td>unset (= off)</td>
+<td>Per-run <strong>user + PID namespace</strong> isolation for LOCAL web-spawned runs (issue #1401, RB-01 residual): <code>userns</code> spawns the CLI through <code>unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM -- …</code>, so the run is uid 0 inside its namespace (the server uid outside — workdir/checkpoint ownership unchanged), is PID 1 of a private PID namespace with a private <code>/proc</code>, cannot see or signal host/sibling-tenant processes (host-side signals still reach it — that is how cancel works), and is torn down as a whole on cancel (the group SIGTERM reaches the namespace init directly; <code>--kill-child=SIGTERM</code> is the backstop when the unshare parent itself terminates; an init that ignores SIGTERM is covered by the 5 s SIGKILL escalation; group SIGKILL/SIGSTOP are delivered directly). Accepted values: <code>off</code> (or unset/empty = disabled), <code>userns</code>, <code>cgroupv2-uid</code>. An unrecognized value <strong>fails the spawn</strong> (a typo never silently disables isolation). Availability is probed before use with the exact wrapper argv (a successful probe is cached per process; failures are retried); a requested-but-unavailable mode fails the spawn with the remediation named — never a silent downgrade. Host prerequisites: <code>kernel.unprivileged_userns_clone=1</code> and, on Ubuntu 24.04, an AppArmor profile granting <code>userns,</code> to the server binary (preferred) or <code>kernel.apparmor_restrict_unprivileged_userns=0</code>; util-linux <code>unshare</code> installed. <strong>Mutually exclusive with <code>OXO_FLOW_WEB_SANDBOX=landlock</code></strong> (fail-closed): measured on a Landlock ABI 4 host, <code>unshare</code> writes <code>uid_map</code>/<code>gid_map</code>/<code>setgroups</code> through the dynamic <code>/proc/&lt;pid&gt;</code> of a forked child, which a pre-exec static ruleset cannot name — granting host <code>/proc</code> would re-expose every process. RLIMITs are installed on the wrapper and inherited. Linux-only and <strong>local-only</strong> (cluster/remote runs execute on another host). Residuals for <code>userns</code>: single-uid mapping; <code>RLIMIT_NPROC</code> counted per real uid, not partitioned by namespaces; UDP/ICMP unrestricted; no filesystem confinement (use Landlock, one mode at a time). The third value <code>cgroupv2-uid</code> (issue #1520 OPT-20 prototype, Linux-only, root server, mutually exclusive with Landlock and the sudo payload) composes a per-run dedicated uid from <code>OXO_FLOW_RUN_UID_POOL</code> via <code>setpriv</code>, a per-run cgroup v2, and symlink-refusing <code>0700</code> workdir confinement — see the next rows and <code>docs/guide/src/reference/web-api.md</code> (Per-run cgroup + uid composition)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUN_UID_POOL</code></td>
+<td>No</td>
+<td>unset (= mode unusable)</td>
+<td>Reserved numeric uid range <code>first-last</code> (e.g. <code>24000-24015</code>) for <code>OXO_FLOW_WEB_ISOLATION=cgroupv2-uid</code> (#1520 OPT-20 prototype): the server leases one uid per active run, applies it with util-linux <code>setpriv</code>, and returns it at teardown. No accounts are created; every uid must be non-zero and NOT an existing <code>/etc/passwd</code> account (the probe refuses a colliding range — a run as a real account would inherit its file access). Required for the mode (its absence fails the spawn, fail-closed); the pool is per server process (multi-instance leasing deferred; a server crash loses leases)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUN_GID</code></td>
+<td>No</td>
+<td>= the run uid</td>
+<td>Primary gid applied with the pool uid under <code>cgroupv2-uid</code>. Numeric only; <code>0</code> (the root group) is rejected. No supplementary groups are granted</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_ROOT</code></td>
+<td>No</td>
+<td><code>/sys/fs/cgroup/oxo-flow</code></td>
+<td>Delegated cgroup v2 subtree under which <code>cgroupv2-uid</code> creates per-run cgroups (<code>&lt;root&gt;/&lt;run-id&gt;</code>); the controllers (<code>+memory +pids</code> required, <code>+cpu</code> when <code>OXO_FLOW_CGROUP_CPU_MAX</code> is set, <code>+io</code> when offered) are enabled idempotently on the parent's and the root's <code>cgroup.subtree_control</code> (the kernel's no-internal-process rule failing that write names the systemd delegation alternative). A stale cgroup for the same run id fails the spawn (fail-closed)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_MEMORY_MAX</code></td>
+<td>No</td>
+<td>= the run's declared memory (floored like <code>RLIMIT_DATA</code>), else <code>max</code></td>
+<td>Per-run cgroup <code>memory.max</code> override in bytes for <code>cgroupv2-uid</code>; a number &gt; 0 or <code>max</code>. The run's declared memory becomes the cgroup limit without this knob, so a tenant's spike is OOM-killed inside its own cgroup</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_SWAP_MAX</code></td>
+<td>No</td>
+<td>unset (= host default, unlimited swap)</td>
+<td>Per-run cgroup <code>memory.swap.max</code> for <code>cgroupv2-uid</code>; a number (bytes, <code>0</code> valid) or <code>max</code>. MEASURED (tx-ubuntu, 6 GiB swap): <code>memory.max</code> alone bounds the RAM charge, not the swap-backed total — a tenant's spike beyond the cap swaps out instead of OOM-killing; set <code>0</code> for hard-OOM semantics</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_PIDS_MAX</code></td>
+<td>No</td>
+<td>= <code>OXO_FLOW_WEB_RLIMIT_NPROC</code>, else <code>max</code></td>
+<td>Per-run cgroup <code>pids.max</code> override for <code>cgroupv2-uid</code>; with distinct run uids each run gets its own process budget (the rlimit is per-uid, the cgroup limit per-cgroup — the two carry the same number when only the rlimit knob is set)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_CPU_MAX</code></td>
+<td>No</td>
+<td>unset (= no cpu limit)</td>
+<td>Per-run cgroup <code>cpu.max</code> for <code>cgroupv2-uid</code> in the kernel's <code>"$MAX $PERIOD"</code> syntax (e.g. <code>200000 100000</code>) or <code>max</code>; written only when the host offers the <code>cpu</code> controller — a set value with no cpu controller fails the spawn (fail-closed)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ENV_STORE</code></td>
+<td>No</td>
+<td>unset (store disabled)</td>
+<td><strong>Opt-in</strong> shared pixi/venv environment store (#904): setting a non-empty path activates it (location IS activation) — each env materializes once per content key under that root, workflow trees hold symlinks; unset = self-contained in-tree envs exactly like pre-#904. GC via <code>oxo-flow env gc</code> (checkpoint-ref + age gated, <code>--dry-run</code> first); broken links auto-rebuild on the next run. Per-process variable: on multi-user servers each user who opts in gets their own store unless an operator points everyone at a shared path</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_FETCH_ALLOW</code></td>
+<td>No</td>
+<td>—</td>
+<td>Comma-separated hostnames/IP literals exempted from the AI fetch/MCP SSRF guard (#204, #518); use only for trusted internal endpoints. Governs reachability only — data release is separate (<code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code>)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code></td>
+<td>No</td>
+<td>unset (no origin pre-authorized)</td>
+<td>Comma-separated exact origins whose model-initiated <code>fetch_url</code> calls are pre-authorized for data release (#1123, audit AI-05), e.g. <code>https://docs.example.com,http://127.0.0.1:9000</code>. <code>scheme://host[:port]</code>, default ports omitted, paths ignored, no wildcards/suffix aliasing; unparseable entries are warned and ignored. Unset/empty = every model-initiated fetch needs an explicit human approval, and non-interactive sessions refuse. Distinct from <code>OXO_FLOW_AI_FETCH_ALLOW</code> (SSRF reachability)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_SESSION_DIR</code></td>
+<td>No</td>
+<td><code>.oxo-flow/ai_sessions</code> (cwd-local, else <code>$HOME/.oxo-flow/ai_sessions</code>)</td>
+<td>Redirects the AI session archive (issue #1040). Writes are temp-file + atomic rename; a failed/aborted run persists <code>outcome: "Failed"</code> with its reason, and retention never prunes archives younger than 10 minutes. Set it for test harnesses and shared/read-only project trees</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MCP_TOKEN</code></td>
+<td>No</td>
+<td>—</td>
+<td>Generic bearer token (#948 P3-7) sent as <code>Authorization: Bearer …</code> only to MCP origins listed in <code>OXO_FLOW_MCP_TRUSTED_ORIGINS</code> (#1123); withheld entirely from every other endpoint; read from the env, never from skill manifests; never logged (not even a prefix)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MCP_TOKEN_&lt;SERVER&gt;</code></td>
+<td>No</td>
+<td>—</td>
+<td>Per-server bearer token override (server name uppercased, non-alphanumeric → <code>_</code>, e.g. <code>fs-gdrive</code> → <code>OXO_FLOW_MCP_TOKEN_FS_GDRIVE</code>); wins over <code>OXO_FLOW_MCP_TOKEN</code> and is destination-scoped by construction, so it needs no trust-list entry</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MCP_TRUSTED_ORIGINS</code></td>
+<td>No</td>
+<td>unset (generic token never released)</td>
+<td>Comma-separated exact origins approved to receive the generic <code>OXO_FLOW_MCP_TOKEN</code> (#1123), e.g. <code>https://mcp.example.com,http://127.0.0.1:9000</code>. <code>scheme://host[:port]</code>, no wildcards/suffixes; the <code>mcp://</code> spelling is accepted as its <code>http://</code> transport origin; unparseable entries are warned and ignored. Governs credential release only — MCP reachability still needs <code>OXO_FLOW_AI_FETCH_ALLOW</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_UNSAFE_WILDCARDS</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Set to <code>"1"</code> to relax the wildcard safe-default charset check (#203); command-substitution values stay blocked and a warning is logged once</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUNS_RATE_LIMIT</code></td>
+<td>No</td>
+<td><code>5</code></td>
+<td>Run-creation allowance per identity per minute on POST /api/runs (#213); <code>0</code> disables the dedicated limiter</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_TRUSTED_PROXY</code></td>
+<td>No</td>
+<td>unset</td>
+<td><code>"1"</code> makes the rate limiter trust the client-supplied <code>X-Forwarded-For</code> / <code>X-Real-IP</code> headers when keying clients (the audit trail records no IP at all). Leave unset unless the server sits behind a proxy that overwrites them — otherwise a client can spoof its identity and bypass the login limiter</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_PUBLIC_URL</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Operator-declared public origin for minted share URLs (#907 R16): the web server has no native TLS, so by default share URLs use <code>oxo+http://</code> with the local bind host/port (IPv6 literals bracketed); set e.g. <code>https://flows.example.com</code> (scheme recommended — a scheme-less value is coerced to <code>oxo+http://</code> with a warning; an empty value warns and is treated as unset; a value with no host — including port-only <code>:8080</code> — is ignored with a warning and a local URL is minted instead) to emit <code>oxo+https://flows.example.com/share/&lt;token&gt;</code> for reverse-proxy TLS deployments — the declared authority replaces the local host/port guess, and if the value carries its own mount path (<code>https://flows.example.com/oxo-flow</code>) it replaces (not doubles) the local <code>--base-path</code> prefix. IPv6 literals are bracketed on the override path too. Import accepts both schemes</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SESSION_TTL_HOURS</code></td>
+<td>No</td>
+<td><code>24</code></td>
+<td>Session lifetime in hours for every minted session (login + OAuth callback), issue #976. Min <code>1</code>, cap <code>8760</code> (one year); unparseable or out-of-range values warn and fall back to the default. Read at session creation only — existing sessions keep their minted expiry</td>
+</tr>
+<tr>
+<td><code>ORCID_CLIENT_ID</code> / <code>ORCID_CLIENT_SECRET</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>ORCID OAuth app credentials enabling <code>ORCID</code> sign-in; both must be set (paired with <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>)</td>
+</tr>
+<tr>
+<td><code>ORCID_SANDBOX</code></td>
+<td>No</td>
+<td>unset</td>
+<td>Set (any value, even empty) to point ORCID sign-in at <code>sandbox.orcid.org</code> instead of production — for testing the OAuth flow against ORCID's sandbox memberships</td>
+</tr>
+<tr>
+<td><code>GITHUB_CLIENT_ID</code> / <code>GITHUB_CLIENT_SECRET</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>GitHub OAuth app credentials enabling <code>GitHub</code> sign-in; both must be set, else the callback rejects the provider (<code>GITHUB_CLIENT_ID not set</code>). Paired with <code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_BIN</code></td>
+<td>No</td>
+<td>—</td>
+<td>Explicit path to the <code>oxo-flow</code> CLI binary used by the web server/desktop to spawn runs (first of the binary search steps, before the cargo-target lookup and <code>PATH</code>); a deliberate pin operators can distinguish from a stale <code>PATH</code> hit via the startup engine probe</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WORKSPACE</code></td>
+<td>No</td>
+<td><code>workspace</code> (relative to process cwd)</td>
+<td>Root directory for all web-server user data: <code>users/&lt;u&gt;/inputs/</code>, <code>users/&lt;u&gt;/runs/&lt;run_id&gt;/</code> (each run's immutable workdir; the pre-#1130 <code>users/&lt;u&gt;/pipelines/&lt;pipeline_id&gt;/</code> tree is no longer written). Usernames/run ids are traversal-validated; point this at a persistent volume in container deployments</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MODULE_CACHE</code></td>
+<td>No</td>
+<td><code>~/.cache/oxo-flow/modules</code></td>
+<td>Cache root for git-pinned <code>[[include]]</code> module checkouts (<code>&lt;repo&gt;@&lt;ref&gt;@&lt;hash&gt;</code> layout); override for read-only <code>$HOME</code> or shared caches. See the <code>[[include]]</code> section in the workflow-format reference</td>
+</tr>
+<tr>
+<td><code>OXO_REGISTRY_MIRRORS</code></td>
+<td>No</td>
+<td>—</td>
+<td>Container-registry mirror map for singularity/apptainer/docker image pulls: semicolon-separated <code>host=mirror</code> pairs (e.g. <code>docker.io=mirror.gcr.io;quay.io=quay-mirror.example.com</code>); case-insensitive, rewrites registry-qualified specs only (other schemes pass through); cache keys keep the original spec. See the China-mirrors reference</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_K8S_DOCKER_SOCKET</code></td>
+<td>No</td>
+<td>unset (= off)</td>
+<td><code>"1"</code>/<code>"true"</code> mounts the Kubernetes node's <code>/var/run/docker.sock</code> into generated Job pods (hostPath type <code>Socket</code>) and exports <code>DOCKER_HOST=unix:///var/run/docker.sock</code> — a <strong>fallback-only</strong> channel for jobs whose command reaches the node daemon (a non-renderable environment such as a local SIF/conda/pixi/venv/modules that folds its wrapper into the command, or a <code>system</code> rule that calls docker). The rule image must carry a docker CLI, and the mount grants host-root-equivalent access — opt-in, trusted single-operator clusters only; an unrecognized value stays off. Since #1388 a <code>docker = "&lt;spec&gt;"</code> or <code>singularity = "docker://&lt;spec&gt;"</code> environment is rendered as the pod's own image (the local wrapper is dropped and this socket is deliberately NOT attached — the pod cannot use it); non-renderable environments are annotated <code>oxoflow.io/environment-render: wrapper-fallback</code> in the Job and recorded per rule in the checkpoint <code>cluster_images</code> map (<code>provenance verify</code> prints it, digest only when the submit host's local docker reports one offline). Registry-restricted nodes additionally rewrite the manifest <code>image</code> through <code>OXO_REGISTRY_MIRRORS</code> at render time only (the identity/annotation keeps the original spec). Live evidence: <code>docs/superpowers/audits/kubernetes-image-render-2026-11-25.md</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_K8S_IMAGE_RENDER</code></td>
+<td>No</td>
+<td>unset (image rendering on)</td>
+<td><code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> forces the pre-#1388 <strong>wrapper fallback</strong> for renderable container environments on the Kubernetes backend (issue #1388): the folded <code>docker run</code>/<code>singularity exec</code> wrapper is submitted again, pair it with <code>OXO_FLOW_K8S_DOCKER_SOCKET=1</code> for a docker rule that needs host paths outside the workdir or a nested container. Truthy values keep image rendering on; an unrecognized value warns and stays ON (the default). The forced fallback is annotated and recorded as <code>wrapper-fallback</code>; a <code>system</code> rule is always recorded/annotated as <code>system</code> (no wrapper exists)</td>
+</tr>
+<tr>
+<td><code>OXO_ENV_LOCK_TIMEOUT_SECS</code></td>
+<td>No</td>
+<td><code>7200</code> (2 h)</td>
+<td>Max wait for the per-environment creation lock (flock under <code>~/.oxo-flow/locks/</code>, one per env — different envs never block each other); concurrent runs building the same env queue instead of racing, and expiry fails fast with a diagnostic instead of hanging. OS releases the lock if the holder dies</td>
+</tr>
+<tr>
+<td><code>OXO_S3_FORCE_PATH_STYLE</code></td>
+<td>No</td>
+<td>unset</td>
+<td><code>"1"</code>/<code>"true"</code> forces path-style S3 addressing (<code>https://endpoint/bucket/key</code> instead of virtual-host style) for S3-compatible servers (MinIO, LocalStack); pair with <code>AWS_ENDPOINT_URL</code>. See the cloud-storage reference</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CLUSTER_BACKEND</code></td>
+<td>No</td>
+<td><code>slurm</code></td>
+<td>Default backend for <code>oxo-flow cluster submit</code> when <code>-b/--backend</code> is absent: <code>slurm</code>, <code>pbs</code>, <code>sge</code>, <code>lsf</code>, <code>kubernetes</code>/<code>k8s</code>, <code>aws-batch</code>, <code>gcp-batch</code>, or <code>tencent-batch</code>. See the cluster command reference</td>
+</tr>
+<tr>
+<td><code>TENCENTBATCH_INSTANCE_TYPE</code></td>
+<td>No</td>
+<td><code>S5.MEDIUM4</code></td>
+<td>CVM instance type the <code>tencent-batch</code> backend bakes into each task's inline MANAGED compute env (<code>ComputeEnv.EnvData.InstanceType</code>). The profile's <code>queue</code> key carries the availability <code>Placement.Zone</code> (required) and <code>account</code> carries the <code>ImageId</code> (required) for this backend</td>
+</tr>
+<tr>
+<td><code>TENCENTBATCH_ENV_ID</code></td>
+<td>No</td>
+<td>unset (inline env)</td>
+<td>Target a PRE-CREATED named compute environment (<code>tccli batch CreateComputeEnv</code>) instead of an inline anonymous one: the task references <code>EnvId</code> and drops <code>ComputeEnv</code> entirely (<code>account</code>/ImageId then unused). Live-verified: some accounts fail anonymous job-level env creation while the same payload runs to SUCCEED on a named env</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SECRET_REFS</code></td>
+<td>No</td>
+<td>—</td>
+<td>Operator-side secret-reference map for cloud dispatch (issue #1120, RB-12): <code>NAME=REFERENCE</code> pairs separated by <code>;</code>/<code>,</code>/newline (e.g. <code>OXO_FLOW_SENSITIVE_0=projects/p/secrets/token/versions/latest</code>), injected as GCP Batch <code>taskSpec.environment.secretVariables</code> entries for every routed <code>OXO_FLOW_SENSITIVE_&lt;n&gt;</code>; malformed entries are warned and skipped, never guessed. AWS Batch's <code>SubmitJob</code> has no secrets field (map the names on the job definition instead — the map is ignored there); Kubernetes uses the <code>oxoflow-secrets</code> Secret. See the workflow-format <code>[config]</code> section and run-on-cluster.md</td>
+</tr>
+</tbody>
+</table>
+<h2 id="docker-compose-ai-provider-examples">Docker Compose AI provider examples<a class="headerlink" href="#docker-compose-ai-provider-examples" title="Permanent link">#</a></h2>
+<p>Compose passes AI/deployment env through: <code>docker-compose.yml</code> declares the variables below as value-less <code>environment:</code> entries, so host-exported vars flow into the container (<code>OXO_FLOW_AI_PROVIDER=... docker compose up -d</code> works as written). Unset vars are simply absent inside the container.</p>
+<p><strong>Claude (Anthropic):</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude<span class="w"> </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span>sk-ant-&lt;YOUR-KEY&gt;<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<p><strong>DeepSeek via Anthropic-compatible API:</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nv">ANTHROPIC_BASE_URL</span><span class="o">=</span>https://api.deepseek.com/anthropic<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nv">ANTHROPIC_MODEL</span><span class="o">=</span>deepseek-chat<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<p><strong>OpenAI-compatible (DeepSeek, Groq, Azure, etc.):</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span>https://api.deepseek.com/v1<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span>deepseek-chat<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<p><strong>Ollama (local):</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
+<ul>
+<li><a href="../ai-cli/">AI-Powered CLI</a> — provider resolution, credential precedence, and session archives</li>
+<li><a href="../web-api/">Web API</a> — server behavior gated by these variables</li>
+<li><a href="../../commands/run/">Run</a> — execution knobs such as <code>OXO_FLOW_MAX_GPUS</code>, <code>OXO_FLOW_TMPDIR</code>, and the disk-pressure variables</li>
+<li><a href="../workflow-format/">Workflow Format</a> — the <code>[engine]</code> / <code>[resource_budget]</code> keys several variables override</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../license/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Licensing">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Licensing
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../how-to/deploy-modes/" class="md-footer__link md-footer__link--next" aria-label="Next: Deployment Modes">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Deployment Modes
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Built at <a href="https://github.com/WangLabCSU">WangLabCSU</a> · Site visits: <span id="busuanzi_value_site_pv"></span>
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/Traitome/oxo-flow" target="_blank" rel="noopener" title="oxo-flow on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/WangLabCSU" target="_blank" rel="noopener" title="WangLabCSU on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M256 0a64 64 0 1 1 0 128 64 64 0 1 1 0-128m96 312c0 25-12.7 47-32 59.9V464c0 26.5-21.5 48-48 48h-32c-26.5 0-48-21.5-48-48v-92.1C172.7 359 160 337 160 312v-40c0-53 43-96 96-96s96 43 96 96zM96 32a56 56 0 1 1 0 112 56 56 0 1 1 0-112m16 240v32c0 32.5 12.1 62.1 32 84.7V464c0 1.2 0 2.5.1 3.7-8.5 7.6-19.7 12.3-32.1 12.3H80c-26.5 0-48-21.5-48-48v-56.6c-19.1-11-32-31.7-32-55.4v-32c0-53 43-96 96-96 12.7 0 24.8 2.5 35.9 6.9-12.6 21.4-19.9 46.4-19.9 73.1m256 192v-75.3c19.9-22.5 32-52.2 32-84.7v-32c0-26.7-7.3-51.6-19.9-73.1 11.1-4.5 23.2-6.9 35.9-6.9 53 0 96 43 96 96v32c0 23.7-12.9 44.4-32 55.4V432c0 26.5-21.5 48-48 48h-32c-12.3 0-23.6-4.6-32.1-12.3 0-1.2.1-2.5.1-3.7m48-432a56 56 0 1 1 0 112 56 56 0 1 1 0-112"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.code.annotate", "content.action.edit", "content.tabs.link", "content.tooltips", "navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.indexes", "navigation.top", "navigation.footer", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/busuanzi-stats.js"></script>
+      
+    
+  </body>
+</html>
