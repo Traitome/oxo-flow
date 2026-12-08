@@ -36,7 +36,7 @@ that resolves to no environment is reported as `system`.
 **Output:**
 
 ```
-oxo-flow v0.34.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.34.1 — Rust-native bioinformatics pipeline engine
 https://github.com/Traitome/oxo-flow
 Available environment backends:
   ✓ conda
