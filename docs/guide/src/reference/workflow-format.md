@@ -58,7 +58,7 @@ reference_dir = "..."   # Optional: base directory for auto-derived reference pa
 [[reference_db]]    # Optional: tracked reference database versions
 [citation]          # Optional: citation metadata (DOI, authors, etc.)
 [ai]                # Optional: AI companion settings (provider, model, skills activation — see the AI CLI reference)
-[plugins]           # Optional: plugin configuration (parsed but not executed in v0.33.0; see Plugin System)
+[plugins]           # Optional: plugin configuration (parsed but not executed in v0.34.0; see Plugin System)
 [webhook]           # Optional: workflow-level webhook notifications
 [engine]            # Optional: disk-pressure guard + scratch routing + protected data trees + placeholder gate
 ```
@@ -193,7 +193,7 @@ shell = "true"
 | `outputs` | Array of String | Files the module exposes to the host. A declared output not produced by a module rule fails validation; a host rule reading a module-internal file that is **not** declared here produces an encapsulation warning. Wildcarded host inputs are matched structurally (identical literal prefix and suffix, e.g. `qc/{sample}.tmp`), so patterns that could address the same files warn too; patterns that resolve to different literals are not statically checkable |
 | `params` | Table | Defaults for config keys the module reads, filled in profile-style (`or_insert` — explicit host values win). The module's own `[config]` entries fill any remaining gaps: a module declaring `[config] trim_quality = "20"` keeps that default when included without `params`, while any host value (its own `[config]` table or `[[include]]` `params`) still wins. A key referenced but defined nowhere remains an [E005](glossary.md#diagnostic-codes) error |
 | `name` | String | Module identity for partial runs (`run --module <name>`). Defaults to the included file's stem (`rules/20_germline.oxoflow` → `20_germline`), so existing composed workflows are addressable without changes |
-| `repo` + `ref` | String pair | Pin the included path to a git repository at a tag/branch/commit: `repo = "https://github.com/org/oxo-flow-modules"`, `ref = "v0.33.0"`, `path = "rules/qc.oxoflow"`. Any git URL works (https/ssh/file://); github.com clones fall back to China mirrors. Checkouts are cached under `~/.cache/oxo-flow/modules/<repo>@<ref>@<hash>` (the hash disambiguates confusable repo/ref pairs; `OXO_FLOW_MODULE_CACHE` overrides the cache root) — versioned modules, reproducible composition. The checkout's resolved HEAD SHA is recorded per include in the checkpoint (`include_resolutions`) and listed in the run report's Provenance section, proving which module content a run/resume pair actually used (branch/tag pins re-fetch on every activation) |
+| `repo` + `ref` | String pair | Pin the included path to a git repository at a tag/branch/commit: `repo = "https://github.com/org/oxo-flow-modules"`, `ref = "v0.34.0"`, `path = "rules/qc.oxoflow"`. Any git URL works (https/ssh/file://); github.com clones fall back to China mirrors. Checkouts are cached under `~/.cache/oxo-flow/modules/<repo>@<ref>@<hash>` (the hash disambiguates confusable repo/ref pairs; `OXO_FLOW_MODULE_CACHE` overrides the cache root) — versioned modules, reproducible composition. The checkout's resolved HEAD SHA is recorded per include in the checkpoint (`include_resolutions`) and listed in the run report's Provenance section, proving which module content a run/resume pair actually used (branch/tag pins re-fetch on every activation) |
 
 ### Sample Domain in Modules (`sample_groups` / `pairs`)
 

@@ -66,7 +66,7 @@ move.
   `workflow_git_sha` in their JSON and show it in the HTML provenance
   section.
 - Practical guidance: **commit before you run**; tag milestones
-  (`git tag v0.33.0`) so the bare SHA has a human-readable alias in your
+  (`git tag v0.34.0`) so the bare SHA has a human-readable alias in your
   records.
 
 ## Pillar 2 — Modules: includes pin an exact commit

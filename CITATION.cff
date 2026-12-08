@@ -8,8 +8,8 @@ authors:
     given-names: Shixiang
     orcid: "https://orcid.org/0000-0001-9855-7357"
     affiliation: "Traitome"
-version: 0.33.0
-date-released: "2026-12-07"
+version: 0.34.0
+date-released: "2026-12-08"
 license: Apache-2.0 AND LicenseRef-Proprietary
 url: "https://github.com/Traitome/oxo-flow"
 repository-code: "https://github.com/Traitome/oxo-flow"
