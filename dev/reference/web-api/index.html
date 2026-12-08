@@ -6449,10 +6449,10 @@
 <ul>
 <li><strong>Envelope</strong>: success responses are bare JSON objects/arrays; errors are <code>{ code, message, detail, suggestion }</code> — <code>detail</code> and <code>suggestion</code> are always present and are <code>null</code> when the error carries no extra context</li>
 <li><strong>Errors</strong>: the <code>code</code> value is a stable semantic string per failure class (<code>AUTH_REQUIRED</code>, <code>NOT_FOUND</code>, <code>RUN_RATE_LIMITED</code>, <code>AI_TIMEOUT</code>, …). Engine <a href="../glossary/#diagnostic-codes">diagnostic codes</a> (<code>E0xx</code>) surface inside <code>message</code> (e.g. a parse failure reported as <code>RUN_ERROR</code> carries <code>E017: unknown key …</code> in its message), not as the envelope <code>code</code></li>
-<li><strong>Lists</strong>: <code>GET /api/runs</code> returns a cursor-paginated envelope <code>{ items, next_cursor, total }</code> (limit ≤ 500, <code>status</code>/<code>q</code> filters); other list endpoints return bare arrays. Most are capped at 100 items, but <code>GET /api/templates</code> (all templates), <code>GET /api/users</code> (all accounts), and <code>GET /api/clusters</code> (all connections) are <strong>not</strong> capped — they are small administrative lists by design.</li>
+<li><strong>Lists</strong>: <code>GET /api/runs</code> returns a cursor-paginated envelope <code>{ items, next_cursor, total }</code> (limit ≤ 500, <code>status</code>/<code>q</code> filters). <code>GET /api/audit</code> returns an offset-paginated envelope <code>{ entries, days, page, per_page, total }</code> (<code>per_page</code> ≤ 200). Every other list endpoint returns a bare array; most are capped at 100 items, with the documented exceptions <code>GET /api/chat/sessions</code> (20), <code>GET /api/files</code> (1000), and the pipeline revision list (50). <code>GET /api/templates</code> (all templates), <code>GET /api/users</code> (all accounts), <code>GET /api/clusters</code> (all connections), and <code>GET /api/auth/keys</code> (the acting user's machine credentials) are <strong>not</strong> capped — they are small administrative/self-service lists by design.</li>
 <li><strong>Versioning</strong>: <code>/api/</code> prefix for all endpoints</li>
 <li><strong>Authentication</strong>: in team/hpc mode, protected endpoints accept an <code>Authorization: Bearer &lt;token&gt;</code> session token or an <code>X-API-Key</code> header. The generated OpenAPI spec at <code>GET /api/openapi.json</code> declares both <code>bearerAuth</code> and <code>apiKey</code> security schemes and marks every operation's security: protected operations list both schemes, public operations declare <code>security: []</code>. The protected/public split is the same predicate the auth middleware uses (<code>server::is_public_route</code>), so the spec and the runtime gate cannot drift. Public endpoints (health, login, license, openapi.json, etc.) require no auth.</li>
-<li><strong>Self-discoverable</strong>: OpenAPI 3.1 spec at <code>GET /api/openapi.json</code>. The spec is <strong>code-generated</strong> via <a href="https://github.com/juhaku/utoipa">utoipa</a> from the <code>#[utoipa::path]</code> annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its <code>requestBody</code> schema. <code>crates/oxo-flow-web/tests/openapi_gate.rs</code> is the drift gate: it asserts every route in the router appears in the generated spec, every <code>ApiJson&lt;T&gt;</code> handler documents a request body, and every operation declares its security posture, so a new route without those annotations fails CI.</li>
+<li><strong>Self-discoverable</strong>: OpenAPI 3.1 spec at <code>GET /api/openapi.json</code>. The spec is <strong>code-generated</strong> via <a href="https://github.com/juhaku/utoipa">utoipa</a> from the <code>#[utoipa::path]</code> annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its <code>requestBody</code> schema, and every JSON request body references a named <code>ToSchema</code> component with documented properties (an empty <code>{}</code> schema fails the gate; the documented free-form exception list is currently empty). <code>crates/oxo-flow-web/tests/openapi_gate.rs</code> is the drift gate: it asserts every route in the router appears in the generated spec, every <code>ApiJson&lt;T&gt;</code> handler documents a request body, every JSON body documents a non-empty schema, and every operation declares its security posture, so a new route without those annotations fails CI.</li>
 </ul>
 <h3 id="structured-error-format">Structured Error Format<a class="headerlink" href="#structured-error-format" title="Permanent link">#</a></h3>
 <p>All errors return a unified JSON format:</p>
@@ -6490,6 +6490,18 @@ endpoint-specific code instead (e.g. <code>POST /api/runs</code> without
 <code>toml_content</code> gets <code>400 MISSING</code>). Clients should rely on the four-field
 envelope and treat <code>code</code> as informative; the endpoint-specific sections
 below name the codes each route can return.</p>
+<p>Since the typed-body migration every JSON request body parses a typed
+schema, including the optional bodies of <code>POST /api/runs/{id}/pause</code> and
+<code>POST /api/runs/{id}/resume</code> (an absent body is still accepted). A value of
+the wrong JSON type now answers <code>400 INVALID_BODY</code> instead of being
+silently treated as absent: shapes that were previously tolerated — a
+numeric <code>from_rule</code>, a non-string <code>reason</code>, a non-array <code>tags</code> — are
+rejected. Required fields stay optional at the schema layer so a missing
+one still answers the endpoint's stable <code>MISSING</code> / <code>MISSING_FIELD</code> code,
+not a generic body error. The one deliberate exception is
+<code>PUT /api/webhook.signature_scheme</code>: its deserializer stays free-form so a
+non-string value (including an explicit <code>null</code>, which is not omission)
+answers the dedicated <code>400 INVALID_SIGNATURE_SCHEME</code>.</p>
 <hr />
 <h2 id="starting-the-server">Starting the Server<a class="headerlink" href="#starting-the-server" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Mode 1: Personal (default) — SQLite, no auth, localhost</span>
@@ -6526,7 +6538,7 @@ Returns status, version, mode, uptime, component health (database, filesystem, s
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span><span class="p">}</span>
 </span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="p">}</span>
 </span></code></pre></div>
-<p><code>version_mismatch</code> is <code>true</code> when the engine's major.minor differs from the server's — runs will execute under the engine's semantics, and the server log carries a drift warning with a hint to pin <code>OXO_FLOW_BIN</code>. The field is <code>null</code> when the probe failed (binary missing or unparseable <code>--version</code> output); the run log header remains the version record in that case.</p>
+<p><code>version_mismatch</code> is <code>true</code> when the engine's major.minor differs from the server's — runs will execute under the engine's semantics, and the server log carries a drift warning with a hint to pin <code>OXO_FLOW_BIN</code>. It is a non-optional boolean; when the probe failed (binary missing or unparseable <code>--version</code> output), the WHOLE <code>components.engine</code> object is <code>null</code> (not <code>version_mismatch</code>) and the run log header remains the version record.</p>
 <h3 id="system-info">System Info<a class="headerlink" href="#system-info" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>GET /api/system
 </span></code></pre></div>
@@ -6835,11 +6847,13 @@ Returns structured pipeline: <code>pipeline_id</code>, <code>name</code>, <code>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>POST /api/pipelines/validate
 </span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>Content-Type: application/json
 </span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
-</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>{"pipeline_id": "...", "toml_content": "&lt;TOML&gt;", "base_dir": "inputs"}
+</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>{"toml_content": "&lt;TOML&gt;", "base_dir": "inputs"}
 </span></code></pre></div>
 Returns <code>{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }</code>.
-<code>base_dir</code> (optional, for missing-input checks) must be relative (no
-<code>..</code>) and resolves inside the acting user's workspace.</p>
+The endpoint reads <code>toml_content</code> (required) and <code>base_dir</code>; a <code>pipeline_id</code>
+is not resolved here — send the stored TOML itself. <code>base_dir</code> (optional,
+for missing-input checks) must be relative (no <code>..</code>) and resolves inside
+the acting user's workspace.</p>
 <h3 id="prepare">Prepare<a class="headerlink" href="#prepare" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>POST /api/pipelines/prepare
 </span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>Content-Type: application/json
@@ -6851,9 +6865,11 @@ Expands wildcards, resolves environments. Returns <code>expanded_rules_count</co
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>POST /api/pipelines/dag
 </span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Content-Type: application/json
 </span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
-</span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"pipeline_id": "...", "toml_content": "&lt;TOML&gt;"}
+</span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
-Returns <code>{ nodes, edges, parallel_groups, critical_path, metrics }</code> as structured JSON.</p>
+Returns <code>{ nodes, edges, parallel_groups, critical_path, metrics }</code> as structured JSON.
+The endpoint reads the inline <code>toml_content</code>; a <code>pipeline_id</code> is not
+resolved here (unlike <code>POST /api/ai/optimize</code>, <code>diff</code>, and <code>export</code>).</p>
 <h3 id="format">Format<a class="headerlink" href="#format" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>POST /api/pipelines/format
 </span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Content-Type: application/json
@@ -7679,7 +7695,9 @@ Pauses a running run (<code>{"reason": "..."}</code> optional; other body fields
 ignored) and resumes it. On <strong>resume</strong>, a <code>from_rule</code> field is rejected with
 <code>400 UNSUPPORTED_FIELD</code> — a paused run continues in place, so re-running from a
 specific rule has no meaning (see Smart Retry above: cancel the run and retry
-it instead). A terminal run in either endpoint returns <code>409 RUN_NOT_ACTIVE</code>.</p>
+it instead). <strong>Pause</strong> on a terminal run returns <code>409 RUN_NOT_ACTIVE</code>;
+<strong>resume</strong> on any run that is not <code>paused</code> (including a terminal one)
+returns <code>409 RUN_NOT_PAUSED</code>.</p>
 <p>Both endpoints signal the run's live process group, so a row with no
 registered group is refused with <code>409</code> rather than flipped in the DB:
 <strong>pause</strong> answers <code>409 NO_PROCESS_GROUP</code> (a queued run has nothing to freeze)
@@ -7751,7 +7769,7 @@ under which rule failed". Like <code>/status</code>, the default rows omit
 excerpts (issue #1520 OPT-07).</p>
 <h3 id="upload-list-user-inputs">Upload &amp; list user inputs<a class="headerlink" href="#upload-list-user-inputs" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>POST /api/files        # multipart: field "path" (optional subdir) + file parts
-</span><span id="__span-58-2"><a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>GET  /api/files        # list the acting user's uploaded inputs
+</span><span id="__span-58-2"><a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>GET  /api/files        # list the acting user's uploaded inputs (recursive, ≤ 1000 entries)
 </span></code></pre></div>
 Uploads land in <code>workspace/users/&lt;user&gt;/inputs/</code> (chunked to disk, 8 GiB
 per-file cap). A request whose body is not a readable
@@ -7827,7 +7845,7 @@ Audits a delivered data tree against a vendor md5 sidecar — the web slice of t
 </span><span id="__span-66-8"><a id="__codelineno-66-8" name="__codelineno-66-8" href="#__codelineno-66-8"></a>  ]
 </span><span id="__span-66-9"><a id="__codelineno-66-9" name="__codelineno-66-9" href="#__codelineno-66-9"></a>}
 </span></code></pre></div>
-<p><code>status</code> vocabulary: <code>matched</code>, <code>mismatched</code> (includes unreadable files, with a <code>note</code>), <code>missing</code>, <code>extra</code> (present but unlisted — always non-compliant). An <code>extra</code> entry may carry a <code>note</code> instead of an <code>actual</code> checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (<code>tree walk failed</code> note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent <code>extra &gt; 0</code>). An empty sidecar returns all-zero counts with <code>"note": "The md5 sidecar lists no files."</code> and no extras scan. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields <code>400 INVALID_SIDECAR</code> with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: <code>400 INVALID_TREE</code> (unknown path or traversal), <code>500 VERIFY_ERROR</code> (spawn failure or unparseable CLI output). Errors use the structured <code>{code, message, detail, suggestion}</code> shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.</p>
+<p><code>status</code> vocabulary: <code>matched</code>, <code>mismatched</code> (includes unreadable files, with a <code>note</code>), <code>missing</code>, <code>extra</code> (present but unlisted — always non-compliant). An <code>extra</code> entry may carry a <code>note</code> instead of an <code>actual</code> checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (<code>tree walk failed</code> note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent <code>extra &gt; 0</code>). An empty <code>md5_content</code> is rejected up front with <code>400 INVALID_SIDECAR</code> (<code>md5_content is empty — provide the vendor sidecar text</code>) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields <code>400 INVALID_SIDECAR</code> with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: <code>400 INVALID_TREE</code> (unknown path or traversal), <code>500 VERIFY_ERROR</code> (spawn failure or unparseable CLI output). Errors use the structured <code>{code, message, detail, suggestion}</code> shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.</p>
 <hr />
 <h2 id="templates">Templates<a class="headerlink" href="#templates" title="Permanent link">#</a></h2>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>GET    /api/templates
@@ -8099,7 +8117,7 @@ with a provider name); runtime-only configuration saves (<code>POST
 <h2 id="chat-v08-ai-companion">Chat (v0.8 AI Companion)<a class="headerlink" href="#chat-v08-ai-companion" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>POST /api/chat/send        # Streamed chat over SSE
 </span><span id="__span-71-2"><a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a>POST /api/chat/send/json   # Same, single JSON response
-</span><span id="__span-71-3"><a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions
+</span><span id="__span-71-3"><a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 </span></code></pre></div>
 <p><strong>Chat session persistence is best-effort</strong>: a
 completed reply is persisted to the chat session store and the endpoint
@@ -8125,23 +8143,46 @@ decision is returned as the <code>mode</code> field:</p>
 <tbody>
 <tr>
 <td><code>pipeline</code></td>
-<td>Pipeline vocabulary (workflow/pipeline/rules/TOML/DAG, omics assays, file formats, tool names), run-diagnosis wording, an attached <code>data_paths</code>/<code>samplesheet</code>, or an explicit <code>run_id</code> scope</td>
+<td>Pipeline vocabulary (workflow/pipeline/rules/TOML/DAG, omics assays, file formats, tool names); a product name plus a workflow artifact or production cue ("generate an oxo-flow workflow for X"); an IMPERATIVE-SHAPED request leading with a production verb (build/create/design/generate/write/convert/translate/…) or carrying "for me"; run-diagnosis wording; an attached <code>data_paths</code>/<code>samplesheet</code>; or an explicit <code>run_id</code> scope</td>
 <td>The existing <code>PipelineGenAgent</code> loop: validated <code>.oxoflow</code> TOML plus <code>toml_content</code>, <code>rules</code>, and <code>dag</code></td>
 </tr>
 <tr>
 <td><code>chat</code></td>
-<td>Greetings/small talk, explanation questions ("What is FastQC?"), meta-instructions ("Reply with the single word OK.") — i.e. no pipeline vocabulary</td>
+<td>Greetings/small talk; any INTERROGATIVE-SHAPED turn that is not imperative-shaped — a trailing <code>?</code> or a leading what/why/how/where/who/is/are/does/can/explain/tell-me — including when it names the product or pipeline vocabulary; usage verbs (run/execute/update/edit/add/show) without a workflow artifact; meta-instructions ("Reply with the single word OK.")</td>
 <td>One plain-text completion; <code>message</code> carries the reply; <strong>no</strong> pipeline generation</td>
 </tr>
 </tbody>
 </table>
-<p>The bias is deliberately conservative: a message naming a workflow, an
-assay, a file format, or a tool routes to generation unless it is phrased
-as an explanation question. <code>context.data_paths</code> / <code>context.samplesheet</code>
+<p>The classifier's rules, in order:</p>
+<ul>
+<li>A bare product name (<code>oxo-flow</code> / <code>oxoflow</code>) is NOT pipeline intent. It
+  counts only when the same message also carries a workflow artifact
+  ("oxo-flow workflow") or a production cue (build/create/generate/write/
+  design/convert/translate, …). "run oxo-flow" and "I want to run
+  oxo-flow" are chat.</li>
+<li>An interrogative-shaped turn is chat even when it mentions pipeline
+  vocabulary or the product, unless it is imperative-shaped. "What is a
+  pipeline?", "How do I build a pipeline?", "Can you explain how to build
+  a pipeline?", "Does oxo-flow update automatically?", and "Can oxo-flow
+  edit workflows?" are chat; "Build me a pipeline?", "generate an oxo-flow
+  workflow for X", and "Can you build a pipeline for me?" are generation
+  (leading production verb or explicit "for me").</li>
+<li>Weak operational verbs — run, execute, update, edit, add, show — imply
+  generation only next to an actual workflow artifact AND outside an
+  interrogative shape: "run my samples" and "show me my data" are chat,
+  while "run my workflow" and "update my workflow" are generation.</li>
+<li>A leading politeness marker (<code>please</code>) is transparent: it is not an
+  interrogative word and does not hide the verb after it. "Please build a
+  pipeline", "Please run my workflow", and "Please update my workflow" are
+  generation; "Please explain how to build a pipeline" stays chat.</li>
+</ul>
+<p><code>context.data_paths</code> / <code>context.samplesheet</code>
 and a request-level <code>run_id</code> always force generation (data analysis and
 run diagnosis need the tool loop). <code>context.intent</code> is a pipeline label
 hint only — it never changes the route, so the SPA's page name cannot turn
-conversational turns into pipelines.</p>
+conversational turns into pipelines. Run-diagnosis wording ("why did my run
+fail?") is checked before the interrogative override, because it needs the
+tool loop.</p>
 <h3 id="post-apichatsendjson-response-shapes"><code>POST /api/chat/send/json</code> — response shapes<a class="headerlink" href="#post-apichatsendjson-response-shapes" title="Permanent link">#</a></h3>
 <p>Chat intent (one provider completion, no workflow):</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"chat"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span><span class="p">}</span>
@@ -8377,7 +8418,10 @@ local <code>--base-path</code> prefix instead of being appended to it.</p>
 </span><span id="__span-76-2"><a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>GET  /api/pipelines/{id}/revisions/{rev}  # One snapshot's full TOML
 </span><span id="__span-76-3"><a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 </span></code></pre></div>
-Every save/update snapshots the previous content; rollback preserves the
+<code>{rev}</code> is the snapshot's <strong>UUID</strong> (<code>id</code> in the revisions list), not an
+ordinal — <code>GET /api/pipelines/{id}/revisions/1</code> is a <code>404</code>, not the first
+snapshot. The same UUID is what <code>revision_id</code> takes on rollback.</p>
+<p>Every save/update snapshots the previous content; rollback preserves the
 current version as a new revision (nothing is lost).</p>
 <p>Snapshot insertion is transactional with the pipeline write:
 on create the row and its initial snapshot, and on update/rollback the row
@@ -8438,7 +8482,7 @@ produce forgeable deliveries.</p>
 <p>Admin-only outside personal mode — the endpoint is shared infrastructure.</p>
 <h2 id="api-keys">API Keys<a class="headerlink" href="#api-keys" title="Permanent link">#</a></h2>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>POST   /api/auth/keys       # {"name": "ci-bot"} → { id, name, key } (shown once)
-</span><span id="__span-79-2"><a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>GET    /api/auth/keys       # The acting user's keys (hashes only)
+</span><span id="__span-79-2"><a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>GET    /api/auth/keys       # The acting user's key metadata: id, name, created_at, last_used_at (never the key or its hash)
 </span><span id="__span-79-3"><a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a>DELETE /api/auth/keys/{id}  # Revoke immediately
 </span></code></pre></div>
 Machine credentials: send <code>X-API-Key: oxo_...</code> instead of a Bearer session.

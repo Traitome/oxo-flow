@@ -4872,7 +4872,7 @@
 <li>Unified structured responses</li>
 <li>Long-running operations streamed via SSE</li>
 <li>Self-discoverable via <code>GET /api/openapi.json</code></li>
-<li>Errors carry <code>code</code> + <code>message</code>, plus optional <code>detail</code> and <code>suggestion</code> fields</li>
+<li>Errors carry the four-field <code>{ code, message, detail, suggestion }</code> envelope; <code>detail</code> and <code>suggestion</code> are always serialized and are <code>null</code> when absent</li>
 </ul>
 <h3 id="2-intent-first-pipeline-authoring">2. Intent-First Pipeline Authoring<a class="headerlink" href="#2-intent-first-pipeline-authoring" title="Permanent link">#</a></h3>
 <p>Users describe <em>what</em> they want ("run standard RNA-seq differential expression on this cohort"), and the system generates a validated pipeline. The TOML format becomes the compilation target, not the authoring surface.</p>
@@ -5185,7 +5185,7 @@ source-compatible but unbuilt and untested by CI; see
 <tr>
 <td><strong>collaboration</strong></td>
 <td><code>domains/collaboration/</code></td>
-<td>Fork, diff, share, import pipelines</td>
+<td>Fork, share, import pipelines (pipeline diff lives in <code>domains/workflow/</code>)</td>
 </tr>
 <tr>
 <td><strong>dag</strong></td>
@@ -5445,14 +5445,17 @@ controls, and neither isolation mode applies to them.</p>
 (See <a href="../web-api/">Web API</a> for the complete API reference — the OpenAPI 3.1 spec is CODE-GENERATED via utoipa and served live at <code>GET /api/openapi.json</code> on any running server.)</p>
 <hr />
 <h2 id="structured-error-response">Structured Error Response<a class="headerlink" href="#structured-error-response" title="Permanent link">#</a></h2>
-<p>All errors follow this format — <code>detail</code> and <code>suggestion</code> are optional and
-only present when a handler supplies them (e.g. <code>429</code> bodies carry
+<p>All errors follow this format — <code>detail</code> and <code>suggestion</code> are ALWAYS
+present and serialize as <code>null</code> when the handler supplies no extra context
+(so clients can parse the four-field shape unconditionally). Populated
+context carries the actionable text (e.g. <code>429</code> bodies carry
 <code>detail: "retry in &lt;N&gt;s"</code>):</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"AUTH_REQUIRED"</span><span class="p">,</span>
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Authentication required in team/hpc mode"</span><span class="p">,</span>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Login at POST /api/auth/login to obtain a session token"</span>
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Login at POST /api/auth/login to obtain a session token"</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="p">}</span>
 </span></code></pre></div>
 <h3 id="error-codes">Error Codes<a class="headerlink" href="#error-codes" title="Permanent link">#</a></h3>
 <table>
@@ -5487,7 +5490,7 @@ only present when a handler supplies them (e.g. <code>429</code> bodies carry
 <tr>
 <td><code>TOKEN_EXPIRED</code></td>
 <td>401</td>
-<td>Session token missing or expired</td>
+<td>Race-only: a session passes the storage lookup (<code>expires_at &gt; now</code>) but crosses its expiry before the handler's comparison. An already-expired, unknown, or revoked token answers <code>INVALID_TOKEN</code> (the storage lookup filters it out); a missing token answers <code>AUTH_REQUIRED</code></td>
 </tr>
 <tr>
 <td><code>ACCESS_DENIED</code></td>
@@ -5553,11 +5556,15 @@ only present when a handler supplies them (e.g. <code>429</code> bodies carry
 <ul>
 <li><code>GET /api/runs</code> uses cursor pagination — <code>{items, next_cursor, total}</code>,
   where <code>next_cursor: null</code> means the last page.</li>
+<li><code>GET /api/audit</code> uses offset pagination — <code>{entries, days, page,
+  per_page, total}</code> with <code>per_page</code> capped at 200.</li>
 <li>Most other list endpoints return bare JSON arrays capped at 100 items
   (<code>GET /api/pipelines</code> returns at most 100, ordered by last update). The
-  exceptions are <code>GET /api/templates</code>, <code>GET /api/users</code>, and
-  <code>GET /api/clusters</code>, which return every row and are intentionally uncapped
-  administrative lists.</li>
+  documented exceptions are <code>GET /api/chat/sessions</code> (20),
+  <code>GET /api/files</code> (1000), and the pipeline revision list (50).</li>
+<li><code>GET /api/templates</code>, <code>GET /api/users</code>, <code>GET /api/clusters</code>, and
+  <code>GET /api/auth/keys</code> return every row and are intentionally uncapped
+  administrative/self-service lists.</li>
 </ul>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">[{</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="err">...</span><span class="w"> </span><span class="p">}]</span>
 </span></code></pre></div>
