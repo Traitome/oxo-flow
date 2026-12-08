@@ -13,7 +13,7 @@ All endpoints are designed to be consumable by both AI agents and browsers:
 - Unified structured responses
 - Long-running operations streamed via SSE
 - Self-discoverable via `GET /api/openapi.json`
-- Errors carry `code` + `message`, plus optional `detail` and `suggestion` fields
+- Errors carry the four-field `{ code, message, detail, suggestion }` envelope; `detail` and `suggestion` are always serialized and are `null` when absent
 
 ### 2. Intent-First Pipeline Authoring
 
@@ -288,7 +288,7 @@ source-compatible but unbuilt and untested by CI; see
 | **auth** | `domains/auth/` | Login, session management, ORCID/GitHub OAuth2, RBAC |
 | **chat** | `domains/chat/` | Real-time AI copilot chat and streaming; generation uses the same harness as translate, plus read-only run-diagnosis tools |
 | **clusters** | `domains/clusters/` | Remote cluster submission over SSH, job polling, result pull-back |
-| **collaboration** | `domains/collaboration/` | Fork, diff, share, import pipelines |
+| **collaboration** | `domains/collaboration/` | Fork, share, import pipelines (pipeline diff lives in `domains/workflow/`) |
 | **dag** | `domains/dag/` | DAG-specific types and operations |
 | **observability** | `domains/observability/` | Health check, system info, runtime metrics, structured logging (3-layer), audit, SSE |
 | **infra/db** | `infra/db/` | StorageBackend trait with SQLite and PostgreSQL implementations; migrated metadata surfaces and the startup PostgreSQL capability matrix |
@@ -537,14 +537,17 @@ controls, and neither isolation mode applies to them.
 
 ## Structured Error Response
 
-All errors follow this format — `detail` and `suggestion` are optional and
-only present when a handler supplies them (e.g. `429` bodies carry
+All errors follow this format — `detail` and `suggestion` are ALWAYS
+present and serialize as `null` when the handler supplies no extra context
+(so clients can parse the four-field shape unconditionally). Populated
+context carries the actionable text (e.g. `429` bodies carry
 `detail: "retry in <N>s"`):
 
 ```json
 {
   "code": "AUTH_REQUIRED",
   "message": "Authentication required in team/hpc mode",
+  "detail": null,
   "suggestion": "Login at POST /api/auth/login to obtain a session token"
 }
 ```
@@ -557,7 +560,7 @@ only present when a handler supplies them (e.g. `429` bodies carry
 | `DAG_EDIT_ERROR` | 400 | DAG edit command rejected (unknown operation, missing fields) |
 | `AUTH_REQUIRED` | 401 | Authentication required |
 | `AUTH_FAILED` | 401 | Invalid login credentials |
-| `TOKEN_EXPIRED` | 401 | Session token missing or expired |
+| `TOKEN_EXPIRED` | 401 | Race-only: a session passes the storage lookup (`expires_at > now`) but crosses its expiry before the handler's comparison. An already-expired, unknown, or revoked token answers `INVALID_TOKEN` (the storage lookup filters it out); a missing token answers `AUTH_REQUIRED` |
 | `ACCESS_DENIED` | 403 | Permission denied |
 | `NOT_FOUND` | 404 | Resource not found |
 | `NO_UNDO` / `NO_REDO` | 404 | DAG edit history exists but the requested direction is exhausted |
@@ -580,11 +583,15 @@ List endpoints do not share a single uniform envelope:
 
 - `GET /api/runs` uses cursor pagination — `{items, next_cursor, total}`,
   where `next_cursor: null` means the last page.
+- `GET /api/audit` uses offset pagination — `{entries, days, page,
+  per_page, total}` with `per_page` capped at 200.
 - Most other list endpoints return bare JSON arrays capped at 100 items
   (`GET /api/pipelines` returns at most 100, ordered by last update). The
-  exceptions are `GET /api/templates`, `GET /api/users`, and
-  `GET /api/clusters`, which return every row and are intentionally uncapped
-  administrative lists.
+  documented exceptions are `GET /api/chat/sessions` (20),
+  `GET /api/files` (1000), and the pipeline revision list (50).
+- `GET /api/templates`, `GET /api/users`, `GET /api/clusters`, and
+  `GET /api/auth/keys` return every row and are intentionally uncapped
+  administrative/self-service lists.
 
 ```json
 [{ "id": "...", "name": "...", ... }]

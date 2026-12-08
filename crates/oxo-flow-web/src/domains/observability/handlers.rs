@@ -434,7 +434,7 @@ pub async fn get_webhook_config(
     put,
     path = "/api/webhook",
     tag = "observability",
-    request_body = serde_json::Value,
+    request_body = WebhookConfigRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 403, description = "Error", body = ApiError),
@@ -445,7 +445,7 @@ pub async fn get_webhook_config(
 /// infrastructure).
 pub async fn put_webhook_config(
     authenticated: Option<axum::Extension<crate::domains::auth::current_user::CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<WebhookConfigRequest>,
 ) -> ApiResult<serde_json::Value> {
     let user = crate::domains::auth::current_user::resolve(authenticated.as_ref());
     crate::domains::auth::current_user::require_role_outside_personal(
@@ -461,16 +461,8 @@ pub async fn put_webhook_config(
         ));
     }
 
-    let enabled = req
-        .get("enabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let url = req
-        .get("url")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
+    let enabled = req.enabled.unwrap_or(false);
+    let url = req.url.as_deref().unwrap_or("").trim().to_string();
     if enabled {
         // Parse, don't prefix-match: "https://" alone passed the old
         // starts_with check (issue #907 N5). reqwest re-exports `url::Url`,
@@ -498,8 +490,8 @@ pub async fn put_webhook_config(
     // cannot read it back, only replace it.
     let existing_settings = crate::domains::observability::webhook::load_settings().await;
     let secret: Option<String> = req
-        .get("secret")
-        .and_then(|v| v.as_str())
+        .secret
+        .as_deref()
         .filter(|s| !s.is_empty())
         .map(String::from);
     // A webhook URL is a bearer credential — anyone who learns it can POST
@@ -526,19 +518,13 @@ pub async fn put_webhook_config(
         }
     }
     let events: Vec<String> = req
-        .get("events")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
+        .events
         .unwrap_or_else(|| vec!["workflow_completed".into(), "workflow_failed".into()]);
     let events_json = serde_json::to_string(&events).unwrap_or_else(|_| "[]".into());
     // New configurations use the RFC-2104 scheme. Omission preserves the
     // stored scheme for existing deployments, while an explicit unknown
     // value is a client error rather than a silent downgrade.
-    let signature_scheme = match req.get("signature_scheme") {
+    let signature_scheme = match req.signature_scheme.as_ref() {
         Some(value) => {
             let Some(value) = value.as_str() else {
                 return Err(err(

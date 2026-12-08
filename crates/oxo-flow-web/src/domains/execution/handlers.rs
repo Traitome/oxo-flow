@@ -2499,7 +2499,7 @@ pub async fn get_run_results(
     post,
     path = "/api/runs/{id}/retry",
     tag = "runs",
-    request_body = serde_json::Value,
+    request_body = RetryRunRequest,
     responses(
         (status = 200, description = "Success", body = RetryResponse),
         (status = 400, description = "Error", body = ApiError),
@@ -2510,7 +2510,7 @@ pub async fn retry_run(
     authenticated: Option<Extension<CurrentUser>>,
     limiter: Option<Extension<Arc<RunRateLimiter>>>,
     Path(id): Path<String>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<RetryRunRequest>,
 ) -> ApiResult<RetryResponse> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -2562,14 +2562,8 @@ pub async fn retry_run(
     // pre-compute the closure here: the CLI's `--from-rule` flag does the
     // same DAG walk and checkpoint invalidation at run start, one engine,
     // two surfaces. The value is forwarded verbatim to the spawned run.
-    let from_rule: Option<String> = req
-        .get("from_rule")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let skip_succeeded = req
-        .get("skip_succeeded")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+    let from_rule: Option<String> = req.from_rule;
+    let skip_succeeded = req.skip_succeeded.unwrap_or(true);
 
     // The checkpoint read is synchronous file I/O — run it on the blocking
     // pool (#268 item 4). A missing checkpoint normalizes to empty; a
@@ -3032,7 +3026,7 @@ fn remote_cluster_for_cancel(run: &models::RunRow, run_id: &str) -> Option<Strin
     post,
     path = "/api/runs/{id}/pause",
     tag = "runs",
-    request_body = Option<serde_json::Value>,
+    request_body = Option<PauseRunRequest>,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -3042,9 +3036,11 @@ fn remote_cluster_for_cancel(run: &models::RunRow, run_id: &str) -> Option<Strin
 pub async fn pause_run(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
-    // The body carries no options today; `Option` exempts an empty body
-    // from the JSON content-type demand (issue #324 F-6).
-    _body: Option<Json<serde_json::Value>>,
+    // The body is optional; `Option` exempts an absent body from the JSON
+    // content-type demand (issue #324 F-6). `ApiJson` keeps malformed or
+    // wrong-typed bodies on the structured `400 INVALID_BODY` contract. The
+    // only consumed key is the optional `reason`.
+    body: Option<ApiJson<PauseRunRequest>>,
 ) -> ApiResult<serde_json::Value> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -3059,10 +3055,9 @@ pub async fn pause_run(
             format!("Run {id} is already {} — cannot pause", run.status),
         ));
     }
-    let reason = _body
+    let reason = body
         .as_ref()
-        .and_then(|Json(v)| v.get("reason"))
-        .and_then(|v| v.as_str())
+        .and_then(|ApiJson(v)| v.reason.as_deref())
         .unwrap_or("user_request");
 
     // Freeze the live process group (the CLI and every rule subprocess).
@@ -3160,7 +3155,7 @@ pub async fn pause_run(
     post,
     path = "/api/runs/{id}/resume",
     tag = "runs",
-    request_body = Option<serde_json::Value>,
+    request_body = Option<ResumeRunRequest>,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -3170,9 +3165,11 @@ pub async fn pause_run(
 pub async fn resume_run(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
-    // `Option` exempts an empty body from the JSON content-type demand
-    // (issue #324 F-6); the only consumed key is the optional from_rule.
-    body: Option<Json<serde_json::Value>>,
+    // `Option` exempts an absent body from the JSON content-type demand
+    // (issue #324 F-6); `ApiJson` keeps malformed/wrong-typed bodies on the
+    // structured `400 INVALID_BODY` contract. The only consumed key is the
+    // optional from_rule.
+    body: Option<ApiJson<ResumeRunRequest>>,
 ) -> ApiResult<serde_json::Value> {
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
@@ -3196,8 +3193,8 @@ pub async fn resume_run(
     // echoing back a field that changes nothing.
     if body
         .as_ref()
-        .and_then(|Json(v)| v.get("from_rule"))
-        .is_some_and(|v| !v.is_null())
+        .and_then(|ApiJson(v)| v.from_rule.as_deref())
+        .is_some()
     {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -3810,7 +3807,7 @@ pub async fn get_run_report(
     post,
     path = "/api/runs/{id}/report/ask",
     tag = "runs",
-    request_body = serde_json::Value,
+    request_body = ReportAskRequest,
     responses(
         (status = 200, description = "Success", body = String),
         (status = 400, description = "Error", body = ApiError),
@@ -3820,12 +3817,9 @@ pub async fn get_run_report(
 pub async fn ask_report_question(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<ReportAskRequest>,
 ) -> ApiResult<String> {
-    let question = req
-        .get("question")
-        .and_then(|v| v.as_str())
-        .unwrap_or("what are the results");
+    let question = req.question.as_deref().unwrap_or("what are the results");
     let backend = get_backend()?;
     let user = current_user::resolve(authenticated.as_ref());
     let run = load_owned_run(backend.as_ref(), &user, &id).await?;
@@ -3840,7 +3834,7 @@ pub async fn ask_report_question(
     post,
     path = "/api/runs/{id}/report/visualize",
     tag = "runs",
-    request_body = serde_json::Value,
+    request_body = ReportVisualizeRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -3850,12 +3844,9 @@ pub async fn ask_report_question(
 pub async fn visualize_report(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<ReportVisualizeRequest>,
 ) -> ApiResult<serde_json::Value> {
-    let chart_type = req
-        .get("type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("volcano");
+    let chart_type = req.chart_type.as_deref().unwrap_or("volcano");
     // Audit F8b: an unknown `type` used to be echoed into a 200 chart spec.
     if !service::REPORT_CHART_TYPES.contains(&chart_type) {
         return Err(err(
@@ -4154,8 +4145,9 @@ pub async fn verify_data(
             )
         })?;
 
-    // Exit policy mirrors the CLI: 0 = clean (or empty sidecar), 1 =
-    // anomalies found (that is the audit's product, not a failure). Any
+    // Exit policy mirrors the CLI: 0 = clean, 1 =
+    // anomalies found (that is the audit's product, not a failure). An
+    // empty sidecar never reaches the CLI (rejected above). Any
     // other exit is an infrastructure error with stderr context. The CLI
     // also exits 1 for hard input errors (e.g. a malformed sidecar line),
     // which it reports on stderr with an EMPTY stdout — distinguish that
@@ -4458,7 +4450,7 @@ pub async fn verify_run_provenance(
     post,
     path = "/api/runs/{id}/resume-checkpoint",
     tag = "runs",
-    request_body = serde_json::Value,
+    request_body = ResumeCheckpointRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Error", body = ApiError),
@@ -4471,7 +4463,7 @@ pub async fn resume_checkpoint(
     authenticated: Option<Extension<CurrentUser>>,
     limiter: Option<Extension<Arc<RunRateLimiter>>>,
     Path(id): Path<String>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<ResumeCheckpointRequest>,
 ) -> ApiResult<serde_json::Value> {
     let user = current_user::resolve(authenticated.as_ref());
     let backend = get_backend()?;
@@ -4519,7 +4511,7 @@ pub async fn resume_checkpoint(
             format!("No checkpoint at {}", checkpoint.display()),
         ));
     }
-    let jobs = req.get("max_jobs").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+    let jobs = req.max_jobs.unwrap_or(1) as usize;
 
     // New run row; same workdir so the resume continues in place.
     let new_run_id = uuid::Uuid::new_v4().to_string();

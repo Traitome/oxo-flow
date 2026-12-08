@@ -922,7 +922,7 @@ async fn oauth_callback_inner(
     post,
     path = "/api/license/upload",
     tag = "license",
-    request_body = serde_json::Value,
+    request_body = LicenseUploadRequest,
     responses(
         (status = 200, description = "Success", body = LicenseResponse),
         (status = 400, description = "Error", body = ApiError),
@@ -936,7 +936,7 @@ async fn oauth_callback_inner(
 /// strings in audit metadata was pure liability.
 pub async fn upload_license(
     authenticated: Option<Extension<CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<LicenseUploadRequest>,
 ) -> ApiResult<LicenseResponse> {
     let user = resolve(authenticated.as_ref());
     current_user::require_role_outside_personal(
@@ -945,10 +945,7 @@ pub async fn upload_license(
         "Admin role required for license operations",
     )?;
     const MAX_LICENSE_BYTES: usize = 64 * 1024;
-    let license_data = req
-        .get("license_data")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let license_data = req.license_data.as_deref().unwrap_or("");
     if license_data.len() > MAX_LICENSE_BYTES {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -1010,7 +1007,7 @@ fn hash_api_key(key: &str) -> String {
     post,
     path = "/api/auth/keys",
     tag = "auth",
-    request_body = serde_json::Value,
+    request_body = CreateApiKeyRequest,
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 400, description = "Invalid request", body = ApiError),
@@ -1020,15 +1017,10 @@ fn hash_api_key(key: &str) -> String {
 /// POST /api/auth/keys — generate a new API key for the acting user.
 pub async fn create_api_key(
     authenticated: Option<axum::Extension<crate::domains::auth::current_user::CurrentUser>>,
-    ApiJson(req): ApiJson<serde_json::Value>,
+    ApiJson(req): ApiJson<CreateApiKeyRequest>,
 ) -> ApiResult<serde_json::Value> {
     let user = crate::domains::auth::current_user::resolve(authenticated.as_ref());
-    let name = req
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unnamed")
-        .trim()
-        .to_string();
+    let name = req.name.as_deref().unwrap_or("unnamed").trim().to_string();
     if name.is_empty() || name.len() > 64 {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -1076,8 +1068,9 @@ pub async fn create_api_key(
         (status = 401, description = "Error", body = ApiError),
     )
 )]
-/// GET /api/auth/keys — the acting user's keys (hashes only, never
-/// plaintext).
+/// GET /api/auth/keys — the acting user's key metadata (`id`, `name`,
+/// `created_at`, `last_used_at`); neither the key hash nor the plaintext is
+/// ever returned.
 pub async fn list_api_keys(
     authenticated: Option<axum::Extension<crate::domains::auth::current_user::CurrentUser>>,
 ) -> ApiResult<Vec<serde_json::Value>> {

@@ -7,6 +7,33 @@ pub struct ParseRequest {
     pub format_version: Option<String>,
 }
 
+/// Request to validate a workflow. `toml_content` is optional at the serde
+/// layer so a missing field keeps the historical `400 MISSING_FIELD`
+/// contract instead of becoming a body-deserialization error; the handler
+/// rejects its absence.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ValidatePipelineRequest {
+    pub toml_content: Option<String>,
+    /// Workspace-relative directory for missing-input existence checks.
+    pub base_dir: Option<String>,
+}
+
+/// Request to prepare a workflow (wildcard expansion + environment setup).
+/// `toml_content` is required at runtime (`400 MISSING_FIELD` when absent).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct PreparePipelineRequest {
+    pub toml_content: Option<String>,
+    pub resolve_wildcards: Option<bool>,
+    pub apply_defaults: Option<bool>,
+}
+
+/// Request to build the DAG for an inline workflow definition.
+/// `toml_content` is required at runtime (`400 MISSING_FIELD` when absent).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DagRequest {
+    pub toml_content: Option<String>,
+}
+
 /// Result of parsing a workflow: pipeline identity, rules, DAG, and statistics.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ParseResponse {
@@ -216,6 +243,35 @@ pub struct FormatResponse {
     pub formatted: String,
 }
 
+/// Request to save a new pipeline. `toml_content` is required at runtime
+/// (`400 MISSING` when absent); `name` defaults to `"untitled"` and
+/// `visibility` to `"private"`.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SavePipelineRequest {
+    pub toml_content: Option<String>,
+    pub name: Option<String>,
+    /// One of `private`, `workspace`, or `link` (default `private`).
+    pub visibility: Option<String>,
+}
+
+/// Request to update a pipeline. Every field is optional; an omitted field
+/// keeps the stored value. `visibility` must be one of `private`,
+/// `workspace`, or `link` when present.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct UpdatePipelineRequest {
+    pub name: Option<String>,
+    pub toml_content: Option<String>,
+    pub visibility: Option<String>,
+}
+
+/// Request to roll a pipeline back to a recorded revision.
+/// `revision_id` is the snapshot's UUID (from the revisions list), not an
+/// ordinal — it is required (`400 MISSING` when absent).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RollbackPipelineRequest {
+    pub revision_id: Option<String>,
+}
+
 /// A saved pipeline with full metadata, ownership, visibility, and TOML content.
 ///
 /// The optimistic-concurrency token (issue #1136) is NOT a body field: it
@@ -238,6 +294,21 @@ pub struct Pipeline {
     pub updated_at: String,
 }
 
+/// Request to create or update a template. `name` and `toml_content` are
+/// required at runtime (`400 MISSING` when absent); supplying an `id`
+/// updates that template, omitting it creates one.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SaveTemplateRequest {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub category: Option<String>,
+    pub description: Option<String>,
+    pub toml_content: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// System templates are shared resources; only admins may set this.
+    pub is_system: Option<bool>,
+}
+
 /// A pipeline template with metadata, tags, usage count, and optional TOML content.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Template {
@@ -252,6 +323,25 @@ pub struct Template {
     pub usage_count: u64,
     pub created_at: String,
     pub updated_at: String,
+}
+
+// ---- Data perception types ----
+
+/// Request to perceive a dataset from workspace-relative paths or a free-text
+/// description. A non-empty `paths` list takes precedence; `description` is
+/// the fallback when paths are absent or empty.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct PerceiveDataRequest {
+    pub paths: Option<Vec<String>>,
+    pub description: Option<String>,
+}
+
+/// Request to parse a samplesheet. The CSV/TSV text travels inline in
+/// `content`; an empty body is rejected by the parser (`400
+/// INVALID_SAMPLESHEET`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ParseSamplesheetRequest {
+    pub content: Option<String>,
 }
 
 // ---- Plugin validation types ----

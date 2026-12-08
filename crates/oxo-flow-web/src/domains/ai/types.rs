@@ -158,6 +158,23 @@ pub struct AiConfigRequest {
     pub model: Option<String>,
 }
 
+/// Body of `PUT /api/ai/config/user`: the per-user provider settings plus
+/// the four advanced toggles the Settings form round-trips. Every field is
+/// optional; omitted fields fall back to the documented defaults (the
+/// provider name defaults to `disabled`, booleans to `true`/`true`/`false`,
+/// `max_correction_rounds` to `3`). A blank `api_key` keeps the stored key.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct UserAiConfigRequest {
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    pub api_url: Option<String>,
+    pub model: Option<String>,
+    pub search_enabled: Option<bool>,
+    pub monitor_enabled: Option<bool>,
+    pub auto_retry_enabled: Option<bool>,
+    pub max_correction_rounds: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiConfigResponse {
     pub provider: String,

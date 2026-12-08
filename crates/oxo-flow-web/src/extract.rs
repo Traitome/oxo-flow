@@ -33,6 +33,21 @@ pub struct ApiQuery<T>(pub T);
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ApiJson<T>(pub T);
 
+/// Map an axum JSON rejection into the house structured envelope.
+fn invalid_body(
+    rejection: axum::extract::rejection::JsonRejection,
+) -> (StatusCode, axum::Json<ApiError>) {
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(ApiError {
+            code: "INVALID_BODY".into(),
+            message: "Request body does not match this endpoint's schema".into(),
+            detail: Some(rejection.body_text()),
+            suggestion: Some("Check the request body against /api/openapi.json".into()),
+        }),
+    )
+}
+
 impl<S, T> axum::extract::FromRequest<S> for ApiJson<T>
 where
     T: serde::de::DeserializeOwned,
@@ -44,17 +59,29 @@ where
         axum::Json::<T>::from_request(req, state)
             .await
             .map(|axum::Json(value)| Self(value))
-            .map_err(|rejection| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    axum::Json(ApiError {
-                        code: "INVALID_BODY".into(),
-                        message: "Request body does not match this endpoint's schema".into(),
-                        detail: Some(rejection.body_text()),
-                        suggestion: Some("Check the request body against /api/openapi.json".into()),
-                    }),
-                )
-            })
+            .map_err(invalid_body)
+    }
+}
+
+/// `Option<ApiJson<T>>` support: an absent body (no `Content-Type`) extracts
+/// as `None`, exactly like axum's `Option<Json<T>>`, while any body that IS
+/// declared as JSON but fails to parse answers the structured
+/// `400 INVALID_BODY` envelope instead of axum's plain-text `422/400`.
+impl<S, T> axum::extract::OptionalFromRequest<S> for ApiJson<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = (StatusCode, axum::Json<ApiError>);
+
+    async fn from_request(
+        req: axum::extract::Request,
+        state: &S,
+    ) -> Result<Option<Self>, Self::Rejection> {
+        <axum::Json<T> as axum::extract::OptionalFromRequest<S>>::from_request(req, state)
+            .await
+            .map(|json| json.map(|axum::Json(value)| Self(value)))
+            .map_err(invalid_body)
     }
 }
 

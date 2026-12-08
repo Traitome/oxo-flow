@@ -1,6 +1,8 @@
 //! Collaboration domain — pipeline sharing and forking.
 //!
-//! Enables fork, diff, share (link or workspace), and import of pipelines.
+//! Enables fork, share (link or workspace), and import of pipelines. The
+//! pipeline DIFF endpoint lives in the workflow domain
+//! (`workflow/handlers.rs`, `workflow/service.rs`), not here.
 //! Shared pipelines are read-only; forks create independent copies in the
 //! recipient's workspace. Uses the `oxo+https://` / `oxo+http://` protocols
 //! for unambiguous imports (the share handler mints `oxo+http://` by default

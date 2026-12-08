@@ -8,10 +8,10 @@ oxo-flow includes a built-in REST API server for building, validating, running, 
 
 - **Envelope**: success responses are bare JSON objects/arrays; errors are `{ code, message, detail, suggestion }` — `detail` and `suggestion` are always present and are `null` when the error carries no extra context
 - **Errors**: the `code` value is a stable semantic string per failure class (`AUTH_REQUIRED`, `NOT_FOUND`, `RUN_RATE_LIMITED`, `AI_TIMEOUT`, …). Engine [diagnostic codes](./glossary.md#diagnostic-codes) (`E0xx`) surface inside `message` (e.g. a parse failure reported as `RUN_ERROR` carries `E017: unknown key …` in its message), not as the envelope `code`
-- **Lists**: `GET /api/runs` returns a cursor-paginated envelope `{ items, next_cursor, total }` (limit ≤ 500, `status`/`q` filters); other list endpoints return bare arrays. Most are capped at 100 items, but `GET /api/templates` (all templates), `GET /api/users` (all accounts), and `GET /api/clusters` (all connections) are **not** capped — they are small administrative lists by design.
+- **Lists**: `GET /api/runs` returns a cursor-paginated envelope `{ items, next_cursor, total }` (limit ≤ 500, `status`/`q` filters). `GET /api/audit` returns an offset-paginated envelope `{ entries, days, page, per_page, total }` (`per_page` ≤ 200). Every other list endpoint returns a bare array; most are capped at 100 items, with the documented exceptions `GET /api/chat/sessions` (20), `GET /api/files` (1000), and the pipeline revision list (50). `GET /api/templates` (all templates), `GET /api/users` (all accounts), `GET /api/clusters` (all connections), and `GET /api/auth/keys` (the acting user's machine credentials) are **not** capped — they are small administrative/self-service lists by design.
 - **Versioning**: `/api/` prefix for all endpoints
 - **Authentication**: in team/hpc mode, protected endpoints accept an `Authorization: Bearer <token>` session token or an `X-API-Key` header. The generated OpenAPI spec at `GET /api/openapi.json` declares both `bearerAuth` and `apiKey` security schemes and marks every operation's security: protected operations list both schemes, public operations declare `security: []`. The protected/public split is the same predicate the auth middleware uses (`server::is_public_route`), so the spec and the runtime gate cannot drift. Public endpoints (health, login, license, openapi.json, etc.) require no auth.
-- **Self-discoverable**: OpenAPI 3.1 spec at `GET /api/openapi.json`. The spec is **code-generated** via [utoipa](https://github.com/juhaku/utoipa) from the `#[utoipa::path]` annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its `requestBody` schema. `crates/oxo-flow-web/tests/openapi_gate.rs` is the drift gate: it asserts every route in the router appears in the generated spec, every `ApiJson<T>` handler documents a request body, and every operation declares its security posture, so a new route without those annotations fails CI.
+- **Self-discoverable**: OpenAPI 3.1 spec at `GET /api/openapi.json`. The spec is **code-generated** via [utoipa](https://github.com/juhaku/utoipa) from the `#[utoipa::path]` annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its `requestBody` schema, and every JSON request body references a named `ToSchema` component with documented properties (an empty `{}` schema fails the gate; the documented free-form exception list is currently empty). `crates/oxo-flow-web/tests/openapi_gate.rs` is the drift gate: it asserts every route in the router appears in the generated spec, every `ApiJson<T>` handler documents a request body, every JSON body documents a non-empty schema, and every operation declares its security posture, so a new route without those annotations fails CI.
 
 ### Structured Error Format
 
@@ -56,6 +56,19 @@ endpoint-specific code instead (e.g. `POST /api/runs` without
 `toml_content` gets `400 MISSING`). Clients should rely on the four-field
 envelope and treat `code` as informative; the endpoint-specific sections
 below name the codes each route can return.
+
+Since the typed-body migration every JSON request body parses a typed
+schema, including the optional bodies of `POST /api/runs/{id}/pause` and
+`POST /api/runs/{id}/resume` (an absent body is still accepted). A value of
+the wrong JSON type now answers `400 INVALID_BODY` instead of being
+silently treated as absent: shapes that were previously tolerated — a
+numeric `from_rule`, a non-string `reason`, a non-array `tags` — are
+rejected. Required fields stay optional at the schema layer so a missing
+one still answers the endpoint's stable `MISSING` / `MISSING_FIELD` code,
+not a generic body error. The one deliberate exception is
+`PUT /api/webhook.signature_scheme`: its deserializer stays free-form so a
+non-string value (including an explicit `null`, which is not omission)
+answers the dedicated `400 INVALID_SIGNATURE_SCHEME`.
 
 ---
 
@@ -108,7 +121,7 @@ In `hpc` mode, `components.scheduler` reports `{"status":"ok"}` when a scheduler
 }
 ```
 
-`version_mismatch` is `true` when the engine's major.minor differs from the server's — runs will execute under the engine's semantics, and the server log carries a drift warning with a hint to pin `OXO_FLOW_BIN`. The field is `null` when the probe failed (binary missing or unparseable `--version` output); the run log header remains the version record in that case.
+`version_mismatch` is `true` when the engine's major.minor differs from the server's — runs will execute under the engine's semantics, and the server log carries a drift warning with a hint to pin `OXO_FLOW_BIN`. It is a non-optional boolean; when the probe failed (binary missing or unparseable `--version` output), the WHOLE `components.engine` object is `null` (not `version_mismatch`) and the run log header remains the version record.
 
 ### System Info
 ```
@@ -474,11 +487,13 @@ Returns structured pipeline: `pipeline_id`, `name`, `version`, `rules` (with sum
 POST /api/pipelines/validate
 Content-Type: application/json
 
-{"pipeline_id": "...", "toml_content": "<TOML>", "base_dir": "inputs"}
+{"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
 Returns `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`.
-`base_dir` (optional, for missing-input checks) must be relative (no
-`..`) and resolves inside the acting user's workspace.
+The endpoint reads `toml_content` (required) and `base_dir`; a `pipeline_id`
+is not resolved here — send the stored TOML itself. `base_dir` (optional,
+for missing-input checks) must be relative (no `..`) and resolves inside
+the acting user's workspace.
 
 ### Prepare
 ```
@@ -494,9 +509,11 @@ Expands wildcards, resolves environments. Returns `expanded_rules_count`, `wildc
 POST /api/pipelines/dag
 Content-Type: application/json
 
-{"pipeline_id": "...", "toml_content": "<TOML>"}
+{"toml_content": "<TOML>"}
 ```
 Returns `{ nodes, edges, parallel_groups, critical_path, metrics }` as structured JSON.
+The endpoint reads the inline `toml_content`; a `pipeline_id` is not
+resolved here (unlike `POST /api/ai/optimize`, `diff`, and `export`).
 
 ### Format
 ```
@@ -1422,7 +1439,9 @@ Pauses a running run (`{"reason": "..."}` optional; other body fields are
 ignored) and resumes it. On **resume**, a `from_rule` field is rejected with
 `400 UNSUPPORTED_FIELD` — a paused run continues in place, so re-running from a
 specific rule has no meaning (see Smart Retry above: cancel the run and retry
-it instead). A terminal run in either endpoint returns `409 RUN_NOT_ACTIVE`.
+it instead). **Pause** on a terminal run returns `409 RUN_NOT_ACTIVE`;
+**resume** on any run that is not `paused` (including a terminal one)
+returns `409 RUN_NOT_PAUSED`.
 
 Both endpoints signal the run's live process group, so a row with no
 registered group is refused with `409` rather than flipped in the DB:
@@ -1507,7 +1526,7 @@ excerpts (issue #1520 OPT-07).
 ### Upload & list user inputs
 ```
 POST /api/files        # multipart: field "path" (optional subdir) + file parts
-GET  /api/files        # list the acting user's uploaded inputs
+GET  /api/files        # list the acting user's uploaded inputs (recursive, ≤ 1000 entries)
 ```
 Uploads land in `workspace/users/<user>/inputs/` (chunked to disk, 8 GiB
 per-file cap). A request whose body is not a readable
@@ -1606,7 +1625,7 @@ Response is HTTP 200 even when drift is found — the counts ARE the finding:
 }
 ```
 
-`status` vocabulary: `matched`, `mismatched` (includes unreadable files, with a `note`), `missing`, `extra` (present but unlisted — always non-compliant). An `extra` entry may carry a `note` instead of an `actual` checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (`tree walk failed` note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent `extra > 0`). An empty sidecar returns all-zero counts with `"note": "The md5 sidecar lists no files."` and no extras scan. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields `400 INVALID_SIDECAR` with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: `400 INVALID_TREE` (unknown path or traversal), `500 VERIFY_ERROR` (spawn failure or unparseable CLI output). Errors use the structured `{code, message, detail, suggestion}` shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.
+`status` vocabulary: `matched`, `mismatched` (includes unreadable files, with a `note`), `missing`, `extra` (present but unlisted — always non-compliant). An `extra` entry may carry a `note` instead of an `actual` checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (`tree walk failed` note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent `extra > 0`). An empty `md5_content` is rejected up front with `400 INVALID_SIDECAR` (`md5_content is empty — provide the vendor sidecar text`) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields `400 INVALID_SIDECAR` with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: `400 INVALID_TREE` (unknown path or traversal), `500 VERIFY_ERROR` (spawn failure or unparseable CLI output). Errors use the structured `{code, message, detail, suggestion}` shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.
 
 ---
 
@@ -1919,7 +1938,7 @@ See [AI Translation Layer](ai-translation.md) for details.
 ```
 POST /api/chat/send        # Streamed chat over SSE
 POST /api/chat/send/json   # Same, single JSON response
-GET  /api/chat/sessions    # The acting user's chat sessions
+GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 ```
 
 **Chat session persistence is best-effort**: a
@@ -1940,16 +1959,39 @@ decision is returned as the `mode` field:
 
 | Mode | Trigger | Behavior |
 |------|---------|----------|
-| `pipeline` | Pipeline vocabulary (workflow/pipeline/rules/TOML/DAG, omics assays, file formats, tool names), run-diagnosis wording, an attached `data_paths`/`samplesheet`, or an explicit `run_id` scope | The existing `PipelineGenAgent` loop: validated `.oxoflow` TOML plus `toml_content`, `rules`, and `dag` |
-| `chat` | Greetings/small talk, explanation questions ("What is FastQC?"), meta-instructions ("Reply with the single word OK.") — i.e. no pipeline vocabulary | One plain-text completion; `message` carries the reply; **no** pipeline generation |
+| `pipeline` | Pipeline vocabulary (workflow/pipeline/rules/TOML/DAG, omics assays, file formats, tool names); a product name plus a workflow artifact or production cue ("generate an oxo-flow workflow for X"); an IMPERATIVE-SHAPED request leading with a production verb (build/create/design/generate/write/convert/translate/…) or carrying "for me"; run-diagnosis wording; an attached `data_paths`/`samplesheet`; or an explicit `run_id` scope | The existing `PipelineGenAgent` loop: validated `.oxoflow` TOML plus `toml_content`, `rules`, and `dag` |
+| `chat` | Greetings/small talk; any INTERROGATIVE-SHAPED turn that is not imperative-shaped — a trailing `?` or a leading what/why/how/where/who/is/are/does/can/explain/tell-me — including when it names the product or pipeline vocabulary; usage verbs (run/execute/update/edit/add/show) without a workflow artifact; meta-instructions ("Reply with the single word OK.") | One plain-text completion; `message` carries the reply; **no** pipeline generation |
 
-The bias is deliberately conservative: a message naming a workflow, an
-assay, a file format, or a tool routes to generation unless it is phrased
-as an explanation question. `context.data_paths` / `context.samplesheet`
+The classifier's rules, in order:
+
+- A bare product name (`oxo-flow` / `oxoflow`) is NOT pipeline intent. It
+  counts only when the same message also carries a workflow artifact
+  ("oxo-flow workflow") or a production cue (build/create/generate/write/
+  design/convert/translate, …). "run oxo-flow" and "I want to run
+  oxo-flow" are chat.
+- An interrogative-shaped turn is chat even when it mentions pipeline
+  vocabulary or the product, unless it is imperative-shaped. "What is a
+  pipeline?", "How do I build a pipeline?", "Can you explain how to build
+  a pipeline?", "Does oxo-flow update automatically?", and "Can oxo-flow
+  edit workflows?" are chat; "Build me a pipeline?", "generate an oxo-flow
+  workflow for X", and "Can you build a pipeline for me?" are generation
+  (leading production verb or explicit "for me").
+- Weak operational verbs — run, execute, update, edit, add, show — imply
+  generation only next to an actual workflow artifact AND outside an
+  interrogative shape: "run my samples" and "show me my data" are chat,
+  while "run my workflow" and "update my workflow" are generation.
+- A leading politeness marker (`please`) is transparent: it is not an
+  interrogative word and does not hide the verb after it. "Please build a
+  pipeline", "Please run my workflow", and "Please update my workflow" are
+  generation; "Please explain how to build a pipeline" stays chat.
+
+`context.data_paths` / `context.samplesheet`
 and a request-level `run_id` always force generation (data analysis and
 run diagnosis need the tool loop). `context.intent` is a pipeline label
 hint only — it never changes the route, so the SPA's page name cannot turn
-conversational turns into pipelines.
+conversational turns into pipelines. Run-diagnosis wording ("why did my run
+fail?") is checked before the interrogative override, because it needs the
+tool loop.
 
 ### `POST /api/chat/send/json` — response shapes
 
@@ -2175,6 +2217,10 @@ GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)
 GET  /api/pipelines/{id}/revisions/{rev}  # One snapshot's full TOML
 POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 ```
+`{rev}` is the snapshot's **UUID** (`id` in the revisions list), not an
+ordinal — `GET /api/pipelines/{id}/revisions/1` is a `404`, not the first
+snapshot. The same UUID is what `revision_id` takes on rollback.
+
 Every save/update snapshots the previous content; rollback preserves the
 current version as a new revision (nothing is lost).
 
@@ -2249,7 +2295,7 @@ Admin-only outside personal mode — the endpoint is shared infrastructure.
 
 ```
 POST   /api/auth/keys       # {"name": "ci-bot"} → { id, name, key } (shown once)
-GET    /api/auth/keys       # The acting user's keys (hashes only)
+GET    /api/auth/keys       # The acting user's key metadata: id, name, created_at, last_used_at (never the key or its hash)
 DELETE /api/auth/keys/{id}  # Revoke immediately
 ```
 Machine credentials: send `X-API-Key: oxo_...` instead of a Bearer session.

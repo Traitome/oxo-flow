@@ -1208,6 +1208,51 @@ pub async fn upload_files(
     Json(serde_json::json!({"files": saved})).into_response()
 }
 
+/// Maximum number of entries `GET /api/files` returns.
+pub(crate) const UPLOADED_FILES_CAP: usize = 1000;
+
+/// Collect uploaded files under `root` (recursive), enforcing `limit` across
+/// the WHOLE traversal — the cap is checked before every push and aborts the
+/// walk, so additional directories can never push the result past it.
+/// Entries are sorted by workspace-relative path after truncation.
+pub(crate) fn collect_uploaded_files(
+    root: &std::path::Path,
+    limit: usize,
+) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    'walk: while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            if out.len() >= limit {
+                break 'walk;
+            }
+            let path = item.path();
+            let Ok(meta) = item.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            // A staged temp is engine scratch, not a user upload.
+            if is_staged_upload_tmp(name) {
+                continue;
+            }
+            out.push(serde_json::json!({
+                "name": name,
+                "path": path.strip_prefix(root).unwrap_or(&path).to_string_lossy(),
+                "size_bytes": meta.len(),
+            }));
+        }
+    }
+    out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    out
+}
+
 #[utoipa::path(
     get,
     path = "/api/files",
@@ -1233,43 +1278,52 @@ pub async fn list_uploaded_files(authenticated: Option<Extension<CurrentUser>>) 
     // tree, so a crashed upload neither appears in this listing nor (via
     // `stage_user_inputs`) reaches a run directory (issue #1161).
     prune_staged_upload_temps(&root);
-    let mut out: Vec<serde_json::Value> = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for item in rd.flatten() {
-            let path = item.path();
-            let Ok(meta) = item.metadata() else { continue };
-            if meta.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            // A staged temp is engine scratch, not a user upload.
-            if is_staged_upload_tmp(name) {
-                continue;
-            }
-            out.push(serde_json::json!({
-                "name": name,
-                "path": path.strip_prefix(&root).unwrap_or(&path).to_string_lossy(),
-                "size_bytes": meta.len(),
-            }));
-            if out.len() >= 1000 {
-                break;
-            }
-        }
-    }
-    out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-    Json(out).into_response()
+    Json(collect_uploaded_files(&root, UPLOADED_FILES_CAP)).into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cap is global to the traversal: ten directories of 200 files used
+    /// to return 1005+ entries because the inner loop's `break` only ended
+    /// the current directory.
+    #[test]
+    fn uploaded_file_listing_caps_across_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in 0..10 {
+            let d = dir.path().join(format!("dir{sub:02}"));
+            std::fs::create_dir_all(&d).unwrap();
+            for file in 0..200 {
+                std::fs::write(d.join(format!("f{file:03}.txt")), b"x").unwrap();
+            }
+        }
+        let entries = collect_uploaded_files(dir.path(), UPLOADED_FILES_CAP);
+        assert_eq!(
+            entries.len(),
+            UPLOADED_FILES_CAP,
+            "the cap must hold across directory boundaries"
+        );
+    }
+
+    /// Exactly the cap must be returned in full: no off-by-one truncation.
+    #[test]
+    fn uploaded_file_listing_keeps_exactly_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in 0..10 {
+            let d = dir.path().join(format!("dir{sub:02}"));
+            std::fs::create_dir_all(&d).unwrap();
+            for file in 0..100 {
+                std::fs::write(d.join(format!("f{file:03}.txt")), b"x").unwrap();
+            }
+        }
+        let entries = collect_uploaded_files(dir.path(), UPLOADED_FILES_CAP);
+        assert_eq!(
+            entries.len(),
+            UPLOADED_FILES_CAP,
+            "exactly {UPLOADED_FILES_CAP} files must all be listed"
+        );
+    }
 
     /// Delivery-time no-follow opens (issue #1520 fifth delta): a file
     /// swapped for a symlink after the containment/collection gate must be
