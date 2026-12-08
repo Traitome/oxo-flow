@@ -2968,11 +2968,18 @@ pub async fn cancel_run(
                 });
             }
             Err(e) => {
+                // The response body is client-visible: keep the driver error
+                // in the server log and answer a generic reason, never raw
+                // SQLx text (audit batch C follow-up).
+                tracing::error!(
+                    "cancel for run {id}: DB error resolving cluster {cluster_id}: {e}"
+                );
                 crate::domains::clusters::remote::unregister_remote(&id);
                 unresolved_jobs.push(UnresolvedJob {
                     run_id: id.clone(),
                     cluster_id: cluster_id.clone(),
-                    reason: format!("DB error resolving cluster {cluster_id}: {e}"),
+                    reason: "cluster resolution failed; the remote job could not be signalled"
+                        .into(),
                 });
             }
         }

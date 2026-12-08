@@ -223,12 +223,7 @@ pub async fn chat_send(
                         "CHAT_ERROR",
                         error.to_string(),
                     ).1));
-                    yield Ok::<_, Infallible>(Event::default()
-                        .event("done")
-                        .data(serde_json::json!({
-                            "session_id": session_id,
-                            "mode": mode.as_str(),
-                        }).to_string()));
+                    yield Ok::<_, Infallible>(chat_done_event(&session_id, mode));
                 }
             }
             return;

@@ -79,4 +79,24 @@ async fn missing_backend_is_503_database_not_available_on_every_surface() {
             "{method} {uri} must use the shared message: {response}"
         );
     }
+
+    // Regression (audit batch C follow-up): AI optimize with a saved-pipeline
+    // id resolves through the same shared backend gate. Before the shared
+    // loader it fell through to the optimizer with an EMPTY document when no
+    // backend existed; it must answer the documented 503 instead.
+    let pipeline_id = uuid::Uuid::new_v4().to_string();
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/ai/optimize",
+        Some(json!({"pipeline_id": pipeline_id, "goal": "speed"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "AI optimize must not run without storage: {response}"
+    );
+    assert_eq!(response["code"], "DB_ERROR", "{response}");
+    assert_eq!(response["message"], "Database not available", "{response}");
 }
