@@ -35,12 +35,14 @@ or WDL.
 
 - **No native CWL/WDL import** — There is no built-in importer for Common
   Workflow Language or Workflow Description Language files. This extends to
-  the GA4GH WES server surface (stage 1): `POST /ga4gh/wes/v1/runs` accepts
+  the GA4GH WES server surface: `POST /ga4gh/wes/v1/runs` accepts
   `workflow_type: "OXO-FLOW"` only — a `CWL`/`WDL` submission is refused
   with a structured `400 UNSUPPORTED_WORKFLOW_TYPE`, never translated (see
-  `docs/guide/src/reference/ga4gh-wes.md`; the surface implements the six
-  core WES 1.1.0 run operations and is explicitly NOT claimed to be
-  WES-compliant).
+  `docs/guide/src/reference/ga4gh-wes.md`; the surface implements all eight
+  WES 1.1.0 operations over the spec's seven paths, but is explicitly NOT
+  claimed to be certified "WES-compliant" — there is no official conformance
+  suite to test against, and the `PREEMPTED` and `CANCELING` states are never
+  emitted).
 - **Nextflow/Snakemake import covers a deterministic subset, not semantic
   parity** — `oxo-flow import` translates the supported constructs in
   `docs/guide/src/commands/import.md` and **hard-fails, naming the construct (with a source line
@@ -111,11 +113,20 @@ or WDL.
 - **Hot-reload of `.oxoflow` files** — Changes to workflow files during
   execution are not detected; the workflow must be re-validated and
   re-executed explicitly.
-- **A tampered output is verified, not re-executed** — `oxo-flow provenance
-  verify` reports an output file whose content no longer matches its recorded
-  checksum, but a re-run skips rules already marked completed in the
-  checkpoint (their outputs exist), so the tampered file is served as-is even
-  with `--provenance`. Use `--rerun` to force re-execution.
+- **Output verification catches tampering; a plain `run` still reuses by
+  size + mtime** — `oxo-flow provenance verify` reports an output file whose
+  content no longer matches its recorded checksum. A plain `oxo-flow run`
+  skips rules already marked completed in the checkpoint using the historical
+  size + mtime gate, so a tampered file whose size is unchanged can be
+  reused unless verification runs. `resume` verifies the recorded output
+  manifests by default — a rule whose recorded output is missing, resized,
+  content-changed, or unhashed re-runs together with its completed
+  downstream — and `run --verify-outputs` opts a plain run into the same
+  check; `--trust-mtime` restores the size + mtime verdict, and
+  `--provenance` alone does not change reuse. Outputs above the 64 MiB hash
+  cap record size only and therefore re-run as unverified under strict
+  verification. See `docs/guide/src/commands/run.md` and
+  `docs/guide/src/commands/resume.md`.
 - **Content hashing has a 64 MiB cap** — input manifests (and the freshness
   gate) content-hash files up to 64 MiB; larger files — typically BAM/CRAM
   intermediates — are tracked by size + mtime, so an in-place change that
