@@ -70,6 +70,24 @@ not a generic body error. The one deliberate exception is
 non-string value (including an explicit `null`, which is not omission)
 answers the dedicated `400 INVALID_SIGNATURE_SCHEME`.
 
+#### Database errors
+
+One contract covers every storage-backed route (audit wave):
+
+- **No storage backend initialized** → `503 {"code":"DB_ERROR","message":"Database not available"}`,
+  produced by the shared `get_backend()` gate. Run endpoints additionally sit
+  behind the router-layer `503 RUNS_REQUIRE_STORAGE_BACKEND` gate, so they
+  answer that code instead when no backend exists.
+- **A storage operation fails** (query, insert, update, delete) →
+  `500 {"code":"DB_ERROR","message":"Internal database error"}`, produced by
+  the shared `db_err(context)` mapper, which also logs the operation context.
+  The underlying driver error is never echoed to the client.
+
+Sign-in session persistence follows the same split: a missing backend answers
+`503 DB_ERROR` before any credential check; a failed session/identity write
+after a successful authentication answers `500 DB_ERROR` (never a 200 with a
+dead token).
+
 ---
 
 ## Starting the Server
@@ -593,13 +611,16 @@ The policy is explicit and tested:
 - **Unknown visibility values** fail closed as private.
 
 List and search routes FILTER with the predicate; read/write routes answer
-`404 NOT_FOUND` — never `403` — when it returns false, so the existence of
-another tenant's pipeline cannot be probed. Covered paths: `GET
+`404` — never `403` — when it returns false, so the existence of another
+tenant's pipeline cannot be probed. Covered paths: `GET
 /api/pipelines`, `POST /api/pipelines/search`, `GET`/`PUT`/`DELETE
 /api/pipelines/{id}`, both revision routes, rollback, fork, share, `POST
 /api/runs` with a `pipeline_id`, `POST /api/ai/optimize` with a
 `pipeline_id`, and `POST /api/pipelines/diff`/`export` when they resolve
-saved ids.
+saved ids. Every read/write path above that answers 404 uses the same body —
+`{"code": "NOT_FOUND", "message": "Pipeline {id} not found", ...}` — built by
+one shared loader; run admission keeps its documented `PIPELINE_NOT_FOUND`
+code but the same message.
 
 Deliberate exemptions: the share landing and import routes authorize via
 the share token; the `/api/templates` library is a global shared resource
@@ -2184,9 +2205,10 @@ unique across provider accounts — two ORCID accounts can share a given name �
 so when a display name is already taken the row is persisted under a fallback
 username derived from the unique provider id (`{provider}:{provider_user_id}`);
 the login still succeeds and the session always resolves to a real user row.
-When the user row cannot be ensured (database unavailable or insert fails),
-the callback answers `503 {code:"DB_ERROR"}` instead of minting a session
-that would fail closed on every subsequent request.
+When no storage backend is initialized the callback answers
+`503 {code:"DB_ERROR"}`; when the user-row or session write fails it answers
+`500 {code:"DB_ERROR"}`. Either way it never mints a session that would fail
+closed on every subsequent request (see [Database errors](#database-errors)).
 
 ---
 

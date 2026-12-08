@@ -571,7 +571,8 @@ context carries the actionable text (e.g. `429` bodies carry
 | `OAUTH_REDIRECT_NOT_ALLOWED` | 400 | OAuth redirect target origin is not on the server-side allowlist |
 | `RATE_LIMITED` | 429 | Request rate exceeded |
 | `AUDIT_WRITE_FAILED` | 500 | A REQUIRED audit row for a security-relevant action could not be persisted; the request fails closed. Audit rows are written ahead of the mutation (a durable `pending` intent before the handler, finalized after) so a crash cannot leave a committed change with no audit row  |
-| `DB_ERROR` | 500 | Internal database error |
+| `DB_ERROR` | 500 | A storage operation failed (query/insert/update/delete); the generic message never echoes the driver error |
+| `DB_ERROR` | 503 | No storage backend is initialized (`"Database not available"`); run endpoints answer `RUNS_REQUIRE_STORAGE_BACKEND` instead at the router gate |
 
 Domain-specific codes (all 400) include `PARSE_ERROR`, `VALIDATE_ERROR`, `PREPARE_ERROR`, `DAG_ERROR`, `LINT_ERROR`, `STATS_ERROR`, `DIFF_ERROR`, `EXPORT_ERROR`, `RUN_ERROR`, `RETRY_ERROR`, `DATA_ERROR`, `REF_ERROR`, `PLUGIN_ERROR`, `AI_TRANSLATE_ERROR`, `CHAT_ERROR`, `INVALID_URL`.
 
