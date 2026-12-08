@@ -2005,8 +2005,8 @@
         <div>
           <a class="hero-eyebrow-pill" href="latest/">
             <span class="pulse-dot"></span>
-            <span class="lang-en"><strong>Compiled in Rust</strong> · <code>#![forbid(unsafe_code)]</code> · Single Binary · CLI + Web Studio + Desktop + VS Code IDE</span>
-            <span class="lang-zh"><strong>Rust 原生编译</strong> · <code>#![forbid(unsafe_code)]</code> · 单二进制 CLI + Web 工作台 · 另有原生桌面端与 VS Code 插件</span>
+            <span class="lang-en"><strong>Compiled in Rust</strong> · Unsafe denied by default · Single Binary · CLI + Web Studio + Desktop + VS Code IDE</span>
+            <span class="lang-zh"><strong>Rust 原生编译</strong> · 默认禁用 unsafe · 单二进制 CLI + Web 工作台 · 另有原生桌面端与 VS Code 插件</span>
           </a>
 
           <h1>
@@ -2400,7 +2400,7 @@ $ <span class="tok-sec">oxo-flow cluster status</span> --backend slurm</div>
           <div class="telemetry-strip reveal">
             <div class="telemetry-card">
               <div class="telemetry-num">100<span class="sym">%</span></div>
-              <div class="telemetry-label"><span class="lang-en">Safe Rust across workspace crates (<code>#![forbid(unsafe_code)]</code>)</span><span class="lang-zh">全工作区安全 Rust (<code>#![forbid(unsafe_code)]</code>)</span></div>
+              <div class="telemetry-label"><span class="lang-en">Safe Rust across workspace crates (unsafe denied by default; audited platform bindings only)</span><span class="lang-zh">全工作区安全 Rust (默认禁用 unsafe，仅审计过的平台绑定)</span></div>
             </div>
             <div class="telemetry-card">
               <div class="telemetry-num">8<span class="unit">backends</span></div>
@@ -2739,7 +2739,7 @@ $ oxo-flow run pipeline.oxoflow -t vcf/cohort.filtered.vcf.gz -j 16</div>
               <tbody>
                 <tr>
                   <td><strong>Core Runtime &amp; Memory Safety</strong></td>
-                  <td class="col-oxo">Compiled native binary, <code>#![forbid(unsafe_code)]</code> across workspace crates</td>
+                  <td class="col-oxo">Compiled native binary; unsafe denied by default across workspace crates, audited platform bindings only</td>
                   <td>Python interpreter runtime</td>
                   <td>Groovy on JVM runtime</td>
                 </tr>

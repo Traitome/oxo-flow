@@ -122,10 +122,13 @@ or WDL.
   manifests by default — a rule whose recorded output is missing, resized,
   content-changed, or unhashed re-runs together with its completed
   downstream — and `run --verify-outputs` opts a plain run into the same
-  check; `--trust-mtime` restores the size + mtime verdict, and
-  `--provenance` alone does not change reuse. Outputs above the 64 MiB hash
-  cap record size only and therefore re-run as unverified under strict
-  verification. See `docs/guide/src/commands/run.md` and
+  check; `--trust-mtime` restores the size + mtime verdict. `--provenance`
+  alone does not enable this manifest check, but recorded output checksums
+  (from `--provenance` or a rule-level `checksum =`) do additionally
+  tighten the plain-run freshness gate by content identity: a digest
+  mismatch re-runs the rule even when size + mtime look fresh. Outputs above
+  the 64 MiB hash cap record size only and therefore re-run as unverified
+  under strict verification. See `docs/guide/src/commands/run.md` and
   `docs/guide/src/commands/resume.md`.
 - **Content hashing has a 64 MiB cap** — input manifests (and the freshness
   gate) content-hash files up to 64 MiB; larger files — typically BAM/CRAM

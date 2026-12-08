@@ -16,7 +16,7 @@ Response within 48 hours. Fixes published within 7 days.
 
 ## Security Design
 
-- **`#![forbid(unsafe_code)]` in the core and AI crates** — The CLI and web crates `#![deny(unsafe_code)]` with a small, audited set of `#[allow(unsafe_code)]` sites for Linux kernel/platform bindings (RLIMIT `pre_exec`, Landlock syscalls and their `pre_exec` hook, cgroup/uid setup); each site carries a SAFETY comment
+- **`#![forbid(unsafe_code)]` in the core and AI crates** — The CLI and web crates `#![deny(unsafe_code)]` with a small, audited set of `#[allow(unsafe_code)]` sites: Linux kernel bindings in the web crate (RLIMIT `pre_exec`, Landlock syscalls and their `pre_exec` hook, cgroup/uid setup) and one POSIX SIGPIPE disposition in the CLI; each site carries a SAFETY comment
 - **Shell injection prevention** — Commands parsed and sanitized before execution
 - **Path traversal protection** — I/O paths validated against workspace boundaries
 - **API key encryption** — Provider keys are encrypted at rest when `OXO_FLOW_MASTER_KEY` is configured; otherwise the local database uses the documented plaintext compatibility mode
