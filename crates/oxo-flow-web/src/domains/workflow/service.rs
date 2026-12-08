@@ -510,13 +510,15 @@ pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
         .split(delimiter)
         .map(|header| header.trim().to_string())
         .collect();
-    // RFC 4180 quoting is deliberately unsupported. Rejecting a quote is
-    // honest; the old parser silently kept the quote characters in the
-    // sample id and split quoted commas into ragged rows.
-    if headers.iter().any(|header| header.contains('"')) {
+    // RFC 4180 quoting is deliberately unsupported. A field that BEGINS
+    // with a quote is CSV quoting syntax (rejected honestly); a quote
+    // inside an unquoted field is literal data — sample ids such as
+    // `S"quote` are legitimate and are TOML-escaped downstream.
+    if headers.iter().any(|header| header.starts_with('"')) {
         return Err(
-            "samplesheet header (row 1) uses quoted fields — CSV quoting is not supported; \
-             remove the quotes or re-export the sheet unquoted"
+            "samplesheet header (row 1) begins with a quote — CSV quoted fields are not \
+             supported; remove the surrounding quotes or re-export the sheet unquoted \
+             (a quote inside an unquoted field is kept literally)"
                 .into(),
         );
     }
@@ -541,10 +543,11 @@ pub fn parse_samplesheet(content: &str) -> Result<ParsedSamplesheet, String> {
             continue;
         }
         let fields: Vec<&str> = line.split(delimiter).map(str::trim).collect();
-        if fields.iter().any(|field| field.contains('"')) {
+        if fields.iter().any(|field| field.starts_with('"')) {
             return Err(format!(
-                "samplesheet row {} uses quoted fields — CSV quoting is not supported; \
-                 remove the quotes or re-export the sheet unquoted",
+                "samplesheet row {} begins with a quote — CSV quoted fields are not \
+                 supported; remove the surrounding quotes or re-export the sheet unquoted \
+                 (a quote inside an unquoted field is kept literally)",
                 index + 1
             ));
         }
@@ -986,6 +989,20 @@ shell = "cat {config.dir}/a.txt > b.done"
         // "message names the row" holds for every quoted-field shape.
         let err = parse_samplesheet("\"sample\",fastq_r1\nS1,a\n").unwrap_err();
         assert!(err.contains("row 1"), "{err}");
+    }
+
+    #[test]
+    fn samplesheet_interior_quotes_and_backslashes_are_literal() {
+        // Only a LEADING quote is CSV quoting syntax (rejected); a quote or
+        // backslash inside an unquoted field is literal data. The frontend
+        // sample-sheet workbench inserts such ids into [[sample_groups]]
+        // and relies on this (core-flows e2e: TOML escaping blockers).
+        let parsed = parse_samplesheet(
+            "sample,fastq_r1,fastq_r2\nS\"quote,a_R1.fq.gz,a_R2.fq.gz\nS\\slash,b_R1.fq.gz,b_R2.fq.gz\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.samples[0]["sample"], "S\"quote");
+        assert_eq!(parsed.samples[1]["sample"], "S\\slash");
     }
 
     #[test]
