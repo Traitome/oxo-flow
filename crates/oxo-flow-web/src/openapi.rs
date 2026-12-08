@@ -37,6 +37,11 @@ const API_KEY_AUTH: &str = "apiKey";
 /// empty requirement array; protected ones accept either scheme (the
 /// middleware treats them as equivalent credentials).
 ///
+/// This addon is the SINGLE source of per-operation `security`: it
+/// overwrites whatever the handler annotations carried, so handlers must
+/// not repeat a `security(...)` attribute (the audit found the redundant
+/// declarations were dead — only this loop decided the published value).
+///
 /// `bearerAuth` intentionally carries no `bearerFormat`: session tokens are
 /// opaque random ids persisted server-side, not JWTs, and declaring `"JWT"`
 /// misleads generated clients.

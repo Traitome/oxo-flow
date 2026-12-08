@@ -8,7 +8,7 @@ use axum::{Json, http::StatusCode};
 
 use super::service;
 use super::types::*;
-use crate::domains::workflow::handlers::{ApiError, db_err, err};
+use crate::domains::workflow::handlers::{ApiError, db_err, err, get_backend};
 
 type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
 
@@ -306,13 +306,7 @@ pub async fn get_audit_logs(
 /// No external notarization or legal compliance is claimed (issue #1372).
 pub async fn export_audit_chain(headers: axum::http::HeaderMap) -> ApiResult<serde_json::Value> {
     crate::domains::auth::handlers::require_admin(&headers).await?;
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Database not available".into(),
-        )
-    })?;
+    let backend = get_backend()?;
     let snapshot = backend
         .audit_chain_snapshot()
         .await
@@ -346,13 +340,7 @@ pub async fn export_audit_chain(headers: axum::http::HeaderMap) -> ApiResult<ser
 /// document detects that (issue #1372).
 pub async fn verify_audit_chain(headers: axum::http::HeaderMap) -> ApiResult<serde_json::Value> {
     crate::domains::auth::handlers::require_admin(&headers).await?;
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Database not available".into(),
-        )
-    })?;
+    let backend = get_backend()?;
     let snapshot = backend
         .audit_chain_snapshot()
         .await
@@ -407,13 +395,8 @@ pub async fn get_webhook_config(
         "admin",
         "Admin role required to read the webhook configuration",
     )?;
-    if crate::infra::db::global_backend().is_none() {
-        return Err(err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Database not available".into(),
-        ));
-    }
+    // Shared backend gate: 503 DB_ERROR "Database not available".
+    get_backend()?;
     let settings = crate::domains::observability::webhook::load_settings().await;
     match settings {
         Some(s) => Ok(Json(serde_json::json!({
@@ -453,13 +436,8 @@ pub async fn put_webhook_config(
         "admin",
         "Admin role required to configure webhooks",
     )?;
-    if crate::infra::db::global_backend().is_none() {
-        return Err(err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Database not available".into(),
-        ));
-    }
+    // Shared backend gate: 503 DB_ERROR "Database not available".
+    get_backend()?;
 
     let enabled = req.enabled.unwrap_or(false);
     let url = req.url.as_deref().unwrap_or("").trim().to_string();

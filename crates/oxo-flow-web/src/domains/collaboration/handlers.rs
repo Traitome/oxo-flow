@@ -8,10 +8,43 @@ use axum::{Extension, Json, extract::Path, http::StatusCode};
 use crate::domains::auth::current_user::{CurrentUser, resolve};
 use crate::domains::collaboration::types::*;
 use crate::domains::workflow::handlers::{ApiError, db_err, err, get_backend, now_iso};
-use crate::domains::workflow::visibility::{can_read_pipeline, can_write_pipeline};
 use crate::infra::db::models;
 
 type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
+
+/// Resolve a share token and enforce its expiry — the ONE contract shared by
+/// the anonymous landing page and the importer. Both surfaces previously
+/// carried the same lookup/expiry block verbatim; keeping one helper means
+/// the 404 (`Share not found or expired`) and 410 (`Share link has expired`)
+/// bodies, and the RFC 3339 expiry parse, cannot drift apart.
+async fn load_share(
+    backend: &dyn crate::infra::db::StorageBackend,
+    token: &str,
+) -> Result<models::ShareRow, (StatusCode, Json<ApiError>)> {
+    let share = backend
+        .get_share_by_token(token)
+        .await
+        .map_err(|e| db_err(format!("DB error looking up share by token: {e}")))?
+        .ok_or_else(|| {
+            err(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "Share not found or expired".into(),
+            )
+        })?;
+
+    if let Some(ref expires) = share.expires_at
+        && let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires)
+        && chrono::Utc::now() > exp
+    {
+        return Err(err(
+            StatusCode::GONE,
+            "EXPIRED",
+            "Share link has expired".into(),
+        ));
+    }
+    Ok(share)
+}
 
 #[utoipa::path(
     post,
@@ -37,34 +70,16 @@ pub async fn fork_pipeline(
         "Viewer role is read-only — the user role (or admin) is required to fork pipelines",
     )?;
 
-    // Fetch the source pipeline
-    let source = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| {
-            db_err(format!(
-                "DB error fetching source pipeline {id} for fork: {e}"
-            ))
-        })?
-        .ok_or_else(|| {
-            err(
-                StatusCode::NOT_FOUND,
-                "NOT_FOUND",
-                format!("Pipeline {id} not found"),
-            )
-        })?;
-
-    // Read permission applies to forking too: owners, admins, and
-    // workspace-visible pipelines may be forked. Shared helper — never
-    // retype the admin/owner/visibility rule inline (fork and share both
-    // used to carry their own copies; both now call the shared helper).
-    if !can_read_pipeline(&user, &source) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    // Fetch the source pipeline with read permission: owners, admins, and
+    // workspace-visible pipelines may be forked. The shared loader owns the
+    // admin/owner/visibility rule and the no-oracle 404.
+    let source = crate::domains::workflow::handlers::load_readable_pipeline(
+        backend.as_ref(),
+        &user,
+        &id,
+        "NOT_FOUND",
+    )
+    .await?;
 
     // Create a new pipeline as a fork
     let forked_id = uuid::Uuid::new_v4().to_string();
@@ -124,26 +139,15 @@ pub async fn share_pipeline(
         "Viewer role is read-only — the user role (or admin) is required to share pipelines",
     )?;
 
-    // Verify pipeline exists and the caller may share it (owner or admin).
-    let pipeline = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id} to share: {e}")))?
-        .ok_or_else(|| {
-            err(
-                StatusCode::NOT_FOUND,
-                "NOT_FOUND",
-                format!("Pipeline {id} not found"),
-            )
-        })?;
-
-    if !can_write_pipeline(&user, &pipeline) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    // Verify pipeline exists and the caller may share it (owner or admin) —
+    // the shared write loader enforces both.
+    crate::domains::workflow::handlers::load_writable_pipeline(
+        backend.as_ref(),
+        &user,
+        &id,
+        "NOT_FOUND",
+    )
+    .await?;
 
     // A share link is an anonymous read-only landing page: the token IS the
     // authorization, so "anyone holding the link" is the only access mode
@@ -247,30 +251,8 @@ pub async fn import_pipeline(
 
     let backend = get_backend()?;
 
-    // Look up the share by token
-    let share = backend
-        .get_share_by_token(&token)
-        .await
-        .map_err(|e| db_err(format!("DB error looking up share by token: {e}")))?
-        .ok_or_else(|| {
-            err(
-                StatusCode::NOT_FOUND,
-                "NOT_FOUND",
-                "Share not found or expired".into(),
-            )
-        })?;
-
-    // Check expiration
-    if let Some(ref expires) = share.expires_at
-        && let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires)
-        && chrono::Utc::now() > exp
-    {
-        return Err(err(
-            StatusCode::GONE,
-            "EXPIRED",
-            "Share link has expired".into(),
-        ));
-    }
+    // Look up the share by token and reject an expired one (shared contract).
+    let share = load_share(backend.as_ref(), &token).await?;
 
     // Fetch the shared pipeline and import as a copy
     let pipeline = backend
@@ -330,28 +312,7 @@ pub async fn import_pipeline(
 pub async fn get_share_landing(Path(token): Path<String>) -> ApiResult<serde_json::Value> {
     let backend = get_backend()?;
 
-    let share = backend
-        .get_share_by_token(&token)
-        .await
-        .map_err(|e| db_err(format!("DB error looking up share by token: {e}")))?
-        .ok_or_else(|| {
-            err(
-                StatusCode::NOT_FOUND,
-                "NOT_FOUND",
-                "Share not found or expired".into(),
-            )
-        })?;
-
-    if let Some(ref expires) = share.expires_at
-        && let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires)
-        && chrono::Utc::now() > exp
-    {
-        return Err(err(
-            StatusCode::GONE,
-            "EXPIRED",
-            "Share link has expired".into(),
-        ));
-    }
+    let share = load_share(backend.as_ref(), &token).await?;
 
     let pipeline = backend
         .get_pipeline(&share.pipeline_id)

@@ -12,9 +12,9 @@ use crate::domains::auth::current_user;
 use crate::domains::auth::current_user::{CurrentUser, resolve};
 use crate::domains::execution::types::DiagnosticsResponse;
 use crate::domains::workflow::handlers::{
-    ApiError, ai_not_configured_error, err, error_event, get_backend,
+    ApiError, ai_not_configured_error, db_err, err, error_event, get_backend,
+    load_readable_pipeline,
 };
-use crate::domains::workflow::visibility::can_read_pipeline;
 use crate::infra::db::{global_backend, models};
 
 type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
@@ -92,13 +92,50 @@ fn translate_error_parts(
 }
 
 /// One owner for every AI-provider storage failure so logs and HTTP errors
-/// cannot drift between config endpoints.
+/// cannot drift between config endpoints. Delegates to the shared
+/// storage-failure mapper: `500 DB_ERROR` with the generic message (a missing
+/// backend is the `503 DB_ERROR` gate in [`get_backend`]).
 fn ai_db_error(operation: &'static str, error: String) -> (StatusCode, Json<ApiError>) {
-    tracing::error!("DB error {operation}: {error}");
+    db_err(format!("DB error {operation}: {error}"))
+}
+
+/// The four shared AI-config fields, normalized once for the server-tier
+/// (`AiConfigRequest`) and user-tier (`UserAiConfigRequest`) handlers.
+struct AiConfigFields {
+    provider: String,
+    api_url: String,
+    model: String,
+    api_key: String,
+}
+
+/// Single normalization of an AI config body: missing provider → `disabled`,
+/// provider lowercased, otherwise empty strings (the documented defaults).
+/// Both persistence handlers call this instead of repeating the same
+/// `as_deref().unwrap_or(...)` extraction.
+fn ai_config_fields(
+    provider: Option<&str>,
+    api_url: Option<&str>,
+    model: Option<&str>,
+    api_key: Option<&str>,
+) -> AiConfigFields {
+    AiConfigFields {
+        provider: provider.unwrap_or("disabled").trim().to_ascii_lowercase(),
+        api_url: api_url.unwrap_or("").to_string(),
+        model: model.unwrap_or("").to_string(),
+        api_key: api_key.unwrap_or("").to_string(),
+    }
+}
+
+/// The documented answer when a row was persisted but the runtime registry
+/// rejected it — shared by the server- and user-tier writers so the status,
+/// code, and message cannot drift.
+fn ai_reconfigure_failed_error() -> (StatusCode, Json<ApiError>) {
     err(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "DB_ERROR",
-        "Internal database error".to_string(),
+        "AI_RECONFIGURE_FAILED",
+        "AI configuration was saved but could not be activated; correct the provider \
+         settings or restart the server."
+            .into(),
     )
 }
 
@@ -443,39 +480,27 @@ pub async fn explain(
         )
         .await?;
 
-        // Node status comes from the engine's checkpoint state. The
-        // checkpoint/log reads are synchronous file I/O — run the combined
-        // block through the shared blocking-pool helper (#268 item 4, web
-        // minor).
+        // Node status comes from the engine's checkpoint state. The shared
+        // diagnostics read (same bounded log window and no-follow gates as
+        // `/diagnostics` and the report) is synchronous file I/O — run it on
+        // the blocking pool (#268 item 4, web minor).
         let workdir = run.workdir.clone();
         let run_status = run.status.clone();
-        let (node_items, log, benchmarks) =
-            crate::domains::execution::handlers::blocking_checkpoint_io(move || {
-                let wd = workdir.as_deref().unwrap_or("");
-                let node_items = crate::domains::execution::checkpoint_status::load_node_statuses(
-                    std::path::Path::new(wd),
-                    &run_status,
-                );
-                // Same diagnostics window the execution diagnostics and
-                // report endpoints read (audit F8e: this used 1 MiB while
-                // they used 256 KiB).
-                let log = crate::domains::execution::checkpoint_status::read_tail_bounded(
-                    std::path::Path::new(&format!("{wd}/execution.log")),
-                    crate::domains::execution::checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
-                );
-                let benchmarks = crate::domains::execution::checkpoint_status::load_benchmarks(
-                    std::path::Path::new(wd),
-                );
-                (node_items, log, benchmarks)
-            })
-            .await;
+        use crate::domains::execution::handlers::{
+            blocking_checkpoint_io, checkpoint_load_err, read_diagnostics_input,
+        };
+        let input =
+            blocking_checkpoint_io(move || read_diagnostics_input(workdir.as_deref(), &run_status))
+                .await;
         // A missing checkpoint normalizes to empty; a non-regular/corrupt one
         // surfaces as a structured error (issue #1520 OPT-05).
-        let node_items =
-            node_items.map_err(crate::domains::execution::handlers::checkpoint_load_err)?;
-        let diagnostics =
-            crate::domains::execution::service::diagnose_run(&node_items, &log, &benchmarks);
-        (diagnostics, log)
+        let node_items = input.node_items.map_err(checkpoint_load_err)?;
+        let diagnostics = crate::domains::execution::service::diagnose_run(
+            &node_items,
+            &input.log,
+            &input.benchmarks,
+        );
+        (diagnostics, input.log)
     } else {
         (
             DiagnosticsResponse {
@@ -616,21 +641,14 @@ pub async fn optimize(
     // unknown ids both 404 to avoid existence probing.
     let toml_content = if let Some(ref toml) = req.toml_content {
         toml.clone()
-    } else if let Some(backend) = crate::infra::db::global_backend() {
-        let pipeline: Option<models::PipelineRow> =
-            backend.get_pipeline(&req.pipeline_id).await.unwrap_or(None);
-        match pipeline.filter(|p| can_read_pipeline(&user, p)) {
-            Some(p) => p.toml_content,
-            None => {
-                return Err(err(
-                    StatusCode::NOT_FOUND,
-                    "NOT_FOUND",
-                    format!("Pipeline {} not found", req.pipeline_id),
-                ));
-            }
-        }
     } else {
-        String::new()
+        // Shared read loader: a storage failure is a `500 DB_ERROR` (the
+        // old `unwrap_or(None)` silently turned it into a 404), and a
+        // missing/foreign pipeline both answer the no-oracle 404.
+        let backend = get_backend()?;
+        load_readable_pipeline(backend.as_ref(), &user, &req.pipeline_id, "NOT_FOUND")
+            .await?
+            .toml_content
     };
 
     require_usable_provider(&provider)?;
@@ -1098,15 +1116,17 @@ pub async fn update_server_ai_config(
         .await
         .map_err(|e| ai_db_error("loading server AI provider config", e))?;
 
-    let provider = req
-        .provider
-        .as_deref()
-        .unwrap_or("disabled")
-        .trim()
-        .to_ascii_lowercase();
-    let api_url = req.api_url.as_deref().unwrap_or("");
-    let model = req.model.as_deref().unwrap_or("");
-    let api_key = req.api_key.as_deref().unwrap_or("");
+    let AiConfigFields {
+        provider,
+        api_url,
+        model,
+        api_key,
+    } = ai_config_fields(
+        req.provider.as_deref(),
+        req.api_url.as_deref(),
+        req.model.as_deref(),
+        req.api_key.as_deref(),
+    );
     crate::ai_provider::validate_provider_kind(&provider).map_err(|error| {
         err(
             StatusCode::BAD_REQUEST,
@@ -1253,11 +1273,7 @@ pub async fn update_server_ai_config(
                 error = %error,
                 "server AI configuration was persisted but could not be activated"
             );
-            return Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "AI_RECONFIGURE_FAILED",
-                "AI configuration was saved but could not be activated; correct the provider settings or restart the server.".into(),
-            ));
+            return Err(ai_reconfigure_failed_error());
         }
     }
 
@@ -1368,15 +1384,17 @@ pub async fn update_user_ai_config(
     let pinned_disabled = oxo_flow_ai::provider::provider_pinned_disabled();
     let backend = get_backend()?;
 
-    let provider = req
-        .provider
-        .as_deref()
-        .unwrap_or("disabled")
-        .trim()
-        .to_ascii_lowercase();
-    let api_url = req.api_url.as_deref().unwrap_or("");
-    let model = req.model.as_deref().unwrap_or("");
-    let api_key = req.api_key.as_deref().unwrap_or("");
+    let AiConfigFields {
+        provider,
+        api_url,
+        model,
+        api_key,
+    } = ai_config_fields(
+        req.provider.as_deref(),
+        req.api_url.as_deref(),
+        req.model.as_deref(),
+        req.api_key.as_deref(),
+    );
     crate::ai_provider::validate_provider_kind(&provider).map_err(|error| {
         err(
             StatusCode::BAD_REQUEST,
@@ -1435,11 +1453,7 @@ pub async fn update_user_ai_config(
             error = %error,
             "user AI configuration was persisted but could not be activated"
         );
-        return Err(err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "AI_RECONFIGURE_FAILED",
-            "AI configuration was saved but could not be activated; correct the provider settings or restart the server.".into(),
-        ));
+        return Err(ai_reconfigure_failed_error());
     }
 
     Ok(Json(serde_json::json!({
@@ -1520,8 +1534,8 @@ pub async fn knowledge_skills(
 #[cfg(test)]
 mod tests {
     use super::{
-        pinned_test_response, probe_ai_provider, reject_config_update_when_pinned, runtime_api_key,
-        runtime_optional,
+        ai_config_fields, ai_reconfigure_failed_error, pinned_test_response, probe_ai_provider,
+        reject_config_update_when_pinned, runtime_api_key, runtime_optional,
     };
     use axum::http::StatusCode;
 
@@ -1579,6 +1593,44 @@ mod tests {
         assert!(!response.success);
         assert_eq!(response.provider, "disabled");
         assert!(response.message.contains("no connection attempted"));
+    }
+
+    /// Audit batch C (R5): both config writers normalize the body through
+    /// the same helper — absent provider → `disabled`, provider lowercased,
+    /// every other field an empty string.
+    #[test]
+    fn ai_config_fields_normalizes_both_tiers_identically() {
+        let absent = ai_config_fields(None, None, None, None);
+        assert_eq!(absent.provider, "disabled");
+        assert_eq!(absent.api_url, "");
+        assert_eq!(absent.model, "");
+        assert_eq!(absent.api_key, "");
+
+        let present = ai_config_fields(
+            Some("  Ollama "),
+            Some("http://localhost:11434"),
+            Some("qwen3"),
+            Some("secret"),
+        );
+        assert_eq!(present.provider, "ollama");
+        assert_eq!(present.api_url, "http://localhost:11434");
+        assert_eq!(present.model, "qwen3");
+        assert_eq!(present.api_key, "secret");
+    }
+
+    /// The persisted-but-not-activated answer is one contract: 500,
+    /// `AI_RECONFIGURE_FAILED`, and an actionable message.
+    #[test]
+    fn reconfigure_failure_has_one_documented_shape() {
+        let (status, axum::Json(error)) = ai_reconfigure_failed_error();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.code, "AI_RECONFIGURE_FAILED");
+        assert!(error.message.contains("could not be activated"));
+        assert!(
+            error.message.contains("restart the server"),
+            "the message must name the remedy: {}",
+            error.message
+        );
     }
 
     #[test]

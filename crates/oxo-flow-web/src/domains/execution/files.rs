@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::domains::auth::current_user::{CurrentUser, resolve};
-use crate::domains::workflow::handlers::{ApiError, err};
+use crate::domains::workflow::handlers::{ApiError, err, get_backend};
 
 type ApiErrorRes = (StatusCode, Json<ApiError>);
 
@@ -867,16 +867,10 @@ pub async fn get_run_file(
     headers: axum::http::HeaderMap,
 ) -> Response {
     let user = resolve(authenticated.as_ref());
-    let backend = match crate::infra::db::global_backend() {
-        Some(b) => b,
-        None => {
-            return err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "DB_ERROR",
-                "Database not available".into(),
-            )
-            .into_response();
-        }
+    // Shared backend gate: 503 DB_ERROR "Database not available".
+    let backend = match get_backend() {
+        Ok(backend) => backend,
+        Err(denied) => return denied.into_response(),
     };
     let run = match super::handlers::load_owned_run(backend.as_ref(), &user, &id).await {
         Ok(r) => r,
