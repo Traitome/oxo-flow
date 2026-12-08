@@ -5545,7 +5545,12 @@ context carries the actionable text (e.g. <code>429</code> bodies carry
 <tr>
 <td><code>DB_ERROR</code></td>
 <td>500</td>
-<td>Internal database error</td>
+<td>A storage operation failed (query/insert/update/delete); the generic message never echoes the driver error</td>
+</tr>
+<tr>
+<td><code>DB_ERROR</code></td>
+<td>503</td>
+<td>No storage backend is initialized (<code>"Database not available"</code>); run endpoints answer <code>RUNS_REQUIRE_STORAGE_BACKEND</code> instead at the router gate</td>
 </tr>
 </tbody>
 </table>
