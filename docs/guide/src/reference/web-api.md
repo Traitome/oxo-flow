@@ -1980,6 +1980,10 @@ The classifier's rules, in order:
   generation only next to an actual workflow artifact AND outside an
   interrogative shape: "run my samples" and "show me my data" are chat,
   while "run my workflow" and "update my workflow" are generation.
+- A leading politeness marker (`please`) is transparent: it is not an
+  interrogative word and does not hide the verb after it. "Please build a
+  pipeline", "Please run my workflow", and "Please update my workflow" are
+  generation; "Please explain how to build a pipeline" stays chat.
 
 `context.data_paths` / `context.samplesheet`
 and a request-level `run_id` always force generation (data analysis and

@@ -386,7 +386,6 @@ const QUESTION_PREFIXES: &[&str] = &[
     "describe",
     "define",
     "tell me",
-    "please ",
     "difference between ",
     "is it ",
     "are there ",
@@ -440,7 +439,8 @@ pub fn classify_message(
         return ChatMode::Pipeline;
     }
 
-    let normalized = normalize(message);
+    let normalized_text = normalize(message);
+    let normalized = strip_leading_politeness(&normalized_text);
     if normalized.is_empty() {
         return ChatMode::Chat;
     }
@@ -459,7 +459,7 @@ pub fn classify_message(
     if is_run_diagnosis(&tokens) {
         return ChatMode::Pipeline;
     }
-    if is_small_talk(&normalized, &tokens) && !has_action {
+    if is_small_talk(normalized, &tokens) && !has_action {
         return ChatMode::Chat;
     }
 
@@ -482,8 +482,8 @@ pub fn classify_message(
     // An explanation/usage question is chat even when it names workflow
     // vocabulary or the product. Imperative-shaped turns ("Build me a
     // pipeline?", "Can you build one for me?") still generate.
-    let interrogative = is_interrogative(message, &normalized);
-    let imperative = is_imperative_shaped(&normalized, &tokens);
+    let interrogative = is_interrogative(message, normalized);
+    let imperative = is_imperative_shaped(normalized, &tokens);
     if interrogative && !imperative {
         return ChatMode::Chat;
     }
@@ -521,6 +521,17 @@ fn normalize(message: &str) -> String {
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Strip leading politeness markers so they neither mark a question nor mask
+/// an imperative: "please build a pipeline" is generation, while "please
+/// explain how to build a pipeline" is a question (the marker itself is not
+/// an interrogative word).
+fn strip_leading_politeness(mut normalized: &str) -> &str {
+    while let Some(rest) = normalized.strip_prefix("please ") {
+        normalized = rest;
+    }
+    normalized
 }
 
 fn contains_any(tokens: &[&str], terms: &[&str]) -> bool {
@@ -648,6 +659,31 @@ mod tests {
             "Generate an oxo-flow workflow for me",
         ] {
             assert_eq!(classify(message), ChatMode::Pipeline, "message: {message}");
+        }
+    }
+
+    #[test]
+    fn leading_politeness_is_transparent() {
+        // "please" is not an interrogative marker and must not mask an
+        // imperative (regression: it was in QUESTION_PREFIXES).
+        for message in [
+            "Please build me a pipeline",
+            "Please build a pipeline",
+            "Please generate an oxo-flow workflow",
+            "Please create a workflow for scRNA-seq",
+            "Please run my workflow",
+            "Please update my workflow",
+            "Please build me a pipeline?",
+        ] {
+            assert_eq!(classify(message), ChatMode::Pipeline, "message: {message}");
+        }
+        for message in [
+            "Please explain how to build a pipeline",
+            "Please",
+            "Please?",
+            "Please help me",
+        ] {
+            assert_eq!(classify(message), ChatMode::Chat, "message: {message}");
         }
     }
 
