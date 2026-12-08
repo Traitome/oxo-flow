@@ -45,7 +45,7 @@ Types: feat, fix, refactor, docs, test, chore, perf, ci
 
 ## Code Style
 
-- Rust 2024 edition, `#![forbid(unsafe_code)]` in core and web crates
+- Rust 2024 edition, `#![forbid(unsafe_code)]` in the core and AI crates; the CLI and web crates deny unsafe except for a small, audited set of SAFETY-annotated platform bindings
 - TypeScript strict mode, no `any`, explicit return types
 - Immutability preferred — create new objects, never mutate
 - Early returns over deep nesting

@@ -2529,7 +2529,7 @@ independent, opt-in boundary for **local** web-spawned runs:
   `unshare` exits with the CLI's status, so run outcomes are recorded
   exactly as before;
 - `cgroupv2-uid` — the cgroup v2 + per-run uid composition described in
-  [Per-run cgroup + uid composition](#per-run-cgroup--uid-composition-prototype)
+  [Per-run cgroup + uid composition](#per-run-cgroup-uid-composition-prototype)
   (Linux, root server; mutually exclusive with `userns` by construction —
   one value selects one mode);
 - any other value (including unrecognized strings) — a configuration error
