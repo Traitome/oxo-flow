@@ -19,7 +19,7 @@ use super::run_limit::RunRateLimiter;
 use super::service;
 use super::types::*;
 use crate::domains::workflow::handlers::{
-    ApiError, can_read_pipeline, db_err, err, get_backend, now_iso,
+    ApiError, db_err, err, get_backend, load_readable_pipeline, now_iso,
 };
 use crate::infra::db::models;
 
@@ -56,6 +56,46 @@ pub(crate) fn checkpoint_load_err(e: oxo_flow_core::OxoFlowError) -> (StatusCode
         "INVALID_CHECKPOINT",
         format!("run checkpoint could not be read: {e}"),
     )
+}
+
+/// The shared checkpoint→diagnostics read block: node statuses, the bounded
+/// `execution.log` tail, and benchmark records for one run workdir.
+///
+/// `/api/runs/{id}/diagnostics`, the report builder, and the AI explain
+/// surface all diagnose the SAME way — this helper is the one read (and the
+/// one place that pins [`checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES`] and
+/// the no-follow read gates) so their verdicts cannot drift. Callers keep
+/// their own failure policy: diagnostics/explain surface a typed checkpoint
+/// error, the report degrades to empty diagnostics.
+pub(crate) struct DiagnosticsInput {
+    pub node_items: oxo_flow_core::Result<Vec<NodeStatusItem>>,
+    pub log: String,
+    pub benchmarks:
+        std::collections::BTreeMap<String, oxo_flow_core::executor::checkpoint::BenchmarkRecord>,
+}
+
+/// Read [`DiagnosticsInput`] synchronously (the caller decides whether to
+/// hop to the blocking pool). `workdir: None` — or the empty string, which
+/// no persisted run carries — yields an empty log; it never falls back to
+/// the process working directory.
+pub(crate) fn read_diagnostics_input(workdir: Option<&str>, run_status: &str) -> DiagnosticsInput {
+    let dir = workdir.unwrap_or("");
+    // A `Some("")` workdir previously formatted to `/execution.log` (the
+    // filesystem root); treat it like no workdir instead.
+    let log_workdir = workdir.filter(|wd| !wd.is_empty());
+    let node_items = checkpoint_status::load_node_statuses(std::path::Path::new(dir), run_status);
+    let log = log_workdir.map_or_else(String::new, |wd| {
+        checkpoint_status::read_tail_bounded(
+            &std::path::Path::new(wd).join("execution.log"),
+            checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
+        )
+    });
+    let benchmarks = checkpoint_status::load_benchmarks(std::path::Path::new(dir));
+    DiagnosticsInput {
+        node_items,
+        log,
+        benchmarks,
+    }
 }
 
 /// Write `content` to `path` through the workspace's single staged-write
@@ -1039,17 +1079,9 @@ pub async fn create_run(
     if let Some(pid) = pipeline_id.as_ref()
         && let Some(backend) = crate::infra::db::global_backend()
     {
-        let row = backend
-            .get_pipeline(pid)
-            .await
-            .map_err(|e| db_err(format!("DB error checking pipeline {pid}: {e}")))?;
-        if !row.as_ref().is_some_and(|p| can_read_pipeline(&user, p)) {
-            return Err(err(
-                StatusCode::NOT_FOUND,
-                "PIPELINE_NOT_FOUND",
-                format!("Pipeline {pid} not found"),
-            ));
-        }
+        // Shared read loader: foreign and missing both answer the
+        // documented PIPELINE_NOT_FOUND (web-api.md, Create Run).
+        load_readable_pipeline(backend.as_ref(), &user, pid, "PIPELINE_NOT_FOUND").await?;
     }
 
     // Quota enforcement (issue #82 P1-9) is the atomic admission right
@@ -1400,13 +1432,8 @@ pub async fn create_run(
             }
             Err(e) => {
                 discard_run_dir(&run_dir).await;
-                tracing::error!("DB error inserting run {}: {e}", run.id);
                 release_spawn_budget(backend.as_ref(), &run.id).await;
-                return Err(err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_ERROR",
-                    "Internal database error".into(),
-                ));
+                return Err(db_err(format!("DB error inserting run {}: {e}", run.id)));
             }
         }
 
@@ -1620,7 +1647,6 @@ pub struct ListRunsQuery {
     get,
     path = "/api/runs",
     tag = "runs",
-    security(("bearerAuth" = [])),
     params(ListRunsQuery),
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
@@ -2142,39 +2168,16 @@ pub async fn get_diagnostics(
     let user = current_user::resolve(authenticated.as_ref());
     let run = load_owned_run(backend.as_ref(), &user, &id).await?;
 
-    // The checkpoint/log reads are synchronous file I/O — run the combined
-    // block on the blocking pool (#268 item 4, web minor).
+    // The checkpoint/log reads are synchronous file I/O — run the shared
+    // diagnostics read on the blocking pool (#268 item 4, web minor).
     let workdir = run.workdir.clone();
     let run_status = run.status.clone();
-    let (node_items, log_output, benchmarks) = blocking_checkpoint_io(move || {
-        let dir = workdir.clone().unwrap_or_default();
-        let node_items =
-            checkpoint_status::load_node_statuses(std::path::Path::new(&dir), &run_status);
+    let input =
+        blocking_checkpoint_io(move || read_diagnostics_input(workdir.as_deref(), &run_status))
+            .await;
+    let node_items = input.node_items.map_err(checkpoint_load_err)?;
 
-        // Try to read log output from workdir — the newest
-        // DIAGNOSTICS_LOG_TAIL_BYTES only: execution.log is the run's full
-        // unbounded log, and diagnosis keys off trailing error context, so
-        // buffering the whole file per request is pure memory amplification
-        // (issue #710). The AI explain path reuses the same cap (audit F8e).
-        let log_output = match workdir.as_deref() {
-            Some(wd) => checkpoint_status::read_tail_bounded(
-                std::path::Path::new(&format!("{wd}/execution.log")),
-                checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
-            ),
-            None => String::new(),
-        };
-
-        let benchmarks = checkpoint_status::load_benchmarks(std::path::Path::new(&dir));
-        (node_items, log_output, benchmarks)
-    })
-    .await;
-    let (node_items, log_output, benchmarks) = (
-        node_items.map_err(checkpoint_load_err)?,
-        log_output,
-        benchmarks,
-    );
-
-    let diagnostics = service::diagnose_run(&node_items, &log_output, &benchmarks);
+    let diagnostics = service::diagnose_run(&node_items, &input.log, &input.benchmarks);
     Ok(Json(diagnostics))
 }
 
@@ -2696,13 +2699,10 @@ pub async fn retry_run(
             ));
         }
         Err(e) => {
-            tracing::error!("DB error inserting retry run {new_run_id}: {e}");
             release_spawn_budget(backend.as_ref(), &new_run_id).await;
-            return Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Internal database error".into(),
-            ));
+            return Err(db_err(format!(
+                "DB error inserting retry run {new_run_id}: {e}"
+            )));
         }
     }
 
@@ -2968,11 +2968,18 @@ pub async fn cancel_run(
                 });
             }
             Err(e) => {
+                // The response body is client-visible: keep the driver error
+                // in the server log and answer a generic reason, never raw
+                // SQLx text (audit batch C follow-up).
+                tracing::error!(
+                    "cancel for run {id}: DB error resolving cluster {cluster_id}: {e}"
+                );
                 crate::domains::clusters::remote::unregister_remote(&id);
                 unresolved_jobs.push(UnresolvedJob {
                     run_id: id.clone(),
                     cluster_id: cluster_id.clone(),
-                    reason: format!("DB error resolving cluster {cluster_id}: {e}"),
+                    reason: "cluster resolution failed; the remote job could not be signalled"
+                        .into(),
                 });
             }
         }
@@ -3697,16 +3704,18 @@ async fn build_report_for_run(
         None => Vec::new(),
     };
 
-    // Bounded tail (issue #710): the report agent summarizes trailing
-    // error context, not the whole run log. Same shared diagnostics cap as
-    // `/diagnostics` and AI explain (audit F8e).
-    let log_summary = match run.workdir.as_ref() {
-        Some(wd) => checkpoint_status::read_tail_bounded(
-            std::path::Path::new(&format!("{wd}/execution.log")),
-            checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
-        ),
-        None => String::new(),
-    };
+    // One shared diagnostics read supplies both the bounded log tail
+    // (issue #710: the report agent summarizes trailing error context, not
+    // the whole run log) and the checkpoint data behind the diagnostics
+    // below — the same block `/diagnostics` and AI explain consume.
+    let diagnostics_input = run
+        .workdir
+        .as_deref()
+        .map(|workdir| read_diagnostics_input(Some(workdir), &run.status));
+    let log_summary = diagnostics_input
+        .as_ref()
+        .map(|input| input.log.clone())
+        .unwrap_or_default();
 
     // Failure context (issue #759): the report used to be status-blind —
     // a failed run's headline read "Pipeline completed" and Q&A answered
@@ -3748,17 +3757,14 @@ async fn build_report_for_run(
     // (issue #759), keeping the engine's structured pattern id (audit F2:
     // a joined string let the report substring-match rule names for "oom").
     let diagnostics: Vec<crate::domains::ai::agents::types::ReportDiagnostic> =
-        match run.workdir.as_deref() {
-            Some(wd) => {
-                let dir = std::path::Path::new(wd);
-                // Report generation is infallible and already tolerates a bad
-                // or missing checkpoint elsewhere in this fn, so a checkpoint
-                // load failure degrades to empty diagnostics rather than
-                // failing the whole report (issue #1520 OPT-05).
-                let node_items =
-                    checkpoint_status::load_node_statuses(dir, &run.status).unwrap_or_default();
-                let benchmarks = checkpoint_status::load_benchmarks(dir);
-                let diag = service::diagnose_run(&node_items, &log_summary, &benchmarks);
+        match diagnostics_input {
+            Some(input) => {
+                // Report generation is infallible and already tolerates a
+                // bad or missing checkpoint elsewhere in this fn, so a
+                // checkpoint load failure degrades to empty diagnostics
+                // rather than failing the whole report (issue #1520 OPT-05).
+                let node_items = input.node_items.unwrap_or_default();
+                let diag = service::diagnose_run(&node_items, &log_summary, &input.benchmarks);
                 diag.failed_nodes
                     .iter()
                     .map(|n| crate::domains::ai::agents::types::ReportDiagnostic {
@@ -4566,13 +4572,8 @@ pub async fn resume_checkpoint(
             ));
         }
         Err(e) => {
-            tracing::error!("DB error inserting resume run: {e}");
             release_spawn_budget(backend.as_ref(), &new_run_id).await;
-            return Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Internal database error".to_string(),
-            ));
+            return Err(db_err(format!("DB error inserting resume run: {e}")));
         }
     }
 
@@ -4784,13 +4785,10 @@ pub async fn apply_repair_run(
             ));
         }
         Err(e) => {
-            tracing::error!("DB error inserting apply-repair run {new_run_id}: {e}");
             release_spawn_budget(backend.as_ref(), &new_run_id).await;
-            return Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DB_ERROR",
-                "Internal database error".into(),
-            ));
+            return Err(db_err(format!(
+                "DB error inserting apply-repair run {new_run_id}: {e}"
+            )));
         }
     }
 
@@ -5364,5 +5362,48 @@ mod staging_tests {
         };
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body.0.code, "RUN_ERROR");
+    }
+}
+
+/// Audit batch C (R6): the diagnostics/report/AI-explain read block is one
+/// helper. These tests pin its two load-bearing properties — the shared
+/// bounded log window (never the whole `execution.log`) and empty inputs for
+/// a run without a workdir (no cwd fallback).
+#[cfg(test)]
+mod diagnostics_input_tests {
+    use super::*;
+
+    #[test]
+    fn shared_read_uses_the_bounded_diagnostics_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = String::from("header line\n");
+        log.push_str(&"x".repeat(checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES as usize + 4096));
+        log.push_str("\nEND-OF-LOG\n");
+        std::fs::write(dir.path().join("execution.log"), log).unwrap();
+
+        let input = read_diagnostics_input(Some(dir.path().to_str().unwrap()), "completed");
+        assert!(
+            input.node_items.is_ok(),
+            "a missing checkpoint normalizes to Ok(empty), never a fabricated error"
+        );
+        assert!(
+            input.log.len() as u64 <= checkpoint_status::DIAGNOSTICS_LOG_TAIL_BYTES,
+            "the shared read must cap at DIAGNOSTICS_LOG_TAIL_BYTES, got {}",
+            input.log.len()
+        );
+        assert!(
+            input.log.ends_with("END-OF-LOG\n"),
+            "the newest tail must survive the cap: {} bytes",
+            input.log.len()
+        );
+        assert!(input.benchmarks.is_empty());
+    }
+
+    #[test]
+    fn no_workdir_yields_empty_inputs() {
+        let input = read_diagnostics_input(None, "completed");
+        assert!(input.node_items.is_ok());
+        assert!(input.log.is_empty());
+        assert!(input.benchmarks.is_empty());
     }
 }

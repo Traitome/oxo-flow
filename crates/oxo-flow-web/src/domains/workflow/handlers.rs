@@ -95,11 +95,7 @@ fn applied_revision(
                 )),
             }),
         )),
-        PipelineWriteOutcome::NotFound => Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )),
+        PipelineWriteOutcome::NotFound => Err(pipeline_not_found(id, "NOT_FOUND")),
     }
 }
 
@@ -174,6 +170,37 @@ pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// Validate the documented `pipelines.visibility` vocabulary — one
+/// definition for create (`POST /api/pipelines`) and update
+/// (`PUT /api/pipelines/{id}`), which previously carried the same check and
+/// message inline.
+fn validate_pipeline_visibility(visibility: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
+    if matches!(visibility, "private" | "workspace" | "link") {
+        return Ok(());
+    }
+    Err(err(
+        StatusCode::BAD_REQUEST,
+        "INVALID_VISIBILITY",
+        format!("visibility must be private, workspace, or link — got '{visibility}'"),
+    ))
+}
+
+/// Parse stored pipeline TOML — the single `400 PARSE_ERROR` mapping shared
+/// by create and update. TOML is the truth for the derived `version` and
+/// `rules_count` columns (issue #907 P2-5), so both writes must run the same
+/// parse before persisting.
+fn parse_pipeline_toml(
+    toml_content: &str,
+) -> Result<oxo_flow_core::WorkflowConfig, (StatusCode, Json<ApiError>)> {
+    oxo_flow_core::WorkflowConfig::parse(toml_content).map_err(|e| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "PARSE_ERROR",
+            format!("toml_content is not a valid workflow: {e}"),
+        )
+    })
+}
+
 pub fn get_backend()
 -> Result<std::sync::Arc<dyn crate::infra::db::StorageBackend>, (StatusCode, Json<ApiError>)> {
     crate::infra::db::global_backend().ok_or_else(|| {
@@ -183,6 +210,59 @@ pub fn get_backend()
             "Database not available".into(),
         )
     })
+}
+
+/// The ONE not-found answer for a stored pipeline.
+///
+/// Every read/write path answers `404 NOT_FOUND` with this exact message when
+/// the row is missing OR the acting user may not see it — one body for both
+/// cases, so ownership itself never leaks (issue #82 P0-4). Run admission
+/// keeps its separately documented `PIPELINE_NOT_FOUND` code but uses the
+/// same wording; any new surface picks its documented code and reuses the
+/// message here instead of retyping it.
+pub fn pipeline_not_found(id: &str, code: &str) -> (StatusCode, Json<ApiError>) {
+    err(
+        StatusCode::NOT_FOUND,
+        code,
+        format!("Pipeline {id} not found"),
+    )
+}
+
+/// Fetch a stored pipeline and enforce read permission — the single loader
+/// behind every read surface (get/list-revisions/diff/export/fork/AI
+/// optimize/run admission). A storage failure maps to `500 DB_ERROR`; a
+/// missing row and a row the caller cannot read answer the SAME 404 (no
+/// existence oracle). `not_found_code` preserves each surface's documented
+/// error code; the message always comes from [`pipeline_not_found`].
+pub async fn load_readable_pipeline(
+    backend: &dyn crate::infra::db::StorageBackend,
+    user: &CurrentUser,
+    id: &str,
+    not_found_code: &str,
+) -> Result<models::PipelineRow, (StatusCode, Json<ApiError>)> {
+    let row = backend
+        .get_pipeline(id)
+        .await
+        .map_err(|e| db_err(format!("DB error loading pipeline {id}: {e}")))?;
+    row.filter(|row| can_read_pipeline(user, row))
+        .ok_or_else(|| pipeline_not_found(id, not_found_code))
+}
+
+/// Fetch a stored pipeline and enforce write permission (owner or admin).
+/// Same 404 contract as [`load_readable_pipeline`]: a foreign pipeline is
+/// indistinguishable from a missing one.
+pub async fn load_writable_pipeline(
+    backend: &dyn crate::infra::db::StorageBackend,
+    user: &CurrentUser,
+    id: &str,
+    not_found_code: &str,
+) -> Result<models::PipelineRow, (StatusCode, Json<ApiError>)> {
+    let row = backend
+        .get_pipeline(id)
+        .await
+        .map_err(|e| db_err(format!("DB error loading pipeline {id}: {e}")))?;
+    row.filter(|row| can_write_pipeline(user, row))
+        .ok_or_else(|| pipeline_not_found(id, not_found_code))
 }
 
 /// Top-20 template names feeding AI matching (translate, chat).
@@ -407,19 +487,10 @@ pub async fn diff_pipelines(
         }
         if let Some(pid) = id {
             let backend = get_backend()?;
-            let row = backend
-                .get_pipeline(pid)
-                .await
-                .map_err(|e| db_err(format!("DB error loading pipeline {pid}: {e}")))?;
             // A diff of another user's private pipeline leaks its TOML —
-            // apply the same read scope as every other pipeline endpoint.
-            let Some(row) = row.filter(|r| can_read_pipeline(&user, r)) else {
-                return Err(err(
-                    StatusCode::NOT_FOUND,
-                    "NOT_FOUND",
-                    format!("Pipeline {pid} not found"),
-                ));
-            };
+            // the shared read loader applies the same scope as every other
+            // pipeline endpoint (foreign and missing both 404).
+            let row = load_readable_pipeline(backend.as_ref(), &user, pid, "NOT_FOUND").await?;
             return Ok(row.toml_content);
         }
         Err(err(
@@ -458,20 +529,9 @@ pub async fn export_pipeline(
         req.toml_content
     } else if let Some(id) = req.pipeline_id.as_deref() {
         let backend = get_backend()?;
-        let row = backend
-            .get_pipeline(id)
-            .await
-            .map_err(|e| db_err(format!("DB error loading pipeline {id}: {e}")))?;
-        match row.filter(|r| can_read_pipeline(&user, r)) {
-            Some(row) => row.toml_content,
-            None => {
-                return Err(err(
-                    StatusCode::NOT_FOUND,
-                    "NOT_FOUND",
-                    format!("pipeline '{id}' not found"),
-                ));
-            }
-        }
+        load_readable_pipeline(backend.as_ref(), &user, id, "NOT_FOUND")
+            .await?
+            .toml_content
     } else {
         return Err(err(
             StatusCode::BAD_REQUEST,
@@ -581,13 +641,7 @@ pub async fn save_pipeline(
     })?;
     let name = req.name.as_deref().unwrap_or("untitled");
     let visibility = req.visibility.as_deref().unwrap_or("private");
-    if !matches!(visibility, "private" | "workspace" | "link") {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "INVALID_VISIBILITY",
-            format!("visibility must be private, workspace, or link — got '{visibility}'"),
-        ));
-    }
+    validate_pipeline_visibility(visibility)?;
     // Attribute the pipeline to the acting user (team/hpc mode) or the
     // 'default' pseudo-user (personal mode). The auth middleware resolves
     // the session into a canonical users.id; client-supplied user ids are
@@ -598,13 +652,7 @@ pub async fn save_pipeline(
     // TOML is the truth — an explicit `version` JSON field is no longer
     // honored (issue #907 P2-5): a stored version that disagrees with the
     // content silently poisons fork/import snapshots and provenance.
-    let parsed = oxo_flow_core::WorkflowConfig::parse(toml_content).map_err(|e| {
-        err(
-            StatusCode::BAD_REQUEST,
-            "PARSE_ERROR",
-            format!("toml_content is not a valid workflow: {e}"),
-        )
-    })?;
+    let parsed = parse_pipeline_toml(toml_content)?;
     let rules_count = parsed.rules.len() as i64;
     let version = parsed.workflow.version;
 
@@ -613,7 +661,7 @@ pub async fn save_pipeline(
 
     let pipeline_row = models::PipelineRow {
         id: id.clone(),
-        user_id: user_id.clone(),
+        user_id,
         name: name.to_string(),
         version: version.clone(),
         toml_content: toml_content.to_string(),
@@ -633,28 +681,15 @@ pub async fn save_pipeline(
         .await
         .map_err(|e| db_err(format!("DB error creating pipeline: {e}")))?;
 
-    Ok(pipeline_response(
-        Pipeline {
-            id,
-            user_id: user_id.clone(),
-            name: name.to_string(),
-            version: version.to_string(),
-            toml_content: toml_content.to_string(),
-            rules_count: rules_count as usize,
-            forked_from: None,
-            visibility: visibility.to_string(),
-            created_at: now.clone(),
-            updated_at: now,
-        },
-        1,
-    ))
+    // Same row→response mapping every read path uses (`From<PipelineRow>`),
+    // so a new row column cannot appear here and be missed there.
+    Ok(pipeline_response(Pipeline::from(pipeline_row), 1))
 }
 
 #[utoipa::path(
     get,
     path = "/api/pipelines",
     tag = "workflow",
-    security(("bearerAuth" = [])),
     responses(
         (status = 200, description = "Success", body = Vec<Pipeline>),
         (status = 400, description = "Error", body = ApiError),
@@ -706,34 +741,11 @@ pub async fn get_pipeline(
     let user = resolve(authenticated.as_ref());
     let backend = get_backend()?;
 
-    let row = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id}: {e}")))?;
-
-    // Enforce read permission; foreign private pipelines 404 (existence
-    // must not leak — issue #82 P0-4).
-    if let Some(r) = &row
-        && !can_read_pipeline(&user, r)
-    {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
-
-    match row {
-        Some(r) => {
-            let revision = r.revision;
-            Ok(pipeline_response(Pipeline::from(r), revision))
-        }
-        None => Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )),
-    }
+    // Read permission (foreign private pipelines 404 — existence must not
+    // leak, issue #82 P0-4) is enforced by the shared loader.
+    let row = load_readable_pipeline(backend.as_ref(), &user, &id, "NOT_FOUND").await?;
+    let revision = row.revision;
+    Ok(pipeline_response(Pipeline::from(row), revision))
 }
 
 #[utoipa::path(
@@ -773,28 +785,9 @@ pub async fn update_pipeline(
     let backend = get_backend()?;
     let expected_revision = if_match_revision(&headers)?;
 
-    let existing = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id} for update: {e}")))?;
-
-    let existing = existing.ok_or_else(|| {
-        err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )
-    })?;
-
-    // Write permission: owner or admin. Foreign pipelines 404 so ownership
-    // itself stays private (issue #82 P0-4).
-    if !can_write_pipeline(&user, &existing) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    // Write permission (owner or admin) and the no-oracle 404 are enforced
+    // by the shared loader.
+    let existing = load_writable_pipeline(backend.as_ref(), &user, &id, "NOT_FOUND").await?;
 
     let has_toml = req.toml_content.is_some();
     let name = req.name.unwrap_or_else(|| existing.name.clone());
@@ -804,32 +797,16 @@ pub async fn update_pipeline(
     let visibility = req
         .visibility
         .unwrap_or_else(|| existing.visibility.clone());
-    if !matches!(visibility.as_str(), "private" | "workspace" | "link") {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "INVALID_VISIBILITY",
-            format!("visibility must be private, workspace, or link — got '{visibility}'"),
-        ));
-    }
+    validate_pipeline_visibility(&visibility)?;
 
     // A name-only rename keeps the stored rule count; supplied content must
     // parse (same contract as POST /api/pipelines) or the stale count would
     // mask an unrunnable definition. Content-bearing updates re-derive the
     // version from the new TOML so the stored column tracks `[workflow]`
     // version (issue #907 P2-5); renames keep the existing version.
-    let parsed = if has_toml {
-        Some(
-            oxo_flow_core::WorkflowConfig::parse(&toml_content).map_err(|e| {
-                err(
-                    StatusCode::BAD_REQUEST,
-                    "PARSE_ERROR",
-                    format!("toml_content is not a valid workflow: {e}"),
-                )
-            })?,
-        )
-    } else {
-        None
-    };
+    let parsed = has_toml
+        .then(|| parse_pipeline_toml(&toml_content))
+        .transpose()?;
     let rules_count = match &parsed {
         Some(wf) => wf.rules.len() as i64,
         None => existing.rules_count,
@@ -869,19 +846,9 @@ pub async fn update_pipeline(
         .map_err(|e| db_err(format!("DB error updating pipeline {id}: {e}")))?;
     let revision = applied_revision(&id, expected_revision, outcome)?;
 
+    // Same row→response mapping every read path uses (`From<PipelineRow>`).
     Ok(pipeline_response(
-        Pipeline {
-            id,
-            user_id: existing.user_id,
-            name,
-            version,
-            toml_content,
-            rules_count: rules_count as usize,
-            forked_from: existing.forked_from,
-            visibility,
-            created_at: existing.created_at,
-            updated_at: now,
-        },
+        Pipeline::from(updated_pipeline),
         revision,
     ))
 }
@@ -908,27 +875,9 @@ pub async fn delete_pipeline(
     )?;
     let backend = get_backend()?;
 
-    let existing = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id} for deletion: {e}")))?;
-
-    let existing = existing.ok_or_else(|| {
-        err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )
-    })?;
-
-    // Write permission: owner or admin (issue #82 P0-4).
-    if !can_write_pipeline(&user, &existing) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    // Write permission (owner or admin) and the no-oracle 404 are enforced
+    // by the shared loader (issue #82 P0-4).
+    load_writable_pipeline(backend.as_ref(), &user, &id, "NOT_FOUND").await?;
 
     backend
         .delete_pipeline(&id)
@@ -1513,24 +1462,7 @@ pub async fn list_revisions(
     let user = resolve(authenticated.as_ref());
     let backend = get_backend()?;
 
-    let pipeline = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id}: {e}")))?;
-    let pipeline = pipeline.ok_or_else(|| {
-        err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )
-    })?;
-    if !can_read_pipeline(&user, &pipeline) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    load_readable_pipeline(backend.as_ref(), &user, &id, "NOT_FOUND").await?;
 
     let rows = backend
         .list_pipeline_revisions(&id, 50)
@@ -1575,24 +1507,7 @@ pub async fn get_revision(
     let user = resolve(authenticated.as_ref());
     let backend = get_backend()?;
 
-    let pipeline = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id}: {e}")))?;
-    let pipeline = pipeline.ok_or_else(|| {
-        err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )
-    })?;
-    if !can_read_pipeline(&user, &pipeline) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    load_readable_pipeline(backend.as_ref(), &user, &id, "NOT_FOUND").await?;
 
     let row = backend
         .get_pipeline_revision(&id, &rev)
@@ -1651,24 +1566,7 @@ pub async fn rollback_pipeline(
     let backend = get_backend()?;
     let expected_revision = if_match_revision(&headers)?;
 
-    let pipeline = backend
-        .get_pipeline(&id)
-        .await
-        .map_err(|e| db_err(format!("DB error fetching pipeline {id}: {e}")))?;
-    let pipeline = pipeline.ok_or_else(|| {
-        err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        )
-    })?;
-    if !can_write_pipeline(&user, &pipeline) {
-        return Err(err(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("Pipeline {id} not found"),
-        ));
-    }
+    let pipeline = load_writable_pipeline(backend.as_ref(), &user, &id, "NOT_FOUND").await?;
 
     let revision_id = req.revision_id.as_deref().ok_or_else(|| {
         err(
@@ -1775,6 +1673,23 @@ mod error_shape_tests {
             Some(4),
             "exactly the four contract fields: {value}"
         );
+    }
+
+    /// Audit batch C (R4): one storage-failure mapper — 500 `DB_ERROR` with
+    /// the generic message, never the driver error.
+    #[test]
+    fn db_err_is_the_single_500_storage_failure_mapping() {
+        let (status, Json(error)) = db_err("DB error doing a thing: driver detail");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.code, "DB_ERROR");
+        assert_eq!(error.message, "Internal database error");
+        assert!(
+            !error.message.contains("driver detail"),
+            "the driver error must never be echoed: {}",
+            error.message
+        );
+        assert!(error.detail.is_none());
+        assert!(error.suggestion.is_none());
     }
 
     /// Populated hints keep their string types (the AI surface relies on

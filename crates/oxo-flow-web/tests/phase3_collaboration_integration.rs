@@ -487,3 +487,126 @@ async fn test_version_header_present() {
         "X-OxoFlow-Version header must be present"
     );
 }
+
+/// Audit batch C (R2): the landing page and the importer share one
+/// share-token lookup + expiry helper, so an unknown token answers the same
+/// 404 and an expired token the same 410 on BOTH surfaces.
+#[tokio::test]
+async fn share_token_lookup_and_expiry_are_one_contract() {
+    common::ensure_db().await;
+    let app = app_personal();
+
+    // Create a real pipeline so the share row satisfies its foreign keys.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/pipelines")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "share-contract",
+                "visibility": "private",
+                "toml_content": "[workflow]\nname = \"share-contract\"\n"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let pipeline = json_body(resp.into_body()).await;
+    let pipeline_id = pipeline["id"].as_str().unwrap().to_string();
+    let owner_id = pipeline["user_id"].as_str().unwrap().to_string();
+
+    let token = format!("expired-share-{}", uuid::Uuid::new_v4());
+    let pool = oxo_flow_web::infra::db::sqlite::pool();
+    sqlx::query(
+        "INSERT INTO shares (id, pipeline_id, owner_id, token, visibility, expires_at, created_at) \
+         VALUES (?, ?, ?, ?, 'link', '2000-01-01T00:00:00Z', ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&pipeline_id)
+    .bind(&owner_id)
+    .bind(&token)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Landing page (anonymous) and importer both answer the shared 410.
+    for (method, uri, body) in [
+        ("GET", format!("/api/share/{token}"), None),
+        (
+            "POST",
+            "/api/pipelines/import".to_string(),
+            Some(json!({"url": format!("oxo+http://localhost/share/{token}")})),
+        ),
+    ] {
+        let (status, response) = {
+            let mut builder = Request::builder().method(method).uri(&uri);
+            let body = match body {
+                Some(value) => {
+                    builder = builder.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            let resp = app
+                .clone()
+                .oneshot(builder.body(body).unwrap())
+                .await
+                .unwrap();
+            let status = resp.status();
+            (status, json_body(resp.into_body()).await)
+        };
+        assert_eq!(status, StatusCode::GONE, "{method} {uri}: {response}");
+        assert_eq!(response["code"], "EXPIRED", "{method} {uri}: {response}");
+        assert_eq!(
+            response["message"], "Share link has expired",
+            "{method} {uri}: {response}"
+        );
+    }
+
+    // Unknown tokens share the lookup failure body on both surfaces.
+    let missing = format!("missing-share-{}", uuid::Uuid::new_v4());
+    for (method, uri, body) in [
+        ("GET", format!("/api/share/{missing}"), None),
+        (
+            "POST",
+            "/api/pipelines/import".to_string(),
+            Some(json!({"url": format!("oxo+http://localhost/share/{missing}")})),
+        ),
+    ] {
+        let result = {
+            let mut builder = Request::builder().method(method).uri(&uri);
+            let body = match body {
+                Some(value) => {
+                    builder = builder.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            let resp = app
+                .clone()
+                .oneshot(builder.body(body).unwrap())
+                .await
+                .unwrap();
+            let status = resp.status();
+            (status, json_body(resp.into_body()).await)
+        };
+        assert_eq!(
+            result.0,
+            StatusCode::NOT_FOUND,
+            "{method} {uri}: {}",
+            result.1
+        );
+        assert_eq!(
+            result.1["code"], "NOT_FOUND",
+            "{method} {uri}: {}",
+            result.1
+        );
+        assert_eq!(
+            result.1["message"], "Share not found or expired",
+            "{method} {uri}: {}",
+            result.1
+        );
+    }
+}

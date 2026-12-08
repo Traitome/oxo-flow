@@ -664,3 +664,79 @@ async fn share_token_is_the_authorization_exemption() {
     );
     assert_eq!(body["pipeline"]["name"], "vis-tok-private", "{body}");
 }
+
+/// Audit batch C (R1): every surface that loads a stored pipeline shares one
+/// loader and answers the SAME 404 body — `Pipeline {id} not found` — for a
+/// missing row (and identically for a foreign row, proven by the tests
+/// above). Run admission keeps its separately documented
+/// `PIPELINE_NOT_FOUND` code but the shared message.
+#[tokio::test]
+async fn pipeline_404_body_is_unified_across_surfaces() {
+    common::ensure_db().await;
+    seed_identity(
+        "vis-r1-alice-token",
+        "vis-r1-alice-id",
+        "vis-r1-alice",
+        "user",
+    )
+    .await;
+    let app = server::build_router("team");
+    let id = uuid::Uuid::new_v4().to_string();
+    let expected = format!("Pipeline {id} not found");
+
+    let surfaces: &[(&str, &str, Value)] = &[
+        ("GET", "/api/pipelines/{id}", json!({})),
+        ("PUT", "/api/pipelines/{id}", json!({})),
+        ("DELETE", "/api/pipelines/{id}", json!({})),
+        ("GET", "/api/pipelines/{id}/revisions", json!({})),
+        ("POST", "/api/pipelines/{id}/rollback", json!({})),
+        ("POST", "/api/pipelines/{id}/fork", json!({})),
+        (
+            "POST",
+            "/api/pipelines/{id}/share",
+            json!({"visibility": "link"}),
+        ),
+        ("POST", "/api/pipelines/export", json!({"pipeline_id": id})),
+        (
+            "POST",
+            "/api/pipelines/diff",
+            json!({"pipeline_a_id": id, "pipeline_b_id": id}),
+        ),
+        (
+            "POST",
+            "/api/ai/optimize",
+            json!({"pipeline_id": id, "goal": "make it faster"}),
+        ),
+    ];
+
+    for (method, template, body) in surfaces {
+        let uri = template.replace("{id}", &id);
+        let (status, response) = call(
+            &app,
+            method,
+            &uri,
+            Some("vis-r1-alice-token"),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {response}");
+        assert_eq!(response["code"], "NOT_FOUND", "{method} {uri}: {response}");
+        assert_eq!(
+            response["message"], expected,
+            "{method} {uri} must use the shared 404 wording: {response}"
+        );
+    }
+
+    // Run admission: same message, its documented PIPELINE_NOT_FOUND code.
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/runs",
+        Some("vis-r1-alice-token"),
+        Some(json!({"toml_content": VALID_TOML, "pipeline_id": id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert_eq!(response["code"], "PIPELINE_NOT_FOUND", "{response}");
+    assert_eq!(response["message"], expected, "{response}");
+}

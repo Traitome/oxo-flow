@@ -26,6 +26,60 @@ const SSE_CLIENT_IDLE_TIMEOUT_SECS: u64 = 3 * SSE_KEEPALIVE_SECS;
 
 type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
 
+/// The viewer gate's remediation text — one definition so the SSE and JSON
+/// chat routes answer the same 403 body.
+const CHAT_VIEWER_MESSAGE: &str =
+    "Viewer role is read-only — the user role (or admin) is required to send chat messages";
+
+/// Acting user + request identity shared by `POST /api/chat/send` (SSE) and
+/// `POST /api/chat/send/json`. The empty-message verdict is returned rather
+/// than enforced here because the two transports report it differently: the
+/// SSE route emits an `error` event (HTTP 200), the JSON route answers HTTP
+/// 400. Everything else — role gate, session id minting, trimming — is one
+/// implementation, so the routes cannot drift.
+struct PreparedChat {
+    user: CurrentUser,
+    session_id: String,
+    empty_message: bool,
+}
+
+fn prepare_chat(
+    authenticated: Option<&Extension<CurrentUser>>,
+    req: &ChatRequest,
+) -> Result<PreparedChat, (StatusCode, Json<ApiError>)> {
+    let user = resolve(authenticated);
+    crate::domains::auth::current_user::require_role_outside_personal(
+        &user,
+        "user",
+        CHAT_VIEWER_MESSAGE,
+    )?;
+    Ok(PreparedChat {
+        user,
+        session_id: req
+            .session_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        // Boundary check before any I/O: an empty message must fail cheaply
+        // instead of writing junk history rows and paying for a hallucinated
+        // pipeline.
+        empty_message: req.message.trim().is_empty(),
+    })
+}
+
+/// The terminal SSE `done` payload every chat error path emits. The
+/// documented `{session_id, mode}` shape is identical across the empty-
+/// message, unconfigured-provider, and chat-failure branches; the success
+/// branches extend it with their own fields.
+fn chat_done_event(session_id: &str, mode: ChatMode) -> Event {
+    Event::default().event("done").data(
+        serde_json::json!({
+            "session_id": session_id,
+            "mode": mode.as_str(),
+        })
+        .to_string(),
+    )
+}
+
 /// Server-side chat persistence (issue #81): upsert the session row and
 /// append the user's message. Best-effort — chat works without a DB.
 async fn persist_user_message(user: &CurrentUser, session_id: &str, message: &str) {
@@ -65,7 +119,6 @@ async fn persist_assistant_message(user: &CurrentUser, session_id: &str, content
     path = "/api/chat/send",
     tag = "chat",
     request_body = ChatRequest,
-    security(("bearerAuth" = [])),
     responses(
         (status = 200, description = "Success", content_type = "text/event-stream"),
         (status = 400, description = "Error", body = ApiError),
@@ -83,23 +136,12 @@ pub async fn chat_send(
     Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>,
     (StatusCode, Json<ApiError>),
 > {
-    let user = resolve(authenticated.as_ref());
-    crate::domains::auth::current_user::require_role_outside_personal(
-        &user,
-        "user",
-        "Viewer role is read-only — the user role (or admin) is required to send chat messages",
-    )?;
+    let prepared = prepare_chat(authenticated.as_ref(), &req)?;
+    let user = prepared.user;
+    let session_id = prepared.session_id;
+    let empty_message = prepared.empty_message;
     let message = req.message.clone();
     let context = req.context.clone();
-    let session_id = req
-        .session_id
-        .clone()
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-
-    // Boundary check before any I/O: an empty message must fail cheaply
-    // instead of writing junk history rows and paying for a hallucinated
-    // pipeline.
-    let empty_message = message.trim().is_empty();
 
     // Route before spending anything (issue #1040 P2-4): conversational
     // turns answer with one text completion; pipeline turns run the agent.
@@ -131,23 +173,13 @@ pub async fn chat_send(
             // The terminal payload keeps the documented `{session_id, mode}`
             // shape on error paths too (review wave 2 LOW-2): a client that
             // reads `mode` from `done` must not get `undefined` here.
-            yield Ok::<_, Infallible>(Event::default()
-                .event("done")
-                .data(serde_json::json!({
-                    "session_id": session_id,
-                    "mode": mode.as_str(),
-                }).to_string()));
+            yield Ok::<_, Infallible>(chat_done_event(&session_id, mode));
             return;
         }
 
         if !provider.is_usable() {
             yield Ok::<_, Infallible>(error_event(&crate::domains::workflow::handlers::ai_not_configured_error()));
-            yield Ok::<_, Infallible>(Event::default()
-                .event("done")
-                .data(serde_json::json!({
-                    "session_id": session_id,
-                    "mode": mode.as_str(),
-                }).to_string()));
+            yield Ok::<_, Infallible>(chat_done_event(&session_id, mode));
             return;
         }
 
@@ -191,12 +223,7 @@ pub async fn chat_send(
                         "CHAT_ERROR",
                         error.to_string(),
                     ).1));
-                    yield Ok::<_, Infallible>(Event::default()
-                        .event("done")
-                        .data(serde_json::json!({
-                            "session_id": session_id,
-                            "mode": mode.as_str(),
-                        }).to_string()));
+                    yield Ok::<_, Infallible>(chat_done_event(&session_id, mode));
                 }
             }
             return;
@@ -330,28 +357,20 @@ pub async fn chat_send_json(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<ChatRequest>,
 ) -> ApiResult<serde_json::Value> {
-    let user = resolve(authenticated.as_ref());
-    crate::domains::auth::current_user::require_role_outside_personal(
-        &user,
-        "user",
-        "Viewer role is read-only — the user role (or admin) is required to send chat messages",
-    )?;
-    // Boundary check before any I/O: an empty message must fail cheaply
-    // instead of writing junk history rows and paying for a hallucinated
-    // pipeline.
-    if req.message.trim().is_empty() {
+    // Shared role gate + session-id minting with the SSE route; the JSON
+    // transport reports an empty message as HTTP 400 (SSE emits an event).
+    let prepared = prepare_chat(authenticated.as_ref(), &req)?;
+    if prepared.empty_message {
         return Err(err(
             StatusCode::BAD_REQUEST,
             "EMPTY_MESSAGE",
             "Message must not be empty".into(),
         ));
     }
+    let user = prepared.user;
+    let session_id = prepared.session_id;
 
     let templates = crate::domains::workflow::handlers::top_template_names().await;
-
-    let session_id = req
-        .session_id
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
     persist_user_message(&user, &session_id, &req.message).await;
 
@@ -467,4 +486,49 @@ pub async fn list_sessions(
         vec![]
     };
     Ok(Json(sessions))
+}
+
+/// Audit batch C (R10): both chat transports prepare the request through
+/// `prepare_chat`, so session-id minting and the empty-message verdict are
+/// identical; only the transport-specific reporting differs.
+#[cfg(test)]
+mod prepare_chat_tests {
+    use super::*;
+
+    fn request(session_id: Option<&str>, message: &str) -> ChatRequest {
+        ChatRequest {
+            session_id: session_id.map(str::to_string),
+            message: message.to_string(),
+            context: None,
+            run_id: None,
+        }
+    }
+
+    #[test]
+    fn prepare_chat_shares_session_minting_and_empty_detection() {
+        // Personal mode (no roles): the viewer gate passes. `ApiError` has
+        // no Debug impl (it is a wire type), so match instead of `expect`.
+        let minted = match prepare_chat(None, &request(None, "  \n ")) {
+            Ok(prepared) => prepared,
+            Err((status, body)) => {
+                panic!("personal mode must pass, got {status}: {}", body.0.message)
+            }
+        };
+        assert!(minted.empty_message, "whitespace-only is empty");
+        assert_eq!(minted.user.id, "default");
+        assert!(
+            uuid::Uuid::parse_str(&minted.session_id).is_ok(),
+            "a missing session id is minted as a UUID: {}",
+            minted.session_id
+        );
+
+        let supplied = match prepare_chat(None, &request(Some("session-1"), "hello")) {
+            Ok(prepared) => prepared,
+            Err((status, body)) => {
+                panic!("personal mode must pass, got {status}: {}", body.0.message)
+            }
+        };
+        assert!(!supplied.empty_message);
+        assert_eq!(supplied.session_id, "session-1");
+    }
 }

@@ -14,7 +14,7 @@ use super::service;
 use super::types::*;
 use crate::domains::auth::current_user;
 use crate::domains::auth::current_user::{CurrentUser, resolve};
-use crate::domains::workflow::handlers::{ApiError, db_err, err, now_iso};
+use crate::domains::workflow::handlers::{ApiError, db_err, err, get_backend, now_iso};
 use crate::infra::db::models;
 
 type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
@@ -142,13 +142,10 @@ pub(crate) async fn require_admin(
         return Ok("local_user".into());
     }
 
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    // No backend initialized is the SHARED 503 DB_ERROR "Database not
+    // available" contract (get_backend); a storage operation failure is a
+    // 500 DB_ERROR via db_err.
+    let backend = get_backend()?;
     resolve_admin(backend.as_ref(), headers).await
 }
 
@@ -261,13 +258,7 @@ pub async fn login(
     // id == username and must never adopt a UUID-keyed managed account —
     // otherwise the shared user password could impersonate any existing
     // user (including an admin) just by naming them.
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    let backend = get_backend()?;
 
     let (session_user_id, result) = match service::authenticate(&req.username, &req.password) {
         Ok(response) => {
@@ -335,18 +326,17 @@ pub async fn login(
         }
     };
 
-    // Persist session to database so the token is actually valid.
+    // Persist session to database so the token is actually valid. A write
+    // failure is a storage operation failure — the shared 500 DB_ERROR
+    // mapping (a missing backend already answered 503 above).
     let expires = chrono::Utc::now() + chrono::Duration::hours(session_ttl_hours() as i64);
     backend
         .create_session(&session_user_id, &result.token, &expires.to_rfc3339())
         .await
         .map_err(|e| {
-            tracing::error!("DB error creating session for user {session_user_id}: {e}");
-            err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "DB_ERROR",
-                "Internal database error".into(),
-            )
+            db_err(format!(
+                "DB error creating session for user {session_user_id}: {e}"
+            ))
         })?;
 
     // A successful login resets the brute-force counter for this
@@ -469,7 +459,6 @@ pub fn logout_result(
     post,
     path = "/api/auth/logout",
     tag = "auth",
-    security(("bearerAuth" = [])),
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
     )
@@ -493,7 +482,6 @@ pub async fn logout(headers: axum::http::HeaderMap) -> ApiResult<serde_json::Val
     get,
     path = "/api/users",
     tag = "auth",
-    security(("bearerAuth" = [])),
     responses(
         (status = 200, description = "Success", body = Vec<UserResponse>),
         (status = 403, description = "Error", body = ApiError),
@@ -502,13 +490,7 @@ pub async fn logout(headers: axum::http::HeaderMap) -> ApiResult<serde_json::Val
 /// GET /api/users — admin only
 pub async fn list_users(headers: axum::http::HeaderMap) -> ApiResult<Vec<UserResponse>> {
     let _admin = require_admin(&headers).await?;
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    let backend = get_backend()?;
 
     let rows = backend
         .list_users()
@@ -535,7 +517,6 @@ pub async fn list_users(headers: axum::http::HeaderMap) -> ApiResult<Vec<UserRes
     path = "/api/users",
     tag = "auth",
     request_body = CreateUserRequest,
-    security(("bearerAuth" = [])),
     responses(
         (status = 200, description = "Success", body = UserResponse),
         (status = 403, description = "Error", body = ApiError),
@@ -551,13 +532,7 @@ pub async fn create_user(
     // login auto-provisioning.
     crate::workspace::validate_username(&req.username)
         .map_err(|e| err(StatusCode::BAD_REQUEST, "INVALID_USERNAME", format!("{e}")))?;
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    let backend = get_backend()?;
 
     let role = req.role.as_deref().unwrap_or("user");
     if !matches!(role, "admin" | "user" | "viewer") {
@@ -614,13 +589,7 @@ pub async fn delete_user(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult<serde_json::Value> {
     let _admin = require_admin(&headers).await?;
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    let backend = get_backend()?;
 
     let existing = backend
         .get_user_by_id(&id)
@@ -844,20 +813,14 @@ async fn oauth_callback_inner(
     // The user row MUST exist before the session is persisted: two provider
     // accounts can share a display name, and a silently skipped insert left
     // the session pointing at a nonexistent user (every request 401'd).
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    let backend = get_backend()?;
     let oauth_user_id = format!("oauth:{provider}:{}", result.provider_user_id);
     let oauth_username = format!("{provider}:{}", result.username);
     let fallback_username = format!("{provider}:{}", result.provider_user_id);
     let stored_username = backend
         .ensure_oauth_user(&oauth_user_id, &oauth_username, &fallback_username)
         .await
-        .map_err(|e| err(StatusCode::SERVICE_UNAVAILABLE, "DB_ERROR", e))?;
+        .map_err(|e| db_err(format!("DB error ensuring OAuth user row: {e}")))?;
     if stored_username != oauth_username {
         // Display name was taken — the row carries the unique fallback and
         // the response field stays the provider display name (display only).
@@ -872,32 +835,17 @@ async fn oauth_callback_inner(
     let expires = chrono::Utc::now() + chrono::Duration::hours(session_ttl_hours() as i64);
     // Same contract as login: a session that cannot be persisted must not
     // come back as 200 + a dead token — every subsequent request would 401
-    // with no hint the server was at fault. Answer 503 so the client knows
-    // the callback failed server-side.
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        tracing::error!(
-            "Failed to persist OAuth session for user '{}': database backend unavailable",
-            result.username
-        );
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    // with no hint the server was at fault. The shared storage-failure
+    // mapping answers 500 DB_ERROR (the missing-backend case already
+    // answered 503 above).
     backend
         .create_session(&oauth_user_id, &result.token, &expires.to_rfc3339())
         .await
         .map_err(|e| {
-            tracing::error!(
+            db_err(format!(
                 "Failed to persist OAuth session for user '{}': {e}",
                 result.username
-            );
-            err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "DB_ERROR",
-                "Internal database error".into(),
-            )
+            ))
         })?;
 
     // Same handler-owned REQUIRED row as the password login (WEB-15 /
@@ -1028,13 +976,7 @@ pub async fn create_api_key(
             "name must be 1-64 characters".into(),
         ));
     }
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal database error".into(),
-        )
-    })?;
+    let backend = get_backend()?;
     let plaintext = format!("oxo_{}", uuid::Uuid::new_v4().simple());
     let id = uuid::Uuid::new_v4().to_string();
     let now = now_iso();
@@ -1075,13 +1017,7 @@ pub async fn list_api_keys(
     authenticated: Option<axum::Extension<crate::domains::auth::current_user::CurrentUser>>,
 ) -> ApiResult<Vec<serde_json::Value>> {
     let user = crate::domains::auth::current_user::resolve(authenticated.as_ref());
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal database error".to_string(),
-        )
-    })?;
+    let backend = get_backend()?;
     let rows = backend
         .list_api_keys(&user.id)
         .await
@@ -1115,13 +1051,7 @@ pub async fn revoke_api_key(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult<serde_json::Value> {
     let user = crate::domains::auth::current_user::resolve(authenticated.as_ref());
-    let backend = crate::infra::db::global_backend().ok_or_else(|| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DB_ERROR",
-            "Internal database error".to_string(),
-        )
-    })?;
+    let backend = get_backend()?;
     let revoked = backend
         .revoke_api_key(&id, &user.id)
         .await

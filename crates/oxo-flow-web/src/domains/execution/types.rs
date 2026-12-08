@@ -911,4 +911,81 @@ mod tests {
         let back: RetryResponse = serde_json::from_str(&json).unwrap();
         assert!(back.note.is_some());
     }
+
+    /// Pin the run-DAG wire contract (`GET /api/runs/{id}/dag-status`). It
+    /// is DELIBERATELY not the workflow-DAG schema
+    /// (`workflow::types::DagJsonResponse`, pinned in that module): run
+    /// nodes carry execution status/timing/tails, edges are
+    /// `{source,target}`, and metrics count run states. Sharing one struct
+    /// would change the JSON both endpoints serve, so only the leaf string
+    /// lists are common and not worth a wrapper. This test freezes the
+    /// execution side.
+    #[test]
+    fn run_dag_status_wire_shape_is_pinned() {
+        let response = DagStatusResponse {
+            nodes: vec![DagNode {
+                id: "align".into(),
+                label: "align".into(),
+                status: "failed".into(),
+                color: "#f00".into(),
+                started_at: Some("2026-12-08T00:00:00Z".into()),
+                duration_ms: Some(1200),
+                exit_code: Some(1),
+                stderr_tail: Some("boom".into()),
+                stdout_tail: None,
+                environment: Some("conda".into()),
+            }],
+            edges: vec![DagEdge {
+                source: "trim".into(),
+                target: "align".into(),
+            }],
+            parallel_groups: vec![vec!["trim".into()]],
+            critical_path: vec!["trim".into(), "align".into()],
+            metrics: DagMetrics {
+                total_nodes: 2,
+                completed_nodes: 1,
+                failed_nodes: 1,
+                running_nodes: 0,
+                pending_nodes: 0,
+                skipped_nodes: 0,
+                cancelled_nodes: 0,
+                eta_ms: None,
+            },
+        };
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            value["nodes"][0],
+            serde_json::json!({
+                "id": "align",
+                "label": "align",
+                "status": "failed",
+                "color": "#f00",
+                "started_at": "2026-12-08T00:00:00Z",
+                "duration_ms": 1200,
+                "exit_code": 1,
+                "stderr_tail": "boom",
+                "environment": "conda",
+            }),
+            "run DAG node keys are a client contract (stdout_tail omitted when None): {value}"
+        );
+        assert_eq!(
+            value["edges"][0],
+            serde_json::json!({"source": "trim", "target": "align"}),
+            "run DAG edges use source/target: {value}"
+        );
+        assert_eq!(
+            value["metrics"],
+            serde_json::json!({
+                "total_nodes": 2,
+                "completed_nodes": 1,
+                "failed_nodes": 1,
+                "running_nodes": 0,
+                "pending_nodes": 0,
+                "skipped_nodes": 0,
+                "cancelled_nodes": 0,
+                "eta_ms": null,
+            }),
+            "run DAG metrics count execution states: {value}"
+        );
+    }
 }
