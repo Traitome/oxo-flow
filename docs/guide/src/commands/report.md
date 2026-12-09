@@ -315,17 +315,18 @@ run/resume pair to prove module content did not drift.
 The report system does **not** generate clinical data: no variant tables,
 no biomarker summaries, no compliance audit records are produced. The
 `clinical-compliance` section is a *static capability statement* — it
-records the run's auditable evidence and states the reporting scope
-explicitly (what is and is not generated). It only appears for explicitly
-clinical-domain workflows or when listed in `[report].sections`; it is
-never shown for generic workflows.
+points to the run's auditable-evidence sections and states the reporting
+scope explicitly (what is and is not generated). It only appears for
+explicitly clinical-domain workflows or when listed in `[report].sections`;
+it is never shown for generic workflows.
 
-### ACMG/AMP Variant Classification (not generated)
+### ACMG/AMP and AMP/ASCO/CAP Variant Classification (not generated)
 
 **ACMG** (American College of Medical Genetics and Genomics) and **AMP**
-(Association for Molecular Pathology) jointly published guidelines for the
-interpretation of sequence variants. These guidelines define a five-tier
-classification system:
+(Association for Molecular Pathology) published germline interpretation
+guidelines; **AMP/ASCO/CAP** published the related somatic tier system.
+They are distinct frameworks — the table below is the common combined
+shorthand, shown for context only:
 
 | Tier | Classification | Clinical Meaning |
 |------|---------------|-----------------|
@@ -338,9 +339,10 @@ classification system:
 oxo-flow does **not** implement a variant-classification model: there is
 no `VariantClassification` type, and the report does not classify,
 interpret, or annotate variants. The table above documents the external
-ACMG/AMP framework for context only. Producing these classifications is
-out of scope for a workflow engine and would require a separate
-interpretation tool plus a clinical evidence and governance program.
+classification frameworks for context only. Producing these
+classifications is out of scope for a workflow engine and would require a
+separate interpretation tool plus a clinical evidence and governance
+program.
 
 The `clinical-compliance` section therefore reports only auditable
 evidence that actually exists — provenance (engine version, workflow
