@@ -88,8 +88,10 @@ mechanisms:
 - **Execution metadata** — Per-rule benchmark records capture wall time,
   and checkpoints track rule completion status and exit codes.
 - **System information** — The oxo-flow version, the workflow file's
-  checksum, OS/architecture, and the executing hostname (recorded at run
-  start) are shown in the report's provenance section.
+  checksum, OS/architecture, and the executing hostname are captured: the
+  Environment section reports the platform, and the Provenance section reports
+  the host from the pass that executed the work (an all-skipped resume
+  preserves the original host).
 
 The checkpoint (`CheckpointState`) captures output checksums (`checksums`,
 written under `--provenance`), the per-key config snapshot, per-rule

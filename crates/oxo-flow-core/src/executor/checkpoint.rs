@@ -953,10 +953,12 @@ pub struct CheckpointState {
     /// workflow is not inside a git repository or git is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_git_dirty: Option<bool>,
-    /// Host name recorded at run start (issue #1562), so a report/checkpoint
-    /// is attributable to the machine that executed it. Best-effort from
-    /// `$HOSTNAME`/`$COMPUTERNAME`, falling back to the OS-reported name;
-    /// `None` in legacy checkpoints and when no name is available.
+    /// Host name of the pass that executed this checkpoint's work (issue
+    /// #1562), so a report is attributable to a machine. The first pass
+    /// records it; a later pass that runs work updates it; an all-skipped
+    /// pass preserves it. Best-effort from `$HOSTNAME`/`$COMPUTERNAME`,
+    /// falling back to the OS-reported name; `None` in legacy checkpoints and
+    /// when no name is available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
     /// Canonical digest of the executed metadata contract (issue #1368):
@@ -1732,9 +1734,17 @@ impl CheckpointState {
         self.workflow_git_dirty = Some(dirty);
     }
 
-    /// Record the executing host's name at run start (issue #1562).
-    pub fn set_hostname(&mut self, hostname: String) {
-        self.hostname = Some(hostname);
+    /// Record the execution host for a pass (issue #1562).
+    ///
+    /// The FIRST pass records it. A later pass that actually executed work
+    /// overwrites it (a resume on another machine is attributable to that
+    /// machine). A no-op pass — every rule skipped as already complete —
+    /// preserves the existing value, so re-reading a finished checkpoint on
+    /// a different host never rewrites its provenance.
+    pub fn record_execution_host(&mut self, hostname: String, executed_work: bool) {
+        if self.hostname.is_none() || executed_work {
+            self.hostname = Some(hostname);
+        }
     }
 
     /// Record resolved include provenance (issue #899): one `repo@ref path`
@@ -3835,6 +3845,21 @@ mod tests {
     use crate::storage::{RemoteStat, StorageBackend, StoragePath, StorageResolver, StorageScheme};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn execution_host_records_first_pass_and_only_updates_when_work_runs() {
+        // Issue #1562: an all-skipped resume on another machine must not
+        // rewrite the host that actually produced the checkpoint.
+        let mut ck = CheckpointState::new();
+        ck.record_execution_host("host-a".into(), false);
+        assert_eq!(ck.hostname.as_deref(), Some("host-a"));
+        // No-op pass (nothing executed): preserve the origin.
+        ck.record_execution_host("host-b".into(), false);
+        assert_eq!(ck.hostname.as_deref(), Some("host-a"));
+        // A pass that executed work on another host takes attribution.
+        ck.record_execution_host("host-b".into(), true);
+        assert_eq!(ck.hostname.as_deref(), Some("host-b"));
+    }
 
     /// The no-follow loader refuses a terminal symlink; the default loader
     /// keeps the CLI's historical following semantics (issue #1520 third

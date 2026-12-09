@@ -150,15 +150,21 @@ or WDL.
   over-capacity rule runs alone), or declare a `[resource_groups]` pool and
   consume it through `resources.groups`. A cluster profile consumes the
   declaration itself and ignores the local cap with a warning.
-- **Local GPU enforcement is capacity-level, not device management** — even
-  with `--max-gpus`, the engine does **not** enumerate GPUs, assign a
-  specific device to a rule, set `CUDA_VISIBLE_DEVICES`, or isolate device
-  memory/compute; every rule sees whatever devices the host exposes. Device
-  enumeration and assignment were researched and are not reliably uniform
-  across vendors and operating systems (NVML is NVIDIA-only; AMD/Intel expose
-  CLI/sysfs interfaces; Apple provides no visibility environment), so they
-  are deliberately not implemented. `environment.gpus` is a separate docker
-  `--gpus` passthrough and is not counted as scheduling demand.
+- **Local GPU enforcement is capacity-level with best-effort device pinning** —
+  even with `--max-gpus`, the engine does **not** enumerate the host GPU
+  inventory. A reservation instead assigns the lowest free logical indices
+  (`0..N-1`) and exports `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` to the
+  rule shell and its `pre_exec` hook; a rule's explicit `envvars` for those
+  keys win. The pinning reaches host-process backends and
+  Singularity/Apptainer (which inherit the host environment), but not the
+  inside of a Docker container (the Docker client does not forward the
+  variables; `environment.gpus` is the Docker-only `--gpus` passthrough and is
+  not counted as scheduling demand). This is pinning, not isolation: the
+  engine still does not partition device memory/compute or hide devices from
+  a tool that ignores the visibility variables. Full enumeration remains
+  deliberately out of scope because it is not reliably uniform across vendors
+  and operating systems (NVML is NVIDIA-only; AMD/Intel expose CLI/sysfs
+  interfaces; Apple provides no visibility environment).
 - **Local GPU capacity is per run, not host-wide** — the pool is
   process-local: two independent `oxo-flow run` invocations on the same host
   do not coordinate their GPU reservations. A host-wide guarantee would

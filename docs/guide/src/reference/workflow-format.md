@@ -1345,9 +1345,9 @@ A GPU declaration has three distinct meanings, and they must not be confused:
    indices (`0..N-1`) via `CUDA_VISIBLE_DEVICES` and `HIP_VISIBLE_DEVICES`;
    a rule's explicit `envvars` entries for those keys win. Pinning covers
    host-process backends (`system`, `conda`, `mamba`, `pixi`, `venv`,
-   `modules`); container runtimes use their own GPU flags, so the variables
-   reach the docker/singularity client but are not injected into the
-   container.
+   `modules`) and Singularity/Apptainer, which inherits the host environment
+   into the container. Docker does not forward the variables; its own
+   `environment.gpus` flag controls device exposure there.
    Unset or `0` disables the pool (the historical metadata-only behavior),
    and an explicit `--max-gpus 0` overrides a set env; a non-numeric or
    negative `OXO_FLOW_MAX_GPUS` is a hard error on the local path. The pool

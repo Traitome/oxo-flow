@@ -269,6 +269,16 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
         skipped: ctx.skipped_count,
     });
 
+    // Attribute the pass to the host that actually executed work (issue
+    // #1562). An all-skipped pass preserves the checkpoint's origin host, so
+    // reading/resuming a finished run elsewhere never rewrites its
+    // provenance.
+    if ctx.success_count + ctx.fail_count + ctx.non_required_fail_count > 0 {
+        ctx.checkpoint
+            .record_execution_host(oxo_flow_core::executor::process::hostname(), true);
+        ctx.checkpoint.mark_dirty();
+    }
+
     // Final checkpoint flush (issue #1520 OPT-03 stage 2): terminal records
     // buffer in memory under the debounced-save protocol, so the run's LAST
     // durable write happens here — before the report snapshot reads the

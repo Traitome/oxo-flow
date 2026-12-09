@@ -52,7 +52,7 @@ keys matching nothing declared keep the literal spelling.
 | `--timeout` | — | `0` (disabled) | Timeout per job in seconds, or a duration like `1h`/`30m` |
 | `--max-threads` | — | `0` (auto-detect) | Maximum CPU threads available for execution. A workflow `[resource_budget] max_threads` caps the effective value (see [Resource budgets](../how-to/resource-tuning.md#resource-budgets)) |
 | `--max-memory` | — | `0` (auto-detect) | Maximum memory in MB available for execution. Auto-detect is cgroup-aware on Linux (clamped to the tightest `memory.max` — see [Notes](#notes)); a workflow `[resource_budget] max_memory` also caps the effective value. Set it explicitly (e.g. `--max-memory 430000 --retry 2`) when the clamp misreads a deliberately generous slice |
-| `--max-gpus` | — | absent (unset) | Maximum GPU units concurrently held by running rules on the **local** scheduler. Absent: `OXO_FLOW_MAX_GPUS` applies (unset/`0` = GPU stays metadata — the historical behavior, with the local-executor warning). `0` forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is `max(resources.gpu, resources.gpu_spec.count)`, its reservation is `min(demand, N)`, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — `run --profile` ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. With the pool enabled, each running GPU rule on a host-process backend is assigned distinct device indices and gets `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` (a rule's explicit `envvars` for those keys win); container runtimes use their own GPU flags. This is device pinning, not memory/compute isolation, and `environment.gpus` is a separate docker passthrough (see [Local GPU capacity](#local-gpu-capacity)) |
+| `--max-gpus` | — | absent (unset) | Maximum GPU units concurrently held by running rules on the **local** scheduler. Absent: `OXO_FLOW_MAX_GPUS` applies (unset/`0` = GPU stays metadata — the historical behavior, with the local-executor warning). `0` forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is `max(resources.gpu, resources.gpu_spec.count)`, its reservation is `min(demand, N)`, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — `run --profile` ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. With the pool enabled, each running GPU rule is pinned to distinct logical device indices via `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` (a rule's explicit `envvars` for those keys win); this reaches host-process backends and Singularity/Apptainer, while Docker does not forward the variables and relies on its own `environment.gpus` flag. This is device pinning, not memory/compute isolation (see [Local GPU capacity](#local-gpu-capacity)) |
 | `--skip-env-setup` | — | — | Skip environment setup (assume environments are ready) |
 | `--skip-ref-build` | — | — | Skip automatic reference/index building (assume pre-built) |
 | `--cache-dir` | — | — | Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run `cache_max_age_days` aging sweep warns and points at `oxo-flow env gc`, which reclaims the shared env store (`OXO_FLOW_ENV_STORE`) — not this directory |
@@ -401,9 +401,12 @@ that cannot produce output.
 A target may also be a **declared output artifact**: `-t results/x.txt`
 resolves to the rule that declares that exact output, then runs it and
 its upstream closure (the inverse-design form of principle 4). Matching
-is exact against declared `output` strings — a concrete path produced by
-a wildcard template (`out/{sample}.txt`) is not reverse-matched, so name
-the rule or the exact declared string in that case.
+is exact against the instantiated plan's declared `output` strings: a
+concrete expanded path (`-t out/S1.txt` for a rule declaring
+`out/{sample}.txt` with `sample = "S1"`) resolves to its producer, while
+the unexpanded template itself (`-t 'out/{sample}.txt'`) does not. Name the
+rule when several instances share a template, or pass one concrete instance
+path.
 
 The same when-aware closure applies to **full runs** (no `--target`) and
 `--module` runs: a consumer left without any surviving producer of an
@@ -494,9 +497,10 @@ OXO_FLOW_MAX_GPUS=2 oxo-flow run pipeline.oxoflow
   engine does not partition device memory or compute, and a tool that ignores
   the visibility variables still sees every exposed device.
   Pinning applies to host-process backends (`system`, `conda`, `mamba`,
-  `pixi`, `venv`, `modules`); container runtimes use their own GPU flags
-  (`environment.gpus` / the backend directive), so the variables are exported
-  to the docker/singularity client but not injected into the container.
+  `pixi`, `venv`, `modules`) and reaches Singularity/Apptainer containers,
+  which inherit the host environment. Docker does not forward the variables
+  into the container; its own `environment.gpus` flag controls device
+  exposure and is not counted as scheduling demand.
 - **Demand and reservation.** A rule's demand is
   `max(resources.gpu, resources.gpu_spec.count)` — the two fields are
   alternative spellings of the same requirement, never summed. Its

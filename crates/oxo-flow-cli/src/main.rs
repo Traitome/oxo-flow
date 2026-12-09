@@ -173,7 +173,8 @@ pub enum Commands {
             value_name = "N",
             help = "Maximum local GPU units concurrently held by running rules. Absent: OXO_FLOW_MAX_GPUS applies \
                     (unset = GPU is metadata). Pass 0 to force enforcement off even when the env is set. \
-                    Capacity-level only — no device assignment; cluster runs ignore it"
+                    Capacity plus best-effort device pinning via CUDA_VISIBLE_DEVICES/HIP_VISIBLE_DEVICES; \
+                    cluster runs ignore it"
         )]
         max_gpus: Option<u32>,
         #[arg(long, help = "Skip environment setup (assume environments are ready)")]

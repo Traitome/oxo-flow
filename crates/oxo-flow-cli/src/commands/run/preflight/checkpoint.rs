@@ -197,9 +197,11 @@ pub(crate) async fn reconcile_checkpoint(
             ck.set_workflow_git_dirty(dirty);
         }
         // Record the executing host (issue #1562) so the report/checkpoint is
-        // attributable. Best-effort: an environment with no host name records
-        // the `unknown` sentinel rather than inventing one.
-        ck.set_hostname(oxo_flow_core::executor::process::hostname());
+        // attributable. This pass has not executed anything yet, so the
+        // helper only fills an ABSENT value; completion overwrites it when
+        // work actually ran, and an all-skipped resume preserves the origin
+        // host instead of misattributing it to the current machine.
+        ck.record_execution_host(oxo_flow_core::executor::process::hostname(), false);
         // Record the canonical metadata-contract digest (issue #1368): which
         // typed metadata table this run actually consumed. `None` for a
         // workflow with no metadata table and no schema.

@@ -1040,13 +1040,14 @@
             "### Local GPU capacity",
             "max(resources.gpu, resources.gpu_spec.count)",
             "environment.gpus",
-            "does **not** enumerate GPUs"
+            "does **not** enumerate physical GPUs"
           ]
         },
         {
           "path": "LIMITATIONS.md",
           "contains": [
-            "Local GPU enforcement is capacity-level, not device management",
+            "Local GPU enforcement is capacity-level with best-effort device pinning",
+            "CUDA_VISIBLE_DEVICES",
             "Local GPU capacity is per run, not host-wide"
           ]
         },

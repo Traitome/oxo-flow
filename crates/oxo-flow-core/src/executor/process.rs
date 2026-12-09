@@ -416,7 +416,9 @@ pub struct ExecutorConfig {
     /// concurrently running rules. A rule's demand is
     /// `max(resources.gpu, resources.gpu_spec.count)` and its reservation is
     /// `min(demand, n)` — an over-capacity rule reserves the whole pool and
-    /// runs alone. Capacity only: no device assignment or isolation.
+    /// runs alone. A reservation also pins the lowest free logical device
+    /// indices through `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES`; this is
+    /// pinning, not device-memory/compute isolation.
     pub max_gpus: Option<u32>,
     /// Workflow `[resource_budget] max_threads` cap (issue #1080 R2).
     /// Unlike `max_threads` (an explicit CLI ceiling that may deliberately
@@ -3205,10 +3207,11 @@ impl LocalExecutor {
         // not all land on device 0. A rule's explicit envvars win; no pool
         // or no GPU request leaves the environment untouched (historical
         // behavior). Local-only by construction — cluster backends render
-        // their own GPU directives — and effective for host-process
-        // backends: a container runtime's client sees these variables but
-        // does not forward them into the container (it uses its own GPU
-        // flags, e.g. `environment.gpus`).
+        // their own GPU directives. Host-process backends and
+        // singularity/apptainer (which inherits the host environment) see
+        // the pinning. Docker's client inherits but does not forward the
+        // variables into the container (docker uses its own GPU flags, e.g.
+        // `environment.gpus`).
         let gpu_envs: Vec<(String, String)> = self
             .resource_pool
             .lock()
