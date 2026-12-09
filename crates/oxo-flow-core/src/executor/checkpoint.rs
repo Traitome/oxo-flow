@@ -954,11 +954,12 @@ pub struct CheckpointState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_git_dirty: Option<bool>,
     /// Host name of the pass that executed this checkpoint's work (issue
-    /// #1562), so a report is attributable to a machine. The first pass
-    /// records it; a later pass that runs work updates it; an all-skipped
-    /// pass preserves it. Best-effort from `$HOSTNAME`/`$COMPUTERNAME`,
-    /// falling back to the OS-reported name; `None` in legacy checkpoints and
-    /// when no name is available.
+    /// #1562), so a report is attributable to a machine. A pass records it
+    /// only at terminal finalization after observing execution (completed,
+    /// failed, or interrupted rules); an all-skipped pass preserves the
+    /// existing value, and a legacy checkpoint with no recorded execution
+    /// stays `None`. Best-effort from `$HOSTNAME`/`$COMPUTERNAME`, falling
+    /// back to the OS-reported name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
     /// Canonical digest of the executed metadata contract (issue #1368):
@@ -1736,15 +1737,12 @@ impl CheckpointState {
 
     /// Record the execution host for a pass (issue #1562).
     ///
-    /// The FIRST pass records it. A later pass that actually executed work
-    /// overwrites it (a resume on another machine is attributable to that
-    /// machine). A no-op pass — every rule skipped as already complete —
-    /// preserves the existing value, so re-reading a finished checkpoint on
-    /// a different host never rewrites its provenance.
-    pub fn record_execution_host(&mut self, hostname: String, executed_work: bool) {
-        if self.hostname.is_none() || executed_work {
-            self.hostname = Some(hostname);
-        }
+    /// Callers must only invoke this after observing execution in the pass
+    /// (a completed, failed, or interrupted rule). An all-skipped pass never
+    /// calls it, so re-reading a finished checkpoint on a different host
+    /// preserves the machine that actually produced the work.
+    pub fn record_execution_host(&mut self, hostname: String) {
+        self.hostname = Some(hostname);
     }
 
     /// Record resolved include provenance (issue #899): one `repo@ref path`
@@ -3847,17 +3845,16 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn execution_host_records_first_pass_and_only_updates_when_work_runs() {
-        // Issue #1562: an all-skipped resume on another machine must not
-        // rewrite the host that actually produced the checkpoint.
+    fn execution_host_is_recorded_only_when_execution_is_observed() {
+        // Issue #1562: a legacy checkpoint starts with no host; the terminal
+        // finalization of a pass that executed work records the machine.
+        // No-op passes never call this method, so they cannot fabricate one.
         let mut ck = CheckpointState::new();
-        ck.record_execution_host("host-a".into(), false);
+        assert_eq!(ck.hostname, None);
+        ck.record_execution_host("host-a".into());
         assert_eq!(ck.hostname.as_deref(), Some("host-a"));
-        // No-op pass (nothing executed): preserve the origin.
-        ck.record_execution_host("host-b".into(), false);
-        assert_eq!(ck.hostname.as_deref(), Some("host-a"));
-        // A pass that executed work on another host takes attribution.
-        ck.record_execution_host("host-b".into(), true);
+        // A later pass that executes work takes attribution.
+        ck.record_execution_host("host-b".into());
         assert_eq!(ck.hostname.as_deref(), Some("host-b"));
     }
 

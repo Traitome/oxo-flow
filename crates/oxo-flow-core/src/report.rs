@@ -4297,7 +4297,7 @@ shell = "echo hi"
         // it. A legacy checkpoint without the field stays honest (no row).
         let config = workflow_config("[[rules]]\nname = \"r\"\nshell = \"true\"\n");
         let mut ck = fixture_checkpoint();
-        ck.record_execution_host("node-7".into(), false);
+        ck.record_execution_host("node-7".into());
         let ctx = ctx_for(&config, Some(&ck), None);
         let prov = ProvenanceGenerator
             .generate(&ctx)

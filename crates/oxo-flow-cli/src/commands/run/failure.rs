@@ -58,6 +58,13 @@ pub(crate) async fn handle_run_failure_abort(
     status: JobStatus,
     ctx: AbortContext<'_>,
 ) -> anyhow::Result<()> {
+    // A rule just failed, so this pass definitely executed work on this
+    // host: attribute it before any abort-path save, including the AI
+    // recovery rerun and its early success return (issue #1562).
+    {
+        let mut ck = ctx.checkpoint.lock().await;
+        record_executing_host(&mut ck);
+    }
     // Kill in-flight rule processes before cancelling their tasks —
     // `abort_all()` alone orphans the OS children, which keep
     // consuming the machine after the run exits (issue #131).

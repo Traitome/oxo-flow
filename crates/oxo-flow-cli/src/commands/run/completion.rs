@@ -274,9 +274,7 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
     // reading/resuming a finished run elsewhere never rewrites its
     // provenance.
     if ctx.success_count + ctx.fail_count + ctx.non_required_fail_count > 0 {
-        ctx.checkpoint
-            .record_execution_host(oxo_flow_core::executor::process::hostname(), true);
-        ctx.checkpoint.mark_dirty();
+        record_executing_host(ctx.checkpoint);
     }
 
     // Final checkpoint flush (issue #1520 OPT-03 stage 2): terminal records
