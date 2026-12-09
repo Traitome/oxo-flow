@@ -82,30 +82,30 @@ against code, users, and domain truth sets.
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│                    oxo-flow CLI                       │
+│                     oxo-flow CLI                     │
 │  (run | dry-run | validate | graph | report | env |  │
-│   export | serve | init | status | clean | config)  │
+│   export | serve | init | status | clean | config)   │
 ├──────────────────────────────────────────────────────┤
-│                   oxo-flow Web                        │
+│                     oxo-flow Web                     │
 │  (REST API + Web UI for visual workflow editing,     │
-│   monitoring, report viewing)                         │
+│   monitoring, report viewing)                        │
 ├──────────────────────────────────────────────────────┤
-│                 oxo-flow Core Library                 │
-│  ┌─────────┐ ┌──────────┐ ┌───────────────┐         │
-│  │   DAG   │ │ Executor │ │  Environment  │         │
-│  │ Engine  │ │ (local/  │ │  Manager      │         │
-│  │         │ │ cluster/ │ │ (conda/pixi/  │         │
-│  │         │ │ cloud)   │ │ docker/sing.) │         │
-│  └─────────┘ └──────────┘ └───────────────┘         │
-│  ┌─────────┐ ┌──────────┐ ┌───────────────┐         │
-│  │Wildcard │ │Scheduler │ │   Reporter    │         │
-│  │ Engine  │ │(resource │ │  (HTML/JSON   │         │
-│  │         │ │ aware)   │ │   JSON)       │         │
-│  └─────────┘ └──────────┘ └───────────────┘         │
-│  ┌─────────┐ ┌──────────┐ ┌───────────────┐         │
-│  │ Config  │ │Container │ │    Rule       │         │
-│  │ Parser  │ │ Packager │ │  Definitions  │         │
-│  └─────────┘ └──────────┘ └───────────────┘         │
+│                oxo-flow Core Library                 │
+│  ┌──────────┐ ┌───────────┐ ┌───────────────┐        │
+│  │   DAG    │ │ Executor  │ │  Environment  │        │
+│  │  Engine  │ │  (local/  │ │    Manager    │        │
+│  │          │ │ cluster/  │ │ (conda/pixi/  │        │
+│  │          │ │  cloud)   │ │ docker/sing.) │        │
+│  └──────────┘ └───────────┘ └───────────────┘        │
+│  ┌──────────┐ ┌───────────┐ ┌───────────────┐        │
+│  │ Wildcard │ │ Scheduler │ │   Reporter    │        │
+│  │  Engine  │ │ (resource │ │  (HTML/JSON)  │        │
+│  │          │ │  aware)   │ │               │        │
+│  └──────────┘ └───────────┘ └───────────────┘        │
+│  ┌──────────┐ ┌───────────┐ ┌───────────────┐        │
+│  │  Config  │ │ Container │ │     Rule      │        │
+│  │  Parser  │ │ Packager  │ │  Definitions  │        │
+│  └──────────┘ └───────────┘ └───────────────┘        │
 └──────────────────────────────────────────────────────┘
 ```
 
