@@ -88,10 +88,13 @@ or WDL.
   declarations, not an execution contract: the engine's runtime semantics
   (environment allowlist, scratch cwd, `pipefail`) are not carried, and
   there is **no CWL import** — CWL is write-only for oxo-flow.
-- **No built-in cloud object storage streaming** — oxo-flow supports
-  `s3://` and `gs://` URIs via feature flags (`s3-storage`, `gcs-storage`),
-  but data is fully downloaded before execution rather than streamed.
-  Streaming support is on the roadmap.
+- **Object storage streaming is opt-in and not yet proven on WAN or
+  multi-node paths** — oxo-flow supports `s3://` and `gs://` URIs via
+  feature flags (`s3-storage`, `gcs-storage`); exact object inputs stream
+  through a FIFO when the rule sets `pipe = true`, while the default is
+  eager download. Globs and directory references are rejected for
+  streaming, and the verified campaign covers a single-host S3-compatible
+  store, not GCS/Azure, WAN links, or multi-node execution.
 - **No HIPAA/GDPR de-identification tools** — PHI handling and data
   de-identification must be managed by the user or external tools.
 - **PDF export requires an external renderer** — `oxo-flow report -f pdf`
