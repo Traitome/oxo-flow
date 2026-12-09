@@ -3199,6 +3199,28 @@ impl LocalExecutor {
         }
         // check_resources waits for availability AND reserves atomically.
         self.check_resources(&rule).await?;
+        // Distinct GPU device assignment (issue #1562): when a capacity pool
+        // is enabled, `reserve` assigned this rule its own device indices.
+        // Expose them to the shell (and hooks) so concurrent GPU rules do
+        // not all land on device 0. A rule's explicit envvars win; no pool
+        // or no GPU request leaves the environment untouched (historical
+        // behavior). Local-only by construction — cluster backends render
+        // their own GPU directives — and effective for host-process
+        // backends: a container runtime's client sees these variables but
+        // does not forward them into the container (it uses its own GPU
+        // flags, e.g. `environment.gpus`).
+        let gpu_envs: Vec<(String, String)> = self
+            .resource_pool
+            .lock()
+            .await
+            .gpu_devices_for(&rule.name)
+            .map(|devices| gpu_visibility_envs(&devices))
+            .unwrap_or_default();
+        for (key, value) in &gpu_envs {
+            if !rule.envvars.contains_key(key) {
+                rule_envs.insert(key.clone(), value.clone());
+            }
+        }
         // Resource pool (and any env setup) no longer parks us: this is
         // the execution start `started_at` refers to, so `duration_ms`
         // measures execution wall time rather than enqueue→completion
@@ -3277,6 +3299,13 @@ impl LocalExecutor {
             let mut pre_envs = rule.envvars.clone();
             for (var, value) in &pre_sensitive_envs {
                 pre_envs.insert(var.clone(), value.clone());
+            }
+            // GPU rules get the same device pinning as the main shell
+            // (issue #1562); an explicit envvars entry still wins.
+            for (key, value) in &gpu_envs {
+                if !rule.envvars.contains_key(key) {
+                    pre_envs.insert(key.clone(), value.clone());
+                }
             }
             // pre_exec runs with the same scratch routing as the rule shell
             // itself (issue #907): a hook that stages temp files must land
@@ -5344,6 +5373,24 @@ pub fn insert_tmpdir_vars(envs: &mut HashMap<String, String>, tmp_dir: Option<&s
     }
 }
 
+/// Environment variables that pin a rule shell/hook to assigned GPU devices
+/// on the local executor (issue #1562): NVIDIA reads `CUDA_VISIBLE_DEVICES`,
+/// ROCm/HIP reads `HIP_VISIBLE_DEVICES`. Empty when no devices were assigned.
+pub(crate) fn gpu_visibility_envs(devices: &[u32]) -> Vec<(String, String)> {
+    if devices.is_empty() {
+        return Vec::new();
+    }
+    let list = devices
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    vec![
+        ("CUDA_VISIBLE_DEVICES".to_string(), list.clone()),
+        ("HIP_VISIBLE_DEVICES".to_string(), list),
+    ]
+}
+
 async fn run_hook(
     cmd: &str,
     rule: &Rule,
@@ -6795,15 +6842,43 @@ fn strip_quotes(s: &str) -> Option<String> {
 }
 
 pub fn hostname() -> String {
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "unknown".to_string())
+    for var in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(value) = std::env::var(var)
+            && !value.is_empty()
+        {
+            return value;
+        }
+    }
+    // macOS shells and some minimal environments export neither variable,
+    // so fall back to the OS-reported name. Best-effort: a failed probe keeps
+    // the explicit `unknown` sentinel rather than inventing a host.
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rule::{EnvironmentSpec, Resources};
+
+    #[test]
+    fn gpu_visibility_envs_pin_cuda_and_hip_device_lists() {
+        // Issue #1562: an assigned device set is exported to both the NVIDIA
+        // and ROCm visibility variables; no assignment is a no-op.
+        assert!(gpu_visibility_envs(&[]).is_empty());
+        assert_eq!(
+            gpu_visibility_envs(&[0, 2]),
+            vec![
+                ("CUDA_VISIBLE_DEVICES".to_string(), "0,2".to_string()),
+                ("HIP_VISIBLE_DEVICES".to_string(), "0,2".to_string()),
+            ]
+        );
+    }
 
     /// A writer-less FIFO left behind by a killed run (issue #695's
     /// `tmp.fifo.read*` shape) must not hang the when-atom readers — they

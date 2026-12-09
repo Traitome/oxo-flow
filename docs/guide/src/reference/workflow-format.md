@@ -1341,6 +1341,13 @@ A GPU declaration has three distinct meanings, and they must not be confused:
    spellings, never summed — and its reservation is `min(demand, N)`. A rule
    whose demand exceeds `N` reserves the whole pool and runs alone. Release
    credits the stored reservation on success, failure, and cancellation.
+   On reservation, the rule is pinned to the lowest free logical device
+   indices (`0..N-1`) via `CUDA_VISIBLE_DEVICES` and `HIP_VISIBLE_DEVICES`;
+   a rule's explicit `envvars` entries for those keys win. Pinning covers
+   host-process backends (`system`, `conda`, `mamba`, `pixi`, `venv`,
+   `modules`); container runtimes use their own GPU flags, so the variables
+   reach the docker/singularity client but are not injected into the
+   container.
    Unset or `0` disables the pool (the historical metadata-only behavior),
    and an explicit `--max-gpus 0` overrides a set env; a non-numeric or
    negative `OXO_FLOW_MAX_GPUS` is a hard error on the local path. The pool
@@ -1352,13 +1359,14 @@ A GPU declaration has three distinct meanings, and they must not be confused:
    renders `docker run --gpus <value>` for the container runtime and is not
    counted as demand by the local pool.
 
-The local pool is capacity-level only. It does **not** enumerate GPUs, assign
-a specific device, set `CUDA_VISIBLE_DEVICES`, or isolate device
-memory/compute; a rule sees whatever devices the host exposes. Device
-enumeration/assignment was researched and is not uniformly available across
-vendors and operating systems (NVML is NVIDIA-only; AMD/Intel expose
-CLI/sysfs interfaces; Apple provides no visibility environment), so the engine
-does not pretend to manage devices — see
+The local pool does **not** enumerate physical GPUs or isolate device
+memory/compute. Device assignment is logical: the reserved slot maps to a
+visibility index, which assumes the host exposes at least `N` devices and
+that the tool honors `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES`. Vendor
+topology enumeration was researched and is not uniformly available (NVML is
+NVIDIA-only; AMD/Intel expose CLI/sysfs interfaces; Apple provides no
+visibility environment), so the engine does not pretend to manage physical
+devices — see
 [LIMITATIONS.md](https://github.com/Traitome/oxo-flow/blob/main/LIMITATIONS.md).
 
 ### Cost budget (`[resource_budget] max_cost`)

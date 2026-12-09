@@ -3215,6 +3215,12 @@ impl ReportSectionGenerator for ProvenanceGenerator {
         if let Some(sha) = ctx.checkpoint.and_then(|c| c.workflow_git_sha.as_deref()) {
             pairs.push(("Workflow git HEAD".into(), sha.into()));
         }
+        // Executing host (issue #1562): recorded at run start so a run is
+        // attributable to a machine. Legacy checkpoints have no value and
+        // stay absent rather than claiming the report host.
+        if let Some(host) = ctx.checkpoint.and_then(|c| c.hostname.as_deref()) {
+            pairs.push(("Host".into(), host.into()));
+        }
         // Repo-include provenance (issue #899): one row per repo-include,
         // pinned to the checkout's resolved HEAD SHA at parse time.
         if let Some(resolutions) = ctx.checkpoint.map(|c| &c.include_resolutions) {
@@ -4283,6 +4289,28 @@ shell = "echo hi"
             }
             _ => panic!("expected key-value pairs"),
         }
+    }
+
+    #[test]
+    fn provenance_section_records_the_executing_host() {
+        // Issue #1562: a run must be attributable to the host that executed
+        // it. A legacy checkpoint without the field stays honest (no row).
+        let config = workflow_config("[[rules]]\nname = \"r\"\nshell = \"true\"\n");
+        let mut ck = fixture_checkpoint();
+        ck.set_hostname("node-7".into());
+        let ctx = ctx_for(&config, Some(&ck), None);
+        let prov = ProvenanceGenerator
+            .generate(&ctx)
+            .into_iter()
+            .find(|s| s.id == "provenance")
+            .unwrap();
+        let ReportContent::KeyValue { pairs } = &prov.content else {
+            panic!("expected key-value pairs");
+        };
+        assert!(
+            pairs.iter().any(|(k, v)| k == "Host" && v == "node-7"),
+            "host row missing: {pairs:?}"
+        );
     }
 
     #[test]

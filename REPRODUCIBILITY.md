@@ -87,9 +87,9 @@ mechanisms:
   supporting output integrity verification.
 - **Execution metadata** — Per-rule benchmark records capture wall time,
   and checkpoints track rule completion status and exit codes.
-- **System information** — The oxo-flow version and the workflow file's
-  checksum are recorded in the report's provenance section; the hostname is
-  not recorded.
+- **System information** — The oxo-flow version, the workflow file's
+  checksum, OS/architecture, and the executing hostname (recorded at run
+  start) are shown in the report's provenance section.
 
 The checkpoint (`CheckpointState`) captures output checksums (`checksums`,
 written under `--provenance`), the per-key config snapshot, per-rule

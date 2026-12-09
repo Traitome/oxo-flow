@@ -1725,6 +1725,11 @@ pub struct ActiveReservation {
     /// credits this stored value, so an over-capacity rule cannot return
     /// more GPU units than it took.
     pub gpus: u32,
+    /// Concrete GPU device indices assigned to this holder when the local
+    /// capacity pool is enabled (issue #1562). Empty when enforcement is off
+    /// or the rule requested no GPUs. Assignment is the lowest free indices,
+    /// deterministic for a given reservation order.
+    pub gpu_devices: Vec<u32>,
     /// Per-group units currently held.
     pub groups: HashMap<String, u32>,
 }
@@ -1797,6 +1802,18 @@ impl ResourcePool {
     pub fn gpu_available(&self) -> u32 {
         self.gpu_capacity
             .map_or(0, |capacity| capacity.saturating_sub(self.gpu_reserved))
+    }
+
+    /// Concrete GPU device indices assigned to a current holder, or `None`
+    /// when the rule holds no GPU devices (capacity pool off, no GPU request,
+    /// or no reservation). The executor exposes these to the child process as
+    /// `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES` (issue #1562).
+    #[must_use]
+    pub fn gpu_devices_for(&self, rule_name: &str) -> Option<Vec<u32>> {
+        self.active
+            .get(rule_name)
+            .map(|reservation| reservation.gpu_devices.clone())
+            .filter(|devices| !devices.is_empty())
     }
 
     /// Set initial capacities for resource groups.
@@ -1889,12 +1906,30 @@ impl ResourcePool {
         // exactly what was taken.
         let gpus = reservation_gpus(rule, self.gpu_capacity);
         self.gpu_reserved = self.gpu_reserved.saturating_add(gpus);
+        // Issue #1562: assign distinct device indices so concurrent GPU rules
+        // do not all land on device 0. Only meaningful when the capacity pool
+        // is enabled; `gpu_reserved` accounting already guarantees `gpus`
+        // free indices exist (an over-capacity rule takes the whole pool).
+        let gpu_devices = if self.gpu_capacity.is_some() && gpus > 0 {
+            let used: std::collections::HashSet<u32> = self
+                .active
+                .values()
+                .flat_map(|reservation| reservation.gpu_devices.iter().copied())
+                .collect();
+            (0..self.gpu_capacity.unwrap_or(0))
+                .filter(|index| !used.contains(index))
+                .take(gpus as usize)
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         // Attribution for wait diagnostics (issue #123).
         let reservation = ActiveReservation {
             threads: reservation_threads(rule, max_threads),
             memory_mb: reservation_memory_mb(rule, max_memory_mb),
             gpus,
+            gpu_devices,
             groups: rule.resources.groups.clone(),
         };
         self.active.insert(rule.name.clone(), reservation);
@@ -2808,6 +2843,43 @@ output = ["out/{sample}/{assembler}.txt"]
         );
         assert_eq!(pool.active.len(), 2);
         assert_eq!(pool.gpu_reserved, 2);
+    }
+
+    #[test]
+    fn gpu_capacity_pool_assigns_distinct_lowest_free_device_indices() {
+        // Issue #1562: concurrent GPU rules must not all land on device 0.
+        let mut pool = ResourcePool::new(16, 32768).with_gpu_capacity(Some(2));
+        let a = gpu_rule("a", Some(1), None);
+        let b = gpu_rule("b", Some(1), None);
+        assert!(pool.try_acquire_fair(&a, 16, 32768));
+        assert!(pool.try_acquire_fair(&b, 16, 32768));
+        assert_eq!(pool.gpu_devices_for("a"), Some(vec![0]));
+        assert_eq!(pool.gpu_devices_for("b"), Some(vec![1]));
+
+        // The pool is full; a third GPU rule waits.
+        let c = gpu_rule("c", Some(1), None);
+        assert!(!pool.try_acquire_fair(&c, 16, 32768));
+
+        // Releasing "a" frees index 0; the queued "c" takes the lowest free.
+        pool.release(&a, 16, 32768, &HashMap::new());
+        assert!(pool.try_acquire_fair(&c, 16, 32768));
+        assert_eq!(pool.gpu_devices_for("c"), Some(vec![0]));
+
+        // A many-GPU rule gets its whole contiguous free set.
+        let d = gpu_rule("d", Some(2), None);
+        pool.release(&b, 16, 32768, &HashMap::new());
+        pool.release(&c, 16, 32768, &HashMap::new());
+        assert!(pool.try_acquire_fair(&d, 16, 32768));
+        assert_eq!(pool.gpu_devices_for("d"), Some(vec![0, 1]));
+
+        // No GPU request → no devices, even while the pool is enabled.
+        let plain = Rule {
+            name: "plain".to_string(),
+            ..Default::default()
+        };
+        pool.release(&d, 16, 32768, &HashMap::new());
+        assert!(pool.try_acquire_fair(&plain, 16, 32768));
+        assert_eq!(pool.gpu_devices_for("plain"), None);
     }
 
     #[test]

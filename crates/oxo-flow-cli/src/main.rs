@@ -100,7 +100,7 @@ pub enum Commands {
             short = 'j',
             long,
             default_value = "1",
-            help = "Maximum number of concurrent jobs"
+            help = "Maximum number of concurrent jobs (0 = auto: suggest a width from the DAG and CPU count)"
         )]
         jobs: usize,
         #[arg(short = 'k', long, help = "Continue execution when a job fails")]
@@ -122,7 +122,7 @@ pub enum Commands {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching)"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix)"
         )]
         target: Vec<String>,
         #[arg(
@@ -398,7 +398,7 @@ pub enum Commands {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching)"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix)"
         )]
         target: Vec<String>,
         #[arg(
@@ -1155,7 +1155,7 @@ pub enum Commands {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching) — applies to the --run step"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix) — applies to the --run step"
         )]
         target: Vec<String>,
         #[arg(
@@ -1388,7 +1388,7 @@ pub enum ClusterAction {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching)"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix)"
         )]
         target: Vec<String>,
         #[arg(

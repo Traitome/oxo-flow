@@ -953,6 +953,12 @@ pub struct CheckpointState {
     /// workflow is not inside a git repository or git is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_git_dirty: Option<bool>,
+    /// Host name recorded at run start (issue #1562), so a report/checkpoint
+    /// is attributable to the machine that executed it. Best-effort from
+    /// `$HOSTNAME`/`$COMPUTERNAME`, falling back to the OS-reported name;
+    /// `None` in legacy checkpoints and when no name is available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
     /// Canonical digest of the executed metadata contract (issue #1368):
     /// `sha256:<hex>` over the resolved `[workflow.metadata_schema]` plus
     /// the effective metadata rows, with rows sorted by id, columns by name,
@@ -1376,6 +1382,7 @@ impl CheckpointState {
             workflow_content_hash: None,
             workflow_resolved_hash: None,
             workflow_git_dirty: None,
+            hostname: None,
             metadata_digest: None,
             include_resolutions: BTreeMap::new(),
             env_store_refs: BTreeMap::new(),
@@ -1723,6 +1730,11 @@ impl CheckpointState {
     /// at run start (issue #1324).
     pub fn set_workflow_git_dirty(&mut self, dirty: bool) {
         self.workflow_git_dirty = Some(dirty);
+    }
+
+    /// Record the executing host's name at run start (issue #1562).
+    pub fn set_hostname(&mut self, hostname: String) {
+        self.hostname = Some(hostname);
     }
 
     /// Record resolved include provenance (issue #899): one `repo@ref path`

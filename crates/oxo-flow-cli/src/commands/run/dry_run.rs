@@ -174,12 +174,11 @@ async fn dry_run_command_inner(
     // detection bounded by the workflow budget (issue #1080). The command
     // rendering and the suggested -j both use these, so preview and
     // execution cannot disagree on `{effective_threads}`.
-    let detected_threads = oxo_flow_core::executor::process::detect_system_threads();
     let base_limits = oxo_flow_core::scheduler::detect_system_limits();
     let preview_limits = oxo_flow_core::scheduler::ResourceLimits {
-        threads: budget_caps
-            .max_threads
-            .map_or(detected_threads, |cap| detected_threads.min(cap)),
+        // Shared ceiling helper so `run -j 0` (issue #1562) resolves to the
+        // same width this preview advertises.
+        threads: effective_thread_ceiling(&config, 0),
         memory_mb: budget_caps
             .max_memory_mb
             .map_or(base_limits.memory_mb, |cap| base_limits.memory_mb.min(cap)),
