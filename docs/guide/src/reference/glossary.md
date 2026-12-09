@@ -334,7 +334,7 @@ Per-instance binding of a wildcard key — sample-group `metadata` entries and e
 
 ### Report
 
-A structured output document (HTML, JSON, PDF) summarizing workflow execution, QC metrics, and results. Clinical reports include variant classifications and audit trails.
+A structured output document (HTML, JSON, PDF) summarizing workflow execution, QC metrics, and results. The report records auditable evidence (provenance, checksums, environment-lock identity, execution status); it does **not** generate variant classifications, biomarker interpretations, or clinical conclusions.
 
 ---
 

@@ -315,12 +315,12 @@ run/resume pair to prove module content did not drift.
 The report system does **not** generate clinical data: no variant tables,
 no biomarker summaries, no compliance audit records are produced. The
 `clinical-compliance` section is a *static capability statement* — it
-describes the classification frameworks modeled by oxo-flow's clinical
-module, and says so explicitly. It only appears for explicitly
+records the run's auditable evidence and states the reporting scope
+explicitly (what is and is not generated). It only appears for explicitly
 clinical-domain workflows or when listed in `[report].sections`; it is
 never shown for generic workflows.
 
-### ACMG/AMP Variant Classification (modeled, not generated)
+### ACMG/AMP Variant Classification (not generated)
 
 **ACMG** (American College of Medical Genetics and Genomics) and **AMP**
 (Association for Molecular Pathology) jointly published guidelines for the
@@ -335,11 +335,18 @@ classification system:
 | Tier IV / Likely Benign | Probably not disease-causing | Strong evidence against pathogenicity |
 | Benign | No clinical significance | Confirmed benign polymorphism |
 
-oxo-flow's `VariantClassification` enum models both the somatic
-(Tier I–IV, per AMP/ASCO/CAP) and germline (Pathogenic–Benign, per ACMG)
-classification frameworks. Reporting on these classifications from
-workflow data is future work; the report currently describes the modeled
-frameworks only.
+oxo-flow does **not** implement a variant-classification model: there is
+no `VariantClassification` type, and the report does not classify,
+interpret, or annotate variants. The table above documents the external
+ACMG/AMP framework for context only. Producing these classifications is
+out of scope for a workflow engine and would require a separate
+interpretation tool plus a clinical evidence and governance program.
+
+The `clinical-compliance` section therefore reports only auditable
+evidence that actually exists — provenance (engine version, workflow
+checksum, per-rule environment-lock identity, git HEAD, include
+resolutions), the file manifest, and execution status; a hash-chained
+audit log is available for web runs.
 
 ---
 
@@ -356,7 +363,7 @@ sections = ["universal", "workflow-info", "commands"]
 ```
 
 - Available built-in section IDs (generator names used by the filter):
-  `universal`, `execution-status`, `failure-diagnosis`,
+  `universal`, `execution-status`, `failure-diagnosis`, `ai-repair`,
   `clinical-compliance`, `workflow-info`, `commands`, `file-manifest`,
   `environment`, `metrics`, `sample-matrix`, `provenance`, `task-summary`,
   `software-versions`, `rule-captions`, `aggregate-metrics` — run
