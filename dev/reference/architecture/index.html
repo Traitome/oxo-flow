@@ -5524,7 +5524,7 @@ silently reusing a stale one), and setup state is cached and persisted so
 subsequent runs skip straight to wrapping.</p>
 <hr />
 <h2 id="web-platform">Web Platform<a class="headerlink" href="#web-platform" title="Permanent link">#</a></h2>
-<p>The web crate is a <strong>domain-driven modular monolith</strong>: nine business
+<p>The web crate is a <strong>domain-driven modular monolith</strong>: ten business
 domains behind one axum router, with HTTP confined to the edge of each
 domain.</p>
 <pre class="mermaid"><code>flowchart LR
@@ -5537,6 +5537,7 @@ domain.</p>
         dage["dag (edit + undo)"]
         aim["ai · chat"]
         rest["auth · collaboration&lt;br/&gt;clusters · observability"]
+        wes["ga4gh (WES 1.1.0)"]
     end
 
     router --&gt; domains

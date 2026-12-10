@@ -4565,7 +4565,11 @@
 <ul>
 <li>41 CLI subcommands; 104 OpenAPI paths / 120 operations served by <code>GET /api/openapi.json</code> (default build, non-HPC mode).</li>
 <li>31 built-in diagnostic patterns; biological type contracts firing on a deliberately mismatched workflow (<code>TYPE-001</code>–<code>TYPE-003</code> observed live, <code>TYPE-004</code>–<code>TYPE-010</code> covered by unit tests; <code>TYPE-008</code>/<code>TYPE-009</code>/<code>TYPE-010</code> are advisory unverifiable-edge codes).</li>
-<li>33 prebuilt cluster and re-entry integration tests passing on a Linux host.</li>
+<li>62 prebuilt cluster and re-entry integration tests passing on a Linux host:
+  42 cluster tests (<code>cluster_backend</code> 11, <code>cluster_run_profile</code> 21,
+  <code>cluster_submit</code> 9, <code>web_cluster_key_exposure</code> 1) plus 20 re-entry tests
+  (<code>reentry_cohort_replay</code> 2, <code>reentry_crash_matrix</code> 9, <code>reentry_integration</code>
+  9), with no ignored tests.</li>
 <li>Live <code>[engine] dispatch_order</code> (local execution), run-aware <code>cluster status --json</code> / <code>cluster logs</code>, interrupted-rule re-queue, <code>provenance verify</code>, and the strict-placeholder gate exercised on a mock-Slurm Linux host.</li>
 </ul>
 <p>A check that contradicted a documented claim was treated as a documentation defect and corrected on this page and in the command reference.</p>

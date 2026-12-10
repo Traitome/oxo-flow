@@ -6580,6 +6580,20 @@ CLI — no extra flags to declare:</p>
 </span><span id="__span-21-14"><a id="__codelineno-21-14" name="__codelineno-21-14" href="#__codelineno-21-14"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span><span class="nv">gene_bed</span><span class="o">=</span>
 </span><span id="__span-21-15"><a id="__codelineno-21-15" name="__codelineno-21-15" href="#__codelineno-21-15"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--gene_bed<span class="w"> </span><span class="s2">""</span>
 </span></code></pre></div>
+<p>Because <code>{config.*}</code> can be interpolated into the workflow's shell command, an
+override containing shell metacharacters (<code>$</code>, backticks, <code>;</code>, <code>|</code>, <code>&amp;</code>, <code>&lt;</code>,
+<code>&gt;</code>, <code>\</code>, <code>#</code>, or control characters such as newlines and tabs) is rejected
+before any rule is planned; spaces, apostrophes, ordinary quotes, and other
+punctuation are accepted. Workflow-authored <code>[config]</code> defaults are not subject
+to this override check. Accepted values are still interpolated as authored, so
+quotes and spaces can change argument boundaries or be consumed as shell
+syntax; the residual risk is argument-boundary/globbing changes, not arbitrary
+command execution.</p>
+<p><code>sensitive = true</code> keys are subject to the same check: the value is
+interpolated into the command before it is routed into the child environment,
+so the denylist is applied first. Secrets containing shell metacharacters
+must therefore be supplied through the environment or the configured
+master-key-sealed store rather than as <code>--arg</code> overrides.</p>
 <div class="admonition note">
 <p class="admonition-title">Did-you-mean hints on mistyped overrides and rules</p>
 <p>Typos in <code>--KEY VALUE</code> overrides and <code>--rule</code> targets are diagnosed,

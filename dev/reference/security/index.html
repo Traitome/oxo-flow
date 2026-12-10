@@ -4601,6 +4601,17 @@
 <hr />
 <h2 id="layer-1-shell-injection-prevention">Layer 1 — Shell Injection Prevention<a class="headerlink" href="#layer-1-shell-injection-prevention" title="Permanent link">#</a></h2>
 <p>All shell commands are validated before execution against a set of blocked and warning patterns.</p>
+<p>The same layer has a deliberate trust split for config values: workflow-authored
+<code>[config]</code> defaults are trusted author input, while values supplied as CLI
+<code>--arg</code> / <code>KEY=VALUE</code> overrides or API <code>config_overrides</code> reject shell
+metacharacters (<code>$</code>, backticks, <code>;</code>, <code>|</code>, <code>&amp;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>\</code>, <code>#</code>, and control
+characters such as newlines and tabs) in the shared override validator before
+any rule is planned. The character-set restriction used for wildcard values
+does not apply to config values: spaces, apostrophes, ordinary quotes, and other
+punctuation remain valid. Accepted values are still interpolated as authored,
+so quotes and spaces can change argument boundaries or be consumed as shell
+syntax; the remaining risk is argument-boundary/globbing changes, not arbitrary
+command execution.</p>
 <h3 id="blocked-patterns-hard-errors">Blocked Patterns (Hard Errors)<a class="headerlink" href="#blocked-patterns-hard-errors" title="Permanent link">#</a></h3>
 <p>These patterns <strong>halt execution</strong> — the workflow will not run:</p>
 <table>

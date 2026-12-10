@@ -4647,7 +4647,7 @@ at the pipeline definition. <code>status</code> handles it instead of rejecting 
 <hr />
 <h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>oxo-flow v0.34.1 — Rust-native bioinformatics pipeline engine
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>Status: Status for checkpoint: .oxo-flow/checkpoint.json
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>Status: .oxo-flow/checkpoint.json
 </span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>  State as of 118s ago (checkpoint written 14:32:07 local)
 </span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>  Completed: 3
 </span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>  Failed:    1
@@ -4981,9 +4981,11 @@ inline and no sidecar reference, and remain readable as-is.</p>
 <p>Every key above is omitted from the JSON when empty — a minimal workflow
 with no <code>[config]</code> section, no temporaries, no when-gates, and no
 re-entries writes a much smaller checkpoint containing only
-<code>completed_rules</code>, <code>failed_rules</code>, <code>benchmarks</code>, <code>workflow_path</code>,
-<code>workdir</code>, <code>rule_fingerprints</code>, <code>rule_fingerprints_no_input</code>, and
-<code>rule_runs</code>.</p>
+15 keys: <code>checkpoint_format_version</code>, <code>completed_rules</code>, <code>failed_rules</code>,
+<code>benchmarks</code>, <code>workflow_path</code>, <code>workdir</code>, <code>env_lock_identity</code>, <code>hostname</code>,
+<code>rule_fingerprints</code>, <code>rule_fingerprints_no_input</code>, <code>output_manifests</code>,
+<code>resource_usage</code>, <code>rule_runs</code>, <code>workflow_content_hash</code>, and
+<code>workflow_resolved_hash</code>.</p>
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>

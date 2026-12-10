@@ -5204,7 +5204,9 @@ rule names.</p>
 <hr />
 <h2 id="critical-path-analysis">Critical Path Analysis<a class="headerlink" href="#critical-path-analysis" title="Permanent link">#</a></h2>
 <h3 id="critical_path"><code>critical_path()</code><a class="headerlink" href="#critical_path" title="Permanent link">#</a></h3>
-<p>The <strong>critical path</strong> is the longest chain of sequential dependencies through the DAG — the sequence of rules that determines the <strong>minimum possible execution time</strong> even with unlimited parallelism.</p>
+<p>The <strong>critical path</strong> is the longest chain of sequential dependencies through
+the DAG. The implementation weights every edge as one step, so this is a
+structural dependency-depth metric, not a wall-clock estimate.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">dag</span><span class="p">.</span><span class="n">critical_path</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1">// e.g., ["fastqc", "trim_reads", "align", "call_variants"]</span>
 </span></code></pre></div>
@@ -5219,27 +5221,28 @@ rule names.</p>
 <tbody>
 <tr>
 <td><strong>Critical path length</strong></td>
-<td>Minimum number of sequential steps — cannot be parallelized away</td>
+<td>Minimum number of sequential rule steps — cannot be parallelized away</td>
 </tr>
 <tr>
 <td><strong>Non-critical rules</strong></td>
-<td>Can be delayed or run in parallel without affecting total runtime</td>
+<td>Have shorter dependency depth, but may still dominate wall time if individually expensive</td>
 </tr>
 <tr>
 <td><strong>Bottleneck identification</strong></td>
-<td>The rules on the critical path are your optimization targets</td>
+<td>Critical-path rules are structural priority candidates; measure actual durations separately</td>
 </tr>
 </tbody>
 </table>
 <h4 id="critical-path-prioritized-scheduling">Critical-Path-Prioritized Scheduling<a class="headerlink" href="#critical-path-prioritized-scheduling" title="Permanent link">#</a></h4>
-<p>Rules on the critical path determine the minimum total execution time, so
-priority should be spent on them: mark bottleneck rules with a high
-<code>priority</code> field and the run loop schedules them before other ready rules.</p>
+<p>Rules on this step-wise path are structural priority candidates: mark
+expense-known bottlenecks with a high <code>priority</code> field and the run loop
+schedules them before other ready rules. The metric itself has no durations
+or resource weights, so it does not predict total execution time.</p>
 <h4 id="example">Example<a class="headerlink" href="#example" title="Permanent link">#</a></h4>
 <p>In a diamond DAG (<code>source → left, source → right → merge</code>):</p>
 <ul>
 <li>Critical path: <code>source → left → merge</code> (3 steps)</li>
-<li><code>right</code> is not on the critical path — it can be scheduled after <code>left</code> without affecting total time</li>
+<li><code>right</code> is not on the longest step chain, but it can still be the slowest rule in wall time</li>
 <li>The <code>graph</code> command prints the critical path length as a step count:</li>
 </ul>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>Depth: 3, Width: 2, Critical path: 3 steps

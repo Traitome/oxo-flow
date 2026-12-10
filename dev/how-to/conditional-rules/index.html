@@ -4587,7 +4587,7 @@ the same no matter which directory you launch <code>oxo-flow</code> from. Absolu
 paths pass through unchanged.</p>
 <h3 id="data-dependent-gates-runtime-functions">Data-dependent gates (runtime functions)<a class="headerlink" href="#data-dependent-gates-runtime-functions" title="Permanent link">#</a></h3>
 <p><code>when</code> can also inspect files produced earlier in the same run — the gate
-becomes data-dependent. Five read-only functions are
+becomes data-dependent. Six read-only functions are
 available in <code>when</code> strings:</p>
 <table>
 <thead>
@@ -4598,6 +4598,11 @@ available in <code>when</code> strings:</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>len(value)</code></td>
+<td>config/wildcard value or quoted string literal</td>
+<td>item count, character count, or key count</td>
+</tr>
 <tr>
 <td><code>reads_count(path)</code></td>
 <td>FASTQ (plain or <code>.gz</code>)</td>
@@ -4709,12 +4714,15 @@ fans out per combo.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"len(config.gene_sets) &gt; 0"</span><span class="w">   </span><span class="c1"># list is non-empty</span>
 </span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"len(config.samples) &gt;= 2"</span><span class="w">    </span><span class="c1"># at least two samples</span>
 </span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"len(config.gene_sets)"</span><span class="w">       </span><span class="c1"># truthy shorthand for len &gt; 0</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"len('a.txt') &gt; 1"</span><span class="w">            </span><span class="c1"># quoted literal: 5 characters</span>
 </span></code></pre></div>
 <p><code>len()</code> counts array items, string characters, or table keys. A missing
 config key has length 0, so <code>len(config.x) == 0</code> covers both an empty list
 and an undefined key. Note that a bare <code>config.gene_sets</code> is <strong>true even
 for an empty array</strong> (the value exists) — use <code>len(...) &gt; 0</code> when emptiness
-must gate the rule.</p>
+must gate the rule. Quoted string literals count their characters; unquoted
+path-like terms are not implicit file reads (use <code>file_size</code>, <code>wc_lines</code>, or
+<code>reads_count</code> for file data).</p>
 <h3 id="logical-operators">Logical operators<a class="headerlink" href="#logical-operators" title="Permanent link">#</a></h3>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"config.run_qc &amp;&amp; config.min_coverage &gt;= 20"</span>
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'config.mode == "WGS" || config.mode == "WES"'</span>
