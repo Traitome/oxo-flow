@@ -834,7 +834,7 @@ async fn dry_run_command_inner(
     // more threads than a local run is allowed to use (issue #1080).
     let system_threads = preview_limits.threads;
     let groups = dag.parallel_groups().unwrap_or_default();
-    let suggested_jobs = suggest_jobs(&config, &groups, system_threads).to_string();
+    let suggested_jobs = suggest_jobs_for_preview(&config, &groups, system_threads).to_string();
     eprintln!(
         "\n{}  oxo-flow run {} -j {}",
         "To execute:".bold().cyan(),

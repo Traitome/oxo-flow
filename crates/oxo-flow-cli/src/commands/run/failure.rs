@@ -58,10 +58,13 @@ pub(crate) async fn handle_run_failure_abort(
     status: JobStatus,
     ctx: AbortContext<'_>,
 ) -> anyhow::Result<()> {
-    // A rule just failed, so this pass definitely executed work on this
-    // host: attribute it before any abort-path save, including the AI
-    // recovery rerun and its early success return (issue #1562).
-    {
+    // Attribute the host only when a rule child actually spawned. A
+    // pre-spawn failure (e.g. environment resolution) did not execute work
+    // here, and a cache-restored sibling must not turn an otherwise
+    // non-executing pass into this host's work. Attribute before any
+    // abort-path save, including the AI recovery rerun and its early
+    // success return (issue #1562).
+    if ctx.executor.executions_started() > 0 {
         let mut ck = ctx.checkpoint.lock().await;
         record_executing_host(&mut ck);
     }
