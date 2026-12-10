@@ -9,7 +9,9 @@
 # declared range (<0.38.0), and the upstream bound raise
 # (launchbadge/sqlx#4502) merged 2026-11-08 but has no release yet.
 # REMOVE this entry and bump sqlx as soon as a sqlx release carries
-# the fix — do not let the ignore accrete.
+# the fix — do not let the ignore accrete. Removed from deny.toml on
+# 2026-12-10: libsqlite3-sys is absent from the current graph, and the
+# stale entry tripped cargo-deny's advisory-not-detected lint.
 #
 # RUSTSEC-2026-0543 (chrono 0.4.45) ignored
 # 2026-11-17 with justification: chrono is flagged `unmaintained` — all

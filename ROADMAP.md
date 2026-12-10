@@ -11,6 +11,9 @@
 > records that work landed; it is not evidence that the current security, release, scientific, or
 > user-experience gate has passed. The audit ledger linked from Phase 12 is authoritative for
 > maturity and release blockers.
+>
+> **Phase 1–11 fact-check (2026-12-10)**: stale counts and claims were corrected against the
+> current tree; prefer the Phase 12 ledger for current maturity.
 
 ---
 
@@ -168,7 +171,7 @@ memory = "32G"
 
 - [x] Cargo workspace with multi-crate layout
 - [x] CI/CD pipeline (GitHub Actions: fmt, clippy, build, test)
-- [x] Apache 2.0 license
+- [x] Per-crate licensing (Apache-2.0 for core/AI/CLI/desktop; the web crate under Academic/Commercial terms)
 - [x] copilot-instructions.md
 - [x] ROADMAP.md and design documentation
 
@@ -190,7 +193,7 @@ memory = "32G"
 ### Milestone 1.4: Basic Executor
 
 - [x] Local process executor (shell command runner)
-- [x] Job status tracking (pending, running, success, failed, skipped)
+- [x] Job status tracking (pending, running, success, failed, skipped; later extended with cancelled/timed-out)
 - [x] Parallel execution with configurable concurrency
 - [x] Basic logging with `tracing`
 
@@ -210,9 +213,9 @@ memory = "32G"
 
 ### Milestone 2.1: Environment Abstraction
 
-- [x] Environment trait with detect/create/activate/run interface
+- [x] Environment trait with detect/setup/wrap/verify/teardown hooks
 - [x] Per-rule environment configuration in .oxoflow
-- [x] Async environment backend trait with setup/teardown lifecycle
+- [x] `EnvironmentBackend` trait with the setup/verify/wrap/teardown lifecycle (the trait is synchronous; the async executor runs the returned shell commands)
 - [x] Environment resolver with priority-based backend selection
 
 ### Milestone 2.2: Conda/Pixi Support
@@ -226,7 +229,7 @@ memory = "32G"
 - [x] Docker execution backend with volume mounts
 - [x] Singularity/Apptainer execution backend
 - [x] Automatic bind mount detection
-- [x] Container image caching
+- [x] Container image reuse (`docker pull` only when the image is absent; Docker itself owns the layer cache, there is no separate image-cache manager)
 
 ### Milestone 2.4: Virtual Environment Support
 
@@ -242,7 +245,7 @@ memory = "32G"
 
 ### Milestone 3.1: Resource-Aware Scheduler
 
-- [x] CPU, memory, GPU, disk resource declarations
+- [x] CPU, memory, GPU, disk resource declarations (GPU declarations are scheduler directives; a local run treats them as metadata unless `--max-gpus`/`[resource_groups]` is used)
 - [x] Resource pool management
 - [x] Priority-based scheduling
 
@@ -270,7 +273,7 @@ qualification requires a separate evidence and governance program.
 
 ### Milestone 4.1: Report Engine
 
-- [x] Structured report generation from the run checkpoint (Tera templates were archived in the issue #83 redesign)
+- [x] Structured report generation from the run checkpoint (an inline Tera template renders the default report; external template files were archived in the issue #83 redesign)
 - [x] HTML report output with embedded styles
 - [x] JSON structured report output
 - [x] Report builder pattern for composable reports
@@ -284,7 +287,7 @@ qualification requires a separate evidence and governance program.
 
 ### Milestone 4.3: Clinical Review Report Foundations
 
-- [x] Structured clinical report sections
+- [x] Clinical report foundations: a static compliance/capability section plus provenance/traceability metadata (no variant-level clinical content is generated)
 - [x] Audit trail and traceability
 - [x] Report metadata with timestamps and provenance
 
@@ -296,7 +299,7 @@ qualification requires a separate evidence and governance program.
 
 ### Milestone 5.1: REST API
 
-- [x] Workflow CRUD endpoints (list, get, validate, create)
+- [x] Workflow CRUD endpoints (list, get, create, update, delete) plus parse/validate/format/lint/stats/diff/export/search
 - [x] Run management (start, status)
 - [x] Report retrieval
 - [x] Environment management endpoints (removed in the v0.8 legacy-handler refactor; environment info now flows through run/report and cluster endpoints)
@@ -323,7 +326,7 @@ qualification requires a separate evidence and governance program.
 
 ### Milestone 6.1: Workflow Packaging
 
-- [x] `oxo-flow package` command (merged into `export` as `-f compose`, issue #76)
+- [x] `oxo-flow package` was folded into `oxo-flow export -f compose` (issue #76); the standalone subcommand no longer exists
 - [x] Dockerfile generation from .oxoflow
 - [x] Singularity definition file generation
 - [x] Multi-stage build optimization
@@ -331,7 +334,7 @@ qualification requires a separate evidence and governance program.
 
 ### Milestone 6.2: Portable Execution
 
-- [x] Self-contained container images
+- [x] Self-contained container build definitions (Dockerfile/Singularity/Compose generation; the engine does not run the image build)
 - [x] Label metadata for OCI compliance
 - [x] Configurable base images
 
@@ -350,14 +353,14 @@ qualification requires a separate evidence and governance program.
 
 ### Milestone 8.1: Testing
 
-- [x] Unit test coverage across all modules
+- [x] Unit tests across the workspace (coverage is not a gated percentage)
 - [x] Integration tests for CLI commands
 - [x] Integration tests for web API endpoints
 - [x] Example workflow files with validation tests
 
 ### Milestone 8.2: Documentation
 
-- [x] Complete API documentation (rustdoc)
+- [x] Rustdoc on the public APIs (documentation coverage is broad, not a completeness guarantee)
 - [x] Example workflow files
 - [x] ROADMAP with multi-expert evaluation
 
@@ -365,7 +368,7 @@ qualification requires a separate evidence and governance program.
 
 - [x] Cargo workspace with workspace dependencies
 - [x] CI/CD pipeline (GitHub Actions)
-- [x] Apache 2.0 license
+- [x] Per-crate licensing (see Phase 1.1)
 
 ---
 
@@ -377,18 +380,18 @@ framework extensibility, code quality, and documentation.
 ### Milestone 9.1: Core Framework Enhancements (Completed)
 
 - [x] `GpuSpec` with model, memory, compute capability fields (Expert 1.8, 21.3)
-- [x] `ResourceHint` for resource estimation and dynamic scheduling (Expert 2.1)
+- [x] `ResourceHint` for memory estimation from `input_size` + `memory_scale`; `runtime`/`io_bound` are parsed but not consumed (`lint` W037) (Expert 2.1)
 - [x] `format_hint` on Rule parsed and schema-documented — parsed-but-inert: the engine performs no format-specific I/O and `lint` W038 flags every use (Expert 2.3, 5.1)
-- [x] `pipe` flag on Rule for streaming/FIFO support (Expert 1.3)
+- [x] `pipe` flag on Rule selects FIFO streaming for exact remote inputs (Expert 1.3)
 - [x] `checksum` on Rule for output integrity verification (Expert 1.7, 15.6)
-- [x] `rule_metadata` for arbitrary domain metadata (Expert 2.9)
+- [x] `rule_metadata` for arbitrary domain metadata (stored and carried through transforms; no report/provenance consumer yet) (Expert 2.9)
 - [x] `cache_key` for content-based caching (Expert 15.2)
 - [x] `modules` field on EnvironmentSpec for HPC module systems (Expert 13.4)
 - [x] `ReferenceDatabase` config section for reference DB versioning (Expert 4.3)
-- [x] Data lineage tracking on ExecutionProvenance (Expert 8.10)
+- [x] Data-provenance tracking on `CheckpointState` (workflow content/resolved hashes, include resolutions, output manifests); the standalone `ExecutionProvenance` type was retired (Expert 8.10)
 - [x] Checkpoint persistence with save/load to filesystem (Expert 1.1, 12.3)
-- [x] JobStatus expanded with Queued/Cancelled/TimedOut states (Expert 8.5)
-- [x] File checksum computation and non-determinism detection (Expert 1.6)
+- [x] `JobStatus` includes Cancelled/TimedOut; `Queued` is represented by the web `RunStatus`, not the core engine enum (Expert 8.5)
+- [x] File checksum computation enabling integrity/non-determinism checks (Expert 1.6)
 - [x] `Checkpoint` and `Integrity` error variants with context (Expert 6.6)
 
 ### Milestone 9.2: Wildcard Enhancements (Completed)
@@ -397,10 +400,10 @@ framework extensibility, code quality, and documentation.
 - [x] `pattern_to_regex` for file discovery with named captures (Expert 1.4)
 - [x] `discover_wildcards_from_pattern` directory scanner (Expert 1.4)
 
-### Milestone 9.3: CLI Enhancements (Completed)
+### Milestone 9.3: CLI Enhancements
 
 - [x] `oxo-flow debug` subcommand for inspecting expanded commands (Expert 17.5)
-- [x] Project root detection for `.oxoflow` file discovery (Expert 16.8)
+- [ ] Project root/ancestor detection for `.oxoflow` discovery (Expert 16.8) — not implemented; discovery is current-directory only (`main.oxoflow` first, else the first `*.oxoflow`)
 
 ### Milestone 9.4: Code Quality (Completed)
 
@@ -411,22 +414,24 @@ framework extensibility, code quality, and documentation.
 
 ### Milestone 9.5: Documentation (Completed)
 
-- [x] Updated LIMITATIONS.md with all known limitations (Expert 24.7)
+- [x] Updated LIMITATIONS.md with the known limitations at the time; the file must be refreshed as features land (Expert 24.7)
 - [x] Updated ROADMAP.md with expert evaluation response phases
 - [x] Troubleshooting guide in docs (Expert 29.7)
 
-### Milestone 9.6: Future Work (Planned)
+### Milestone 9.6: Future Work / Follow-ups
 
-- [x] Named inputs/outputs syntax for rules (e.g., `input.reads = [...]`)
-- [x] cargo-audit integration verified working (no security vulnerabilities found)
+- [x] Named inputs/outputs for rules via the map form (`input = { reads = [...] }`, also writable as `input.reads = [...]`)
+- [x] `cargo audit` / `cargo deny` wired into `make ci`; the advisory verdict is whatever the current database reports, not a point-in-time "no vulnerabilities" claim
 - [x] Performance optimizations: LazyLock for interpreter map, serde_json for event logging
 - [x] Webhook support for external notifications (Slack, custom endpoints, HMAC signatures)
 - [x] PDF export via wkhtmltopdf — dropped from the issue #83 report redesign, then re-introduced in 0.16 as `-f pdf`/`-f pdf-command` (shells out to wkhtmltopdf)
 - [x] Code coverage reporting in Makefile (cargo-tarpaulin target)
 - [x] Criterion benchmark regression gate: named-threshold same-host comparison (`make bench-baseline` / `make bench-compare`, policy in `scripts/bench-noise-policy.json`) plus a weekly/dispatch `.github/workflows/bench.yml` job with uploaded result artifacts; baselines are host-specific and not committed, and the gate is deliberately outside per-PR `make ci` (limits and noise policy in `crates/oxo-flow-core/benches/BENCHMARKS.md`)
 - [ ] Kubernetes operator / CRD for cloud-native deployment (Expert 14.2)
-- [ ] CWL/WDL import/export converters (Expert 30.3)
-- [ ] GA4GH TES/WES API compatibility (Expert 30.4)
+- [x] CWL v1.2 export (archival, one-directional; no CWL import) (Expert 30.3)
+- [ ] CWL import and WDL import/export (Expert 30.3)
+- [x] GA4GH WES 1.1.0 server surface (all eight operations; `OXO-FLOW` is the only accepted workflow type and the surface is not claimed as certified) (Expert 30.4)
+- [ ] GA4GH TES (Expert 30.4)
 - [ ] Interactive CLI wizard for new workflow creation (Expert 16.7)
 - [x] Web UI with DAG visualization (Phase 10.4)
 - [ ] Property-based testing with proptest (Expert 6.9)
@@ -442,10 +447,12 @@ framework extensibility, code quality, and documentation.
 **Goal**: Transform oxo-flow-web into a multi-tenant, resource-aware scheduling portal.
 
 **Status**: substantial implementation exists. The Phase 12 audit findings that originally blocked
-the multi-tenant claim have since been addressed dimensionally: an opt-in OS-level tenant boundary
+the multi-tenant claim have been addressed only dimensionally: an opt-in OS-level tenant boundary
 (environment allowlist always on; Landlock and per-run user + PID namespace modes, fail-closed),
 atomic run admission, immutable run snapshots, and lifecycle/lease recovery — each with adversarial
-or live evidence (see Stage 12.1). Production scale and multi-host behavior remain unproven.
+or live evidence (see Stage 12.1). Default-on sandboxing and per-run uid/container isolation remain
+open, so the default configuration is not a tenant security boundary. Production scale and
+multi-host behavior remain unproven.
 
 ### Milestone 10.1: Persistence Layer
 
@@ -463,7 +470,9 @@ or live evidence (see Stage 12.1). Production scale and multi-host behavior rema
 
 These are implementation primitives, not a tenant security boundary. They do not
 establish OS-level account binding for every execution path, resource isolation,
-credential scrubbing, or protection from untrusted workflow authors.
+credential scrubbing, or protection from untrusted workflow authors. In the
+default configuration the kernel sandbox is off, so cross-tenant path-guessing
+reads remain possible.
 
 ### Milestone 10.3: Resource Awareness
 
@@ -474,10 +483,10 @@ credential scrubbing, or protection from untrusted workflow authors.
 
 ### Milestone 10.4: Advanced Lifecycle UI
 
-- [x] Dynamic DAG status coloring (Live WebSocket/SSE)
+- [x] Dynamic DAG status coloring (Live SSE)
 - [x] Real-time log streaming from backend to UI
 - [x] Interactive task control (Pause/Stop/Checkpoint Resume)
-- [x] Automated sample discovery from folders via Regex
+- [x] Automated `sample_pattern` discovery from the filesystem (engine-level pattern scan; not a web regex UI)
 - [x] Notification system (Webhook: Slack/Discord/custom endpoints, HMAC-SHA256 signatures; email is not implemented)
 
 ---
@@ -488,12 +497,12 @@ credential scrubbing, or protection from untrusted workflow authors.
 
 ### Phase 11.1: Deterministic Core
 
-- [x] Domain-driven module structure (8 domains + infra layer)
+- [x] Domain-driven module structure (10 domains — `ai`, `auth`, `chat`, `clusters`, `collaboration`, `dag`, `execution`, `ga4gh`, `observability`, `workflow` — plus the `infra` layer)
 - [x] `StorageBackend` trait + SQLite backend + PostgreSQL backend (feature-gated)
 - [x] Pipeline lifecycle API (parse, validate, prepare, DAG, format, lint, stats, diff, export, search)
-- [x] Execution API (runs CRUD, status, DAG status, diagnostics, logs, results, retry, cancel)
+- [x] Run lifecycle API (create/list/get, status, DAG status, diagnostics, logs, results, retry, cancel, pause/resume, resume-checkpoint; there is no run PATCH/DELETE route)
 - [x] Data discovery API (file analysis, reference genome discovery)
-- [x] Diagnostics engine with 30+ error patterns
+- [x] Diagnostics engine with 31 runtime error patterns
 - [x] Three-layer logging (structured events, human-readable, audit)
 - [x] RunNode tracking per DAG node
 - [x] Smart retry via DAG dependency analysis
@@ -514,11 +523,11 @@ credential scrubbing, or protection from untrusted workflow authors.
 ### Phase 11.3: Collaboration & Multi-Mode
 
 - [x] Fork, diff, share, import collaboration primitives
-- [x] `oxo+https://` import/export protocol
-- [x] HPC submission backend (SLURM, PBS)
+- [x] `oxo+{http,https}://` share links and same-deployment import (Web API; there is no cross-instance fetch and no CLI import)
+- [x] HPC submission backend (SLURM, PBS, SGE, LSF)
 - [x] Three-mode deployment (personal/team/hpc)
-- [x] Full API coverage: 100+ OpenAPI-documented operations across 9 domains
-- [x] Test suite expanded substantially; exact pass status must be recorded for the evaluated commit because this historical checklist is not current CI evidence
+- [x] Broad API coverage: 120 OpenAPI-documented operations over 104 paths across 10 domains; coverage is not complete (notably no run update/delete route and no environment-management routes)
+- [x] Test suite expanded substantially; the exact pass status must be recorded for the evaluated commit because this historical checklist is not current CI evidence
 
 ---
 
