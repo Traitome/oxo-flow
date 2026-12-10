@@ -1529,11 +1529,19 @@ compute_capability = "8.0"  # For filtering (not scheduler directive)
 
 Note: PBS/SGE GPU syntax varies by site. Use `extra_args` for site-specific flags.
 
-GPU declarations are **not locally enforced**: the local scheduler has no GPU
-capacity, so `gpu`/`gpu_spec` neither gate dispatch nor serialize GPU rules
-there (`lint` reports the advisory `W044` and a local run warns when the rule
-starts). Use a cluster profile for scheduler-mapped GPU directives, or
-enforce a local capacity pool with `[resource_groups]` + `resources.groups`.
+GPU declarations are **metadata by default** on the local executor: without
+an opt-in they neither gate dispatch nor serialize GPU rules (`lint` reports
+the advisory `W044` and a local run warns when the rule starts). Pass
+`--max-gpus N` (or set `OXO_FLOW_MAX_GPUS=N`) to turn the declaration into a
+local **capacity pool**: demand is `max(resources.gpu,
+resources.gpu_spec.count)`, and each admitted rule is pinned to distinct
+logical device indices through `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES`
+(explicit `envvars` win). This is capacity plus best-effort device pinning,
+not memory/compute isolation; Docker does not forward those variables, while
+host-process backends and Singularity/Apptainer do. Use a cluster profile
+for scheduler-mapped GPU directives, or `[resource_groups]` +
+`resources.groups` for a named local pool. See [Local GPU
+capacity](#local-gpu-capacity).
 Backend mapping differs: SLURM/PBS/SGE prefer `gpu_spec` when present
 (falling back to `resources.gpu`), LSF reads only `resources.gpu` (a
 `gpu_spec`-only rule warns and renders no directive), and Kubernetes/AWS

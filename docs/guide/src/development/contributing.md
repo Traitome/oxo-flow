@@ -130,7 +130,7 @@ All required checks must pass:
 - [x] `skill-drift` (embedded SKILL.md matches the docs canonical copy)
 - [x] `version-check` (every version location agrees with Cargo.toml)
 - [x] `cargo audit`
-- [x] `cargo deny check`
+- [x] `cargo deny --workspace check` plus the separate desktop lockfile check (both run by `make deny`)
 - [x] `aws-legacy-tripwire` (legacy AWS TLS stack stays out of the s3-storage graph)
 - [x] `issue-id-tripwire` (no internal issue IDs in user-facing pages)
 - [x] `npmmirror-tripwire` (package-lock resolved URLs use the canonical npm registry)
