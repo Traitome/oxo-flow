@@ -2539,8 +2539,8 @@ class V3DecompositionAndProviderTests(unittest.TestCase):
         self.assertEqual(interaction["status"], "unavailable")
 
 
-class StratifiedExactTestTests(unittest.TestCase):
-    """Known-value oracles for the exact provider-stratified sign test."""
+class PooledSignTestTests(unittest.TestCase):
+    """Known-value oracles for the pooled exact sign test."""
 
     @staticmethod
     def _brute_force_van_elteren(strata):
@@ -2570,7 +2570,7 @@ class StratifiedExactTestTests(unittest.TestCase):
     def test_single_stratum_matches_the_exact_mcnemar(self):
         for b, c in ((0, 5), (5, 0), (3, 3), (10, 1), (0, 0)):
             with self.subTest(b=b, c=c):
-                result = statistical_report.stratified_mcnemar_exact(
+                result = statistical_report.pooled_sign_test(
                     [("only", b, c)]
                 )
                 self.assertEqual(result["p_value_exact"],
@@ -2580,7 +2580,7 @@ class StratifiedExactTestTests(unittest.TestCase):
 
     def test_equal_weight_strata_equal_the_pooled_binomial(self):
         strata = [("a", 10, 1), ("b", 0, 3), ("c", 2, 2)]
-        result = statistical_report.stratified_mcnemar_exact(strata)
+        result = statistical_report.pooled_sign_test(strata)
         self.assertEqual((result["b"], result["c"]), (12, 6))
         self.assertEqual(result["p_value_exact"],
                          statistical_report.exact_two_sided_binomial_p(12, 6))
@@ -2593,7 +2593,7 @@ class StratifiedExactTestTests(unittest.TestCase):
         ]
         for strata in cases:
             with self.subTest(strata=strata):
-                result = statistical_report.stratified_mcnemar_exact(strata)
+                result = statistical_report.pooled_sign_test(strata)
                 self.assertAlmostEqual(
                     result["van_elteren_sensitivity"]["p_value_exact"],
                     self._brute_force_van_elteren(strata),
@@ -2602,14 +2602,14 @@ class StratifiedExactTestTests(unittest.TestCase):
 
     def test_van_elteren_weighting_is_not_just_pooling(self):
         strata = [("a", 3, 0), ("b", 0, 1)]
-        result = statistical_report.stratified_mcnemar_exact(strata)
+        result = statistical_report.pooled_sign_test(strata)
         self.assertNotAlmostEqual(
             result["van_elteren_sensitivity"]["p_value_exact"],
             result["p_value_exact"], places=6,
         )
 
     def test_asymptotic_statistic_is_the_paired_score(self):
-        result = statistical_report.stratified_mcnemar_exact(
+        result = statistical_report.pooled_sign_test(
             [("a", 10, 1), ("b", 0, 3)]
         )
         # (B - C)^2 / (B + C) = (10 - 4)^2 / 14 = 36/14.
@@ -2622,15 +2622,15 @@ class StratifiedExactTestTests(unittest.TestCase):
 
     def test_stratum_validation_fails_closed(self):
         with self.assertRaisesRegex(AnalysisError, "at least one stratum"):
-            statistical_report.stratified_mcnemar_exact([])
+            statistical_report.pooled_sign_test([])
         for bad in ((-1, 0), (0, -2), (True, 0), (0, 1.5)):
             with self.subTest(bad=bad):
                 with self.assertRaises(AnalysisError):
-                    statistical_report.stratified_mcnemar_exact(
+                    statistical_report.pooled_sign_test(
                         [("a", bad[0], bad[1])]
                     )
         with self.assertRaises(AnalysisError):
-            statistical_report.stratified_mcnemar_exact([("", 1, 1)])
+            statistical_report.pooled_sign_test([("", 1, 1)])
 
 
 class InteractionBootstrapTests(unittest.TestCase):

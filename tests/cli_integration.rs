@@ -6126,6 +6126,8 @@ fn cli_run_rejects_config_override_shell_control_characters_before_spawn() {
         ("PWNED_DQ", "x\"; touch PWNED_DQ; echo \"y"),
         ("PWNED_PIPE", "x\" | touch PWNED_PIPE; echo \"y"),
         ("PWNED_SEMI", "x\";touch PWNED_SEMI;echo \"y"),
+        ("PWNED_COMMENT", "x\" --evil value #"),
+        ("PWNED_ESCAPE", "x\"\\"),
         ("PWNED_DOLLAR", "price=$5"),
     ] {
         let out = oxo_flow_cmd()

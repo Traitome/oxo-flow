@@ -87,7 +87,7 @@ Frozen invariants:
   amendment in §14). The instrument independently
   pins this literal and refuses a dataset produced by another harness.
 - **Analysis instrument hash at this freeze:** `eval/frontier/statistical_report.py`
-  `513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346` (v3 support: plan guard, layer-(d)
+  `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00` (v3 support: plan guard, layer-(d)
   decomposition, provider-family primary, pooled stratified secondary,
   exploratory interaction, resource basis; amended 2026-12-10 by §18, a
   post-data label correction — the original freeze pin was `4de00d2b…`).
@@ -541,7 +541,7 @@ is a descriptive sensitivity appendix, never the primary endpoint.
 | Intent fixture | `eval/frontier/intents-v3.json` (held out) |
 | Intent fixture SHA-256 | `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` |
 | Harness SHA-256 | `abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb` |
-| Analysis instrument SHA-256 | `513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346` |
+| Analysis instrument SHA-256 | `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00` |
 | Cell plan SHA-256 | `c270e5810eeb6df1d56cf66bc416a422768f01da4e78a88841aea14dcd3417f6` |
 | Pre-data routing amendment | §14 (2026-11-30): engine arms pin the per-cell requested alias; no v3 cell had run |
 | Post-data label correction | §18 (2026-12-10): pooled secondary test relabeled; all p-values unchanged; stratified interpretation exploratory |
@@ -892,7 +892,7 @@ matches what the frozen instrument actually computes.
   aliases, so the pooled binomial independence assumption is approximate;
   the van Elteren sensitivity reweights providers but does not model
   within-task correlation.
-- **Numeric impact: none.** The secondary b/c counts (3/8), exact p
+- **Numeric impact: none.** The secondary b/c counts (14/29), exact p
   (0.0315), van Elteren p (0.0187), and asymptotic p (0.0222) are unchanged.
   The primary per-provider McNemar + Holm results are unchanged. The
   committed stats JSON and Markdown were regenerated from the same input
@@ -905,7 +905,7 @@ matches what the frozen instrument actually computes.
   per-provider analysis remains pre-registered and unaffected.
 - **Hash.** The prior instrument pin `4de00d2b…` is superseded. The
   new final SHA-256 of `eval/frontier/statistical_report.py` is
-  `513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346`.
+  `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00`.
   The fixture (`5c7d882a…`), harness (`abd7b27a…`), cell plan
   (`c270e581…`), and judge semantics are unchanged. Earlier sections
   (§14–§17) keep the pins that were current when they were written; this

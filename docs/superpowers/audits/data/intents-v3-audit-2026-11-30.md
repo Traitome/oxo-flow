@@ -1126,6 +1126,13 @@ asserting marker-vs-plan consistency is desirable; that validator is a
 code change deferred from this documentation-only item (issue #1520
 OPT-15), to be picked up with the next campaign-planning work.
 
+**2026-12-10 amendment:** the committed instrument reports the pooled
+statistic as `pooled_sign_test`; the phrase "provider-stratified" above
+records the frozen plan's original label, not a separate stratified
+p-value. See pre-registration §18 (`post_data_label_correction`). The
+numeric result is unchanged and the van Elteren sensitivity remains
+reported alongside the pooled test.
+
 ## 6. Process rule for future campaigns (recorded)
 
 A fixture's recorded hash must match a committed audit record for that

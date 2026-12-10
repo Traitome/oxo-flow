@@ -641,11 +641,11 @@ def _validate_stratum(label: Any, b: Any, c: Any,
     return label, b, c
 
 
-def stratified_mcnemar_exact(
+def pooled_sign_test(
     strata: List[Tuple[str, int, int]],
     alpha: float = ALPHA,
 ) -> Dict[str, Any]:
-    """Exact provider-stratified sign test for paired discordant outcomes.
+    """Exact pooled sign test over provider-stratified discordant counts.
 
     ``strata`` is a list of ``(provider, b, c)`` entries, where ``b`` counts
     discordant pairs where the first arm failed and the second passed, and
@@ -658,10 +658,11 @@ def stratified_mcnemar_exact(
     ``B = sum b_i`` and, under the null, ``B ~ Binomial(sum n_i, 1/2)``
     because the sum of independent ``Binomial(n_i, 1/2)`` variables is
     binomial. The exact two-sided p-value is the shared McNemar tail
-    computation (``2 * P(X <= min(B, C))``, capped at 1). This is a genuinely
-    stratified test in its conditioning (each provider keeps its own
-    discordance volume); with equal weights it is numerically the pooled
-    exact sign test.
+    computation (``2 * P(X <= min(B, C))``, capped at 1). The per-provider
+    discordance volumes are displayed in ``strata``, but with equal weights
+    the reported statistic is the pooled binomial: this is numerically the
+    unstratified pooled exact sign test, not a separate stratified primary
+    p-value. The van Elteren sensitivity reweights providers.
 
     Two companion quantities are reported, never substituted for the exact
     p-value:
@@ -2945,7 +2946,7 @@ def analyze_providers(dataset: Dict[str, Any], specified: Dict[str, Any],
         for provider in primary_providers
     ]
     if strata:
-        pooled = stratified_mcnemar_exact(strata)
+        pooled = pooled_sign_test(strata)
         pooled["role"] = "secondary"
     else:
         pooled = {

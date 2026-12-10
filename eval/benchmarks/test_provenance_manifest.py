@@ -270,7 +270,7 @@ class ProvenanceManifestTests(unittest.TestCase):
         ]
         self.assertEqual(
             entry["inputs"][0]["sha256"],
-            "513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346",
+            "b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00",
         )
         self.assertTrue(entry["source_commit"].startswith("2fd6248e"))
         self.assertEqual(

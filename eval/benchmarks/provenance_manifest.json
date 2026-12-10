@@ -104,11 +104,11 @@
       "inputs": [
         {
           "path": "eval/frontier/statistical_report.py",
-          "sha256": "513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346"
+          "sha256": "b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00"
         },
         {
           "path": "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-          "sha256": "76f791a127f68665ae82ce252b9e55baf3b87d63ae6a017a81fce363c6e4017b"
+          "sha256": "4aa08e7287748b2a7efc9050dcd95c79bd02accd6b5ba72847f430efa34e515f"
         }
       ],
       "note": "Hand-authored status document with no measured numbers; this entry pins the generator RUN behind the committed snapshot (eval/benchmarks/snapshots/statistical_synthetic_fixture.md), not a measurement. The snapshot was regenerated for the v3 analysis-instrument extension and the 2026-12-10 pooled-secondary label correction; it is non-inferential. `make reports-regen` byte-diffs it (host-dependent fields excluded by name in eval/benchmarks/reports_regen.py).",

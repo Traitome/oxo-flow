@@ -289,13 +289,15 @@ pub fn apply_config_overrides(
 /// Reject shell control characters in a config override value.
 ///
 /// Config values legitimately contain spaces, apostrophes, quotes, and
-/// non-control punctuation, so this is deliberately narrower than the wildcard
+/// ordinary punctuation, so this is deliberately narrower than the wildcard
 /// charset layer. The rejected set is the characters that can break out of the
-/// authored quoting and start a new command, redirect I/O, or substitute
-/// command output: `$` (covers `$(` and `${...}`), backticks, `;`, `|`, `&`,
-/// `<`, `>`, and newlines. Backslash and parentheses are not rejected: without
-/// one of the separators above they cannot start a new command, and rejecting
-/// them would break benign values.
+/// authored quoting, start a new command, redirect I/O, substitute command
+/// output, escape a quote, or comment out authored shell text: `$` (covers
+/// `$(` and `${...}`), backticks, `;`, `|`, `&`, `<`, `>`, backslash, `#`,
+/// and control characters (including newlines and tabs). Quotes, spaces, and
+/// other punctuation remain accepted, but they are still interpreted by the
+/// shell at the substitution site; the residual risk is argument-boundary and
+/// globbing changes, not arbitrary command execution.
 fn validate_override_value(name: &str, value: &str) -> Result<(), String> {
     const REJECTED: &[(char, &str)] = &[
         ('$', "$"),
@@ -305,19 +307,30 @@ fn validate_override_value(name: &str, value: &str) -> Result<(), String> {
         ('&', "&"),
         ('<', "<"),
         ('>', ">"),
-        ('\n', "\\n"),
-        ('\r', "\\r"),
+        ('\\', "backslash"),
+        ('#', "#"),
     ];
     for (ch, display) in REJECTED {
         if value.contains(*ch) {
             let placeholder = format!("{{config.{}}}", name);
             return Err(format!(
                 "config override '{name}' contains shell control character '{display}'; \
-                 override values must be literal data and cannot contain shell control \
-                 characters ($, backticks, ;, |, &, <, >, or newlines) because \
+                 override values cannot contain shell metacharacters ($, backticks, ;, |, \
+                 &, <, >, backslash, #, or control characters such as newlines and tabs) \
+                 because \
                  {placeholder} can be interpolated into a shell command"
             ));
         }
+    }
+    if let Some(ch) = value.chars().find(|ch| ch.is_control()) {
+        let placeholder = format!("{{config.{}}}", name);
+        return Err(format!(
+            "config override '{name}' contains shell control character '{}'; override values \
+             cannot contain shell metacharacters ($, backticks, ;, |, &, <, >, backslash, \
+             #, or control characters such as newlines and tabs) because {placeholder} can \
+             be interpolated into a shell command",
+            ch.escape_default()
+        ));
     }
     Ok(())
 }
@@ -353,13 +366,18 @@ shell = "printf '%s' \"{config.note}\" > {output[0]}"
             "x\" | touch PWNED; echo \"y",
             "x\";touch PWNED;echo \"y",
             "x'; touch PWNED; echo 'y",
+            "x\" --evil value #",
+            "x\"\\",
             "a;b",
             "a|b",
             "a&b",
             "a<b",
             "a>b",
+            "a\\b",
+            "a#b",
             "line1\nline2",
             "line1\rline2",
+            "line1\tline2",
         ] {
             let mut config = workflow();
             let mut overrides = HashMap::new();

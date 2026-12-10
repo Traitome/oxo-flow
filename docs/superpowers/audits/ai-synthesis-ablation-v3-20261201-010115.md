@@ -18,7 +18,7 @@ of direction, with the full statistical instrument output committed.
   for the pooled secondary test)
 - **Epic:** [#1445](https://github.com/Traitome/oxo-flow/issues/1445)
 - **Analysis instrument:** `eval/frontier/statistical_report.py`
-  (SHA-256 `513f846c…`). The 2026-12-10 label correction regenerated the
+  (SHA-256 `b304e999…`). The 2026-12-10 label correction regenerated the
   stats JSON/Markdown and changed only the pooled test name/description,
   the status and independence note, the preserved pre-registration label,
   and the instrument hash; all numeric results are unchanged. The secondary

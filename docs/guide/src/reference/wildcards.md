@@ -224,7 +224,7 @@ Because wildcard values are substituted into shell command strings, wildcards **
 
 If your data legitimately needs other characters, declare an explicit `[wildcard_constraints]` entry for that wildcard, or export `OXO_FLOW_UNSAFE_WILDCARDS=1` to relax the character-set layer for the process (a one-time warning is logged; the substitution floor remains enforced).
 
-Workflow-authored `{config.*}` defaults are deliberately outside this wildcard layer: the workflow author already controls the command shell. CLI and API `config_overrides` cross a different trust boundary and reject shell control characters (`$`, backticks, `;`, `|`, `&`, `<`, `>`, and newlines) in the shared override validator before any rule is planned. Config values still reach shell command text through placeholder substitution, so quote them in the authored command when a literal argument is intended; the remaining risk is argument-boundary/globbing changes, not arbitrary command execution.
+Workflow-authored `{config.*}` defaults are deliberately outside this wildcard layer: the workflow author already controls the command shell. CLI and API `config_overrides` cross a different trust boundary and reject shell metacharacters (`$`, backticks, `;`, `|`, `&`, `<`, `>`, `\`, `#`, and control characters such as newlines and tabs) in the shared override validator before any rule is planned. Accepted values still reach shell command text through placeholder substitution, so quotes and spaces can change argument boundaries or be consumed as shell syntax; quote them in the authored command when a literal argument is intended, and note that this does not make embedded quote characters literal. The remaining risk is argument-boundary/globbing changes, not arbitrary command execution.
 
 ---
 

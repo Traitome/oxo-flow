@@ -37,7 +37,7 @@
 | binary_sha256 | `519da7343350bfb4d5daf1be5af116c5d090c47ee33739c920cef3da1a75ed31` |
 | cell_plan_sha256 | `c270e5810eeb6df1d56cf66bc416a422768f01da4e78a88841aea14dcd3417f6` |
 | Cell plan verification | verified |
-| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346` |
+| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00` |
 | Provider family | DeepSeek, GLM, Qwen (requested aliases) |
 | Provider grouping | requested model alias (harness `model` field) |
 | Primary layer | gates_fidelity_method_steps_method_guard |

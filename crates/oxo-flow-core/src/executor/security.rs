@@ -697,12 +697,14 @@ static DEFAULT_WILDCARD_RE: LazyLock<regex::Regex> =
 ///    (issue #276: the floor previously sat before the skip, so a
 ///    `sample = "^.+$"` constraint silently disabled it).
 ///
-/// `config.*` keys come from the trusted .oxoflow file (and the operator's
-/// own `--arg` overrides) and skip both layers, as before. Per-instance
-/// wildcard values (sample names, `[[values]]` fan-out, group metadata —
-/// anything a collaborator-supplied samplesheet or auto-discovered filename
-/// can carry) MUST reach this function; the caller merges them alongside
-/// the `config.*` map.
+/// `config.*` keys that reach this function are workflow-authored defaults
+/// from the trusted .oxoflow file and skip both layers, as before. CLI and
+/// API config overrides cross an untrusted boundary and are rejected by
+/// `apply_config_overrides` before rendering, so they never rely on this
+/// skip. Per-instance wildcard values (sample names, `[[values]]` fan-out,
+/// group metadata — anything a collaborator-supplied samplesheet or
+/// auto-discovered filename can carry) MUST reach this function; the caller
+/// merges them alongside the `config.*` map.
 #[must_use = "wildcard injection validation returns a Result that must be checked"]
 pub fn validate_wildcard_injection(
     wildcard_values: &HashMap<String, String>,

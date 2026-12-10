@@ -695,7 +695,7 @@ def build_manifest() -> dict:
             # whose tree produced the current snapshot.
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346",
+                "b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},

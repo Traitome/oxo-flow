@@ -195,6 +195,29 @@ async fn shell_control_characters_in_config_override_are_rejected_before_admissi
         0,
         "a rejected override must not leave a ghost runs row"
     );
+
+    let (status, body) = post(
+        &app,
+        "/api/runs",
+        json!({
+            "toml_content": marked_toml(marker),
+            "dry_run": true,
+            "config_overrides": ["note=x\" --evil value #"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "RUN_ERROR", "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("config override 'note'") && message.contains("'#'"),
+        "{body}"
+    );
+    assert_eq!(
+        ghost_run_count(marker).await,
+        0,
+        "a rejected comment-injection override must not leave a ghost runs row"
+    );
 }
 
 // ---------------------------------------------------------------------------
