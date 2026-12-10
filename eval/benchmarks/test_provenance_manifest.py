@@ -272,7 +272,7 @@ class ProvenanceManifestTests(unittest.TestCase):
             entry["inputs"][0]["sha256"],
             "513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346",
         )
-        self.assertTrue(entry["source_commit"].startswith("80a6c434e"))
+        self.assertTrue(entry["source_commit"].startswith("2fd6248e"))
         self.assertEqual(
             entry["inputs"][1]["path"],
             "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
