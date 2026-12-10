@@ -139,3 +139,41 @@ fn content_cache_restore_does_not_reattribute_the_executing_host() {
         "a cache restore must not claim host-b executed the rule"
     );
 }
+
+#[test]
+fn spawn_failure_does_not_attribute_the_executing_host() {
+    // A rule whose shell cannot be spawned ran nothing on this machine, so
+    // the failed run must not record host-b as the executing host.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("spawn.oxoflow"),
+        "[workflow]\nname = \"spawn\"\nversion = \"1.0.0\"\n\n[[rules]]\nname = \"gen\"\noutput = [\"out.txt\"]\nshell = \"printf ok > out.txt\"\n",
+    )
+    .unwrap();
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "spawn.oxoflow"])
+        .current_dir(dir.path())
+        .env("HOSTNAME", "host-b")
+        // Neither bash nor the sh fallback can resolve under this PATH.
+        .env("PATH", "/nonexistent-oxo-flow-spawn-test");
+    let output = cmd.output().expect("spawn oxo-flow");
+    assert!(
+        !output.status.success(),
+        "the rule shell must fail to spawn"
+    );
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains("failed to spawn"),
+        "expected a spawn error, got: {stderr}"
+    );
+
+    let checkpoint_path = dir.path().join(".oxo-flow/checkpoint.json");
+    if checkpoint_path.exists() {
+        let after = checkpoint(dir.path());
+        assert!(
+            after.get("hostname").is_none(),
+            "a failed spawn must not attribute host-b: {after}"
+        );
+    }
+}

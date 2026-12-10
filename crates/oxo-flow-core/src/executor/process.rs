@@ -3334,10 +3334,6 @@ impl LocalExecutor {
             // itself (issue #907): a hook that stages temp files must land
             // on the configured volume, not the system default.
             insert_tmpdir_vars(&mut pre_envs, self.config.tmp_dir.as_deref());
-            if !execution_counted {
-                self.executions_started.fetch_add(1, Ordering::Relaxed);
-                execution_counted = true;
-            }
             let pre_child = spawn_rule_shell(
                 &rendered_pre,
                 rule_cwd,
@@ -3345,7 +3341,15 @@ impl LocalExecutor {
                 rule.environment.is_container_runtime(),
             );
             let pre_result = match pre_child {
-                Ok(child) => wait_bounded(child, Some(hook_timeout_duration())).await,
+                Ok(child) => {
+                    // Count only after the hook process actually spawned: a
+                    // spawn failure means this host ran nothing.
+                    if !execution_counted {
+                        self.executions_started.fetch_add(1, Ordering::Relaxed);
+                        execution_counted = true;
+                    }
+                    wait_bounded(child, Some(hook_timeout_duration())).await
+                }
                 Err(e) => {
                     discard_scratch(scratch_dir.as_deref()).await;
                     self.release_resources(&rule).await;
@@ -3435,17 +3439,21 @@ impl LocalExecutor {
                 // orphaned. Timeout enforcement kills the rule's subtree instead
                 // (see timeout::kill_process_tree), so per-rule semantics are
                 // unchanged.
-                if !execution_counted {
-                    self.executions_started.fetch_add(1, Ordering::Relaxed);
-                    execution_counted = true;
-                }
                 let mut child = match spawn_rule_shell(
                     cmd,
                     rule_cwd,
                     &rule_envs,
                     rule.environment.is_container_runtime(),
                 ) {
-                    Ok(child) => child,
+                    Ok(child) => {
+                        // Count only after spawn succeeded — a failed `exec`
+                        // did not execute work on this host.
+                        if !execution_counted {
+                            self.executions_started.fetch_add(1, Ordering::Relaxed);
+                            execution_counted = true;
+                        }
+                        child
+                    }
                     Err(e) => {
                         // The shell never started — no diagnostic files can
                         // exist in the scratch dir; drop it instead of
@@ -8442,6 +8450,44 @@ mod tests {
             ex.executions_started(),
             1,
             "pre_exec + main shell are one rule execution attempt"
+        );
+    }
+
+    #[tokio::test]
+    async fn spawn_failure_does_not_count_as_an_execution_attempt() {
+        // Host attribution keys on `executions_started`. A rule whose shell
+        // cannot even be spawned (here: no usable PATH, so neither bash nor
+        // the sh fallback resolves) ran nothing on this host and must not
+        // count — a spawn error is not execution.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            ..Default::default()
+        });
+        let mut envvars = HashMap::new();
+        envvars.insert(
+            "PATH".to_string(),
+            "/nonexistent-oxo-flow-spawn-test".to_string(),
+        );
+        let rule = Rule {
+            name: "unspawnable".to_string(),
+            output: vec!["out.txt".to_string()].into(),
+            shell: Some("printf hi > out.txt".to_string()),
+            envvars,
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&rule, &HashMap::new())
+            .await
+            .expect_err("an unresolvable shell must fail to spawn");
+        assert!(
+            matches!(err, OxoFlowError::Execution { .. }),
+            "expected a spawn failure, got {err:?}"
+        );
+        assert_eq!(
+            ex.executions_started(),
+            0,
+            "a failed spawn must not claim this host executed the rule"
         );
     }
 
