@@ -166,6 +166,37 @@ async fn invalid_config_override_leaves_no_ghost_row() {
     );
 }
 
+#[tokio::test]
+async fn shell_control_characters_in_config_override_are_rejected_before_admission() {
+    ensure_db().await;
+    let app = server::build_router("personal");
+    let marker = "ghost-override-injection";
+
+    let (status, body) = post(
+        &app,
+        "/api/runs",
+        json!({
+            "toml_content": marked_toml(marker),
+            "dry_run": true,
+            "config_overrides": ["note=x\"; touch PWNED; echo \"y"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "RUN_ERROR", "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("config override 'note'") && message.contains("shell control character"),
+        "{body}"
+    );
+
+    assert_eq!(
+        ghost_run_count(marker).await,
+        0,
+        "a rejected override must not leave a ghost runs row"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Persistence — the create path stores overrides for the retry path
 // ---------------------------------------------------------------------------

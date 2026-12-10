@@ -152,7 +152,9 @@ This is used by `oxo-flow dry-run` to display the execution plan grouped by leve
 
 ### `critical_path()`
 
-The **critical path** is the longest chain of sequential dependencies through the DAG — the sequence of rules that determines the **minimum possible execution time** even with unlimited parallelism.
+The **critical path** is the longest chain of sequential dependencies through
+the DAG. The implementation weights every edge as one step, so this is a
+structural dependency-depth metric, not a wall-clock estimate.
 
 ```rust
 let path: Vec<String> = dag.critical_path()?;
@@ -163,22 +165,23 @@ let path: Vec<String> = dag.critical_path()?;
 
 | Concept | Meaning |
 |---|---|
-| **Critical path length** | Minimum number of sequential steps — cannot be parallelized away |
-| **Non-critical rules** | Can be delayed or run in parallel without affecting total runtime |
-| **Bottleneck identification** | The rules on the critical path are your optimization targets |
+| **Critical path length** | Minimum number of sequential rule steps — cannot be parallelized away |
+| **Non-critical rules** | Have shorter dependency depth, but may still dominate wall time if individually expensive |
+| **Bottleneck identification** | Critical-path rules are structural priority candidates; measure actual durations separately |
 
 #### Critical-Path-Prioritized Scheduling
 
-Rules on the critical path determine the minimum total execution time, so
-priority should be spent on them: mark bottleneck rules with a high
-`priority` field and the run loop schedules them before other ready rules.
+Rules on this step-wise path are structural priority candidates: mark
+expense-known bottlenecks with a high `priority` field and the run loop
+schedules them before other ready rules. The metric itself has no durations
+or resource weights, so it does not predict total execution time.
 
 #### Example
 
 In a diamond DAG (`source → left, source → right → merge`):
 
 - Critical path: `source → left → merge` (3 steps)
-- `right` is not on the critical path — it can be scheduled after `left` without affecting total time
+- `right` is not on the longest step chain, but it can still be the slowest rule in wall time
 - The `graph` command prints the critical path length as a step count:
 
 ```

@@ -37,12 +37,13 @@
 | binary_sha256 | `519da7343350bfb4d5daf1be5af116c5d090c47ee33739c920cef3da1a75ed31` |
 | cell_plan_sha256 | `c270e5810eeb6df1d56cf66bc416a422768f01da4e78a88841aea14dcd3417f6` |
 | Cell plan verification | verified |
-| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` |
+| Analysis instrument | `eval/frontier/statistical_report.py` sha256 `513f846ca2da1a675c029144034b94ae3baa0d0924ea3542c2d0637a8a73e346` |
 | Provider family | DeepSeek, GLM, Qwen (requested aliases) |
 | Provider grouping | requested model alias (harness `model` field) |
 | Primary layer | gates_fidelity_method_steps_method_guard |
 | Primary test | exact_two_sided_mcnemar_holm_per_provider |
-| Secondary test | pooled_provider_stratified_exact_sign_test |
+| Secondary test | pooled_sign_test |
+| Secondary test status | post_data_label_correction |
 | Resource basis | actual cash cost $0.00 — The three requested models run on the CSU (school) free model service; the actual cash cost of the campaign is $0. |
 
 Exclusions:
@@ -66,8 +67,8 @@ Exclusions:
 
 > Per-provider exact two-sided McNemar on the specified-intent layer-(d) outcome; Holm step-down across the fixed three-provider family. The pooled row below is secondary. alpha = 0.05; Holm family size = 3.
 
-**Secondary — pooled provider-stratified exact sign test.**
-> Provider-stratified exact paired sign test. Conditional on each provider's discordant total, every discordant pair favors either arm with probability 1/2 under the null; with equal per-pair weights the pooled count is Binomial over the summed discordant total. Two-sided exact p.
+**Secondary — pooled exact sign test (equal-weight provider strata).**
+> Pooled exact paired sign test over provider-stratified discordant pairs. Conditional on each provider's discordant total, every discordant pair favors either arm with probability 1/2 under the null; with equal per-pair weights the pooled count is Binomial over the summed discordant total. Two-sided exact p. This is numerically the pooled unstratified binomial; the provider-stratified conditioning is described by the strata and the van Elteren sensitivity, not by a separate stratified primary p.
 
 | Stratum | b | c | Discordant |
 | :--- | :---: | :---: | :---: |
@@ -400,7 +401,7 @@ The cell-level exact test above remains the pre-registered primary.
 - Success layer (d) certifies gate-passing structure, named-tool presence, absence of declared forbidden methods, and presence of each declared method step's keyword. It is a text proxy and does not certify scientific, methodological, or execution correctness.
 - The per-protocol exclusion is a closed, conservative text classification of recorded error strings; unrecognized DNS/TLS wordings stay in the analysis (never a false exclusion), and cells without generation metadata are not classified.
 - The harness `est_cost_usd` is a nominal price-table estimate, not a bill: the CSU model service is free to the operator, so the actual cash cost is $0 and tokens / wall time are the resource measures. Cost is never an exclusion criterion.
-- The pooled provider-stratified exact test is a secondary analysis; it does not replace the per-provider primary contrasts, and the provider × arm interaction is exploratory (no p-value, no directional claim).
+- The pooled exact sign test over provider strata is a secondary analysis and a post-data label correction: the frozen label implied a stratified primary p-value, but the implementation pooled discordant pairs. The computation and p-values are unchanged; the pre-registered label is retained for audit, and any stratified interpretation is exploratory. It does not replace the per-provider primary contrasts, and the provider × arm interaction is exploratory (no p-value, no directional claim).
 - No POSITIVE/NEGATIVE publication decision, peer review, or independent sign-off is claimed; PR-05 remains pending.
 
 ## 12. Interpretation

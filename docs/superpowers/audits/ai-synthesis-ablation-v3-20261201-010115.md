@@ -14,10 +14,15 @@ of direction, with the full statistical instrument output committed.
 - **Pre-registration:** `eval/frontier/GOVERNED_CAMPAIGN_PRE_REGISTRATION_INTENTS_V3_2026-11-30.md`
   (§14 routing amendment, §15 rubric rater amendment, §16 rubric
   implementation decisions, §17 rubric call-budget amendment — all
-  pre-data for their affected analyses)
+  pre-data for their affected analyses; §18 post-data label correction
+  for the pooled secondary test)
 - **Epic:** [#1445](https://github.com/Traitome/oxo-flow/issues/1445)
-- **Analysis instrument:** `eval/frontier/statistical_report.py` (frozen
-  SHA-256 `4de00d2b…`), unchanged by this report
+- **Analysis instrument:** `eval/frontier/statistical_report.py`
+  (SHA-256 `513f846c…`). The 2026-12-10 label correction regenerated the
+  stats JSON/Markdown and changed only the pooled test name/description,
+  the status and independence note, the preserved pre-registration label,
+  and the instrument hash; all numeric results are unchanged. The secondary
+  is a post-data label correction, not the pre-registered stratified test.
 
 ## 1. Question
 
@@ -30,7 +35,7 @@ The three frozen questions:
    requested provider aliases**, under the frozen seeds, order, and
    deterministic gates?
 3. Across the three aliases, is the B-vs-C difference homogeneous
-   (pooled provider-stratified secondary) or does the provider × arm
+   (pooled exact sign test over provider strata) or does the provider × arm
    interaction differ (exploratory), and how do resource measures differ?
 
 No out-of-sample claim beyond the held-out status of the frozen fixture is
@@ -191,7 +196,7 @@ discordant pairs and c counts B-only pairs**; the B-only:C-only counts are
 from 0.05. This is a **no detected difference** result, not an equivalence
 or superiority claim.
 
-### 3.2 Secondary — pooled provider-stratified exact sign test
+### 3.2 Secondary — pooled exact sign test (equal-weight provider strata)
 
 | Stratum | b | c |
 | :--- | :---: | :---: |
@@ -203,10 +208,18 @@ or superiority claim.
 Equal-per-pair-weight exact two-sided p = **0.0315**; van Elteren-weighted
 sensitivity p = 0.0187; asymptotic paired χ² p = 0.0222. (Instrument
 convention for this contrast: b = C-only discordant, c = B-only
-discordant.) This secondary analysis is descriptive and does not replace
-the per-provider primary; it is consistent with a small,
-provider-homogeneous B-over-C difference that no single provider stratum
-can resolve at this sample size.
+discordant.) This is numerically the pooled unstratified binomial over the
+summed discordant pairs; the pre-registration label remains
+`pooled_provider_stratified_exact_sign_test`, and the provider strata plus
+the van Elteren sensitivity are reported alongside it. Because the relabel
+was made after the data existed, the secondary is recorded as a
+**post-data label correction** (`post_data_label_correction`), not as the
+pre-registered stratified test; any stratified interpretation is
+exploratory. Discordant pairs can be correlated within a task across
+provider aliases, so the independence assumption is approximate. This
+secondary analysis is descriptive and does not replace the per-provider
+primary; it is consistent with a small, provider-homogeneous B-over-C
+difference that no single provider stratum can resolve at this sample size.
 
 ### 3.3 Exploratory — provider × arm interaction
 

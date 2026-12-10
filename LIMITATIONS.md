@@ -20,16 +20,18 @@ or WDL.
 ## Current Scale Limits
 
 - **Maximum concurrent tasks** — The local executor is bounded by system
-  resources (CPU cores, memory). For very large workflows (>10,000 tasks),
-  cluster or cloud backends are recommended.
-- **DAG size** — Workflows with extremely large DAGs (>100,000 nodes) may
-  experience increased planning time during the topological sort and dependency
-  resolution phase.
+  resources (CPU cores, memory). As operator guidance rather than a measured
+  cutoff, very large workflows (roughly 10,000+ tasks) are better served by
+  cluster or cloud backends.
+- **DAG size** — Workflows with extremely large DAGs (roughly 100,000+ nodes,
+  operator guidance; not benchmarked) may experience increased planning time
+  during the topological sort and dependency resolution phase.
 - **File handle limits** — Workflows that produce a very large number of output
   files simultaneously may hit OS-level file descriptor limits. Increase
   `ulimit -n` as needed.
 - **Memory scaling** — DAG metadata grows linearly with the number of samples
-  and rules. For >10,000 samples, consider chunked execution strategies.
+  and rules. As unmeasured operator guidance, consider chunked execution
+  strategies beyond roughly 10,000 samples.
 
 ## Unsupported Features
 

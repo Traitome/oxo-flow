@@ -2458,7 +2458,11 @@ class V3DecompositionAndProviderTests(unittest.TestCase):
 
     def test_pooled_stratified_secondary_is_exact(self):
         pooled = self.provider_analysis["pooled_provider_stratified"]
-        self.assertEqual(pooled["test"], "exact_stratified_sign_test")
+        self.assertEqual(pooled["test"], "pooled_sign_test")
+        self.assertIn("pooled unstratified binomial",
+                      pooled["test_description"])
+        self.assertIn("independence assumption is approximate",
+                      pooled["independence_note"])
         self.assertEqual((pooled["b"], pooled["c"]), (3, 8))
         self.assertEqual(pooled["role"], "secondary")
         expected = statistical_report.exact_two_sided_binomial_p(3, 8)
@@ -2712,7 +2716,15 @@ class V3ReportSurfaceTests(unittest.TestCase):
         self.assertEqual(self.report["primary_test"],
                          "exact_two_sided_mcnemar_holm_per_provider")
         self.assertEqual(self.report["secondary_test"],
-                         "pooled_provider_stratified_exact_sign_test")
+                         "pooled_sign_test")
+        self.assertEqual(
+            self.report["secondary_test_preregistered_label"],
+            "pooled_provider_stratified_exact_sign_test",
+        )
+        self.assertEqual(
+            self.report["secondary_test_status"],
+            "post_data_label_correction",
+        )
         primary = self.report["provider_analysis"]["primary"]
         self.assertEqual(primary["holm_family_size"], 3)
         self.assertEqual(primary["contrast"], "arm_c_vs_arm_b")
@@ -2741,7 +2753,7 @@ class V3ReportSurfaceTests(unittest.TestCase):
         for needle in (
             "Provider analysis — EXPLORATORY (no validated frozen plan)",
             "Provider family (requested aliases): **DeepSeek, GLM, Qwen**",
-            "Secondary — pooled provider-stratified exact sign test",
+            "Secondary — pooled exact sign test (equal-weight provider strata)",
             "Exploratory — provider × arm interaction",
             "Pooled analysis across requested aliases (descriptive; NOT the "
             "pre-registered primary)",
@@ -2765,7 +2777,7 @@ class V3ReportSurfaceTests(unittest.TestCase):
             "Provider analysis — EXPLORATORY (no validated frozen plan)",
             "Holm over the 3 provider contrasts",
             "GLM: N=8 b=0 c=8",
-            "Pooled provider-stratified exact sign test (secondary)",
+            "Pooled exact sign test (secondary; equal-weight provider strata)",
             "Provider x arm interaction (EXPLORATORY",
             "(d) gates+fidelity+steps+guard",
             "Resource basis: actual cash cost $0",

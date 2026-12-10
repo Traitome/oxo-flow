@@ -6110,6 +6110,96 @@ fn cli_run_rejects_unknown_dash_argument() {
     );
 }
 
+#[test]
+fn cli_run_rejects_config_override_shell_control_characters_before_spawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("override_injection.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"override-injection\"\nversion = \"1.0.0\"\n\n[config]\nnote = \"safe\"\n\n[[rules]]\nname = \"r1\"\noutput = [\"out.txt\"]\nshell = 'printf \"%s\" \"{config.note}\" > {output[0]}'\n",
+    )
+    .unwrap();
+
+    for (marker, payload) in [
+        ("PWNED_SUB", "x$(touch PWNED_SUB)y"),
+        ("PWNED_BT", "x`touch PWNED_BT`y"),
+        ("PWNED_DQ", "x\"; touch PWNED_DQ; echo \"y"),
+        ("PWNED_PIPE", "x\" | touch PWNED_PIPE; echo \"y"),
+        ("PWNED_SEMI", "x\";touch PWNED_SEMI;echo \"y"),
+        ("PWNED_DOLLAR", "price=$5"),
+    ] {
+        let out = oxo_flow_cmd()
+            .args(["run", wf.to_str().unwrap()])
+            .arg(format!("--arg=note={payload}"))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{marker}: the override must fail closed"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("config override 'note'") && stderr.contains("shell control character"),
+            "{marker}: the error must name the key and reason: {stderr}"
+        );
+        assert!(
+            !dir.path().join(marker).exists(),
+            "{marker}: no rule may spawn and execute the payload"
+        );
+    }
+    assert!(
+        !dir.path().join("out.txt").exists(),
+        "the rule must not produce output"
+    );
+
+    // A single-quoted template is the same defect: the payload closes the
+    // authored quote and supplies its own command separator.
+    let wf_sq = dir.path().join("override_injection_sq.oxoflow");
+    fs::write(
+        &wf_sq,
+        "[workflow]\nname = \"override-injection-sq\"\nversion = \"1.0.0\"\n\n[config]\nnote = \"safe\"\n\n[[rules]]\nname = \"r1\"\noutput = [\"out.txt\"]\nshell = \"echo '{config.note}' > {output[0]}\"\n",
+    )
+    .unwrap();
+    let out = oxo_flow_cmd()
+        .args([
+            "run",
+            wf_sq.to_str().unwrap(),
+            "--arg=note=x'; touch PWNED_SQ; echo 'y",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "single-quoted break-out must fail closed"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("config override 'note'") && stderr.contains("shell control character"),
+        "{stderr}"
+    );
+    assert!(
+        !dir.path().join("PWNED_SQ").exists(),
+        "no rule may spawn and execute the payload"
+    );
+
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "note=O'Brien value: 2/2"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "benign spaces/punctuation/quotes must still work: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "O'Brien value: 2/2"
+    );
+}
+
 // ─── [[references]] auto-build tests ────────────────────────────────────
 
 #[test]

@@ -72,8 +72,8 @@ dataset that does not match the family it declares:
   pre-registered provider family is the three REQUESTED model aliases
   ``DeepSeek``, ``GLM``, and ``Qwen``; the primary test is the per-provider
   Arm B vs C exact two-sided McNemar with Holm step-down over the three
-  provider contrasts. A pooled provider-stratified exact sign test is the
-  secondary analysis and the provider × arm interaction is exploratory.
+  provider contrasts. A pooled exact sign test over the provider strata is
+  the secondary analysis and the provider × arm interaction is exploratory.
   Cells are grouped by the requested alias (the harness ``model`` field).
   ``reported_model`` is recorded as evidence only: the endpoint's response
   ``model`` field is NOT a reliable identity discriminator (the GLM alias
@@ -188,7 +188,16 @@ FROZEN_V3_RUN_ORDER = "interleaved"
 FROZEN_V3_JUDGE_VERSION = "v3"
 FROZEN_V3_PRIMARY_LAYER = "gates_fidelity_method_steps_method_guard"
 FROZEN_V3_PRIMARY_TEST = "exact_two_sided_mcnemar_holm_per_provider"
-FROZEN_V3_SECONDARY_TEST = "pooled_provider_stratified_exact_sign_test"
+FROZEN_V3_SECONDARY_TEST = "pooled_sign_test"
+FROZEN_V3_SECONDARY_TEST_PREREGISTERED_LABEL = (
+    "pooled_provider_stratified_exact_sign_test"
+)
+# The relabel was made after the campaign data existed: the implementation
+# always pooled discordant pairs, while the frozen label implied a
+# provider-stratified primary p-value. The computation and every p-value are
+# unchanged, but the affected analysis must not be presented as the
+# pre-registered stratified test. See the v3 note §18.
+FROZEN_V3_SECONDARY_TEST_STATUS = "post_data_label_correction"
 FROZEN_V3_INTERACTION_LABEL = "exploratory"
 FROZEN_V3_INTENTS_PATH = Path(__file__).resolve().with_name(
     FROZEN_V3_INTENTS_FILENAME
@@ -355,9 +364,13 @@ V3_LIMITATIONS = (
     "bill: the CSU model service is free to the operator, so the actual cash "
     "cost is $0 and tokens / wall time are the resource measures. Cost is "
     "never an exclusion criterion.",
-    "The pooled provider-stratified exact test is a secondary analysis; it "
-    "does not replace the per-provider primary contrasts, and the provider × "
-    "arm interaction is exploratory (no p-value, no directional claim).",
+    "The pooled exact sign test over provider strata is a secondary analysis "
+    "and a post-data label correction: the frozen label implied a stratified "
+    "primary p-value, but the implementation pooled discordant pairs. The "
+    "computation and p-values are unchanged; the pre-registered label is "
+    "retained for audit, and any stratified interpretation is exploratory. "
+    "It does not replace the per-provider primary contrasts, and the provider "
+    "× arm interaction is exploratory (no p-value, no directional claim).",
     "No POSITIVE/NEGATIVE publication decision, peer review, or independent "
     "sign-off is claimed; PR-05 remains pending.",
 )
@@ -671,9 +684,9 @@ def stratified_mcnemar_exact(
     total_c = sum(c for _, _, c in entries)
     discordant = total_b + total_c
 
-    # Equal-weight exact stratified sign test: the null distribution of the
-    # pooled number of "second-arm favored" discordant pairs is binomial
-    # over the summed discordant total.
+    # Equal-weight exact pooled sign test over provider strata: the null
+    # distribution of the pooled number of "second-arm favored" discordant
+    # pairs is binomial over the summed discordant total.
     p_exact = exact_two_sided_binomial_p(total_b, total_c)
 
     chi2 = ((total_b - total_c) ** 2 / discordant) if discordant else 0.0
@@ -681,7 +694,7 @@ def stratified_mcnemar_exact(
         "test": "uncorrected_mantel_haenszel_paired_chi2_df1",
         "chi2": round(chi2, 4),
         "p_value": chi2_p_value_df1(chi2),
-        "note": "asymptotic sensitivity only; the exact stratified p-value is primary",
+        "note": "asymptotic sensitivity only; the pooled exact sign-test p-value is primary",
     }
 
     # van Elteren-weighted exact robustness sensitivity. The null is the
@@ -711,13 +724,23 @@ def stratified_mcnemar_exact(
     p_weighted = (weighted_tail / total_weight) if total_weight else 1.0
 
     return {
-        "test": "exact_stratified_sign_test",
+        "test": "pooled_sign_test",
         "test_description": (
-            "Provider-stratified exact paired sign test. Conditional on each "
-            "provider's discordant total, every discordant pair favors either "
-            "arm with probability 1/2 under the null; with equal per-pair "
-            "weights the pooled count is Binomial over the summed discordant "
-            "total. Two-sided exact p."
+            "Pooled exact paired sign test over provider-stratified discordant "
+            "pairs. Conditional on each provider's discordant total, every "
+            "discordant pair favors either arm with probability 1/2 under the "
+            "null; with equal per-pair weights the pooled count is Binomial "
+            "over the summed discordant total. Two-sided exact p. This is "
+            "numerically the pooled unstratified binomial; the provider-"
+            "stratified conditioning is described by the strata and the "
+            "van Elteren sensitivity, not by a separate stratified primary p."
+        ),
+        "independence_note": (
+            "Discordant pairs are pooled across providers. Multiple pairs can "
+            "come from the same task across provider aliases, so the pooled "
+            "binomial independence assumption is approximate; the van Elteren "
+            "sensitivity reweights providers but does not model within-task "
+            "correlation."
         ),
         "strata": [
             {"provider": label, "b": b, "c": c, "discordant": b + c}
@@ -1859,6 +1882,10 @@ def _validate_v3_dataset_plan(dataset: Dict[str, Any],
         "primary_layer": FROZEN_V3_PRIMARY_LAYER,
         "primary_test": FROZEN_V3_PRIMARY_TEST,
         "secondary_test": FROZEN_V3_SECONDARY_TEST,
+        "secondary_test_preregistered_label": (
+            FROZEN_V3_SECONDARY_TEST_PREREGISTERED_LABEL
+        ),
+        "secondary_test_status": FROZEN_V3_SECONDARY_TEST_STATUS,
         "planned_cells_per_arm": {
             "primary_specified": planned_primary,
             "primary_specified_per_provider": per_provider_primary,
@@ -2809,7 +2836,7 @@ def analyze_providers(dataset: Dict[str, Any], specified: Dict[str, Any],
     outcome is layer (d) over the specified-intent population, and the
     primary contrast is Arm C vs Arm B; the raw exact two-sided McNemar
     p-values are Holm-adjusted across the fixed three-provider family. A
-    pooled provider-stratified exact sign test is the secondary analysis,
+    pooled exact sign test over the provider strata is the secondary analysis,
     the provider × arm interaction is exploratory, and the within-provider
     A/B/C contrasts (Holm over three) are secondary descriptions.
     """
@@ -3122,6 +3149,10 @@ def analyze_arms(dataset: Dict[str, Any],
         # is flagged as not a bill.
         report["primary_layer"] = primary_layer
         report["secondary_test"] = FROZEN_V3_SECONDARY_TEST
+        report["secondary_test_preregistered_label"] = (
+            FROZEN_V3_SECONDARY_TEST_PREREGISTERED_LABEL
+        )
+        report["secondary_test_status"] = FROZEN_V3_SECONDARY_TEST_STATUS
         if any(primary[arm] for arm in ARMS):
             report["provider_analysis"] = analyze_providers(
                 dataset, primary, bootstrap_rounds, primary_layer,
@@ -3407,6 +3438,8 @@ def _provenance_section(md: List[str], report: Dict[str, Any]) -> None:
             f"| Primary layer | {report.get('primary_layer') or '—'} |",
             f"| Primary test | {report.get('primary_test') or '—'} |",
             f"| Secondary test | {report.get('secondary_test') or '—'} |",
+            f"| Secondary test status | "
+            f"{report.get('secondary_test_status') or '—'} |",
             f"| Resource basis | "
             f"actual cash cost ${resource_basis.get('actual_cash_cost_usd', 0):.2f}"
             f" — {resource_basis.get('cost_basis', '—')} |",
@@ -3500,7 +3533,10 @@ def _render_provider_section(md: List[str], report: Dict[str, Any],
     ])
 
     pooled = provider_analysis.get("pooled_provider_stratified") or {}
-    md.extend(["", "**Secondary — pooled provider-stratified exact sign test.**"])
+    md.extend([
+        "",
+        "**Secondary — pooled exact sign test (equal-weight provider strata).**",
+    ])
     if pooled.get("test"):
         van_elteren = pooled.get("van_elteren_sensitivity") or {}
         asymptotic = pooled.get("asymptotic") or {}
@@ -4016,7 +4052,7 @@ def print_console_report(report: Dict[str, Any]) -> None:
             if pooled.get("test"):
                 van_elteren = pooled.get("van_elteren_sensitivity") or {}
                 asymptotic = pooled.get("asymptotic") or {}
-                print("Pooled provider-stratified exact sign test (secondary): "
+                print("Pooled exact sign test (secondary; equal-weight provider strata): "
                       f"b={pooled['b']} c={pooled['c']} "
                       f"exact p={pooled['p_value_exact']:.4e}; "
                       "van Elteren p="

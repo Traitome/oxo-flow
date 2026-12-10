@@ -26,9 +26,11 @@ Code uses). Machine-local artifacts under `results/` (gitignored).
 |---|---|---|---|---|---|
 | `minimal` (weak embedded prompt) — the `unconstrained` arm (Arm A) under its pre-#948 name | 9 | 8 | **0/9** | 2,382 / 51,447 | ~$0.057 |
 | `cli` (Arm B, now `syntax-only`) @ default (max_tokens 4096, timeout 120s) | 9 | **0** | 0/9 | n/a (sessions lost — pre-fix) | wasted |
-| `cli` @ raised (16384 / 300s); Arm B | 9 | 4 | **3/9** | ~79k / ~65k (two batches) | ~$0.094 |
+| `cli` @ raised (16384 / 300s); Arm B | 9 | 4 | **3/9** [^raised] | ~79k / ~65k (two batches) | ~$0.094 |
 
 \* price table: $0.28/M in, $1.10/M out (repo constant, `oxo-flow-ai/src/types.rs`).
+
+[^raised]: The 16384/300s 3/9 cell is a historical, unarchived pilot run. `results/` is gitignored, and no committed session or manifest for this cell exists; the only local artifacts named `ab-16384` belong to a different 2026-09-09 run (0/9 gates, 43,954/32,866 tokens, $0.0485). Treat this row as reported historical context, not reproducible evidence.
 
 Both provider-side ceilings were found **by this benchmark** and are fixed
 in the same PR: `OXO_FLOW_AI_MAX_TOKENS` (thinking blocks count against
@@ -162,7 +164,7 @@ regenerations validated and were adopted).
    v2 rescues hard-tier cells (metag-assembly 0/2→2/2, cnv-cnvkit,
    chipseq-broad, somatic-mutect2 each +1) but destabilizes an equal number
    of previously-solid easy/medium cells; the net −4 cells is within 2-seed
-   noise, at +1% cost / +12% tokens.
+   noise, at +5.7% cost ($0.229 -> $0.242) / +12% tokens.
 
 Conclusion: **compact stays the shipped default**; full remains available
 (`--ai-team-profile full`) as the substrate for the next levers — review

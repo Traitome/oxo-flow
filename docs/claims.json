@@ -541,15 +541,35 @@
       "checks": [
         {
           "path": "README.md",
-          "contains": "across {value} domains"
+          "contains": "across {value} domains",
+          "not_contains": ["9 domains", "nine business domains"]
         },
         {
           "path": "AGENTS.md",
-          "contains": "across {value} domains"
+          "contains": "across {value} domains",
+          "not_contains": ["9 domains", "nine business domains"]
         },
         {
           "path": "docs/guide/src/reference/architecture.md",
-          "contains": "{value} domains"
+          "contains": ["{value} domains", "ga4gh"],
+          "not_contains": ["9 domains", "nine business domains"]
+        },
+        {
+          "path": "docs/index.html",
+          "contains": [
+            "{value} Domains",
+            "{value} modular domains",
+            "{value} Web API Domains",
+            "{value} 大领域模块",
+            "domains/ga4gh"
+          ],
+          "not_contains": [
+            "9 Domains",
+            "9 domains",
+            "9 modular domains",
+            "9 Web API Domains",
+            "9 大领域"
+          ]
         }
       ]
     },
@@ -714,6 +734,17 @@
           "path": "ROADMAP.md",
           "contains": "dimensional #1129 OS boundary",
           "not_contains": "no OS-level tenant boundary"
+        },
+        {
+          "path": "SECURITY.md",
+          "contains": [
+            "`OXO_FLOW_WEB_SANDBOX`",
+            "`OXO_FLOW_WEB_ISOLATION`",
+            "cgroupv2-uid",
+            "Linux",
+            "local-only"
+          ],
+          "not_contains": "no OS-level tenant isolation boundary"
         }
       ]
     },
@@ -1138,7 +1169,11 @@
             "Arm B {b_pass}/{n}",
             "Arm C {c_pass}/{n}",
             "exact p = {ds_p} / {glm_p} / {qwen_p}",
-            "pooled provider-stratified exact test leans B (b={pooled_b}/c={pooled_c}, p={pooled_p})"
+            "the secondary pooled exact sign test (a post-data label correction of the pre-registered \"provider-stratified\" name; equal-weight provider strata; within-task correlation makes independence approximate) leans B (b={pooled_b}/c={pooled_c}, p={pooled_p})"
+          ],
+          "not_contains": [
+            "pre-registered secondary pooled exact sign test",
+            "pre-registered secondary pooled provider-stratified"
           ]
         }
       ]

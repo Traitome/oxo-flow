@@ -493,7 +493,7 @@ subsequent runs skip straight to wrapping.
 
 ## Web Platform
 
-The web crate is a **domain-driven modular monolith**: nine business
+The web crate is a **domain-driven modular monolith**: ten business
 domains behind one axum router, with HTTP confined to the edge of each
 domain.
 
@@ -508,6 +508,7 @@ flowchart LR
         dage["dag (edit + undo)"]
         aim["ai · chat"]
         rest["auth · collaboration<br/>clusters · observability"]
+        wes["ga4gh (WES 1.1.0)"]
     end
 
     router --> domains

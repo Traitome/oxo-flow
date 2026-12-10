@@ -264,11 +264,11 @@ container. See
 
 A rule resolves at most **one** backend, checked in this order:
 
-`mamba` → `conda` → `pixi` → `docker` → `singularity` → `venv` → `modules`.
+`mamba` → `conda` → `pixi` → `docker` → `singularity` → `venv`.
 
 Declaring `modules` alongside any other backend is a hard error rather than a
 silent drop — a container has no module system, so the `module load`s could
-only ever be lost.
+only ever be lost. `modules` is therefore selected only when declared alone.
 
 ---
 
@@ -304,7 +304,10 @@ environment = { conda = "envs/tools.yaml" }
 # environment = { modules = ["gcc/11.2", "cuda/11.7"] }
 ```
 
-If multiple backends are specified, the first one found is used in this priority order: mamba, conda, pixi, docker, singularity, venv, modules. The `system` backend is used when a rule declares no environment spec.
+If multiple non-`modules` backends are specified, the first one found is used
+in this priority order: mamba, conda, pixi, docker, singularity, venv. The
+`system` backend is not declared in `environment`; it is used when a rule
+declares no environment spec.
 
 ---
 

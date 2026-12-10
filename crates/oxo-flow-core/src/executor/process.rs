@@ -6182,10 +6182,15 @@ fn evaluate_condition_inner(
             wildcard_values
                 .get(key.trim())
                 .map(|v| v.chars().count() as i64)
+        } else if is_quoted_literal(inner) {
+            // `len('a.txt')` counts the literal's characters. A quoted string
+            // is data, not a file path: the file-reading functions are the
+            // explicit way to inspect a path.
+            Some(strip_matching_quotes(inner).chars().count() as i64)
         } else {
             // `len()` of an unnamespaced term — outside the condition
-            // vocabulary; evaluate false rather than falling through to a
-            // string comparison that would silently misread the intent.
+            // vocabulary; evaluate false rather than silently treating an
+            // unquoted path as a literal.
             None
         };
         if after.is_empty() {
@@ -6391,6 +6396,15 @@ fn len_of_value(val: Option<&toml::Value>) -> Option<i64> {
         Some(toml::Value::Table(t)) => Some(t.len() as i64),
         _ => None,
     }
+}
+
+fn is_quoted_literal(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 2
+        && matches!(
+            (bytes[0], bytes[bytes.len() - 1]),
+            (b'\'', b'\'') | (b'"', b'"')
+        )
 }
 
 /// FASTQ record count for `reads_count(path)` (issue #282): every 4 lines

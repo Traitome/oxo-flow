@@ -690,6 +690,15 @@ oxo-flow run pipeline.oxoflow gene_bed=
 oxo-flow run pipeline.oxoflow --gene_bed ""
 ```
 
+Override values are literal data. Because `{config.*}` can be interpolated
+into the workflow's shell command, an override containing shell control
+characters (`$`, backticks, `;`, `|`, `&`, `<`, `>`, or a newline) is rejected
+before any rule is planned; spaces, apostrophes, ordinary quotes, and other
+non-control punctuation are accepted. Workflow-authored `[config]` defaults are
+not subject to this override check. Values are still interpolated as authored,
+so the residual risk is argument-boundary/globbing changes, not arbitrary
+command execution.
+
 !!! note "Did-you-mean hints on mistyped overrides and rules"
 
     Typos in `--KEY VALUE` overrides and `--rule` targets are diagnosed,

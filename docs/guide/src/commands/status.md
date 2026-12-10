@@ -95,7 +95,7 @@ An explicit non-workflow CHECKPOINT path is never second-guessed.
 
 ```
 oxo-flow v0.34.1 — Rust-native bioinformatics pipeline engine
-Status: Status for checkpoint: .oxo-flow/checkpoint.json
+Status: .oxo-flow/checkpoint.json
   State as of 118s ago (checkpoint written 14:32:07 local)
   Completed: 3
   Failed:    1
@@ -481,9 +481,11 @@ inline and no sidecar reference, and remain readable as-is.
 Every key above is omitted from the JSON when empty — a minimal workflow
 with no `[config]` section, no temporaries, no when-gates, and no
 re-entries writes a much smaller checkpoint containing only
-`completed_rules`, `failed_rules`, `benchmarks`, `workflow_path`,
-`workdir`, `rule_fingerprints`, `rule_fingerprints_no_input`, and
-`rule_runs`.
+15 keys: `checkpoint_format_version`, `completed_rules`, `failed_rules`,
+`benchmarks`, `workflow_path`, `workdir`, `env_lock_identity`, `hostname`,
+`rule_fingerprints`, `rule_fingerprints_no_input`, `output_manifests`,
+`resource_usage`, `rule_runs`, `workflow_content_hash`, and
+`workflow_resolved_hash`.
 
 ---
 
