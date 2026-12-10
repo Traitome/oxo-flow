@@ -5864,8 +5864,12 @@ advisory), and an explicit <code>--max-gpus 0</code> overrides a set env; a malf
 value is a hard error on the local path. The cap is local-only
 (<code>run --profile</code> ignores flag/env with a warning without parsing the env), per
 run (independent processes do not coordinate), and it manages <strong>capacity
-only</strong> — it does not enumerate or assign devices, set <code>CUDA_VISIBLE_DEVICES</code>,
-or isolate device resources.
+plus best-effort device pinning</strong> — each reservation exports the lowest free
+logical indices as <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code> (explicit
+<code>envvars</code> win); host-process backends and Singularity/Apptainer see the
+pinning, while Docker does not forward the variables into the container. It
+does not enumerate host GPUs, isolate device memory/compute, or hide devices
+from tools that ignore the variables.
 <code>environment.gpus</code> is a separate docker <code>--gpus</code> passthrough, not scheduling
 demand.</p>
 <hr />
@@ -5885,7 +5889,7 @@ demand.</p>
 <hr />
 <h2 id="output_1">Output<a class="headerlink" href="#output_1" title="Permanent link">#</a></h2>
 <h3 id="report">Report<a class="headerlink" href="#report" title="Permanent link">#</a></h3>
-<p>A structured output document (HTML, JSON, PDF) summarizing workflow execution, QC metrics, and results. Clinical reports include variant classifications and audit trails.</p>
+<p>A structured output document (HTML, JSON, PDF) summarizing workflow execution, QC metrics, and results. The report records auditable evidence (provenance, checksums, environment-lock identity, execution status); it does <strong>not</strong> generate variant classifications, biomarker interpretations, or clinical conclusions.</p>
 <hr />
 <h3 id="provenance">Provenance<a class="headerlink" href="#provenance" title="Permanent link">#</a></h3>
 <p>A record of how each output was produced: which inputs, which tool, which version, which parameters. Essential for reproducibility.</p>

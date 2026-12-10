@@ -5785,7 +5785,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--jobs</code></td>
 <td><code>-j</code></td>
 <td><code>1</code></td>
-<td>Maximum number of concurrent jobs</td>
+<td>Maximum number of concurrent jobs. <code>0</code> means <strong>auto</strong>: derive a width from the DAG's parallel waves and the effective CPU ceiling (the same number <code>dry-run</code> suggests)</td>
 </tr>
 <tr>
 <td><code>--keep-going</code></td>
@@ -5821,7 +5821,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--target</code></td>
 <td><code>-t</code></td>
 <td>All rules</td>
-<td>Run only specific target rules</td>
+<td>Run only specific target rules or declared output artifacts (exact rule name, exact output, or rule-name prefix)</td>
 </tr>
 <tr>
 <td><code>--from-rule</code></td>
@@ -5863,7 +5863,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--max-gpus</code></td>
 <td>—</td>
 <td>absent (unset)</td>
-<td>Maximum GPU units concurrently held by running rules on the <strong>local</strong> scheduler. Absent: <code>OXO_FLOW_MAX_GPUS</code> applies (unset/<code>0</code> = GPU stays metadata — the historical behavior, with the local-executor warning). <code>0</code> forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is <code>max(resources.gpu, resources.gpu_spec.count)</code>, its reservation is <code>min(demand, N)</code>, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — <code>run --profile</code> ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. Capacity is not device isolation: no device assignment and no <code>CUDA_VISIBLE_DEVICES</code>; <code>environment.gpus</code> is a separate docker passthrough (see <a href="#local-gpu-capacity">Local GPU capacity</a>)</td>
+<td>Maximum GPU units concurrently held by running rules on the <strong>local</strong> scheduler. Absent: <code>OXO_FLOW_MAX_GPUS</code> applies (unset/<code>0</code> = GPU stays metadata — the historical behavior, with the local-executor warning). <code>0</code> forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is <code>max(resources.gpu, resources.gpu_spec.count)</code>, its reservation is <code>min(demand, N)</code>, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — <code>run --profile</code> ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. With the pool enabled, each running GPU rule is pinned to distinct logical device indices via <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code> (a rule's explicit <code>envvars</code> for those keys win); this reaches host-process backends and Singularity/Apptainer, while Docker does not forward the variables and relies on its own <code>environment.gpus</code> flag. This is device pinning, not memory/compute isolation (see <a href="#local-gpu-capacity">Local GPU capacity</a>)</td>
 </tr>
 <tr>
 <td><code>--skip-env-setup</code></td>
@@ -6330,6 +6330,15 @@ its upstream is not pulled in, and consumers of its (never-produced)
 outputs are pruned too. Naming a when-gated-false target explicitly
 reports it and aborts with "nothing to run" instead of planning a run
 that cannot produce output.</p>
+<p>A target may also be a <strong>declared output artifact</strong>: <code>-t results/x.txt</code>
+resolves to the rule that declares that exact output, then runs it and
+its upstream closure (the inverse-design form of principle 4). Matching
+is exact against the instantiated plan's declared <code>output</code> strings: a
+concrete expanded path (<code>-t out/S1.txt</code> for a rule declaring
+<code>out/{sample}.txt</code> with <code>sample = "S1"</code>) resolves to its producer, while
+the unexpanded template itself (<code>-t 'out/{sample}.txt'</code>) does not. Name the
+rule when several instances share a template, or pass one concrete instance
+path.</p>
 <p>The same when-aware closure applies to <strong>full runs</strong> (no <code>--target</code>) and
 <code>--module</code> runs: a consumer left without any surviving producer of an
 input group (all of its producers when-gated false, the files not
@@ -6392,11 +6401,20 @@ demand into a <strong>capacity-level</strong> local scheduling constraint:</p>
 </span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="nv">OXO_FLOW_MAX_GPUS</span><span class="o">=</span><span class="m">2</span><span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow
 </span></code></pre></div>
 <ul>
-<li><strong>Capacity, not devices.</strong> <code>N</code> is the number of GPU units that may be held
-  by concurrently running rules. It is not a device count discovered from the
-  host: the engine does not enumerate GPUs, assign a specific device, set
-  <code>CUDA_VISIBLE_DEVICES</code>, or isolate device memory/compute. Every rule sees
-  whatever devices the host exposes.</li>
+<li><strong>Capacity, then device pinning.</strong> <code>N</code> is the number of GPU units that may
+  be held by concurrently running rules; the pool does not enumerate the host.
+  Once a reservation is made, the engine assigns the lowest free device
+  indices (<code>0..N-1</code>) and exports them as <code>CUDA_VISIBLE_DEVICES</code> and
+  <code>HIP_VISIBLE_DEVICES</code> in the rule shell (and its <code>pre_exec</code> hook), so two
+  concurrent GPU rules do not both land on device 0. A rule's explicit
+  <code>envvars</code> entries for those keys win. This is pinning, not isolation: the
+  engine does not partition device memory or compute, and a tool that ignores
+  the visibility variables still sees every exposed device.
+  Pinning applies to host-process backends (<code>system</code>, <code>conda</code>, <code>mamba</code>,
+  <code>pixi</code>, <code>venv</code>, <code>modules</code>) and reaches Singularity/Apptainer containers,
+  which inherit the host environment. Docker does not forward the variables
+  into the container; its own <code>environment.gpus</code> flag controls device
+  exposure and is not counted as scheduling demand.</li>
 <li><strong>Demand and reservation.</strong> A rule's demand is
   <code>max(resources.gpu, resources.gpu_spec.count)</code> — the two fields are
   alternative spellings of the same requirement, never summed. Its

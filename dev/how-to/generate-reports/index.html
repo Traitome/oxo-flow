@@ -4622,6 +4622,10 @@ stdout.</p>
 <td>Failed rules: exit code, affected downstream rules, stderr excerpt, suggested next step (only when rules failed)</td>
 </tr>
 <tr>
+<td><strong>AI Repair</strong></td>
+<td>AI repair loop: applied fix, verification rerun attempt and outcome (only with a checkpoint repair record)</td>
+</tr>
+<tr>
 <td><strong>Clinical Compliance</strong></td>
 <td>Static capability statement — only for explicitly clinical workflows or when listed in <code>[report].sections</code>; generates no clinical data</td>
 </tr>
@@ -4679,7 +4683,7 @@ stdout.</p>
 Status</strong> and <strong>Failure Diagnosis</strong> only appear with a checkpoint — and
 every section, including <strong>Task Summary</strong>, can be filtered via
 <code>[report].sections</code>. List them all with <code>oxo-flow report WF --list-sections</code>
-(15 sections; <strong>Resource Accounting</strong> is not listed there because it is
+(16 sections; <strong>Resource Accounting</strong> is not listed there because it is
 appended by the <code>--acct</code> import after the standard build and cannot be
 filtered by <code>[report].sections</code>).</p>
 <hr />
@@ -4692,7 +4696,7 @@ filtered by <code>[report].sections</code>).</p>
 <p><strong>Note — partial support</strong>: of the three fields, <code>sections</code> filters
 which registered sections the report includes, by generator <strong>name</strong>
 (<code>universal</code>, <code>execution-status</code>, <code>failure-diagnosis</code>,
-<code>clinical-compliance</code>, <code>workflow-info</code>, <code>commands</code>, <code>file-manifest</code>,
+<code>ai-repair</code>, <code>clinical-compliance</code>, <code>workflow-info</code>, <code>commands</code>, <code>file-manifest</code>,
 <code>environment</code>, <code>metrics</code>, <code>sample-matrix</code>, <code>provenance</code>,
 <code>task-summary</code>, <code>software-versions</code>, <code>rule-captions</code>,
 <code>aggregate-metrics</code>). <code>template</code> is <strong>consumed</strong> (see below); <code>format</code>

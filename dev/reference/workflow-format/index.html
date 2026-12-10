@@ -8337,7 +8337,7 @@ disk space matters.</p>
 <tr>
 <td><code>sections</code></td>
 <td>Array</td>
-<td>Report sections to include. If empty (or omitted), all applicable generators run. Available built-in IDs: <code>universal</code>, <code>execution-status</code>, <code>failure-diagnosis</code>, <code>clinical-compliance</code>, <code>workflow-info</code>, <code>commands</code>, <code>file-manifest</code>, <code>environment</code>, <code>metrics</code>, <code>sample-matrix</code>, <code>provenance</code>, <code>task-summary</code>, <code>software-versions</code>, <code>rule-captions</code>, <code>aggregate-metrics</code> — 15 in total (run <code>oxo-flow report --list-sections</code> for the live list)</td>
+<td>Report sections to include. If empty (or omitted), all applicable generators run. Available built-in IDs: <code>universal</code>, <code>execution-status</code>, <code>failure-diagnosis</code>, <code>ai-repair</code>, <code>clinical-compliance</code>, <code>workflow-info</code>, <code>commands</code>, <code>file-manifest</code>, <code>environment</code>, <code>metrics</code>, <code>sample-matrix</code>, <code>provenance</code>, <code>task-summary</code>, <code>software-versions</code>, <code>rule-captions</code>, <code>aggregate-metrics</code> — 16 in total (run <code>oxo-flow report --list-sections</code> for the live list)</td>
 </tr>
 </tbody>
 </table>
@@ -8378,9 +8378,14 @@ disk space matters.</p>
 <td>Always</td>
 </tr>
 <tr>
+<td><code>ai-repair</code></td>
+<td>AI repair loop: applied fix, verification rerun attempt and outcome</td>
+<td>Only with a checkpoint repair record</td>
+</tr>
+<tr>
 <td><code>clinical-compliance</code></td>
 <td>Static capability and audit-statement section; it does not generate variant classifications, ACMG/AMP interpretations, or clinical conclusions</td>
-<td>Always</td>
+<td>Only for clinical-domain workflows, or when explicitly listed in <code>[report].sections</code></td>
 </tr>
 <tr>
 <td><code>execution-status</code></td>
@@ -9263,6 +9268,13 @@ is the scheduling truth.</p>
    spellings, never summed — and its reservation is <code>min(demand, N)</code>. A rule
    whose demand exceeds <code>N</code> reserves the whole pool and runs alone. Release
    credits the stored reservation on success, failure, and cancellation.
+   On reservation, the rule is pinned to the lowest free logical device
+   indices (<code>0..N-1</code>) via <code>CUDA_VISIBLE_DEVICES</code> and <code>HIP_VISIBLE_DEVICES</code>;
+   a rule's explicit <code>envvars</code> entries for those keys win. Pinning covers
+   host-process backends (<code>system</code>, <code>conda</code>, <code>mamba</code>, <code>pixi</code>, <code>venv</code>,
+   <code>modules</code>) and Singularity/Apptainer, which inherits the host environment
+   into the container. Docker does not forward the variables; its own
+   <code>environment.gpus</code> flag controls device exposure there.
    Unset or <code>0</code> disables the pool (the historical metadata-only behavior),
    and an explicit <code>--max-gpus 0</code> overrides a set env; a non-numeric or
    negative <code>OXO_FLOW_MAX_GPUS</code> is a hard error on the local path. The pool
@@ -9274,13 +9286,14 @@ is the scheduling truth.</p>
    renders <code>docker run --gpus &lt;value&gt;</code> for the container runtime and is not
    counted as demand by the local pool.</li>
 </ol>
-<p>The local pool is capacity-level only. It does <strong>not</strong> enumerate GPUs, assign
-a specific device, set <code>CUDA_VISIBLE_DEVICES</code>, or isolate device
-memory/compute; a rule sees whatever devices the host exposes. Device
-enumeration/assignment was researched and is not uniformly available across
-vendors and operating systems (NVML is NVIDIA-only; AMD/Intel expose
-CLI/sysfs interfaces; Apple provides no visibility environment), so the engine
-does not pretend to manage devices — see
+<p>The local pool does <strong>not</strong> enumerate physical GPUs or isolate device
+memory/compute. Device assignment is logical: the reserved slot maps to a
+visibility index, which assumes the host exposes at least <code>N</code> devices and
+that the tool honors <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code>. Vendor
+topology enumeration was researched and is not uniformly available (NVML is
+NVIDIA-only; AMD/Intel expose CLI/sysfs interfaces; Apple provides no
+visibility environment), so the engine does not pretend to manage physical
+devices — see
 <a href="https://github.com/Traitome/oxo-flow/blob/main/LIMITATIONS.md">LIMITATIONS.md</a>.</p>
 <h3 id="cost-budget-resource_budget-max_cost">Cost budget (<code>[resource_budget] max_cost</code>)<a class="headerlink" href="#cost-budget-resource_budget-max_cost" title="Permanent link">#</a></h3>
 <p><code>[resource_budget]</code> also carries an optional spend cap that turns the
