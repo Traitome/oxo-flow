@@ -5121,6 +5121,13 @@ identity against the pinned one:</p>
 <p>See <a href="../../commands/lock/"><code>lock</code></a> for the document format and drift codes,
 and <a href="../../commands/run/#workflow-lock-locked">run — Workflow lock</a> for
 enforcement.</p>
+<p><strong>Runtime package attestation is out of scope.</strong> The identity above records
+the declared/locked environment, not a per-rule inventory of installed
+packages. Full <code>conda list</code>/<code>pip freeze</code> probing would duplicate the spec and
+image-digest evidence for locked backends; <code>system</code> and <code>modules</code> users who
+need stronger evidence should use a locked environment or a digest-pinned
+container. See
+<a href="https://github.com/Traitome/oxo-flow/blob/main/REPRODUCIBILITY.md#reproducibility-levels">Reproducibility levels</a>.</p>
 <h2 id="resolver-order">Resolver Order<a class="headerlink" href="#resolver-order" title="Permanent link">#</a></h2>
 <p>A rule resolves at most <strong>one</strong> backend, checked in this order:</p>
 <p><code>mamba</code> → <code>conda</code> → <code>pixi</code> → <code>docker</code> → <code>singularity</code> → <code>venv</code> → <code>modules</code>.</p>
