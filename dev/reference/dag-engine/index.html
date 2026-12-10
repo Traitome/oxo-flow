@@ -5146,7 +5146,14 @@ reported as a petgraph <code>Cycle</code> error and surfaced as <code>OxoFlowErr
 </span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
 </span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># Disambiguates: "qc_fastqc", "qc_fastp", "qc_multiqc" all match</span>
 </span></code></pre></div>
-<p>If a target name doesn't match any rule exactly, the engine checks whether any rule names start with the target. If multiple rules match, all are included. If no rules match, a <code>RuleNotFound</code> error is returned with a list of available rule names.</p>
+<p>If a target name doesn't match any rule exactly, the engine first checks
+whether it names a declared output artifact. Exactly one producer resolves
+the target to that rule; several producers are an <code>AmbiguousTarget</code> error
+(running an arbitrary first producer would silently execute the wrong
+subset). If no output matches, the engine checks whether any rule names
+start with the target. If multiple rules match, all are included. If no
+rules match, a <code>RuleNotFound</code> error is returned with a list of available
+rule names.</p>
 <h4 id="use-cases">Use Cases<a class="headerlink" href="#use-cases" title="Permanent link">#</a></h4>
 <table>
 <thead>
@@ -5181,7 +5188,7 @@ reported as a petgraph <code>Cycle</code> error and surfaced as <code>OxoFlowErr
 </table>
 <h4 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">#</a></h4>
 <ol>
-<li><strong>Validate</strong> all target names (with prefix fallback)</li>
+<li><strong>Validate</strong> all target names (exact rule → unique declared output → prefix fallback)</li>
 <li><strong>Collect</strong> transitive upstream dependencies via reverse BFS/DFS from each target</li>
 <li><strong>Filter</strong> the full topological order to include only the collected nodes</li>
 <li>Return the filtered order — targets and their dependencies, in correct execution sequence</li>

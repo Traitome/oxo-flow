@@ -6338,7 +6338,9 @@ concrete expanded path (<code>-t out/S1.txt</code> for a rule declaring
 <code>out/{sample}.txt</code> with <code>sample = "S1"</code>) resolves to its producer, while
 the unexpanded template itself (<code>-t 'out/{sample}.txt'</code>) does not. Name the
 rule when several instances share a template, or pass one concrete instance
-path.</p>
+path. If two different rules declare the same output string, the artifact
+target is ambiguous and the run refuses before executing anything, naming
+both producers — pick one rule name explicitly instead.</p>
 <p>The same when-aware closure applies to <strong>full runs</strong> (no <code>--target</code>) and
 <code>--module</code> runs: a consumer left without any surviving producer of an
 input group (all of its producers when-gated false, the files not

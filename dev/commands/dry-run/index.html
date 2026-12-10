@@ -4701,7 +4701,7 @@ are up to date is predicted as skipped, exactly as <code>run</code> would skip i
 <tr>
 <td><code>--target</code></td>
 <td><code>-t</code></td>
-<td>Run only specific target rules and their dependencies (repeatable, prefix matching)</td>
+<td>Run only specific target rules or declared output artifacts and their dependencies (repeatable; exact rule name, exact output, or rule-name prefix). A shared output produced by multiple rules is an ambiguity error</td>
 </tr>
 <tr>
 <td><code>--module</code></td>
@@ -5229,8 +5229,9 @@ or removed.</p>
 <li>The environment type (conda, docker, etc.) is shown for each rule</li>
 <li>Thread and resource settings are displayed per rule</li>
 <li>Use dry-run to verify your workflow before committing compute resources</li>
-<li>When <code>--target</code> is specified, only the named rules and all rules they depend on
-  (transitively) are shown — downstream rules are excluded</li>
+<li>When <code>--target</code> is specified, only the named rules (or the unique producers
+  of named output artifacts) and all rules they depend on (transitively) are
+  shown — downstream rules are excluded</li>
 </ul>
 
 

@@ -9497,11 +9497,19 @@ to whatever remains:</p>
 </span><span id="__span-34-5"><a id="__codelineno-34-5" name="__codelineno-34-5" href="#__codelineno-34-5"></a><span class="n">compute_capability</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"8.0"</span><span class="w">  </span><span class="c1"># For filtering (not scheduler directive)</span>
 </span></code></pre></div>
 <p>Note: PBS/SGE GPU syntax varies by site. Use <code>extra_args</code> for site-specific flags.</p>
-<p>GPU declarations are <strong>not locally enforced</strong>: the local scheduler has no GPU
-capacity, so <code>gpu</code>/<code>gpu_spec</code> neither gate dispatch nor serialize GPU rules
-there (<code>lint</code> reports the advisory <code>W044</code> and a local run warns when the rule
-starts). Use a cluster profile for scheduler-mapped GPU directives, or
-enforce a local capacity pool with <code>[resource_groups]</code> + <code>resources.groups</code>.
+<p>GPU declarations are <strong>metadata by default</strong> on the local executor: without
+an opt-in they neither gate dispatch nor serialize GPU rules (<code>lint</code> reports
+the advisory <code>W044</code> and a local run warns when the rule starts). Pass
+<code>--max-gpus N</code> (or set <code>OXO_FLOW_MAX_GPUS=N</code>) to turn the declaration into a
+local <strong>capacity pool</strong>: demand is <code>max(resources.gpu,
+resources.gpu_spec.count)</code>, and each admitted rule is pinned to distinct
+logical device indices through <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code>
+(explicit <code>envvars</code> win). This is capacity plus best-effort device pinning,
+not memory/compute isolation; Docker does not forward those variables, while
+host-process backends and Singularity/Apptainer do. Use a cluster profile
+for scheduler-mapped GPU directives, or <code>[resource_groups]</code> +
+<code>resources.groups</code> for a named local pool. See <a href="#local-gpu-capacity">Local GPU
+capacity</a>.
 Backend mapping differs: SLURM/PBS/SGE prefer <code>gpu_spec</code> when present
 (falling back to <code>resources.gpu</code>), LSF reads only <code>resources.gpu</code> (a
 <code>gpu_spec</code>-only rule warns and renders no directive), and Kubernetes/AWS
