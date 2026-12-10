@@ -114,8 +114,8 @@ new harness version, re-pinned in a new pre-registration:
 ## 6. What gets measured (the comprehensive matrix)
 
 1. Primary: per-provider exact McNemar B vs C, Holm, α=0.05.
-2. Secondary: pooled stratified exact sign test; van Elteren and asymptotic
-   sensitivities.
+2. Secondary: pooled exact sign test over provider strata; van Elteren and
+   asymptotic sensitivities.
 3. Capability: conditional pass@1 per alias/arm (completed turns only),
    with tokens and wall time.
 4. Layers (a)–(d) decomposition; guard-only and step-only blocks.

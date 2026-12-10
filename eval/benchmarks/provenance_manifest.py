@@ -687,20 +687,20 @@ def build_manifest() -> dict:
             _implementation_plan_entry()
         ),
         "docs/superpowers/plans/statistical-benchmark-report.md": (
-            # Regenerated at L4 of #1445 for the v3 analysis-instrument
-            # extension (v3 plan guard, layer-(d) reporting, provider-family
-            # primary); the snapshot content is byte-identical except the
-            # instrument's own identity row. The source commit is the one
-            # whose tree produced the current snapshot, not the original
-            # #1305 wave.
+            # Regenerated for the v3 analysis-instrument extension (v3 plan
+            # guard, layer-(d) reporting, provider-family primary) and again
+            # for the 2026-12-10 pooled-secondary label correction; the
+            # snapshot body is numerically unchanged and differs only in the
+            # instrument identity/status rows. The source commit is the one
+            # whose tree produced the current snapshot.
             _generator_relationship_entry(
                 "eval/frontier/statistical_report.py",
-                "4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5",
+                "b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00",
                 "python3 eval/frontier/statistical_report.py --synthetic-fixture "
                 "--out-md eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
                 {"synthetic_dataset_rng": 12345, "bootstrap_rng": 42},
                 "eval/benchmarks/snapshots/statistical_synthetic_fixture.md",
-                source_commit="8e29240befe7984642e1697aee729c90ae407cfd",
+                source_commit="c15aa2783fc3cb56965c30952659ed2e57b11e1d",
                 host={
                     "os": "macOS 27.2.1 / Darwin 27.2.0 arm64",
                     "cpu": "Mac17,2",
@@ -712,11 +712,10 @@ def build_manifest() -> dict:
                     "this entry pins the generator RUN behind the committed "
                     "snapshot "
                     "(eval/benchmarks/snapshots/statistical_synthetic_fixture.md), "
-                    "not a measurement. The snapshot was regenerated at L4 of "
-                    "#1445 for the v3 analysis-instrument extension; its body "
-                    "is byte-identical to the L3d snapshot except the "
-                    "analysis instrument's own identity row, and it is "
-                    "non-inferential. `make reports-regen` byte-diffs it "
+                    "not a measurement. The snapshot was regenerated for the "
+                    "v3 analysis-instrument extension and the 2026-12-10 "
+                    "pooled-secondary label correction; it is non-inferential. "
+                    "`make reports-regen` byte-diffs it "
                     "(host-dependent fields excluded by name in "
                     "eval/benchmarks/reports_regen.py)."
                 ),

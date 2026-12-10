@@ -690,6 +690,22 @@ oxo-flow run pipeline.oxoflow gene_bed=
 oxo-flow run pipeline.oxoflow --gene_bed ""
 ```
 
+Because `{config.*}` can be interpolated into the workflow's shell command, an
+override containing shell metacharacters (`$`, backticks, `;`, `|`, `&`, `<`,
+`>`, `\`, `#`, or control characters such as newlines and tabs) is rejected
+before any rule is planned; spaces, apostrophes, ordinary quotes, and other
+punctuation are accepted. Workflow-authored `[config]` defaults are not subject
+to this override check. Accepted values are still interpolated as authored, so
+quotes and spaces can change argument boundaries or be consumed as shell
+syntax; the residual risk is argument-boundary/globbing changes, not arbitrary
+command execution.
+
+`sensitive = true` keys are subject to the same check: the value is
+interpolated into the command before it is routed into the child environment,
+so the denylist is applied first. Secrets containing shell metacharacters
+must therefore be supplied through the environment or the configured
+master-key-sealed store rather than as `--arg` overrides.
+
 !!! note "Did-you-mean hints on mistyped overrides and rules"
 
     Typos in `--KEY VALUE` overrides and `--rule` targets are diagnosed,

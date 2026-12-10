@@ -243,7 +243,7 @@ pub trait StorageBackend: Send + Sync {
 - Modify: `crates/oxo-flow-core/src/backend/k8s.rs`
 - Modify: `crates/oxo-flow-core/src/backend/aws_batch.rs`
 - Modify: `crates/oxo-flow-core/src/backend/gcp_batch.rs`
-- Modify: `crates/oxo-flow-core/src/backend/driver.rs`
+- Modify: `crates/oxo-flow-core/src/backend/driver/mod.rs`
 - Modify: `crates/oxo-flow-core/src/cluster.rs`
 - Test: `tests/cluster_backend.rs`
 
@@ -604,7 +604,7 @@ promotion requires an approving disposition on the respective PR-05 row. Commit 
 #1163 erratum and PR-04 caveat), `6fbf38c1`/`365e563a` (governed #1163
 seal/results), `dd5dcd44` (v1.0.4 #1166 amendment-6 parameter freeze), and
 `56b109c1` (engine/harness commit used by the #1166 arms); verify with
-`shasum -a 256 -c docs/superpowers/preregistration/MANIFEST.sha256`.
+`(cd docs/superpowers/preregistration && shasum -a 256 -c MANIFEST.sha256)`.
 
 ### Task 4.1: Multi-Omics Ablation & Fault-Injection Benchmark (`eval/frontier/`)
 

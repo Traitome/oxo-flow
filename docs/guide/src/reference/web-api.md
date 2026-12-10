@@ -1039,8 +1039,13 @@ Execution flags are forwarded to the CLI executor:
   (it **warns on unknown keys**, which change nothing) and **hard-fails on an
   invalid value for a declared key** (e.g. `config 'min_quality' expects an
   integer`); those validation failures now also surface at admission as `400
-  RUN_ERROR`. A typo in an override key is therefore only a warning, not a
-  run failure.
+  RUN_ERROR`. Override values containing shell metacharacters (`$`, backticks,
+  `;`, `|`, `&`, `<`, `>`, `\`, `#`, or control characters such as newlines
+  and tabs) are rejected at that same shared boundary as `400 RUN_ERROR`
+  before any run row is written; spaces, apostrophes, ordinary quotes, and
+  other punctuation remain valid. Accepted values are still interpolated as
+  authored, so argument-boundary/globbing changes remain possible. A typo in
+  an override key is therefore only a warning, not a run failure.
   Cluster (`cluster_id`) runs carry the same overrides into the remote
   wrapper command. Overrides and include-file keys are validated **before**
   the run row is persisted, so a `400` never leaves a ghost `queued` run

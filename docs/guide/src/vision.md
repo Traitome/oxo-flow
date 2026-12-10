@@ -84,7 +84,11 @@ The quantitative claims on this page were re-checked against `main@99bb8b56` on 
 
 - 41 CLI subcommands; 104 OpenAPI paths / 120 operations served by `GET /api/openapi.json` (default build, non-HPC mode).
 - 31 built-in diagnostic patterns; biological type contracts firing on a deliberately mismatched workflow (`TYPE-001`–`TYPE-003` observed live, `TYPE-004`–`TYPE-010` covered by unit tests; `TYPE-008`/`TYPE-009`/`TYPE-010` are advisory unverifiable-edge codes).
-- 33 prebuilt cluster and re-entry integration tests passing on a Linux host.
+- 62 prebuilt cluster and re-entry integration tests passing on a Linux host:
+  42 cluster tests (`cluster_backend` 11, `cluster_run_profile` 21,
+  `cluster_submit` 9, `web_cluster_key_exposure` 1) plus 20 re-entry tests
+  (`reentry_cohort_replay` 2, `reentry_crash_matrix` 9, `reentry_integration`
+  9), with no ignored tests.
 - Live `[engine] dispatch_order` (local execution), run-aware `cluster status --json` / `cluster logs`, interrupted-rule re-queue, `provenance verify`, and the strict-placeholder gate exercised on a mock-Slurm Linux host.
 
 A check that contradicted a documented claim was treated as a documentation defect and corrected on this page and in the command reference.

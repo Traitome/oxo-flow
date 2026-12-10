@@ -122,6 +122,7 @@ name = "experiment-variant-calling"
 version = "1.0.0"
 description = "End-to-end variant calling pipeline"
 author = "Traitome"
+sample_pattern = "raw/{sample}_R1.fastq.gz"
 
 [config]
 samples = "samples.csv"

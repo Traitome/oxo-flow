@@ -58,11 +58,12 @@ paths pass through unchanged.
 ### Data-dependent gates (runtime functions)
 
 `when` can also inspect files produced earlier in the same run — the gate
-becomes data-dependent. Five read-only functions are
+becomes data-dependent. Six read-only functions are
 available in `when` strings:
 
 | Function | Reads | Returns |
 |---|---|---|
+| `len(value)` | config/wildcard value or quoted string literal | item count, character count, or key count |
 | `reads_count(path)` | FASTQ (plain or `.gz`) | record count (lines ÷ 4, truncated) |
 | `wc_lines(path)` | any text file (plain or `.gz`) | line count of the decompressed content |
 | `file_size(path)` | any file | size in bytes |
@@ -166,13 +167,16 @@ shell  = "mapper --tumor-only {input[0]} -o {output[0]}"
 when = "len(config.gene_sets) > 0"   # list is non-empty
 when = "len(config.samples) >= 2"    # at least two samples
 when = "len(config.gene_sets)"       # truthy shorthand for len > 0
+when = "len('a.txt') > 1"            # quoted literal: 5 characters
 ```
 
 `len()` counts array items, string characters, or table keys. A missing
 config key has length 0, so `len(config.x) == 0` covers both an empty list
 and an undefined key. Note that a bare `config.gene_sets` is **true even
 for an empty array** (the value exists) — use `len(...) > 0` when emptiness
-must gate the rule.
+must gate the rule. Quoted string literals count their characters; unquoted
+path-like terms are not implicit file reads (use `file_size`, `wc_lines`, or
+`reads_count` for file data).
 
 ### Logical operators
 

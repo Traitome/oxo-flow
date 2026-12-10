@@ -1476,7 +1476,9 @@
     "multi_model_label": null,
     "primary_layer": "gates_fidelity_method_steps_method_guard",
     "primary_test": "exact_two_sided_mcnemar_holm_per_provider",
-    "secondary_test": "pooled_provider_stratified_exact_sign_test",
+    "secondary_test": "pooled_sign_test",
+    "secondary_test_preregistered_label": "pooled_provider_stratified_exact_sign_test",
+    "secondary_test_status": "post_data_label_correction",
     "planned_cells_per_arm": {
       "primary_specified": 198,
       "primary_specified_per_provider": 66,
@@ -1539,7 +1541,7 @@
   },
   "instrument": {
     "path": "eval/frontier/statistical_report.py",
-    "sha256": "4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5"
+    "sha256": "b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00"
   },
   "judge_consistency": {
     "primary_pass_source": "layer_d",
@@ -1564,7 +1566,7 @@
     "Success layer (d) certifies gate-passing structure, named-tool presence, absence of declared forbidden methods, and presence of each declared method step's keyword. It is a text proxy and does not certify scientific, methodological, or execution correctness.",
     "The per-protocol exclusion is a closed, conservative text classification of recorded error strings; unrecognized DNS/TLS wordings stay in the analysis (never a false exclusion), and cells without generation metadata are not classified.",
     "The harness `est_cost_usd` is a nominal price-table estimate, not a bill: the CSU model service is free to the operator, so the actual cash cost is $0 and tokens / wall time are the resource measures. Cost is never an exclusion criterion.",
-    "The pooled provider-stratified exact test is a secondary analysis; it does not replace the per-provider primary contrasts, and the provider \u00d7 arm interaction is exploratory (no p-value, no directional claim).",
+    "The pooled exact sign test over provider strata is a secondary analysis and a post-data label correction: the frozen label implied a stratified primary p-value, but the implementation pooled discordant pairs. The computation and p-values are unchanged; the pre-registered label is retained for audit, and any stratified interpretation is exploratory. It does not replace the per-provider primary contrasts, and the provider \u00d7 arm interaction is exploratory (no p-value, no directional claim).",
     "No POSITIVE/NEGATIVE publication decision, peer review, or independent sign-off is claimed; PR-05 remains pending."
   ],
   "bootstrap": {
@@ -3271,7 +3273,9 @@
     }
   },
   "primary_layer": "gates_fidelity_method_steps_method_guard",
-  "secondary_test": "pooled_provider_stratified_exact_sign_test",
+  "secondary_test": "pooled_sign_test",
+  "secondary_test_preregistered_label": "pooled_provider_stratified_exact_sign_test",
+  "secondary_test_status": "post_data_label_correction",
   "provider_analysis": {
     "status": "computed",
     "provider_family": [
@@ -3349,8 +3353,9 @@
       "note": "Per-provider exact two-sided McNemar on the specified-intent layer-(d) outcome; Holm step-down across the fixed three-provider family. The pooled row below is secondary."
     },
     "pooled_provider_stratified": {
-      "test": "exact_stratified_sign_test",
-      "test_description": "Provider-stratified exact paired sign test. Conditional on each provider's discordant total, every discordant pair favors either arm with probability 1/2 under the null; with equal per-pair weights the pooled count is Binomial over the summed discordant total. Two-sided exact p.",
+      "test": "pooled_sign_test",
+      "test_description": "Pooled exact paired sign test over provider-stratified discordant pairs. Conditional on each provider's discordant total, every discordant pair favors either arm with probability 1/2 under the null; with equal per-pair weights the pooled count is Binomial over the summed discordant total. Two-sided exact p. This is numerically the pooled unstratified binomial; the provider-stratified conditioning is described by the strata and the van Elteren sensitivity, not by a separate stratified primary p.",
+      "independence_note": "Discordant pairs are pooled across providers. Multiple pairs can come from the same task across provider aliases, so the pooled binomial independence assumption is approximate; the van Elteren sensitivity reweights providers but does not model within-task correlation.",
       "strata": [
         {
           "provider": "DeepSeek",
@@ -3381,7 +3386,7 @@
         "test": "uncorrected_mantel_haenszel_paired_chi2_df1",
         "chi2": 5.2326,
         "p_value": 0.02216784342146969,
-        "note": "asymptotic sensitivity only; the exact stratified p-value is primary"
+        "note": "asymptotic sensitivity only; the pooled exact sign-test p-value is primary"
       },
       "van_elteren_sensitivity": {
         "test": "exact_van_elteren_weighted_sign_test",

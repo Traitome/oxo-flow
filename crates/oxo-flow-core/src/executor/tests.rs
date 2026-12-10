@@ -1123,6 +1123,15 @@ fn evaluate_condition_len_empty_array_issue_252() {
 }
 
 #[test]
+fn evaluate_condition_len_quoted_literal_counts_characters() {
+    let config = HashMap::new();
+    assert!(evaluate_condition("len('a.txt') > 1", &config));
+    assert!(evaluate_condition(r#"len("a.txt") == 5"#, &config));
+    assert!(evaluate_condition("len('') == 0", &config));
+    assert!(!evaluate_condition("len(a.txt) > 1", &config));
+}
+
+#[test]
 fn evaluate_condition_with_config_prefix() {
     let mut config = HashMap::new();
     config.insert("mode".to_string(), toml::Value::String("dna".to_string()));
@@ -2982,11 +2991,12 @@ fn build_execution_command_accepts_safe_interpreter() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn validate_wildcard_injection_allows_config_keys() {
+fn validate_wildcard_injection_skips_config_keys_trusted_from_workflow_text() {
     let mut values = HashMap::<String, String>::new();
     values.insert("config.sample_name".to_string(), "$(whoami)".to_string());
     values.insert("sample".to_string(), "SAMPLE_01".to_string());
-    // Config-prefixed keys should be skipped (trusted from .oxoflow file)
+    // Config-prefixed keys authored in .oxoflow are trusted workflow text;
+    // CLI/API overrides are denied earlier, at apply_config_overrides.
     validate_wildcard_injection(&values, &HashMap::new()).unwrap();
 }
 

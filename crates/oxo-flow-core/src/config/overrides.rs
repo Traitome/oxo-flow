@@ -227,6 +227,17 @@ pub fn apply_config_overrides(
     config: &mut WorkflowConfig,
     overrides: &HashMap<String, String>,
 ) -> Result<(), String> {
+    // Override values cross a trust boundary the workflow-authored [config]
+    // defaults do not: they can arrive from a web API requester (forwarded as
+    // `--arg`) as well as the operator's own CLI. `{config.*}` is substituted
+    // into an already-authored shell command, so shell control characters in
+    // an override could break out of the authored quoting and execute with the
+    // workflow's privileges. Reject them centrally, before any override
+    // mutates the config. Workflow-declared defaults remain trusted: the
+    // author can already write arbitrary shell.
+    for (name, value) in overrides {
+        validate_override_value(name, value)?;
+    }
     for (name, cfg_def) in &config.config_meta {
         let effective_value = if let Some(val) = overrides.get(name) {
             validate_config_value(name, val, cfg_def, true)?;
@@ -273,4 +284,141 @@ pub fn apply_config_overrides(
             .insert(k.clone(), toml::Value::String(v.clone()));
     }
     Ok(())
+}
+
+/// Reject shell control characters in a config override value.
+///
+/// Config values legitimately contain spaces, apostrophes, quotes, and
+/// ordinary punctuation, so this is deliberately narrower than the wildcard
+/// charset layer. The rejected set is the characters that can break out of the
+/// authored quoting, start a new command, redirect I/O, substitute command
+/// output, escape a quote, or comment out authored shell text: `$` (covers
+/// `$(` and `${...}`), backticks, `;`, `|`, `&`, `<`, `>`, backslash, `#`,
+/// and control characters (including newlines and tabs). Quotes, spaces, and
+/// other punctuation remain accepted, but they are still interpreted by the
+/// shell at the substitution site; the residual risk is argument-boundary and
+/// globbing changes, not arbitrary command execution.
+fn validate_override_value(name: &str, value: &str) -> Result<(), String> {
+    const REJECTED: &[(char, &str)] = &[
+        ('$', "$"),
+        ('`', "backtick"),
+        (';', ";"),
+        ('|', "|"),
+        ('&', "&"),
+        ('<', "<"),
+        ('>', ">"),
+        ('\\', "backslash"),
+        ('#', "#"),
+    ];
+    for (ch, display) in REJECTED {
+        if value.contains(*ch) {
+            let placeholder = format!("{{config.{}}}", name);
+            return Err(format!(
+                "config override '{name}' contains shell control character '{display}'; \
+                 override values cannot contain shell metacharacters ($, backticks, ;, |, \
+                 &, <, >, backslash, #, or control characters such as newlines and tabs) \
+                 because \
+                 {placeholder} can be interpolated into a shell command"
+            ));
+        }
+    }
+    if let Some(ch) = value.chars().find(|ch| ch.is_control()) {
+        let placeholder = format!("{{config.{}}}", name);
+        return Err(format!(
+            "config override '{name}' contains shell control character '{}'; override values \
+             cannot contain shell metacharacters ($, backticks, ;, |, &, <, >, backslash, \
+             #, or control characters such as newlines and tabs) because {placeholder} can \
+             be interpolated into a shell command",
+            ch.escape_default()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workflow() -> WorkflowConfig {
+        WorkflowConfig::parse(
+            r#"
+[workflow]
+name = "override-boundary"
+
+[config]
+note = "safe"
+
+[[rules]]
+name = "r1"
+output = ["out.txt"]
+shell = "printf '%s' \"{config.note}\" > {output[0]}"
+"#,
+        )
+        .expect("test workflow parses")
+    }
+
+    #[test]
+    fn overrides_reject_shell_control_characters_before_mutating_config() {
+        for payload in [
+            "x$(touch PWNED)y",
+            "x`touch PWNED`y",
+            "x\"; touch PWNED; echo \"y",
+            "x\" | touch PWNED; echo \"y",
+            "x\";touch PWNED;echo \"y",
+            "x'; touch PWNED; echo 'y",
+            "x\" --evil value #",
+            "x\"\\",
+            "a;b",
+            "a|b",
+            "a&b",
+            "a<b",
+            "a>b",
+            "a\\b",
+            "a#b",
+            "line1\nline2",
+            "line1\rline2",
+            "line1\tline2",
+        ] {
+            let mut config = workflow();
+            let mut overrides = HashMap::new();
+            overrides.insert("note".to_string(), payload.to_string());
+            let err = apply_config_overrides(&mut config, &overrides)
+                .expect_err("shell control characters in an override must be rejected");
+            assert!(err.contains("config override 'note'"), "{payload}: {err}");
+            assert!(err.contains("shell control character"), "{payload}: {err}");
+            assert_eq!(
+                config.config.get("note"),
+                Some(&toml::Value::String("safe".to_string())),
+                "a rejected override must not partially apply: {payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn overrides_reject_plain_dollar_with_a_named_diagnostic() {
+        let mut config = workflow();
+        let mut overrides = HashMap::new();
+        overrides.insert("note".to_string(), "price=$5".to_string());
+        let err = apply_config_overrides(&mut config, &overrides)
+            .expect_err("a plain dollar must be rejected");
+        assert!(err.contains("config override 'note'"), "{err}");
+        assert!(err.contains("shell control character '$'"), "{err}");
+    }
+
+    #[test]
+    fn overrides_allow_spaces_punctuation_and_quotes() {
+        let mut config = workflow();
+        let mut overrides = HashMap::new();
+        overrides.insert(
+            "note".to_string(),
+            "O'Brien \"quoted\" value: 2/2".to_string(),
+        );
+        apply_config_overrides(&mut config, &overrides).expect("benign override is accepted");
+        assert_eq!(
+            config.config.get("note"),
+            Some(&toml::Value::String(
+                "O'Brien \"quoted\" value: 2/2".to_string()
+            ))
+        );
+    }
 }

@@ -4,9 +4,9 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.32.x  | Active             |
-| 0.31.x  | Security fixes     |
-| < 0.31  | No longer supported |
+| 0.34.x  | Active             |
+| 0.33.x  | Security fixes     |
+| < 0.33  | No longer supported |
 
 ## Reporting a Vulnerability
 
@@ -17,14 +17,14 @@ Response within 48 hours. Fixes published within 7 days.
 ## Security Design
 
 - **`#![forbid(unsafe_code)]` in the core and AI crates** — The CLI and web crates `#![deny(unsafe_code)]` with a small, audited set of `#[allow(unsafe_code)]` sites: Linux kernel bindings in the web crate (RLIMIT `pre_exec`, Landlock syscalls and their `pre_exec` hook, cgroup/uid setup) and one POSIX SIGPIPE disposition in the CLI; each site carries a SAFETY comment
-- **Shell injection prevention** — Commands parsed and sanitized before execution
+- **Shell-injection defenses** — Wildcard and per-instance values reject command substitution and undeclared character sets before execution; workflow-declared `[config]` defaults remain trusted workflow-author shell input, while `config_overrides` from the CLI or API reject shell metacharacters (`$`, backticks, `;`, `|`, `&`, `<`, `>`, `\`, `#`, and control characters such as newlines and tabs) at the shared override boundary. Values are still interpolated as authored, so quotes and spaces can change argument boundaries or be consumed as shell syntax; the remaining risk is argument-boundary/globbing changes, not arbitrary command execution
 - **Path traversal protection** — I/O paths validated against workspace boundaries
 - **API key encryption** — Provider keys are encrypted at rest when `OXO_FLOW_MASTER_KEY` is configured; otherwise the local database uses the documented plaintext compatibility mode
-- **Rate limiting** — Per-IP on auth and chat endpoints
+- **Rate limiting** — Per-IP across all API endpoints (100 requests per 60 s by default), plus a per-account + per-IP brute-force limiter on login
 - **No secrets in source** — Credentials come from environment variables, a
   configured master-key-sealed store, or the documented plaintext compatibility
   mode; plaintext mode is not suitable for shared production hosts
-- **Input validation** — Structured error responses `{code, message, detail}`
+- **Input validation** — Structured error responses `{code, message, detail, suggestion}`
 
 ## Trust Boundary
 
@@ -35,8 +35,12 @@ path before it can affect a run.
 
 This separation is not yet a complete security boundary:
 
-- workflow shells can inherit ambient process credentials;
-- team/HPC execution has no OS-level tenant isolation boundary;
+- environment setup shells inherit the ambient process environment (accepted
+  risk #1174); rule shells are environment-cleared and allowlisted;
+- team/HPC execution is not tenant-isolated by default; explicitly enabled
+  `OXO_FLOW_WEB_SANDBOX` / `OXO_FLOW_WEB_ISOLATION` modes add a Linux,
+  local-only kernel boundary, including the prototype `cgroupv2-uid`
+  composition;
 - expanded sensitive values can reach scheduler and container artifacts;
 - malformed tool arguments can fail open, and a generic MCP token can be sent to
   any activated MCP endpoint;

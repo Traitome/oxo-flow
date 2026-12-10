@@ -12,7 +12,7 @@ Large Language Models (LLMs) assisting bioinformatics research face severe risks
 
 The **oxo-flow AI Evaluation Benchmark** evaluates AI workflow synthesis across three grounded abstraction layers:
 
-1. **Tool Knowledge Grounding** (`eval/gold/tool.csv`, $N=149$)
+1. **Tool Knowledge Grounding** (`eval/gold/tool.csv`, $N=143$ active; 149 audited)
 2. **Single-Rule Synthesis** (`eval/gold/rule.csv`, $N=70$)
 3. **End-to-End Workflow DAG Composition** (`eval/gold/workflow.csv`, $N=38$)
 
@@ -22,17 +22,19 @@ Unlike benchmarks that rely on probabilistic LLM judges, oxo-flow employs a **cl
 
 ## 2. Three-Tier Evaluation Hierarchy
 
-### Tier 1: Single-Tool Knowledge Grounding (`tool.csv`, $N=149$)
+### Tier 1: Single-Tool Knowledge Grounding (`tool.csv`, $N=143$ active; 149 audited)
 
 Measures whether the model names the exact bioinformatics tool for a biological task, respects requested version pins, recognizes tool aliases, and explicitly rejects non-existent tools without hallucinated fallbacks.
 
 - **Item Distribution**:
-  - `exact_name`: 59 items
+  - `exact_name`: 56 items
   - `purpose`: 46 items
-  - `version_pin`: 17 items
+  - `version_pin`: 14 items
   - `alias`: 12 items
   - `negative` (hallucination resistance): 10 items
   - `commercial`: 5 items
+- Six audited rejections (3 `exact_name`, 3 `version_pin`) are excluded from
+  the active set, leaving 143 active tool items.
 - **Primary Metrics**:
   $$\text{Score}_{\text{tool}} = \frac{1}{|M|} \sum_{m \in M} S_m$$
   - `name_match`: Token-boundary matching of the canonical tool name.
@@ -190,7 +192,7 @@ The oxo-flow benchmark implements a **closed-loop deterministic judge**: candida
 
 The benchmark is structured as a hierarchical pyramid reflecting progressive cognitive complexity:
 
-- **Tier 1: Knowledge Grounding (Domain Lexicon & Hallucination Resistance, $N = 149$)**:
+- **Tier 1: Knowledge Grounding (Domain Lexicon & Hallucination Resistance, $N = 143$ active; 149 audited)**:
   Evaluates whether the model possesses grounded domain memory of computational biology tooling, correct parameter interfaces, alias mappings, version pins, and crucially, negative controls (resisting suggestions for non-existent tools without hallucinated fallbacks).
 - **Tier 2: Single-Rule Synthesis (Atomic Execution & Resource Boundary, $N = 70$)**:
   Evaluates single-step task synthesis, ensuring explicit I/O file pattern contracts, essential CLI flags, and physically grounded resource constraints ($1 \le \text{threads} \le 32$, $\text{memory} \le 128\,\text{GB}$).
@@ -199,18 +201,18 @@ The benchmark is structured as a hierarchical pyramid reflecting progressive cog
 
 ### A.3 Sample Size ($N$) Justification & Statistical Power
 
-The sample size distribution ($N = 149, 70, 38$) was engineered according to statistical power requirements and representative domain coverage:
+The active sample size distribution ($N = 143, 70, 38$; 251 total) was engineered according to statistical power requirements and representative domain coverage:
 
 - **Workflow DAG ($N = 38$, 100% Ecosystem Census)**:
   Comprises 16 reference gallery workflows (`examples/gallery/`) and 22 production pipelines from the [oxo-flow-community](https://github.com/oxo-flow-community) registry. Rather than arbitrary down-sampling, $N = 38$ achieves a **100% full-census coverage** across all established pipeline modalities (WGS, WES, RNA-seq, scRNA/scATAC multiome, ChIP-seq, ATAC-seq, Cut&Run, bisulfite methylation, metagenomics, and viral amplicon genomics). In complex code-generation literature (e.g., SWE-bench, BioCodeBench), 30-50 end-to-end multi-step tasks constitute the standard evaluation envelope due to the structural complexity of each multi-node graph.
 - **Single-Rule Synthesis ($N = 70$, Representative Functional Atoms)**:
   Sampled across 21 heterogeneous workflow contexts (spanning 9 easy, 45 medium, and 16 hard tasks) to cover all core bioinformatics functional operators: read trimming, sequence alignment, duplicate marking, variant discovery, filtering, quantification, and multi-omics aggregation.
-- **Tool Grounding ($N = 149$, Domain Lexicon Coverage)**:
-  Systematically generated via fixed-stride deterministic sampling across Bioconda (6,590 packages) and nf-core (2,108 modules), combined with curated tables (59 exact-name recall, 46 purpose-to-tool mappings, 17 version-pin directives, 12 alias queries, 10 negative control queries, 5 commercial platforms, and 6 audited rejections). This sample size aligns with standard information retrieval and entity extraction benchmarks (100-200 items), ensuring broad coverage across distinct biological disciplines while enabling rigorous human verification.
-- **Total Statistical Trials (planned $N = 1,285$)**:
+- **Tool Grounding ($N = 143$ active; 149 audited, Domain Lexicon Coverage)**:
+  Systematically generated via fixed-stride deterministic sampling across Bioconda (6,590 packages) and nf-core (2,108 modules), combined with curated tables (56 active exact-name recall, 46 purpose-to-tool mappings, 14 active version-pin directives, 12 alias queries, 10 negative control queries, and 5 commercial platforms). The six audited rejections are listed above and are excluded from the active denominator; the full audited table remains 149 rows. This sample size aligns with standard information retrieval and entity extraction benchmarks (100-200 items), ensuring broad coverage across distinct biological disciplines while enabling rigorous human verification.
+- **Total Statistical Trials (planned $N = 1,255$)**:
   Under the planned multi-trial evaluation protocol (5 trials per item across all layers, pending capture runs; the current capture default is 1 trial per item):
 
-  $$N_{\text{total}} = (149_{\text{tool}} + 70_{\text{rule}} + 38_{\text{workflow}}) \times 5 = 1,285 \text{ trials}$$
+  $$N_{\text{total}} = (143_{\text{tool}} + 70_{\text{rule}} + 38_{\text{workflow}}) \times 5 = 1,255 \text{ trials}$$
 
   The planned volume is sized to provide power for unbiased $\text{pass}@k$ estimation ($k \in \{1, 5\}$) and 95% bootstrap confidence intervals; claims of statistically significant differentials (p < 0.05) require a completed measured run and are not asserted here.
 

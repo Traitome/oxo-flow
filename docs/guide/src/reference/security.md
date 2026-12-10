@@ -8,6 +8,18 @@ oxo-flow implements defense-in-depth security across seven layers: command execu
 
 All shell commands are validated before execution against a set of blocked and warning patterns.
 
+The same layer has a deliberate trust split for config values: workflow-authored
+`[config]` defaults are trusted author input, while values supplied as CLI
+`--arg` / `KEY=VALUE` overrides or API `config_overrides` reject shell
+metacharacters (`$`, backticks, `;`, `|`, `&`, `<`, `>`, `\`, `#`, and control
+characters such as newlines and tabs) in the shared override validator before
+any rule is planned. The character-set restriction used for wildcard values
+does not apply to config values: spaces, apostrophes, ordinary quotes, and other
+punctuation remain valid. Accepted values are still interpolated as authored,
+so quotes and spaces can change argument boundaries or be consumed as shell
+syntax; the remaining risk is argument-boundary/globbing changes, not arbitrary
+command execution.
+
 ### Blocked Patterns (Hard Errors)
 
 These patterns **halt execution** — the workflow will not run:

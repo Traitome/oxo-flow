@@ -2327,8 +2327,9 @@ impl WorkflowDag {
 
     /// Returns the critical path — the longest chain of sequential dependencies.
     ///
-    /// This is the sequence of rules that determines the minimum execution time
-    /// even with unlimited parallelism.
+    /// Every edge is weighted as one step, so this is a structural
+    /// dependency-depth metric, not a wall-clock estimate: it identifies the
+    /// longest rule chain, not the rules that determine total execution time.
     #[must_use = "computing critical path returns a Result that must be used"]
     pub fn critical_path(&self) -> Result<Vec<String>> {
         let order = self.topological_order()?;

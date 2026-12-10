@@ -87,10 +87,12 @@ Frozen invariants:
   amendment in §14). The instrument independently
   pins this literal and refuses a dataset produced by another harness.
 - **Analysis instrument hash at this freeze:** `eval/frontier/statistical_report.py`
-  `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` (v3 support: plan guard, layer-(d)
+  `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00` (v3 support: plan guard, layer-(d)
   decomposition, provider-family primary, pooled stratified secondary,
-  exploratory interaction, resource basis). The instrument pins the fixture
-  and harness literals above and refuses any deviation.
+  exploratory interaction, resource basis; amended 2026-12-10 by §18, a
+  post-data label correction — the original freeze pin was `4de00d2b…`).
+  The instrument pins the fixture and harness literals above and refuses
+  any deviation.
 - **Population:** 36 intents, 12 domains, 5 easy / 14 medium / 17 hard,
   3 deliberately vague. The **primary population is the 33 specified
   intents**; the 3 vague intents are reported descriptively and are
@@ -521,6 +523,11 @@ is a descriptive sensitivity appendix, never the primary endpoint.
   hashes), and is made before any primary cell; outcome exposure is none.
 - Any post-data change makes the affected analysis **exploratory**; it
   cannot be presented as pre-registered.
+- A **post-data label correction** is recorded in §18: the pooled secondary
+  test's reported name and description now match the computation. Its
+  p-values are unchanged, but the secondary is not presented as the
+  pre-registered stratified test and any stratified interpretation is
+  exploratory.
 - No independent sign-off is claimed. This campaign is not the governed
   Gate-3 pass and does not resolve the #1163–#1166 pre-registration gaps.
 - PR-05 remains pending; nothing here is confirmatory or
@@ -534,9 +541,10 @@ is a descriptive sensitivity appendix, never the primary endpoint.
 | Intent fixture | `eval/frontier/intents-v3.json` (held out) |
 | Intent fixture SHA-256 | `5c7d882ab1a14f857214d72859542af973b4a986241339591c39b6e0f3cda954` |
 | Harness SHA-256 | `abd7b27afa08f6433e9945b54262de211e59cf6bfc378683037833b9db6d5edb` |
-| Analysis instrument SHA-256 | `4de00d2b8b2f1fbb4955a8feefeb954cbd7345ac5aafac2e937f55ffce0c06e5` |
+| Analysis instrument SHA-256 | `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00` |
 | Cell plan SHA-256 | `c270e5810eeb6df1d56cf66bc416a422768f01da4e78a88841aea14dcd3417f6` |
 | Pre-data routing amendment | §14 (2026-11-30): engine arms pin the per-cell requested alias; no v3 cell had run |
+| Post-data label correction | §18 (2026-12-10): pooled secondary test relabeled; all p-values unchanged; stratified interpretation exploratory |
 | Pilot fixture | `eval/frontier/intents-v2.json`, SHA-256 `11d4686e79689882e62382fa187617bdb3c125fabc7ae1798db7e8aad2cd4fe2`; judge v2 (no `method_steps`); excluded from the primary; the v3 instrument is not applied |
 | Pilot command | §9 frozen command (1 intent × 3 arms × 3 aliases, seeds 1; 9 cells) |
 | Campaign binary | Built from the campaign commit with `cargo build -p oxo-flow-cli`; every run records its `binary_sha256` in `results.json`; the freeze-record validation build (oxo-flow 0.32.0) SHA-256 is `0dbf51ffbec45cb802a8d9f909ceb5f7b961aa5e4f336001e3fd561aecab3797` |
@@ -860,3 +868,49 @@ cross-alias raters, control separation bounds, the kappa/ICC estimators,
 the reliability floor, the analysis plan, and every §12 pin. No
 primary-campaign parameter or analysis changes; the primary result is
 unaffected.
+
+## 18. Post-data label correction — pooled secondary test (2026-12-10)
+
+**Status: post-data.** The v3 primary campaign completed on 2026-12-02 and
+its analysis is committed. This section does not change the primary
+analysis; it corrects the reported name of the secondary statistic so it
+matches what the frozen instrument actually computes.
+
+- **Finding.** The §12 freeze names the secondary test
+  `pooled_provider_stratified_exact_sign_test`. The instrument's
+  `pooled_provider_stratified` block computes
+  `exact_two_sided_binomial_p(total_b, total_c)` over the summed discordant
+  counts of the three provider strata. That is a pooled (unstratified)
+  exact sign test: the per-provider discordant totals are displayed in the
+  strata table, but no stratified p-value enters the pooled statistic. The
+  old label therefore overstated the analysis.
+- **Correction.** The reported `test` is now `pooled_sign_test`; the frozen
+  label is retained verbatim as `secondary_test_preregistered_label`, and
+  `secondary_test_status = "post_data_label_correction"` is recorded in the
+  plan and report. The report adds an explicit independence caveat:
+  discordant pairs pooled across providers can repeat the same task across
+  aliases, so the pooled binomial independence assumption is approximate;
+  the van Elteren sensitivity reweights providers but does not model
+  within-task correlation.
+- **Numeric impact: none.** The secondary b/c counts (14/29), exact p
+  (0.0315), van Elteren p (0.0187), and asymptotic p (0.0222) are unchanged.
+  The primary per-provider McNemar + Holm results are unchanged. The
+  committed stats JSON and Markdown were regenerated from the same input
+  dataset and differ only in the name/description, the added status and
+  caveat, and the instrument hash.
+- **Interpretation.** Under §11, a post-data change makes the affected
+  analysis exploratory. The pooled statistic is therefore reported as a
+  **post-data label correction**, not as the pre-registered stratified
+  test; any stratified interpretation is exploratory. The primary
+  per-provider analysis remains pre-registered and unaffected.
+- **Hash.** The prior instrument pin `4de00d2b…` is superseded. The
+  new final SHA-256 of `eval/frontier/statistical_report.py` is
+  `b304e9998849fe5b6cbe62653d9008c6ee9929c4246b8ae6250be1d6ce744f00`.
+  The fixture (`5c7d882a…`), harness (`abd7b27a…`), cell plan
+  (`c270e581…`), and judge semantics are unchanged. Earlier sections
+  (§14–§17) keep the pins that were current when they were written; this
+  section supersedes the instrument pin only.
+- **Scope.** No cell was re-run, no data were re-collected, no exclusion
+  changed, and no result was selected or discarded. The change is a
+  labeling and disclosure correction, and it is recorded before the
+  report is presented as publication-facing evidence.
