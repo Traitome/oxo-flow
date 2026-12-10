@@ -35,7 +35,8 @@ audit:
 ## Dependency-policy gate: license allowlist, duplicate/wildcard bans and
 ## crate-source checks (config in deny.toml, #557).
 deny:
-	cargo deny check
+	cargo deny --workspace check
+	cargo deny --manifest-path crates/oxo-flow-desktop/Cargo.toml --config deny.toml check
 
 ## AWS legacy-client tripwire (#658, inverted by #876): the legacy
 ## hyper-0.14 / rustls-0.21 / h2-0.3 stack was removed from the

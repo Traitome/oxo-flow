@@ -16,7 +16,12 @@ version = 2
 # - Slash and dual notations (`X/Y` == `X OR Y`) plus the triple expressions
 #   in-tree: Apache-2.0 WITH LLVM-exception (rustix/linux-raw-sys/wasi),
 #   CDLA-Permissive-2.0 (webpki-roots, Mozilla's permissive data license),
-#   LGPL-2.1-or-later inside r-efi's triple (UEFI-only code).
+#   LGPL-2.1-or-later inside r-efi's triple (UEFI-only code), and
+#   BSD-2-Clause in zstd-sys (pulled by oxo-flow-cli's normal `zstd`
+#   dependency and by the root package's dev graph).
+# - Weak-copyleft MPL-2.0 is allowed for `colored` and `option-ext` (via
+#   `directories`): file-level copyleft, compatible with distributing the
+#   workspace as a whole.
 allow = [
   "MIT",
   "Apache-2.0",
@@ -30,6 +35,9 @@ allow = [
   "BSL-1.0",
   "CDLA-Permissive-2.0",
   "LGPL-2.1-or-later",
+  "BSD-2-Clause",
+  "MPL-2.0",
+  "LicenseRef-Oxo-Flow-Academic",
 ]
 
 # Confidence threshold for license detection (cargo-deny default 0.93).
@@ -41,9 +49,12 @@ confidence-threshold = 0.93
 [[licenses.clarify]]
 name = "oxo-flow-web"
 expression = "LicenseRef-Oxo-Flow-Academic"
-license-files = [
-  { path = "../../LICENSE-ACADEMIC", hash = 0x0 },
-]
+# The academic text is not an SPDX-recognized license, so cargo-deny's
+# text scan scores it low and would report the crate as unlicensed. The
+# manifest's `license-file` still ships the text; this clarify supplies the
+# explicit expression the allowlist checks. No license-files entry here —
+# the expression is the contract, not a fuzzy text match.
+license-files = []
 
 [[licenses.clarify]]
 name = "oxo-flow"
@@ -58,10 +69,10 @@ license-files = []
 [advisories]
 version = 2
 yanked = "deny"
-# RUSTSEC-2026-0459 (libsqlite3-sys, CVE-2026-119375) no longer applies:
-# libsqlite3-sys is absent from the current dependency graph, so the ignore
-# was removed to keep cargo-deny's unused-ignore check green. Details in
-# .cargo/audit.toml.
+# RUSTSEC-2026-0459 (libsqlite3-sys, CVE-2026-119375) is FIXED, not
+# ignored: sqlx-sqlite 0.9.1 declares libsqlite3-sys ">=0.30.1, <0.41.0",
+# and Cargo.lock pins 0.40.0 (bundled SQLite >=3.54.1). Do not re-add an
+# ignore; a future downgrade must fail this gate.
 #
 # RUSTSEC-2026-0543 (chrono 0.4.45) ignored
 # 2026-11-17: chrono is flagged `unmaintained` — all versions, no safe upgrade
@@ -74,6 +85,13 @@ yanked = "deny"
 # with an explicit justification per the policy above. Applies to both the
 # cargo-deny gate and `cargo audit` (see .cargo/audit.toml).
 #
+# RUSTSEC-2024-0370 (proc-macro-error 1.0.4) ignored: the desktop's gtk
+# 0.18 graph (tao/wry -> gtk -> glib-macros) still depends on it. It is an
+# *unmaintained* advisory with "No safe upgrade is available"; gtk 0.18
+# cannot move to the gtk 0.20/glib 0.20 line without a tao/wry major update.
+# The crate is build-time only, and the release gate audits the separate
+# desktop lockfile explicitly.
+#
 # No other advisory ignores remain (#876): the AWS legacy TLS stack
 # (hyper 0.14 / rustls 0.21 / rustls-webpki 0.101 / h2 0.3) was removed
 # from the s3-storage feature graph — see .cargo/audit.toml and
@@ -81,7 +99,7 @@ yanked = "deny"
 # (the six entries it carried all matched the legacy stack only). Keep
 # this list otherwise empty; new advisories must be fixed or justified
 # explicitly.
-ignore = ["RUSTSEC-2026-0543"]
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2024-0370"]
 
 [bans]
 # Duplicates warn only: a full dedupe would chase transitive bumps in
