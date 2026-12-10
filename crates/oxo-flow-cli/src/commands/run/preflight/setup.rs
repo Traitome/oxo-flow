@@ -276,18 +276,7 @@ pub(crate) fn prepare_config(
     // consumers below (ExecutorConfig.max_jobs and SchedulerLoopContext
     // .jobs) read this same variable, so one reassignment covers both.
     // Cluster-path parity lives in run_cluster.rs (max_submitted clamp).
-    if let Some(max_jobs) = config.resource_budget.as_ref().and_then(|b| b.max_jobs)
-        && *jobs > max_jobs
-    {
-        eprintln!(
-            "  {} [resource_budget] max_jobs = {} caps the requested -j {} — running at most {} jobs concurrently",
-            "Warning:".bold().yellow(),
-            max_jobs,
-            jobs,
-            max_jobs
-        );
-        *jobs = max_jobs;
-    }
+    clamp_jobs_to_budget(config, jobs);
 
     Ok(data_scientific)
 }

@@ -544,6 +544,14 @@ impl WorkflowDag {
         for &target in targets {
             if self.name_to_node.contains_key(target) {
                 resolved_targets.push(target.to_string());
+            } else if let Some(producer) = self.producer_of(target) {
+                // Reverse (output -> input) resolution (issue #1562): a
+                // target may name a declared output artifact instead of a
+                // rule. Resolving it to the producing rule lets
+                // `--target results/x.txt` run that rule and its upstream
+                // closure, matching design principle 4. Exact declared
+                // outputs only; wildcard templates are not reverse-matched.
+                resolved_targets.push(producer.to_string());
             } else {
                 // Try prefix matching: find all rules whose names start with the target
                 let matches: Vec<&String> = self
@@ -2746,6 +2754,22 @@ mod tests {
 
         let dag = WorkflowDag::from_rules(&rules).unwrap();
         let order = dag.execution_order_for_targets(&["b"]).unwrap();
+        assert_eq!(order, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn execution_order_for_targets_resolves_a_declared_output_artifact() {
+        // Issue #1562 / design principle 4: `--target results/x.txt` names
+        // the artifact, not the rule. It must resolve to the producing rule
+        // and its upstream closure — never pull in downstream consumers.
+        let rules = vec![
+            make_rule("a", vec!["in.txt"], vec!["mid1.txt"]),
+            make_rule("b", vec!["mid1.txt"], vec!["results/x.txt"]),
+            make_rule("c", vec!["results/x.txt"], vec!["final.txt"]),
+        ];
+
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let order = dag.execution_order_for_targets(&["results/x.txt"]).unwrap();
         assert_eq!(order, vec!["a", "b"]);
     }
 

@@ -134,6 +134,10 @@ pub(crate) async fn terminate_on_signal(
         );
         ck.mark_failed(rule);
     }
+    // The signal branch is only reachable while at least one task is in
+    // flight, so this pass executed work on this host. Attribute it before
+    // the terminal save (issue #1562).
+    record_executing_host(&mut ck);
     if let Err(e) = ck.save_to_file(checkpoint_path) {
         tracing::warn!(error = %e, "failed to save checkpoint after interruption");
     }

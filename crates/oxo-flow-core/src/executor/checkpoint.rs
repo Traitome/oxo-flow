@@ -953,6 +953,15 @@ pub struct CheckpointState {
     /// workflow is not inside a git repository or git is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_git_dirty: Option<bool>,
+    /// Host name of the pass that executed this checkpoint's work (issue
+    /// #1562), so a report is attributable to a machine. A pass records it
+    /// only at terminal finalization after observing execution (completed,
+    /// failed, or interrupted rules); an all-skipped pass preserves the
+    /// existing value, and a legacy checkpoint with no recorded execution
+    /// stays `None`. Best-effort from `$HOSTNAME`/`$COMPUTERNAME`, falling
+    /// back to the OS-reported name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
     /// Canonical digest of the executed metadata contract (issue #1368):
     /// `sha256:<hex>` over the resolved `[workflow.metadata_schema]` plus
     /// the effective metadata rows, with rows sorted by id, columns by name,
@@ -1376,6 +1385,7 @@ impl CheckpointState {
             workflow_content_hash: None,
             workflow_resolved_hash: None,
             workflow_git_dirty: None,
+            hostname: None,
             metadata_digest: None,
             include_resolutions: BTreeMap::new(),
             env_store_refs: BTreeMap::new(),
@@ -1723,6 +1733,16 @@ impl CheckpointState {
     /// at run start (issue #1324).
     pub fn set_workflow_git_dirty(&mut self, dirty: bool) {
         self.workflow_git_dirty = Some(dirty);
+    }
+
+    /// Record the execution host for a pass (issue #1562).
+    ///
+    /// Callers must only invoke this after observing execution in the pass
+    /// (a completed, failed, or interrupted rule). An all-skipped pass never
+    /// calls it, so re-reading a finished checkpoint on a different host
+    /// preserves the machine that actually produced the work.
+    pub fn record_execution_host(&mut self, hostname: String) {
+        self.hostname = Some(hostname);
     }
 
     /// Record resolved include provenance (issue #899): one `repo@ref path`
@@ -3823,6 +3843,20 @@ mod tests {
     use crate::storage::{RemoteStat, StorageBackend, StoragePath, StorageResolver, StorageScheme};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn execution_host_is_recorded_only_when_execution_is_observed() {
+        // Issue #1562: a legacy checkpoint starts with no host; the terminal
+        // finalization of a pass that executed work records the machine.
+        // No-op passes never call this method, so they cannot fabricate one.
+        let mut ck = CheckpointState::new();
+        assert_eq!(ck.hostname, None);
+        ck.record_execution_host("host-a".into());
+        assert_eq!(ck.hostname.as_deref(), Some("host-a"));
+        // A later pass that executes work takes attribution.
+        ck.record_execution_host("host-b".into());
+        assert_eq!(ck.hostname.as_deref(), Some("host-b"));
+    }
 
     /// The no-follow loader refuses a terminal symlink; the default loader
     /// keeps the CLI's historical following semantics (issue #1520 third

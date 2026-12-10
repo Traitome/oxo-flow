@@ -354,10 +354,11 @@ const WEB_SPAWN_ENV_ALLOWLIST: &[&str] = &[
     "OXO_FLOW_MANIFEST_HASH_MAX_BYTES",
     // Capacity-level local GPU concurrency cap (#1486 D1). Forwarding it
     // makes a web-spawned local run honor the operator's GPU limit exactly
-    // like a direct CLI run; it is a scheduler capacity knob, not a device
-    // grant (no CUDA_VISIBLE_DEVICES or device assignment is derived from
-    // it) and it carries no credential. Cluster runs execute on another
-    // host and ignore it.
+    // like a direct CLI run; it is a scheduler capacity knob whose
+    // reservations derive best-effort CUDA_VISIBLE_DEVICES/
+    // HIP_VISIBLE_DEVICES pinning (no device-memory/compute isolation) and
+    // it carries no credential. Cluster runs execute on another host and
+    // ignore it.
     "OXO_FLOW_MAX_GPUS",
     // Operator passthrough for RULE shells: the CLI child re-reads this
     // variable when building its own allowlist, so without forwarding it

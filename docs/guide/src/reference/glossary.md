@@ -295,8 +295,12 @@ advisory), and an explicit `--max-gpus 0` overrides a set env; a malformed env
 value is a hard error on the local path. The cap is local-only
 (`run --profile` ignores flag/env with a warning without parsing the env), per
 run (independent processes do not coordinate), and it manages **capacity
-only** — it does not enumerate or assign devices, set `CUDA_VISIBLE_DEVICES`,
-or isolate device resources.
+plus best-effort device pinning** — each reservation exports the lowest free
+logical indices as `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` (explicit
+`envvars` win); host-process backends and Singularity/Apptainer see the
+pinning, while Docker does not forward the variables into the container. It
+does not enumerate host GPUs, isolate device memory/compute, or hide devices
+from tools that ignore the variables.
 `environment.gpus` is a separate docker `--gpus` passthrough, not scheduling
 demand.
 

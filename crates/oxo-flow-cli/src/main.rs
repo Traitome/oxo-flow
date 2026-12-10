@@ -100,7 +100,7 @@ pub enum Commands {
             short = 'j',
             long,
             default_value = "1",
-            help = "Maximum number of concurrent jobs"
+            help = "Maximum number of concurrent jobs (0 = auto: suggest a width from the DAG and CPU count)"
         )]
         jobs: usize,
         #[arg(short = 'k', long, help = "Continue execution when a job fails")]
@@ -122,7 +122,7 @@ pub enum Commands {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching)"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix)"
         )]
         target: Vec<String>,
         #[arg(
@@ -173,7 +173,8 @@ pub enum Commands {
             value_name = "N",
             help = "Maximum local GPU units concurrently held by running rules. Absent: OXO_FLOW_MAX_GPUS applies \
                     (unset = GPU is metadata). Pass 0 to force enforcement off even when the env is set. \
-                    Capacity-level only — no device assignment; cluster runs ignore it"
+                    Capacity plus best-effort device pinning via CUDA_VISIBLE_DEVICES/HIP_VISIBLE_DEVICES; \
+                    cluster runs ignore it"
         )]
         max_gpus: Option<u32>,
         #[arg(long, help = "Skip environment setup (assume environments are ready)")]
@@ -398,7 +399,7 @@ pub enum Commands {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching)"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix)"
         )]
         target: Vec<String>,
         #[arg(
@@ -1155,7 +1156,7 @@ pub enum Commands {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching) — applies to the --run step"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix) — applies to the --run step"
         )]
         target: Vec<String>,
         #[arg(
@@ -1388,7 +1389,7 @@ pub enum ClusterAction {
         #[arg(
             short = 't',
             long,
-            help = "Run only specific target rules (repeatable, prefix matching)"
+            help = "Run only specific target rules or declared output artifacts (repeatable; exact rule name, exact output, or rule-name prefix)"
         )]
         target: Vec<String>,
         #[arg(

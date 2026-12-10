@@ -175,6 +175,62 @@ pub(crate) fn suggest_jobs(
         .clamp(1, system_threads)
 }
 
+/// Effective thread ceiling for a LOCAL run: host-detected threads bounded
+/// by `[resource_budget] max_threads` and, when supplied, the `--max-threads`
+/// request (`0` = auto/unset). This is the same ceiling `dry-run` previews
+/// (issue #1080), factored out so `-j 0` auto (issue #1562) cannot propose
+/// more concurrency than the run is actually allowed to use.
+pub(crate) fn effective_thread_ceiling(config: &WorkflowConfig, cli_max_threads: u32) -> u32 {
+    let detected = oxo_flow_core::executor::process::detect_system_threads();
+    let budget_cap = config
+        .resource_budget
+        .as_ref()
+        .and_then(|budget| budget.max_threads);
+    let ceiling = budget_cap.map_or(detected, |cap| detected.min(cap));
+    let ceiling = if cli_max_threads > 0 {
+        ceiling.min(cli_max_threads)
+    } else {
+        ceiling
+    };
+    ceiling.max(1)
+}
+
+/// Resolve the requested `-j` value. `0` is the "auto" sentinel (issue
+/// #1562): it becomes the per-wave parallel width from [`suggest_jobs`],
+/// bounded by `system_threads`. Any other value is honored verbatim. The
+/// caller is responsible for the `>= 1` clamp.
+pub(crate) fn resolve_jobs(
+    requested: usize,
+    config: &WorkflowConfig,
+    groups: &[Vec<String>],
+    system_threads: u32,
+) -> usize {
+    if requested == 0 {
+        suggest_jobs(config, groups, system_threads) as usize
+    } else {
+        requested
+    }
+}
+
+/// Clamp the effective job count to `[resource_budget] max_jobs` (issue
+/// #1013 E1). The cap is on TOTAL concurrency, so it is re-applied after
+/// `-j 0` auto-resolution — otherwise auto could propose more jobs than the
+/// workflow budget allows (issue #1562).
+pub(crate) fn clamp_jobs_to_budget(config: &WorkflowConfig, jobs: &mut usize) {
+    if let Some(max_jobs) = config.resource_budget.as_ref().and_then(|b| b.max_jobs)
+        && *jobs > max_jobs
+    {
+        eprintln!(
+            "  {} [resource_budget] max_jobs = {} caps the requested -j {} — running at most {} jobs concurrently",
+            "Warning:".bold().yellow(),
+            max_jobs,
+            jobs,
+            max_jobs
+        );
+        *jobs = max_jobs;
+    }
+}
+
 /// The `[[references]]` auto-build phase: materialize declared index/data
 /// artifacts in the run workdir when missing or stale (fingerprint +
 /// content-signature compare, with the legacy-state migrations), then
@@ -714,6 +770,55 @@ mod tests {
         let config = config_with_rules("[workflow]\nname = \"t\"\nversion = \"0.1\"\n");
         assert_eq!(suggest_jobs(&config, &[], 64), 1);
         assert_eq!(suggest_jobs(&config, &[vec![]], 64), 1);
+    }
+
+    #[test]
+    fn resolve_jobs_treats_zero_as_auto_and_honors_explicit_values() {
+        // Issue #1562: `-j 0` was clamped to 1 (serial) while the help text
+        // claimed "no explicit limit". It is now the auto sentinel and must
+        // resolve to the same width `suggest_jobs` computes.
+        let mut toml = String::from("[workflow]\nname = \"t\"\nversion = \"0.1\"\n");
+        for i in 0..8 {
+            toml.push_str(&format!(
+                "\n[[rules]]\nname = \"a{i}\"\noutput = [\"a{i}.txt\"]\nshell = \"true\"\n\n[rules.resources]\nthreads = 1\n"
+            ));
+        }
+        let config = config_with_rules(&toml);
+        let groups = vec![(0..8).map(|i| format!("a{i}")).collect::<Vec<_>>()];
+        assert_eq!(resolve_jobs(0, &config, &groups, 4), 4);
+        // An explicit request is never rewritten by auto resolution.
+        assert_eq!(resolve_jobs(3, &config, &groups, 64), 3);
+        assert_eq!(resolve_jobs(1, &config, &groups, 64), 1);
+    }
+
+    #[test]
+    fn effective_thread_ceiling_honors_budget_and_cli_caps() {
+        // A declared budget cap must bound the auto width; `--max-threads`
+        // wins when tighter (issue #1080 semantics, shared with dry-run).
+        let config = config_with_rules(
+            "[workflow]\nname = \"t\"\nversion = \"0.1\"\n\n[resource_budget]\nmax_threads = 2\n",
+        );
+        assert_eq!(effective_thread_ceiling(&config, 0), 2);
+        assert_eq!(effective_thread_ceiling(&config, 1), 1);
+        // 0 on both means the host detection, which is always >= 1.
+        let no_budget = config_with_rules("[workflow]\nname = \"t\"\nversion = \"0.1\"\n");
+        assert!(effective_thread_ceiling(&no_budget, 0) >= 1);
+    }
+
+    #[test]
+    fn clamp_jobs_to_budget_caps_auto_after_resolution() {
+        // Issue #1562: `-j 0` skips the pre-expansion clamp (0 > max_jobs is
+        // false), so the resolved auto width must be clamped afterwards.
+        let config = config_with_rules(
+            "[workflow]\nname = \"t\"\nversion = \"0.1\"\n\n[resource_budget]\nmax_jobs = 2\n",
+        );
+        let mut jobs = 8;
+        clamp_jobs_to_budget(&config, &mut jobs);
+        assert_eq!(jobs, 2);
+        // A value already within the cap is untouched (no spurious warning).
+        let mut jobs = 2;
+        clamp_jobs_to_budget(&config, &mut jobs);
+        assert_eq!(jobs, 2);
     }
 
     fn map_of(pairs: &[(&str, i32)]) -> std::collections::HashMap<String, i32> {

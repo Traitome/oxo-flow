@@ -28,6 +28,7 @@ mod execute;
 mod failure;
 pub(crate) mod findings;
 mod hooks;
+mod host;
 mod lock_gate;
 mod narrate;
 mod orphans;
@@ -53,6 +54,7 @@ pub(crate) use execute::*;
 pub(crate) use failure::*;
 pub(crate) use findings::*;
 pub(crate) use hooks::*;
+pub(crate) use host::*;
 pub(crate) use lock_gate::*;
 pub(crate) use narrate::*;
 pub(crate) use orphans::*;
@@ -322,12 +324,14 @@ async fn run_command_inner(
     // when this run finishes; a foreground run gets an inert guard.
     let _background_pid_file = crate::background::BackgroundPidFileGuard::from_env();
 
-    // `-j 0` means "no explicit concurrency limit": clamp once at the
-    // boundary so every downstream consumer — the scheduler submit cap,
-    // the run-loop semaphore, and the executor's own semaphore (which
-    // would otherwise be a zero-permit gate that hangs the first
-    // submission) — sees a consistent value (issue #136 fix 1).
-    let mut jobs = jobs.max(1);
+    // `-j 0` is the "auto" sentinel (issue #1562): it is resolved from the
+    // per-wave parallel width once the config has been expanded and the DAG
+    // built, below. Every other value is honored as requested. Both paths
+    // clamp to at least 1 before any consumer sees it — the scheduler submit
+    // cap, the run-loop semaphore, and the executor's own semaphore (which
+    // would otherwise be a zero-permit gate that hangs the first submission)
+    // — so the downstream contract is unchanged.
+    let mut jobs = jobs;
 
     // ── Plan-time preflight (preflight/) ────────────────────────────────
     // Setup, config gates, lock verification, planning, diagnostics,
@@ -395,6 +399,29 @@ async fn run_command_inner(
         &mut json_summary,
     )
     .await?;
+
+    // `-j 0` auto (issue #1562): compute the per-wave parallel width from the
+    // fully expanded config + DAG, bounded by the effective thread ceiling
+    // (host detection capped by `[resource_budget] max_threads` and the
+    // `--max-threads` request). This is the same hint `dry-run` prints, so
+    // `run -j 0` executes what `dry-run` suggested.
+    let mut jobs = if jobs == 0 {
+        let groups = dag.parallel_groups().unwrap_or_default();
+        resolve_jobs(
+            0,
+            &config,
+            &groups,
+            effective_thread_ceiling(&config, max_threads),
+        )
+        .max(1)
+    } else {
+        jobs
+    };
+    // Re-apply the workflow budget AFTER auto-resolution: `prepare_config`
+    // could not clamp a `-j 0` sentinel, and auto must never exceed the cap
+    // (issue #1562).
+    clamp_jobs_to_budget(&config, &mut jobs);
+    let jobs = jobs.max(1);
 
     let RunDiagnostics {
         run_log,
