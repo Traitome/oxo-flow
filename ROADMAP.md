@@ -41,7 +41,7 @@ against code, users, and domain truth sets.
 | 11 | QA Engineer | >80% test coverage; integration tests for CLI, core library, and web API |
 | 12 | Security Expert | Input sanitization for shell commands; no secret leakage in reports or logs |
 | 13 | Clinical Report Expert | Modular report sections with HTML/JSON output; HL7/FHIR compatibility for EHR integration |
-| 14 | Reproducibility Expert | Lock files, container pinning, and deterministic execution ensure reproducible results |
+| 14 | Reproducibility Expert | Lock files, container pinning, and deterministic execution make declared inputs auditable and reduce drift; bitwise reproducibility requires runtime attestation (see `REPRODUCIBILITY.md`) |
 | 15 | HPC Systems Admin | SLURM/PBS executor backends with resource declarations (CPU, memory, GPU, wall-time) |
 | 16 | Conda/Package Manager Expert | Conda env creation from YAML specs; pixi and venv for Python-only tools |
 | 17 | Docker/Container Expert | Automatic bind mount detection; image caching; multi-stage builds for smaller images |
@@ -62,7 +62,7 @@ against code, users, and domain truth sets.
 ### Consensus Design Decisions
 
 1. **Environment trait with async support** — `EnvironmentBackend` trait provides detect/create/activate/run interface; resolver selects backend per rule
-2. **Resource-aware scheduler** — Track CPU and memory availability (plus declared `[resource_groups]` pools); only dispatch jobs when those resources are available. GPU requests are mapped to cluster scheduler directives and are metadata-only on the local path (see the workflow-format reference)
+2. **Resource-aware scheduler** — Track CPU and memory availability (plus declared `[resource_groups]` pools); only dispatch jobs when those resources are available. GPU requests map to cluster scheduler directives and are metadata-only locally unless the run opts into a capacity pool (`--max-gpus`/`OXO_FLOW_MAX_GPUS`) with best-effort device pinning (see the workflow-format reference)
 3. **Template-based reporting** — Tera engine for HTML reports with CSS styling; JSON for programmatic access
 4. **REST API design** — CRUD for workflows, runs, reports; SSE for real-time execution monitoring
 5. **Container-first packaging** — Generate Dockerfile/Singularity definitions from workflow specs automatically
@@ -76,10 +76,10 @@ against code, users, and domain truth sets.
 
 1. **DAG is the fundamental abstraction** — Every bioinformatics workflow is a directed acyclic graph of tasks. The engine must natively construct, validate, optimize, and execute DAGs with maximum parallelism.
 2. **Environment isolation is non-negotiable** — Bioinformatics tools have conflicting dependencies. Each task must run in its own isolated environment (conda, mamba, pixi, docker, singularity, venv, modules, system).
-3. **Reproducibility through determinism** — Given the same inputs, configuration, and environment specifications, the pipeline must produce identical outputs. Lock files, checksums, and container pinning ensure this.
+3. **Reproducibility through determinism** — Given the same inputs, configuration, and environment specifications, the pipeline should produce identical outputs. Lock files, checksums, and container pinning make declared inputs checkable and reduce drift; they are evidence of declared state, not a proof of bitwise reproducibility (see `REPRODUCIBILITY.md`).
 4. **Inverse design** — Start from what the user needs (clinical report) and work backward to determine what data, tools, and steps are required. The engine supports both forward (input→output) and reverse (output→input) dependency resolution.
 5. **Performance through Rust** — Zero-cost abstractions, fearless concurrency, and efficient memory management make Rust ideal for orchestrating thousands of concurrent bioinformatics tasks.
-6. **Clinical rigor by design** — Reports must be accurate, traceable, and auditable. Every step should log its provenance, inputs, outputs, software versions, and execution environment. Clinical qualification requires separate evidence and is not implied by these design goals.
+6. **Clinical rigor by design** — Reports must be accurate, traceable, and auditable. Every step should log its provenance, inputs, outputs, environment identity, and execution environment; runtime software-version attestation is a documented boundary, not an implemented guarantee (see `REPRODUCIBILITY.md`). Clinical qualification requires separate evidence and is not implied by these design goals.
 
 ### System Architecture
 

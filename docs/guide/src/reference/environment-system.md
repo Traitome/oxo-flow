@@ -224,7 +224,12 @@ workflow lock uses:
 - **container** (`docker`/`singularity`): the resolved image digest
   (`repo@sha256:…`) when the local runtime can report one; otherwise the
   explicit sentinel `unresolved` — a digest is never fabricated and nothing
-  is pulled.
+  is pulled. The offline resolver currently queries Docker only
+  (`docker image inspect`); Singularity/Apptainer specs are recorded as
+  `<backend>|unresolved` because no offline image-inspection path is
+  implemented for them. Pin the image by digest in the spec when that
+  evidence matters: the literal spec remains part of the workflow content,
+  even though the per-rule environment identity stays `unresolved`.
 - **env backends** (`pixi`/`conda`/`mamba`/`venv`): a key-ordered SHA-256
   **lock hash** over the resolved environment spec files (the manifest, an
   env YAML, and the sibling `pixi.lock` when present). The file set is
