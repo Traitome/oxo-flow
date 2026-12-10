@@ -106,7 +106,14 @@ oxo-flow run pipeline.oxoflow -t qc_
 # Disambiguates: "qc_fastqc", "qc_fastp", "qc_multiqc" all match
 ```
 
-If a target name doesn't match any rule exactly, the engine checks whether any rule names start with the target. If multiple rules match, all are included. If no rules match, a `RuleNotFound` error is returned with a list of available rule names.
+If a target name doesn't match any rule exactly, the engine first checks
+whether it names a declared output artifact. Exactly one producer resolves
+the target to that rule; several producers are an `AmbiguousTarget` error
+(running an arbitrary first producer would silently execute the wrong
+subset). If no output matches, the engine checks whether any rule names
+start with the target. If multiple rules match, all are included. If no
+rules match, a `RuleNotFound` error is returned with a list of available
+rule names.
 
 #### Use Cases
 
@@ -119,7 +126,7 @@ If a target name doesn't match any rule exactly, the engine checks whether any r
 
 #### How It Works
 
-1. **Validate** all target names (with prefix fallback)
+1. **Validate** all target names (exact rule → unique declared output → prefix fallback)
 2. **Collect** transitive upstream dependencies via reverse BFS/DFS from each target
 3. **Filter** the full topological order to include only the collected nodes
 4. Return the filtered order — targets and their dependencies, in correct execution sequence

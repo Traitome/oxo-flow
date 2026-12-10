@@ -179,6 +179,9 @@ pub(crate) struct CompletionContext<'a> {
     pub fail_count: usize,
     pub non_required_fail_count: usize,
     pub skipped_count: usize,
+    /// Rule child processes actually spawned by this pass (issue #1562).
+    /// Cache-restored successes count toward `success_count` but not here.
+    pub executed_count: usize,
     pub checkpoint: &'a mut CheckpointState,
     pub checkpoint_path: &'a Path,
     pub failures: &'a [(String, String)],
@@ -273,7 +276,7 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
     // #1562). An all-skipped pass preserves the checkpoint's origin host, so
     // reading/resuming a finished run elsewhere never rewrites its
     // provenance.
-    if ctx.success_count + ctx.fail_count + ctx.non_required_fail_count > 0 {
+    if ctx.executed_count > 0 {
         record_executing_host(ctx.checkpoint);
     }
 

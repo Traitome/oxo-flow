@@ -77,6 +77,7 @@ pub(crate) async fn terminate_on_signal(
     // Blocking-pool sweep + a post-abort_all second pass — same shape and
     // rationale as the first-failure abort (#524).
     let snapshot = executor.active_pids();
+    let had_live_child = !snapshot.is_empty();
     tokio::task::spawn_blocking(move || {
         for (rule, pid) in snapshot {
             if let Err(e) = oxo_flow_core::executor::timeout::kill_process_tree(pid) {
@@ -88,7 +89,8 @@ pub(crate) async fn terminate_on_signal(
     .ok();
     join_set.abort_all();
     let late = executor.active_pids();
-    if !late.is_empty() {
+    let had_late_child = !late.is_empty();
+    if had_late_child {
         tokio::task::spawn_blocking(move || {
             for (rule, pid) in late {
                 if let Err(e) = oxo_flow_core::executor::timeout::kill_process_tree(pid) {
@@ -134,10 +136,13 @@ pub(crate) async fn terminate_on_signal(
         );
         ck.mark_failed(rule);
     }
-    // The signal branch is only reachable while at least one task is in
-    // flight, so this pass executed work on this host. Attribute it before
-    // the terminal save (issue #1562).
-    record_executing_host(&mut ck);
+    // A task in flight is not necessarily a child process: a content-cache
+    // restore succeeds without spawning one, and a pre-spawn failure never
+    // executes. Attribute this host only when a child was actually spawned
+    // or was still live when the signal arrived (issue #1562).
+    if executor.executions_started() > 0 || had_live_child || had_late_child {
+        record_executing_host(&mut ck);
+    }
     if let Err(e) = ck.save_to_file(checkpoint_path) {
         tracing::warn!(error = %e, "failed to save checkpoint after interruption");
     }

@@ -76,6 +76,19 @@ pub enum OxoFlowError {
         available_rules: Vec<String>,
     },
 
+    /// A target names a declared output artifact produced by more than one
+    /// rule. Resolving it to "the first producer" would silently run a
+    /// different subset than the user asked for, so the ambiguity is an
+    /// error instead.
+    #[error(
+        "target '{target}' is ambiguous: the output is produced by rules {}",
+        producers.join(", ")
+    )]
+    AmbiguousTarget {
+        target: String,
+        producers: Vec<String>,
+    },
+
     /// Error executing a task.
     #[error("execution error in rule '{rule}': {message}")]
     Execution { rule: String, message: String },
@@ -250,6 +263,10 @@ impl OxoFlowError {
                     None
                 }
             }
+            OxoFlowError::AmbiguousTarget { producers, .. } => Some(format!(
+                "target one of the producing rules by name instead: {}",
+                producers.join(", ")
+            )),
             OxoFlowError::Execution { rule, message } => {
                 if message.contains("permission") {
                     Some(format!("check file permissions for rule '{}'", rule))
@@ -473,6 +490,22 @@ mod tests {
             available_rules: Vec::new(),
         };
         assert_eq!(err.to_string(), "rule not found: 'align'");
+    }
+
+    #[test]
+    fn ambiguous_target_display_names_every_producer() {
+        let err = OxoFlowError::AmbiguousTarget {
+            target: "out/shared.txt".to_string(),
+            producers: vec!["p1".to_string(), "p2".to_string()],
+        };
+        let msg = err.to_string();
+        assert!(msg.contains("out/shared.txt"), "{msg}");
+        assert!(msg.contains("p1, p2"), "{msg}");
+        assert!(
+            err.suggestion()
+                .is_some_and(|s| s.contains("p1, p2") && s.contains("by name")),
+            "the suggestion must name the concrete rules"
+        );
     }
 
     #[test]

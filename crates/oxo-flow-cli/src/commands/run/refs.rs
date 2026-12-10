@@ -212,6 +212,20 @@ pub(crate) fn resolve_jobs(
     }
 }
 
+/// The width `dry-run` advertises and `run -j 0` resolves to: the
+/// per-wave suggestion bounded by the same `[resource_budget] max_jobs`
+/// clamp the run applies. Keeping this in one helper prevents the preview
+/// from advertising more concurrency than the run will actually use.
+pub(crate) fn suggest_jobs_for_preview(
+    config: &WorkflowConfig,
+    groups: &[Vec<String>],
+    system_threads: u32,
+) -> u32 {
+    let mut jobs = suggest_jobs(config, groups, system_threads) as usize;
+    clamp_jobs_to_budget(config, &mut jobs);
+    jobs.min(u32::MAX as usize) as u32
+}
+
 /// Clamp the effective job count to `[resource_budget] max_jobs` (issue
 /// #1013 E1). The cap is on TOTAL concurrency, so it is re-applied after
 /// `-j 0` auto-resolution — otherwise auto could propose more jobs than the
@@ -819,6 +833,21 @@ mod tests {
         let mut jobs = 2;
         clamp_jobs_to_budget(&config, &mut jobs);
         assert_eq!(jobs, 2);
+    }
+
+    #[test]
+    fn preview_suggestion_is_bounded_by_max_jobs() {
+        // The dry-run preview and `run -j 0` must advertise the same width:
+        // `[resource_budget] max_jobs` caps the auto suggestion too.
+        let config = config_with_rules(
+            "[workflow]\nname = \"t\"\nversion = \"0.1\"\n\n[resource_budget]\nmax_jobs = 2\n",
+        );
+        let groups = vec![
+            vec!["a".to_string(), "b".to_string(), "c".to_string()],
+            vec!["d".to_string(), "e".to_string(), "f".to_string()],
+        ];
+        assert_eq!(suggest_jobs(&config, &groups, 64), 3);
+        assert_eq!(suggest_jobs_for_preview(&config, &groups, 64), 2);
     }
 
     fn map_of(pairs: &[(&str, i32)]) -> std::collections::HashMap<String, i32> {

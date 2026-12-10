@@ -52,6 +52,12 @@ pub struct WorkflowDag {
     /// silently dropped the other's exact-match edges.
     output_to_node: HashMap<String, Vec<NodeIndex>>,
 
+    /// Map from a declared `output` string to its producers only.
+    /// `output_to_node` also carries `output_pattern` claims for dependency
+    /// inference; target resolution must use this narrower map so a raw
+    /// pattern template is never mistaken for a concrete artifact.
+    exact_output_to_node: HashMap<String, Vec<NodeIndex>>,
+
     /// Consumer rule name → (expanded input path → producer rule names).
     /// Records which producers satisfy each input group so dead-node
     /// propagation can apply OR-per-output semantics (issue #340): an
@@ -101,6 +107,7 @@ impl WorkflowDag {
         let mut graph = DiGraph::new();
         let mut name_to_node = HashMap::new();
         let mut output_to_node: HashMap<String, Vec<NodeIndex>> = HashMap::new();
+        let mut exact_output_to_node: HashMap<String, Vec<NodeIndex>> = HashMap::new();
         // Consumer name → expanded input → producer names (see
         // `input_producers`). Populated during edge inference below.
         let mut input_producers: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
@@ -154,7 +161,12 @@ impl WorkflowDag {
             // config-expanded so inputs referencing the same path through
             // a different config key still match.
             for output in &rule.output {
-                output_to_node.entry(expand(output)).or_default().push(node);
+                let expanded = expand(output);
+                output_to_node
+                    .entry(expanded.clone())
+                    .or_default()
+                    .push(node);
+                exact_output_to_node.entry(expanded).or_default().push(node);
             }
             // Issue #296: an output_pattern is a producer-side declaration
             // too. Registering it lets pattern-only producers (no `output`
@@ -422,6 +434,7 @@ impl WorkflowDag {
             graph,
             name_to_node,
             output_to_node,
+            exact_output_to_node,
             input_producers,
             hard_inputs,
         };
@@ -544,33 +557,46 @@ impl WorkflowDag {
         for &target in targets {
             if self.name_to_node.contains_key(target) {
                 resolved_targets.push(target.to_string());
-            } else if let Some(producer) = self.producer_of(target) {
-                // Reverse (output -> input) resolution (issue #1562): a
-                // target may name a declared output artifact instead of a
-                // rule. Resolving it to the producing rule lets
-                // `--target results/x.txt` run that rule and its upstream
-                // closure, matching design principle 4. Exact declared
-                // outputs only; wildcard templates are not reverse-matched.
-                resolved_targets.push(producer.to_string());
-            } else {
-                // Try prefix matching: find all rules whose names start with the target
-                let matches: Vec<&String> = self
-                    .name_to_node
-                    .keys()
-                    .filter(|name| name.starts_with(target))
-                    .collect();
-                if matches.is_empty() {
-                    // Collect available rule base names (before _expansion suffix)
-                    let base_names: Vec<&str> =
-                        self.name_to_node.keys().map(|s| s.as_str()).collect();
-                    return Err(OxoFlowError::RuleNotFound {
-                        name: target.to_string(),
-                        available_rules: base_names.into_iter().map(String::from).collect(),
+                continue;
+            }
+            let producers = self.producers_of(target);
+            // Reverse (output -> input) resolution (issue #1562): a
+            // target may name a declared output artifact instead of a
+            // rule. Resolving it to the producing rule lets
+            // `--target results/x.txt` run that rule and its upstream
+            // closure, matching design principle 4. Exact declared
+            // outputs only; wildcard templates are not reverse-matched.
+            // A shared output with several producers is ambiguous: picking
+            // one silently runs the wrong subset, so fail closed.
+            match producers.as_slice() {
+                [producer] => {
+                    resolved_targets.push((*producer).to_string());
+                    continue;
+                }
+                [] => {}
+                _ => {
+                    return Err(OxoFlowError::AmbiguousTarget {
+                        target: target.to_string(),
+                        producers: producers.iter().map(|p| (*p).to_string()).collect(),
                     });
                 }
-                for m in matches {
-                    resolved_targets.push(m.clone());
-                }
+            }
+            // Try prefix matching: find all rules whose names start with the target
+            let matches: Vec<&String> = self
+                .name_to_node
+                .keys()
+                .filter(|name| name.starts_with(target))
+                .collect();
+            if matches.is_empty() {
+                // Collect available rule base names (before _expansion suffix)
+                let base_names: Vec<&str> = self.name_to_node.keys().map(|s| s.as_str()).collect();
+                return Err(OxoFlowError::RuleNotFound {
+                    name: target.to_string(),
+                    available_rules: base_names.into_iter().map(String::from).collect(),
+                });
+            }
+            for m in matches {
+                resolved_targets.push(m.clone());
             }
         }
         Ok(resolved_targets)
@@ -1871,15 +1897,44 @@ impl WorkflowDag {
         edges
     }
 
+    /// Returns every rule name that declares `output` in its exact `output`
+    /// list, sorted and deduplicated.
+    ///
+    /// This is the target-resolution view: `output_pattern` claims are
+    /// producer-side declarations for dependency inference, not concrete
+    /// artifacts a user can name. Use [`Self::producer_of`] for the
+    /// pattern-aware inference view.
+    #[must_use]
+    pub fn producers_of(&self, output: &str) -> Vec<&str> {
+        self.producer_names(&self.exact_output_to_node, output)
+    }
+
+    fn producer_names<'a>(
+        &'a self,
+        map: &'a HashMap<String, Vec<NodeIndex>>,
+        output: &str,
+    ) -> Vec<&'a str> {
+        let mut producers: Vec<&str> = map
+            .get(output)
+            .into_iter()
+            .flatten()
+            .map(|&node| self.graph[node].name.as_str())
+            .collect();
+        producers.sort_unstable();
+        producers.dedup();
+        producers
+    }
+
     /// Returns the name of the first rule producing an output pattern, if
-    /// any. (Shared output strings may have several producers — see
-    /// `producers_of`.)
+    /// any, including `output_pattern` claims used for dependency inference.
+    /// Shared output strings may have several producers — callers that
+    /// resolve a user target must use [`Self::producers_of`] and reject the
+    /// ambiguity instead of silently picking this first entry.
     #[must_use]
     pub fn producer_of(&self, output: &str) -> Option<&str> {
-        self.output_to_node
-            .get(output)
-            .and_then(|nodes| nodes.first())
-            .map(|&node| self.graph[node].name.as_str())
+        self.producer_names(&self.output_to_node, output)
+            .into_iter()
+            .next()
     }
 
     /// Returns groups of rule names that can execute in parallel.
@@ -2771,6 +2826,52 @@ mod tests {
         let dag = WorkflowDag::from_rules(&rules).unwrap();
         let order = dag.execution_order_for_targets(&["results/x.txt"]).unwrap();
         assert_eq!(order, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn execution_order_for_targets_rejects_an_ambiguous_shared_output() {
+        // Two rules declaring the same output make the artifact target
+        // ambiguous. Returning the first producer would silently run only
+        // half the work; the resolver must fail closed and name both rules.
+        let rules = vec![
+            make_rule("p1", vec!["in1.txt"], vec!["out/shared.txt"]),
+            make_rule("p2", vec!["in2.txt"], vec!["out/shared.txt"]),
+        ];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        assert_eq!(dag.producers_of("out/shared.txt"), vec!["p1", "p2"]);
+
+        let err = dag
+            .execution_order_for_targets(&["out/shared.txt"])
+            .expect_err("a shared output target must be ambiguous");
+        match err {
+            OxoFlowError::AmbiguousTarget { target, producers } => {
+                assert_eq!(target, "out/shared.txt");
+                assert_eq!(producers, vec!["p1", "p2"]);
+            }
+            other => panic!("expected AmbiguousTarget, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn output_pattern_template_is_not_a_concrete_target() {
+        // `producer_of` keeps the pattern-aware inference view, but a raw
+        // `output_pattern` template is not a declared `output` artifact and
+        // must not resolve as a user-visible `--target`.
+        let mut split = make_rule("split", vec![], vec![]);
+        split.output_pattern = Some("results/chunks/{i}.txt".to_string());
+        let dag = WorkflowDag::from_rules(&[split]).unwrap();
+        assert_eq!(
+            dag.producer_of("results/chunks/{i}.txt"),
+            Some("split"),
+            "dependency inference must still see the pattern claim"
+        );
+        let err = dag
+            .execution_order_for_targets(&["results/chunks/{i}.txt"])
+            .expect_err("a raw output_pattern template must not be a target");
+        assert!(
+            matches!(err, OxoFlowError::RuleNotFound { .. }),
+            "expected RuleNotFound, got {err:?}"
+        );
     }
 
     #[test]

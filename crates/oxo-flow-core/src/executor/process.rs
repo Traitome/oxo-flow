@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use tokio::process::Command;
 use tokio::sync::{Mutex, Semaphore};
@@ -607,6 +607,12 @@ pub struct LocalExecutor {
     /// their tasks (`abort_all()` alone orphans them). `std::sync::Mutex`
     /// because the registry is only ever touched for instant insert/remove.
     active_pids: Arc<std::sync::Mutex<std::collections::HashMap<String, u32>>>,
+    /// Number of rule execution attempts that reached a child/hook launch
+    /// (issue #1562). A content-cache restore returns success before this
+    /// point and does not count; a pre_exec hook does. Terminal paths use
+    /// this — not the success counter — to decide whether the current host
+    /// really executed work.
+    executions_started: AtomicUsize,
     /// Opt-in content-addressed env store (issue #904): when
     /// `OXO_FLOW_ENV_STORE` is set, pixi/venv envs materialize once per
     /// content key here and the in-tree path becomes a symlink into the
@@ -844,6 +850,7 @@ impl LocalExecutor {
             system_memory_mb: max_memory_mb,
             rss_sampler: Arc::new(super::rss::RssSampler::new()),
             active_pids: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            executions_started: AtomicUsize::new(0),
             env_store: super::env_store::EnvStore::from_env().unwrap_or_else(|| {
                 super::env_store::EnvStore::from_root(std::path::PathBuf::new())
             }),
@@ -906,6 +913,15 @@ impl LocalExecutor {
             .lock()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), *v)).collect())
             .unwrap_or_default()
+    }
+
+    /// Number of rule execution attempts that reached a child/hook launch.
+    /// Cache-restored and skipped rules contribute nothing; a failure before
+    /// the first launch contributes nothing either. Used for execution-host
+    /// attribution (issue #1562).
+    #[must_use]
+    pub fn executions_started(&self) -> usize {
+        self.executions_started.load(Ordering::Relaxed)
     }
 
     fn detect_system_resources(config: &ExecutorConfig) -> (u32, u64) {
@@ -3259,6 +3275,10 @@ impl LocalExecutor {
         // Hooks run the same placeholder rendering as the main command
         // ({config.x}, {input}, {output}) so hook commands see expanded
         // values instead of literal braces (issue #75).
+        // Count the first child this rule attempts to launch — the pre_exec
+        // hook counts too, so a signal during the hook still attributes the
+        // host. Cache restores returned before this point and never count.
+        let mut execution_counted = false;
         if let Some(ref pre_cmd) = rule.pre_exec {
             // Scratch rules render inputs absolute into the MAIN workdir
             // (the scratch dir is only the shell's cwd).
@@ -3314,6 +3334,10 @@ impl LocalExecutor {
             // itself (issue #907): a hook that stages temp files must land
             // on the configured volume, not the system default.
             insert_tmpdir_vars(&mut pre_envs, self.config.tmp_dir.as_deref());
+            if !execution_counted {
+                self.executions_started.fetch_add(1, Ordering::Relaxed);
+                execution_counted = true;
+            }
             let pre_child = spawn_rule_shell(
                 &rendered_pre,
                 rule_cwd,
@@ -3411,6 +3435,10 @@ impl LocalExecutor {
                 // orphaned. Timeout enforcement kills the rule's subtree instead
                 // (see timeout::kill_process_tree), so per-rule semantics are
                 // unchanged.
+                if !execution_counted {
+                    self.executions_started.fetch_add(1, Ordering::Relaxed);
+                    execution_counted = true;
+                }
                 let mut child = match spawn_rule_shell(
                     cmd,
                     rule_cwd,
@@ -8355,6 +8383,66 @@ mod tests {
             .map(|d| d.count())
             .unwrap_or(0);
         assert_eq!(entries, 1, "the identity must be stable across runs");
+    }
+
+    #[tokio::test]
+    async fn executions_started_ignores_content_cache_restores() {
+        // Host attribution must count only child processes that really ran.
+        // A cache restore returns Success without spawning a shell, so the
+        // success counter alone would falsely claim this host executed work.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            ..Default::default()
+        });
+        let rule = Rule {
+            name: "cached".to_string(),
+            cache_key: Some("k".to_string()),
+            input: FilePatterns::List(vec![]),
+            output: vec!["out.txt".to_string()].into(),
+            shell: Some("printf fresh > out.txt".to_string()),
+            ..Default::default()
+        };
+        ex.execute_rule(&rule, &HashMap::new()).await.unwrap();
+        assert_eq!(ex.executions_started(), 1);
+
+        std::fs::remove_file(dir.path().join("out.txt")).unwrap();
+        let restored = ex.execute_rule(&rule, &HashMap::new()).await.unwrap();
+        assert_eq!(restored.status, JobStatus::Success);
+        assert_eq!(
+            restored.skip_reason.as_deref(),
+            Some("restored from content cache")
+        );
+        assert_eq!(
+            ex.executions_started(),
+            1,
+            "a cache restore must not count as a spawned child"
+        );
+    }
+
+    #[tokio::test]
+    async fn pre_exec_hook_counts_as_one_execution_attempt() {
+        // A signal during the hook must still attribute the host, but the
+        // hook + main shell are one rule attempt, not two executions.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            ..Default::default()
+        });
+        let rule = Rule {
+            name: "hooked".to_string(),
+            output: vec!["out.txt".to_string()].into(),
+            pre_exec: Some("true".to_string()),
+            shell: Some("printf hi > out.txt".to_string()),
+            ..Default::default()
+        };
+        let record = ex.execute_rule(&rule, &HashMap::new()).await.unwrap();
+        assert_eq!(record.status, JobStatus::Success);
+        assert_eq!(
+            ex.executions_started(),
+            1,
+            "pre_exec + main shell are one rule execution attempt"
+        );
     }
 
     // ── Resource-wait diagnostics (issue #123 / #136) ────────────────

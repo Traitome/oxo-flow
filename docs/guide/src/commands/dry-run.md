@@ -38,7 +38,7 @@ are up to date is predicted as skipped, exactly as `run` would skip it.
 
 | Option | Short | Description |
 |---|---|---|
-| `--target` | `-t` | Run only specific target rules and their dependencies (repeatable, prefix matching) |
+| `--target` | `-t` | Run only specific target rules or declared output artifacts and their dependencies (repeatable; exact rule name, exact output, or rule-name prefix). A shared output produced by multiple rules is an ambiguity error |
 | `--module` | — | Run one include module and the producers of its declared inputs (repeatable; unions with `--target`). Module names are the include's `name` field or its file stem |
 | `--samples <LIST>` | — | Same semantics as [`run`](run.md#options): `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added), applied in the given order; names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**. Filters apply after every sheet operation and combine as a **union**. Repeatable, comma-separated |
 | `--workdir <DIR>` | `-d` | Resolve relative paths against this directory (default: the workflow file's directory) |
@@ -551,5 +551,6 @@ or removed.
 - The environment type (conda, docker, etc.) is shown for each rule
 - Thread and resource settings are displayed per rule
 - Use dry-run to verify your workflow before committing compute resources
-- When `--target` is specified, only the named rules and all rules they depend on
-  (transitively) are shown — downstream rules are excluded
+- When `--target` is specified, only the named rules (or the unique producers
+  of named output artifacts) and all rules they depend on (transitively) are
+  shown — downstream rules are excluded

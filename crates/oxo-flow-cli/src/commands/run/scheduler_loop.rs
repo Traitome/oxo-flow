@@ -1644,6 +1644,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         &fail_count,
         &non_required_fail_count,
         &skipped_count,
+        executor.executions_started(),
         &provenance_recorded,
         checkpoint,
         checkpoint_path,
