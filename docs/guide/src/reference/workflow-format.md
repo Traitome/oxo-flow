@@ -725,7 +725,7 @@ sections = ["universal", "workflow-info", "commands", "clinical-compliance"]
 |---|---|---|
 | `template` | String | Report template: the built-in name `"report.html"`, or a template file path (workflow directory first, then cwd). Applies to HTML output only; a render failure warns and falls back to the default renderer |
 | `format` | Array | Default output format for `oxo-flow report`. Precedence: explicit `-f` wins; else a recognizable `-o` extension (`json`, `md`, `pdf`); else the **first** `format` entry (`html`, `json`, `md`, `pdf`); else `html`. Multiple entries use the first and warn about the extras (fail under `--strict`) |
-| `sections` | Array | Report sections to include. If empty (or omitted), all applicable generators run. Available built-in IDs: `universal`, `execution-status`, `failure-diagnosis`, `clinical-compliance`, `workflow-info`, `commands`, `file-manifest`, `environment`, `metrics`, `sample-matrix`, `provenance`, `task-summary`, `software-versions`, `rule-captions`, `aggregate-metrics` — 15 in total (run `oxo-flow report --list-sections` for the live list) |
+| `sections` | Array | Report sections to include. If empty (or omitted), all applicable generators run. Available built-in IDs: `universal`, `execution-status`, `failure-diagnosis`, `ai-repair`, `clinical-compliance`, `workflow-info`, `commands`, `file-manifest`, `environment`, `metrics`, `sample-matrix`, `provenance`, `task-summary`, `software-versions`, `rule-captions`, `aggregate-metrics` — 16 in total (run `oxo-flow report --list-sections` for the live list) |
 
 ### How Sections Work
 
@@ -738,7 +738,8 @@ Each section ID maps to a registered `ReportSectionGenerator`:
 | `commands` | Expanded shell commands for every rule | Always |
 | `file-manifest` | Input and output file listings | Always |
 | `environment` | Available backends and oxo-flow version | Always |
-| `clinical-compliance` | Static capability and audit-statement section; it does not generate variant classifications, ACMG/AMP interpretations, or clinical conclusions | Always |
+| `ai-repair` | AI repair loop: applied fix, verification rerun attempt and outcome | Only with a checkpoint repair record |
+| `clinical-compliance` | Static capability and audit-statement section; it does not generate variant classifications, ACMG/AMP interpretations, or clinical conclusions | Only for clinical-domain workflows, or when explicitly listed in `[report].sections` |
 | `execution-status` | Per-rule execution status and benchmark metrics | Only with checkpoint |
 | `software-versions` | Declared software per rule, nf-core-style: docker `image:tag`, module `tool/version`, env files with sha256 hashes — static declaration, runtime package versions deliberately not recorded (see [Reporting](reporting-system.md#software-versions-section)) | When any rule declares an environment |
 | `rule-captions` | Per-rule `report` annotations rendered as markdown — see [Rule Captions](#rule-captions) | When any rule declares `report` |

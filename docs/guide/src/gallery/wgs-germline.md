@@ -88,7 +88,7 @@ how the two expansion mechanisms differ.
     The example file's `[report]` section (at the bottom of the included
     TOML above) acts as a whitelist filter over the
     engine's built-in section IDs (`universal`, `execution-status`,
-    `failure-diagnosis`, `clinical-compliance`, `workflow-info`, `commands`,
+    `failure-diagnosis`, `ai-repair`, `clinical-compliance`, `workflow-info`, `commands`,
     `rule-captions`, `file-manifest`, `environment`, `metrics`,
     `aggregate-metrics`, `sample-matrix`, `provenance`,
     `task-summary`, `software-versions`). The six names there are

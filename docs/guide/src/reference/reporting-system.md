@@ -207,7 +207,7 @@ sections = ["universal", "workflow-info", "commands", "failure-diagnosis"]
 
 `[report].sections` filters which sections are included, by generator
 name. Available names: `universal`, `execution-status`,
-`failure-diagnosis`, `clinical-compliance`, `workflow-info`, `commands`,
+`failure-diagnosis`, `ai-repair`, `clinical-compliance`, `workflow-info`, `commands`,
 `file-manifest`, `environment`, `metrics`, `sample-matrix`, `provenance`,
 `task-summary`, `software-versions`, `rule-captions`,
 `aggregate-metrics` — enumerable at runtime with

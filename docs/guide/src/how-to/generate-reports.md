@@ -75,6 +75,7 @@ A generated report includes:
 | **Dashboard** | Pipeline status (honest: "No execution data" when nothing ran), task count, total runtime |
 | **Execution Status** | Per-rule status, wall time, and exit codes (requires a checkpoint) |
 | **Failure Diagnosis** | Failed rules: exit code, affected downstream rules, stderr excerpt, suggested next step (only when rules failed) |
+| **AI Repair** | AI repair loop: applied fix, verification rerun attempt and outcome (only with a checkpoint repair record) |
 | **Clinical Compliance** | Static capability statement — only for explicitly clinical workflows or when listed in `[report].sections`; generates no clinical data |
 | **Workflow Information** | Name, version, total rules, detected domain, `[config]` variables |
 | **Commands** | The commands that actually ran (expanded); declared templates with an explicit fallback label when no execution record exists |
@@ -93,7 +94,7 @@ Sections adapt to available execution data — for example, **Execution
 Status** and **Failure Diagnosis** only appear with a checkpoint — and
 every section, including **Task Summary**, can be filtered via
 `[report].sections`. List them all with `oxo-flow report WF --list-sections`
-(15 sections; **Resource Accounting** is not listed there because it is
+(16 sections; **Resource Accounting** is not listed there because it is
 appended by the `--acct` import after the standard build and cannot be
 filtered by `[report].sections`).
 
@@ -111,7 +112,7 @@ sections = ["universal", "workflow-info", "commands", "failure-diagnosis"]
 > **Note — partial support**: of the three fields, `sections` filters
 > which registered sections the report includes, by generator **name**
 > (`universal`, `execution-status`, `failure-diagnosis`,
-> `clinical-compliance`, `workflow-info`, `commands`, `file-manifest`,
+> `ai-repair`, `clinical-compliance`, `workflow-info`, `commands`, `file-manifest`,
 > `environment`, `metrics`, `sample-matrix`, `provenance`,
 > `task-summary`, `software-versions`, `rule-captions`,
 > `aggregate-metrics`). `template` is **consumed** (see below); `format`
