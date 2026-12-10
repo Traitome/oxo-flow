@@ -26,11 +26,38 @@ oxo-flow computes checksums of inputs that affect execution:
 | ----- | ----------- |
 | `.oxoflow` workflow file | SHA-256 (streamed) |
 | Input data files | SHA-256 (content-based) for files up to 64 MiB; larger files are tracked by size + mtime |
-| Software versions | Not recorded at runtime — the workflow's static software declarations are exported by `oxo-flow report --versions-yml` for CI diffing |
+| Software versions | Not recorded per-tool at runtime — the locked environment identity records the spec/lock/image evidence; static declarations are exported by `oxo-flow report --versions-yml` for CI diffing |
 | Runtime parameters | Per-key config snapshot in the checkpoint (sensitive keys store a SHA-256 digest), compared on every run |
 
 Re-running a workflow with the same config and outputs already present will
 skip already-completed rules via the checkpoint system.
+
+## Reproducibility Levels
+
+oxo-flow separates three evidence levels. Each level is additive; a later
+level does not retroactively strengthen an earlier one:
+
+1. **Declared** — the workflow names the tools, environment spec files, and
+   container images it expects. `oxo-flow report --versions-yml` exports these
+   declarations for CI diffing.
+2. **Locked / identified** — `oxo-flow lock` pins the workflow content and
+   resolved hashes, the per-rule environment identity, the declared software,
+   and statically resolvable script digests. An environment identity hashes
+   the env spec files (including a sibling `pixi.lock`), the module list, and
+   the locally resolvable container image digest. `lock --check` and
+   `run --locked` reject drift before any rule executes.
+3. **Runtime attestation** — probing the installed package and tool versions
+   inside each executed environment. This is intentionally **not implemented**:
+   for locked conda/mamba/pixi/venv environments and digest-pinned containers
+   it duplicates the lock/image evidence, costs a probe per environment, and
+   does not change determinism. The remaining gap is the `system` backend
+   (identity `unavailable`) and HPC modules (identity records names/order, not
+   site-managed module content); users who need stronger evidence there should
+   use a locked environment or a digest-pinned container. Clinical
+   qualification still requires separate evidence.
+
+The lock is evidence of declared inputs, not proof of bitwise reproducibility
+or of the tool versions actually observed at runtime.
 
 ## Container-Based Reproducibility
 

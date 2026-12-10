@@ -247,6 +247,14 @@ See [`lock`](../commands/lock.md) for the document format and drift codes,
 and [run — Workflow lock](../commands/run.md#workflow-lock-locked) for
 enforcement.
 
+**Runtime package attestation is out of scope.** The identity above records
+the declared/locked environment, not a per-rule inventory of installed
+packages. Full `conda list`/`pip freeze` probing would duplicate the spec and
+image-digest evidence for locked backends; `system` and `modules` users who
+need stronger evidence should use a locked environment or a digest-pinned
+container. See
+[Reproducibility levels](https://github.com/Traitome/oxo-flow/blob/main/REPRODUCIBILITY.md#reproducibility-levels).
+
 ## Resolver Order
 
 A rule resolves at most **one** backend, checked in this order:
