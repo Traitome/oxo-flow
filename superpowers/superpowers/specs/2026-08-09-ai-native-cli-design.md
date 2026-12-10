@@ -1172,7 +1172,7 @@ fn dry_run_detects_missing_threads() {
 **Files modified:**
 
 - `crates/oxo-flow-cli/src/main.rs` — --ai flag on DryRun, Validate commands
-- `crates/oxo-flow-cli/src/commands/run.rs` — dry_run_command AI parameter
+- `crates/oxo-flow-cli/src/commands/run/dry_run.rs` — dry_run_command AI parameter
 - `crates/oxo-flow-cli/src/commands/quality.rs` — validate_command AI + block_on adapter
 - `crates/oxo-flow-cli/src/commands/ai_template.rs` — resolve_ai_provider() helper
 - `crates/oxo-flow-web/src/ai_provider.rs` — compatibility shim
@@ -1204,7 +1204,7 @@ fn dry_run_detects_missing_threads() {
 **Files modified:**
 
 - `crates/oxo-flow-cli/src/main.rs` — --ai-recover on Run, Resume
-- `crates/oxo-flow-cli/src/commands/run.rs` — AI recovery in failure path
+- `crates/oxo-flow-cli/src/commands/run/failure.rs` — AI recovery in failure path
 - `crates/oxo-flow-cli/src/commands/quality.rs` — updated run_command callers
 - `crates/oxo-flow-cli/Cargo.toml` — added chrono dependency
 
