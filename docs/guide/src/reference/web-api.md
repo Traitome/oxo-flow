@@ -149,7 +149,7 @@ In `hpc` mode, `components.scheduler` reports `{"status":"ok"}` when a scheduler
   "status": "ok",
   "components": {
     "engine": {
-      "version": "0.34.1",
+      "version": "0.35.0",
       "path": "/usr/local/bin/oxo-flow",
       "version_mismatch": false
     }
