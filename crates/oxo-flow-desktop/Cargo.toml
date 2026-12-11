@@ -32,5 +32,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # rwh_06: raw-window-handle 0.6 interop with wry; GTK/X11/Wayland features
 # are pulled in by the linux build via wry's webkit2gtk bindings.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
-wry = { version = "0.56", default-features = false, features = ["os-webview"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
