@@ -1,0 +1,4 @@
+# Interim GitHub Linguist override: `.oxoflow` files are TOML-based.
+# Highlight them as TOML and include them in language statistics until
+# github-linguist/linguist supports the extension natively.
+*.oxoflow linguist-language=TOML linguist-detectable
