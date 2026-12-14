@@ -412,6 +412,19 @@ The maximum time a job can run before being terminated by the scheduler.
 
 ---
 
+### Cancelled job
+
+A job the driver stopped (`scancel`/`qdel`/`bkill`) because a `required`
+rule failed with fail-fast (no `-k`) or because the run was interrupted.
+Every cancelled job records a terminal `CANCELLED` state in its
+`jobs/<rule>/status.json` and a matching `CANCELLED` event — never the
+submit-time `PENDING`. When a required rule fails, the run's terminal error
+names that failed rule; the "driver stall" diagnostic is only a fallback for
+a genuine plan/dependency mismatch (no recorded failure explains the
+stranded rules).
+
+---
+
 ### Executor backend
 
 A pluggable execution adapter ([`ExecutorBackend`](./execution-backends.md))

@@ -541,7 +541,11 @@ On clusters, the scheduler enforces resources based on the generated directives.
 !!! note "Failure handling on the cluster path"
     `--keep-going` / `-k` is honored on the cluster path.
     By default a `required = true` rule's failure cancels every in-flight
-    job (`scancel`/`qdel`/`bkill`) and the run exits non-zero. With `-k`
+    job (`scancel`/`qdel`/`bkill`) and the run exits non-zero. Each
+    cancelled job records a terminal `CANCELLED` state in its
+    `jobs/<rule>/status.json` (and a matching `CANCELLED` event), never
+    the submit-time `PENDING`; the run's terminal error names the original
+    failed rule. With `-k`
     the failure is still recorded and still fails the run, but jobs
     already in flight run to completion and the driver keeps dispatching
     ready independent instances until the queue drains; dependents of the

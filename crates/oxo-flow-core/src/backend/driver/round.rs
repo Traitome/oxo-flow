@@ -81,15 +81,47 @@ impl RunState<'_, '_> {
         // A stall is "nothing in flight, nothing submitted AND nothing
         // settled this round": the wave above already tried every ready
         // rule, so the remaining pending rules are blocked on deps that
-        // can never finish (plan/dependency mismatch). Settling counts —
-        // a completion can unblock dependents that the NEXT round's wave
-        // will pick up.
+        // can never finish. Settling counts — a completion can unblock
+        // dependents that the NEXT round's wave will pick up.
+        //
+        // #1577: this guard is a FALLBACK, not the primary diagnosis. The
+        // usual cause is a required rule failing and cancelling its
+        // in-flight siblings (fail-fast, no `-k`): the cancelled siblings
+        // settle as `JobStatus::Cancelled`, which neither satisfies
+        // `deps_ok` nor marks dependents blocked (only a `Failed` dep
+        // does), so those dependents stay pending with nothing left to
+        // run. That failed rule is already recorded — surface it by name
+        // instead of a generic stall that masked the real failure.
         if cost_stop.is_none()
             && !all_done
             && inflight.is_empty()
             && submitted_this_round == 0
             && settled_this_round == 0
         {
+            let mut failed: Vec<String> = done
+                .iter()
+                .filter(|(_, s)| **s == JobStatus::Failed)
+                .map(|(r, _)| r.clone())
+                .collect();
+            failed.sort();
+            if !failed.is_empty() {
+                let mut pending: Vec<String> = plan
+                    .order
+                    .iter()
+                    .filter(|n| to_run_set.contains(*n) && !done.contains_key(*n))
+                    .cloned()
+                    .collect();
+                pending.sort();
+                let message = format!(
+                    "required rule failed and cancelled its remaining in-flight jobs; {} rule(s) remain unable to run: [{}]",
+                    pending.len(),
+                    pending.join(", ")
+                );
+                return Err(OxoFlowError::Execution {
+                    rule: failed[0].clone(),
+                    message,
+                });
+            }
             return Err(OxoFlowError::Config {
                 message: "driver stall: no jobs in flight but rules remain pending (plan/dependency mismatch)".into(),
             });

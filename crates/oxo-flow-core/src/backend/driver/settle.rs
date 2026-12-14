@@ -552,34 +552,55 @@ impl RunState<'_, '_> {
                             ),
                         }
                     }
-                    BackendJobStatus::Cancelled => JobRecord {
-                        resources: terminal_resources(driver.backend.name(), acct.as_ref()),
-                        signal: None,
-                        rule: f.rule.clone(),
-                        status: JobStatus::Cancelled,
-                        enqueued_at: Some(f.submitted_at),
-                        started_at: Some(started_at),
-                        finished_at: Some(observed_at),
-                        exit_code: acct.as_ref().and_then(|a| a.exit_code),
-                        stdout: None,
-                        stderr: None,
-                        command: Some(crate::executor::process::mask_sensitive(
+                    BackendJobStatus::Cancelled => {
+                        // #1577: a job cancelled because a sibling
+                        // required rule failed must reach a terminal
+                        // state, never PENDING. The Completed/Failed arms
+                        // already persist status.json; without this the
+                        // cancelled sibling kept its submit-time PENDING
+                        // file and the operator saw a bogus "driver
+                        // stall" instead of the required-rule failure.
+                        let masked_cmd = crate::executor::process::mask_sensitive(
                             driver.backend.submitted_cmd(&plan.rules[&f.rule]),
                             opts.sensitive_values,
-                        )),
-                        retries: 0,
-                        skip_reason: Some(
-                            base_only_array
-                                .clone()
-                                .unwrap_or_else(|| "cancelled".into()),
-                        ),
-                        max_rss_mb: acct.as_ref().and_then(|a| a.max_rss_mb),
-                        cpu_seconds: acct.as_ref().and_then(|a| a.cpu_seconds).map(|s| s as f64),
-                        caption: crate::executor::process::rule_report_caption(
-                            &plan.rules[&f.rule].rule,
-                            &plan.rules[&f.rule].workdir,
-                        ),
-                    },
+                        );
+                        cancel_on_error!(write_status_full(
+                            &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
+                            &job_id,
+                            &masked_cmd,
+                            "CANCELLED",
+                            Some((f.submitted_at, observed_at)),
+                            acct.clone(),
+                        ));
+                        JobRecord {
+                            resources: terminal_resources(driver.backend.name(), acct.as_ref()),
+                            signal: None,
+                            rule: f.rule.clone(),
+                            status: JobStatus::Cancelled,
+                            enqueued_at: Some(f.submitted_at),
+                            started_at: Some(started_at),
+                            finished_at: Some(observed_at),
+                            exit_code: acct.as_ref().and_then(|a| a.exit_code),
+                            stdout: None,
+                            stderr: None,
+                            command: Some(masked_cmd),
+                            retries: 0,
+                            skip_reason: Some(
+                                base_only_array
+                                    .clone()
+                                    .unwrap_or_else(|| "cancelled".into()),
+                            ),
+                            max_rss_mb: acct.as_ref().and_then(|a| a.max_rss_mb),
+                            cpu_seconds: acct
+                                .as_ref()
+                                .and_then(|a| a.cpu_seconds)
+                                .map(|s| s as f64),
+                            caption: crate::executor::process::rule_report_caption(
+                                &plan.rules[&f.rule].rule,
+                                &plan.rules[&f.rule].workdir,
+                            ),
+                        }
+                    }
                     _ => unreachable!("non-terminal states filtered above"),
                 };
                 let event_t = record_t(&record.status);

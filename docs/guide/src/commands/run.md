@@ -93,7 +93,9 @@ keys matching nothing declared keep the literal spelling.
     required rule's failure cancels every in-flight job, while `-k` lets
     already-submitted independent jobs finish (dependents of the failed
     rule stay blocked) and the run still exits non-zero — use
-    `required = false` for best-effort rules. Interrupts always cancel
+    `required = false` for best-effort rules. A cancelled job records a
+    terminal `CANCELLED` state in its `status.json`, and the run's terminal
+    error names the original failed rule. Interrupts always cancel
     every in-flight job. Set a per-job walltime with the rule's
     `time_limit` (or the profile's `walltime`), and leave resource limits
     to the per-rule `[resources]` block and the `[cluster]` profile.
