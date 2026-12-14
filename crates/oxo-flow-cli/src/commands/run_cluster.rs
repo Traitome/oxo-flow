@@ -788,7 +788,7 @@ struct SubmissionPlan {
 }
 
 /// The will-run set: the preview's non-skip rules, unioned with the run's
-/// own forced rules.
+/// own forced rules, then pruned of `when`-false rules.
 ///
 /// `force_rules` must be unioned here because by the time the cluster path
 /// runs, `run_command` has already applied and persisted its invalidation
@@ -798,6 +798,15 @@ struct SubmissionPlan {
 /// that analysis's own output, and the local executor gets it for exactly
 /// this purpose (see `ExecutorConfig.force_rules`), so consuming both here
 /// is what keeps the two paths deciding identically.
+///
+/// The `when` gate then dominates `force_rules` (issue #1576), matching the
+/// local executor's gate ordering (process.rs evaluates `when` BEFORE its
+/// freshness/`force_rules` check): `force_rules` is the config-impact
+/// invalidation set, which RETAINS a gate-flipped (true→false) rule, so
+/// without this final prune a when-false rule flipped by config drift would
+/// be unioned back into `to_run` and submitted despite the preview's correct
+/// `SkippedByWhen` verdict — several mutually exclusive variants sharing one
+/// output would then race.
 #[allow(clippy::too_many_arguments)]
 async fn plan_submissions(
     ck: &CheckpointState,
@@ -946,6 +955,40 @@ async fn plan_submissions(
                 );
             }
         }
+    }
+    // The `when` gate dominates `force_rules` (issue #1576), matching the
+    // local executor's ordering. The strict-verification block above and the
+    // `force_rules` union can both re-admit a rule the preview correctly
+    // classified `SkippedByWhen`, so prune every rule whose `when` evaluates
+    // false with the SAME helper the preview uses — keying off
+    // `when_condition_false` (not the preview status) is what makes local and
+    // cluster agree. Each rule is evaluated against its own merged scope
+    // (per-instance bindings overlaid on the wildcard values), exactly as the
+    // executor's runtime gate builds it. Tombstoned rules are a separate
+    // mechanism and are left alone.
+    let mut gated_off: Vec<String> = Vec::new();
+    to_run.retain(|name| {
+        let Some(rule) = config.get_rule(name) else {
+            return true;
+        };
+        let mut scope = wildcard_values.clone();
+        for (key, value) in config.instance_bindings(name) {
+            scope.insert(key, value);
+        }
+        if crate::commands::run_preview::when_condition_false(rule, config, &scope) {
+            gated_off.push(name.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if !gated_off.is_empty() {
+        gated_off.sort();
+        tracing::info!(
+            rules = %gated_off.join(", "),
+            "the when gate dominates config-drift invalidation — these rules were \
+             not submitted (parity with the local executor)"
+        );
     }
     let skipped_fresh = preview
         .plan
@@ -2033,6 +2076,70 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         assert!(
             strict.skipped_fresh.is_empty(),
             "the forced rules must not be reported as fresh skips"
+        );
+    }
+
+    /// The `when` gate must dominate config-drift invalidation on the cluster
+    /// path (issue #1576). Two mutually exclusive variants share one output;
+    /// `use_a = true` makes `variant_a` eligible and `variant_b` gated OFF.
+    /// `variant_b` is completed and its `when` flipped true→false, so the
+    /// config-impact analysis retains it in `force_rules`. Without the final
+    /// prune the force-union would resubmit it and race `variant_a` for the
+    /// same output — the local executor never would. `plan_submissions` must
+    /// drop it and submit only the live variant.
+    #[tokio::test]
+    async fn when_false_rule_is_pruned_from_a_forced_cluster_submission() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+        std::fs::write(
+            &wf,
+            "[workflow]\nname = \"gate\"\n[config]\nuse_a = true\n\n\
+             [[rules]]\nname = \"variant_a\"\noutput = [\"out.txt\"]\n\
+             when = \"config.use_a\"\nshell = \"true\"\n\n\
+             [[rules]]\nname = \"variant_b\"\noutput = [\"out.txt\"]\n\
+             when = \"!config.use_a\"\nshell = \"true\"\n",
+        )
+        .unwrap();
+        let mut config = WorkflowConfig::from_file(&wf).unwrap();
+        config.apply_defaults();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let values = config.config_placeholder_values();
+        let checkpoint_path = dir.path().join("checkpoint.json");
+
+        // `variant_b` completed under an earlier config where its gate was
+        // true; the drift flips it false, so config-impact retention lists it.
+        let mut ck = CheckpointState::new();
+        ck.mark_completed_quiet("variant_b");
+
+        let force_rules = std::collections::HashSet::from(["variant_b".to_string()]);
+        let plan = plan_submissions(
+            &ck,
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            &values,
+            &std::collections::HashSet::new(),
+            &config.workflow.interpreter_map,
+            &checkpoint_path,
+            false,
+            false,
+            &force_rules,
+            false,
+        )
+        .await;
+
+        assert!(
+            plan.to_run.contains("variant_a"),
+            "the live when-true variant must be submitted: {:?}",
+            plan.to_run
+        );
+        assert!(
+            !plan.to_run.contains("variant_b"),
+            "the when gate must dominate config-drift invalidation — a when-false \
+             rule must never be submitted (local/cluster parity): {:?}",
+            plan.to_run
         );
     }
 

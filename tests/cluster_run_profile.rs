@@ -409,6 +409,65 @@ shell = "test -f FLAG && cp prep.txt gate.txt"
     assert!(dir.path().join("gate.txt").exists());
 }
 
+/// The `when` gate dominates config-drift invalidation on the cluster path
+/// (issue #1576). Two mutually exclusive variants share one output; config
+/// drift flips the gate from `variant_b` to `variant_a`, which retains the
+/// now-gated-off `variant_b` in the run's `force_rules`. The driver must still
+/// refuse to submit it, or both variants race for `out.txt` — which the local
+/// executor never does. Two runs (not one) so the config-impact analysis has a
+/// prior checkpoint to compare against.
+#[test]
+fn when_false_rule_is_not_submitted_after_config_drift() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "when-gate"
+
+[config]
+use_a = false
+
+[[rules]]
+name = "variant_a"
+output = ["out.txt"]
+when = "config.use_a"
+shell = "echo a > out.txt"
+
+[[rules]]
+name = "variant_b"
+output = ["out.txt"]
+when = "!config.use_a"
+shell = "echo b > out.txt"
+"#,
+    )
+    .unwrap();
+    let profiles = dir.path().join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("slurm.toml"), CLUSTER_PROFILE).unwrap();
+    std::fs::create_dir_all(dir.path().join("sched")).unwrap();
+
+    let first = run(dir.path(), &["--profile", "slurm"]);
+    assert!(first.status.success(), "first run failed");
+    assert_eq!(
+        submitted_rules(dir.path()),
+        vec!["variant_b"],
+        "only the live gate-true variant runs"
+    );
+
+    let second = run(dir.path(), &["--profile", "slurm", "use_a=true"]);
+    assert!(second.status.success(), "second run failed");
+    let submitted = submitted_rules(dir.path());
+    assert!(
+        submitted.contains(&"variant_a".to_string()),
+        "the live when-true variant must be submitted: {submitted:?}"
+    );
+    assert!(
+        !submitted.contains(&"variant_b".to_string()),
+        "a when-false rule must never be submitted (local/cluster parity): {submitted:?}"
+    );
+}
+
 /// Condition 4: a profile without a `[cluster]` block keeps the local path,
 /// so existing config-only profiles are unaffected.
 #[test]

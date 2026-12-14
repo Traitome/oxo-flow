@@ -135,8 +135,12 @@ The P1 acceptance tests (`tests/cluster_backend.rs`) assert the core claim:
 Its submission set is the dry-run preview's will-run set unioned with the
 run's `force_rules` — the same bypass set the local executor receives, since
 `run` has already applied and persisted its invalidation analysis by the time
-the cluster path runs. `tests/cluster_run_profile.rs` pins that combination to
-what the local executor actually executes from identical state.
+the cluster path runs. The `when` gate then dominates `force_rules`: a
+`when`-false rule is never submitted, even when config-drift invalidation would
+force it, matching the local executor's gate ordering so mutually exclusive
+variants that share one output can never race (issue #1576).
+`tests/cluster_run_profile.rs` pins that combination to what the local executor
+actually executes from identical state.
 
 Backend maturity (details and audit links are indexed in
 [`docs/superpowers/README.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/README.md)):
