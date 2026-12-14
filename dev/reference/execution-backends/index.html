@@ -4570,8 +4570,12 @@ state.</p>
 Its submission set is the dry-run preview's will-run set unioned with the
 run's <code>force_rules</code> — the same bypass set the local executor receives, since
 <code>run</code> has already applied and persisted its invalidation analysis by the time
-the cluster path runs. <code>tests/cluster_run_profile.rs</code> pins that combination to
-what the local executor actually executes from identical state.</p>
+the cluster path runs. The <code>when</code> gate then dominates <code>force_rules</code>: a
+<code>when</code>-false rule is never submitted, even when config-drift invalidation would
+force it, matching the local executor's gate ordering so mutually exclusive
+variants that share one output can never race (issue #1576).
+<code>tests/cluster_run_profile.rs</code> pins that combination to what the local executor
+actually executes from identical state.</p>
 <p>Backend maturity (details and audit links are indexed in
 <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/README.md"><code>docs/superpowers/README.md</code></a>):</p>
 <table>
