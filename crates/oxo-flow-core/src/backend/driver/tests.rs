@@ -834,6 +834,90 @@ fn required_failure_cancels_inflight_siblings_without_keep_going() {
     assert_eq!(status["slow"], JobStatus::Cancelled);
 }
 
+/// Issue #1577: when a required rule fails and the driver cancels its
+/// in-flight siblings, every cancelled job must reach a terminal
+/// `status.json` state (`CANCELLED`, never the submit-time `PENDING`), and
+/// the surfaced run error must name the original failed rule rather than
+/// the generic "driver stall". A dependent of the cancelled sibling can
+/// never run (`deps_ok` rejects `Cancelled`), which is exactly what used to
+/// strand the round with nothing in flight and trigger the stall guard.
+#[test]
+fn cancelled_sibling_is_terminal_and_error_names_the_failed_rule() {
+    let fx = setup();
+    let mut plan = priority_plan(
+        fx.workdir.path(),
+        &[("root", 10), ("other", 0), ("child", 0)],
+    );
+    // `child` depends on the sibling that the mock will report cancelled.
+    plan.rules.get_mut("child").unwrap().dependencies = vec!["other".to_string()];
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // Highest-priority ready rule is submitted first (job-1) → pin it
+    // FAILED; the sibling (job-2) takes the default CANCELLED verdict.
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Cancelled)
+            .with_verdict("job-1", BackendJobStatus::Failed),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    // Part B: the terminal error names the failed rule and the stranded
+    // pending rule — never the generic stall.
+    let OxoFlowError::Execution { rule, message } = &err else {
+        panic!("expected OxoFlowError::Execution naming the failed rule, got: {err}");
+    };
+    assert_eq!(rule, "root");
+    assert!(
+        message.contains("child"),
+        "the stranded pending rule must be named: {message}"
+    );
+    assert!(
+        !err.to_string().contains("driver stall"),
+        "the fallback must not surface a bare stall: {err}"
+    );
+    // Part A: the cancelled sibling reached a terminal CANCELLED state.
+    let status = std::fs::read_to_string(fx.run_dir.path().join("jobs/other/status.json")).unwrap();
+    assert!(
+        status.contains(r#""state":"CANCELLED""#),
+        "cancelled sibling must record CANCELLED: {status}"
+    );
+    assert!(
+        !status.contains("PENDING"),
+        "cancelled sibling must not stay PENDING: {status}"
+    );
+    // The matching terminal event is present.
+    let events = std::fs::read_to_string(fx.run_dir.path().join("events.jsonl")).unwrap();
+    assert!(
+        events.contains(r#""t":"CANCELLED""#),
+        "a CANCELLED terminal event must be emitted: {events}"
+    );
+}
+
 #[test]
 fn driver_respects_max_submitted() {
     let fx = setup();

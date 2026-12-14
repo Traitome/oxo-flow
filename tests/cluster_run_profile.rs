@@ -1065,6 +1065,84 @@ fn without_keep_going_required_failure_cancels_inflight_independents() {
     std::fs::write(dir.path().join("RELEASE"), "").unwrap();
 }
 
+/// Issue #1577: a required failure cancels an in-flight sibling, and a
+/// dependent of that cancelled sibling can never run (`deps_ok` rejects a
+/// `Cancelled` dep). The cancelled job must reach a terminal `CANCELLED`
+/// `status.json` (never PENDING), and the run must surface the original
+/// failed rule, not the generic "driver stall" fallback.
+const CANCELLED_DEPENDENT_WORKFLOW: &str = r#"
+[workflow]
+name = "cluster-cancelled-dependent"
+
+[[rules]]
+name = "bad"
+output = ["bad.txt"]
+shell = "exit 1"
+
+[[rules]]
+name = "slow"
+output = ["slow.txt"]
+shell = "for _ in $(seq 1 600); do if [ -f RELEASE ]; then break; fi; sleep 0.05; done; echo done > slow.txt"
+
+[[rules]]
+name = "after"
+input = ["slow.txt"]
+output = ["after.txt"]
+shell = "echo after > after.txt"
+"#;
+
+/// Issue #1577 integration coverage: the cancelled sibling gets a terminal
+/// CANCELLED state and the run reports the failed rule by name.
+#[test]
+fn cancelled_sibling_reaches_terminal_state_and_names_the_failed_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(CLUSTER_PROFILE));
+    std::fs::write(dir.path().join("wf.oxoflow"), CANCELLED_DEPENDENT_WORKFLOW).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm"]);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("driver stall"),
+        "the fallback must not surface a bare stall:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("bad"),
+        "the original failed rule must be named:\n{stderr}"
+    );
+
+    // The cancelled sibling reached a terminal CANCELLED state.
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let status = std::fs::read_to_string(run_dir.join("jobs/slow/status.json")).unwrap();
+    assert!(
+        status.contains(r#""state":"CANCELLED""#),
+        "the cancelled sibling must record CANCELLED: {status}"
+    );
+    assert!(
+        !status.contains("PENDING"),
+        "the cancelled sibling must not stay PENDING: {status}"
+    );
+
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "bad"), "{events}");
+    assert!(
+        has_event(&events, "CANCELLED", "slow"),
+        "a CANCELLED terminal event must be emitted:\n{events}"
+    );
+    assert!(
+        !has_event(&events, "SUBMITTED", "after"),
+        "a dependent of the cancelled sibling must not run:\n{events}"
+    );
+
+    // Let a surviving mock job leave its loop before the tempdir disappears.
+    std::fs::write(dir.path().join("RELEASE"), "").unwrap();
+}
+
 // ── Interrupt exit contract (issue #1093 follow-up) ────────────────────
 
 /// One rule that stays in flight until the signal, plus a dependent that
