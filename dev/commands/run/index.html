@@ -6032,7 +6032,9 @@ recorded as each job settles, exactly like a local run; by default a
 required rule's failure cancels every in-flight job, while <code>-k</code> lets
 already-submitted independent jobs finish (dependents of the failed
 rule stay blocked) and the run still exits non-zero — use
-<code>required = false</code> for best-effort rules. Interrupts always cancel
+<code>required = false</code> for best-effort rules. A cancelled job records a
+terminal <code>CANCELLED</code> state in its <code>status.json</code>, and the run's terminal
+error names the original failed rule. Interrupts always cancel
 every in-flight job. Set a per-job walltime with the rule's
 <code>time_limit</code> (or the profile's <code>walltime</code>), and leave resource limits
 to the per-rule <code>[resources]</code> block and the <code>[cluster]</code> profile.</p>

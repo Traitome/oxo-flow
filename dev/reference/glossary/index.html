@@ -4422,6 +4422,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cancelled-job" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cancelled job
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#executor-backend" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5490,6 +5501,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cancelled-job" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cancelled job
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#executor-backend" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5964,6 +5986,16 @@ notarization: it proves internal consistency, not authorship.</p>
 <h3 id="wall-time">Wall-time<a class="headerlink" href="#wall-time" title="Permanent link">#</a></h3>
 <p>The maximum time a job can run before being terminated by the scheduler.</p>
 <p><strong>Example</strong>: <code>time_limit = "24h"</code> → 24-hour wall-time limit.</p>
+<hr />
+<h3 id="cancelled-job">Cancelled job<a class="headerlink" href="#cancelled-job" title="Permanent link">#</a></h3>
+<p>A job the driver stopped (<code>scancel</code>/<code>qdel</code>/<code>bkill</code>) because a <code>required</code>
+rule failed with fail-fast (no <code>-k</code>) or because the run was interrupted.
+Every cancelled job records a terminal <code>CANCELLED</code> state in its
+<code>jobs/&lt;rule&gt;/status.json</code> and a matching <code>CANCELLED</code> event — never the
+submit-time <code>PENDING</code>. When a required rule fails, the run's terminal error
+names that failed rule; the "driver stall" diagnostic is only a fallback for
+a genuine plan/dependency mismatch (no recorded failure explains the
+stranded rules).</p>
 <hr />
 <h3 id="executor-backend">Executor backend<a class="headerlink" href="#executor-backend" title="Permanent link">#</a></h3>
 <p>A pluggable execution adapter (<a href="../execution-backends/"><code>ExecutorBackend</code></a>)

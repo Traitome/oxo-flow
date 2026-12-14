@@ -5572,7 +5572,11 @@ setups.</p>
 <p class="admonition-title">Failure handling on the cluster path</p>
 <p><code>--keep-going</code> / <code>-k</code> is honored on the cluster path.
 By default a <code>required = true</code> rule's failure cancels every in-flight
-job (<code>scancel</code>/<code>qdel</code>/<code>bkill</code>) and the run exits non-zero. With <code>-k</code>
+job (<code>scancel</code>/<code>qdel</code>/<code>bkill</code>) and the run exits non-zero. Each
+cancelled job records a terminal <code>CANCELLED</code> state in its
+<code>jobs/&lt;rule&gt;/status.json</code> (and a matching <code>CANCELLED</code> event), never
+the submit-time <code>PENDING</code>; the run's terminal error names the original
+failed rule. With <code>-k</code>
 the failure is still recorded and still fails the run, but jobs
 already in flight run to completion and the driver keeps dispatching
 ready independent instances until the queue drains; dependents of the
