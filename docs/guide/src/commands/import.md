@@ -30,10 +30,15 @@ produces an unrunnable workflow, the import fails and no output file is written.
 `oxo-flow import CITATION.cff` imports the `[citation]` table from a Citation
 File Format file (CFF 1.2.0). Without `--into`, it emits a minimal workflow
 (`[workflow]` name/version plus `[citation]`); with `--into workflow.oxoflow`,
-the citation replaces the existing `[citation]` table while every other table
-is preserved. `--from citation-cff` is accepted as an alias for `--from cff`.
-`[[references]]` is not populated from CFF. A missing or non-1.2.0
-`cff-version` is rejected with a clear error. See
+it updates the top-level `[citation]` table **in place** in the source TOML:
+comments, formatting, `[[include]]` directives, and every other table are left
+untouched. The existing `[citation]` table is replaced (never duplicated), or a
+new one is added when the workflow has none. Because the source is edited
+directly rather than reloaded, include modules are never inlined and
+load-time-resolved data (such as `pairs_file` or `sample_pattern` discoveries)
+is never materialized. `--from citation-cff` is accepted as an alias for
+`--from cff`. `[[references]]` is not populated from CFF. A missing or
+non-1.2.0 `cff-version` is rejected with a clear error. See
 [citation metadata](../reference/workflow-format.md#citation--citation-metadata).
 
 Imported CFF values are normalized so the emitted workflow can always be
@@ -231,7 +236,7 @@ through content inspection.
 |--------|-------------|
 | `<SOURCE>` | Path to the Nextflow (`.nf`), Snakemake (`Snakefile`, `.smk`), or `CITATION.cff` source file |
 | `--from <FORMAT>` | Explicit source format: `nextflow`/`nf`, `snakemake`/`smk`, or `cff`/`citation-cff` (auto-detected if omitted) |
-| `--into <WORKFLOW>` | Merge the imported `[citation]` table into an existing `.oxoflow` workflow (CFF import only) |
+| `--into <WORKFLOW>` | Update the imported `[citation]` table in place in an existing `.oxoflow` workflow, preserving all other content (CFF import only) |
 | `-o, --output <OUTPUT>` | Output `.oxoflow` file (prints to stdout if omitted). Existing files are never overwritten |
 | `--json` | Emit one machine-readable JSON document on stdout (see [JSON output](#json-output)) instead of raw TOML |
 

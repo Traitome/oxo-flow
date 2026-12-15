@@ -463,3 +463,208 @@ fn import_help_mentions_cff_alias_and_into() {
     assert!(stdout.contains("--into"), "help: {stdout}");
     assert!(stdout.contains("citation-cff"), "help: {stdout}");
 }
+
+#[test]
+fn import_cff_into_preserves_includes_and_load_time_data() {
+    let dir = temp_dir("import_into_include");
+    let src = write_fixture(&dir, "CITATION.cff", CITATION_CFF);
+    write_fixture(
+        &dir,
+        "modules/qc.oxoflow",
+        "[workflow]\nname = \"qc-module\"\n\n[[rules]]\nname = \"module_only_rule\"\noutput = [\"qc.html\"]\nshell = \"echo qc > {output[0]}\"\n",
+    );
+    let existing = write_fixture(
+        &dir,
+        "existing.oxoflow",
+        r#"# modular workflow header
+[workflow]
+name = "existing"
+version = "0.9.0"
+pairs_file = "pairs.tsv"
+sample_pattern = "data/{sample}_R1.fastq.gz"
+
+# keep this comment
+[config]
+threads = 4
+
+[[include]]
+path = "modules/qc.oxoflow"
+namespace = "qc"
+
+# local rule comment
+[[rules]]
+name = "keep_me"
+input = ["in.txt"]
+output = ["out.txt"]
+shell = "cp in.txt out.txt"
+"#,
+    );
+
+    let out = oxo()
+        .args(["import", "--from", "cff", "--into"])
+        .arg(&existing)
+        .arg(&src)
+        .output()
+        .expect("import runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        out.status.success(),
+        "import --into with [[include]] succeeds: {}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("# modular workflow header"),
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("# keep this comment"), "stdout: {stdout}");
+    assert!(stdout.contains("# local rule comment"), "stdout: {stdout}");
+    assert!(stdout.contains("name = \"existing\""), "stdout: {stdout}");
+    assert!(stdout.contains("name = \"keep_me\""), "stdout: {stdout}");
+    assert!(stdout.contains("threads = 4"), "stdout: {stdout}");
+    assert!(
+        stdout.contains("[[include]]") && stdout.contains("path = \"modules/qc.oxoflow\""),
+        "include directive preserved: {stdout}"
+    );
+    assert!(
+        stdout.contains("namespace = \"qc\""),
+        "include namespace preserved: {stdout}"
+    );
+    assert!(
+        !stdout.contains("module_only_rule"),
+        "included module rules must not be inlined: {stdout}"
+    );
+    assert!(
+        stdout.contains("pairs_file = \"pairs.tsv\""),
+        "pairs_file kept raw: {stdout}"
+    );
+    assert!(
+        stdout.contains("sample_pattern = \"data/{sample}_R1.fastq.gz\""),
+        "sample_pattern kept raw: {stdout}"
+    );
+    assert!(
+        !stdout.contains("samples_list") && !stdout.contains("paired_pairs_list"),
+        "load-time-resolved config keys must not be materialized: {stdout}"
+    );
+    assert_eq!(
+        stdout.matches("[citation]").count(),
+        1,
+        "exactly one citation table: {stdout}"
+    );
+    assert!(
+        stdout.contains("title = \"Demo CFF Workflow\""),
+        "citation added: {stdout}"
+    );
+}
+
+#[test]
+fn import_cff_into_replaces_existing_citation_without_duplicate() {
+    let dir = temp_dir("import_into_replace");
+    let src = write_fixture(&dir, "CITATION.cff", CITATION_CFF);
+    let existing = write_fixture(
+        &dir,
+        "existing.oxoflow",
+        r#"[workflow]
+name = "existing"
+version = "0.9.0"
+
+[citation]
+title = "Old title"
+doi = "10.0000/old"
+
+# config stays untouched
+[config]
+threads = 2
+
+[[rules]]
+name = "keep_me"
+shell = "echo keep"
+"#,
+    );
+
+    let out = oxo()
+        .args(["import", "--from", "cff", "--into"])
+        .arg(&existing)
+        .arg(&src)
+        .output()
+        .expect("import runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        out.status.success(),
+        "import --into replace succeeds: {}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        stdout.matches("[citation]").count(),
+        1,
+        "existing citation replaced, not duplicated: {stdout}"
+    );
+    assert!(!stdout.contains("Old title"), "old title removed: {stdout}");
+    assert!(!stdout.contains("10.0000/old"), "old doi removed: {stdout}");
+    assert!(
+        stdout.contains("title = \"Demo CFF Workflow\""),
+        "new title present: {stdout}"
+    );
+    assert!(
+        stdout.contains("# config stays untouched"),
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("threads = 2"), "stdout: {stdout}");
+    assert!(stdout.contains("name = \"keep_me\""), "stdout: {stdout}");
+}
+
+#[test]
+fn import_cff_into_json_merges_and_rejects_invalid_workflow() {
+    let dir = temp_dir("import_into_json");
+    let src = write_fixture(&dir, "CITATION.cff", CITATION_CFF);
+    let existing = write_fixture(
+        &dir,
+        "existing.oxoflow",
+        "[workflow]\nname = \"existing\"\n\n[[rules]]\nname = \"keep_me\"\nshell = \"echo hi\"\n",
+    );
+    let invalid = write_fixture(&dir, "invalid.oxoflow", "not equal to a workflow\n");
+
+    let json_out = oxo()
+        .args(["import", "--from", "cff", "--into"])
+        .arg(&existing)
+        .args(["--json"])
+        .arg(&src)
+        .output()
+        .expect("import runs");
+    let invalid_out = oxo()
+        .args(["import", "--from", "cff", "--into"])
+        .arg(&invalid)
+        .arg(&src)
+        .output()
+        .expect("import runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        json_out.status.success(),
+        "import --json --into succeeds: {}\n{}",
+        json_out.status,
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&json_out.stdout);
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("bad JSON: {e}\n{stdout}"));
+    let toml = doc["toml"].as_str().expect("toml string");
+    assert!(toml.contains("name = \"existing\""), "toml: {toml}");
+    assert!(toml.contains("name = \"keep_me\""), "toml: {toml}");
+    assert!(toml.contains("[citation]"), "toml: {toml}");
+
+    assert!(
+        !invalid_out.status.success(),
+        "invalid --into workflow must fail"
+    );
+    let stderr = String::from_utf8_lossy(&invalid_out.stderr);
+    assert!(
+        stderr.contains("failed to parse existing workflow"),
+        "error names --into parse failure: {stderr}"
+    );
+}
