@@ -1840,3 +1840,63 @@ shell = "mkdir -p results/merged && cat {input} > {output}"
         );
     }
 }
+
+/// Issue #1588 defect 4: a failed output_pattern producer attributes its
+/// deferred consumers under "Failed rules:" on the cluster path, matching
+/// the local summary.
+#[test]
+fn run_profile_output_pattern_failed_producer_attributes_consumers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let workflow = r#"
+[workflow]
+name = "cluster-output-pattern-fail"
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{i}.txt"
+shell = "exit 7"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{i}.txt"]
+output = ["results/merged/{i}.txt"]
+shell = "mkdir -p results/merged && cat {input} > {output}"
+"#;
+    std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
+    let profiles = root.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "producer failure must fail the run");
+    assert!(
+        stderr.contains("Failed rules:"),
+        "summary missing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("collect") && stderr.contains("not instantiated"),
+        "deferred consumer attribution missing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("output_pattern producer 'split' failed"),
+        "producer attribution missing:\n{stderr}"
+    );
+    assert_eq!(
+        submitted_rules(root),
+        vec!["split"],
+        "no consumer instance may be submitted after the producer fails"
+    );
+}

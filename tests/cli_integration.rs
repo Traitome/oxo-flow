@@ -8991,8 +8991,9 @@ shell = "exit 1"
     )
     .unwrap();
 
-    // --keep-going so the Failed rules summary prints (the non-keep-going
-    // path ends at `Error: workflow execution failed` without the summary).
+    // --keep-going exercises the completion-path summary (the abort path now
+    // prints the same listing via the shared narrate_failure_summary helper,
+    // issue #1588 defect 4).
     let run = oxo_flow_cmd()
         .args(["run", wf.to_str().unwrap(), "-j", "1", "--keep-going"])
         .current_dir(dir.path())
@@ -11672,6 +11673,125 @@ shell = "cat {input} > {output}"
     assert!(
         !dir.path().join("results/merged/1.txt").exists(),
         "no consumer output may exist when the producer failed"
+    );
+}
+
+#[test]
+fn cli_output_pattern_discovery_scan_failure_cancels_inflight_sibling() {
+    // A discovery-scan failure is a rule failure (issue #1588 defect 4):
+    // with two colliding discovered values the deferred consumer cannot be
+    // instantiated, so the producer must fail as a required rule — the
+    // in-flight sibling is cancelled and the uninstantiated consumer is
+    // attributed in the "Failed rules:" summary, matching the cluster path.
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("discovery_fail.oxoflow");
+    fs::write(
+        &wf,
+        r#"[workflow]
+name = "discovery_fail"
+version = "1.0.0"
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{i}.txt"
+shell = "mkdir -p results/chunks && echo a > results/chunks/a-1.txt && echo b > results/chunks/a_1.txt"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{i}.txt"]
+output = ["results/merged/{i}.txt"]
+shell = "cat {input} > {output}"
+
+[[rules]]
+name = "sibling"
+output = ["sibling.txt"]
+shell = "sleep 3 && echo done > sibling.txt"
+"#,
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "2"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "discovery-scan failure must fail the run"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Failed rules:"),
+        "failure summary must be printed, got:\n{stderr}"
+    );
+    let summary = stderr
+        .split("Failed rules:")
+        .nth(1)
+        .expect("summary section present");
+    assert!(
+        summary.contains("split"),
+        "summary must name the failed producer, got:\n{stderr}"
+    );
+    assert!(
+        summary.contains("collect")
+            && summary.contains("not instantiated")
+            && summary.contains("output_pattern producer 'split' failed"),
+        "summary must attribute the uninstantiated consumer, got:\n{stderr}"
+    );
+    assert!(
+        !dir.path().join("sibling.txt").exists(),
+        "without --keep-going the in-flight sibling must be cancelled"
+    );
+}
+
+#[test]
+fn cli_output_pattern_discovery_scan_failure_keep_going_lets_sibling_finish() {
+    // Under --keep-going the discovery failure stays a failure but in-flight
+    // siblings and independent rules continue (cluster path contract).
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("discovery_fail_k.oxoflow");
+    fs::write(
+        &wf,
+        r#"[workflow]
+name = "discovery_fail_k"
+version = "1.0.0"
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{i}.txt"
+shell = "mkdir -p results/chunks && echo a > results/chunks/a-1.txt && echo b > results/chunks/a_1.txt"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{i}.txt"]
+output = ["results/merged/{i}.txt"]
+shell = "cat {input} > {output}"
+
+[[rules]]
+name = "sibling"
+output = ["sibling.txt"]
+shell = "sleep 1 && echo done > sibling.txt"
+"#,
+    )
+    .unwrap();
+
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "2", "--keep-going"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "a required rule failure must still exit non-zero under --keep-going"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("collect") && stderr.contains("not instantiated"),
+        "keep-going failure must still attribute the uninstantiated consumer, got:\n{stderr}"
+    );
+    assert!(
+        dir.path().join("sibling.txt").exists(),
+        "under --keep-going the in-flight sibling must finish, stderr:\n{stderr}"
     );
 }
 

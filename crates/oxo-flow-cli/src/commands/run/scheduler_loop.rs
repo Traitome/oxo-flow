@@ -75,6 +75,7 @@ async fn record_processing_failure(
     failures: &Arc<Mutex<Vec<(String, String)>>>,
     fail_count: &AtomicUsize,
     non_required_fail_count: &AtomicUsize,
+    success_count: &AtomicUsize,
     rule: &str,
     log_message: &'static str,
     reason_prefix: &str,
@@ -120,6 +121,14 @@ async fn record_processing_failure(
         };
         f.push((rule.to_string(), reason));
     }
+    // The task already accounted this rule as a success before the
+    // post-completion processing hook ran; demote it so the summary never
+    // reports the same rule as both succeeded and failed (review finding).
+    let _ = success_count.fetch_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |n| n.checked_sub(1),
+    );
     if required {
         fail_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     } else {
@@ -1305,7 +1314,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         let Some(join_result) = join_result else {
             continue;
         };
-        let (completed_rule, status, record) = match join_result {
+        let (completed_rule, mut status, record) = match join_result {
             // Reaped: drop the id→rule link so a later signal teardown
             // cannot record this rule Failed. (Only the panic branch
             // used to remove the entry — every success or rule-level
@@ -1462,6 +1471,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 &failures,
                 &fail_count,
                 &non_required_fail_count,
+                &success_count,
                 &completed_rule,
                 "checkpoint re-entry failed",
                 "re-entry manifest",
@@ -1469,6 +1479,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             )
             .await;
             sched.mark_completed(record);
+            // The checkpoint re-entry failure is already attributed through
+            // `failures`/`fail_count`; unlike the cluster settle path
+            // (settle.rs re-entry arm) it does not drive the fail-fast abort
+            // gate, so `status` stays untouched here.
         }
 
         // ── Runtime-discovered output_pattern processing (issue #227 item 5) ─
@@ -1504,6 +1518,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 &failures,
                 &fail_count,
                 &non_required_fail_count,
+                &success_count,
                 &completed_rule,
                 "output_pattern discovery failed",
                 "output_pattern discovery",
@@ -1511,6 +1526,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             )
             .await;
             sched.mark_completed(record);
+            // Discovery-scan failure is a rule failure on the cluster path
+            // too (settle hook emits a synthetic FAILED record and runs the
+            // required-failure cancel/keep-going contract); mirror it here.
+            status = oxo_flow_core::executor::JobStatus::Failed;
         }
 
         // Failure attribution for output_pattern producers (issue #227
