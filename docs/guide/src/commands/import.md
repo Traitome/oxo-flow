@@ -3,7 +3,8 @@
 > **Migrating a whole pipeline? Start here:** [Migrating from Nextflow or Snakemake](../how-to/migrate-from-nextflow-snakemake.md) walks the decision tree, the gate sequence, and the fidelity checklist. This page is the command reference.
 
 Transpile a **supported deterministic subset** of Nextflow DSL2 or Snakemake
-into a native `.oxoflow` workflow.
+into a native `.oxoflow` workflow, or import a `CITATION.cff` file into the
+workflow `[citation]` table.
 
 ## Usage
 
@@ -23,6 +24,31 @@ a semantic directive, or writes a workflow it could not translate.
 Before returning, the generated TOML is parsed and statically validated by the
 engine (`WorkflowConfig::parse` + `validate_format`). If the emitter ever
 produces an unrunnable workflow, the import fails and no output file is written.
+
+### CITATION.cff
+
+`oxo-flow import CITATION.cff` imports the `[citation]` table from a Citation
+File Format file (CFF 1.2.0). Without `--into`, it emits a minimal workflow
+(`[workflow]` name/version plus `[citation]`); with `--into workflow.oxoflow`,
+the citation replaces the existing `[citation]` table while every other table
+is preserved. `--from citation-cff` is accepted as an alias for `--from cff`.
+`[[references]]` is not populated from CFF. A missing or non-1.2.0
+`cff-version` is rejected with a clear error. See
+[citation metadata](../reference/workflow-format.md#citation--citation-metadata).
+
+Imported CFF values are normalized so the emitted workflow can always be
+re-exported: author fields and optional strings (`doi`, `url`,
+`repository-code`, `version`, `date-released`, `license`, `abstract`, `type`)
+are trimmed, blank optional values become unset, and blank `keywords` entries
+are dropped. A blank plain author or a structured author whose fields are all
+blank is rejected with a clear error.
+
+CFF fields that are not represented in `[citation]` are not stored. Unknown
+top-level fields (for example `identifiers` or `preferred-citation`), unknown
+structured-author fields (for example `alias` or `post-code`), and a custom
+`message` each produce a warning on stderr in the human path and an entry in
+`warnings` in `--json` (so `accepted` is `false`); exporting afterwards uses
+the default CFF `message` and omits the unmapped fields.
 
 ## What is translated
 
@@ -193,7 +219,9 @@ None of them executes a tool or proves scientific equivalence — see
 [Migrating from Nextflow or Snakemake](../how-to/migrate-from-nextflow-snakemake.md)
 for the full checklist.
 
-When `--from` is omitted, `oxo-flow import` auto-detects the source format from
+When `--from` is omitted, `oxo-flow import` auto-detects the source format. A
+file named `CITATION.cff`, any `*.cff` file, or content containing a
+`cff-version:` line is treated as CFF; otherwise the format is detected from
 the file extension (`.nf` for Nextflow, `Snakefile` or `.smk` for Snakemake) or
 through content inspection.
 
@@ -201,8 +229,9 @@ through content inspection.
 
 | Option | Description |
 |--------|-------------|
-| `<SOURCE>` | Path to the Nextflow (`.nf`) or Snakemake (`Snakefile`, `.smk`) source file |
-| `--from <FORMAT>` | Explicit source format: `nextflow` or `snakemake` (auto-detected if omitted) |
+| `<SOURCE>` | Path to the Nextflow (`.nf`), Snakemake (`Snakefile`, `.smk`), or `CITATION.cff` source file |
+| `--from <FORMAT>` | Explicit source format: `nextflow`/`nf`, `snakemake`/`smk`, or `cff`/`citation-cff` (auto-detected if omitted) |
+| `--into <WORKFLOW>` | Merge the imported `[citation]` table into an existing `.oxoflow` workflow (CFF import only) |
 | `-o, --output <OUTPUT>` | Output `.oxoflow` file (prints to stdout if omitted). Existing files are never overwritten |
 | `--json` | Emit one machine-readable JSON document on stdout (see [JSON output](#json-output)) instead of raw TOML |
 
@@ -284,6 +313,12 @@ Emit a machine-readable translation verdict instead of raw TOML:
 oxo-flow import Snakefile --json
 ```
 
+Import a `CITATION.cff` into an existing workflow:
+
+```bash
+oxo-flow import CITATION.cff --into workflow.oxoflow -o updated.oxoflow
+```
+
 ## JSON output
 
 `--json` emits one JSON document on stdout describing the translation, so CI and
@@ -297,8 +332,8 @@ document is still emitted.
 |-------|-------------|
 | `tool` | Always `"oxo-flow import"` |
 | `source` | The source path that was transpiled |
-| `format` | Detected or requested source format: `nextflow` or `snakemake` |
-| `accepted` | `true` when no translation warnings were produced; `false` when a source construct was not mapped faithfully |
+| `format` | Detected or requested source format: `nextflow`, `snakemake`, or `cff` |
+| `accepted` | `true` when no translation warnings were produced; `false` when a source construct was not mapped faithfully (including unmapped CFF fields or a non-default CFF `message`) |
 | `warnings` | Ordered array of `{ "message": "..." }` objects, one per translation loss (empty when `accepted` is `true`) |
 | `toml` | The generated oxo-flow TOML workflow |
 

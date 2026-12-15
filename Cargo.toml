@@ -46,6 +46,7 @@ oxo-flow-web = { path = "crates/oxo-flow-web", version = "0.35.1" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.1"
+serde_norway = "0.9"
 
 # Error handling
 anyhow = "1.0"

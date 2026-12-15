@@ -1659,8 +1659,61 @@ fn parse_citation_info() {
         citation.url.as_deref(),
         Some("https://github.com/example/test")
     );
-    assert_eq!(citation.authors, vec!["Alice", "Bob"]);
+    assert_eq!(
+        citation.authors,
+        vec![CitationAuthor::plain("Alice"), CitationAuthor::plain("Bob")]
+    );
     assert_eq!(citation.title.as_deref(), Some("My Workflow Paper"));
+}
+
+#[test]
+fn parse_citation_extended_fields_and_structured_authors() {
+    let toml_str = r#"
+        [workflow]
+        name = "test"
+
+        [citation]
+        title = "My Workflow Paper"
+        authors = [
+            "Alice Plain",
+            { family_names = "Wang", given_names = "Shixiang", orcid = "https://orcid.org/0000-0001-9855-7357", affiliation = "Traitome", email = "a@example.org" },
+        ]
+        repository_code = "https://github.com/example/test"
+        version = "1.2.3"
+        date_released = "2026-12-14"
+        license = "MIT"
+        keywords = ["bioinformatics", "pipeline"]
+        abstract = "A short abstract."
+        type = "software"
+    "#;
+    let config = WorkflowConfig::parse(toml_str).unwrap();
+    let citation = config.citation.unwrap();
+    assert_eq!(
+        citation.repository_code.as_deref(),
+        Some("https://github.com/example/test")
+    );
+    assert_eq!(citation.version.as_deref(), Some("1.2.3"));
+    assert_eq!(citation.date_released.as_deref(), Some("2026-12-14"));
+    assert_eq!(citation.license.as_deref(), Some("MIT"));
+    assert_eq!(citation.keywords, vec!["bioinformatics", "pipeline"]);
+    assert_eq!(citation.r#abstract.as_deref(), Some("A short abstract."));
+    assert_eq!(citation.r#type.as_deref(), Some("software"));
+    assert_eq!(citation.authors.len(), 2);
+    assert_eq!(citation.authors[0], CitationAuthor::plain("Alice Plain"));
+    match &citation.authors[1] {
+        CitationAuthor::Structured(a) => {
+            assert_eq!(a.family_names.as_deref(), Some("Wang"));
+            assert_eq!(a.given_names.as_deref(), Some("Shixiang"));
+            assert_eq!(
+                a.orcid.as_deref(),
+                Some("https://orcid.org/0000-0001-9855-7357")
+            );
+            assert_eq!(a.affiliation.as_deref(), Some("Traitome"));
+            assert_eq!(a.email.as_deref(), Some("a@example.org"));
+            assert!(a.name.is_none());
+        }
+        other => panic!("expected structured author, got {other:?}"),
+    }
 }
 
 #[test]

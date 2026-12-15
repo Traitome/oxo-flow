@@ -4510,8 +4510,18 @@ accepted — declare the other fields when the provenance matters.
 [citation]
 doi = "10.1234/test"
 url = "https://github.com/example/test"
-authors = ["Alice", "Bob"]
 title = "My Workflow Paper"
+authors = [
+  { family_names = "Doe", given_names = "Jane", orcid = "https://orcid.org/0000-0002-1825-0097" },
+  "Alice",
+]
+repository_code = "https://github.com/example/test"
+version = "1.0.0"
+date_released = "2026-01-15"
+license = "MIT"
+keywords = ["bioinformatics", "pipeline"]
+abstract = "A short summary of the workflow."
+type = "software"
 ```
 
 Optional provenance metadata describing how the workflow itself should be
@@ -4520,10 +4530,50 @@ validation but are not consumed by run execution.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `authors` | Array of String | No | Author names |
+| `abstract` | String | No | Short summary of the workflow (CFF `abstract`) |
+| `authors` | Array of String or author table | No | Author names as plain strings, or structured tables (`family_names`, `given_names`, `name`, `orcid`, `affiliation`, `email`) |
+| `date_released` | String | No | Release date, ISO 8601 (CFF `date-released`) |
 | `doi` | String | No | DOI of the associated publication |
+| `keywords` | Array of String | No | Keywords describing the workflow (CFF `keywords`) |
+| `license` | String | No | License identifier or expression (CFF `license`) |
+| `repository_code` | String | No | Source-code repository URL (CFF `repository-code`) |
 | `title` | String | No | Workflow or paper title |
+| `type` | String | No | Work type (CFF `type`), e.g. `"software"` |
 | `url` | String | No | Source repository or landing page URL |
+| `version` | String | No | Version of the software (CFF `version`) |
+
+Plain-string authors are preserved byte-identically by formatting. Structured
+author tables mirror CFF author fields: `family_names`, `given_names`, `name`
+(for organizations/entities), `orcid`, `affiliation`, and `email` — each
+optional.
+
+### Converting to and from `CITATION.cff`
+
+The `[citation]` table converts to and from the Citation File Format
+(CFF 1.2.0). This covers `[citation]` only — `[[references]]` entries are not
+included.
+
+- Export a workflow's citation as `CITATION.cff`:
+  `oxo-flow export workflow.oxoflow -f cff -o CITATION.cff` (alias format
+  `citation-cff`). Export requires `[citation]` with a `title` and at least
+  one author; `cff-version` is always `1.2.0`, `message` defaults to
+  `"If you use this workflow, please cite it as below."`, and `type` defaults
+  to `"software"`. Plain-string authors are split heuristically
+  (`"Family, Given"` or `"Given Family"`) into `family-names`/`given-names`;
+  structured authors map field-for-field.
+- Import a `CITATION.cff` into a new minimal workflow with
+  `oxo-flow import CITATION.cff` (auto-detected from the filename, `.cff`
+  extension, or `cff-version:` content; `--from cff` or `--from citation-cff`
+  forces it), or merge it into an existing workflow with
+  `--into workflow.oxoflow` (other tables are preserved). Missing or non-1.2.0
+  `cff-version` is rejected with a clear error, as is a blank author entry.
+  Imported author fields, optional strings, and keywords are trimmed; blank
+  optional values become unset and blank keywords are dropped, so an imported
+  workflow always re-exports cleanly. Unmapped CFF fields (unknown top-level or
+  author fields) and a custom `message` are dropped with warnings (stderr, or
+  `warnings` in `--json` with `accepted: false`); export always uses the
+  default `message`. See [import](../commands/import.md) and
+  [export](../commands/export.md).
 
 ## `[ai]` — AI Companion Settings
 

@@ -495,17 +495,17 @@ pub enum Commands {
         )]
         format: Option<String>,
     },
-    /// Transpile a Nextflow DSL2 or Snakemake pipeline into oxo-flow.
+    /// Transpile a Nextflow DSL2 or Snakemake pipeline into oxo-flow, or import a CITATION.cff `[citation]` table.
     Import {
         #[arg(
             value_name = "SOURCE",
-            help = "Path to Nextflow (.nf) or Snakemake (Snakefile, .smk) file"
+            help = "Path to Nextflow (.nf), Snakemake (Snakefile, .smk), or CITATION.cff file"
         )]
         source: PathBuf,
         #[arg(
             long,
             value_name = "FORMAT",
-            help = "Source format: 'nextflow' or 'snakemake' (auto-detected if omitted)"
+            help = "Source format: 'nextflow'/'nf', 'snakemake'/'smk', or 'cff'/'citation-cff' (auto-detected if omitted)"
         )]
         from: Option<String>,
         #[arg(
@@ -514,6 +514,12 @@ pub enum Commands {
             help = "Output .oxoflow file (prints to stdout if omitted)"
         )]
         output: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "WORKFLOW",
+            help = "Merge the imported [citation] table into an existing .oxoflow workflow (CFF import only)"
+        )]
+        into: Option<PathBuf>,
     },
     /// Export a .oxoflow workflow back to Nextflow DSL2 (round-trip subset).
     ExportDsl {
@@ -1033,7 +1039,7 @@ pub enum Commands {
             short = 'f',
             long,
             default_value = "docker",
-            help = "Output format: docker, singularity, compose, toml"
+            help = "Output format: docker, singularity, compose, toml, cff"
         )]
         format: String,
         #[arg(short = 'o', long, help = "Output file path")]

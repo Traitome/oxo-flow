@@ -792,10 +792,61 @@
         "authors": {
           "type": "array",
           "items": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "family_names": {
+                    "type": "string"
+                  },
+                  "given_names": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "orcid": {
+                    "type": "string"
+                  },
+                  "affiliation": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
           }
         },
         "title": {
+          "type": "string"
+        },
+        "repository_code": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "date_released": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "abstract": {
+          "type": "string"
+        },
+        "type": {
           "type": "string"
         }
       }
