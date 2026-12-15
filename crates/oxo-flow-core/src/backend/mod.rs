@@ -216,6 +216,78 @@ pub fn source_sensitive_env_file(path: &Path) -> String {
     )
 }
 
+/// Return the expanded parent directory of a rule's `{log}` path, relative to
+/// the rule workdir, when the directory must be created before the rule runs.
+///
+/// Uses the same expansion as the local executor's runtime log-directory
+/// creation (`expand_config_in_path` with the instance's resolved wildcard
+/// values). Returns `None` when the rule declares no log, when the expanded
+/// path has no parent directory (or only `.`), or when the parent still
+/// carries an unresolved placeholder that will be substituted later.
+pub fn rule_log_parent_dir(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+) -> Option<String> {
+    let log_pattern = rule.log.as_deref()?.trim();
+    if log_pattern.is_empty() {
+        return None;
+    }
+    let expanded = crate::executor::checkpoint::expand_config_in_path(log_pattern, wildcard_values);
+    if expanded.contains('{') {
+        return None;
+    }
+    let parent = Path::new(&expanded).parent()?;
+    let parent = parent.to_string_lossy();
+    if parent.is_empty() || parent == "." {
+        return None;
+    }
+    Some(parent.into_owned())
+}
+
+/// Inject a `mkdir -p '<parent>'` guard for the rule instance's expanded
+/// `{log}` parent directory into a job command (issue #1582).
+///
+/// The local executor creates the rule's log parent at spawn time; on the
+/// cluster path a rule writing to `{log}` with a nested path (e.g.
+/// `logs/samtools/foo.log`) failed on the compute node because only the
+/// scheduler's own `logs/` directory is created. The guard is inserted after
+/// any leading `cd '<workdir>' &&` (and after a leading `. '<env file>' &&`
+/// secret-file source) so a relative path resolves in the workdir and cloud
+/// workdir rewriting still sees the leading `cd`. A command without a leading
+/// `cd` gets the guard prepended; the scheduler's cwd pin then supplies the
+/// directory context. The command is returned unchanged when the rule has no
+/// log parent to create, keeping no-log scripts byte-identical.
+pub fn inject_log_parent_mkdir(
+    command: &str,
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+) -> String {
+    let Some(parent) = rule_log_parent_dir(rule, wildcard_values) else {
+        return command.to_string();
+    };
+    let guard = format!(
+        "mkdir -p '{}'",
+        crate::environment::escape_for_sh_single_quote(&parent)
+    );
+    // Leading `. '<env file>' && ` (secret env source) precedes the `cd`.
+    let (env_prefix, rest) = if command.starts_with(". '") {
+        match command.find("' && ") {
+            Some(end) => (&command[..end + 5], &command[end + 5..]),
+            None => ("", command),
+        }
+    } else {
+        ("", command)
+    };
+    if let Some(after_cd) = rest.strip_prefix("cd '")
+        && let Some(end) = after_cd.find("' && ")
+    {
+        let cd_prefix = &rest[..4 + end + 5];
+        let body = &after_cd[end + 5..];
+        return format!("{env_prefix}{cd_prefix}{guard} && {body}");
+    }
+    format!("{env_prefix}{guard} && {rest}")
+}
+
 /// Write `contents` to `path` with `0o600` permissions (owner read/write).
 ///
 /// The run directory holds scheduler scripts, job ids, status records and —

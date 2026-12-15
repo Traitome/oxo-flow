@@ -1285,6 +1285,13 @@ impl super::ExecutorBackend for ClusterExecutor {
     }
 
     fn render_script(&self, rule: &ScheduledRule) -> Result<String> {
+        // Issue #1582: create the rule instance's expanded `{log}` parent
+        // directory before the command runs, matching the local executor.
+        let command = super::inject_log_parent_mkdir(
+            self.submitted_cmd(rule),
+            &rule.rule,
+            &rule.wildcard_values,
+        );
         Ok(finish_script(
             &generate_submit_script_with_secrets(
                 &self.backend,
@@ -1293,7 +1300,7 @@ impl super::ExecutorBackend for ClusterExecutor {
                 // environment as the pod image and must receive the
                 // wrapper-free command; every other backend receives the
                 // wrapper-folded text unchanged.
-                self.submitted_cmd(rule),
+                &command,
                 &self.secret_refs,
                 &self.cluster,
             )?,
@@ -2802,6 +2809,65 @@ mod tests {
             extra_args: vec![],
             name_scope: None,
             volume: None,
+        }
+    }
+
+    #[test]
+    fn log_parent_mkdir_helper_handles_nested_wildcard_paths_and_no_log() {
+        let mut plan = single_rule_plan();
+        let rule = &mut plan.rules.get_mut("align").unwrap();
+        let original = rule.shell_cmd.clone();
+        // No log configured: byte-identical command.
+        assert_eq!(
+            crate::backend::inject_log_parent_mkdir(&original, &rule.rule, &rule.wildcard_values),
+            original
+        );
+        rule.rule.log = Some("logs/{sample}/tool/run.log".into());
+        rule.shell_cmd = "cd '/wf' && bwa mem ref.fa in.fq > out.bam".into();
+        let mut values_a = HashMap::new();
+        values_a.insert("sample".to_string(), "A1".to_string());
+        let mut values_b = HashMap::new();
+        values_b.insert("sample".to_string(), "B2".to_string());
+        let cmd_a = crate::backend::inject_log_parent_mkdir(&rule.shell_cmd, &rule.rule, &values_a);
+        let cmd_b = crate::backend::inject_log_parent_mkdir(&rule.shell_cmd, &rule.rule, &values_b);
+        assert!(
+            cmd_a.contains("cd '/wf' && mkdir -p 'logs/A1/tool' && "),
+            "nested parent must be created after the cd guard: {cmd_a}"
+        );
+        assert!(
+            cmd_b.contains("mkdir -p 'logs/B2/tool'"),
+            "each instance expands its own wildcard parent: {cmd_b}"
+        );
+        assert!(!cmd_a.contains("B2") && !cmd_b.contains("A1"));
+        // A sensitive env-file source prefix stays before the cd/mkdir.
+        let with_env = format!(". '/tmp/secret.env' && {}", rule.shell_cmd);
+        let routed = crate::backend::inject_log_parent_mkdir(&with_env, &rule.rule, &values_a);
+        assert!(
+            routed.starts_with(". '/tmp/secret.env' && cd '/wf' && mkdir -p 'logs/A1/tool' && "),
+            "env prefix ordering: {routed}"
+        );
+    }
+
+    #[test]
+    fn render_script_creates_nested_rule_log_parent_for_every_hpc_backend() {
+        let mut plan = single_rule_plan();
+        let direct = plan.rules.get_mut("align").unwrap();
+        direct.rule.log = Some("logs/samtools/{sample}/create_dict.log".into());
+        direct
+            .wildcard_values
+            .insert("sample".to_string(), "S1".to_string());
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            let exec = ClusterExecutor::new(backend, cluster_config());
+            let script = exec.render_script(&plan.rules["align"]).unwrap();
+            assert!(
+                script.contains("logs/samtools/S1"),
+                "{backend} script must create the expanded log parent: {script}"
+            );
         }
     }
 

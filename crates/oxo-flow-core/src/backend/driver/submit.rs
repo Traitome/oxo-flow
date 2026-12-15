@@ -239,6 +239,15 @@ impl RunState<'_, '_> {
                                 Some(ref prefix) => format!("{prefix}{submitted}"),
                                 None => submitted.to_string(),
                             };
+                            // Issue #1582: each array element's `{log}` parent
+                            // is expanded from its own wildcard values, so the
+                            // guard must be baked into the per-index command
+                            // file.
+                            contents = crate::backend::inject_log_parent_mkdir(
+                                &contents,
+                                &c_sr.rule,
+                                &c_sr.wildcard_values,
+                            );
                             // [cluster.volume] (issue #1387): the
                             // per-index command files fold
                             // `cd '<submit-host workdir>'`; on a
