@@ -6165,8 +6165,9 @@ failures — with the counters describing the final state (failed <code>0</code>
 </ul>
 <h3 id="module-grouped-output">Module-grouped output<a class="headerlink" href="#module-grouped-output" title="Permanent link">#</a></h3>
 <p>Workflows composed from <code>[[include]]</code> modules group the plan listing and the
-<code>--keep-going</code> failure summary under module headers, so a composed pipeline
-reads as module → rule instead of one long flat list:</p>
+failure summary (both the <code>--keep-going</code> completion summary and the
+fail-fast abort summary) under module headers, so a composed pipeline reads
+as module → rule instead of one long flat list:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>DAG: 6 rules in dependency order
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>  Preprocessing — 2 rules
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    1. fastqc
