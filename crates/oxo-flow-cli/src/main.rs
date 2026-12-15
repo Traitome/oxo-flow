@@ -495,7 +495,7 @@ pub enum Commands {
         )]
         format: Option<String>,
     },
-    /// Transpile a Nextflow DSL2 or Snakemake pipeline into oxo-flow, or import a CITATION.cff [citation] table.
+    /// Transpile a Nextflow DSL2 or Snakemake pipeline into oxo-flow, or import a CITATION.cff `[citation]` table.
     Import {
         #[arg(
             value_name = "SOURCE",
