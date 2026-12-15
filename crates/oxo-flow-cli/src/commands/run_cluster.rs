@@ -131,9 +131,14 @@ pub(crate) struct ClusterRunArgs<'a> {
     /// `workdir/.oxo-flow/env-cache` default the local executor uses, so
     /// the two execution paths share env state — issue #136 tier-2 audit).
     pub cache_dir: Option<PathBuf>,
-    /// `--skip-env-setup`: honored by the local executor. The cluster path
-    /// never auto-creates environments, so the flag is a no-op there — it
-    /// is announced at submit time, never silently accepted.
+    /// `--skip-env-setup`: honored by the local executor for rule
+    /// environments. On the cluster path rule environments are never
+    /// auto-created (they are prepared inside each job script), so the flag
+    /// has no effect on them — it is announced at submit time, never
+    /// silently accepted. Reference-build environments declared on
+    /// `[[references]]` are still prepared on the submit host, matching the
+    /// local executor (which also does not pass `skip_env_setup` to
+    /// `auto_build_references`).
     pub skip_env_setup: bool,
     /// `--ai-recover`: supported by the local loop only; the cluster path
     /// has no AI recovery. A request is announced at submit time, never
@@ -1136,8 +1141,10 @@ pub(crate) async fn run_on_cluster(
     // never silently accepted (issue #136 tier-2 audit).
     if args.skip_env_setup {
         eprintln!(
-            "  {} --skip-env-setup has no effect on the cluster path — environments are \
-             never auto-created there (accepted for command-line parity)",
+            "  {} --skip-env-setup has no effect on rule environments on the cluster path \
+             — rule environments are never auto-created there. Reference-build environments \
+             declared on [[references]] are still prepared on the submit host, matching \
+             the local executor (accepted for command-line parity)",
             "Warning:".bold().yellow()
         );
     }

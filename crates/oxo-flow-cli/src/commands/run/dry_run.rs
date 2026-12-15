@@ -553,26 +553,30 @@ async fn dry_run_command_inner(
     }
 
     // ── Reference auto-builds (mirrors run's --skip-ref-build semantics) ──
-    // run builds any reference whose output is missing before scheduling;
-    // the preview surfaces that cost instead of hiding it. The output path
-    // is expanded with the same config-placeholder resolver the executor
-    // uses (issue #1580: an unexpanded `{config.*}` path never exists, so
-    // the preview disagreed with what the run actually built).
+    // run builds references whose output is missing OR stale (source newer,
+    // definition/source/config fingerprint changed) before scheduling; the
+    // preview calls the SAME freshness helper (`refs.rs`) instead of
+    // re-deriving an existence-only check (issue #1580 review). Paths are
+    // normalized exactly as `resolve_run_setup` does for the run so the
+    // freshness probes read the same files (issue #427 anchors sources to
+    // the workflow dir; outputs to the run workdir).
     let reference_builds: Vec<String> = if skip_ref_build {
         Vec::new()
     } else {
-        config
-            .references
-            .iter()
-            .filter(|r| {
-                let output_path = oxo_flow_core::executor::checkpoint::expand_config_in_path(
-                    &r.output,
-                    &wildcard_values,
-                );
-                !base_dir.join(&output_path).exists()
-            })
-            .map(|r| r.name.clone())
-            .collect()
+        let reference_workflow_dir =
+            normalize_dots(absolutize(oxo_flow_core::parent_dir(&workflow))?);
+        let reference_workdir = workdir
+            .clone()
+            .unwrap_or_else(|| reference_workflow_dir.clone());
+        let reference_workdir_effective = normalize_dots(absolutize(&reference_workdir)?);
+        let reference_checkpoint_path = CheckpointState::default_path(&reference_workdir_effective);
+        references_needing_build(
+            &config,
+            &reference_workdir,
+            &reference_workflow_dir,
+            &wildcard_values,
+            &reference_checkpoint_path,
+        )
     };
     if !reference_builds.is_empty() {
         eprintln!(

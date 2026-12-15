@@ -245,6 +245,261 @@ pub(crate) fn clamp_jobs_to_budget(config: &WorkflowConfig, jobs: &mut usize) {
     }
 }
 
+/// Path of the reference-state checkpoint beside the run checkpoint.
+fn reference_checkpoint_path(checkpoint_path: &Path) -> PathBuf {
+    checkpoint_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("reference-checkpoint.json")
+}
+
+/// Pre-migration nested location of the reference checkpoint.
+fn legacy_reference_checkpoint_path(ref_checkpoint: &Path) -> PathBuf {
+    ref_checkpoint
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(".oxo-flow/reference-checkpoint.json")
+}
+
+/// Load the reference-state map from `ref_checkpoint`, accepting every
+/// historical format (current `RefRecord` map, legacy name→fingerprint
+/// map, and bare name list). Read-only: migration/adoption writes stay in
+/// `auto_build_references`.
+fn load_ref_checkpoint_state(ref_checkpoint: &Path) -> HashMap<String, RefRecord> {
+    if !ref_checkpoint.exists() {
+        return HashMap::new();
+    }
+    let raw = std::fs::read_to_string(ref_checkpoint).unwrap_or_default();
+    serde_json::from_str::<HashMap<String, RefRecord>>(&raw)
+        .ok()
+        .or_else(|| {
+            // Legacy formats: a plain name→fingerprint map, or a
+            // bare name list — adopted with no content signature.
+            serde_json::from_str::<HashMap<String, String>>(&raw)
+                .ok()
+                .map(|m| {
+                    m.into_iter()
+                        .map(|(k, v)| {
+                            (
+                                k,
+                                RefRecord {
+                                    fingerprint: v,
+                                    content_sig: None,
+                                    source_path: None,
+                                },
+                            )
+                        })
+                        .collect()
+                })
+        })
+        .or_else(|| {
+            serde_json::from_str::<Vec<String>>(&raw)
+                .map(|names| {
+                    names
+                        .into_iter()
+                        .map(|n| {
+                            (
+                                n,
+                                RefRecord {
+                                    fingerprint: String::new(),
+                                    content_sig: None,
+                                    source_path: None,
+                                },
+                            )
+                        })
+                        .collect::<HashMap<String, RefRecord>>()
+                })
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// Freshness verdict for one `[[references]]` entry, shared by the build
+/// phase and the read-only `dry-run` preview so both can never disagree.
+#[derive(Debug)]
+enum RefDecision {
+    /// Existing artifact is current (or untracked but present) — no build.
+    UpToDate,
+    /// Legacy entry with an empty fingerprint: adopt the current state
+    /// WITHOUT rebuilding (the caller persists the adoption).
+    AdoptLegacy,
+    /// Fingerprint changed only because the source moved to a new path with
+    /// byte-identical content: update the record WITHOUT rebuilding.
+    AdoptMoved,
+    /// The artifact must be rebuilt for the given reason.
+    Build(&'static str),
+}
+
+/// Everything the freshness decision computed for one reference, passed back
+/// to the caller so fingerprints/signatures are never computed twice.
+struct RefEvaluation {
+    output_path: String,
+    resolved_source: Option<std::path::PathBuf>,
+    current_fp: String,
+    current_sig: Option<String>,
+    stored: Option<RefRecord>,
+    decision: RefDecision,
+}
+
+/// Decide whether one `[[references]]` entry needs a (re)build. Pure/read-only:
+/// performs no filesystem writes. Both `auto_build_references` (which then
+/// acts on the decision) and `references_needing_build` call this, so the
+/// preview reports exactly what the run will build.
+fn evaluate_reference_freshness(
+    config: &WorkflowConfig,
+    ref_def: &oxo_flow_core::config::ReferenceDef,
+    ref_workdir: &Path,
+    workflow_dir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    ref_state: &HashMap<String, RefRecord>,
+) -> RefEvaluation {
+    let output_path = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+        &ref_def.output,
+        wildcard_values,
+    );
+    let output_full = ref_workdir.join(&output_path);
+    // Issue #427: the SOURCE is a workflow-shipped file — anchor it to the
+    // workflow directory, not the run workdir, so existence probes,
+    // fingerprints, and content signatures all see the same file regardless
+    // of --workdir. (Outputs stay anchored to the run workdir: they are run
+    // artifacts.)
+    let resolved_source = ref_def.source.as_ref().map(|source| {
+        let expanded =
+            oxo_flow_core::executor::checkpoint::expand_config_in_path(source, wildcard_values);
+        let path = Path::new(&expanded);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            workflow_dir.join(path)
+        }
+    });
+    let current_fp = oxo_flow_core::config_impact::reference_fingerprint(
+        ref_def,
+        &config.config,
+        resolved_source.as_deref(),
+    );
+    let stored: Option<RefRecord> = ref_state.get(&ref_def.name).cloned();
+    // Content signature of the CURRENT source (size + full content hash for
+    // small files). Equality with the stored signature means the source is a
+    // byte-identical copy at a new path — the fingerprint differs only in the
+    // path string, so a rebuild would reproduce identical output (issue #142
+    // follow-up).
+    let current_sig = resolved_source.as_deref().and_then(source_content_sig);
+
+    // The freshness check comes FIRST so an mtime-only touch reports the
+    // accurate reason; a fingerprint mismatch then covers definition edits,
+    // referenced-config changes, and content changes the freshness check
+    // cannot see (same-path, timestamp-preserving rewrites).
+    let source_newer = resolved_source.as_deref().is_some_and(|p| {
+        p.exists() && oxo_flow_core::executor::checkpoint::file_is_newer(p, &output_full)
+    });
+    let decision = if !output_full.exists() {
+        RefDecision::Build("output missing")
+    } else if stored.as_ref().is_some_and(|r| r.fingerprint.is_empty()) {
+        // Legacy entry: adopt the current fingerprint without rebuilding. The
+        // caller must PERSIST the adoption — an in-memory-only adopt would
+        // leave the entry "" forever: every future run would silently
+        // re-adopt the CURRENT source state and the content guard could
+        // never engage.
+        RefDecision::AdoptLegacy
+    } else if source_newer {
+        RefDecision::Build("source is newer than output")
+    } else if stored.as_ref().is_some_and(|r| r.fingerprint != current_fp) {
+        // The fingerprint changed. One benign cause: a pure PATH migration —
+        // the same byte content now lives at a new location (live:
+        // --arg index=/new/path where /new/path is a content copy). PROOF of
+        // purity: re-fingerprinting the definition with the STORED source
+        // path must reproduce the stored fingerprint (so the build/output/
+        // config did NOT change), AND the content signatures must match with
+        // a full hash component (size-only is too weak).
+        let pure_path_migration = (|| {
+            let rec = stored.as_ref()?;
+            let old_path_str = rec.source_path.as_deref()?;
+            let old_def = oxo_flow_core::config::ReferenceDef {
+                source: Some(old_path_str.to_string()),
+                ..ref_def.clone()
+            };
+            let fp_at_old_path = oxo_flow_core::config_impact::reference_fingerprint(
+                &old_def,
+                &config.config,
+                Some(ref_workdir.join(old_path_str)).as_deref(),
+            );
+            if fp_at_old_path != rec.fingerprint {
+                return None; // definition or config really changed
+            }
+            let cur = current_sig.as_deref()?;
+            if !cur.contains("|hash:") {
+                return None; // no strong hash — never exempt
+            }
+            (rec.content_sig.as_deref() == Some(cur)).then_some(())
+        })()
+        .is_some();
+        if pure_path_migration {
+            RefDecision::AdoptMoved
+        } else {
+            RefDecision::Build("definition, source content, or referenced config changed")
+        }
+    } else {
+        RefDecision::UpToDate
+    };
+    RefEvaluation {
+        output_path,
+        resolved_source,
+        current_fp,
+        current_sig,
+        stored,
+        decision,
+    }
+}
+
+/// Read-only preview of `auto_build_references`: the names of references whose
+/// artifact the run would rebuild, in declaration order. Uses the exact same
+/// freshness decision (missing output, source newer, fingerprint change, and
+/// the legacy-adoption / path-migration exemptions) without renaming files,
+/// persisting state, or building anything. `--skip-ref-build` is the caller's
+/// concern.
+pub(crate) fn references_needing_build(
+    config: &WorkflowConfig,
+    workdir: &Path,
+    workflow_dir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    checkpoint_path: &Path,
+) -> Vec<String> {
+    if config.references.is_empty() {
+        return Vec::new();
+    }
+    let ref_checkpoint = reference_checkpoint_path(checkpoint_path);
+    // Mirror the run's one-time migration WITHOUT renaming: if the new path
+    // does not exist yet, read the legacy location so the preview verdict
+    // matches what the run will see after its rename.
+    let legacy_ref_checkpoint = legacy_reference_checkpoint_path(&ref_checkpoint);
+    let state_path = if ref_checkpoint.exists() {
+        ref_checkpoint
+    } else {
+        legacy_ref_checkpoint
+    };
+    let ref_state = load_ref_checkpoint_state(&state_path);
+    config
+        .references
+        .iter()
+        .filter(|ref_def| {
+            matches!(
+                evaluate_reference_freshness(
+                    config,
+                    ref_def,
+                    workdir,
+                    workflow_dir,
+                    wildcard_values,
+                    &ref_state
+                )
+                .decision,
+                RefDecision::Build(_)
+            )
+        })
+        .map(|ref_def| ref_def.name.clone())
+        .collect()
+}
+
 /// The `[[references]]` auto-build phase: materialize declared index/data
 /// artifacts in the run workdir when missing or stale (fingerprint +
 /// content-signature compare, with the legacy-state migrations), then
@@ -273,18 +528,12 @@ pub(crate) async fn auto_build_references(
     }
     let ref_workdir = workdir;
 
-    let ref_checkpoint = checkpoint_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("reference-checkpoint.json");
+    let ref_checkpoint = reference_checkpoint_path(checkpoint_path);
     // Migration: versions before this fix wrote the state one level
     // deeper (the checkpoint parent already ends in `.oxo-flow`, so
     // the old join produced `.oxo-flow/.oxo-flow/`). Move the old file
     // over once so stored fingerprints survive the upgrade.
-    let legacy_ref_checkpoint = ref_checkpoint
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(".oxo-flow/reference-checkpoint.json");
+    let legacy_ref_checkpoint = legacy_reference_checkpoint_path(&ref_checkpoint);
     if !ref_checkpoint.exists() && legacy_ref_checkpoint.exists() {
         let _ = std::fs::rename(&legacy_ref_checkpoint, &ref_checkpoint);
         // The rename runs under the workdir lock (acquired above); the
@@ -294,155 +543,45 @@ pub(crate) async fn auto_build_references(
             let _ = std::fs::remove_dir(parent);
         }
     }
-    // name → fingerprint. Legacy checkpoints store a plain JSON array of
-    // names; those entries are adopted with the current fingerprint
-    // (no rebuild) — the same one-time window as rule config snapshots.
-    let mut ref_state: HashMap<String, RefRecord> = if ref_checkpoint.exists() {
-        let raw = std::fs::read_to_string(&ref_checkpoint).unwrap_or_default();
-        serde_json::from_str::<HashMap<String, RefRecord>>(&raw)
-            .ok()
-            .or_else(|| {
-                // Legacy formats: a plain name→fingerprint map, or a
-                // bare name list — adopted with no content signature.
-                serde_json::from_str::<HashMap<String, String>>(&raw)
-                    .ok()
-                    .map(|m| {
-                        m.into_iter()
-                            .map(|(k, v)| {
-                                (
-                                    k,
-                                    RefRecord {
-                                        fingerprint: v,
-                                        content_sig: None,
-                                        source_path: None,
-                                    },
-                                )
-                            })
-                            .collect()
-                    })
-            })
-            .or_else(|| {
-                serde_json::from_str::<Vec<String>>(&raw)
-                    .map(|names| {
-                        names
-                            .into_iter()
-                            .map(|n| {
-                                (
-                                    n,
-                                    RefRecord {
-                                        fingerprint: String::new(),
-                                        content_sig: None,
-                                        source_path: None,
-                                    },
-                                )
-                            })
-                            .collect::<HashMap<String, RefRecord>>()
-                    })
-                    .ok()
-            })
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
-    };
+    let mut ref_state: HashMap<String, RefRecord> = load_ref_checkpoint_state(&ref_checkpoint);
 
     // Artifacts actually rebuilt in THIS run — consumers (rules whose
     // declared inputs match) are invalidated afterwards.
     let mut rebuilt_outputs: Vec<String> = Vec::new();
 
     for ref_def in &config.references {
-        let output_path = oxo_flow_core::executor::checkpoint::expand_config_in_path(
-            &ref_def.output,
-            wildcard_values,
-        );
-        let output_full = ref_workdir.join(&output_path);
-        // Issue #427: the SOURCE is a workflow-shipped file — anchor it
-        // to the workflow directory, not the run workdir, so existence
-        // probes, fingerprints, and content signatures all see the
-        // same file regardless of --workdir. (Outputs stay anchored to
-        // the run workdir: they are run artifacts.)
-        let resolved_source = ref_def.source.as_ref().map(|source| {
-            let expanded =
-                oxo_flow_core::executor::checkpoint::expand_config_in_path(source, wildcard_values);
-            let path = std::path::Path::new(&expanded);
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                workflow_dir.join(path)
-            }
-        });
-        let current_fp = oxo_flow_core::config_impact::reference_fingerprint(
+        let eval = evaluate_reference_freshness(
+            config,
             ref_def,
-            &config.config,
-            resolved_source.as_deref(),
+            ref_workdir,
+            workflow_dir,
+            wildcard_values,
+            &ref_state,
         );
-        let stored: Option<RefRecord> = ref_state.get(&ref_def.name).cloned();
-        // Content signature of the CURRENT source (size + full content
-        // hash for small files). Equality with the stored signature
-        // means the source is a byte-identical copy at a new path — the
-        // fingerprint differs only in the path string, so a rebuild
-        // would reproduce identical output (issue #142 follow-up).
-        let current_sig = resolved_source.as_deref().and_then(source_content_sig);
-
-        // Decide whether the artifact must be (re)built. The freshness
-        // check comes FIRST so an mtime-only touch reports the accurate
-        // reason; a fingerprint mismatch then covers definition edits,
-        // referenced-config changes, and content changes the freshness
-        // check cannot see (same-path, timestamp-preserving rewrites).
-        let source_newer = resolved_source.as_deref().is_some_and(|p| {
-            p.exists() && oxo_flow_core::executor::checkpoint::file_is_newer(p, &output_full)
-        });
-        let rebuild_reason = if !output_full.exists() {
-            Some("output missing")
-        } else if stored.as_ref().is_some_and(|r| r.fingerprint.is_empty()) {
-            // Legacy entry: adopt the current fingerprint without
-            // rebuilding — and PERSIST the adoption. An in-memory-only
-            // adopt would leave the entry "" forever: every future run
-            // would silently re-adopt the CURRENT source state and the
-            // content guard could never engage.
-            ref_state.insert(
-                ref_def.name.clone(),
-                RefRecord {
-                    fingerprint: current_fp.clone(),
-                    content_sig: current_sig.clone(),
-                    source_path: ref_def.source.clone(),
-                },
-            );
-            persist_ref_state(&ref_checkpoint, &ref_state);
-            None
-        } else if source_newer {
-            Some("source is newer than output")
-        } else if stored.as_ref().is_some_and(|r| r.fingerprint != current_fp) {
-            // The fingerprint changed. One benign cause: a pure PATH
-            // migration — the same byte content now lives at a new
-            // location (live: --arg index=/new/path where /new/path is
-            // a content copy). PROOF of purity: re-fingerprinting the
-            // definition with the STORED source path must reproduce the
-            // stored fingerprint (so the build/output/config did NOT
-            // change), AND the content signatures must match with a
-            // full hash component (size-only is too weak).
-            let pure_path_migration = (|| {
-                let rec = stored.as_ref()?;
-                let old_path_str = rec.source_path.as_deref()?;
-                let old_def = oxo_flow_core::config::ReferenceDef {
-                    source: Some(old_path_str.to_string()),
-                    ..ref_def.clone()
-                };
-                let fp_at_old_path = oxo_flow_core::config_impact::reference_fingerprint(
-                    &old_def,
-                    &config.config,
-                    Some(ref_workdir.join(old_path_str)).as_deref(),
+        let output_path = eval.output_path;
+        let resolved_source = eval.resolved_source;
+        let current_fp = eval.current_fp;
+        let current_sig = eval.current_sig;
+        let stored = eval.stored;
+        let rebuild_reason = match eval.decision {
+            RefDecision::UpToDate => None,
+            RefDecision::AdoptLegacy => {
+                // Legacy entry: persist the adopted fingerprint without
+                // rebuilding. An in-memory-only adopt would leave the
+                // entry "" forever and the content guard could never
+                // engage.
+                ref_state.insert(
+                    ref_def.name.clone(),
+                    RefRecord {
+                        fingerprint: current_fp.clone(),
+                        content_sig: current_sig.clone(),
+                        source_path: ref_def.source.clone(),
+                    },
                 );
-                if fp_at_old_path != rec.fingerprint {
-                    return None; // definition or config really changed
-                }
-                let cur = current_sig.as_deref()?;
-                if !cur.contains("|hash:") {
-                    return None; // no strong hash — never exempt
-                }
-                (rec.content_sig.as_deref() == Some(cur)).then_some(())
-            })()
-            .is_some();
-            if pure_path_migration {
+                persist_ref_state(&ref_checkpoint, &ref_state);
+                None
+            }
+            RefDecision::AdoptMoved => {
                 tracing::info!(
                     reference = %ref_def.name,
                     "reference source moved to a new path with identical content — keeping the existing artifact"
@@ -457,11 +596,8 @@ pub(crate) async fn auto_build_references(
                 );
                 persist_ref_state(&ref_checkpoint, &ref_state);
                 None
-            } else {
-                Some("definition, source content, or referenced config changed")
             }
-        } else {
-            None
+            RefDecision::Build(reason) => Some(reason),
         };
 
         if let Some(reason) = rebuild_reason {
@@ -1006,5 +1142,229 @@ mod tests {
         );
         // Assert — merge_s2's higher priority wins over every sample-1 rule.
         assert_eq!(ready, vec!["merge_s2", "align_s1", "align_s2"]);
+    }
+
+    fn reference_fixture(source: &str, build_cmd: &str) -> (tempfile::TempDir, WorkflowConfig) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("genome.fa"), ">chr1\nACGT\n").unwrap();
+        std::fs::write(dir.path().join(source), ">chr1\nACGT\n").unwrap();
+        let toml = format!(
+            r#"[workflow]
+name = "t"
+version = "0.1.0"
+
+[config]
+ref_dir = "refs"
+
+[[references]]
+name = "genome_idx"
+source = "{source}"
+output = "{{config.ref_dir}}/genome.idx"
+build = "{build_cmd}"
+
+[[rules]]
+name = "use_ref"
+input = ["{{config.ref_dir}}/genome.idx"]
+output = ["result.txt"]
+shell = "true"
+"#
+        );
+        (dir, config_with_rules(&toml))
+    }
+
+    fn write_ref_state(dir: &std::path::Path, state: &HashMap<String, RefRecord>) {
+        let cp = oxo_flow_core::executor::checkpoint::CheckpointState::default_path(dir);
+        persist_ref_state(&reference_checkpoint_path(&cp), state);
+    }
+
+    fn state_from_eval(
+        config: &WorkflowConfig,
+        eval: &RefEvaluation,
+    ) -> HashMap<String, RefRecord> {
+        let mut state = HashMap::new();
+        state.insert(
+            config.references[0].name.clone(),
+            RefRecord {
+                fingerprint: eval.current_fp.clone(),
+                content_sig: eval.current_sig.clone(),
+                source_path: config.references[0].source.clone(),
+            },
+        );
+        state
+    }
+
+    fn needs_build(dir: &std::path::Path, config: &WorkflowConfig) -> Vec<String> {
+        let wildcard = config_placeholder_values(&config.config);
+        let cp = oxo_flow_core::executor::checkpoint::CheckpointState::default_path(dir);
+        references_needing_build(config, dir, dir, &wildcard, &cp)
+    }
+
+    fn current_eval(dir: &std::path::Path, config: &WorkflowConfig) -> RefEvaluation {
+        let wildcard = config_placeholder_values(&config.config);
+        evaluate_reference_freshness(
+            config,
+            &config.references[0],
+            dir,
+            dir,
+            &wildcard,
+            &HashMap::new(),
+        )
+    }
+
+    fn write_output(dir: &std::path::Path, body: &str) {
+        std::fs::create_dir_all(dir.join("refs")).unwrap();
+        std::fs::write(dir.join("refs/genome.idx"), body).unwrap();
+    }
+
+    fn reference_config(source: &str, build_cmd: &str) -> WorkflowConfig {
+        let toml = format!(
+            r#"[workflow]
+name = "t"
+version = "0.1.0"
+
+[config]
+ref_dir = "refs"
+
+[[references]]
+name = "genome_idx"
+source = "{source}"
+output = "{{config.ref_dir}}/genome.idx"
+build = "{build_cmd}"
+
+[[rules]]
+name = "use_ref"
+input = ["{{config.ref_dir}}/genome.idx"]
+output = ["result.txt"]
+shell = "true"
+"#
+        );
+        config_with_rules(&toml)
+    }
+
+    #[test]
+    fn references_needing_build_reports_missing_output() {
+        let (dir, config) = reference_fixture("genome.fa", "echo v1 > {output}");
+        assert_eq!(needs_build(dir.path(), &config), vec!["genome_idx"]);
+    }
+
+    #[test]
+    fn references_needing_build_matches_build_decisions_for_fresh_and_stale() {
+        // Fresh: stored fingerprint/signature matches and output exists.
+        let (dir, config) = reference_fixture("genome.fa", "echo v1 > {output}");
+        write_output(dir.path(), "built-v1\n");
+        let eval = current_eval(dir.path(), &config);
+        assert!(matches!(eval.decision, RefDecision::UpToDate));
+        let state = state_from_eval(&config, &eval);
+        write_ref_state(dir.path(), &state);
+        assert!(needs_build(dir.path(), &config).is_empty());
+        // The helper must be read-only: state file stays put and no artifact
+        // is touched.
+        assert!(
+            dir.path()
+                .join(".oxo-flow/reference-checkpoint.json")
+                .exists()
+        );
+
+        // Untracked existing output is adopted, not rebuilt.
+        let (dir2, config2) = reference_fixture("genome.fa", "echo v1 > {output}");
+        write_output(dir2.path(), "built-v1\n");
+        assert!(needs_build(dir2.path(), &config2).is_empty());
+
+        // Definition edit invalidates the stored fingerprint.
+        let edited = reference_config("genome.fa", "echo v2 > {output}");
+        assert_eq!(
+            needs_build(dir.path(), &edited),
+            vec!["genome_idx"],
+            "changed build definition must be reported as needing a rebuild"
+        );
+
+        // Source newer than the output.
+        let src = dir.path().join("genome.fa");
+        std::fs::File::open(&src)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(30))
+            .unwrap();
+        assert_eq!(
+            needs_build(dir.path(), &config),
+            vec!["genome_idx"],
+            "source mtime newer than output must be reported as needing a rebuild"
+        );
+    }
+
+    #[test]
+    fn references_needing_build_exempts_legacy_and_pure_path_migration() {
+        // Legacy empty fingerprint is adopted without rebuilding.
+        let (dir, config) = reference_fixture("genome.fa", "echo v1 > {output}");
+        write_output(dir.path(), "built-v1\n");
+        let mut legacy = HashMap::new();
+        legacy.insert(
+            "genome_idx".to_string(),
+            RefRecord {
+                fingerprint: String::new(),
+                content_sig: None,
+                source_path: Some("genome.fa".to_string()),
+            },
+        );
+        write_ref_state(dir.path(), &legacy);
+        let eval = evaluate_reference_freshness(
+            &config,
+            &config.references[0],
+            dir.path(),
+            dir.path(),
+            &config_placeholder_values(&config.config),
+            &legacy,
+        );
+        assert!(matches!(eval.decision, RefDecision::AdoptLegacy));
+        assert!(needs_build(dir.path(), &config).is_empty());
+
+        // Pure path migration: byte-identical source at a new path updates the
+        // record without rebuilding (fingerprint differs only in the path).
+        let (dir2, config2) = reference_fixture("genome.fa", "echo v1 > {output}");
+        std::fs::create_dir_all(dir2.path().join("moved")).unwrap();
+        std::fs::copy(
+            dir2.path().join("genome.fa"),
+            dir2.path().join("moved/genome.fa"),
+        )
+        .unwrap();
+        write_output(dir2.path(), "built-v1\n");
+        let old_eval = current_eval(dir2.path(), &config2);
+        let state = state_from_eval(&config2, &old_eval);
+        write_ref_state(dir2.path(), &state);
+        let moved = reference_config("moved/genome.fa", "echo v1 > {output}");
+        let moved_eval = evaluate_reference_freshness(
+            &moved,
+            &moved.references[0],
+            dir2.path(),
+            dir2.path(),
+            &config_placeholder_values(&moved.config),
+            &state,
+        );
+        assert!(matches!(moved_eval.decision, RefDecision::AdoptMoved));
+        assert!(needs_build(dir2.path(), &moved).is_empty());
+    }
+
+    #[test]
+    fn references_needing_build_reads_legacy_checkpoint_location() {
+        let (dir, config) = reference_fixture("genome.fa", "echo v1 > {output}");
+        write_output(dir.path(), "built-v1\n");
+        let eval = current_eval(dir.path(), &config);
+        let mut stale = HashMap::new();
+        stale.insert(
+            "genome_idx".to_string(),
+            RefRecord {
+                fingerprint: "sha256:stale".to_string(),
+                content_sig: eval.current_sig.clone(),
+                source_path: config.references[0].source.clone(),
+            },
+        );
+        let cp = oxo_flow_core::executor::checkpoint::CheckpointState::default_path(dir.path());
+        let legacy = legacy_reference_checkpoint_path(&reference_checkpoint_path(&cp));
+        persist_ref_state(&legacy, &stale);
+        assert!(!reference_checkpoint_path(&cp).exists());
+        assert_eq!(
+            needs_build(dir.path(), &config),
+            vec!["genome_idx"],
+            "preview must read the legacy checkpoint location when the new path is absent"
+        );
     }
 }

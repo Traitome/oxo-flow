@@ -1532,6 +1532,28 @@ fn run_profile_dry_run_json_matches_reference_builds() {
         serde_json::json!([]),
         "a built reference is no longer planned"
     );
+
+    // Definition drift: the existing artifact is still there, but the build
+    // command changed — the freshness helper (not an existence check) must
+    // report the rebuild the cluster run would perform.
+    let updated = REF_WORKFLOW.replace("built-v1", "built-v2");
+    std::fs::write(root.join("wf.oxoflow"), &updated).unwrap();
+    let drifted = oxo_flow(
+        root,
+        &["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"],
+    );
+    assert!(
+        drifted.status.success(),
+        "dry-run failed:\n{}",
+        String::from_utf8_lossy(&drifted.stderr)
+    );
+    let drifted_json: serde_json::Value =
+        serde_json::from_slice(&drifted.stdout).expect("dry-run stdout must be JSON");
+    assert_eq!(
+        drifted_json["reference_builds"],
+        serde_json::json!(["genome_idx"]),
+        "dry-run must report a stale reference whose definition changed"
+    );
 }
 
 /// `--skip-ref-build` is honored on the cluster path (it used to be a no-op
@@ -1551,6 +1573,20 @@ fn run_profile_skip_ref_build_skips_the_submit_host_build() {
     assert!(
         !root.join("refs/genome.idx").exists(),
         "skip-ref-build must not create the reference artifact"
+    );
+    // The run must still reach submission: if `--skip-ref-build` were ignored
+    // the build would run (caught above) — if it were treated as a hard stop
+    // or dropped the flag, no job would be submitted. The consumer job fails
+    // at runtime because the artifact is absent, which is expected; the proof
+    // is the submitted event.
+    assert!(
+        root.join(".oxo-flow/runs/latest/events.jsonl").exists(),
+        "skip-ref-build must still proceed to submission:\n{stderr}"
+    );
+    assert_eq!(
+        submitted_rules(root),
+        vec!["use_ref"],
+        "skip-ref-build must still submit the consumer rule"
     );
 }
 
