@@ -3444,6 +3444,77 @@ shell = "mkdir -p out && printf '%s' '{config.api_token}' > out/{assembler}.txt"
     );
 }
 
+/// Issue #1582: each array element's `{log}` parent is expanded from its own
+/// wildcard values and created before the element's command runs.
+#[test]
+fn hpc_array_per_index_creates_nested_log_parent_for_each_wildcard_value() {
+    let fx = setup();
+    let (d, _) = driver(&fx);
+    let wf_toml = r#"
+[workflow]
+name = "log-array"
+[[values]]
+name = "assembler"
+values = ["spades", "megahit"]
+[[rules]]
+name = "asm"
+output = ["out/{assembler}.txt"]
+log = "logs/tools/{assembler}/run.log"
+shell = "printf ok > out/{assembler}.txt 2> {log}"
+"#;
+    let wf = fx.workdir.path().join("arrlog.oxoflow");
+    std::fs::write(&wf, wf_toml).unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+    let mut plan = ScheduledPlan::build_with_sensitive(
+        &config,
+        &dag,
+        fx.workdir.path(),
+        &EnvironmentResolver::new(),
+        &HashMap::new(),
+        &[],
+    )
+    .unwrap();
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    let chunk_dir = fx.run_dir.path().join("jobs/asm/chunk-1");
+    let mut commands = Vec::new();
+    for index in [1, 2] {
+        let cmd = std::fs::read_to_string(chunk_dir.join(format!("cmd.{index}.sh"))).unwrap();
+        assert_eq!(
+            cmd.matches("mkdir -p 'logs/tools/").count(),
+            1,
+            "cmd.{index}.sh must create the log parent exactly once: {cmd}"
+        );
+        commands.push(cmd);
+    }
+    let joined = commands.join("\n");
+    for assembler in ["spades", "megahit"] {
+        assert!(
+            joined.contains(&format!("mkdir -p 'logs/tools/{assembler}'")),
+            "array element {assembler} must create its own nested log parent: {joined}"
+        );
+    }
+}
+
 /// Artifact inspection (ledger RB-12, issue #1258): after a normal HPC
 /// run, the sentinel is recoverable from NOWHERE in the run directory or
 /// the scheduler's own state directory — checked by recursively reading

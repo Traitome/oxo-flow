@@ -323,7 +323,12 @@ Note the workdir pinning at the top of each script (`--chdir` / `cd` /
 `-wd` / `-cwd`): without it SLURM starts a job in the submission
 directory, PBS in `$HOME`, and SGE in a queue-configured directory, so a
 rule's relative output paths would silently land outside the run
-directory. The examples below show the pin for each backend.
+directory. When a rule declares a `log` path, each instance's script also
+runs `mkdir -p` for the expanded log file's parent directory (for example
+`mkdir -p 'logs/samtools'`) before the rule command, matching the local
+executor — so nested `{log}` paths work without a manual pre-create on the
+submit host. Rules without a `log` path keep the unchanged script body.
+The examples below show the pin for each backend.
 
 ---
 
