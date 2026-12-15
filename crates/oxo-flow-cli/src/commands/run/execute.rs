@@ -131,6 +131,13 @@ pub(crate) async fn dispatch_cluster_if_routed(
             // Issue #1426: `resume` verifies recorded output manifests
             // before skipping a completed rule, on the cluster path too.
             strict_output_verification: verify_outputs && !trust_mtime,
+            // Issue #1581: runtime output_pattern fan-out mutates the
+            // config during the cluster driver run; the shared snapshot
+            // keeps settle hooks and merge seeing the expanded plan.
+            shared_config: std::sync::Arc::new(std::sync::Mutex::new(config.clone())),
+            discovered: std::sync::Arc::new(
+                std::sync::Mutex::new(std::collections::HashSet::new()),
+            ),
         },
         json_summary,
         workflow,

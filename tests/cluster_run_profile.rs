@@ -1673,3 +1673,77 @@ fn run_profile_reference_rebuild_invalidates_and_resubmits_consumers() {
         "the invalidated consumer must be part of the submission plan"
     );
 }
+
+/// Issue #1581: runtime `output_pattern` fan-out on the cluster path.
+/// The producer runs, its emitted files populate the pattern domain, and
+/// the discovered consumer instances are merged into the live plan and
+/// submitted in the same cluster run.
+#[test]
+fn run_profile_output_pattern_submits_discovered_consumers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let workflow = r#"
+[workflow]
+name = "cluster-output-pattern"
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{i}.txt"
+shell = "mkdir -p results/chunks && for i in 1 2 3; do echo part-$i > results/chunks/$i.txt; done"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{i}.txt"]
+output = ["results/merged/{i}.txt"]
+shell = "mkdir -p results/merged && cat {input} > {output}"
+"#;
+    std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
+    let profiles = root.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster run failed:\n{stderr}");
+
+    let mut submitted = submitted_rules(root);
+    submitted.sort();
+    assert_eq!(
+        submitted,
+        vec!["collect_1", "collect_2", "collect_3", "split"],
+        "discovered consumer instances must be submitted:\n{stderr}"
+    );
+    for i in 1..=3 {
+        assert!(
+            root.join(format!("results/merged/{i}.txt")).exists(),
+            "missing consumer output {i}:\n{stderr}"
+        );
+    }
+
+    // Consumers were submitted only after the producer completed.
+    let events = std::fs::read_to_string(root.join(".oxo-flow/runs/latest/events.jsonl")).unwrap();
+    let lines: Vec<&str> = events.lines().collect();
+    let split_done = lines
+        .iter()
+        .position(|l| l.contains("COMPLETED") && l.contains("split"))
+        .expect("producer completion event");
+    let first_consumer = lines
+        .iter()
+        .position(|l| l.contains("SUBMITTED") && l.contains("collect_"))
+        .expect("consumer submission event");
+    assert!(
+        first_consumer > split_done,
+        "consumers must be submitted after the producer completes"
+    );
+}

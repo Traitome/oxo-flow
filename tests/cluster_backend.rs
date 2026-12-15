@@ -178,6 +178,7 @@ fn run_driver_with_env(
                 run_dir,
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
             },
         ))
         .map_err(|e| e.to_string())
