@@ -1410,3 +1410,266 @@ fn checkpoint_checksums(dir: &Path) -> serde_json::Value {
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}))
 }
+
+// ── [[references]] auto-build on the cluster path (issue #1580) ────────
+
+const REF_WORKFLOW: &str = r#"
+[workflow]
+name = "cluster-ref"
+
+[config]
+ref_dir = "refs"
+
+[[references]]
+name = "genome_idx"
+source = "genome.fa"
+output = "{config.ref_dir}/genome.idx"
+build = "mkdir -p {config.ref_dir} && echo built-v1 > {output}"
+
+[[rules]]
+name = "use_ref"
+input = ["{config.ref_dir}/genome.idx"]
+output = ["result.txt"]
+shell = "cat {input} > {output}"
+"#;
+
+/// Write a one-reference workflow into the prepared directory and return the
+/// workflow body (tests that need to rewrite the `build` command build on it).
+fn setup_reference_workflow(dir: &Path, workflow: &str) {
+    setup(dir, Some(CLUSTER_PROFILE));
+    std::fs::write(dir.join("wf.oxoflow"), workflow).unwrap();
+    std::fs::write(dir.join("genome.fa"), b"AAAA").unwrap();
+}
+
+/// Issue #1580: `run --profile slurm` materializes `[[references]]`
+/// auto-builds on the submit host before submitting any job, using the same
+/// shared helper as the local executor, so the consumer rule sees the built
+/// artifact when it runs on the scheduler.
+#[test]
+fn run_profile_builds_references_on_submit_host_before_submission() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_reference_workflow(root, REF_WORKFLOW);
+
+    let out = run(root, &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster run failed:\n{stderr}");
+    assert!(
+        stderr.contains("Building genome_idx"),
+        "the reference build must be announced on the submit host:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("refs/genome.idx")).unwrap(),
+        "built-v1\n"
+    );
+    assert_eq!(submitted_rules(root), vec!["use_ref"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("result.txt")).unwrap(),
+        "built-v1\n"
+    );
+    assert_eq!(
+        rule_run_status(&root.join(".oxo-flow/checkpoint.json"), "use_ref").as_deref(),
+        Some("success")
+    );
+}
+
+/// `dry-run --profile slurm --json` and the cluster admission agree on the
+/// `reference_builds` list: reported before the artifact exists, emptied once
+/// it does, or when `--skip-ref-build` is passed.
+#[test]
+fn run_profile_dry_run_json_matches_reference_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_reference_workflow(root, REF_WORKFLOW);
+
+    let preview = oxo_flow(
+        root,
+        &["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"],
+    );
+    assert!(
+        preview.status.success(),
+        "dry-run failed:\n{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&preview.stdout).expect("dry-run stdout must be JSON");
+    assert_eq!(
+        json["reference_builds"],
+        serde_json::json!(["genome_idx"]),
+        "dry-run must plan the reference build the cluster run executes"
+    );
+
+    let skipped = oxo_flow(
+        root,
+        &[
+            "dry-run",
+            "wf.oxoflow",
+            "--profile",
+            "slurm",
+            "--skip-ref-build",
+            "--json",
+        ],
+    );
+    assert!(skipped.status.success());
+    let skipped_json: serde_json::Value =
+        serde_json::from_slice(&skipped.stdout).expect("dry-run stdout must be JSON");
+    assert_eq!(skipped_json["reference_builds"], serde_json::json!([]));
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        out.status.success(),
+        "cluster run failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let after = oxo_flow(
+        root,
+        &["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"],
+    );
+    let after_json: serde_json::Value =
+        serde_json::from_slice(&after.stdout).expect("dry-run stdout must be JSON");
+    assert_eq!(
+        after_json["reference_builds"],
+        serde_json::json!([]),
+        "a built reference is no longer planned"
+    );
+
+    // Definition drift: the existing artifact is still there, but the build
+    // command changed — the freshness helper (not an existence check) must
+    // report the rebuild the cluster run would perform.
+    let updated = REF_WORKFLOW.replace("built-v1", "built-v2");
+    std::fs::write(root.join("wf.oxoflow"), &updated).unwrap();
+    let drifted = oxo_flow(
+        root,
+        &["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"],
+    );
+    assert!(
+        drifted.status.success(),
+        "dry-run failed:\n{}",
+        String::from_utf8_lossy(&drifted.stderr)
+    );
+    let drifted_json: serde_json::Value =
+        serde_json::from_slice(&drifted.stdout).expect("dry-run stdout must be JSON");
+    assert_eq!(
+        drifted_json["reference_builds"],
+        serde_json::json!(["genome_idx"]),
+        "dry-run must report a stale reference whose definition changed"
+    );
+}
+
+/// `--skip-ref-build` is honored on the cluster path (it used to be a no-op
+/// there): no build runs on the submit host.
+#[test]
+fn run_profile_skip_ref_build_skips_the_submit_host_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_reference_workflow(root, REF_WORKFLOW);
+
+    let out = run(root, &["--profile", "slurm", "--skip-ref-build"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("Building genome_idx"),
+        "skip-ref-build must not build the reference:\n{stderr}"
+    );
+    assert!(
+        !root.join("refs/genome.idx").exists(),
+        "skip-ref-build must not create the reference artifact"
+    );
+    // The run must still reach submission: if `--skip-ref-build` were ignored
+    // the build would run (caught above) — if it were treated as a hard stop
+    // or dropped the flag, no job would be submitted. The consumer job fails
+    // at runtime because the artifact is absent, which is expected; the proof
+    // is the submitted event.
+    assert!(
+        root.join(".oxo-flow/runs/latest/events.jsonl").exists(),
+        "skip-ref-build must still proceed to submission:\n{stderr}"
+    );
+    assert_eq!(
+        submitted_rules(root),
+        vec!["use_ref"],
+        "skip-ref-build must still submit the consumer rule"
+    );
+}
+
+/// A failed reference build aborts at submit time with the shared helper's
+/// clear error, before any job is submitted to the scheduler.
+#[test]
+fn run_profile_reference_build_failure_aborts_before_submission() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let failing = REF_WORKFLOW.replace(
+        "mkdir -p {config.ref_dir} && echo built-v1 > {output}",
+        "nonexistent_refbuild_command_xyz --fail",
+    );
+    setup_reference_workflow(root, &failing);
+
+    let out = run(root, &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the run must fail:\n{stderr}");
+    assert!(
+        stderr.contains("failed to build"),
+        "the error must name the failed reference build:\n{stderr}"
+    );
+    assert!(
+        !root.join(".oxo-flow/runs/latest/events.jsonl").exists(),
+        "no job may be submitted when the submit-host build fails"
+    );
+}
+
+/// Rebuild invalidation propagates into the cluster submission plan: after a
+/// changed build definition, the consumer rule is invalidated and resubmitted
+/// with the newly built reference.
+#[test]
+fn run_profile_reference_rebuild_invalidates_and_resubmits_consumers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_reference_workflow(root, REF_WORKFLOW);
+
+    let run1 = run(root, &["--profile", "slurm"]);
+    assert!(
+        run1.status.success(),
+        "run1 failed:\n{}",
+        String::from_utf8_lossy(&run1.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("result.txt")).unwrap(),
+        "built-v1\n"
+    );
+
+    // Unchanged rerun: no rebuild, consumer already up to date.
+    let run2 = run(root, &["--profile", "slurm"]);
+    let run2_stderr = String::from_utf8_lossy(&run2.stderr);
+    assert!(run2.status.success(), "run2 failed:\n{run2_stderr}");
+    assert!(
+        !run2_stderr.contains("Building genome_idx"),
+        "an unchanged reference must not rebuild:\n{run2_stderr}"
+    );
+
+    // Changed build definition: rebuild on submit host and invalidate the
+    // consumer, which must be resubmitted.
+    let updated = REF_WORKFLOW.replace("built-v1", "built-v2");
+    std::fs::write(root.join("wf.oxoflow"), &updated).unwrap();
+    let run3 = run(root, &["--profile", "slurm"]);
+    let run3_stderr = String::from_utf8_lossy(&run3.stderr);
+    assert!(run3.status.success(), "run3 failed:\n{run3_stderr}");
+    assert!(
+        run3_stderr.contains("definition, source content, or referenced config changed"),
+        "rebuild reason missing:\n{run3_stderr}"
+    );
+    assert!(
+        run3_stderr.contains("invalidated 1 rule: use_ref"),
+        "consumer invalidation missing:\n{run3_stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("refs/genome.idx")).unwrap(),
+        "built-v2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("result.txt")).unwrap(),
+        "built-v2\n"
+    );
+    assert_eq!(
+        submitted_rules(root),
+        vec!["use_ref"],
+        "the invalidated consumer must be part of the submission plan"
+    );
+}

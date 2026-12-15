@@ -54,7 +54,7 @@ keys matching nothing declared keep the literal spelling.
 | `--max-memory` | — | `0` (auto-detect) | Maximum memory in MB available for execution. Auto-detect is cgroup-aware on Linux (clamped to the tightest `memory.max` — see [Notes](#notes)); a workflow `[resource_budget] max_memory` also caps the effective value. Set it explicitly (e.g. `--max-memory 430000 --retry 2`) when the clamp misreads a deliberately generous slice |
 | `--max-gpus` | — | absent (unset) | Maximum GPU units concurrently held by running rules on the **local** scheduler. Absent: `OXO_FLOW_MAX_GPUS` applies (unset/`0` = GPU stays metadata — the historical behavior, with the local-executor warning). `0` forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is `max(resources.gpu, resources.gpu_spec.count)`, its reservation is `min(demand, N)`, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — `run --profile` ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. With the pool enabled, each running GPU rule is pinned to distinct logical device indices via `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` (a rule's explicit `envvars` for those keys win); this reaches host-process backends and Singularity/Apptainer, while Docker does not forward the variables and relies on its own `environment.gpus` flag. This is device pinning, not memory/compute isolation (see [Local GPU capacity](#local-gpu-capacity)) |
 | `--skip-env-setup` | — | — | Skip environment setup (assume environments are ready) |
-| `--skip-ref-build` | — | — | Skip automatic reference/index building (assume pre-built) |
+| `--skip-ref-build` | — | — | Skip automatic reference/index building (assume pre-built); applies to both local and cluster (`--profile`) runs |
 | `--cache-dir` | — | — | Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run `cache_max_age_days` aging sweep warns and points at `oxo-flow env gc`, which reclaims the shared env store (`OXO_FLOW_ENV_STORE`) — not this directory |
 | `--resume-failed` | — | — | Resume only failed rules from a previous run. Also clears stale checkpoint entries for rules whose `when` gate recorded `false` (they are skips, not failures); `status` reports them as skipped, not failed |
 | `--profile` | — | — | Execution profile name, loaded from `profiles/<NAME>.toml` or `profiles/<NAME>.oxoflow` (see [Execution profiles](#execution-profiles)) |
@@ -831,7 +831,10 @@ path (`--retry`, `--timeout`, `--max-threads`/`--max-memory`, `--max-gpus` /
 [Cluster flag surface](../how-to/run-on-cluster.md#cluster-flag-surface)
 (`--provenance` and `--keep-going` are honored there — checksums are
 recorded as jobs settle, and `-k` keeps in-flight independents running
-past a required failure).
+past a required failure). `[[references]]` auto-builds are materialized on
+the submit host before any job is submitted (the same shared helper as the
+local path; failed builds abort before submission, and `--skip-ref-build`
+skips them there too — issue #1580).
 
 Cluster scheduler submission (SLURM, PBS, SGE, LSF, Kubernetes, AWS Batch,
 GCP Batch, Tencent Batch) is configured

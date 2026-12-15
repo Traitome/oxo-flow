@@ -563,6 +563,8 @@ async fn run_command_inner(
         &checkpoint,
         &checkpoint_path,
         workdir_actual.as_ref(),
+        &workflow_dir,
+        skip_ref_build,
         wildcard_values.as_ref(),
         &sensitive_keys,
         &sensitive_values,

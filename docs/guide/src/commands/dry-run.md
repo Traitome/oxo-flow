@@ -47,7 +47,7 @@ are up to date is predicted as skipped, exactly as `run` would skip it.
 | `KEY=VALUE`… | — | Direct config overrides as trailing positionals (`KEY=VALUE`, `--KEY=VALUE`, `--KEY VALUE`) — the same forms `run` accepts; command flags must come before them |
 | `--rerun` | — | Preview `run --rerun`: every rule in the execution set is forced (`when`-false rules still skip) |
 | `--resume-failed` | — | Preview `run --resume-failed`: failed rules re-run, completed rules stay skipped |
-| `--skip-ref-build` | — | Skip automatic reference/index building (assume pre-built) — the preview otherwise lists required builds |
+| `--skip-ref-build` | — | Skip automatic reference/index building (assume pre-built) — the preview otherwise lists the builds the run would perform (missing output, newer source, or changed definition/source/config fingerprint) |
 | `--cache-dir <PATH>` | — | Directory for caching environment setup state — accepted for 1:1 run→dry-run transcription (the preview reads no env cache, so it is ignored). A misordered `--cache-dir` after overrides gets the same ordering hint as under `run` |
 | `--ai` | — | Enable AI-powered analysis of the workflow |
 | `--ai-max-retries <N>` | — | Maximum AI analysis attempts when a call fails (default: 1; only a failed call is retried). This bounds **analysis** attempts on this command — the generation-side `--ai-max-retries` on [`template`](template.md#options) (default 10, bounding orchestrator rounds) is a separate knob (see [`run`](run.md#options) for the full dual-contract note) |
@@ -254,10 +254,12 @@ exactly the part users cannot see from the DAG alone.
 `--profile <NAME>` applies the SAME merge `run` uses (profile values fill in
 config keys the workflow does not set), so a preview computed with the
 profile matches what a profiled `run` would invalidate — and a preview
-without it flags exactly the drift. When references are declared and their
-build outputs are missing, the preview lists them ("References: N reference
-build(s) would run"); pass `--skip-ref-build` to assume they are pre-built,
-mirroring the run flag.
+without it flags exactly the drift. When references are declared, the preview
+lists the ones the run would rebuild ("References: N reference build(s) would
+run") using the same freshness helper as `run`: a missing output, a source
+newer than the output, or a changed definition/source/config fingerprint (the
+stored reference checkpoint is read, never written). Pass `--skip-ref-build`
+to assume they are pre-built, mirroring the run flag.
 
 Temporary rules (`temporary = true`) are modeled exactly like `run` treats
 them: a tombstoned rule whose outputs were deleted by design shows
@@ -325,8 +327,11 @@ prediction is machine-readable:
 ```
 
 Top-level fields: `"profile"` (the `--profile` name, when given) and
-`"reference_builds"` (reference names whose build outputs are missing —
-`--skip-ref-build` empties the list). `"orphaned_completions"` appears only
+`"reference_builds"` (reference names the run would build — a missing output,
+a newer source, or a changed definition/source/config fingerprint, evaluated
+with the same freshness helper as `run`; `--skip-ref-build` empties the list;
+a cluster (`--profile`) run shares this plan and materializes these builds on
+the submit host before submitting jobs — issue #1580). `"orphaned_completions"` appears only
 when a previously discovered sample is gone from the `sample_pattern`
 domain (see [Orphaned `sample_pattern` completions](#orphaned-sample_pattern-completions)).
 

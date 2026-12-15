@@ -3,7 +3,7 @@
 //! provides (#83 P1-14 report snapshot, #142 H6 `--json` contract).
 
 use super::*;
-use crate::commands::run_cluster::{ClusterRunArgs, run_on_cluster};
+use crate::commands::run_cluster::{ClusterRunArgs, cluster_env_cache_dir, run_on_cluster};
 use oxo_flow_core::config::ClusterProfile;
 
 /// Resolve the cluster route only when BOTH halves are present: a workflow
@@ -39,6 +39,29 @@ pub(crate) async fn dispatch_cluster_run(
     let config: &WorkflowConfig = args.config;
     let checkpoint = args.checkpoint;
     let workdir = args.workdir;
+    // Issue #1580: materialize `[[references]]` auto-builds on the submit
+    // host (login node) before the submission plan is derived — the same
+    // shared helper the local executor calls, so fingerprint checks,
+    // legacy-state migration, rebuilds, and consumer invalidation stay in
+    // one place. Running it before `run_on_cluster` means invalidated
+    // consumer rules are part of the will-run set `plan_submissions`
+    // computes from the checkpoint.
+    let env_cache_dir = cluster_env_cache_dir(args.cache_dir.as_deref(), args.workdir);
+    auto_build_references(
+        args.config,
+        args.dag,
+        args.checkpoint.as_ref(),
+        args.checkpoint_path,
+        args.workdir,
+        args.workflow_dir,
+        args.wildcard_values,
+        args.sensitive_values,
+        &env_cache_dir,
+        json_summary,
+        args.skip_ref_build,
+        args.tmp_dir,
+    )
+    .await?;
     let summary = run_on_cluster(cluster_profile, args).await?;
     // #1400: a run the cluster cost gate HALTED reports its own observable
     // outcome (`cost_budget_exceeded`) with the structured detail, instead of

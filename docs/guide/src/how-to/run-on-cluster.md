@@ -505,7 +505,7 @@ memory = "64G"
 ```
 
 !!! tip "Pre-build environments on cluster nodes"
-    Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use `--skip-env-setup` when environments are pre-built.
+    Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use `--skip-env-setup` when environments are pre-built. Rule environments are prepared inside each job script on the cluster path, so `--skip-env-setup` affects only the local executor's rule-environment setup; reference-build environments declared on `[[references]]` are still prepared on the submit host under both paths.
 
 ---
 
@@ -872,7 +872,7 @@ warning and the run proceeds (`-j` is dropped silently):
 | `--max-threads` / `--max-memory` | Warned and dropped — per-rule `[resources]` and the `[cluster]` profile drive scheduler limits; `[resource_budget]` performs the pre-submit check. |
 | `--max-gpus` / `OXO_FLOW_MAX_GPUS` | Warned and dropped — GPU allocation is the cluster scheduler's job; the rendered GPU directives are unchanged (the local capacity pool is never used on this path). |
 | `-j` / `--jobs` | Silently inapplicable — cluster concurrency is governed by `max_submitted` (the profile key or `--max-submitted`), clamped by `[resource_budget] max_jobs`. |
-| `--skip-env-setup`, `--ai-recover` | Accepted for command-line parity (warned): environments are prepared inside each job script, and AI recovery does not run on the cluster path. |
+| `--skip-env-setup`, `--ai-recover` | Accepted for command-line parity (warned): rule environments are prepared inside each job script (never auto-created on the submit host), and AI recovery does not run on the cluster path. Environments declared on a `[[references]]` entry are still prepared on the submit host during the reference build, even with `--skip-env-setup` — matching the local executor, which also does not forward the flag to `auto_build_references`. |
 
 A declared `[resource_budget] max_cost` table **is** enforced on the cluster
 path: it does not consume a `run` flag, so it is neither warned
@@ -890,9 +890,21 @@ and [`report` → Cost accrual](../commands/report.md#cost-accrual)). The
 `max_threads`/`max_memory`/`max_jobs` caps keep their separate pre-submit
 check.
 
-`--skip-ref-build` is accepted on the cluster path and is a no-op there by
-construction: the reference-build step runs only on the local execution
-path, and `run --profile` never builds references itself.
+`run --profile` **does build `[[references]]`** (issue #1580): any reference
+whose output is missing or whose definition/source/config fingerprint
+changed is materialized on the submit host (login node) before the
+submission plan is derived, through the same `auto_build_references` helper
+the local executor calls. Reference builds are login-node work, not
+scheduler jobs — the consumer rules are then submitted with the built
+artifacts in place (rebuilds invalidate affected consumers, which become
+part of the submission plan). `--skip-ref-build` is honored on the cluster
+path and skips this step (assuming references are pre-built), matching the
+local path. A failed reference build aborts the run before any job is
+submitted, with the build's error. `dry-run --profile <name> --json`
+reports the same `reference_builds` list the cluster run will execute.
+Standalone `oxo-flow cluster submit` only renders job scripts and never
+builds references; run `oxo-flow run --profile <name>` (or a local `run`)
+first to materialize them.
 
 **Lifecycle hooks do not run on the cluster path.** Rule-level
 `pre_exec` / `on_success` / `on_failure` and workflow-level

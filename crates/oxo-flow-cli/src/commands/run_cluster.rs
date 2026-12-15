@@ -93,6 +93,15 @@ pub(crate) struct ClusterRunArgs<'a> {
     pub checkpoint: &'a Arc<Mutex<CheckpointState>>,
     pub checkpoint_path: &'a Path,
     pub workdir: &'a Path,
+    /// Directory containing the workflow file: anchor for relative
+    /// `[[references]]` source paths and relative `environment =` paths
+    /// (issue #1580 — the reference auto-build runs on the submit host
+    /// before any job is dispatched, via the same helper the local path
+    /// calls).
+    pub workflow_dir: &'a Path,
+    /// `--skip-ref-build`: honored on the cluster path too, matching the
+    /// local executor's reference auto-build gate (issue #1580).
+    pub skip_ref_build: bool,
     pub wildcard_values: &'a HashMap<String, String>,
     /// Profile name this cluster run was launched with (`--profile`, or the
     /// profile `resume` resolved from the checkpoint). Recorded in the
@@ -122,9 +131,14 @@ pub(crate) struct ClusterRunArgs<'a> {
     /// `workdir/.oxo-flow/env-cache` default the local executor uses, so
     /// the two execution paths share env state — issue #136 tier-2 audit).
     pub cache_dir: Option<PathBuf>,
-    /// `--skip-env-setup`: honored by the local executor. The cluster path
-    /// never auto-creates environments, so the flag is a no-op there — it
-    /// is announced at submit time, never silently accepted.
+    /// `--skip-env-setup`: honored by the local executor for rule
+    /// environments. On the cluster path rule environments are never
+    /// auto-created (they are prepared inside each job script), so the flag
+    /// has no effect on them — it is announced at submit time, never
+    /// silently accepted. Reference-build environments declared on
+    /// `[[references]]` are still prepared on the submit host, matching the
+    /// local executor (which also does not pass `skip_env_setup` to
+    /// `auto_build_references`).
     pub skip_env_setup: bool,
     /// `--ai-recover`: supported by the local loop only; the cluster path
     /// has no AI recovery. A request is announced at submit time, never
@@ -497,7 +511,7 @@ fn create_run_dir(workdir: &Path) -> Result<PathBuf> {
 /// The env cache dir for a cluster run: `--cache-dir` when given, else the
 /// same `workdir/.oxo-flow/env-cache` default the local executor uses, so
 /// the two execution paths share env state (issue #136 tier-2 audit).
-fn cluster_env_cache_dir(cache_dir: Option<&Path>, workdir: &Path) -> PathBuf {
+pub(crate) fn cluster_env_cache_dir(cache_dir: Option<&Path>, workdir: &Path) -> PathBuf {
     cache_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(|| workdir.join(".oxo-flow").join("env-cache"))
@@ -1127,8 +1141,10 @@ pub(crate) async fn run_on_cluster(
     // never silently accepted (issue #136 tier-2 audit).
     if args.skip_env_setup {
         eprintln!(
-            "  {} --skip-env-setup has no effect on the cluster path — environments are \
-             never auto-created there (accepted for command-line parity)",
+            "  {} --skip-env-setup has no effect on rule environments on the cluster path \
+             — rule environments are never auto-created there. Reference-build environments \
+             declared on [[references]] are still prepared on the submit host, matching \
+             the local executor (accepted for command-line parity)",
             "Warning:".bold().yellow()
         );
     }
@@ -2594,6 +2610,8 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 checkpoint: &self.checkpoint,
                 checkpoint_path: &self.checkpoint_path,
                 workdir: &self.workdir,
+                workflow_dir: &self.workdir,
+                skip_ref_build: true,
                 wildcard_values: &self.wildcard_values,
                 profile_name: "test-profile",
                 sensitive_keys: &sensitive_keys,
