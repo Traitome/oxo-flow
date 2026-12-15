@@ -17,16 +17,20 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
             source,
             from,
             output,
+            into,
         } => {
             let parsed_from = match from.as_deref() {
                 Some("nextflow") | Some("nf") => {
-                    Some(oxo_flow_core::transpile::SourceFormat::Nextflow)
+                    Some(crate::commands::import::ImportFormat::Nextflow)
                 }
                 Some("snakemake") | Some("smk") => {
-                    Some(oxo_flow_core::transpile::SourceFormat::Snakemake)
+                    Some(crate::commands::import::ImportFormat::Snakemake)
+                }
+                Some("cff") | Some("citation-cff") => {
+                    Some(crate::commands::import::ImportFormat::Cff)
                 }
                 Some(other) => anyhow::bail!(
-                    "unknown source format '{other}': expected 'nextflow' or 'snakemake'"
+                    "unknown source format '{other}': expected 'nextflow', 'snakemake', or 'cff'"
                 ),
                 None => None,
             };
@@ -34,6 +38,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                 &source,
                 parsed_from,
                 output.as_deref(),
+                into.as_deref(),
                 global_json,
             )?;
         }

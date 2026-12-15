@@ -624,8 +624,68 @@ impl ResolvedIncludeSource {
     }
 }
 
+/// A structured citation author (issue #1583).
+///
+/// Mirrors the CFF 1.2.0 author object; every field is optional and omitted
+/// when absent, so an empty table round-trips as an empty table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct StructuredAuthor {
+    /// Family name (surname).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_names: Option<String>,
+    /// Given names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_names: Option<String>,
+    /// Full/entity name used instead of split family/given names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// ORCID identifier URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orcid: Option<String>,
+    /// Affiliation of the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affiliation: Option<String>,
+    /// Contact email.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+}
+
+/// A citation author: either a plain string (`"Alice"`) or a structured table
+/// (`{ family_names = "Wang", given_names = "Shixiang" }`).
+///
+/// Untagged serde keeps plain strings working byte-identically to the pre-#1583
+/// representation while allowing structured fields for CFF round-trips.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CitationAuthor {
+    /// Plain author string.
+    Plain(String),
+    /// Structured author table.
+    Structured(StructuredAuthor),
+}
+
+impl CitationAuthor {
+    /// Borrower-friendly constructor for a plain author string.
+    #[must_use]
+    pub fn plain(name: impl Into<String>) -> Self {
+        Self::Plain(name.into())
+    }
+}
+
+impl From<String> for CitationAuthor {
+    fn from(value: String) -> Self {
+        Self::Plain(value)
+    }
+}
+
+impl From<&str> for CitationAuthor {
+    fn from(value: &str) -> Self {
+        Self::Plain(value.to_string())
+    }
+}
+
 /// Citation information for workflow reproducibility and publication.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct CitationInfo {
     /// DOI reference for this workflow.
     #[serde(default)]
@@ -635,14 +695,42 @@ pub struct CitationInfo {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// Authors of this workflow.
+    /// Authors of this workflow (plain strings or structured author tables).
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub authors: Vec<String>,
-    /// Associated publication title.
+    pub authors: Vec<CitationAuthor>,
+    /// Associated publication/software title.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Source-code repository URL (CFF `repository-code`).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository_code: Option<String>,
+    /// Version of the software (CFF `version`).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Release date in ISO 8601 (CFF `date-released`).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date_released: Option<String>,
+    /// License identifier or expression (CFF `license`).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// Keywords describing the workflow (CFF `keywords`).
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    /// Abstract/summary (CFF `abstract`).
+    #[serde(default, rename = "abstract")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#abstract: Option<String>,
+    /// Work type (CFF `type`), e.g. `"software"`.
+    #[serde(default, rename = "type")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<String>,
 }
 
 /// Cluster execution profile for HPC deployment.

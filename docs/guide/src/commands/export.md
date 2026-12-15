@@ -1,7 +1,8 @@
 # `oxo-flow export`
 
 Export a workflow to a container definition (Dockerfile, Singularity
-definition, Docker Compose) or a standalone TOML file.
+definition, Docker Compose), a standalone TOML file, or a `CITATION.cff`
+Citation File Format file.
 
 ---
 
@@ -25,7 +26,7 @@ oxo-flow export [OPTIONS] <WORKFLOW>
 
 | Option | Short | Default | Description |
 |---|---|---|---|
-| `--format` | `-f` | `docker` | Export format (`docker`, `singularity`, `compose`, `toml`) |
+| `--format` | `-f` | `docker` | Export format (`docker`, `singularity`, `compose`, `toml`, `cff`/`citation-cff`) |
 | `--output` | `-o` | stdout | Output file path |
 
 In addition, all global flags apply: `--verbose` / `-v` (debug-level
@@ -63,6 +64,12 @@ oxo-flow export pipeline.oxoflow -f compose -o compose.yml
 oxo-flow export pipeline.oxoflow -f toml -o bundle.oxoflow
 ```
 
+### Export to CITATION.cff
+
+```bash
+oxo-flow export pipeline.oxoflow -f cff -o CITATION.cff
+```
+
 ---
 
 ## Output
@@ -91,4 +98,9 @@ message is printed instead: `✓ Exported docker to <path>`.
 - Container exports include all environment requirements specified in the workflow
 - TOML export bundles all includes into a single, standalone workflow file
   (equivalent to the `format` command without its `--check` mode)
+- CFF export (`cff` or `citation-cff`) converts the workflow `[citation]`
+  table to CFF 1.2.0 (`cff-version: 1.2.0`); it requires `[citation]` to
+  declare a `title` and at least one author, defaults `type` to `"software"`
+  and `message` to a standard citation sentence, and leaves `[[references]]`
+  out of scope
 - Useful for archiving workflows or deploying to restricted environments

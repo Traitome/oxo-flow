@@ -141,7 +141,7 @@ ends with a **Done when** condition — do not proceed without it.
 - **Receipt bundle:** `REPORT.md` + checkpoint JSON + provenance-verify
   output + workflow git SHA + `--versions-yml versions.yml` (newer releases;
   skip if the flag is rejected) + input manifest.
-- Optional archival: `oxo-flow export -f toml|docker|singularity`.
+- Optional archival: `oxo-flow export -f toml|docker|singularity|cff`.
 - Done when: PI signs off against the original task.
 
 ## Data Safety & Workspace Discipline (BINDING)

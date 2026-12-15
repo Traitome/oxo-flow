@@ -156,7 +156,19 @@ const INCLUDE_KEYS: &[&str] = &[
 ];
 
 /// Keys of the `[citation]` table.
-const CITATION_KEYS: &[&str] = &["authors", "doi", "title", "url"];
+const CITATION_KEYS: &[&str] = &[
+    "abstract",
+    "authors",
+    "date_released",
+    "doi",
+    "keywords",
+    "license",
+    "repository_code",
+    "title",
+    "type",
+    "url",
+    "version",
+];
 
 /// Keys of the `[ai]` table (issue #634) — mirrors the keys
 /// `oxo_flow_ai::config::AiConfig::from_workflow_toml` reads. `api_key` and

@@ -2105,8 +2105,11 @@ pub fn handle_export(workflow: PathBuf, format: String, output: Option<PathBuf>)
                 .map_err(|e| anyhow::anyhow!(e))?
         }
         "toml" => oxo_flow_core::format::format_workflow(&config),
+        "cff" | "citation-cff" => {
+            oxo_flow_core::citation::export_cff(&config).map_err(|e| anyhow::anyhow!(e))?
+        }
         other => anyhow::bail!(
-            "unsupported export format '{}'. Supported formats: docker, singularity, compose, toml",
+            "unsupported export format '{}'. Supported formats: docker, singularity, compose, toml, cff",
             other
         ),
     };

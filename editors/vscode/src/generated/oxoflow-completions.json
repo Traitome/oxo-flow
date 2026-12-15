@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "7f68d09a481f28a1568fb9a37eb14a75bc6ef57d2d504891ef8ce5aeebca47e0",
+  "schemaSha256": "e2a393ed620c175f5e67abbd7f28f480e26772c97809ab1cd2cc328cce1f4b9f",
   "contexts": {
     "root": {
       "keys": [
@@ -426,12 +426,37 @@
     "citation": {
       "keys": [
         {
+          "key": "abstract",
+          "description": "",
+          "type": "string"
+        },
+        {
           "key": "authors",
           "description": "",
           "type": "array"
         },
         {
+          "key": "date_released",
+          "description": "",
+          "type": "string"
+        },
+        {
           "key": "doi",
+          "description": "",
+          "type": "string"
+        },
+        {
+          "key": "keywords",
+          "description": "",
+          "type": "array"
+        },
+        {
+          "key": "license",
+          "description": "",
+          "type": "string"
+        },
+        {
+          "key": "repository_code",
           "description": "",
           "type": "string"
         },
@@ -441,7 +466,17 @@
           "type": "string"
         },
         {
+          "key": "type",
+          "description": "",
+          "type": "string"
+        },
+        {
           "key": "url",
+          "description": "",
+          "type": "string"
+        },
+        {
+          "key": "version",
           "description": "",
           "type": "string"
         }
