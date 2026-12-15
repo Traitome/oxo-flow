@@ -3531,6 +3531,7 @@ shell = "printf ok > out/{assembler}.txt 2> {log}"
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
+                output_pattern: None,
                 cost_gate: None,
             },
         ))
