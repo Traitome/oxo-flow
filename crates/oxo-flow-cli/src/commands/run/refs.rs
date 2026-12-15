@@ -52,10 +52,30 @@ pub(crate) fn rule_resource_rows(
 pub(crate) struct RefRecord {
     pub(crate) fingerprint: String,
     pub(crate) content_sig: Option<String>,
-    /// The source path (config-expanded, workdir-relative) this record was
-    /// computed against — the exemption re-fingerprints with it to prove a
+    /// The source path as declared in the workflow (the input needed to
+    /// reconstruct the resolved path) this record was computed against —
+    /// re-resolved with config/wildcard expansion anchored to the workflow
+    /// directory, the exemption re-fingerprints with it to prove a
     /// fingerprint change is a PURE path migration.
     pub(crate) source_path: Option<String>,
+}
+
+/// Resolve a declared reference source the way freshness checks see it:
+/// config/wildcard-expanded, with relative paths anchored to the workflow
+/// directory (issue #427; outputs stay anchored to the run workdir).
+fn resolve_reference_source(
+    source: &str,
+    workflow_dir: &Path,
+    wildcard_values: &HashMap<String, String>,
+) -> std::path::PathBuf {
+    let expanded =
+        oxo_flow_core::executor::checkpoint::expand_config_in_path(source, wildcard_values);
+    let path = Path::new(&expanded);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        workflow_dir.join(path)
+    }
 }
 
 /// Content signature of a reference SOURCE: `size:<bytes>` plus
@@ -363,16 +383,10 @@ fn evaluate_reference_freshness(
     // fingerprints, and content signatures all see the same file regardless
     // of --workdir. (Outputs stay anchored to the run workdir: they are run
     // artifacts.)
-    let resolved_source = ref_def.source.as_ref().map(|source| {
-        let expanded =
-            oxo_flow_core::executor::checkpoint::expand_config_in_path(source, wildcard_values);
-        let path = Path::new(&expanded);
-        if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            workflow_dir.join(path)
-        }
-    });
+    let resolved_source = ref_def
+        .source
+        .as_deref()
+        .map(|source| resolve_reference_source(source, workflow_dir, wildcard_values));
     let current_fp = oxo_flow_core::config_impact::reference_fingerprint(
         ref_def,
         &config.config,
@@ -419,10 +433,12 @@ fn evaluate_reference_freshness(
                 source: Some(old_path_str.to_string()),
                 ..ref_def.clone()
             };
+            let old_resolved =
+                resolve_reference_source(old_path_str, workflow_dir, wildcard_values);
             let fp_at_old_path = oxo_flow_core::config_impact::reference_fingerprint(
                 &old_def,
                 &config.config,
-                Some(ref_workdir.join(old_path_str)).as_deref(),
+                Some(&old_resolved),
             );
             if fp_at_old_path != rec.fingerprint {
                 return None; // definition or config really changed
@@ -1341,6 +1357,108 @@ shell = "true"
         );
         assert!(matches!(moved_eval.decision, RefDecision::AdoptMoved));
         assert!(needs_build(dir2.path(), &moved).is_empty());
+    }
+
+    #[test]
+    fn references_needing_build_path_migration_with_distinct_workdir_and_config_placeholder() {
+        // Issue #1588 defect 5: freshness anchors relative sources to the
+        // workflow dir, and the stored source may carry a `{config.x}`
+        // placeholder. The AdoptMoved proof must re-resolve the stored path
+        // the same way — anchoring to --workdir or using the raw declared
+        // string miscomputes the old fingerprint and forces a rebuild.
+        let wf = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let source_name = "genome.fa";
+        std::fs::write(wf.path().join(source_name), ">chr1\nACGT\n").unwrap();
+        std::fs::create_dir_all(wf.path().join("moved")).unwrap();
+        std::fs::copy(
+            wf.path().join(source_name),
+            wf.path().join("moved/genome.fa"),
+        )
+        .unwrap();
+        // Output artifact lives in the run workdir (anchored there).
+        std::fs::create_dir_all(run.path().join("refs")).unwrap();
+        std::fs::write(run.path().join("refs/genome.idx"), "built-v1\n").unwrap();
+
+        let toml = format!(
+            r#"[workflow]
+name = "t"
+version = "0.1.0"
+
+[config]
+ref_dir = "refs"
+genome = "{source_name}"
+
+[[references]]
+name = "genome_idx"
+source = "{{config.genome}}"
+output = "{{config.ref_dir}}/genome.idx"
+build = "echo v1 > {{output}}"
+
+[[rules]]
+name = "use_ref"
+input = ["{{config.ref_dir}}/genome.idx"]
+output = ["result.txt"]
+shell = "true"
+"#
+        );
+        let config = config_with_rules(&toml);
+        let wildcard = config_placeholder_values(&config.config);
+
+        // Record the pre-move state as auto_build_references stores it: the
+        // declared source string, which contains a `{config.genome}` reference.
+        let old_eval = evaluate_reference_freshness(
+            &config,
+            &config.references[0],
+            run.path(),
+            wf.path(),
+            &wildcard,
+            &HashMap::new(),
+        );
+        assert!(matches!(old_eval.decision, RefDecision::UpToDate));
+        let mut state = HashMap::new();
+        state.insert(
+            "genome_idx".to_string(),
+            RefRecord {
+                fingerprint: old_eval.current_fp.clone(),
+                content_sig: old_eval.current_sig.clone(),
+                source_path: config.references[0].source.clone(),
+            },
+        );
+        assert_eq!(
+            state["genome_idx"].source_path.as_deref(),
+            Some("{config.genome}")
+        );
+
+        // Move the source: edit the workflow to point at the byte-identical
+        // copy while leaving the referenced config value unchanged. The
+        // stored fingerprint was computed for the `{config.genome}` form.
+        let moved_toml = toml.replace(
+            r#"source = "{config.genome}""#,
+            r#"source = "moved/genome.fa""#,
+        );
+        let moved = config_with_rules(&moved_toml);
+        let moved_wildcard = config_placeholder_values(&moved.config);
+        let moved_eval = evaluate_reference_freshness(
+            &moved,
+            &moved.references[0],
+            run.path(),
+            wf.path(),
+            &moved_wildcard,
+            &state,
+        );
+        assert!(
+            matches!(moved_eval.decision, RefDecision::AdoptMoved),
+            "byte-identical moved source with distinct workdir must be a pure path migration"
+        );
+
+        // Same via the read-only preview helper (dry-run --profile --json).
+        let cp = oxo_flow_core::executor::checkpoint::CheckpointState::default_path(run.path());
+        write_ref_state(run.path(), &state);
+        assert!(
+            references_needing_build(&moved, run.path(), wf.path(), &moved_wildcard, &cp)
+                .is_empty()
+        );
     }
 
     #[test]
