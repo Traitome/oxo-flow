@@ -10,6 +10,7 @@
 use crate::config::{CitationAuthor, CitationInfo, StructuredAuthor, WorkflowConfig};
 use crate::error::{OxoFlowError, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The CFF version emitted by [`export_cff`] and accepted by [`import_cff`].
 pub const CFF_VERSION: &str = "1.2.0";
@@ -43,16 +44,23 @@ pub struct CffAuthorFields {
     pub affiliation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// Unmapped CFF author fields (reported as import warnings).
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_norway::Value>,
 }
 
 impl CffAuthorFields {
     fn is_empty(&self) -> bool {
-        self.family_names.is_none()
-            && self.given_names.is_none()
-            && self.name.is_none()
-            && self.orcid.is_none()
-            && self.affiliation.is_none()
-            && self.email.is_none()
+        [
+            &self.family_names,
+            &self.given_names,
+            &self.name,
+            &self.orcid,
+            &self.affiliation,
+            &self.email,
+        ]
+        .iter()
+        .all(|v| v.as_deref().map(str::trim).is_none_or(str::is_empty))
     }
 }
 
@@ -115,6 +123,9 @@ pub struct CffDocument {
     /// Abstract text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#abstract: Option<String>,
+    /// Unmapped CFF fields (reported as import warnings).
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_norway::Value>,
 }
 
 fn config_err(message: impl Into<String>) -> OxoFlowError {
@@ -147,6 +158,7 @@ pub fn author_to_cff(author: &CitationAuthor) -> Result<CffAuthor> {
                 orcid: non_empty(&author.orcid),
                 affiliation: non_empty(&author.affiliation),
                 email: non_empty(&author.email),
+                extra: BTreeMap::new(),
             };
             if fields.is_empty() {
                 return Err(config_err(
@@ -204,25 +216,26 @@ pub fn author_to_cff(author: &CitationAuthor) -> Result<CffAuthor> {
 pub fn author_from_cff(author: &CffAuthor) -> Result<CitationAuthor> {
     match author {
         CffAuthor::Plain(value) => {
-            if value.trim().is_empty() {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
                 return Err(config_err("CITATION.cff author entry must not be empty"));
             }
-            Ok(CitationAuthor::Plain(value.clone()))
+            Ok(CitationAuthor::Plain(trimmed.to_string()))
         }
         CffAuthor::Structured(fields) => {
-            let mapped = StructuredAuthor {
-                family_names: fields.family_names.clone(),
-                given_names: fields.given_names.clone(),
-                name: fields.name.clone(),
-                orcid: fields.orcid.clone(),
-                affiliation: fields.affiliation.clone(),
-                email: fields.email.clone(),
-            };
-            if mapped == StructuredAuthor::default() {
+            if fields.is_empty() {
                 return Err(config_err(
                     "CITATION.cff author mapping must set at least one of family-names, given-names, name, orcid, affiliation, or email",
                 ));
             }
+            let mapped = StructuredAuthor {
+                family_names: non_empty(&fields.family_names),
+                given_names: non_empty(&fields.given_names),
+                name: non_empty(&fields.name),
+                orcid: non_empty(&fields.orcid),
+                affiliation: non_empty(&fields.affiliation),
+                email: non_empty(&fields.email),
+            };
             Ok(CitationAuthor::Structured(mapped))
         }
     }
@@ -281,6 +294,7 @@ pub fn export_citation_cff(citation: &CitationInfo) -> Result<String> {
             .filter(|k| !k.is_empty())
             .collect(),
         r#abstract: non_empty(&citation.r#abstract),
+        extra: BTreeMap::new(),
     };
     let mut output = serde_norway::to_string(&document)
         .map_err(|e| config_err(format!("failed to serialize CITATION.cff: {e}")))?;
@@ -293,8 +307,21 @@ pub fn export_citation_cff(citation: &CitationInfo) -> Result<String> {
 /// Import a CFF 1.2.0 document into a [`CitationInfo`].
 ///
 /// Rejects missing or non-1.2.0 `cff-version`, empty titles/authors, and
-/// malformed YAML with clear error messages.
+/// malformed YAML with clear error messages. Fields with no `[citation]`
+/// representation are dropped; use [`import_cff_with_warnings`] to receive
+/// warnings describing them.
 pub fn import_cff(content: &str) -> Result<CitationInfo> {
+    Ok(import_cff_with_warnings(content)?.0)
+}
+
+/// Import a CFF 1.2.0 document, returning the [`CitationInfo`] and warnings
+/// for content that is not represented in `[citation]` (unmapped CFF fields,
+/// including unmapped author fields, and a non-default `message`).
+///
+/// The returned warnings are in deterministic order: top-level document
+/// fields in key order, then author fields in author and key order, then the
+/// `message` notice.
+pub fn import_cff_with_warnings(content: &str) -> Result<(CitationInfo, Vec<String>)> {
     validate_cff_version(content)?;
     let document: CffDocument = serde_norway::from_str(content)
         .map_err(|e| config_err(format!("invalid CITATION.cff: {e}")))?;
@@ -305,24 +332,50 @@ pub fn import_cff(content: &str) -> Result<CitationInfo> {
     if document.authors.is_empty() {
         return Err(config_err("CITATION.cff must declare at least one author"));
     }
-    let authors = document
-        .authors
-        .iter()
-        .map(author_from_cff)
-        .collect::<Result<Vec<_>>>()?;
-    Ok(CitationInfo {
-        doi: document.doi,
-        url: document.url,
+    let mut warnings = Vec::new();
+    for key in document.extra.keys() {
+        warnings.push(format!(
+            "CITATION.cff field '{key}' is not mapped to [citation] and was ignored"
+        ));
+    }
+    let mut authors = Vec::with_capacity(document.authors.len());
+    for (index, author) in document.authors.iter().enumerate() {
+        if let CffAuthor::Structured(fields) = author {
+            for key in fields.extra.keys() {
+                warnings.push(format!(
+                    "CITATION.cff author {} field '{key}' is not mapped to [citation] and was ignored",
+                    index + 1
+                ));
+            }
+        }
+        authors.push(author_from_cff(author)?);
+    }
+    if let Some(message) = non_empty(&document.message)
+        && message != DEFAULT_CFF_MESSAGE
+    {
+        warnings.push(format!(
+            "CITATION.cff 'message' is not stored in [citation]; exporting will use the default message '{DEFAULT_CFF_MESSAGE}'"
+        ));
+    }
+    let citation = CitationInfo {
+        doi: non_empty(&document.doi),
+        url: non_empty(&document.url),
         authors,
         title: Some(title.to_string()),
-        repository_code: document.repository_code,
-        version: document.version,
-        date_released: document.date_released,
-        license: document.license,
-        keywords: document.keywords,
-        r#abstract: document.r#abstract,
-        r#type: document.r#type,
-    })
+        repository_code: non_empty(&document.repository_code),
+        version: non_empty(&document.version),
+        date_released: non_empty(&document.date_released),
+        license: non_empty(&document.license),
+        keywords: document
+            .keywords
+            .iter()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect(),
+        r#abstract: non_empty(&document.r#abstract),
+        r#type: non_empty(&document.r#type),
+    };
+    Ok((citation, warnings))
 }
 
 #[derive(Deserialize)]
@@ -643,5 +696,94 @@ mod tests {
         assert_eq!(config.workflow.version, "2.0.0");
         assert!(config.citation.is_some());
         assert!(config.rules.is_empty());
+    }
+
+    #[test]
+    fn import_trims_and_drops_blank_author_fields_with_export_closure() {
+        let citation = import_cff(
+            "cff-version: 1.2.0\ntitle: Trim Test\nauthors:\n  - family-names: \"  Doe  \"\n    given-names: \"\"\n    orcid: \"   \"\n  - \"  Alice Smith  \"\n",
+        )
+        .unwrap();
+        assert_eq!(citation.authors.len(), 2);
+        match &citation.authors[0] {
+            CitationAuthor::Structured(a) => {
+                assert_eq!(a.family_names.as_deref(), Some("Doe"));
+                assert!(a.given_names.is_none());
+                assert!(a.orcid.is_none());
+            }
+            other => panic!("expected structured author, got {other:?}"),
+        }
+        match &citation.authors[1] {
+            CitationAuthor::Plain(name) => assert_eq!(name, "Alice Smith"),
+            other => panic!("expected plain author, got {other:?}"),
+        }
+        let toml = render_minimal_workflow_with_citation("trim", &citation).unwrap();
+        let config = WorkflowConfig::parse(&toml).expect("rendered workflow parses");
+        export_cff(&config).expect("imported workflow must re-export cleanly");
+    }
+
+    #[test]
+    fn import_rejects_blank_author_entries() {
+        let structured = "cff-version: 1.2.0\ntitle: Bad\nauthors:\n  - family-names: \"\"\n    given-names: \"   \"\n";
+        let err = import_cff(structured).unwrap_err().to_string();
+        assert!(
+            err.contains("author mapping must set at least one"),
+            "{err}"
+        );
+
+        let plain = "cff-version: 1.2.0\ntitle: Bad\nauthors:\n  - \"   \"\n";
+        let err = import_cff(plain).unwrap_err().to_string();
+        assert!(err.contains("author entry must not be empty"), "{err}");
+    }
+
+    #[test]
+    fn import_trims_and_filters_optional_fields_and_keywords() {
+        let citation = import_cff(
+            "cff-version: 1.2.0\ntitle: \"  Trimmed Title  \"\nauthors:\n  - family-names: Doe\ndoi: \"\"\nurl: \"  https://example.org  \"\nrepository-code: \"   \"\nversion: \" 2.0.0 \"\ndate-released: \" 2026-01-15 \"\nlicense: \"  \"\nkeywords:\n  - \"  genomics \"\n  - \"   \"\nabstract: \"  An abstract.  \"\ntype: \"  software  \"\n",
+        )
+        .unwrap();
+        assert_eq!(citation.title.as_deref(), Some("Trimmed Title"));
+        assert!(citation.doi.is_none());
+        assert_eq!(citation.url.as_deref(), Some("https://example.org"));
+        assert!(citation.repository_code.is_none());
+        assert_eq!(citation.version.as_deref(), Some("2.0.0"));
+        assert_eq!(citation.date_released.as_deref(), Some("2026-01-15"));
+        assert!(citation.license.is_none());
+        assert_eq!(citation.keywords, vec!["genomics".to_string()]);
+        assert_eq!(citation.r#abstract.as_deref(), Some("An abstract."));
+        assert_eq!(citation.r#type.as_deref(), Some("software"));
+        let exported = export_citation_cff(&citation).expect("normalized citation exports");
+        assert!(!exported.contains("doi:"), "{exported}");
+        assert!(!exported.contains("license:"), "{exported}");
+        assert!(!exported.contains("repository-code:"), "{exported}");
+        assert_eq!(import_cff(&exported).unwrap(), citation);
+    }
+
+    #[test]
+    fn import_reports_unmapped_fields_and_custom_message_warnings() {
+        let content = "cff-version: 1.2.0\nmessage: Please cite this custom.\ntitle: Warn Test\nauthors:\n  - family-names: Doe\n    alias: JD\n    post-code: \"12345\"\nidentifiers:\n  - type: doi\n    value: 10.1234/x\npreferred-citation:\n  title: Other\n";
+        let (citation, warnings) = import_cff_with_warnings(content).unwrap();
+        assert_eq!(citation.title.as_deref(), Some("Warn Test"));
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert!(warnings[0].contains("'identifiers'"), "{warnings:?}");
+        assert!(warnings[1].contains("'preferred-citation'"), "{warnings:?}");
+        assert!(
+            warnings[2].contains("author 1 field 'alias'"),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[3].contains("author 1 field 'post-code'"),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[4].contains("'message'") && warnings[4].contains("not stored"),
+            "{warnings:?}"
+        );
+        // The non-warning wrapper still returns the citation.
+        let (_, empty) = import_cff_with_warnings(
+            "cff-version: 1.2.0\ntitle: Clean\nauthors:\n  - family-names: Doe\n",
+        )
+        .unwrap();
+        assert!(empty.is_empty(), "{empty:?}");
     }
 }

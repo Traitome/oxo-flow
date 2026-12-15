@@ -323,6 +323,7 @@ fn export_import_round_trip_is_stable() {
     let dir = temp_dir("roundtrip");
     let wf = write_fixture(&dir, "workflow.oxoflow", WORKFLOW_WITH_CITATION);
     let cff_path = dir.join("CITATION.cff");
+    let merged_path = dir.join("merged.oxoflow");
 
     let export = oxo()
         .args(["export", "-f", "cff", "-o"])
@@ -335,39 +336,130 @@ fn export_import_round_trip_is_stable() {
         "export: {}",
         String::from_utf8_lossy(&export.stderr)
     );
+    let first = std::fs::read_to_string(&cff_path).expect("first export written");
 
     let import = oxo()
         .args(["import", "--from", "cff", "--into"])
         .arg(&wf)
+        .args(["-o"])
+        .arg(&merged_path)
         .arg(&cff_path)
         .output()
         .expect("import runs");
-    let second = oxo()
-        .args(["import", "--from", "cff", "--json"])
-        .arg(&cff_path)
-        .output()
-        .expect("second import runs");
-    let _ = std::fs::remove_dir_all(&dir);
-
     assert!(
         import.status.success(),
         "import --into: {}",
         String::from_utf8_lossy(&import.stderr)
     );
-    assert!(second.status.success());
-    let doc: serde_json::Value = serde_json::from_slice(&second.stdout).expect("valid JSON");
-    let toml = doc["toml"].as_str().expect("toml string");
+
+    let second_path = dir.join("second.cff");
+    let second_export = oxo()
+        .args(["export", "-f", "cff", "-o"])
+        .arg(&second_path)
+        .arg(&merged_path)
+        .output()
+        .expect("second export runs");
+    let second = std::fs::read_to_string(&second_path).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+
     assert!(
-        toml.contains("title = \"Demo Workflow\"") && toml.contains("license = \"MIT\""),
-        "round-tripped citation preserved: {toml}"
+        second_export.status.success(),
+        "second export: {}",
+        String::from_utf8_lossy(&second_export.stderr)
+    );
+    assert_eq!(
+        second, first,
+        "export -> import --into -> export must be byte-stable"
     );
 }
 
 #[test]
-fn import_help_mentions_cff_and_into() {
+fn import_cff_warns_on_unmapped_fields_and_custom_message() {
+    let dir = temp_dir("import_warnings");
+    let with_drops = r#"cff-version: 1.2.0
+message: Please cite the custom message.
+title: Warn Workflow
+authors:
+  - family-names: Doe
+    alias: JD
+preferred-citation:
+  title: Other work
+"#;
+    let src = write_fixture(&dir, "CITATION.cff", with_drops);
+
+    let human = oxo()
+        .args(["import", "--from", "cff"])
+        .arg(&src)
+        .output()
+        .expect("import runs");
+    let json = oxo()
+        .args(["import", "--from", "cff", "--json"])
+        .arg(&src)
+        .output()
+        .expect("import --json runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(human.status.success(), "warnings are not a failure");
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        stderr.contains("warning:")
+            && stderr.contains("preferred-citation")
+            && stderr.contains("alias")
+            && stderr.contains("message"),
+        "stderr warnings: {stderr}"
+    );
+
+    assert!(json.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&json.stdout).expect("valid JSON document");
+    assert_eq!(doc["accepted"], false);
+    let warnings = doc["warnings"].as_array().expect("warnings array");
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(warnings.iter().any(|w| {
+        w["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("preferred-citation"))
+    }));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["message"].as_str().is_some_and(|m| m.contains("alias")))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["message"].as_str().is_some_and(|m| m.contains("message")))
+    );
+}
+
+#[test]
+fn import_accepts_citation_cff_alias() {
+    let dir = temp_dir("import_alias");
+    let src = write_fixture(&dir, "citation-data.yaml", CITATION_CFF);
+
+    let out = oxo()
+        .args(["import", "--from", "citation-cff", "--json"])
+        .arg(&src)
+        .output()
+        .expect("import runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        out.status.success(),
+        "import --from citation-cff succeeds: {}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(doc["format"], "cff");
+    assert_eq!(doc["accepted"], true);
+}
+
+#[test]
+fn import_help_mentions_cff_alias_and_into() {
     let out = run(&["import", "--help"]);
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("CITATION.cff"), "help: {stdout}");
     assert!(stdout.contains("--into"), "help: {stdout}");
+    assert!(stdout.contains("citation-cff"), "help: {stdout}");
 }

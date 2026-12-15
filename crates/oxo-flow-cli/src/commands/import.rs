@@ -1,8 +1,9 @@
 /// CLI command: oxo-flow import <source> [--from nextflow|snakemake|cff] [-o <output>] [--into <existing.oxoflow>] [--json]
+/// (`--from` also accepts the aliases `nf`, `smk`, and `citation-cff`.)
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::citation::{
-    import_cff, render_minimal_workflow_with_citation, render_workflow_with_citation,
+    import_cff_with_warnings, render_minimal_workflow_with_citation, render_workflow_with_citation,
 };
 use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::transpile::{SourceFormat, transpile_with_warnings};
@@ -140,7 +141,7 @@ pub fn handle_import(
 
     let (toml, warnings): (String, Vec<String>) = match format {
         ImportFormat::Cff => {
-            let citation = import_cff(&source_content).map_err(|e| {
+            let (citation, warnings) = import_cff_with_warnings(&source_content).map_err(|e| {
                 anyhow::anyhow!(
                     "failed to import CITATION.cff '{}': {e}",
                     source_path.display()
@@ -162,7 +163,7 @@ pub fn handle_import(
                         .map_err(|e| anyhow::anyhow!(e))?
                 }
             };
-            (rendered, Vec::new())
+            (rendered, warnings)
         }
         ImportFormat::Nextflow | ImportFormat::Snakemake => {
             if into.is_some() {
@@ -259,9 +260,10 @@ pub fn handle_import(
 /// human path (same refusal to clobber, same directory creation) — the document
 /// is still emitted, so machine consumers need not read the filesystem.
 ///
-/// A CFF import always reports `format: "cff"`, `accepted: true`, and an empty
-/// `warnings` list; `toml` is the rendered workflow either standalone or
-/// merged through `--into`.
+/// A CFF import reports `format: "cff"`; `warnings` lists unmapped CFF fields
+/// (including unknown author fields) and a non-default `message`, so
+/// `accepted` is `true` only when no such content was dropped. `toml` is the
+/// rendered workflow either standalone or merged through `--into`.
 fn emit_import_json(
     source_path: &Path,
     format: ImportFormat,

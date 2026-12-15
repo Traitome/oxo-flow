@@ -4545,10 +4545,17 @@ included.
   structured authors map field-for-field.
 - Import a `CITATION.cff` into a new minimal workflow with
   `oxo-flow import CITATION.cff` (auto-detected from the filename, `.cff`
-  extension, or `cff-version:` content; `--from cff` forces it), or merge it
-  into an existing workflow with `--into workflow.oxoflow` (other tables are
-  preserved). Missing or non-1.2.0 `cff-version` is rejected with a clear
-  error. See [import](../commands/import.md) and [export](../commands/export.md).
+  extension, or `cff-version:` content; `--from cff` or `--from citation-cff`
+  forces it), or merge it into an existing workflow with
+  `--into workflow.oxoflow` (other tables are preserved). Missing or non-1.2.0
+  `cff-version` is rejected with a clear error, as is a blank author entry.
+  Imported author fields, optional strings, and keywords are trimmed; blank
+  optional values become unset and blank keywords are dropped, so an imported
+  workflow always re-exports cleanly. Unmapped CFF fields (unknown top-level or
+  author fields) and a custom `message` are dropped with warnings (stderr, or
+  `warnings` in `--json` with `accepted: false`); export always uses the
+  default `message`. See [import](../commands/import.md) and
+  [export](../commands/export.md).
 
 ## `[ai]` — AI Companion Settings
 

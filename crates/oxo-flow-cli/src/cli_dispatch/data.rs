@@ -30,7 +30,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                     Some(crate::commands::import::ImportFormat::Cff)
                 }
                 Some(other) => anyhow::bail!(
-                    "unknown source format '{other}': expected 'nextflow', 'snakemake', or 'cff'"
+                    "unknown source format '{other}': expected 'nextflow'/'nf', 'snakemake'/'smk', or 'cff'/'citation-cff'"
                 ),
                 None => None,
             };

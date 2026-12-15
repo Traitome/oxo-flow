@@ -505,7 +505,7 @@ pub enum Commands {
         #[arg(
             long,
             value_name = "FORMAT",
-            help = "Source format: 'nextflow', 'snakemake', or 'cff' (auto-detected if omitted)"
+            help = "Source format: 'nextflow'/'nf', 'snakemake'/'smk', or 'cff'/'citation-cff' (auto-detected if omitted)"
         )]
         from: Option<String>,
         #[arg(
