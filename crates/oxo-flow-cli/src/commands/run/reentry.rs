@@ -275,23 +275,15 @@ pub(crate) async fn process_output_pattern_discovery(
     )
     .await?;
     if discovery.matched_no_files {
-        let pattern = discovery
-            .producer_template
-            .as_deref()
-            .and_then(|t| config.get_rule(t))
-            .map(|r| r.output_pattern.clone().unwrap_or_default())
-            .or_else(|| {
-                config
-                    .get_rule(instance_name)
-                    .and_then(|r| r.output_pattern.clone())
-            })
-            .unwrap_or_default();
+        let pattern = oxo_flow_core::output_pattern::output_pattern_display(
+            config,
+            instance_name,
+            discovery.producer_template.as_deref(),
+        );
         eprintln!(
-            "{} output_pattern '{}' of rule '{}' matched no files — \
-             downstream consumers stay uninstantiated",
+            "{} {}",
             "Warning:".bold().yellow(),
-            pattern,
-            instance_name
+            oxo_flow_core::output_pattern::output_pattern_no_files_warning(&pattern, instance_name)
         );
     }
     let new_names = discovery.new_instances;

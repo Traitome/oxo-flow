@@ -4107,8 +4107,14 @@ Semantics:
 - Zero discoveries after producer success is **loud**: a warning is emitted
   and the consumers stay uninstantiated (a later producer instance may
   still contribute). A producer **failure** leaves the consumers
-  uninstantiated and the failure summary attributes them —
-  "not instantiated: producer X failed" — never a silent zero-match.
+  uninstantiated and the failure summary attributes them — structured
+  failure entries reading `not instantiated — output_pattern producer 'X'
+  failed`, listed under "Failed rules:" on both local and cluster runs —
+  never a silent zero-match. A producer whose `output_pattern` discovery
+  scan itself fails is a rule failure: required rules fail the discovery
+  instance (synthetic failed record carrying the scan error) and, without
+  `--keep-going`, cancel in-flight siblings; under `--keep-going` siblings
+  and independent rules continue.
 - Checkpoints persist the discovered domain (`output_pattern_domains`), so
   a `resume` re-instantiates the consumers **without re-running the
   producer**; re-instantiation is idempotent (same names, same plan).
@@ -4117,7 +4123,13 @@ Semantics:
   completes on the scheduler, the driver scans its pattern and merges the
   discovered consumer instances into the live plan, which are then
   submitted in the same cluster run after the producer completes. The
-  zero-match warning and failure/skip attribution match the local path.
+  zero-match warning, the required-failure cancel/`--keep-going`
+  semantics, and failure/skip attribution match the local path. Because
+  discovered consumer instances are instantiated at runtime, the plan-time
+  cluster rejection gates (budget, checkpoint re-entry, `localrule`,
+  `scratch`, lifecycle hooks, unbound placeholders, Kubernetes image
+  provenance) are re-applied to each newly merged instance before it is
+  submitted; a violation fails the run before the instance is dispatched.
 
 ## `[webhook]` — Workflow-Level Notifications
 

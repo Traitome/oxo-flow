@@ -928,9 +928,16 @@ Runtime `output_pattern` discovery **is** honored on the cluster path
 (issue #1581): when a producer instance completes, the driver scans its
 pattern and, once every producer instance has completed, merges the
 discovered consumer instances into the live plan and submits them in the
-same cluster run. The zero-match warning and failure/skip attribution match
-the local path (`checkpoint = true` re-entry remains local-only and is
-rejected at plan time).
+same cluster run. Discovered consumer instances pass the same plan-time
+cluster gates as declared rules (budget, checkpoint re-entry, `localrule`,
+`scratch`, lifecycle hooks, unbound placeholders, Kubernetes image
+provenance) before submission. The zero-match warning, required-failure
+cancel/`--keep-going` behavior, and failure attribution match the local
+path: consumers left uninstantiated by a failed producer appear as
+structured entries in the "Failed rules:" block (`not instantiated —
+output_pattern producer '<template>' failed`), and a discovery scan error
+fails the producer instance with a synthetic failed record. (`checkpoint =
+true` re-entry remains local-only and is rejected at plan time.)
 
 `--keep-going` / `-k` **is** honored on the cluster path.
 It gates exactly one decision — what a `required = true` rule's failure

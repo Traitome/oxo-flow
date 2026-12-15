@@ -197,6 +197,12 @@ pub(crate) struct ClusterRunSummary {
     /// counts (`completed`/`failed`) with `cost_budget` attached for
     /// visibility, mirroring the local completion path.
     pub cost_halt: bool,
+    /// Structured per-rule failure reasons, matching the local completion
+    /// path's `Failed rules:` block. For a failed/cancelled/timed-out
+    /// `output_pattern` producer, each pending consumer enters here with
+    /// `"not instantiated — output_pattern producer '<name>' failed"` (issue
+    /// #1581 review, parity with `commands/run/scheduler_loop.rs`).
+    pub failures: Vec<(String, String)>,
 }
 
 impl ClusterRunSummary {
@@ -813,7 +819,7 @@ async fn record_outcome(
 ) {
     let config = expanded_config(args);
     count_outcome(&config, record, summary);
-    narrate_uninstantiated_output_pattern_consumers(&config, record);
+    record_uninstantiated_output_pattern_consumers(&config, record, &mut summary.failures);
     fold_record(args, record).await;
 }
 
@@ -821,7 +827,11 @@ async fn record_outcome(
 /// local scheduler's diagnostics: a producer that failed, was cancelled, or
 /// was skipped leaves its deferred consumers uninstantiated — name them so
 /// the outcome is attributable.
-fn narrate_uninstantiated_output_pattern_consumers(config: &WorkflowConfig, record: &JobRecord) {
+fn record_uninstantiated_output_pattern_consumers(
+    config: &WorkflowConfig,
+    record: &JobRecord,
+    failures: &mut Vec<(String, String)>,
+) {
     let Some(producer_template) = config.output_pattern_template_of(&record.rule) else {
         return;
     };
@@ -837,6 +847,15 @@ fn narrate_uninstantiated_output_pattern_consumers(config: &WorkflowConfig, reco
                 consumers.join(", "),
                 producer_template
             );
+            for c in consumers {
+                failures.push((
+                    c,
+                    format!(
+                        "not instantiated — output_pattern producer '{}' failed",
+                        producer_template
+                    ),
+                ));
+            }
         }
         JobStatus::Skipped => {
             eprintln!(
@@ -1178,6 +1197,7 @@ pub(crate) async fn run_on_cluster(
         interrupt_exit_code: None,
         cost_budget: None,
         cost_halt: false,
+        failures: Vec::new(),
     };
 
     if to_run.is_empty() {
@@ -1378,9 +1398,23 @@ pub(crate) async fn run_on_cluster(
     // job id (and an array element's base id) is recorded alongside
     // (issue #1427), which is what lets `resume` re-attach to a live job
     // instead of blindly resubmitting it.
+    // Kubernetes image provenance for instances discovered at merge time
+    // (issue #1581 review): the sync merge hook cannot await the checkpoint
+    // lock, so it queues the records and every checkpoint-writing hook
+    // (`on_submit`, `on_settle`) drains them under the lock before saving —
+    // before any discovered consumer can be submitted.
+    let op_pending_images: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::BTreeMap<
+                String,
+                oxo_flow_core::executor::checkpoint::ClusterImageRecord,
+            >,
+        >,
+    > = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
     let submit_ck = args.checkpoint.clone();
     let submit_path = args.checkpoint_path.to_path_buf();
     let backend_name = backend.to_string();
+    let submit_pending_images = op_pending_images.clone();
     let on_submit = move |rule: String,
                           job: String,
                           array_base: Option<String>|
@@ -1390,8 +1424,19 @@ pub(crate) async fn run_on_cluster(
         let ck = submit_ck.clone();
         let path = submit_path.clone();
         let backend_name = backend_name.clone();
+        let pending_images = submit_pending_images.clone();
         Box::pin(async move {
             let mut ck = ck.lock().await;
+            let drained = {
+                let mut pending = match pending_images.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                std::mem::take(&mut *pending)
+            };
+            if !drained.is_empty() {
+                ck.record_cluster_images(drained);
+            }
             // The in-flight set is what the local scheduler consults
             // (issue #685); on this path it is also the truthful answer to
             // "was this rule submitted and never settled" when the driver
@@ -1441,10 +1486,26 @@ pub(crate) async fn run_on_cluster(
     // completed/failed sets instead of an empty `completed_rules`, so the
     // restart never has to guess from output existence.
     let settle_args = &args;
+    let settle_pending_images = op_pending_images.clone();
     let on_settle: oxo_flow_core::backend::driver::SettleHook<'_> =
         Box::new(move |record: JobRecord| {
+            let pending_images = settle_pending_images.clone();
             Box::pin(async move {
                 fold_record(settle_args, &record).await;
+                let drained = {
+                    let mut pending = match pending_images.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    std::mem::take(&mut *pending)
+                };
+                if !drained.is_empty() {
+                    let mut ck = settle_args.checkpoint.lock().await;
+                    ck.record_cluster_images(drained);
+                    if let Err(e) = ck.save_to_file_async(settle_args.checkpoint_path).await {
+                        tracing::warn!("Failed to save checkpoint: {e}");
+                    }
+                }
                 Ok(())
             })
         });
@@ -1580,23 +1641,18 @@ pub(crate) async fn run_on_cluster(
                 )
                 .await?;
                 if discovery.matched_no_files {
-                    let pattern = discovery
-                        .producer_template
-                        .as_deref()
-                        .and_then(|t| config.get_rule(t))
-                        .map(|r| r.output_pattern.clone().unwrap_or_default())
-                        .or_else(|| {
-                            config
-                                .get_rule(&instance_name)
-                                .and_then(|r| r.output_pattern.clone())
-                        })
-                        .unwrap_or_default();
+                    let pattern = oxo_flow_core::output_pattern::output_pattern_display(
+                        &config,
+                        &instance_name,
+                        discovery.producer_template.as_deref(),
+                    );
                     eprintln!(
-                        "{} output_pattern '{}' of rule '{}' matched no files — \
-                         downstream consumers stay uninstantiated",
+                        "{} {}",
                         "Warning:".bold().yellow(),
-                        pattern,
-                        instance_name
+                        oxo_flow_core::output_pattern::output_pattern_no_files_warning(
+                            &pattern,
+                            &instance_name
+                        )
                     );
                 }
                 {
@@ -1621,6 +1677,9 @@ pub(crate) async fn run_on_cluster(
     let merge_workdir = args.workdir;
     let merge_values = args.wildcard_values;
     let merge_sensitive = args.sensitive_values;
+    let merge_budget = args.config.resource_budget.clone();
+    let merge_backend = backend;
+    let merge_pending_images = op_pending_images.clone();
     let merge: oxo_flow_core::backend::driver::PlanMerge<'_> = Box::new(
         move |plan: &mut ScheduledPlan,
               new_names: &[String]|
@@ -1649,7 +1708,36 @@ pub(crate) async fn run_on_cluster(
                 merge_values,
                 new_names,
                 &oxo_flow_core::executor::process::sensitive_bindings(merge_sensitive),
-            )
+            )?;
+            // Issue #1581 review: the plan-time cluster rejection gates ran
+            // only on the initial plan. A deferred output_pattern consumer is
+            // a whole Rule clone, so a runtime-discovered instance can carry
+            // `localrule = true`, `scratch = true`, lifecycle hooks, an
+            // unbound placeholder, or a budget breach — re-run the SAME
+            // helpers over the discovered instances before any submission.
+            let discovered: HashSet<String> = new_names.iter().cloned().collect();
+            let gate_error = |e: anyhow::Error| oxo_flow_core::error::OxoFlowError::Config {
+                message: e.to_string(),
+            };
+            if let Some(budget) = merge_budget.as_ref() {
+                check_budget(plan, &discovered, budget).map_err(gate_error)?;
+            }
+            reject_checkpoint_reentry(plan, &discovered).map_err(gate_error)?;
+            reject_localrules(plan, &discovered).map_err(gate_error)?;
+            reject_scratch_rules(plan, &discovered).map_err(gate_error)?;
+            reject_unbound_placeholders(plan, &config, &discovered).map_err(gate_error)?;
+            reject_lifecycle_hooks(plan, &config, &discovered).map_err(gate_error)?;
+            if merge_backend == ClusterBackend::Kubernetes {
+                let mut sorted: Vec<String> = discovered.into_iter().collect();
+                sorted.sort();
+                let images = oxo_flow_core::backend::cluster_image_records(plan, &sorted);
+                let mut pending = match merge_pending_images.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                pending.extend(images);
+            }
+            Ok(())
         },
     );
     let run_result = driver
@@ -1669,6 +1757,25 @@ pub(crate) async fn run_on_cluster(
         )
         .await;
     signal_task.abort();
+    // Safety drain for Kubernetes image records queued by the merge hook
+    // when no checkpoint-writing hook ran after the merge (e.g. a merge right
+    // before an abort/error).
+    {
+        let drained = {
+            let mut pending = match op_pending_images.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            std::mem::take(&mut *pending)
+        };
+        if !drained.is_empty() {
+            let mut ck = args.checkpoint.lock().await;
+            ck.record_cluster_images(drained);
+            if let Err(e) = ck.save_to_file_async(args.checkpoint_path).await {
+                tracing::warn!("Failed to save checkpoint: {e}");
+            }
+        }
+    }
     // A cancellation must persist its interrupted records like any terminal
     // state — dropping them through map_err would lose the only truthful
     // account of what the signal stopped (and skip the failed-count
@@ -1798,6 +1905,13 @@ pub(crate) async fn run_on_cluster(
 
     for record in &records {
         record_outcome(&args, record, &mut summary).await;
+    }
+
+    if !summary.failures.is_empty() {
+        eprintln!("\n{}", "Failed rules:".bold().red());
+        for (rule, reason) in &summary.failures {
+            eprintln!("  {} {} — {}", "✗".red(), rule.bold(), reason);
+        }
     }
 
     if summary.non_required_failed > 0 {

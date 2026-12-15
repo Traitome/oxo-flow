@@ -29,6 +29,36 @@ pub struct OutputPatternDiscovery {
     pub producer_template: Option<String>,
 }
 
+/// Resolve the pattern text shown in the zero-discovery warning for
+/// `instance_name`: the producer template's `output_pattern` when that
+/// template declares one, else the instance's own — the same fallback the
+/// local scheduler loop and the cluster driver must agree on (reuse, never
+/// retype).
+pub fn output_pattern_display(
+    config: &WorkflowConfig,
+    instance_name: &str,
+    producer_template: Option<&str>,
+) -> String {
+    producer_template
+        .and_then(|template| config.get_rule(template))
+        .and_then(|rule| rule.output_pattern.clone())
+        .or_else(|| {
+            config
+                .get_rule(instance_name)
+                .and_then(|rule| rule.output_pattern.clone())
+        })
+        .unwrap_or_default()
+}
+
+/// The zero-discovery warning body, shared by the local scheduler loop and
+/// the cluster driver so both surface identical wording.
+pub fn output_pattern_no_files_warning(pattern: &str, instance_name: &str) -> String {
+    format!(
+        "output_pattern '{pattern}' of rule '{instance_name}' matched no files — \
+         downstream consumers stay uninstantiated"
+    )
+}
+
 /// Does `rule` (an instance or template) belong to the producer template
 /// `template`'s output_pattern fan-out?
 pub fn belongs_to_output_pattern_producer(
