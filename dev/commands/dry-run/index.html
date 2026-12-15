@@ -224,7 +224,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">35</li>
+      <li class="md-source__fact md-source__fact--stars">36</li>
     </ul>
     
   </div>
@@ -278,7 +278,7 @@
     
     <ul class="md-source__facts">
       <li class="md-source__fact md-source__fact--version">dev</li>
-      <li class="md-source__fact md-source__fact--stars">35</li>
+      <li class="md-source__fact md-source__fact--stars">36</li>
     </ul>
     
   </div>
@@ -4746,7 +4746,7 @@ are up to date is predicted as skipped, exactly as <code>run</code> would skip i
 <tr>
 <td><code>--skip-ref-build</code></td>
 <td>—</td>
-<td>Skip automatic reference/index building (assume pre-built) — the preview otherwise lists required builds</td>
+<td>Skip automatic reference/index building (assume pre-built) — the preview otherwise lists the builds the run would perform (missing output, newer source, or changed definition/source/config fingerprint)</td>
 </tr>
 <tr>
 <td><code>--cache-dir &lt;PATH&gt;</code></td>
@@ -4983,10 +4983,12 @@ exactly the part users cannot see from the DAG alone.</p>
 <p><code>--profile &lt;NAME&gt;</code> applies the SAME merge <code>run</code> uses (profile values fill in
 config keys the workflow does not set), so a preview computed with the
 profile matches what a profiled <code>run</code> would invalidate — and a preview
-without it flags exactly the drift. When references are declared and their
-build outputs are missing, the preview lists them ("References: N reference
-build(s) would run"); pass <code>--skip-ref-build</code> to assume they are pre-built,
-mirroring the run flag.</p>
+without it flags exactly the drift. When references are declared, the preview
+lists the ones the run would rebuild ("References: N reference build(s) would
+run") using the same freshness helper as <code>run</code>: a missing output, a source
+newer than the output, or a changed definition/source/config fingerprint (the
+stored reference checkpoint is read, never written). Pass <code>--skip-ref-build</code>
+to assume they are pre-built, mirroring the run flag.</p>
 <p>Temporary rules (<code>temporary = true</code>) are modeled exactly like <code>run</code> treats
 them: a tombstoned rule whose outputs were deleted by design shows
 <code>[skip: up to date]</code> while no dependent needs them, and flips to
@@ -5042,8 +5044,11 @@ prediction is machine-readable:</p>
 </span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Top-level fields: <code>"profile"</code> (the <code>--profile</code> name, when given) and
-<code>"reference_builds"</code> (reference names whose build outputs are missing —
-<code>--skip-ref-build</code> empties the list). <code>"orphaned_completions"</code> appears only
+<code>"reference_builds"</code> (reference names the run would build — a missing output,
+a newer source, or a changed definition/source/config fingerprint, evaluated
+with the same freshness helper as <code>run</code>; <code>--skip-ref-build</code> empties the list;
+a cluster (<code>--profile</code>) run shares this plan and materializes these builds on
+the submit host before submitting jobs — issue #1580). <code>"orphaned_completions"</code> appears only
 when a previously discovered sample is gone from the <code>sample_pattern</code>
 domain (see <a href="#orphaned-sample_pattern-completions">Orphaned <code>sample_pattern</code> completions</a>).</p>
 <p>Pixi manifests declared by pending rules are preflighted exactly like
