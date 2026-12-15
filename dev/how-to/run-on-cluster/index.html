@@ -5987,6 +5987,20 @@ and the freshness gate read the same entries from either execution path.
 The per-rule <code>checksum = "sha256" | "md5"</code> declaration works there too. A
 run that records nothing still warns, with the same wording as the local
 completion path.</p>
+<p>Runtime <code>output_pattern</code> discovery <strong>is</strong> honored on the cluster path
+(issue #1581): when a producer instance completes, the driver scans its
+pattern and, once every producer instance has completed, merges the
+discovered consumer instances into the live plan and submits them in the
+same cluster run. Discovered consumer instances pass the same plan-time
+cluster gates as declared rules (budget, checkpoint re-entry, <code>localrule</code>,
+<code>scratch</code>, lifecycle hooks, unbound placeholders, Kubernetes image
+provenance) before submission. The zero-match warning, required-failure
+cancel/<code>--keep-going</code> behavior, and failure attribution match the local
+path: consumers left uninstantiated by a failed producer appear as
+structured entries in the "Failed rules:" block (<code>not instantiated —
+output_pattern producer '&lt;template&gt;' failed</code>), and a discovery scan error
+fails the producer instance with a synthetic failed record. (<code>checkpoint =
+true</code> re-entry remains local-only and is rejected at plan time.)</p>
 <p><code>--keep-going</code> / <code>-k</code> <strong>is</strong> honored on the cluster path.
 It gates exactly one decision — what a <code>required = true</code> rule's failure
 does to in-flight work:</p>
