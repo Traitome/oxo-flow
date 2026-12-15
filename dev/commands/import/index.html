@@ -4542,10 +4542,15 @@ produces an unrunnable workflow, the import fails and no output file is written.
 <p><code>oxo-flow import CITATION.cff</code> imports the <code>[citation]</code> table from a Citation
 File Format file (CFF 1.2.0). Without <code>--into</code>, it emits a minimal workflow
 (<code>[workflow]</code> name/version plus <code>[citation]</code>); with <code>--into workflow.oxoflow</code>,
-the citation replaces the existing <code>[citation]</code> table while every other table
-is preserved. <code>--from citation-cff</code> is accepted as an alias for <code>--from cff</code>.
-<code>[[references]]</code> is not populated from CFF. A missing or non-1.2.0
-<code>cff-version</code> is rejected with a clear error. See
+it updates the top-level <code>[citation]</code> table <strong>in place</strong> in the source TOML:
+comments, formatting, <code>[[include]]</code> directives, and every other table are left
+untouched. The existing <code>[citation]</code> table is replaced (never duplicated), or a
+new one is added when the workflow has none. Because the source is edited
+directly rather than reloaded, include modules are never inlined and
+load-time-resolved data (such as <code>pairs_file</code> or <code>sample_pattern</code> discoveries)
+is never materialized. <code>--from citation-cff</code> is accepted as an alias for
+<code>--from cff</code>. <code>[[references]]</code> is not populated from CFF. A missing or
+non-1.2.0 <code>cff-version</code> is rejected with a clear error. See
 <a href="../../reference/workflow-format/#citation--citation-metadata">citation metadata</a>.</p>
 <p>Imported CFF values are normalized so the emitted workflow can always be
 re-exported: author fields and optional strings (<code>doi</code>, <code>url</code>,
@@ -4892,7 +4897,7 @@ through content inspection.</p>
 </tr>
 <tr>
 <td><code>--into &lt;WORKFLOW&gt;</code></td>
-<td>Merge the imported <code>[citation]</code> table into an existing <code>.oxoflow</code> workflow (CFF import only)</td>
+<td>Update the imported <code>[citation]</code> table in place in an existing <code>.oxoflow</code> workflow, preserving all other content (CFF import only)</td>
 </tr>
 <tr>
 <td><code>-o, --output &lt;OUTPUT&gt;</code></td>
