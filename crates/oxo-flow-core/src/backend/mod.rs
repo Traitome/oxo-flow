@@ -97,6 +97,24 @@ pub fn with_tmp_dir_exports(cmd: &str, tmp_dir: &Path) -> String {
     }
 }
 
+/// Apply the run's scratch-directory exports (#907 / #1013 C2) to one
+/// scheduled rule's job shell and wrapper-free container command. Shared by
+/// [`ScheduledPlan::build_with_scratch_and_sensitive`] and
+/// [`ScheduledPlan::merge_new_instances`] so a runtime-discovered instance
+/// (issue #1588) gets the same exports as the initial plan.
+fn apply_tmp_dir_exports(rule: &mut ScheduledRule, tmp_dir: Option<&Path>) {
+    let Some(tmp) = tmp_dir else {
+        return;
+    };
+    rule.shell_cmd = with_tmp_dir_exports(&rule.shell_cmd, tmp);
+    // The wrapper-free sibling must carry the same scratch exports — an
+    // image-rendered pod starts from the same clean scheduler environment
+    // (issue #1388).
+    if let Some(render) = &mut rule.container_image {
+        render.command = with_tmp_dir_exports(&render.command, tmp);
+    }
+}
+
 /// File name of the private env file an HPC job shell sources for routed
 /// `sensitive = true` values (issue #1120 / ledger RB-12).
 ///
@@ -816,16 +834,8 @@ impl ScheduledPlan {
             wildcard_values,
             sensitive_values,
         )?;
-        if let Some(tmp) = tmp_dir {
-            for rule in plan.rules.values_mut() {
-                rule.shell_cmd = with_tmp_dir_exports(&rule.shell_cmd, tmp);
-                // The wrapper-free sibling must carry the same scratch exports
-                // — an image-rendered pod starts from the same clean scheduler
-                // environment (issue #1388).
-                if let Some(render) = &mut rule.container_image {
-                    render.command = with_tmp_dir_exports(&render.command, tmp);
-                }
-            }
+        for rule in plan.rules.values_mut() {
+            apply_tmp_dir_exports(rule, tmp_dir);
         }
         Ok(plan)
     }
@@ -869,6 +879,12 @@ impl ScheduledPlan {
 
     /// Append newly created instances after a checkpoint re-entry (P3) or
     /// runtime-discovered `output_pattern` fan-out (issue #1581).
+    ///
+    /// `tmp_dir` carries the run's scratch directory (`[engine] tmp_dir` /
+    /// `OXO_FLOW_TMPDIR`) so a runtime-discovered instance gets the same
+    /// `TMPDIR`/`TMP`/`TEMP` exports as every rule in the initial plan
+    /// (issue #1588): the cluster job script starts from the scheduler's
+    /// clean environment, exactly like the initial submission.
     #[allow(clippy::too_many_arguments)]
     pub fn merge_new_instances(
         &mut self,
@@ -877,11 +893,12 @@ impl ScheduledPlan {
         workdir: &Path,
         env_resolver: &EnvironmentResolver,
         wildcard_values: &HashMap<String, String>,
+        tmp_dir: Option<&Path>,
         new_names: &[String],
         sensitive_bindings: &[(String, String)],
     ) -> Result<()> {
         for name in new_names {
-            if let Some(sr) = build_rule(
+            if let Some(mut sr) = build_rule(
                 name,
                 config,
                 dag,
@@ -890,6 +907,7 @@ impl ScheduledPlan {
                 wildcard_values,
                 sensitive_bindings,
             )? {
+                apply_tmp_dir_exports(&mut sr, tmp_dir);
                 self.rules.insert(name.clone(), sr);
                 self.order.push(name.clone());
             }
@@ -1178,6 +1196,134 @@ mod tests {
             !plain.rules["preprocess"].shell_cmd.contains("TMPDIR"),
             "no-scratch build must leave the ambient environment untouched: {}",
             plain.rules["preprocess"].shell_cmd
+        );
+    }
+
+    #[test]
+    fn merge_new_instances_applies_tmp_dir_exports_and_none_stays_plain() {
+        // Issue #1588: runtime-discovered output_pattern consumers are
+        // merged into the plan mid-run, AFTER the initial scratch-export
+        // pass. They must receive the same TMPDIR/TMP/TEMP exports as every
+        // rule in the initial plan (job shell AND wrapper-free container
+        // command), and a merge with `None` must stay byte-identical to an
+        // ordinary no-scratch plan.
+        let build_plan = |scratch: Option<&Path>| -> ScheduledPlan {
+            let dir = tempfile::tempdir().unwrap();
+            let toml = r#"
+[workflow]
+name = "discover-tmpdir"
+
+[[rules]]
+name = "split"
+output_pattern = "chunks/{i}.txt"
+shell = "mkdir -p chunks && for i in 1 2; do echo $i > chunks/$i.txt; done"
+
+[[rules]]
+name = "collect"
+input = ["chunks/{i}.txt"]
+output = ["merged/{i}.txt"]
+shell = "mkdir -p merged && cp {input} {output}"
+
+[[rules]]
+name = "viz"
+input = ["chunks/{i}.txt"]
+output = ["viz/{i}.txt"]
+shell = "mkdir -p viz && cp {input} {output}"
+environment = { docker = "busybox:1.36" }
+"#;
+            let path = dir.path().join("wf.oxoflow");
+            std::fs::write(&path, toml).unwrap();
+            let mut config = WorkflowConfig::from_file(&path).unwrap();
+            config.apply_defaults();
+            config.expand_wildcards().unwrap();
+            assert!(config.get_rule("collect").is_none(), "consumer deferred");
+            for i in [1, 2] {
+                let f = dir.path().join(format!("chunks/{i}.txt"));
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(&f, i.to_string()).unwrap();
+            }
+            let split = config.get_rule("split").cloned().unwrap();
+            let combos = config
+                .discover_output_pattern_files(&split, dir.path())
+                .unwrap();
+            let added = config.contribute_output_pattern_domain("split", combos);
+            assert_eq!(added, 2);
+            // Initial plan built BEFORE the deferred consumers exist — the
+            // exact state the cluster driver has when discovery fires.
+            let initial_dag = WorkflowDag::from_rules(&config.rules).unwrap();
+            let mut plan = ScheduledPlan::build_with_scratch(
+                &config,
+                &initial_dag,
+                std::path::Path::new("/tmp/wf"),
+                &EnvironmentResolver::new(),
+                &HashMap::new(),
+                scratch,
+            )
+            .unwrap();
+            assert!(!plan.rules.contains_key("collect_1"));
+            assert!(!plan.rules.contains_key("viz_1"));
+
+            let new_names = config.expand_output_pattern_consumers().unwrap();
+            assert!(
+                new_names.contains(&"collect_1".to_string())
+                    && new_names.contains(&"viz_1".to_string()),
+                "discovered: {new_names:?}"
+            );
+            let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+            plan.merge_new_instances(
+                &config,
+                &dag,
+                std::path::Path::new("/tmp/wf"),
+                &EnvironmentResolver::new(),
+                &HashMap::new(),
+                scratch,
+                &new_names,
+                &[],
+            )
+            .unwrap();
+            plan
+        };
+
+        let scratch = Path::new("/scratch/oxo");
+        let with_tmp = build_plan(Some(scratch));
+        let exports = "export TMPDIR='/scratch/oxo' TMP='/scratch/oxo' TEMP='/scratch/oxo' && ";
+        for name in ["collect_1", "collect_2", "viz_1", "viz_2"] {
+            let r = &with_tmp.rules[name];
+            assert!(
+                r.shell_cmd
+                    .starts_with(&format!("cd '/tmp/wf' && {exports}")),
+                "{name} shell_cmd must carry the scratch exports: {}",
+                r.shell_cmd
+            );
+        }
+        let viz = with_tmp.rules["viz_1"]
+            .container_image
+            .as_ref()
+            .expect("docker environment is renderable");
+        assert!(
+            viz.command
+                .starts_with(&format!("cd '/tmp/wf' && {exports}")),
+            "wrapper-free command must carry the scratch exports: {}",
+            viz.command
+        );
+
+        // `None` tmp_dir: merged instances carry no exports at all.
+        let plain = build_plan(None);
+        for name in ["collect_1", "collect_2", "viz_1", "viz_2"] {
+            let r = &plain.rules[name];
+            assert!(
+                !r.shell_cmd.contains("TMPDIR"),
+                "no-scratch merge must stay plain for {name}: {}",
+                r.shell_cmd
+            );
+        }
+        // And the initial plan's rule is identical in both scratch
+        // dispositions apart from the export prefix.
+        assert!(!plain.rules["split"].shell_cmd.contains("TMPDIR"));
+        assert!(
+            with_tmp.rules["split"]
+                .shell_cmd
+                .starts_with(&format!("cd '/tmp/wf' && {exports}"))
         );
     }
 

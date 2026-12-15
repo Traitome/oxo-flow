@@ -1243,8 +1243,9 @@ pub(crate) async fn run_on_cluster(
     // issue #1013 C2: honor the run's scratch directory on the cluster
     // path — export it into every job shell (build_with_scratch), since
     // jobs start from the scheduler's clean environment. The `merge` hook
-    // only merges runtime-discovered output_pattern consumer instances; it
-    // does not re-expand the prefixed commands.
+    // passes the same `tmp_dir` into `merge_new_instances`, so runtime-
+    // discovered output_pattern consumer instances get the exports too
+    // (issue #1588).
     //
     // Sensitive values (issue #1120 / ledger RB-12) are routed BEFORE the
     // environment wrapper is built, so docker/singularity forward them by
@@ -1676,6 +1677,7 @@ pub(crate) async fn run_on_cluster(
     let merge_shared_config = args.shared_config.clone();
     let merge_workdir = args.workdir;
     let merge_values = args.wildcard_values;
+    let merge_tmp_dir = args.tmp_dir;
     let merge_sensitive = args.sensitive_values;
     let merge_budget = args.config.resource_budget.clone();
     let merge_backend = backend;
@@ -1706,6 +1708,7 @@ pub(crate) async fn run_on_cluster(
                 merge_workdir,
                 &env_resolver,
                 merge_values,
+                merge_tmp_dir,
                 new_names,
                 &oxo_flow_core::executor::process::sensitive_bindings(merge_sensitive),
             )?;
