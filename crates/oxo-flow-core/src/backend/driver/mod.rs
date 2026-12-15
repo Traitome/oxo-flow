@@ -172,6 +172,22 @@ pub type CostGateHook<'a> = Box<
         + 'a,
 >;
 
+/// Runtime-discovered `output_pattern` hook (issue #1581): invoked when a
+/// rule settles as completed, with the rule name. The hook runs the shared
+/// discovery pass (a no-op for non-producers) and returns any newly
+/// instantiated consumer rule names. An error fails the settling rule with
+/// the same diagnostic the local path records; returned names are merged
+/// through [`DriverOptions::merge`] and scheduled (mirroring checkpoint
+/// re-entry).
+pub type OutputPatternHook<'a> = Box<
+    dyn FnMut(
+            String,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send + 'a>,
+        > + Send
+        + 'a,
+>;
+
 /// Per-run hooks: checkpoint re-entry (issue #78 P3).
 pub struct DriverOptions<'a> {
     /// Run directory root: `events.jsonl` + `jobs/<rule>/` below it.
@@ -189,6 +205,10 @@ pub struct DriverOptions<'a> {
     pub on_submit: Option<SubmitHook>,
     /// Invoked as each job settles with its terminal record (issue #1083).
     pub on_settle: Option<SettleHook<'a>>,
+    /// Runtime-discovered `output_pattern` fan-out (issue #1581): invoked
+    /// when a rule completes successfully; returns any newly instantiated
+    /// consumer rule names, merged via [`DriverOptions::merge`].
+    pub output_pattern: Option<OutputPatternHook<'a>>,
     /// Cost-budget dispatch gate (issue #1400): called once per round
     /// before the submit wave. `Some(message)` stops NEW dispatch; the
     /// message rides in the terminal [`OxoFlowError::Config`] once the

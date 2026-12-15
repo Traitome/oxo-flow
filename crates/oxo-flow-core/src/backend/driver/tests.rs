@@ -336,6 +336,7 @@ fn driver_executes_chain_and_records_success() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -397,6 +398,7 @@ fn driver_settle_hook_observes_each_terminal_record() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: Some(Box::new(on_settle)),
@@ -486,6 +488,7 @@ fn settle_hook_fires_for_checkpoint_hook_failure_record() {
                     })
                 })),
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: Some(Box::new(on_settle)),
@@ -557,6 +560,7 @@ fn settle_hook_does_not_fire_for_signal_interrupted_records() {
             run_dir: fx.run_dir.path(),
             on_checkpoint: None,
             merge: None,
+            output_pattern: None,
             sensitive_values: &[],
             on_submit: None,
             on_settle: Some(Box::new(on_settle)),
@@ -615,6 +619,7 @@ fn keep_going_does_not_weaken_interrupt_cancellation() {
             run_dir: fx.run_dir.path(),
             on_checkpoint: None,
             merge: None,
+            output_pattern: None,
             sensitive_values: &[],
             on_submit: None,
             on_settle: None,
@@ -654,6 +659,7 @@ fn driver_propagates_failure_and_skips_dependents() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -703,6 +709,7 @@ fn driver_blocks_transitive_dependents_of_failed_rules() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -782,6 +789,7 @@ fn required_failure_with_inflight_sibling(keep_going: bool) -> (Vec<JobRecord>, 
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: Some(on_settle),
@@ -879,6 +887,7 @@ fn cancelled_sibling_is_terminal_and_error_names_the_failed_rule() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -940,6 +949,7 @@ fn driver_respects_max_submitted() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -990,6 +1000,7 @@ fn driver_runs_a_rule_whose_dependency_is_outside_to_run() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1044,6 +1055,7 @@ fn driver_errors_when_submit_binary_is_missing() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1089,6 +1101,7 @@ fn driver_skips_rules_without_shell() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1161,6 +1174,7 @@ shell = "cat {input} > merged.txt"
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
             },
         ))
         .unwrap();
@@ -1284,6 +1298,7 @@ shell = "echo asm > out/{assembler}.txt"
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1345,6 +1360,7 @@ fn post_submit_artifact_write_failures_cancel_accepted_jobs() {
                     run_dir: fx.run_dir.path(),
                     on_checkpoint: None,
                     merge: None,
+                    output_pattern: None,
                     sensitive_values: &[],
                     on_submit: None,
                     on_settle: None,
@@ -1399,6 +1415,7 @@ fn cluster_job_record_command_masks_sensitive_values() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &["s3cr3t-token-42".to_string()],
                 on_submit: None,
                 on_settle: None,
@@ -1466,6 +1483,7 @@ fn poll_failure_after_submission_cancels_accepted_jobs() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1518,6 +1536,7 @@ fn array_element_status_write_failure_cancels_accepted_array() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1582,6 +1601,7 @@ fn cancel_failure_after_post_submit_write_error_reports_unresolved_job() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1652,6 +1672,7 @@ fn cancel_failure_after_array_index_write_reports_unresolved_base() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -1927,6 +1948,7 @@ fn multi_chunk_arrays_use_per_chunk_dirs_without_overwrite() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2020,6 +2042,7 @@ fn array_command_files_carry_the_wrapper_free_command_on_an_image_backend() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2128,6 +2151,7 @@ fn non_element_backends_poll_by_base_and_expand_to_elements() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2236,6 +2260,7 @@ fn completed_job_without_accounting_reports_unknown_exit_code() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2348,6 +2373,7 @@ fn direct_backend_settles_array_elements_independently() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2445,6 +2471,7 @@ fn kubernetes_indexed_array_settles_elements_independently() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2500,6 +2527,7 @@ fn blind_unknown_jobs_settle_as_failed_instead_of_polling_forever() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2567,6 +2595,7 @@ fn max_submitted_binds_per_submission_not_per_rule() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2631,6 +2660,7 @@ fn on_submit_hook_records_every_accepted_job() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: Some(Box::new(on_submit)),
                 on_settle: None,
@@ -2702,6 +2732,7 @@ fn array_elements_count_against_the_in_flight_cap() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2760,6 +2791,7 @@ fn second_level_fanout_still_groups_into_one_array() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2802,6 +2834,7 @@ fn pending_jobs_report_a_heartbeat() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2851,6 +2884,7 @@ fn pending_jobs_report_a_heartbeat() {
                 run_dir: fx2.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2926,6 +2960,7 @@ shell = "echo asm > out/{assembler}.txt"
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -2983,6 +3018,7 @@ fn cancel_signal_cancels_inflight_and_returns_cancelled_error() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -3055,6 +3091,7 @@ fn cancel_channel_absent_runs_to_completion() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -3163,6 +3200,7 @@ fn hpc_secret_never_reaches_the_script_and_is_removed_on_settle() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[sentinel.to_string()],
                 on_submit: None,
                 on_settle: None,
@@ -3277,6 +3315,7 @@ fn cancelled_hpc_job_leaves_no_recoverable_secret() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[sentinel.to_string()],
                 on_submit: None,
                 on_settle: None,
@@ -3337,6 +3376,7 @@ fn driver_startup_sweeps_stale_secret_env_files() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
@@ -3393,6 +3433,7 @@ shell = "mkdir -p out && printf '%s' '{config.api_token}' > out/{assembler}.txt"
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[sentinel.to_string()],
                 on_submit: None,
                 on_settle: None,
@@ -3490,6 +3531,7 @@ shell = "printf ok > out/{assembler}.txt 2> {log}"
                 sensitive_values: &[],
                 on_submit: None,
                 on_settle: None,
+                output_pattern: None,
                 cost_gate: None,
             },
         ))
@@ -3544,6 +3586,7 @@ fn inspected_run_tree_holds_no_recoverable_secret() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[sentinel.to_string()],
                 on_submit: None,
                 on_settle: None,
@@ -3645,6 +3688,7 @@ fn restarted_run_tree_sweeps_seeded_secret_and_checkpoint() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[fresh_secret.to_string()],
                 on_submit: Some(Box::new(on_submit)),
                 on_settle: None,
@@ -3729,6 +3773,7 @@ fn cancelled_run_tree_holds_no_recoverable_secret() {
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
+                output_pattern: None,
                 sensitive_values: &[sentinel.to_string()],
                 on_submit: None,
                 on_settle: None,
@@ -3747,5 +3792,312 @@ fn cancelled_run_tree_holds_no_recoverable_secret() {
         fx._state.path(),
         sentinel,
         "mock scheduler state after cancel",
+    );
+}
+
+/// Issue #1581 review (finding 3): the driver output_pattern hook's success
+/// path merges the discovered instances and schedules them in a later round.
+#[test]
+fn output_pattern_hook_success_merges_and_submits_new_instances() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("split", "echo ok", "split.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let output_pattern: OutputPatternHook<'_> = Box::new(move |rule: String| {
+        Box::pin(async move {
+            if rule == "split" {
+                Ok(vec!["consumer_1".to_string()])
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    });
+    let merge_calls = Arc::new(AtomicUsize::new(0));
+    let merge_counter = merge_calls.clone();
+    let merge: PlanMerge<'_> = Box::new(move |plan: &mut ScheduledPlan, new_names: &[String]| {
+        merge_counter.fetch_add(1, Ordering::SeqCst);
+        let template = plan
+            .rules
+            .get("split")
+            .cloned()
+            .ok_or_else(|| OxoFlowError::Config {
+                message: "split missing from plan".into(),
+            })?;
+        for name in new_names {
+            let mut sr = template.clone();
+            sr.rule.name = name.clone();
+            sr.template = name.clone();
+            sr.dependencies = Vec::new();
+            plan.order.push(name.clone());
+            plan.rules.insert(name.clone(), sr);
+        }
+        Ok(())
+    });
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: Some(merge),
+                output_pattern: Some(output_pattern),
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(merge_calls.load(Ordering::SeqCst), 1);
+    let status: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(status["split"], JobStatus::Success);
+    assert_eq!(status["consumer_1"], JobStatus::Success);
+    assert_eq!(backend.state().lock().unwrap().submit_count, 2);
+}
+
+/// Issue #1581 review (finding 3): discovered instances with no merge hook
+/// configured are a terminal error (never silent drops).
+#[test]
+fn output_pattern_hook_missing_merge_is_an_error() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("split", "echo ok", "split.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let output_pattern: OutputPatternHook<'_> = Box::new(move |rule: String| {
+        Box::pin(async move {
+            if rule == "split" {
+                Ok(vec!["consumer_1".to_string()])
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    });
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: Some(output_pattern),
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(
+        err.to_string().contains(
+            "output_pattern discovery produced new instances but no merge hook is configured"
+        ),
+        "unexpected error: {err}"
+    );
+    assert_eq!(backend.state().lock().unwrap().submit_count, 1);
+}
+
+/// Issue #1581 review (finding 3): a zero-discovery/hook `Ok(vec![])` result
+/// leaves the producer successful and never invokes merge.
+#[test]
+fn output_pattern_hook_no_new_instances_keeps_rule_success() {
+    let fx = setup();
+    let mut plan = chain_plan(fx.workdir.path(), &[("split", "echo ok", "split.txt")]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let output_pattern: OutputPatternHook<'_> =
+        Box::new(move |_rule: String| Box::pin(async move { Ok(Vec::new()) }));
+    let merge_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let merge_flag = merge_called.clone();
+    let merge: PlanMerge<'_> = Box::new(move |_plan: &mut ScheduledPlan, _names: &[String]| {
+        merge_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    });
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: Some(merge),
+                output_pattern: Some(output_pattern),
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    assert!(!merge_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, JobStatus::Success);
+}
+
+/// Issue #1581 review (finding 1): a required producer whose output_pattern
+/// discovery hook fails is a rule failure — it records a synthetic Failed
+/// record carrying the discovery error, and (without --keep-going) cancels
+/// in-flight siblings exactly like the normal Failed arm.
+fn output_pattern_hook_error_with_inflight_sibling(keep_going: bool) -> (Vec<JobRecord>, bool) {
+    let fx = setup();
+    let (d, _) = driver_with(&fx, keep_going);
+    let release = fx.workdir.path().join("RELEASE");
+    let slow_out = fx.workdir.path().join("slow.txt");
+    let mut plan = priority_plan(fx.workdir.path(), &[("bad", 0), ("slow", 0)]);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = if name == "bad" {
+            "true".to_string()
+        } else {
+            format!(
+                "for _ in $(seq 1 600); do if [ -f '{release}' ]; then break; fi; \
+                     sleep 0.05; done; echo done > '{slow_out}'",
+                release = release.display(),
+                slow_out = slow_out.display(),
+            )
+        };
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let output_pattern: OutputPatternHook<'_> = Box::new(move |rule: String| {
+        Box::pin(async move {
+            if rule == "bad" {
+                Err(OxoFlowError::Config {
+                    message: "injected discovery scan failure".into(),
+                })
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    });
+    let on_settle: SettleHook<'_> = {
+        let release = release.clone();
+        Box::new(move |record: JobRecord| {
+            let release = release.clone();
+            Box::pin(async move {
+                if keep_going && record.rule == "bad" && record.status == JobStatus::Failed {
+                    std::fs::write(&release, b"").map_err(|e| OxoFlowError::Config {
+                        message: format!("cannot create {}: {e}", release.display()),
+                    })?;
+                }
+                Ok(())
+            })
+        })
+    };
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: Some(output_pattern),
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(on_settle),
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    std::fs::write(&release, b"").unwrap();
+    let produced = slow_out.exists();
+    (records, produced)
+}
+
+#[test]
+fn output_pattern_hook_error_records_failed_and_cancels_siblings() {
+    let (records, slow_produced) = output_pattern_hook_error_with_inflight_sibling(false);
+    assert!(
+        !slow_produced,
+        "the in-flight sibling must be cancelled when discovery fails without --keep-going"
+    );
+    let bad = records
+        .iter()
+        .find(|r| r.rule == "bad")
+        .expect("bad record");
+    assert_eq!(bad.status, JobStatus::Failed);
+    assert_eq!(bad.exit_code, Some(1));
+    assert!(
+        bad.skip_reason
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("output_pattern discovery: ")
+    );
+    assert!(
+        bad.skip_reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("injected discovery scan failure")
+    );
+    let status: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(status["slow"], JobStatus::Cancelled);
+}
+
+#[test]
+fn output_pattern_hook_error_with_keep_going_lets_sibling_finish() {
+    let (records, slow_produced) = output_pattern_hook_error_with_inflight_sibling(true);
+    assert!(
+        slow_produced,
+        "the in-flight independent must run to completion under --keep-going"
+    );
+    let status: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(status["bad"], JobStatus::Failed);
+    assert_eq!(status["slow"], JobStatus::Success);
+    assert!(
+        !records.iter().any(|r| r.status == JobStatus::Cancelled),
+        "nothing may be cancelled under --keep-going: {records:?}"
     );
 }

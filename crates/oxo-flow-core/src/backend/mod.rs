@@ -867,7 +867,9 @@ impl ScheduledPlan {
         env
     }
 
-    /// Append newly created instances after a checkpoint re-entry (P3).
+    /// Append newly created instances after a checkpoint re-entry (P3) or
+    /// runtime-discovered `output_pattern` fan-out (issue #1581).
+    #[allow(clippy::too_many_arguments)]
     pub fn merge_new_instances(
         &mut self,
         config: &WorkflowConfig,
@@ -876,13 +878,9 @@ impl ScheduledPlan {
         env_resolver: &EnvironmentResolver,
         wildcard_values: &HashMap<String, String>,
         new_names: &[String],
+        sensitive_bindings: &[(String, String)],
     ) -> Result<()> {
         for name in new_names {
-            // A merge hook belongs to a caller that also owns the sensitive
-            // value list; checkpoint re-entry on the cluster path passes no
-            // merge hook (`run_cluster` sets `merge: None`), so re-expanded
-            // instances keep the unrouted text until a caller supplies the
-            // values — never silently route with a different table.
             if let Some(sr) = build_rule(
                 name,
                 config,
@@ -890,7 +888,7 @@ impl ScheduledPlan {
                 workdir,
                 env_resolver,
                 wildcard_values,
-                &[],
+                sensitive_bindings,
             )? {
                 self.rules.insert(name.clone(), sr);
                 self.order.push(name.clone());

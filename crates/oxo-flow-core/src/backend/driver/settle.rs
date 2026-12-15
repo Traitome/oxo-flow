@@ -418,6 +418,93 @@ impl RunState<'_, '_> {
                                 }
                             }
                         }
+                        // Runtime-discovered output_pattern fan-out (issue #1581).
+                        if let Some(ref mut hook) = opts.output_pattern {
+                            match hook(f.rule.clone()).await {
+                                Err(e) => {
+                                    tracing::error!(
+                                        rule = %f.rule,
+                                        error = %e,
+                                        "output_pattern discovery failed"
+                                    );
+                                    cancel_on_error!(write_status(
+                                        &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
+                                        &job_id,
+                                        "",
+                                        "FAILED",
+                                    ));
+                                    // Issue #1581 review: a discovery failure is
+                                    // a rule failure. A required producer must
+                                    // fail fast exactly like the Failed arm —
+                                    // cancelling in-flight siblings unless
+                                    // --keep-going, and narrating why.
+                                    handle_required_rule_failure(
+                                        driver, plan, inflight, &f.rule, &job_id,
+                                    )
+                                    .await;
+                                    let record = JobRecord {
+                                        resources: None,
+                                        signal: None,
+                                        rule: f.rule.clone(),
+                                        status: JobStatus::Failed,
+                                        enqueued_at: Some(f.submitted_at),
+                                        started_at: Some(f.submitted_at),
+                                        finished_at: Some(Utc::now()),
+                                        exit_code: Some(1),
+                                        stdout: None,
+                                        stderr: None,
+                                        command: None,
+                                        retries: 0,
+                                        skip_reason: Some(format!("output_pattern discovery: {e}")),
+                                        max_rss_mb: None,
+                                        cpu_seconds: None,
+                                        caption: crate::executor::process::rule_report_caption(
+                                            &plan.rules[&f.rule].rule,
+                                            &plan.rules[&f.rule].workdir,
+                                        ),
+                                    };
+                                    done.insert(f.rule.clone(), JobStatus::Failed);
+                                    if let Some(ref mut hook) = opts.on_settle
+                                        && let Err(e) = hook(record.clone()).await
+                                    {
+                                        tracing::warn!(
+                                            rule = %record.rule,
+                                            error = %e,
+                                            "checkpoint settle hook failed"
+                                        );
+                                    }
+                                    emit(
+                                        &mut *events,
+                                        "FAILED",
+                                        &f.rule,
+                                        Some(&job_id),
+                                        record.skip_reason.as_deref(),
+                                    );
+                                    records.push(record);
+                                    continue;
+                                }
+                                Ok(new_names) => {
+                                    if !new_names.is_empty() {
+                                        match &mut opts.merge {
+                                            Some(merge) => {
+                                                cancel_on_error!(merge(plan, &new_names));
+                                                for n in &new_names {
+                                                    to_run_set.insert(n.clone());
+                                                }
+                                            }
+                                            None => {
+                                                let error = OxoFlowError::Config {
+                                                    message: "output_pattern discovery produced new instances but no merge hook is configured".into(),
+                                                };
+                                                return driver
+                                                    .fail_with_cancel(&*inflight, error)
+                                                    .await;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         cancel_on_error!(write_status_full(
                             &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
                             &job_id,
@@ -489,38 +576,8 @@ impl RunState<'_, '_> {
                         // instances until the queue drains. Dependents
                         // of this rule are blocked by the propagation
                         // step at the top of each round.
-                        if plan.rules[&f.rule].rule.required && !driver.config.keep_going {
-                            let siblings: Vec<(String, String, Option<String>)> = inflight
-                                .iter()
-                                .map(|(id, f)| (id.clone(), f.rule.clone(), f.array_base.clone()))
-                                .collect();
-                            if !siblings.is_empty() {
-                                tracing::warn!(
-                                    rule = %f.rule,
-                                    job = %job_id,
-                                    cancelling = siblings.len(),
-                                    "required rule failed — cancelling remaining in-flight jobs"
-                                );
-                                // The run already fails on the required
-                                // rule's record; a cleanup failure is
-                                // reported loudly here but must not
-                                // replace that verdict or drop the
-                                // records gathered so far (issue #1156).
-                                if let Err(cancel_error) = driver.cancel_inflight(&siblings).await {
-                                    tracing::error!(
-                                        rule = %f.rule,
-                                        error = %cancel_error,
-                                        "required rule failed and some in-flight jobs could not be cancelled"
-                                    );
-                                }
-                            }
-                        } else if plan.rules[&f.rule].rule.required {
-                            tracing::warn!(
-                                rule = %f.rule,
-                                job = %job_id,
-                                "required rule failed — --keep-going: recording the failure and continuing with independent jobs (dependents stay skipped)"
-                            );
-                        }
+                        handle_required_rule_failure(driver, plan, inflight, &f.rule, &job_id)
+                            .await;
                         JobRecord {
                             resources: terminal_resources(driver.backend.name(), acct.as_ref()),
                             signal: None,
@@ -629,5 +686,52 @@ impl RunState<'_, '_> {
         }
 
         Ok(settled_this_round)
+    }
+}
+
+/// Apply required-rule failure semantics shared by every failed settle path
+/// (backend Failed verdict, and an `output_pattern` discovery hook error —
+/// issue #1581 review): a required rule failing without `--keep-going`
+/// cancels the remaining in-flight siblings (fail-fast, mirroring the local
+/// executor's abort-on-first-failure default); with `--keep-going` it warns
+/// and lets independent jobs continue. Non-required rules only record the
+/// failure. The caller still records the failed verdict, so a cleanup error
+/// is logged but never replaces that verdict (issue #1156).
+async fn handle_required_rule_failure(
+    driver: &super::BackendDriver,
+    plan: &crate::backend::ScheduledPlan,
+    inflight: &HashMap<String, InFlight>,
+    rule: &str,
+    job_id: &str,
+) {
+    if !plan.rules[rule].rule.required {
+        return;
+    }
+    if !driver.config.keep_going {
+        let siblings: Vec<(String, String, Option<String>)> = inflight
+            .iter()
+            .map(|(id, f)| (id.clone(), f.rule.clone(), f.array_base.clone()))
+            .collect();
+        if !siblings.is_empty() {
+            tracing::warn!(
+                rule = %rule,
+                job = %job_id,
+                cancelling = siblings.len(),
+                "required rule failed — cancelling remaining in-flight jobs"
+            );
+            if let Err(cancel_error) = driver.cancel_inflight(&siblings).await {
+                tracing::error!(
+                    rule = %rule,
+                    error = %cancel_error,
+                    "required rule failed and some in-flight jobs could not be cancelled"
+                );
+            }
+        }
+    } else {
+        tracing::warn!(
+            rule = %rule,
+            job = %job_id,
+            "required rule failed — --keep-going: recording the failure and continuing with independent jobs (dependents stay skipped)"
+        );
     }
 }
