@@ -75,6 +75,7 @@ async fn record_processing_failure(
     failures: &Arc<Mutex<Vec<(String, String)>>>,
     fail_count: &AtomicUsize,
     non_required_fail_count: &AtomicUsize,
+    success_count: &AtomicUsize,
     rule: &str,
     log_message: &'static str,
     reason_prefix: &str,
@@ -120,6 +121,14 @@ async fn record_processing_failure(
         };
         f.push((rule.to_string(), reason));
     }
+    // The task already accounted this rule as a success before the
+    // post-completion processing hook ran; demote it so the summary never
+    // reports the same rule as both succeeded and failed (review finding).
+    let _ = success_count.fetch_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |n| n.checked_sub(1),
+    );
     if required {
         fail_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     } else {
@@ -1462,6 +1471,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 &failures,
                 &fail_count,
                 &non_required_fail_count,
+                &success_count,
                 &completed_rule,
                 "checkpoint re-entry failed",
                 "re-entry manifest",
@@ -1469,10 +1479,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             )
             .await;
             sched.mark_completed(record);
-            // The synthetic Failed record must drive the same run-level
-            // failure handling as a process failure: attribution, fail-fast
-            // abort and transitive propagation all gate on `status`.
-            status = oxo_flow_core::executor::JobStatus::Failed;
+            // The checkpoint re-entry failure is already attributed through
+            // `failures`/`fail_count`; unlike the cluster settle path
+            // (settle.rs re-entry arm) it does not drive the fail-fast abort
+            // gate, so `status` stays untouched here.
         }
 
         // ── Runtime-discovered output_pattern processing (issue #227 item 5) ─
@@ -1508,6 +1518,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 &failures,
                 &fail_count,
                 &non_required_fail_count,
+                &success_count,
                 &completed_rule,
                 "output_pattern discovery failed",
                 "output_pattern discovery",
