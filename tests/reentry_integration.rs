@@ -337,9 +337,11 @@ fn backend_driver_executes_reentry_rounds() {
                             &EnvironmentResolver::new(),
                             &values,
                             new_names,
+                            &[],
                         )
                     },
                 )),
+                output_pattern: None,
             },
         ))
         .unwrap();

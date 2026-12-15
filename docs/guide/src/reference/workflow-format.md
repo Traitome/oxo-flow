@@ -4112,6 +4112,12 @@ Semantics:
 - Checkpoints persist the discovered domain (`output_pattern_domains`), so
   a `resume` re-instantiates the consumers **without re-running the
   producer**; re-instantiation is idempotent (same names, same plan).
+- Cluster path parity (`oxo-flow run --profile`): the same runtime
+  discovery runs through the backend driver. When a producer instance
+  completes on the scheduler, the driver scans its pattern and merges the
+  discovered consumer instances into the live plan, which are then
+  submitted in the same cluster run after the producer completes. The
+  zero-match warning and failure/skip attribution match the local path.
 
 ## `[webhook]` — Workflow-Level Notifications
 

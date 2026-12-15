@@ -58,6 +58,7 @@ pub mod executor;
 pub mod format;
 pub mod git;
 pub mod hardware;
+pub mod output_pattern;
 pub mod plugin;
 pub mod protected;
 pub mod readiness;

@@ -418,6 +418,84 @@ impl RunState<'_, '_> {
                                 }
                             }
                         }
+                        // Runtime-discovered output_pattern fan-out (issue #1581).
+                        if let Some(ref mut hook) = opts.output_pattern {
+                            match hook(f.rule.clone()).await {
+                                Err(e) => {
+                                    tracing::error!(
+                                        rule = %f.rule,
+                                        error = %e,
+                                        "output_pattern discovery failed"
+                                    );
+                                    cancel_on_error!(write_status(
+                                        &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
+                                        &job_id,
+                                        "",
+                                        "FAILED",
+                                    ));
+                                    let record = JobRecord {
+                                        resources: None,
+                                        signal: None,
+                                        rule: f.rule.clone(),
+                                        status: JobStatus::Failed,
+                                        enqueued_at: Some(f.submitted_at),
+                                        started_at: Some(f.submitted_at),
+                                        finished_at: Some(Utc::now()),
+                                        exit_code: Some(1),
+                                        stdout: None,
+                                        stderr: None,
+                                        command: None,
+                                        retries: 0,
+                                        skip_reason: Some(format!("output_pattern discovery: {e}")),
+                                        max_rss_mb: None,
+                                        cpu_seconds: None,
+                                        caption: crate::executor::process::rule_report_caption(
+                                            &plan.rules[&f.rule].rule,
+                                            &plan.rules[&f.rule].workdir,
+                                        ),
+                                    };
+                                    done.insert(f.rule.clone(), JobStatus::Failed);
+                                    if let Some(ref mut hook) = opts.on_settle
+                                        && let Err(e) = hook(record.clone()).await
+                                    {
+                                        tracing::warn!(
+                                            rule = %record.rule,
+                                            error = %e,
+                                            "checkpoint settle hook failed"
+                                        );
+                                    }
+                                    emit(
+                                        &mut *events,
+                                        "FAILED",
+                                        &f.rule,
+                                        Some(&job_id),
+                                        record.skip_reason.as_deref(),
+                                    );
+                                    records.push(record);
+                                    continue;
+                                }
+                                Ok(new_names) => {
+                                    if !new_names.is_empty() {
+                                        match &mut opts.merge {
+                                            Some(merge) => {
+                                                cancel_on_error!(merge(plan, &new_names));
+                                                for n in &new_names {
+                                                    to_run_set.insert(n.clone());
+                                                }
+                                            }
+                                            None => {
+                                                let error = OxoFlowError::Config {
+                                                    message: "output_pattern discovery produced new instances but no merge hook is configured".into(),
+                                                };
+                                                return driver
+                                                    .fail_with_cancel(&*inflight, error)
+                                                    .await;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         cancel_on_error!(write_status_full(
                             &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
                             &job_id,

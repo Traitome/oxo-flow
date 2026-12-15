@@ -159,6 +159,14 @@ pub(crate) struct ClusterRunArgs<'a> {
     /// so a resumed cluster checkpoint cannot reuse a damaged artifact
     /// merely because it exists.
     pub strict_output_verification: bool,
+    /// Live workflow config shared with the driver's runtime discovery and
+    /// merge hooks (issue #1581): `output_pattern` fan-out mutates the
+    /// config mid-run, so settle bookkeeping reads the expanded snapshot.
+    pub shared_config: Arc<std::sync::Mutex<WorkflowConfig>>,
+    /// Consumer instances discovered at runtime and merged into the plan
+    /// (issue #1581) — unioned into progress/cost accounting and the final
+    /// required-rule outcome check.
+    pub discovered: Arc<std::sync::Mutex<HashSet<String>>>,
 }
 
 /// Outcome of a cluster run, mirroring what the local loop reports.
@@ -302,10 +310,11 @@ fn check_budget(
 
 /// Checkpoint re-entry (`checkpoint = true` rules that expand into new
 /// instances mid-run) is wired on the local executor only. The driver
-/// accepts the hooks, but the cluster path passes `None` — the manifest
-/// would be silently ignored and the dynamically discovered instances
-/// would never execute. Reject at plan time, naming every offender,
-/// instead of under-executing.
+/// accepts the hooks, but the cluster path still passes `on_checkpoint:
+/// None` (runtime `output_pattern` discovery is wired separately, issue
+/// #1581) — the manifest would be silently ignored and the dynamically
+/// discovered instances would never execute. Reject at plan time, naming
+/// every offender, instead of under-executing.
 fn reject_checkpoint_reentry(plan: &ScheduledPlan, to_run: &HashSet<String>) -> Result<()> {
     let mut offenders: Vec<String> = Vec::new();
     for name in to_run {
@@ -550,8 +559,9 @@ async fn schedule_output_records(args: &ClusterRunArgs<'_>, rule: &Rule, rule_na
             return;
         }
     }
+    let config = expanded_config(args);
     let mut wildcard_scope: HashMap<String, String> = (*args.wildcard_values).clone();
-    for (k, v) in args.config.instance_bindings(rule_name) {
+    for (k, v) in config.instance_bindings(rule_name) {
         wildcard_scope.insert(k, v);
     }
     let wants_checksums = args.provenance.requested || rule.checksum.is_some();
@@ -635,6 +645,20 @@ async fn schedule_output_records(args: &ClusterRunArgs<'_>, rule: &Rule, rule_na
 /// hook as the job settles (issue #1083 — a crash from here on must not lose
 /// the verdict), and once by the post-run loop that also counts the summary.
 /// Both writes are idempotent.
+/// Snapshot the shared workflow config (issue #1581): the output_pattern
+/// discovery hook mutates it (expanding deferred consumers) while the settle
+/// hook and post-run folding read it, so every read goes through this clone
+/// under the mutex.
+fn expanded_config(args: &ClusterRunArgs<'_>) -> WorkflowConfig {
+    match args.shared_config.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => {
+            tracing::warn!("shared config lock was poisoned — recovering");
+            poisoned.into_inner().clone()
+        }
+    }
+}
+
 async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     // Skip-only records carry no completion credit. Return before taking
     // the lock: a blocked downstream wave can produce thousands of these,
@@ -645,6 +669,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     ) {
         return;
     }
+    let config = expanded_config(args);
     let duration = record
         .finished_at
         .and_then(|f| record.started_at.map(|s| f.signed_duration_since(s)))
@@ -662,7 +687,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     // record (settle hook + post-run fold). This run's memo makes the
     // second fold a stat-only resolution with no second read.
     let input_manifest = if record.status == JobStatus::Success {
-        match args.config.get_rule(&record.rule) {
+        match config.get_rule(&record.rule) {
             Some(rule) => match oxo_flow_core::executor::checkpoint::snapshot_input_manifest_async(
                 rule,
                 args.workdir,
@@ -690,7 +715,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     let mut ck = args.checkpoint.lock().await;
     match record.status {
         JobStatus::Success => {
-            let rule = args.config.get_rule(&record.rule);
+            let rule = config.get_rule(&record.rule);
             let benchmark = BenchmarkRecord {
                 rule: record.rule.clone(),
                 wall_time_secs: duration,
@@ -786,8 +811,48 @@ async fn record_outcome(
     record: &JobRecord,
     summary: &mut ClusterRunSummary,
 ) {
-    count_outcome(args.config, record, summary);
+    let config = expanded_config(args);
+    count_outcome(&config, record, summary);
+    narrate_uninstantiated_output_pattern_consumers(&config, record);
     fold_record(args, record).await;
+}
+
+/// Failure/skip attribution for output_pattern producers, matching the
+/// local scheduler's diagnostics: a producer that failed, was cancelled, or
+/// was skipped leaves its deferred consumers uninstantiated — name them so
+/// the outcome is attributable.
+fn narrate_uninstantiated_output_pattern_consumers(config: &WorkflowConfig, record: &JobRecord) {
+    let Some(producer_template) = config.output_pattern_template_of(&record.rule) else {
+        return;
+    };
+    let consumers = config.pending_output_pattern_consumers_of(&producer_template);
+    if consumers.is_empty() {
+        return;
+    }
+    match record.status {
+        JobStatus::Failed | JobStatus::TimedOut | JobStatus::Cancelled => {
+            eprintln!(
+                "{} {} not instantiated — output_pattern producer '{}' failed",
+                "Warning:".bold().yellow(),
+                consumers.join(", "),
+                producer_template
+            );
+        }
+        JobStatus::Skipped => {
+            eprintln!(
+                "{} {} not instantiated — output_pattern producer '{}' was skipped",
+                "Warning:".bold().yellow(),
+                consumers.join(", "),
+                producer_template
+            );
+            tracing::warn!(
+                producer = %producer_template,
+                consumers = ?consumers,
+                "skipped output_pattern producer leaves deferred consumers uninstantiated"
+            );
+        }
+        _ => {}
+    }
 }
 
 /// What this cluster run will submit, derived from the same preview
@@ -1157,8 +1222,9 @@ pub(crate) async fn run_on_cluster(
     }
     // issue #1013 C2: honor the run's scratch directory on the cluster
     // path — export it into every job shell (build_with_scratch), since
-    // jobs start from the scheduler's clean environment. `merge` is None
-    // on this path, so nothing re-expands the prefixed commands.
+    // jobs start from the scheduler's clean environment. The `merge` hook
+    // only merges runtime-discovered output_pattern consumer instances; it
+    // does not re-expand the prefixed commands.
     //
     // Sensitive values (issue #1120 / ledger RB-12) are routed BEFORE the
     // environment wrapper is built, so docker/singularity forward them by
@@ -1402,16 +1468,28 @@ pub(crate) async fn run_on_cluster(
         .and_then(|b| b.max_cost.clone())
         .map(|budget| {
             let gate_ck = args.checkpoint.clone();
+            let gate_discovered = args.discovered.clone();
             let slot = cost_slot.clone();
             // Sorted: `pending_ready` rides the persisted summary, so it
             // must not depend on HashSet iteration order (review finding 4).
-            let mut names: Vec<String> = to_run.iter().cloned().collect();
-            names.sort();
+            // The discovered set is read at call time so runtime-instantiated
+            // output_pattern consumers join the pending-rule accounting.
+            let base_names: Vec<String> = to_run.iter().cloned().collect();
             Box::new(move || {
                 let ck = gate_ck.clone();
+                let discovered = gate_discovered.clone();
                 let slot = slot.clone();
                 let budget = budget.clone();
-                let names = names.clone();
+                let mut names = base_names.clone();
+                {
+                    let d = match discovered.lock() {
+                        Ok(g) => g,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    names.extend(d.iter().cloned());
+                }
+                names.sort();
+                names.dedup();
                 Box::pin(async move {
                     let (rules, pending_names) = {
                         let ck = ck.lock().await;
@@ -1458,6 +1536,122 @@ pub(crate) async fn run_on_cluster(
         .resource_budget
         .as_ref()
         .and_then(|b| b.max_cost.clone());
+    // Runtime output_pattern discovery (issue #1581): when a producer
+    // instance succeeds, run the shared core scan/domain-contribution/
+    // consumer-instantiation helper exactly like the local path does, then
+    // merge the discovered consumer instances into the live plan so they are
+    // submitted in this run. The hook and merge read the shared config the
+    // production loop updates as discoveries land.
+    let op_checkpoint = args.checkpoint.clone();
+    let op_shared_config = args.shared_config.clone();
+    let op_discovered = args.discovered.clone();
+    let op_workdir = args.workdir.to_path_buf();
+    let op_checkpoint_path = args.checkpoint_path.to_path_buf();
+    let output_pattern: oxo_flow_core::backend::driver::OutputPatternHook<'_> =
+        Box::new(move |instance_name: String| {
+            let checkpoint = op_checkpoint.clone();
+            let shared_config = op_shared_config.clone();
+            let discovered = op_discovered.clone();
+            let workdir = op_workdir.clone();
+            let checkpoint_path = op_checkpoint_path.clone();
+            Box::pin(async move {
+                let completed: std::collections::BTreeSet<String> =
+                    checkpoint.lock().await.completed_rules.clone();
+                let mut config = match shared_config.lock() {
+                    Ok(guard) => guard.clone(),
+                    Err(poisoned) => {
+                        tracing::warn!("shared config lock was poisoned — recovering");
+                        poisoned.into_inner().clone()
+                    }
+                };
+                // The settling producer's instance is Success by the time
+                // the driver invokes this hook, but `on_settle` marks it
+                // completed only after the hook returns — count the settling
+                // instance itself so the completeness gate sees the truth.
+                let is_complete =
+                    |rule: &Rule| rule.name == instance_name || completed.contains(&rule.name);
+                let discovery = oxo_flow_core::output_pattern::process_output_pattern_instance(
+                    &mut config,
+                    &instance_name,
+                    &workdir,
+                    &checkpoint,
+                    &checkpoint_path,
+                    &is_complete,
+                )
+                .await?;
+                if discovery.matched_no_files {
+                    let pattern = discovery
+                        .producer_template
+                        .as_deref()
+                        .and_then(|t| config.get_rule(t))
+                        .map(|r| r.output_pattern.clone().unwrap_or_default())
+                        .or_else(|| {
+                            config
+                                .get_rule(&instance_name)
+                                .and_then(|r| r.output_pattern.clone())
+                        })
+                        .unwrap_or_default();
+                    eprintln!(
+                        "{} output_pattern '{}' of rule '{}' matched no files — \
+                         downstream consumers stay uninstantiated",
+                        "Warning:".bold().yellow(),
+                        pattern,
+                        instance_name
+                    );
+                }
+                {
+                    let mut guard = match shared_config.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    *guard = config;
+                }
+                let new_names = discovery.new_instances;
+                if !new_names.is_empty() {
+                    let mut discovered = match discovered.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    discovered.extend(new_names.iter().cloned());
+                }
+                Ok(new_names)
+            })
+        });
+    let merge_shared_config = args.shared_config.clone();
+    let merge_workdir = args.workdir;
+    let merge_values = args.wildcard_values;
+    let merge_sensitive = args.sensitive_values;
+    let merge: oxo_flow_core::backend::driver::PlanMerge<'_> = Box::new(
+        move |plan: &mut ScheduledPlan,
+              new_names: &[String]|
+              -> std::result::Result<(), oxo_flow_core::error::OxoFlowError> {
+            let config = match merge_shared_config.lock() {
+                Ok(guard) => guard.clone(),
+                Err(poisoned) => {
+                    tracing::warn!("shared config lock was poisoned — recovering");
+                    poisoned.into_inner().clone()
+                }
+            };
+            let dag = WorkflowDag::from_rules_with_config(
+                &config.rules,
+                &crate::commands::run::config_placeholder_values(&config.config),
+            )
+            .map_err(|e| oxo_flow_core::error::OxoFlowError::Config {
+                message: format!(
+                    "failed to rebuild workflow DAG after output_pattern fan-out: {e}"
+                ),
+            })?;
+            plan.merge_new_instances(
+                &config,
+                &dag,
+                merge_workdir,
+                &env_resolver,
+                merge_values,
+                new_names,
+                &oxo_flow_core::executor::process::sensitive_bindings(merge_sensitive),
+            )
+        },
+    );
     let run_result = driver
         .run(
             &mut plan,
@@ -1465,7 +1659,8 @@ pub(crate) async fn run_on_cluster(
             DriverOptions {
                 run_dir: &run_dir,
                 on_checkpoint: None,
-                merge: None,
+                merge: Some(merge),
+                output_pattern: Some(output_pattern),
                 sensitive_values: args.sensitive_values,
                 on_submit: Some(Box::new(on_submit)),
                 on_settle: Some(on_settle),
@@ -1562,7 +1757,15 @@ pub(crate) async fn run_on_cluster(
         // HashSet iteration order — the persisted artifact is compared and
         // audited.
         let mut names: Vec<String> = to_run.iter().cloned().collect();
+        {
+            let discovered = match args.discovered.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            names.extend(discovered.iter().cloned());
+        }
         names.sort();
+        names.dedup();
         let (rules, pending_names) = {
             let ck = post_cost_ck.lock().await;
             let rules =
@@ -2182,8 +2385,9 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
 
     #[test]
     fn checkpoint_reentry_is_rejected_on_the_cluster_plan() {
-        // The driver accepts the hooks but the cluster path passes None —
-        // without this gate the manifest would be silently ignored.
+        // The driver accepts the hooks but the cluster path passes
+        // `on_checkpoint: None` — without this gate the manifest would be
+        // silently ignored.
         let dir = tempfile::tempdir().unwrap();
         let plan = checkpoint_plan(dir.path());
         let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
@@ -2627,6 +2831,10 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 provenance,
                 tmp_dir: None,
                 strict_output_verification: false,
+                shared_config: std::sync::Arc::new(std::sync::Mutex::new(self.config.clone())),
+                discovered: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashSet::new(),
+                )),
             };
             fold_record(&args, &record).await;
             // Checksum collection is scheduled off the settle path; settle

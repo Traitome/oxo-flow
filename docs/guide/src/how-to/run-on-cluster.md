@@ -924,6 +924,14 @@ The per-rule `checksum = "sha256" | "md5"` declaration works there too. A
 run that records nothing still warns, with the same wording as the local
 completion path.
 
+Runtime `output_pattern` discovery **is** honored on the cluster path
+(issue #1581): when a producer instance completes, the driver scans its
+pattern and, once every producer instance has completed, merges the
+discovered consumer instances into the live plan and submits them in the
+same cluster run. The zero-match warning and failure/skip attribution match
+the local path (`checkpoint = true` re-entry remains local-only and is
+rejected at plan time).
+
 `--keep-going` / `-k` **is** honored on the cluster path.
 It gates exactly one decision — what a `required = true` rule's failure
 does to in-flight work:

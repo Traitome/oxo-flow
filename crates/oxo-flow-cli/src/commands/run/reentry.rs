@@ -131,17 +131,11 @@ pub(crate) fn replay_output_pattern_domains(
     }
     plan.config.discovered_output_patterns = checkpoint.output_pattern_domains.clone();
     let all_producers_complete = checkpoint.output_pattern_domains.keys().all(|template| {
-        plan.config.rules.iter().all(|r| {
-            r.output_pattern.is_none()
-                || (plan
-                    .config
-                    .expansion_templates
-                    .get(&r.name)
-                    .map(String::as_str)
-                    != Some(template.as_str())
-                    && r.name != *template)
-                || checkpoint.completed_rules.contains(&r.name)
-        })
+        oxo_flow_core::output_pattern::all_producer_instances_complete(
+            plan.config,
+            template,
+            &|r| checkpoint.completed_rules.contains(&r.name),
+        )
     });
     let replayed = if all_producers_complete {
         plan.config.expand_output_pattern_consumers()?
@@ -271,103 +265,48 @@ pub(crate) async fn process_output_pattern_discovery(
     checkpoint: &Arc<tokio::sync::Mutex<CheckpointState>>,
     checkpoint_path: &std::path::Path,
 ) -> anyhow::Result<Vec<String>> {
-    let Some(template) = config.output_pattern_template_of(instance_name) else {
-        return Ok(Vec::new());
-    };
-    let Some(instance) = config.get_rule(instance_name).cloned() else {
-        return Ok(Vec::new());
-    };
-
-    // 1. Scan the filesystem for this instance's output_pattern files.
-    //
-    // A fully-bound baked pattern (issue #296) is a static contract:
-    // plan-time fan-out already IS the domain and plan-time consumers hold
-    // their DAG edges — discovery has nothing to enumerate and the
-    // zero-discovery warning would be spurious. Deferred consumers can
-    // still be attached, though, when the binding came from a fan-out the
-    // engine baked itself (scatter writes its variable into the pattern):
-    // their domain is the instance's own bindings, not the filesystem, so
-    // contribute that directly instead of starving them silently.
-    let combos = if config.output_pattern_needs_discovery(&instance) {
-        config.discover_output_pattern_files(&instance, workdir)?
-    } else {
-        let bindings = config.instance_bindings(instance_name);
-        if bindings.is_empty()
-            || config
-                .pending_output_pattern_consumers_of(&template)
-                .is_empty()
-        {
-            return Ok(Vec::new());
-        }
-        vec![bindings]
-    };
-    if combos.is_empty() {
-        // Zero discoveries after producer success: loud, but legal — the
-        // consumers stay uninstantiated (a later instance of the same
-        // producer may still contribute the domain).
+    let discovery = oxo_flow_core::output_pattern::process_output_pattern_instance(
+        config,
+        instance_name,
+        workdir,
+        checkpoint,
+        checkpoint_path,
+        &|r| sched.status(&r.name) == Some(oxo_flow_core::executor::JobStatus::Success),
+    )
+    .await?;
+    if discovery.matched_no_files {
+        let pattern = discovery
+            .producer_template
+            .as_deref()
+            .and_then(|t| config.get_rule(t))
+            .map(|r| r.output_pattern.clone().unwrap_or_default())
+            .or_else(|| {
+                config
+                    .get_rule(instance_name)
+                    .and_then(|r| r.output_pattern.clone())
+            })
+            .unwrap_or_default();
         eprintln!(
             "{} output_pattern '{}' of rule '{}' matched no files — \
              downstream consumers stay uninstantiated",
             "Warning:".bold().yellow(),
-            instance.output_pattern.as_deref().unwrap_or_default(),
+            pattern,
             instance_name
         );
-        tracing::warn!(
-            rule = instance_name,
-            pattern = ?instance.output_pattern,
-            "output_pattern discovery matched no files"
-        );
-        return Ok(Vec::new());
     }
-
-    // 2. Contribute to the template's domain (union across instances) and
-    //    persist FIRST — a crash after this point resumes without
-    //    re-running the producer.
-    config.contribute_output_pattern_domain(&template, combos.clone());
-    {
-        let mut ck = checkpoint.lock().await;
-        ck.record_output_pattern_domain(&template, combos);
-        if let Err(save_err) = ck.save_to_file(checkpoint_path) {
-            tracing::warn!("Failed to save checkpoint: {save_err}");
-        }
-    }
-
-    // 3. Gate: only instantiate consumers once ALL of the producer's
-    //    instances are completed — the domain union must be final (a
-    //    partial domain would drop values discovered later).
-    let belongs_to = |r: &Rule| {
-        r.output_pattern.is_some()
-            && (r.name == template
-                || config.expansion_templates.get(&r.name).map(String::as_str)
-                    == Some(template.as_str()))
-    };
-    let outstanding = config.rules.iter().any(|r| {
-        belongs_to(r) && sched.status(&r.name) != Some(oxo_flow_core::executor::JobStatus::Success)
-    });
-    if outstanding {
-        return Ok(Vec::new());
-    }
-
-    // 4. Instantiate the deferred consumers on the final domain.
-    let new_names = config.expand_output_pattern_consumers()?;
-    if new_names.is_empty() {
-        return Ok(Vec::new());
-    }
+    let new_names = discovery.new_instances;
     for name in &new_names {
         sched.add_rule(name);
         order_set.insert(name.clone());
         order.push(name.clone());
     }
-    *dag = WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &config_placeholder_values(&config.config),
-    )
-    .context("failed to rebuild workflow DAG after output_pattern fan-out")?;
-    tracing::info!(
-        producer = template,
-        new_instances = ?new_names,
-        "output_pattern discovery expanded the plan"
-    );
+    if !new_names.is_empty() {
+        *dag = WorkflowDag::from_rules_with_config(
+            &config.rules,
+            &config_placeholder_values(&config.config),
+        )
+        .context("failed to rebuild workflow DAG after output_pattern fan-out")?;
+    }
     Ok(new_names)
 }
 
