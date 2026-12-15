@@ -93,6 +93,15 @@ pub(crate) struct ClusterRunArgs<'a> {
     pub checkpoint: &'a Arc<Mutex<CheckpointState>>,
     pub checkpoint_path: &'a Path,
     pub workdir: &'a Path,
+    /// Directory containing the workflow file: anchor for relative
+    /// `[[references]]` source paths and relative `environment =` paths
+    /// (issue #1580 — the reference auto-build runs on the submit host
+    /// before any job is dispatched, via the same helper the local path
+    /// calls).
+    pub workflow_dir: &'a Path,
+    /// `--skip-ref-build`: honored on the cluster path too, matching the
+    /// local executor's reference auto-build gate (issue #1580).
+    pub skip_ref_build: bool,
     pub wildcard_values: &'a HashMap<String, String>,
     /// Profile name this cluster run was launched with (`--profile`, or the
     /// profile `resume` resolved from the checkpoint). Recorded in the
@@ -497,7 +506,7 @@ fn create_run_dir(workdir: &Path) -> Result<PathBuf> {
 /// The env cache dir for a cluster run: `--cache-dir` when given, else the
 /// same `workdir/.oxo-flow/env-cache` default the local executor uses, so
 /// the two execution paths share env state (issue #136 tier-2 audit).
-fn cluster_env_cache_dir(cache_dir: Option<&Path>, workdir: &Path) -> PathBuf {
+pub(crate) fn cluster_env_cache_dir(cache_dir: Option<&Path>, workdir: &Path) -> PathBuf {
     cache_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(|| workdir.join(".oxo-flow").join("env-cache"))
@@ -2594,6 +2603,8 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 checkpoint: &self.checkpoint,
                 checkpoint_path: &self.checkpoint_path,
                 workdir: &self.workdir,
+                workflow_dir: &self.workdir,
+                skip_ref_build: true,
                 wildcard_values: &self.wildcard_values,
                 profile_name: "test-profile",
                 sensitive_keys: &sensitive_keys,

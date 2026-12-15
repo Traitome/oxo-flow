@@ -890,9 +890,21 @@ and [`report` → Cost accrual](../commands/report.md#cost-accrual)). The
 `max_threads`/`max_memory`/`max_jobs` caps keep their separate pre-submit
 check.
 
-`--skip-ref-build` is accepted on the cluster path and is a no-op there by
-construction: the reference-build step runs only on the local execution
-path, and `run --profile` never builds references itself.
+`run --profile` **does build `[[references]]`** (issue #1580): any reference
+whose output is missing or whose definition/source/config fingerprint
+changed is materialized on the submit host (login node) before the
+submission plan is derived, through the same `auto_build_references` helper
+the local executor calls. Reference builds are login-node work, not
+scheduler jobs — the consumer rules are then submitted with the built
+artifacts in place (rebuilds invalidate affected consumers, which become
+part of the submission plan). `--skip-ref-build` is honored on the cluster
+path and skips this step (assuming references are pre-built), matching the
+local path. A failed reference build aborts the run before any job is
+submitted, with the build's error. `dry-run --profile <name> --json`
+reports the same `reference_builds` list the cluster run will execute.
+Standalone `oxo-flow cluster submit` only renders job scripts and never
+builds references; run `oxo-flow run --profile <name>` (or a local `run`)
+first to materialize them.
 
 **Lifecycle hooks do not run on the cluster path.** Rule-level
 `pre_exec` / `on_success` / `on_failure` and workflow-level

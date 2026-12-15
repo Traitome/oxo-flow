@@ -554,14 +554,23 @@ async fn dry_run_command_inner(
 
     // ── Reference auto-builds (mirrors run's --skip-ref-build semantics) ──
     // run builds any reference whose output is missing before scheduling;
-    // the preview surfaces that cost instead of hiding it.
+    // the preview surfaces that cost instead of hiding it. The output path
+    // is expanded with the same config-placeholder resolver the executor
+    // uses (issue #1580: an unexpanded `{config.*}` path never exists, so
+    // the preview disagreed with what the run actually built).
     let reference_builds: Vec<String> = if skip_ref_build {
         Vec::new()
     } else {
         config
             .references
             .iter()
-            .filter(|r| !base_dir.join(&r.output).exists())
+            .filter(|r| {
+                let output_path = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                    &r.output,
+                    &wildcard_values,
+                );
+                !base_dir.join(&output_path).exists()
+            })
             .map(|r| r.name.clone())
             .collect()
     };

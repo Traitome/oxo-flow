@@ -21,6 +21,8 @@ pub(crate) async fn dispatch_cluster_if_routed(
     checkpoint: &Arc<Mutex<CheckpointState>>,
     checkpoint_path: &Path,
     workdir_actual: &Path,
+    workflow_dir: &Path,
+    skip_ref_build: bool,
     wildcard_values: &HashMap<String, String>,
     sensitive_keys: &HashSet<String>,
     sensitive_values: &[String],
@@ -98,6 +100,8 @@ pub(crate) async fn dispatch_cluster_if_routed(
             checkpoint,
             checkpoint_path,
             workdir: workdir_actual,
+            workflow_dir,
+            skip_ref_build,
             wildcard_values,
             // The routing predicate requires a name, so this is Some
             // here; the recorded identity is what resume re-resolves

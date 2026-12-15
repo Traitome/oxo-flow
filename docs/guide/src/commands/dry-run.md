@@ -326,7 +326,9 @@ prediction is machine-readable:
 
 Top-level fields: `"profile"` (the `--profile` name, when given) and
 `"reference_builds"` (reference names whose build outputs are missing —
-`--skip-ref-build` empties the list). `"orphaned_completions"` appears only
+`--skip-ref-build` empties the list; a cluster (`--profile`) run shares
+this plan and materializes these builds on the submit host before
+submitting jobs — issue #1580). `"orphaned_completions"` appears only
 when a previously discovered sample is gone from the `sample_pattern`
 domain (see [Orphaned `sample_pattern` completions](#orphaned-sample_pattern-completions)).
 
