@@ -3,7 +3,8 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::citation::{
-    import_cff_with_warnings, render_minimal_workflow_with_citation, render_workflow_with_citation,
+    import_cff_with_warnings, render_minimal_workflow_with_citation,
+    update_workflow_toml_with_citation,
 };
 use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::transpile::{SourceFormat, transpile_with_warnings};
@@ -149,13 +150,20 @@ pub fn handle_import(
             })?;
             let rendered = match into {
                 Some(existing) => {
-                    let config = WorkflowConfig::from_file(existing).with_context(|| {
+                    let existing_content = fs::read_to_string(existing).with_context(|| {
+                        format!(
+                            "failed to read existing workflow '{}' for --into",
+                            existing.display()
+                        )
+                    })?;
+                    WorkflowConfig::parse(&existing_content).with_context(|| {
                         format!(
                             "failed to parse existing workflow '{}' for --into",
                             existing.display()
                         )
                     })?;
-                    render_workflow_with_citation(&config, &citation)
+                    update_workflow_toml_with_citation(&existing_content, &citation)
+                        .map_err(|e| anyhow::anyhow!(e))?
                 }
                 None => {
                     let name = derive_workflow_name(source_path);

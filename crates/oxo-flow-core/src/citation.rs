@@ -403,6 +403,40 @@ fn validate_cff_version(content: &str) -> Result<()> {
     }
 }
 
+/// Update the `[citation]` table in raw workflow TOML **in place**.
+///
+/// Unlike [`render_workflow_with_citation`], this edits only the top-level
+/// `[citation]` table of the source document: comments, formatting, `[[include]]`
+/// directives, and every other table stay byte-for-byte as authored. Because no
+/// [`WorkflowConfig::from_file`] load happens, include modules are never inlined
+/// and load-time-resolved data (`pairs_file`/`sample_pattern` discoveries) is
+/// never materialized.
+pub fn update_workflow_toml_with_citation(
+    content: &str,
+    citation: &CitationInfo,
+) -> Result<String> {
+    let mut document: toml_edit::DocumentMut =
+        content.parse().map_err(|e: toml_edit::TomlError| {
+            config_err(format!("failed to parse workflow TOML: {e}"))
+        })?;
+    let mut root = toml::Table::new();
+    let citation_value = toml::Value::try_from(citation)
+        .map_err(|e| config_err(format!("failed to serialize [citation] table: {e}")))?;
+    root.insert("citation".to_string(), citation_value);
+    let wrapped = toml::to_string(&root)
+        .map_err(|e| config_err(format!("failed to serialize [citation] table: {e}")))?;
+    let citation_doc: toml_edit::DocumentMut =
+        wrapped.parse().map_err(|e: toml_edit::TomlError| {
+            config_err(format!("failed to build [citation] table: {e}"))
+        })?;
+    let item = citation_doc
+        .get("citation")
+        .cloned()
+        .ok_or_else(|| config_err("failed to build [citation] table"))?;
+    document.as_table_mut().insert("citation", item);
+    Ok(document.to_string())
+}
+
 /// Replace the `[citation]` table on an existing workflow and render canonical
 /// TOML via [`crate::format::format_workflow`] (all other tables preserved).
 pub fn render_workflow_with_citation(config: &WorkflowConfig, citation: &CitationInfo) -> String {
@@ -682,6 +716,199 @@ mod tests {
             Some("Merged citation")
         );
         assert_eq!(render_workflow_with_citation(&reparsed, &citation), toml);
+    }
+
+    #[test]
+    fn update_workflow_toml_appends_citation_and_preserves_source_text() {
+        let source = "# top comment\n[workflow]\nname = \"demo\"\n\n# rule comment\n[[rules]]\nname = \"step1\"\nshell = \"echo hi\"\n";
+        let citation = CitationInfo {
+            title: Some("Added citation".into()),
+            authors: vec![CitationAuthor::plain("Alice Smith")],
+            ..CitationInfo::default()
+        };
+        let updated =
+            update_workflow_toml_with_citation(source, &citation).expect("update succeeds");
+
+        // All original text (comments, formatting, rules) survives; only the
+        // new [citation] table is inserted.
+        assert!(
+            updated.contains("# top comment"),
+            "top comment lost: {updated}"
+        );
+        assert!(updated.contains("[citation]"), "updated: {updated}");
+        assert!(updated.contains("name = \"demo\""), "updated: {updated}");
+        assert!(updated.contains("name = \"step1\""), "updated: {updated}");
+        assert!(
+            updated.contains("shell = \"echo hi\""),
+            "updated: {updated}"
+        );
+        assert!(
+            updated.contains("title = \"Added citation\""),
+            "updated: {updated}"
+        );
+
+        let reparsed = WorkflowConfig::parse(&updated).expect("updated workflow parses");
+        assert_eq!(reparsed.workflow.name, "demo");
+        assert_eq!(reparsed.rules.len(), 1);
+        assert_eq!(
+            reparsed.citation.as_ref().and_then(|c| c.title.as_deref()),
+            Some("Added citation")
+        );
+
+        // Applying the same citation again is a no-op (idempotent).
+        assert_eq!(
+            update_workflow_toml_with_citation(&updated, &citation).expect("idempotent update"),
+            updated
+        );
+    }
+
+    #[test]
+    fn update_workflow_toml_replaces_existing_citation_without_touching_other_tables() {
+        let source = r#"# header comment
+[workflow]
+name = "existing"
+
+[citation]
+title = "Old title"
+doi = "10.0000/old"
+
+# keep this config comment
+[config]
+threads = 8
+
+[[rules]]
+name = "step1"
+shell = "echo hi"
+"#;
+        let citation = CitationInfo {
+            title: Some("New title".into()),
+            authors: vec![CitationAuthor::plain("Bob Jones")],
+            doi: Some("10.1234/new".into()),
+            ..CitationInfo::default()
+        };
+        let updated =
+            update_workflow_toml_with_citation(source, &citation).expect("update succeeds");
+
+        assert_eq!(
+            updated.matches("[citation]").count(),
+            1,
+            "exactly one citation table: {updated}"
+        );
+        assert!(!updated.contains("Old title"), "updated: {updated}");
+        assert!(!updated.contains("10.0000/old"), "updated: {updated}");
+        assert!(
+            updated.contains("title = \"New title\""),
+            "updated: {updated}"
+        );
+        assert!(
+            updated.contains("doi = \"10.1234/new\""),
+            "updated: {updated}"
+        );
+        assert!(
+            updated.contains("# header comment"),
+            "search header comment lost: {updated}"
+        );
+        assert!(
+            updated.contains("# keep this config comment"),
+            "config comment lost: {updated}"
+        );
+        assert!(
+            updated.contains("threads = 8"),
+            "config table lost: {updated}"
+        );
+        assert!(
+            updated.contains("name = \"step1\"") && updated.contains("shell = \"echo hi\""),
+            "rule table lost: {updated}"
+        );
+
+        let reparsed = WorkflowConfig::parse(&updated).expect("updated workflow parses");
+        assert_eq!(reparsed.workflow.name, "existing");
+        assert_eq!(
+            reparsed.citation.as_ref().and_then(|c| c.title.as_deref()),
+            Some("New title")
+        );
+        assert_eq!(
+            reparsed.citation.as_ref().and_then(|c| c.doi.as_deref()),
+            Some("10.1234/new")
+        );
+    }
+
+    #[test]
+    fn update_workflow_toml_nests_structured_authors_under_citation() {
+        let source = "[workflow]\nname = \"existing\"\n";
+        let citation = CitationInfo {
+            title: Some("Structured".into()),
+            authors: vec![CitationAuthor::Structured(StructuredAuthor {
+                family_names: Some("Doe".into()),
+                given_names: Some("Jane".into()),
+                name: None,
+                orcid: Some("https://orcid.org/0000-0002-1825-0097".into()),
+                affiliation: None,
+                email: Some("jane@example.org".into()),
+            })],
+            ..CitationInfo::default()
+        };
+        let updated =
+            update_workflow_toml_with_citation(source, &citation).expect("update succeeds");
+
+        assert!(
+            updated.contains("[[citation.authors]]"),
+            "structured authors must be nested under citation: {updated}"
+        );
+        assert!(
+            !updated.lines().any(|line| line.trim() == "[[authors]]"),
+            "authors must not leak to the document root: {updated}"
+        );
+        let reparsed = WorkflowConfig::parse(&updated).expect("updated workflow parses");
+        let reparsed_citation = reparsed.citation.expect("citation parsed");
+        assert_eq!(reparsed_citation.authors.len(), 1);
+        assert!(matches!(
+            &reparsed_citation.authors[0],
+            CitationAuthor::Structured(a) if a.family_names.as_deref() == Some("Doe")
+        ));
+    }
+
+    #[test]
+    fn update_workflow_toml_preserves_include_directives_without_inlining() {
+        let source = r#"# modular workflow
+[workflow]
+name = "modular"
+sample_pattern = "data/{sample}_R1.fastq.gz"
+
+[[include]]
+path = "modules/qc.oxoflow"
+namespace = "qc"
+
+[[rules]]
+name = "local_step"
+shell = "echo local"
+"#;
+        let citation = CitationInfo {
+            title: Some("Modular citation".into()),
+            authors: vec![CitationAuthor::plain("Alice Smith")],
+            ..CitationInfo::default()
+        };
+        let updated =
+            update_workflow_toml_with_citation(source, &citation).expect("update succeeds");
+
+        assert!(
+            updated.contains("[[include]]") && updated.contains("path = \"modules/qc.oxoflow\""),
+            "include directive must be preserved: {updated}"
+        );
+        assert!(
+            updated.contains("sample_pattern = \"data/{sample}_R1.fastq.gz\""),
+            "raw sample_pattern must be preserved: {updated}"
+        );
+        // No resolution happened, so no module rule was inlined and no derived
+        // discovery output (e.g. injected config entries) was materialized.
+        let reparsed = WorkflowConfig::parse(&updated).expect("updated workflow parses");
+        assert_eq!(reparsed.includes.len(), 1);
+        assert_eq!(reparsed.rules.len(), 1);
+        assert_eq!(reparsed.rules[0].name, "local_step");
+        assert_eq!(
+            reparsed.citation.as_ref().and_then(|c| c.title.as_deref()),
+            Some("Modular citation")
+        );
     }
 
     #[test]
