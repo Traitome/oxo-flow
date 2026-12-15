@@ -4776,6 +4776,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="[citation] — Citation Metadata">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#converting-to-and-from-citationcff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Converting to and from CITATION.cff
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7322,6 +7339,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="[citation] — Citation Metadata">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#converting-to-and-from-citationcff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Converting to and from CITATION.cff
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -13054,8 +13088,18 @@ accepted — declare the other fields when the provenance matters.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-123-1"><a id="__codelineno-123-1" name="__codelineno-123-1" href="#__codelineno-123-1"></a><span class="k">[citation]</span>
 </span><span id="__span-123-2"><a id="__codelineno-123-2" name="__codelineno-123-2" href="#__codelineno-123-2"></a><span class="n">doi</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"10.1234/test"</span>
 </span><span id="__span-123-3"><a id="__codelineno-123-3" name="__codelineno-123-3" href="#__codelineno-123-3"></a><span class="n">url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://github.com/example/test"</span>
-</span><span id="__span-123-4"><a id="__codelineno-123-4" name="__codelineno-123-4" href="#__codelineno-123-4"></a><span class="n">authors</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"Alice"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Bob"</span><span class="p">]</span>
-</span><span id="__span-123-5"><a id="__codelineno-123-5" name="__codelineno-123-5" href="#__codelineno-123-5"></a><span class="n">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"My Workflow Paper"</span>
+</span><span id="__span-123-4"><a id="__codelineno-123-4" name="__codelineno-123-4" href="#__codelineno-123-4"></a><span class="n">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"My Workflow Paper"</span>
+</span><span id="__span-123-5"><a id="__codelineno-123-5" name="__codelineno-123-5" href="#__codelineno-123-5"></a><span class="n">authors</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-123-6"><a id="__codelineno-123-6" name="__codelineno-123-6" href="#__codelineno-123-6"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">family_names</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"Doe"</span><span class="p">,</span><span class="w"> </span><span class="n">given_names</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"Jane"</span><span class="p">,</span><span class="w"> </span><span class="n">orcid</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"https://orcid.org/0000-0002-1825-0097"</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-123-7"><a id="__codelineno-123-7" name="__codelineno-123-7" href="#__codelineno-123-7"></a><span class="w">  </span><span class="s2">"Alice"</span><span class="p">,</span>
+</span><span id="__span-123-8"><a id="__codelineno-123-8" name="__codelineno-123-8" href="#__codelineno-123-8"></a><span class="p">]</span>
+</span><span id="__span-123-9"><a id="__codelineno-123-9" name="__codelineno-123-9" href="#__codelineno-123-9"></a><span class="n">repository_code</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://github.com/example/test"</span>
+</span><span id="__span-123-10"><a id="__codelineno-123-10" name="__codelineno-123-10" href="#__codelineno-123-10"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"1.0.0"</span>
+</span><span id="__span-123-11"><a id="__codelineno-123-11" name="__codelineno-123-11" href="#__codelineno-123-11"></a><span class="n">date_released</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"2026-01-15"</span>
+</span><span id="__span-123-12"><a id="__codelineno-123-12" name="__codelineno-123-12" href="#__codelineno-123-12"></a><span class="n">license</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MIT"</span>
+</span><span id="__span-123-13"><a id="__codelineno-123-13" name="__codelineno-123-13" href="#__codelineno-123-13"></a><span class="n">keywords</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"bioinformatics"</span><span class="p">,</span><span class="w"> </span><span class="s2">"pipeline"</span><span class="p">]</span>
+</span><span id="__span-123-14"><a id="__codelineno-123-14" name="__codelineno-123-14" href="#__codelineno-123-14"></a><span class="n">abstract</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"A short summary of the workflow."</span>
+</span><span id="__span-123-15"><a id="__codelineno-123-15" name="__codelineno-123-15" href="#__codelineno-123-15"></a><span class="n">type</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"software"</span>
 </span></code></pre></div>
 <p>Optional provenance metadata describing how the workflow itself should be
 cited. All fields are optional; entries round-trip through formatting and
@@ -13071,10 +13115,22 @@ validation but are not consumed by run execution.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>authors</code></td>
-<td>Array of String</td>
+<td><code>abstract</code></td>
+<td>String</td>
 <td>No</td>
-<td>Author names</td>
+<td>Short summary of the workflow (CFF <code>abstract</code>)</td>
+</tr>
+<tr>
+<td><code>authors</code></td>
+<td>Array of String or author table</td>
+<td>No</td>
+<td>Author names as plain strings, or structured tables (<code>family_names</code>, <code>given_names</code>, <code>name</code>, <code>orcid</code>, <code>affiliation</code>, <code>email</code>)</td>
+</tr>
+<tr>
+<td><code>date_released</code></td>
+<td>String</td>
+<td>No</td>
+<td>Release date, ISO 8601 (CFF <code>date-released</code>)</td>
 </tr>
 <tr>
 <td><code>doi</code></td>
@@ -13083,10 +13139,34 @@ validation but are not consumed by run execution.</p>
 <td>DOI of the associated publication</td>
 </tr>
 <tr>
+<td><code>keywords</code></td>
+<td>Array of String</td>
+<td>No</td>
+<td>Keywords describing the workflow (CFF <code>keywords</code>)</td>
+</tr>
+<tr>
+<td><code>license</code></td>
+<td>String</td>
+<td>No</td>
+<td>License identifier or expression (CFF <code>license</code>)</td>
+</tr>
+<tr>
+<td><code>repository_code</code></td>
+<td>String</td>
+<td>No</td>
+<td>Source-code repository URL (CFF <code>repository-code</code>)</td>
+</tr>
+<tr>
 <td><code>title</code></td>
 <td>String</td>
 <td>No</td>
 <td>Workflow or paper title</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td>String</td>
+<td>No</td>
+<td>Work type (CFF <code>type</code>), e.g. <code>"software"</code></td>
 </tr>
 <tr>
 <td><code>url</code></td>
@@ -13094,8 +13174,45 @@ validation but are not consumed by run execution.</p>
 <td>No</td>
 <td>Source repository or landing page URL</td>
 </tr>
+<tr>
+<td><code>version</code></td>
+<td>String</td>
+<td>No</td>
+<td>Version of the software (CFF <code>version</code>)</td>
+</tr>
 </tbody>
 </table>
+<p>Plain-string authors are preserved byte-identically by formatting. Structured
+author tables mirror CFF author fields: <code>family_names</code>, <code>given_names</code>, <code>name</code>
+(for organizations/entities), <code>orcid</code>, <code>affiliation</code>, and <code>email</code> — each
+optional.</p>
+<h3 id="converting-to-and-from-citationcff">Converting to and from <code>CITATION.cff</code><a class="headerlink" href="#converting-to-and-from-citationcff" title="Permanent link">#</a></h3>
+<p>The <code>[citation]</code> table converts to and from the Citation File Format
+(CFF 1.2.0). This covers <code>[citation]</code> only — <code>[[references]]</code> entries are not
+included.</p>
+<ul>
+<li>Export a workflow's citation as <code>CITATION.cff</code>:
+  <code>oxo-flow export workflow.oxoflow -f cff -o CITATION.cff</code> (alias format
+  <code>citation-cff</code>). Export requires <code>[citation]</code> with a <code>title</code> and at least
+  one author; <code>cff-version</code> is always <code>1.2.0</code>, <code>message</code> defaults to
+  <code>"If you use this workflow, please cite it as below."</code>, and <code>type</code> defaults
+  to <code>"software"</code>. Plain-string authors are split heuristically
+  (<code>"Family, Given"</code> or <code>"Given Family"</code>) into <code>family-names</code>/<code>given-names</code>;
+  structured authors map field-for-field.</li>
+<li>Import a <code>CITATION.cff</code> into a new minimal workflow with
+  <code>oxo-flow import CITATION.cff</code> (auto-detected from the filename, <code>.cff</code>
+  extension, or <code>cff-version:</code> content; <code>--from cff</code> or <code>--from citation-cff</code>
+  forces it), or merge it into an existing workflow with
+  <code>--into workflow.oxoflow</code> (other tables are preserved). Missing or non-1.2.0
+  <code>cff-version</code> is rejected with a clear error, as is a blank author entry.
+  Imported author fields, optional strings, and keywords are trimmed; blank
+  optional values become unset and blank keywords are dropped, so an imported
+  workflow always re-exports cleanly. Unmapped CFF fields (unknown top-level or
+  author fields) and a custom <code>message</code> are dropped with warnings (stderr, or
+  <code>warnings</code> in <code>--json</code> with <code>accepted: false</code>); export always uses the
+  default <code>message</code>. See <a href="../../commands/import/">import</a> and
+  <a href="../../commands/export/">export</a>.</li>
+</ul>
 <h2 id="ai-ai-companion-settings"><code>[ai]</code> — AI Companion Settings<a class="headerlink" href="#ai-ai-companion-settings" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-124-1"><a id="__codelineno-124-1" name="__codelineno-124-1" href="#__codelineno-124-1"></a><span class="k">[ai]</span>
 </span><span id="__span-124-2"><a id="__codelineno-124-2" name="__codelineno-124-2" href="#__codelineno-124-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">              </span><span class="c1"># one-line activation: all AI commands auto-detect</span>

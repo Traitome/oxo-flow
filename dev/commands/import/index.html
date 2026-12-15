@@ -2469,6 +2469,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Description">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#citationcff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CITATION.cff
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4352,6 +4369,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Description">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#citationcff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CITATION.cff
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4489,7 +4523,8 @@
 <p><strong>Migrating a whole pipeline? Start here:</strong> <a href="../../how-to/migrate-from-nextflow-snakemake/">Migrating from Nextflow or Snakemake</a> walks the decision tree, the gate sequence, and the fidelity checklist. This page is the command reference.</p>
 </blockquote>
 <p>Transpile a <strong>supported deterministic subset</strong> of Nextflow DSL2 or Snakemake
-into a native <code>.oxoflow</code> workflow.</p>
+into a native <code>.oxoflow</code> workflow, or import a <code>CITATION.cff</code> file into the
+workflow <code>[citation]</code> table.</p>
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow import [OPTIONS] &lt;SOURCE&gt;
 </span></code></pre></div>
@@ -4503,6 +4538,27 @@ a semantic directive, or writes a workflow it could not translate.</p>
 <p>Before returning, the generated TOML is parsed and statically validated by the
 engine (<code>WorkflowConfig::parse</code> + <code>validate_format</code>). If the emitter ever
 produces an unrunnable workflow, the import fails and no output file is written.</p>
+<h3 id="citationcff">CITATION.cff<a class="headerlink" href="#citationcff" title="Permanent link">#</a></h3>
+<p><code>oxo-flow import CITATION.cff</code> imports the <code>[citation]</code> table from a Citation
+File Format file (CFF 1.2.0). Without <code>--into</code>, it emits a minimal workflow
+(<code>[workflow]</code> name/version plus <code>[citation]</code>); with <code>--into workflow.oxoflow</code>,
+the citation replaces the existing <code>[citation]</code> table while every other table
+is preserved. <code>--from citation-cff</code> is accepted as an alias for <code>--from cff</code>.
+<code>[[references]]</code> is not populated from CFF. A missing or non-1.2.0
+<code>cff-version</code> is rejected with a clear error. See
+<a href="../../reference/workflow-format/#citation--citation-metadata">citation metadata</a>.</p>
+<p>Imported CFF values are normalized so the emitted workflow can always be
+re-exported: author fields and optional strings (<code>doi</code>, <code>url</code>,
+<code>repository-code</code>, <code>version</code>, <code>date-released</code>, <code>license</code>, <code>abstract</code>, <code>type</code>)
+are trimmed, blank optional values become unset, and blank <code>keywords</code> entries
+are dropped. A blank plain author or a structured author whose fields are all
+blank is rejected with a clear error.</p>
+<p>CFF fields that are not represented in <code>[citation]</code> are not stored. Unknown
+top-level fields (for example <code>identifiers</code> or <code>preferred-citation</code>), unknown
+structured-author fields (for example <code>alias</code> or <code>post-code</code>), and a custom
+<code>message</code> each produce a warning on stderr in the human path and an entry in
+<code>warnings</code> in <code>--json</code> (so <code>accepted</code> is <code>false</code>); exporting afterwards uses
+the default CFF <code>message</code> and omits the unmapped fields.</p>
 <h2 id="what-is-translated">What is translated<a class="headerlink" href="#what-is-translated" title="Permanent link">#</a></h2>
 <h3 id="nextflow-dsl2">Nextflow DSL2<a class="headerlink" href="#nextflow-dsl2" title="Permanent link">#</a></h3>
 <table>
@@ -4812,7 +4868,9 @@ practices, and <code>dry-run</code> previews the resolved commands and missing i
 None of them executes a tool or proves scientific equivalence — see
 <a href="../../how-to/migrate-from-nextflow-snakemake/">Migrating from Nextflow or Snakemake</a>
 for the full checklist.</p>
-<p>When <code>--from</code> is omitted, <code>oxo-flow import</code> auto-detects the source format from
+<p>When <code>--from</code> is omitted, <code>oxo-flow import</code> auto-detects the source format. A
+file named <code>CITATION.cff</code>, any <code>*.cff</code> file, or content containing a
+<code>cff-version:</code> line is treated as CFF; otherwise the format is detected from
 the file extension (<code>.nf</code> for Nextflow, <code>Snakefile</code> or <code>.smk</code> for Snakemake) or
 through content inspection.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
@@ -4826,11 +4884,15 @@ through content inspection.</p>
 <tbody>
 <tr>
 <td><code>&lt;SOURCE&gt;</code></td>
-<td>Path to the Nextflow (<code>.nf</code>) or Snakemake (<code>Snakefile</code>, <code>.smk</code>) source file</td>
+<td>Path to the Nextflow (<code>.nf</code>), Snakemake (<code>Snakefile</code>, <code>.smk</code>), or <code>CITATION.cff</code> source file</td>
 </tr>
 <tr>
 <td><code>--from &lt;FORMAT&gt;</code></td>
-<td>Explicit source format: <code>nextflow</code> or <code>snakemake</code> (auto-detected if omitted)</td>
+<td>Explicit source format: <code>nextflow</code>/<code>nf</code>, <code>snakemake</code>/<code>smk</code>, or <code>cff</code>/<code>citation-cff</code> (auto-detected if omitted)</td>
+</tr>
+<tr>
+<td><code>--into &lt;WORKFLOW&gt;</code></td>
+<td>Merge the imported <code>[citation]</code> table into an existing <code>.oxoflow</code> workflow (CFF import only)</td>
 </tr>
 <tr>
 <td><code>-o, --output &lt;OUTPUT&gt;</code></td>
@@ -4901,6 +4963,9 @@ value) exit 2.</p>
 <p>Emit a machine-readable translation verdict instead of raw TOML:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>oxo-flow<span class="w"> </span>import<span class="w"> </span>Snakefile<span class="w"> </span>--json
 </span></code></pre></div>
+<p>Import a <code>CITATION.cff</code> into an existing workflow:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>oxo-flow<span class="w"> </span>import<span class="w"> </span>CITATION.cff<span class="w"> </span>--into<span class="w"> </span>workflow.oxoflow<span class="w"> </span>-o<span class="w"> </span>updated.oxoflow
+</span></code></pre></div>
 <h2 id="json-output">JSON output<a class="headerlink" href="#json-output" title="Permanent link">#</a></h2>
 <p><code>--json</code> emits one JSON document on stdout describing the translation, so CI and
 tooling can assert what was accepted and what was lost without parsing colored
@@ -4926,11 +4991,11 @@ document is still emitted.</p>
 </tr>
 <tr>
 <td><code>format</code></td>
-<td>Detected or requested source format: <code>nextflow</code> or <code>snakemake</code></td>
+<td>Detected or requested source format: <code>nextflow</code>, <code>snakemake</code>, or <code>cff</code></td>
 </tr>
 <tr>
 <td><code>accepted</code></td>
-<td><code>true</code> when no translation warnings were produced; <code>false</code> when a source construct was not mapped faithfully</td>
+<td><code>true</code> when no translation warnings were produced; <code>false</code> when a source construct was not mapped faithfully (including unmapped CFF fields or a non-default CFF <code>message</code>)</td>
 </tr>
 <tr>
 <td><code>warnings</code></td>
@@ -4942,18 +5007,18 @@ document is still emitted.</p>
 </tr>
 </tbody>
 </table>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"tool"</span><span class="p">:</span><span class="w"> </span><span class="s2">"oxo-flow import"</span><span class="p">,</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Snakefile"</span><span class="p">,</span>
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="s2">"snakemake"</span><span class="p">,</span>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">  </span><span class="nt">"accepted"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">    </span><span class="p">{</span>
-</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"line 7: `benchmark:` becomes a declared path, but oxo-flow does not auto-populate benchmark files — the rule's command must write it"</span>
-</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">    </span><span class="p">}</span>
-</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">  </span><span class="p">],</span>
-</span><span id="__span-7-11"><a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">  </span><span class="nt">"toml"</span><span class="p">:</span><span class="w"> </span><span class="s2">"[workflow]\nname = \"bwa_mem_pipeline\"\n..."</span>
-</span><span id="__span-7-12"><a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">"tool"</span><span class="p">:</span><span class="w"> </span><span class="s2">"oxo-flow import"</span><span class="p">,</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Snakefile"</span><span class="p">,</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="s2">"snakemake"</span><span class="p">,</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">  </span><span class="nt">"accepted"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"line 7: `benchmark:` becomes a declared path, but oxo-flow does not auto-populate benchmark files — the rule's command must write it"</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">  </span><span class="nt">"toml"</span><span class="p">:</span><span class="w"> </span><span class="s2">"[workflow]\nname = \"bwa_mem_pipeline\"\n..."</span>
+</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="p">}</span>
 </span></code></pre></div>
 <blockquote>
 <p><strong>Next:</strong> <a href="../../how-to/migrate-from-nextflow-snakemake/">Migrating a whole pipeline from Nextflow or Snakemake</a></p>
