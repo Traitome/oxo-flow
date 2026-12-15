@@ -336,6 +336,7 @@ fn backend_driver_executes_reentry_rounds() {
                             dir.path(),
                             &EnvironmentResolver::new(),
                             &values,
+                            None,
                             new_names,
                             &[],
                         )

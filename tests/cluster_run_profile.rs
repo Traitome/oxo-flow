@@ -1675,9 +1675,10 @@ fn run_profile_reference_rebuild_invalidates_and_resubmits_consumers() {
 }
 
 /// Issue #1581: runtime `output_pattern` fan-out on the cluster path.
-/// The producer runs, its emitted files populate the pattern domain, and
-/// the discovered consumer instances are merged into the live plan and
-/// submitted in the same cluster run.
+/// Two producer instances (a `{sample}` fan-out, the #1581 live shape) run,
+/// their emitted files populate one union pattern domain, and the discovered
+/// consumer instances are merged into the live plan and submitted in the
+/// same cluster run — only after every producer instance completes.
 #[test]
 fn run_profile_output_pattern_submits_discovered_consumers() {
     let dir = tempfile::tempdir().unwrap();
@@ -1686,15 +1687,19 @@ fn run_profile_output_pattern_submits_discovered_consumers() {
 [workflow]
 name = "cluster-output-pattern"
 
+[[sample_groups]]
+name = "samples"
+samples = ["S1", "S2"]
+
 [[rules]]
 name = "split"
-output_pattern = "results/chunks/{i}.txt"
-shell = "mkdir -p results/chunks && for i in 1 2 3; do echo part-$i > results/chunks/$i.txt; done"
+output_pattern = "results/chunks/{sample}_{part}.txt"
+shell = "mkdir -p results/chunks && echo part-A > results/chunks/{sample}_p1.txt && echo part-B > results/chunks/{sample}_p2.txt"
 
 [[rules]]
 name = "collect"
-input = ["results/chunks/{i}.txt"]
-output = ["results/merged/{i}.txt"]
+input = ["results/chunks/{sample}_{part}.txt"]
+output = ["results/merged/{sample}_{part}.txt"]
 shell = "mkdir -p results/merged && cat {input} > {output}"
 "#;
     std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
@@ -1721,29 +1726,117 @@ poll_interval = "200ms"
     submitted.sort();
     assert_eq!(
         submitted,
-        vec!["collect_1", "collect_2", "collect_3", "split"],
+        vec![
+            "collect_S1_p1",
+            "collect_S1_p2",
+            "collect_S2_p1",
+            "collect_S2_p2",
+            "split_samples_S1",
+            "split_samples_S2",
+        ],
         "discovered consumer instances must be submitted:\n{stderr}"
     );
-    for i in 1..=3 {
-        assert!(
-            root.join(format!("results/merged/{i}.txt")).exists(),
-            "missing consumer output {i}:\n{stderr}"
-        );
+    for sample in ["S1", "S2"] {
+        for part in ["p1", "p2"] {
+            assert!(
+                root.join(format!("results/merged/{sample}_{part}.txt"))
+                    .exists(),
+                "missing consumer output {sample}_{part}:\n{stderr}"
+            );
+        }
     }
 
-    // Consumers were submitted only after the producer completed.
+    // Consumers were submitted only after every producer instance completed.
     let events = std::fs::read_to_string(root.join(".oxo-flow/runs/latest/events.jsonl")).unwrap();
     let lines: Vec<&str> = events.lines().collect();
-    let split_done = lines
+    let last_split_done = lines
         .iter()
-        .position(|l| l.contains("COMPLETED") && l.contains("split"))
+        .rposition(|l| l.contains("COMPLETED") && l.contains("split_"))
         .expect("producer completion event");
     let first_consumer = lines
         .iter()
         .position(|l| l.contains("SUBMITTED") && l.contains("collect_"))
         .expect("consumer submission event");
     assert!(
-        first_consumer > split_done,
-        "consumers must be submitted after the producer completes"
+        first_consumer > last_split_done,
+        "consumers must be submitted after all producer instances complete"
     );
+}
+
+/// Issue #1588: runtime-discovered `output_pattern` consumers on the cluster
+/// path must receive the same `[engine] tmp_dir` exports as every rule in the
+/// initial plan. The cluster job script starts from the scheduler's clean
+/// environment, so the consumer's submitted `job.sh` must export
+/// `TMPDIR`/`TMP`/`TEMP` pointing at the resolved scratch directory, not
+/// only the producer's script.
+#[test]
+fn run_profile_output_pattern_discovered_consumer_gets_tmp_dir_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let scratch = root.join("scratch");
+    let workflow = r#"
+[workflow]
+name = "cluster-output-pattern-tmpdir"
+
+[engine]
+tmp_dir = "scratch"
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{i}.txt"
+shell = "mkdir -p results/chunks && for i in 1 2; do echo part-$i > results/chunks/$i.txt; done"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{i}.txt"]
+output = ["results/merged/{i}.txt"]
+shell = "mkdir -p results/merged && cat {input} > {output}"
+"#;
+    std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
+    let profiles = root.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("slurm.toml"), CLUSTER_PROFILE).unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster run failed:\n{stderr}");
+
+    let mut submitted = submitted_rules(root);
+    submitted.sort();
+    assert_eq!(
+        submitted,
+        vec!["collect_1", "collect_2", "split"],
+        "discovered consumer instances must be submitted:\n{stderr}"
+    );
+
+    // The resolved scratch dir is the workflow-dir-anchored `scratch`.
+    let resolved = std::fs::canonicalize(&scratch).unwrap_or(scratch.clone());
+    let exports = format!(
+        "export TMPDIR='{p}' TMP='{p}' TEMP='{p}' && ",
+        p = resolved.display()
+    );
+    let jobs = root.join(".oxo-flow/runs/latest/jobs");
+    // The producer is a single job: its submitted script carries the command
+    // inline. The two discovered consumers are grouped into one scheduler
+    // array whose per-index command files carry each element's command
+    // (`jobs/collect/chunk-1/cmd.{1,2}.sh`).
+    let split_script = std::fs::read_to_string(jobs.join("split/job.sh")).unwrap();
+    // job.sh embeds the command inside `bash -c '...'`, which escapes each
+    // single quote as `'\''`; assert the exports and the resolved path count
+    // rather than the literal quoted string.
+    let resolved_text = resolved.to_string_lossy();
+    assert!(
+        split_script.contains("export TMPDIR=")
+            && split_script.matches(resolved_text.as_ref()).count() >= 3,
+        "producer split job.sh must export TMPDIR/TMP/TEMP:\n{split_script}"
+    );
+    for index in [1, 2] {
+        let cmd = std::fs::read_to_string(jobs.join(format!("collect/chunk-1/cmd.{index}.sh")))
+            .unwrap_or_else(|err| panic!("no collect cmd.{index}.sh: {err}"));
+        assert!(
+            cmd.contains(&exports),
+            "discovered consumer collect cmd.{index}.sh must export TMPDIR/TMP/TEMP (issue #1588):\n{cmd}"
+        );
+    }
 }
