@@ -192,8 +192,9 @@ A progress bar shows execution progress with:
 ### Module-grouped output
 
 Workflows composed from `[[include]]` modules group the plan listing and the
-`--keep-going` failure summary under module headers, so a composed pipeline
-reads as module → rule instead of one long flat list:
+failure summary (both the `--keep-going` completion summary and the
+fail-fast abort summary) under module headers, so a composed pipeline reads
+as module → rule instead of one long flat list:
 
 ```
 DAG: 6 rules in dependency order

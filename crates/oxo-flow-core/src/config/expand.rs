@@ -3060,18 +3060,28 @@ impl WorkflowConfig {
             .map(|c| self.output_pattern_producer_of(&c.name))
             .collect();
         let pending = std::mem::take(&mut self.pending_output_pattern);
+        let mut queue: std::collections::VecDeque<(Rule, Option<String>)> =
+            pending.into_iter().zip(producers).collect();
         let mut new_names = Vec::new();
         let mut still_pending = Vec::new();
         // Loop-invariant across every consumer below: the compiled
         // constraint regexes and the config snapshot (mirrors
-        // `self.config`, which this method never mutates).
-        let compiled_constraints = self.compiled_wildcard_constraints()?;
+        // `self.config`, which this method never mutates). A failure here
+        // must put the pending set back intact so a failed producer's
+        // deferred consumers remain attributable (`pending_output_pattern_consumers_of`).
+        let compiled_constraints = match self.compiled_wildcard_constraints() {
+            Ok(c) => c,
+            Err(e) => {
+                self.pending_output_pattern = queue.into_iter().map(|(c, _)| c).collect();
+                return Err(e);
+            }
+        };
         let config_values: HashMap<String, toml::Value> = self
             .config
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        for (consumer, producer) in pending.into_iter().zip(producers) {
+        while let Some((consumer, producer)) = queue.pop_front() {
             let Some(producer) = producer else {
                 // Not attached to any producer (defensive): keep pending.
                 still_pending.push(consumer);
@@ -3132,17 +3142,27 @@ impl WorkflowConfig {
             let own_table_refs: Vec<&ValueGroup> = own_tables.iter().collect();
             // Plan-time parity: constraint-filter the projected combos
             // exactly as the values fan-out branches do.
-            let own_combos: Vec<crate::wildcard::WildcardValues> = self
-                .cartesian_value_combos(&own_table_refs)?
-                .into_iter()
-                .filter(|combo| {
-                    crate::wildcard::validate_wildcard_constraints_compiled(
-                        combo,
-                        &compiled_constraints,
-                    )
-                    .is_ok()
-                })
-                .collect();
+            let own_combos: Vec<crate::wildcard::WildcardValues> =
+                match self.cartesian_value_combos(&own_table_refs) {
+                    Ok(combos) => combos
+                        .into_iter()
+                        .filter(|combo| {
+                            crate::wildcard::validate_wildcard_constraints_compiled(
+                                combo,
+                                &compiled_constraints,
+                            )
+                            .is_ok()
+                        })
+                        .collect(),
+                    Err(e) => {
+                        self.restore_pending_output_pattern_consumers(
+                            still_pending,
+                            queue,
+                            Some(consumer),
+                        );
+                        return Err(e);
+                    }
+                };
             // Values-major nesting mirrors the plan-time fan-out branches.
             for own in &own_combos {
                 for combo in &sorted {
@@ -3189,14 +3209,23 @@ impl WorkflowConfig {
                     // carried by the producer combo names the instance with
                     // the combo's value, a projected one with its own.
                     let own_suffix = value_instance_suffix(&merged, &own_table_refs);
-                    if let Some(name) = self.instantiate_output_pattern_consumer(
+                    match self.instantiate_output_pattern_consumer(
                         &consumer,
                         &merged,
                         &own_suffix,
                         &pattern_wildcards,
                         baked_when,
-                    )? {
-                        new_names.push(name);
+                    ) {
+                        Ok(Some(name)) => new_names.push(name),
+                        Ok(None) => {}
+                        Err(e) => {
+                            self.restore_pending_output_pattern_consumers(
+                                still_pending,
+                                queue,
+                                Some(consumer),
+                            );
+                            return Err(e);
+                        }
                     }
                 }
             }
@@ -3213,6 +3242,26 @@ impl WorkflowConfig {
         // noise against this pass's O(P×N×I).
         self.rebuild_rule_index();
         Ok(new_names)
+    }
+
+    /// Restore pending consumers after a failed expansion pass so a
+    /// producer's deferred consumers stay attributable. Preserves original
+    /// order: previously kept entries, the current consumer, then the
+    /// unprocessed tail; refreshes the name index because the pass may
+    /// already have pushed partially expanded instances.
+    fn restore_pending_output_pattern_consumers(
+        &mut self,
+        still_pending: Vec<Rule>,
+        queue: std::collections::VecDeque<(Rule, Option<String>)>,
+        current: Option<Rule>,
+    ) {
+        let mut restored = still_pending;
+        if let Some(consumer) = current {
+            restored.push(consumer);
+        }
+        restored.extend(queue.into_iter().map(|(consumer, _)| consumer));
+        self.pending_output_pattern = restored;
+        self.rebuild_rule_index();
     }
 
     /// The instance name for one (own-values × producer-domain) combo:

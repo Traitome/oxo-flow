@@ -494,6 +494,9 @@ pub(crate) async fn handle_run_failure_abort(
             tracing::warn!(error = %e, "failed to write the final checkpoint save on abort");
         }
     }
+    let failures = ctx.failures.lock().await.clone();
+    let blocked = ctx.blocked.lock().await.clone();
+    narrate_failure_summary(&failures, &blocked, &ctx.config.module_rules, ctx.run_log);
     let ck = ctx.checkpoint.lock().await;
     ctx.json_summary.emit(
         "failed",

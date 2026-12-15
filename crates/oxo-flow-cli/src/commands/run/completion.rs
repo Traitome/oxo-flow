@@ -214,7 +214,7 @@ pub(crate) struct CompletionContext<'a> {
 /// differentiate the two shapes — `✗ <name> — <reason>` vs
 /// `⊘ <name> — depends on '<dep>'` — while the module-group scaffolding and
 /// the flat fallback stay identical.
-fn list_rules_by_module(
+pub(crate) fn list_rules_by_module(
     entries: &[(String, String)],
     module_rules: &HashMap<String, Vec<String>>,
     run_log: &SharedRunLog,
@@ -260,6 +260,43 @@ fn list_rules_by_module(
                 );
             }
         }
+    }
+}
+
+/// Print the failed and blocked rules listing shared by the keep-going
+/// completion summary and the fail-fast abort summary (issue #1588 defect 4).
+/// The abort path must surface the same document so failure attribution
+/// entries (`not instantiated — output_pattern producer 'X' failed`) reach
+/// the operator on both paths.
+pub(crate) fn narrate_failure_summary(
+    failures: &[(String, String)],
+    blocked: &[(String, String)],
+    module_rules: &HashMap<String, Vec<String>>,
+    run_log: &SharedRunLog,
+) {
+    if !failures.is_empty() {
+        progress_narrate(format_args!("\n{}", "Failed rules:".bold().red()), run_log);
+        list_rules_by_module(
+            failures,
+            module_rules,
+            run_log,
+            ("✗", &|reason: &str| reason.to_string()),
+        );
+    }
+
+    // Blocked rules did not run and produced no outputs. Listing them keeps the
+    // fallout of a failure visible without disguising it as a genuine failure.
+    if !blocked.is_empty() {
+        progress_narrate(
+            format_args!("\n{}", "Blocked rules (did not run):".bold().yellow()),
+            run_log,
+        );
+        list_rules_by_module(
+            blocked,
+            module_rules,
+            run_log,
+            ("⊘", &|dep: &str| format!("depends on '{dep}'")),
+        );
     }
 }
 
@@ -385,33 +422,12 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
     // Issue #887: with modules, failures and blocked rules group under the
     // same module headers as the plan listing; the flat per-line shapes are
     // unchanged (web SSE / report tooling parse these lines).
-    if !ctx.failures.is_empty() {
-        progress_narrate(
-            format_args!("\n{}", "Failed rules:".bold().red()),
-            ctx.run_log,
-        );
-        list_rules_by_module(
-            ctx.failures,
-            &ctx.config.module_rules,
-            ctx.run_log,
-            ("✗", &|reason: &str| reason.to_string()),
-        );
-    }
-
-    // Blocked rules did not run and produced no outputs. Listing them keeps the
-    // fallout of a failure visible without disguising it as a genuine failure.
-    if !ctx.blocked.is_empty() {
-        progress_narrate(
-            format_args!("\n{}", "Blocked rules (did not run):".bold().yellow()),
-            ctx.run_log,
-        );
-        list_rules_by_module(
-            ctx.blocked,
-            &ctx.config.module_rules,
-            ctx.run_log,
-            ("⊘", &|dep: &str| format!("depends on '{dep}'")),
-        );
-    }
+    narrate_failure_summary(
+        ctx.failures,
+        ctx.blocked,
+        &ctx.config.module_rules,
+        ctx.run_log,
+    );
 
     // Verify output files exist for completed rules
     if ctx.success_count > 0 {

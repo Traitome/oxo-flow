@@ -10782,6 +10782,25 @@ fn output_pattern_consumer_colliding_sanitized_names_is_an_error() {
         message.contains("collect_A_1"),
         "names the colliding instance: {message}"
     );
+    // A failed expansion must restore the pending consumer set, otherwise
+    // a producer whose discovery scan fails loses its attributed consumers
+    // (`pending_output_pattern_consumers_of` reads this field).
+    assert_eq!(
+        config.pending_output_pattern_consumers_of("split"),
+        vec!["collect".to_string()],
+        "failed expansion must keep deferred consumers attributable"
+    );
+    // The restored set is retryable and stays attributable after a second
+    // failure (the partially expanded instance must not corrupt the index).
+    let err2 = config
+        .expand_output_pattern_consumers()
+        .expect_err("collision must remain an error on retry");
+    assert!(err2.to_string().contains("collect_A_1"));
+    assert_eq!(
+        config.pending_output_pattern_consumers_of("split"),
+        vec!["collect".to_string()],
+        "pending consumers stay attributable after repeated failure"
+    );
 }
 
 #[test]

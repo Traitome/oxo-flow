@@ -1305,7 +1305,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         let Some(join_result) = join_result else {
             continue;
         };
-        let (completed_rule, status, record) = match join_result {
+        let (completed_rule, mut status, record) = match join_result {
             // Reaped: drop the id→rule link so a later signal teardown
             // cannot record this rule Failed. (Only the panic branch
             // used to remove the entry — every success or rule-level
@@ -1469,6 +1469,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             )
             .await;
             sched.mark_completed(record);
+            // The synthetic Failed record must drive the same run-level
+            // failure handling as a process failure: attribution, fail-fast
+            // abort and transitive propagation all gate on `status`.
+            status = oxo_flow_core::executor::JobStatus::Failed;
         }
 
         // ── Runtime-discovered output_pattern processing (issue #227 item 5) ─
@@ -1511,6 +1515,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             )
             .await;
             sched.mark_completed(record);
+            // Discovery-scan failure is a rule failure on the cluster path
+            // too (settle hook emits a synthetic FAILED record and runs the
+            // required-failure cancel/keep-going contract); mirror it here.
+            status = oxo_flow_core::executor::JobStatus::Failed;
         }
 
         // Failure attribution for output_pattern producers (issue #227
