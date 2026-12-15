@@ -8656,7 +8656,7 @@ section can render inline SVG charts from declared metrics).</p>
 <td><code>log</code></td>
 <td>String</td>
 <td>No</td>
-<td>Log file path for the rule's log. The engine creates its parent directory, expands <code>{config.x}</code>/wildcards in the path, and wires the <code>{log}</code> placeholder in the shell (rendered workdir-relative; absolute under <code>scratch = true</code>) — but <strong>populating the file is the rule's job</strong>, typically via <code>2&gt; {log}</code> in the shell, so it carries content only when the tool writes to stderr (the captured stdout/stderr tails live in the checkpoint's <code>rule_runs</code> regardless). A tool that self-logs to its own location leaves the declared log empty; that never means diagnostics were lost, and a succeeded rule whose declared log <em>and</em> both captured tails are all empty earns one Info hint that the tool likely self-logs</td>
+<td>Log file path for the rule's log. The engine creates its parent directory (on local runs and on cluster scripts, per rule instance after wildcard/config expansion), expands <code>{config.x}</code>/wildcards in the path, and wires the <code>{log}</code> placeholder in the shell (rendered workdir-relative; absolute under <code>scratch = true</code>) — but <strong>populating the file is the rule's job</strong>, typically via <code>2&gt; {log}</code> in the shell, so it carries content only when the tool writes to stderr (the captured stdout/stderr tails live in the checkpoint's <code>rule_runs</code> regardless). A tool that self-logs to its own location leaves the declared log empty; that never means diagnostics were lost, and a succeeded rule whose declared log <em>and</em> both captured tails are all empty earns one Info hint that the tool likely self-logs</td>
 </tr>
 <tr>
 <td><code>group</code></td>
@@ -10543,7 +10543,7 @@ any expansion or execution.</p>
 </tr>
 <tr>
 <td><code>{log}</code></td>
-<td>Path of the rule's <code>log</code> field (every instance wildcard — <code>{sample}</code>, <code>{pair_id}</code>, <code>{assembler}</code> … — and <code>{config.x}</code> are expanded per instance; the parent directory is created automatically)</td>
+<td>Path of the rule's <code>log</code> field (every instance wildcard — <code>{sample}</code>, <code>{pair_id}</code>, <code>{assembler}</code> … — and <code>{config.x}</code> are expanded per instance; the parent directory is created automatically on local and cluster backends)</td>
 </tr>
 <tr>
 <td><code>{config.*}</code></td>

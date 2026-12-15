@@ -5363,7 +5363,12 @@ substituted when <code>apptainer</code> is absent.</p>
 <code>-wd</code> / <code>-cwd</code>): without it SLURM starts a job in the submission
 directory, PBS in <code>$HOME</code>, and SGE in a queue-configured directory, so a
 rule's relative output paths would silently land outside the run
-directory. The examples below show the pin for each backend.</p>
+directory. When a rule declares a <code>log</code> path, each instance's script also
+runs <code>mkdir -p</code> for the expanded log file's parent directory (for example
+<code>mkdir -p 'logs/samtools'</code>) before the rule command, matching the local
+executor — so nested <code>{log}</code> paths work without a manual pre-create on the
+submit host. Rules without a <code>log</code> path keep the unchanged script body.
+The examples below show the pin for each backend.</p>
 <hr />
 <h2 id="pbs-example">PBS Example<a class="headerlink" href="#pbs-example" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="ch">#!/bin/bash</span>
