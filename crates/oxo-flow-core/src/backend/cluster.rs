@@ -359,6 +359,78 @@ pub fn parse_status_line(
     }
 }
 
+/// Upper bound on how many element ids one Slurm grouped queue row
+/// (`{base}_[{spec}]`) may expand to. Matches the driver's default
+/// `max_array_size`; a larger or degenerate spec is left unexpanded so a
+/// malformed line can never allocate an unbounded list.
+const SLURM_ARRAY_EXPANSION_LIMIT: usize = 1001;
+
+/// Expand a Slurm grouped array-job id like `131095_[1-2]` or
+/// `131095_[1-2,5]` into the per-element ids the driver tracks
+/// (`131095_1`, `131095_2`, `131095_5`).
+///
+/// Slurm's `squeue -o "%i|%T"` prints a PENDING array (or an array whose
+/// elements share a state) as one grouped row whose id carries the index
+/// spec in brackets — never the bare `{base}_{index}` handles the driver
+/// polls. Without expansion those rows match no in-flight element, so the
+/// elements look absent from the queue and the blind-settlement guard
+/// eventually marks still-PENDING jobs FAILED (issue #1595).
+///
+/// Returns `None` for anything that is not a well-formed grouped id: plain
+/// ids and element ids pass through unchanged, and a malformed or
+/// over-limit spec stays verbatim for the caller to use as-is.
+pub fn expand_slurm_array_id(id: &str) -> Option<Vec<String>> {
+    let (base, rest) = id.rsplit_once("_[")?;
+    let spec = rest.strip_suffix(']')?;
+    if base.is_empty() || spec.is_empty() {
+        return None;
+    }
+    let mut indices: Vec<u32> = Vec::new();
+    for part in spec.split(',') {
+        let (range, step) = match part.split_once(':') {
+            Some((range, step)) => {
+                let step: u32 = step.parse().ok()?;
+                if step == 0 {
+                    return None;
+                }
+                (range, step)
+            }
+            None => (part, 1),
+        };
+        let (start, end) = match range.split_once('-') {
+            Some((start, end)) => {
+                let start: u32 = start.parse().ok()?;
+                let end: u32 = end.parse().ok()?;
+                if end < start {
+                    return None;
+                }
+                (start, end)
+            }
+            None => {
+                let index: u32 = range.parse().ok()?;
+                (index, index)
+            }
+        };
+        let mut index = start;
+        loop {
+            indices.push(index);
+            if indices.len() > SLURM_ARRAY_EXPANSION_LIMIT {
+                return None;
+            }
+            match index.checked_add(step) {
+                Some(next) if next <= end => index = next,
+                _ => break,
+            }
+        }
+    }
+    Some(
+        indices
+            .into_iter()
+            .map(|index| format!("{base}_{index}"))
+            .collect(),
+    )
+}
+
 /// Split a Kubernetes array-element handle (`{jobName}_{ordinal}`) into the
 /// base Job name and the ZERO-based completion index it names.
 ///
@@ -872,10 +944,21 @@ pub fn status_report(
     }
     let mut found: HashMap<String, BackendJobStatus> = HashMap::new();
     for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if let Some((id, status)) = parse_status_line(backend, line)
-            && job_ids.contains(&id)
-        {
-            found.insert(id, status);
+        if let Some((id, status)) = parse_status_line(backend, line) {
+            if matches!(backend, ClusterBackend::Slurm)
+                && let Some(elements) = expand_slurm_array_id(&id)
+            {
+                // A grouped pending array row (`131095_[1-2]`) answers for
+                // every requested element id it covers (issue #1595).
+                for element in elements {
+                    if job_ids.contains(&element) {
+                        found.insert(element, status);
+                    }
+                }
+            }
+            if job_ids.contains(&id) {
+                found.insert(id, status);
+            }
         }
     }
     // SGE's `qstat -j` splits an answer across two lines — the number and
@@ -1577,6 +1660,19 @@ impl super::ExecutorBackend for ClusterExecutor {
                     .filter(|l| !l.is_empty())
                 {
                     if let Some((id, st)) = parse_status_line(&self.backend, line) {
+                        // Slurm merges a pending array (or one whose elements
+                        // share a state) into one grouped row like
+                        // `131095_[1-2]`. The driver polls element ids
+                        // (`131095_1`), so expand the grouped id into them —
+                        // otherwise the elements never match and blind
+                        // settlement fails them while they are still queued
+                        // (issue #1595). The raw id is kept too for any
+                        // caller that asks for the grouped handle verbatim.
+                        if let Some(elements) = expand_slurm_array_id(&id) {
+                            for element in elements {
+                                statuses.insert(element, st);
+                            }
+                        }
                         statuses.insert(id, st);
                     }
                 }
@@ -3242,6 +3338,60 @@ mod tests {
     }
 
     #[test]
+    fn expand_slurm_array_id_maps_grouped_rows_to_elements() {
+        // Issue #1595: squeue reports a pending array as one grouped row.
+        assert_eq!(
+            expand_slurm_array_id("131095_[1-2]").unwrap(),
+            vec!["131095_1".to_string(), "131095_2".to_string()]
+        );
+        assert_eq!(
+            expand_slurm_array_id("131095_[1-2,5]").unwrap(),
+            vec![
+                "131095_1".to_string(),
+                "131095_2".to_string(),
+                "131095_5".to_string()
+            ]
+        );
+        assert_eq!(
+            expand_slurm_array_id("131095_[3]").unwrap(),
+            vec!["131095_3".to_string()]
+        );
+        assert_eq!(
+            expand_slurm_array_id("131095_[1-5:2]").unwrap(),
+            vec![
+                "131095_1".to_string(),
+                "131095_3".to_string(),
+                "131095_5".to_string()
+            ]
+        );
+        assert_eq!(expand_slurm_array_id("131095_1"), None, "plain element id");
+        assert_eq!(expand_slurm_array_id("131095"), None, "plain job id");
+        assert_eq!(expand_slurm_array_id("131095_[2-1]"), None, "descending");
+        assert_eq!(expand_slurm_array_id("131095_[1:x]"), None, "bad step");
+        assert_eq!(expand_slurm_array_id("131095_[1-999999]"), None, "too big");
+        assert_eq!(expand_slurm_array_id("131095_[1-"), None, "unclosed");
+    }
+
+    #[test]
+    fn status_report_expands_grouped_slurm_pending_rows() {
+        // squeue prints `131095_[1-2]|PENDING`; asking for the element ids
+        // must resolve them to Pending, not Unknown (issue #1595).
+        let squeue = "131095_[1-2]|PENDING\n";
+        assert_eq!(
+            status_report(
+                &ClusterBackend::Slurm,
+                &["131095_1".into(), "131095_2".into(), "131095_3".into()],
+                squeue
+            ),
+            vec![
+                ("131095_1".to_string(), BackendJobStatus::Pending),
+                ("131095_2".to_string(), BackendJobStatus::Pending),
+                ("131095_3".to_string(), BackendJobStatus::Unknown),
+            ]
+        );
+    }
+
+    #[test]
     fn parse_status_line_pbs() {
         // "Job id  Name  User  Time Use S Queue"
         let line = "777.queue   align.sh   me   0:00:00   R   batch";
@@ -3585,6 +3735,32 @@ mod tests {
         let path = dir.join(program);
         std::fs::write(&path, format!("#!/bin/bash\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn slurm_poll_expands_grouped_pending_array_rows() {
+        // Issue #1595: squeue reports a queued array as `131095_[1-2]`; the
+        // poller must answer the per-element ids as Pending so the driver
+        // keeps waiting instead of blind-settling them FAILED.
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(bin.path(), "squeue", "echo '131095_[1-2]|PENDING'");
+        let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf());
+        let statuses = exec
+            .poll(&["131095_1".to_string(), "131095_2".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(
+            statuses.get("131095_1"),
+            Some(&BackendJobStatus::Pending),
+            "element 1 of the grouped row is Pending: {statuses:?}"
+        );
+        assert_eq!(
+            statuses.get("131095_2"),
+            Some(&BackendJobStatus::Pending),
+            "element 2 of the grouped row is Pending: {statuses:?}"
+        );
     }
 
     /// Ledger RB-06: a Kubernetes Indexed Job's completedIndexes /

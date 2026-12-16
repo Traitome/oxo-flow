@@ -842,6 +842,65 @@ fn required_failure_cancels_inflight_siblings_without_keep_going() {
     assert_eq!(status["slow"], JobStatus::Cancelled);
 }
 
+/// Issue #1595: when every element of an array settles in the same round
+/// and a required element failed, the driver pre-removed all settled ids
+/// from `inflight` before settlement. The failed element's own array base
+/// must still be cancelled — otherwise the queued sibling instances of the
+/// failed array stay in the scheduler (`squeue` showed `131095_[1-2]` PD
+/// after the run aborted with "cancelling remaining in-flight jobs").
+#[test]
+fn required_failure_cancels_own_array_base_when_all_elements_settle() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // The array submits as base `job-1`; both elements are polled as
+    // `job-1_1` / `job-1_2`. Element 2 fails while element 1 completes,
+    // and both settle in the same round, so `inflight` is empty by the
+    // time the failed element's cancel decision runs.
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Pending)
+            .with_verdict("job-1_1", BackendJobStatus::Completed)
+            .with_verdict("job-1_2", BackendJobStatus::Failed),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let status = backend.state();
+    let st = status.lock().unwrap();
+    assert_eq!(
+        st.cancelled,
+        vec!["job-1".to_string()],
+        "the failed array's base must be cancelled even though every element already settled: {records:?}"
+    );
+}
+
 /// Issue #1577: when a required rule fails and the driver cancels its
 /// in-flight siblings, every cancelled job must reach a terminal
 /// `status.json` state (`CANCELLED`, never the submit-time `PENDING`), and

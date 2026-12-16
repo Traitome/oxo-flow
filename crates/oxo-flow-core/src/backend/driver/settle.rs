@@ -439,7 +439,12 @@ impl RunState<'_, '_> {
                                     // cancelling in-flight siblings unless
                                     // --keep-going, and narrating why.
                                     handle_required_rule_failure(
-                                        driver, plan, inflight, &f.rule, &job_id,
+                                        driver,
+                                        plan,
+                                        inflight,
+                                        &f.rule,
+                                        &job_id,
+                                        f.array_base.as_deref(),
                                     )
                                     .await;
                                     let record = JobRecord {
@@ -576,8 +581,15 @@ impl RunState<'_, '_> {
                         // instances until the queue drains. Dependents
                         // of this rule are blocked by the propagation
                         // step at the top of each round.
-                        handle_required_rule_failure(driver, plan, inflight, &f.rule, &job_id)
-                            .await;
+                        handle_required_rule_failure(
+                            driver,
+                            plan,
+                            inflight,
+                            &f.rule,
+                            &job_id,
+                            f.array_base.as_deref(),
+                        )
+                        .await;
                         JobRecord {
                             resources: terminal_resources(driver.backend.name(), acct.as_ref()),
                             signal: None,
@@ -703,20 +715,32 @@ async fn handle_required_rule_failure(
     inflight: &HashMap<String, InFlight>,
     rule: &str,
     job_id: &str,
+    array_base: Option<&str>,
 ) {
     if !plan.rules[rule].rule.required {
         return;
     }
     if !driver.config.keep_going {
-        let siblings: Vec<(String, String, Option<String>)> = inflight
+        let mut siblings: Vec<(String, String, Option<String>)> = inflight
             .iter()
             .map(|(id, f)| (id.clone(), f.rule.clone(), f.array_base.clone()))
             .collect();
-        if !siblings.is_empty() {
+        // The settled job was pre-removed from `inflight` before the
+        // settlement loop, and when every element of a failed rule's array
+        // settles in the same round its array base is no longer represented
+        // in `inflight` at all — so the failed rule's own array job was
+        // never in the cancel target list and stayed queued (issue #1595).
+        // Add its base explicitly; a plain (non-array) job needs no extra
+        // cancel because scancel on its id is pointless once terminal.
+        if let Some(base) = array_base {
+            siblings.push((job_id.to_string(), rule.to_string(), Some(base.to_string())));
+        }
+        let targets = super::BackendDriver::cancel_targets(&siblings);
+        if !targets.is_empty() {
             tracing::warn!(
                 rule = %rule,
                 job = %job_id,
-                cancelling = siblings.len(),
+                cancelling = targets.len(),
                 "required rule failed — cancelling remaining in-flight jobs"
             );
             if let Err(cancel_error) = driver.cancel_inflight(&siblings).await {
