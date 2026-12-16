@@ -4977,7 +4977,7 @@
 </tr>
 </tbody>
 </table>
-<p><strong>Per-element outcomes.</strong> Array elements settle on their own scheduler record when the backend exposes one (SLURM <code>squeue</code> ids, Kubernetes Indexed completion indexes, AWS Batch child ids, GCP Batch task indexes); one failed element never marks successful siblings failed, and a missing accounting record leaves the exit code unknown, never <code>0</code>. PBS/LSF/SGE and Tencent Batch are polled by the array base id; their per-instance records name the aggregate provenance in <code>skip_reason</code> and carry no base-level exit code or resource numbers.</p>
+<p><strong>Per-element outcomes.</strong> Array elements settle on their own scheduler record when the backend exposes one (SLURM <code>squeue</code> ids, Kubernetes Indexed completion indexes, AWS Batch child ids, GCP Batch task indexes); one failed element never marks successful siblings failed, and a missing accounting record leaves the exit code unknown, never <code>0</code>. SLURM's grouped pending row (<code>131095_[1-2]</code>) is matched against the requested element ids in its range form (any array size, with no fixed cap), so a queued array instance keeps waiting instead of being settled as failed. PBS/LSF/SGE and Tencent Batch are polled by the array base id; their per-instance records name the aggregate provenance in <code>skip_reason</code> and carry no base-level exit code or resource numbers.</p>
 <p>AWS Batch and GCP Batch are not qualified by a live campaign, and Tencent Batch has live submit/poll/log/cancel evidence but no live array or artifact-pull campaign: every cloud backend's maturity label stays <strong>Prototype</strong> until the fail/retry/artifact matrix exists.</p>
 <h3 id="cloud-backend-profile-keys">Cloud backend profile keys<a class="headerlink" href="#cloud-backend-profile-keys" title="Permanent link">#</a></h3>
 <p>The shared <code>[cluster]</code> keys carry a backend-specific meaning on cloud
@@ -5577,7 +5577,13 @@ setups.</p>
 <p class="admonition-title">Failure handling on the cluster path</p>
 <p><code>--keep-going</code> / <code>-k</code> is honored on the cluster path.
 By default a <code>required = true</code> rule's failure cancels every in-flight
-job (<code>scancel</code>/<code>qdel</code>/<code>bkill</code>) and the run exits non-zero. Each
+job (<code>scancel</code>/<code>qdel</code>/<code>bkill</code>); the failed rule's own array base is
+cancelled too when any element may still be live (a blind-settled
+unknown element, or a sibling element still in flight), so queued
+sibling elements of the failed array are cancelled. An array whose
+elements all settled known-terminal in the same round is not
+cancelled again, and multiple elements failing in one round scancel
+the base once. The run exits non-zero. Each
 cancelled job records a terminal <code>CANCELLED</code> state in its
 <code>jobs/&lt;rule&gt;/status.json</code> (and a matching <code>CANCELLED</code> event), never
 the submit-time <code>PENDING</code>; the run's terminal error names the original

@@ -5370,11 +5370,15 @@ instead of ending the command. <code>--tail N</code> prints only the last N line
 region from the AWS config.</p>
 <p>On SLURM clusters <strong>without slurmdbd</strong>, settlement in <code>oxo-flow run</code> falls
 back to <code>scontrol show job &lt;id&gt;</code>, which reads the controller's in-memory
-record (state + exit code; no Elapsed/RSS/CPU). A job that has left both the
-live queue and every probe for longer than the blind-settlement window
-settles as <strong>failed with an unknown exit code</strong> and a warning naming the
-rule — the run ends instead of polling forever, and the operator verifies
-via the rule's output files.</p>
+record (state + exit code; no Elapsed/RSS/CPU). SLURM's live queue reports a
+pending array in grouped form (<code>131095_[1-2]</code>); that row's index range is
+matched against the requested element ids (<code>131095_1</code>, <code>131095_2</code>, …) at
+any configured array size, so a still-queued array instance keeps
+waiting and is never mistaken for a job that left the queue. A job that has
+left both the live queue and every probe for longer than the
+blind-settlement window settles as <strong>failed with an unknown exit code</strong> and
+a warning naming the rule — the run ends instead of polling forever, and the
+operator verifies via the rule's output files.</p>
 <hr />
 <h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
 <h3 id="basic-output">Basic Output<a class="headerlink" href="#basic-output" title="Permanent link">#</a></h3>
@@ -5727,7 +5731,10 @@ array</strong> automatically:</p>
 <li>Each element settles on its own scheduler record where the backend
   exposes one — SLURM element ids, Kubernetes Indexed Job completion
   indexes, AWS Batch child job ids, GCP Batch task indexes — so one
-  element's failure never marks its successful siblings failed. PBS/LSF/SGE
+  element's failure never marks its successful siblings failed. SLURM's
+  grouped queued row (<code>131095_[1-2]</code>) is matched against the requested
+  element ids by its index range, so a pending element is never mistaken
+  for a job that left the queue. PBS/LSF/SGE
   and Tencent Batch report only the array base id through this adapter;
   those element records name that aggregate provenance in <code>skip_reason</code>
   and carry no base-level exit code, and a Successful job with no
