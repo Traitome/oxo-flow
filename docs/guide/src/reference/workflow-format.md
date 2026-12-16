@@ -1184,27 +1184,32 @@ Hook commands support the same `{config.x}` / `{input}` / `{output}` placeholder
 
 **Cluster submission (issue #1599).** On `oxo-flow run --profile <name>`,
 `pre_exec` is rendered into the job script — after the `envvars` exports and
-`shell_prelude` and before the rule body, guarded as `(<pre>) || exit $?` so
-a nonzero status aborts the job before the rule runs (fail-fast, matching
-the local executor) — while `on_success` / `on_failure` run on the submit
-host when the scheduler settles the rule: `Success` fires `on_success`,
-`Failed` / `TimedOut` fire `on_failure`, and `Cancelled` / `Skipped` fire
-neither. Hooks are best-effort (a hook failure or timeout only warns).
-Standalone `oxo-flow cluster submit` renders scripts only: it accepts
-`pre_exec` (embedded in the generated script) but **rejects**
-`on_success`/`on_failure` at plan time, naming the offending rule and field,
-instead of silently dropping them on the scheduler; workflow-level
-`on_complete`/`on_error` are rejected there the same way.
+`shell_prelude` and before the rule body, in a subshell guarded by an `EXIT`
+trap that records a nonzero status in `.oxo-flow/pre_exec/<hash>` and aborts
+the job before the rule runs (fail-fast, matching the local executor; the
+subshell keeps `set -e` active inside a multiline hook) — while
+`on_success` / `on_failure` run on the submit host when the scheduler settles
+the rule: `Success` fires `on_success`, `Failed` / `TimedOut` fire
+`on_failure`, and `Cancelled` / `Skipped` fire neither. A failed `pre_exec`
+means the rule never started, so the settle step suppresses `on_failure`
+(matching the local executor). Settle-time rule and workflow hooks
+(`on_success` / `on_failure` / `on_complete` / `on_error`) are best-effort (a
+hook failure or timeout only warns). Standalone `oxo-flow cluster submit`
+renders scripts only: it accepts `pre_exec` (embedded in the generated
+script) but **rejects** `on_success`/`on_failure` at plan time, naming the
+offending rule and field, instead of silently dropping them on the scheduler;
+workflow-level `on_complete`/`on_error` are rejected there the same way.
 
 Hooks are bounded like rule shells: their stdout/stderr is captured through the same
 capped collector (a chatty hook can no longer grow the engine's memory without
 limit), and each hook gets a timeout — 300 s by default, overridable with
 `OXO_FLOW_HOOK_TIMEOUT_SECS` (invalid or `0` values fall back to the default).
 A `pre_exec` hook that trips the timeout aborts the rule (same as a failed
-`pre_exec`); rule-level and workflow-level hooks time out as a warning, since
-they are best-effort. Inline `pre_exec` in a cluster job script runs under the
-job shell itself, so the scheduler/job governs its time and the CLI hook timeout
-does not separately apply there.
+`pre_exec`); settle-time rule-level and workflow-level hooks time out as a
+warning, since they are best-effort. Inline `pre_exec` in a cluster job script
+runs under the job shell itself, so the scheduler/job governs its time — the
+CLI hook timeout does not separately apply there, and a cluster `pre_exec` has
+no cluster-side timeout.
 
 **Output validation:** After a rule's shell command exits successfully (exit code 0),
 oxo-flow verifies that all declared `output` files exist on disk. If any declared output

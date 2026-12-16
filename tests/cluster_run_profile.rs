@@ -1147,7 +1147,10 @@ fn cancelled_sibling_reaches_terminal_state_and_names_the_failed_rule() {
 
 /// One rule that stays in flight until the signal, plus a dependent that
 /// must never be submitted once the interrupted rule settles as failed.
-fn interrupt_workflow(required: bool) -> String {
+fn interrupt_workflow(required: bool, on_failure: Option<&std::path::Path>) -> String {
+    let hook_line = on_failure
+        .map(|p| format!("on_failure = \"echo fired >> {}\"\n", p.display()))
+        .unwrap_or_default();
     format!(
         r#"
 [workflow]
@@ -1157,7 +1160,7 @@ name = "cluster-interrupt"
 name = "hang"
 required = {required}
 output = ["hang.txt"]
-shell = "sleep 30 && echo done > hang.txt"
+{hook_line}shell = "sleep 30 && echo done > hang.txt"
 
 [[rules]]
 name = "after"
@@ -1177,7 +1180,12 @@ shell = "echo after > after.txt"
 fn interrupt_exits_130(required: bool) {
     let dir = tempfile::tempdir().unwrap();
     setup(dir.path(), Some(CLUSTER_PROFILE));
-    std::fs::write(dir.path().join("wf.oxoflow"), interrupt_workflow(required)).unwrap();
+    let on_failure = dir.path().join("on_failure.txt");
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        interrupt_workflow(required, Some(&on_failure)),
+    )
+    .unwrap();
     let stdout_path = dir.path().join("stdout.json");
     let checkpoint = dir.path().join(".oxo-flow/checkpoint.json");
     let events_path = dir.path().join(".oxo-flow/runs/latest/events.jsonl");
@@ -1226,6 +1234,16 @@ fn interrupt_exits_130(required: bool) {
         "a dependent of the interrupted rule must not be submitted:\n{events}"
     );
     assert!(!dir.path().join("after.txt").exists());
+
+    // Issue #1599 review finding: the interrupted rule was recorded Failed
+    // without passing the driver's `on_settle`, yet its rule-level
+    // `on_failure` hook must still fire — exactly once, not once per poll.
+    let hook_log = std::fs::read_to_string(&on_failure).unwrap_or_default();
+    assert_eq!(
+        hook_log.lines().count(),
+        1,
+        "on_failure must fire exactly once for the interrupted rule:\n{hook_log}"
+    );
 
     // `--json` must never call an interrupted run completed — every
     // non-completed exit is `failed` (see docs/guide/src/commands/run.md).
@@ -1966,7 +1984,8 @@ poll_interval = "200ms"
     let script =
         std::fs::read_to_string(root.join(".oxo-flow/runs/latest/jobs/align/job.sh")).unwrap();
     let pre_at = script
-        .find(") || exit $?")
+        .find(") || { __oxo_pre_rc=$?;")
+        .or_else(|| script.find("__oxo_pre_rc=$?"))
         .expect("job script must carry the guarded pre_exec");
     let body_at = script
         .find(&body_marker.display().to_string())
@@ -1979,8 +1998,10 @@ poll_interval = "200ms"
 
 #[test]
 fn failing_pre_exec_aborts_the_cluster_job_and_fires_on_failure() {
-    // Issue #1599: a nonzero pre_exec fails the rule before its body runs,
-    // and the settle-time `on_failure` hook fires on the submit host.
+    // Issue #1599 review finding: a pre_exec failure means the rule never
+    // started, so — matching the local executor — the job is aborted before
+    // the body runs and the settle-time `on_failure` hook is suppressed
+    // (the per-rule marker written by the job guard tells settle why).
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let body_marker = root.join("body.txt");
@@ -2031,8 +2052,8 @@ poll_interval = "200ms"
     );
     assert!(!root.join("out.txt").exists());
     assert!(
-        on_failure.exists(),
-        "on_failure must fire after a failed pre_exec:\n{}",
+        !on_failure.exists(),
+        "pre_exec failure means the rule never started; on_failure must not fire:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
@@ -2042,7 +2063,7 @@ poll_interval = "200ms"
     let script =
         std::fs::read_to_string(root.join(".oxo-flow/runs/latest/jobs/align/job.sh")).unwrap();
     assert!(
-        script.contains("(exit 3) || exit $?"),
+        script.contains("exit 3") && script.contains("__oxo_pre_rc=$?"),
         "the job script must guard pre_exec fail-fast:\n{script}"
     );
 }

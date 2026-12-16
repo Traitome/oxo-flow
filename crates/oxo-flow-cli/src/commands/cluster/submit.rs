@@ -323,6 +323,12 @@ pub(super) fn submit_command(
                 }
             };
 
+        // Same shell-safety gate the local executor runs before spawning
+        // (issue #1599 review finding); shell_cmd already embeds the
+        // rendered pre_exec, so one check covers both.
+        oxo_flow_core::executor::validate_shell_safety_in_workdir(&shell_cmd, &cluster_workdir)
+            .map_err(|e| anyhow::anyhow!("rule {rule_name} rendered command rejected: {e}"))?;
+
         // Replace sensitive literals with their shared references
         // BEFORE the environment wrapper is built, so the wrapper
         // itself (and the manifest it feeds) never sees the value.

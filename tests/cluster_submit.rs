@@ -596,8 +596,12 @@ shell = "echo body_step > aln/out.txt"
     let out_dir = submit(root, &[]);
     let script = std::fs::read_to_string(out_dir.join("align.sh")).unwrap();
     let pre_at = script
-        .find("(echo pre_step) || exit $?")
-        .expect("the generated script must carry the guarded pre_exec");
+        .find("echo pre_step")
+        .expect("the generated script must carry the pre_exec");
+    assert!(
+        script.contains("__oxo_pre_rc=$?"),
+        "the generated script must carry the guarded pre_exec:\n{script}"
+    );
     let body_at = script
         .find("echo body_step")
         .expect("the generated script must carry the rule shell");

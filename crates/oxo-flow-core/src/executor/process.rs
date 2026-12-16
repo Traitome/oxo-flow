@@ -4079,6 +4079,18 @@ impl LocalExecutor {
     }
 }
 
+/// Relative path (under the rule's workdir) where the cluster-path
+/// `pre_exec` guard records a nonzero hook status, so settle can tell a
+/// `pre_exec` failure (the rule never started, matching the local executor
+/// where no `on_failure` fires) from an actual rule failure (issue #1599).
+pub fn pre_exec_failure_marker(rule_name: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(rule_name.as_bytes()));
+    PathBuf::from(".oxo-flow")
+        .join("pre_exec")
+        .join(&digest[..16])
+}
+
 pub fn build_execution_command(
     rule: &Rule,
     wildcard_values: &HashMap<String, String>,
@@ -4099,11 +4111,14 @@ pub fn build_execution_command(
 /// Cluster-path variant: the same command as [`build_execution_command`]
 /// but with the rule's `pre_exec` hook rendered into the script — after the
 /// `export` lines for `rule.envvars` and before the `mkdir`/command body,
-/// guarded as `(<pre>) || exit $?` so a failing or timed-out pre_exec aborts
-/// the job shell before the rule runs (issue #1599). The local executor
-/// renders and runs `pre_exec` separately (it routes sensitive values, GPU
-/// pinning and a hook timeout around the hook), so `build_execution_command`
-/// stays pre_exec-free and nothing runs twice.
+/// run in a subshell whose `EXIT` trap records a nonzero status in
+/// [`pre_exec_failure_marker`] and whose failure aborts the job shell before
+/// the rule runs (issue #1599). Running the hook in a subshell preserves
+/// `set -e` (from the shell prelude) inside a multiline hook instead of
+/// disabling errexit as a `||` guard would. The local executor renders and
+/// runs `pre_exec` separately (it routes sensitive values, GPU pinning and a
+/// hook timeout around the hook), so `build_execution_command` stays
+/// pre_exec-free and nothing runs twice.
 pub fn build_execution_command_with_pre_exec(
     rule: &Rule,
     wildcard_values: &HashMap<String, String>,
@@ -4253,17 +4268,38 @@ fn build_execution_command_inner(
 
     // Cluster-path pre_exec (issue #1599): the job shell runs the hook
     // before the mkdir/rule body with the same placeholder rendering the
-    // local executor applies to the hook. The parenthesised group keeps an
-    // `exit` inside the hook from skipping the guard, and `|| exit $?`
-    // makes any nonzero status abort the job shell before the rule runs
-    // (fail-fast, matching the local pre_exec contract). envvars exports
-    // are prepended below, so the hook sees them — as it sees the tmpdir
-    // exports and the shell prelude, which are spliced in by the cluster
-    // plan builder around the command.
+    // local executor applies to the hook. The hook runs in a subshell with
+    // an EXIT trap that records a nonzero status in the per-rule marker
+    // file (see `pre_exec_failure_marker`): the parent shell aborts on that
+    // status before the rule body, and settle reads the marker to suppress
+    // `on_failure` — matching the local executor, where a failed `pre_exec`
+    // means the rule never started. A `||` guard would disable `set -e`
+    // inside a multiline hook (POSIX), so the subshell form keeps the
+    // prelude's errexit semantics. envvars exports are prepended below, so
+    // the hook sees them — as it sees the tmpdir exports and the shell
+    // prelude, which are spliced in by the cluster plan builder around the
+    // command.
     if with_pre_exec && let Some(pre_cmd) = rule.pre_exec.as_deref() {
         let rendered_pre =
             render_shell_command_inner(pre_cmd, rule, wildcard_values, input_root, limits);
-        let hook_guard = format!("({}) || exit $?", rendered_pre.trim_end_matches('\n'));
+        let trimmed_pre = rendered_pre.trim_end_matches('\n');
+        let hook_body = if trimmed_pre.trim().is_empty() {
+            ":"
+        } else {
+            trimmed_pre
+        };
+        let marker = pre_exec_failure_marker(&rule.name);
+        let marker_dir = marker
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let marker_path = marker.display().to_string();
+        let hook_guard = format!(
+            "mkdir -p '{marker_dir}' && rm -f '{marker_path}' || true\n\
+             ( trap 'rc=$?; if [ $rc -ne 0 ]; then printf %s $rc > {marker_path}; fi' EXIT; {hook_body} )\n\
+             __oxo_pre_rc=$?\n\
+             if [ $__oxo_pre_rc -ne 0 ]; then exit $__oxo_pre_rc; fi"
+        );
         base_cmd = format!("{}\n{}", hook_guard, base_cmd);
     }
 
@@ -10028,6 +10064,91 @@ Error:   × failed to fetch python-3.12.16-hDEADBEEF_0_cpython.conda
         assert!(
             outcome.is_err(),
             "queue-policy rule must block on the busy group, not return early"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_pre_exec_does_not_fire_on_failure() {
+        // Issue #1599 review finding: a pre_exec failure means the rule
+        // never started — the local executor returns before the body and
+        // does not fire the rule-level on_failure hook.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ex = LocalExecutor::new(ExecutorConfig {
+            workdir: dir.path().to_path_buf(),
+            ..Default::default()
+        });
+        let rule = Rule {
+            name: "prefail".to_string(),
+            output: vec!["out.txt".to_string()].into(),
+            pre_exec: Some("exit 3".to_string()),
+            on_failure: Some("touch on_failure.txt".to_string()),
+            shell: Some("touch body.txt && printf hi > out.txt".to_string()),
+            ..Default::default()
+        };
+        let err = ex
+            .execute_rule(&rule, &HashMap::new())
+            .await
+            .expect_err("failed pre_exec must fail the rule");
+        assert!(
+            matches!(err, OxoFlowError::Execution { .. }),
+            "expected a pre_exec Execution error, got {err:?}"
+        );
+        assert!(!dir.path().join("body.txt").exists());
+        assert!(
+            !dir.path().join("on_failure.txt").exists(),
+            "on_failure must not fire when pre_exec fails before the rule starts"
+        );
+    }
+
+    #[test]
+    fn cluster_guard_preserves_errexit_in_multiline_pre_exec() {
+        // Issue #1599 review finding: `(pre) || exit $?` disables errexit
+        // inside a multiline hook (POSIX). The rendered cluster command must
+        // preserve the prelude's `set -e`, abort on the failing hook, write
+        // the failure marker, and never run the body.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rule = Rule {
+            name: "multiline".to_string(),
+            output: vec!["out.txt".to_string()].into(),
+            pre_exec: Some("echo start\nfalse\necho after_hook".to_string()),
+            shell: Some("touch body.txt && printf hi > out.txt".to_string()),
+            ..Default::default()
+        };
+        let cmd = build_execution_command_with_pre_exec(
+            &rule,
+            &HashMap::new(),
+            &HashMap::new(),
+            crate::scheduler::ResourceLimits {
+                threads: 1,
+                memory_mb: 0,
+            },
+        )
+        .expect("command builds")
+        .expect("command present");
+        let cmd = crate::config::prepend_shell_prelude(&cmd, Some("set -euo pipefail"));
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&cmd)
+            .current_dir(dir.path())
+            .output()
+            .expect("bash runs");
+        assert!(
+            !out.status.success(),
+            "errexit in the prelude must abort the multiline pre_exec: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&out.stdout).contains("after_hook"),
+            "set -e must stop the hook at the failing command: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(!dir.path().join("body.txt").exists());
+        let marker = dir.path().join(pre_exec_failure_marker("multiline"));
+        assert!(
+            std::fs::read_to_string(&marker).is_ok(),
+            "the guard must record the failure marker at {}",
+            marker.display()
         );
     }
 }
