@@ -2555,7 +2555,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "oxo-flow-ai"
-version = "0.35.1"
+version = "0.36.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "oxo-flow-core"
-version = "0.35.1"
+version = "0.36.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2594,6 +2594,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "serde_norway",
  "sha2",
  "sysinfo",
  "tar",
@@ -2602,12 +2603,13 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "toml_edit",
  "tracing",
 ]
 
 [[package]]
 name = "oxo-flow-desktop"
-version = "0.35.1"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "fs2",
@@ -2621,7 +2623,7 @@ dependencies = [
 
 [[package]]
 name = "oxo-flow-web"
-version = "0.35.1"
+version = "0.36.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3227,6 +3229,19 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_norway"
+version = "0.9.42"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e408f29489b5fd500fab51ff1484fc859bb655f32c671f307dcd733b72e8168c"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml-norway",
 ]
 
 [[package]]
@@ -4230,6 +4245,12 @@ dependencies = [
  "crypto-common",
  "ctutils",
 ]
+
+[[package]]
+name = "unsafe-libyaml-norway"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b39abd59bf32521c7f2301b52d05a6a2c975b6003521cbd0c6dc1582f0a22104"
 
 [[package]]
 name = "untrusted"
