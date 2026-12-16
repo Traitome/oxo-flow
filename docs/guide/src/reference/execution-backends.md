@@ -157,8 +157,9 @@ Backend maturity (details and audit links are indexed in
 Per-element settlement is implemented for every backend that exposes
 element-level status (SLURM `{base}_{index}` ids, Kubernetes Indexed
 completion indexes, AWS Batch child ids, GCP Batch task indexes). SLURM's
-grouped queued form (`131095_[1-2]`) is expanded to those element ids before
-matching, so a still-pending element keeps waiting rather than being treated
+grouped queued form (`131095_[1-2]`) is matched against the requested
+element ids by its index range (no fixed array-size cap), so a still-pending
+element keeps waiting rather than being treated
 as absent from the queue. PBS/LSF/SGE
 and Tencent arrays are polled by the array base id; their element records
 name the aggregate verdict's provenance in `skip_reason` and invent no

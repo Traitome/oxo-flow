@@ -229,6 +229,13 @@ impl RunState<'_, '_> {
                 }
                 unknown_rounds.remove(id);
             }
+            let mut round_cancel = RoundCancelContext {
+                blind_array_bases: blind
+                    .iter()
+                    .filter_map(|id| inflight.get(id).and_then(|f| f.array_base.clone()))
+                    .collect(),
+                cancelled_this_round: Vec::new(),
+            };
             let settled: Vec<(String, InFlight, BackendJobStatus)> = inflight
                 .iter()
                 .filter_map(|(id, f)| statuses.get(id).map(|s| (id.clone(), f.clone(), *s)))
@@ -445,6 +452,7 @@ impl RunState<'_, '_> {
                                         &f.rule,
                                         &job_id,
                                         f.array_base.as_deref(),
+                                        &mut round_cancel,
                                     )
                                     .await;
                                     let record = JobRecord {
@@ -588,6 +596,7 @@ impl RunState<'_, '_> {
                             &f.rule,
                             &job_id,
                             f.array_base.as_deref(),
+                            &mut round_cancel,
                         )
                         .await;
                         JobRecord {
@@ -709,6 +718,11 @@ impl RunState<'_, '_> {
 /// and lets independent jobs continue. Non-required rules only record the
 /// failure. The caller still records the failed verdict, so a cleanup error
 /// is logged but never replaces that verdict (issue #1156).
+struct RoundCancelContext {
+    blind_array_bases: Vec<String>,
+    cancelled_this_round: Vec<String>,
+}
+
 async fn handle_required_rule_failure(
     driver: &super::BackendDriver,
     plan: &crate::backend::ScheduledPlan,
@@ -716,6 +730,7 @@ async fn handle_required_rule_failure(
     rule: &str,
     job_id: &str,
     array_base: Option<&str>,
+    round_cancel: &mut RoundCancelContext,
 ) {
     if !plan.rules[rule].rule.required {
         return;
@@ -730,20 +745,46 @@ async fn handle_required_rule_failure(
         // settles in the same round its array base is no longer represented
         // in `inflight` at all — so the failed rule's own array job was
         // never in the cancel target list and stayed queued (issue #1595).
-        // Add its base explicitly; a plain (non-array) job needs no extra
-        // cancel because scancel on its id is pointless once terminal.
+        // Add its base explicitly, but ONLY when an element of that array
+        // may still be live: the job was blind-settled (Unknown for
+        // UNKNOWN_SETTLE_ROUNDS, so the scheduler may still be running it),
+        // or a sibling still in `inflight` shares the base. When every
+        // element settled known-terminal in this round there is nothing
+        // left to cancel, and scancel on the finished base would merely
+        // fail and log an error; a plain (non-array) job needs no extra
+        // cancel either.
         if let Some(base) = array_base {
-            siblings.push((job_id.to_string(), rule.to_string(), Some(base.to_string())));
+            let may_still_be_live = round_cancel.blind_array_bases.iter().any(|b| b == base)
+                || inflight
+                    .values()
+                    .any(|other| other.array_base.as_deref() == Some(base));
+            if may_still_be_live {
+                siblings.push((job_id.to_string(), rule.to_string(), Some(base.to_string())));
+            }
         }
-        let targets = super::BackendDriver::cancel_targets(&siblings);
-        if !targets.is_empty() {
+        let jobs: Vec<(String, String, Option<String>)> = siblings
+            .into_iter()
+            .filter(|(id, _, base)| {
+                let target = base.as_deref().unwrap_or(id);
+                !round_cancel
+                    .cancelled_this_round
+                    .iter()
+                    .any(|c| c == target)
+            })
+            .collect();
+        // Dedupe across the settlement round: two elements of the same
+        // required array can fail in one round, and the second failure must
+        // not scancel the same base again (finding of PR #1596 review).
+        let new_targets = super::BackendDriver::cancel_targets(&jobs);
+        if !new_targets.is_empty() {
             tracing::warn!(
                 rule = %rule,
                 job = %job_id,
-                cancelling = targets.len(),
+                cancelling = new_targets.len(),
                 "required rule failed — cancelling remaining in-flight jobs"
             );
-            if let Err(cancel_error) = driver.cancel_inflight(&siblings).await {
+            round_cancel.cancelled_this_round.extend(new_targets);
+            if let Err(cancel_error) = driver.cancel_inflight(&jobs).await {
                 tracing::error!(
                     rule = %rule,
                     error = %cancel_error,
