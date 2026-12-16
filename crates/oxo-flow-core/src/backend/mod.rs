@@ -8,7 +8,7 @@ use crate::config::WorkflowConfig;
 use crate::dag::WorkflowDag;
 use crate::environment::EnvironmentResolver;
 use crate::error::{OxoFlowError, Result};
-use crate::executor::process::build_execution_command;
+use crate::executor::process::build_execution_command_with_pre_exec;
 use crate::rule::Rule;
 use crate::scheduler::DispatchKeys;
 use std::collections::HashMap;
@@ -943,7 +943,13 @@ fn build_rule(
     for (key, value) in config.instance_bindings(name) {
         rendering_values.insert(key, value);
     }
-    let Some(cmd) = build_execution_command(
+    // Cluster jobs carry the rule's `pre_exec` inside the job script
+    // (issue #1599): the scheduler path never enters the local executor
+    // that runs the hook separately, so the shared builder renders it
+    // after the envvar exports and before the rule body with a fail-fast
+    // guard. `container_image.command` is built from the same command
+    // below, so Kubernetes-style image rendering keeps the hook too.
+    let Some(cmd) = build_execution_command_with_pre_exec(
         rule,
         &rendering_values,
         &config.workflow.interpreter_map,
@@ -1095,6 +1101,7 @@ mod tests {
     use crate::config::WorkflowConfig;
     use crate::dag::WorkflowDag;
     use crate::environment::EnvironmentResolver;
+    use crate::executor::process::build_execution_command;
     use std::collections::HashMap;
 
     fn demo_config(dir: &std::path::Path) -> WorkflowConfig {

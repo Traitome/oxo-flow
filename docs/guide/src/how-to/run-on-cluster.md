@@ -917,15 +917,26 @@ Standalone `oxo-flow cluster submit` only renders job scripts and never
 builds references; run `oxo-flow run --profile <name>` (or a local `run`)
 first to materialize them.
 
-**Lifecycle hooks do not run on the cluster path.** Rule-level
-`pre_exec` / `on_success` / `on_failure` and workflow-level
-`on_complete` / `on_error` are run by the local executor and the CLI run
-loop, neither of which the cluster path enters. A workflow that declares
-any of them is **rejected at plan time** — before any job script is
-rendered — naming the offending rule and hook field, on
-both `run --profile <name>` and `cluster submit`, instead of silently
-dropping the hook on the scheduler. Remove the hooks or run the workflow
-locally (`oxo-flow run`).
+**Lifecycle hooks on the cluster path (issue #1599).** Rule-level
+`pre_exec` is rendered into the job script: it runs on the compute node
+after the `envvars`/tmpdir exports and the `shell_prelude` and before the
+rule body, guarded as `(<pre>) || exit $?` so a nonzero status aborts the
+job before the rule runs (fail-fast, matching the local executor). It
+sees the rule's rendered placeholders/wildcards/config values and runs in
+the rule workdir. Rule-level `on_success` / `on_failure` run on the
+**submit host** when a `run --profile` job settles: `Success` fires
+`on_success`, `Failed` and `TimedOut` fire `on_failure`, and `Cancelled`
+/ `Skipped` fire neither. Workflow-level `on_complete` / `on_error` fire
+once at the terminal outcome of `run --profile` on every path — clean
+success (including an all-up-to-date rerun that submits nothing),
+cost-budget halt, driver error, and interrupt (an interrupted run fires
+`on_error`). All hooks are best-effort (a failure only warns) and are
+rendered with the rule/workflow placeholders and config values.
+Standalone `oxo-flow cluster submit` renders scripts only: it accepts
+`pre_exec` (embedded in the generated script) but still **rejects**
+`on_success` / `on_failure` and `on_complete` / `on_error` at plan time
+with a message naming the offending hook, instead of silently dropping
+them on the scheduler.
 
 `--provenance` **is** honored on the cluster path: each rule's
 expanded outputs are hashed when the job settles and recorded into the
@@ -941,8 +952,9 @@ pattern and, once every producer instance has completed, merges the
 discovered consumer instances into the live plan and submits them in the
 same cluster run. Discovered consumer instances pass the same plan-time
 cluster gates as declared rules (budget, checkpoint re-entry, `localrule`,
-`scratch`, lifecycle hooks, unbound placeholders, Kubernetes image
-provenance) before submission. The zero-match warning, required-failure
+`scratch`, unbound placeholders including a `pre_exec` token, Kubernetes image
+provenance) before submission, and are registered for their settle-time
+`on_success` / `on_failure` hooks like declared rules. The zero-match warning, required-failure
 cancel/`--keep-going` behavior, and failure attribution match the local
 path: consumers left uninstantiated by a failed producer appear as
 structured entries in the "Failed rules:" block (`not instantiated —

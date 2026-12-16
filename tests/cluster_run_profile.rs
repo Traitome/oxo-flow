@@ -1900,3 +1900,393 @@ poll_interval = "200ms"
         "no consumer instance may be submitted after the producer fails"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Lifecycle hooks on the cluster path (issue #1599)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cluster_job_runs_pre_exec_before_the_rule_body() {
+    // Issue #1599: `pre_exec` is rendered into the job script ahead of the
+    // rule body (after the envvar exports), so it runs on the compute node
+    // as part of the job and fails the rule when it fails.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pre_marker = root.join("pre.txt");
+    let body_marker = root.join("body.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "cluster-hooks"
+
+[[rules]]
+name = "align"
+output = ["out.txt"]
+pre_exec = "printf 'pre\n' > {pre}"
+shell = "printf 'body\n' > {body} && printf 'done\n' > out.txt"
+"#,
+            pre = pre_marker.display(),
+            body = body_marker.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        out.status.success(),
+        "a passing pre_exec must let the rule succeed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(&pre_marker)
+            .unwrap()
+            .contains("pre")
+    );
+    assert!(
+        std::fs::read_to_string(&body_marker)
+            .unwrap()
+            .contains("body")
+    );
+    assert!(root.join("out.txt").exists());
+
+    let script =
+        std::fs::read_to_string(root.join(".oxo-flow/runs/latest/jobs/align/job.sh")).unwrap();
+    let pre_at = script
+        .find(") || exit $?")
+        .expect("job script must carry the guarded pre_exec");
+    let body_at = script
+        .find(&body_marker.display().to_string())
+        .expect("job script must carry the rule body");
+    assert!(
+        pre_at < body_at,
+        "pre_exec must precede the rule body:\n{script}"
+    );
+}
+
+#[test]
+fn failing_pre_exec_aborts_the_cluster_job_and_fires_on_failure() {
+    // Issue #1599: a nonzero pre_exec fails the rule before its body runs,
+    // and the settle-time `on_failure` hook fires on the submit host.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let body_marker = root.join("body.txt");
+    let on_failure = root.join("on_failure.txt");
+    let on_success = root.join("on_success.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "cluster-hooks"
+
+[[rules]]
+name = "align"
+output = ["out.txt"]
+pre_exec = "exit 3"
+on_success = "touch {ok}"
+on_failure = "touch {bad}"
+shell = "touch {body} && printf 'done\n' > out.txt"
+"#,
+            ok = on_success.display(),
+            bad = on_failure.display(),
+            body = body_marker.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        !out.status.success(),
+        "a failing pre_exec must fail the run"
+    );
+    assert!(
+        !body_marker.exists(),
+        "the rule body must not run after a failed pre_exec"
+    );
+    assert!(!root.join("out.txt").exists());
+    assert!(
+        on_failure.exists(),
+        "on_failure must fire after a failed pre_exec:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !on_success.exists(),
+        "on_success must not fire for a failed rule"
+    );
+    let script =
+        std::fs::read_to_string(root.join(".oxo-flow/runs/latest/jobs/align/job.sh")).unwrap();
+    assert!(
+        script.contains("(exit 3) || exit $?"),
+        "the job script must guard pre_exec fail-fast:\n{script}"
+    );
+}
+
+#[test]
+fn rule_terminal_hooks_fire_for_success_and_failure_on_the_cluster_path() {
+    // Issue #1599: `on_success` / `on_failure` run on the submit host when
+    // the scheduler settles each rule.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ok = root.join("good_on_success.txt");
+    let bad = root.join("bad_on_failure.txt");
+    let bad_ok = root.join("bad_on_success.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "cluster-hooks"
+
+[[rules]]
+name = "good"
+output = ["good.txt"]
+on_success = "touch {ok}"
+on_failure = "touch {good_bad}"
+shell = "printf 'ok\n' > good.txt"
+
+[[rules]]
+name = "bad"
+required = false
+output = ["bad.txt"]
+on_success = "touch {bad_ok}"
+on_failure = "touch {bad}"
+shell = "exit 1"
+"#,
+            ok = ok.display(),
+            bad = bad.display(),
+            bad_ok = bad_ok.display(),
+            good_bad = root.join("good_on_failure.txt").display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        out.status.success(),
+        "the non-required failure keeps the run green:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(ok.exists(), "on_success must fire for the succeeded rule");
+    assert!(
+        !root.join("good_on_failure.txt").exists(),
+        "on_failure must not fire for a succeeded rule"
+    );
+    assert!(bad.exists(), "on_failure must fire for the failed rule");
+    assert!(
+        !bad_ok.exists(),
+        "on_success must not fire for the failed rule"
+    );
+}
+
+#[test]
+fn workflow_terminal_hooks_fire_on_the_cluster_path() {
+    // Issue #1599: `on_complete` / `on_error` run once after the cluster run
+    // reaches its terminal outcome; an all-up-to-date rerun is a success and
+    // fires `on_complete`.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let complete = root.join("on_complete.txt");
+    let error = root.join("on_error.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "cluster-terminal-hooks"
+on_complete = "printf 'done\n' >> {ok}"
+on_error = "printf 'err\n' >> {bad}"
+
+[[rules]]
+name = "align"
+output = ["out.txt"]
+shell = "printf 'ok\n' > out.txt"
+"#,
+            ok = complete.display(),
+            bad = error.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        out.status.success(),
+        "first run must succeed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&complete).unwrap().lines().count(),
+        1
+    );
+    assert!(!error.exists(), "on_error must not fire on a clean run");
+
+    // Everything is up to date: nothing is submitted, but the run is still a
+    // success and fires `on_complete` again.
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(
+        out.status.success(),
+        "up-to-date rerun must succeed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&complete).unwrap().lines().count(),
+        2,
+        "the up-to-date rerun must fire on_complete"
+    );
+    assert!(!error.exists());
+}
+
+#[test]
+fn workflow_on_error_fires_when_a_cluster_rule_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let complete = root.join("on_complete.txt");
+    let error = root.join("on_error.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "cluster-terminal-hooks"
+on_complete = "touch {ok}"
+on_error = "touch {bad}"
+
+[[rules]]
+name = "align"
+output = ["out.txt"]
+shell = "exit 1"
+"#,
+            ok = complete.display(),
+            bad = error.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm"]);
+    assert!(!out.status.success());
+    assert!(
+        error.exists(),
+        "on_error must fire after a failed cluster run:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!complete.exists(), "on_complete must not fire on failure");
+}
+
+#[test]
+fn workflow_on_error_fires_on_an_interrupted_cluster_run() {
+    // An interrupted run is not a success; `on_error` fires rather than
+    // `on_complete`.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let complete = root.join("on_complete.txt");
+    let error = root.join("on_error.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "cluster-interrupt-hooks"
+on_complete = "touch {ok}"
+on_error = "touch {bad}"
+
+[[rules]]
+name = "hang"
+output = ["hang.txt"]
+shell = "sleep 30 && echo done > hang.txt"
+"#,
+            ok = complete.display(),
+            bad = error.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+    let checkpoint = root.join(".oxo-flow/checkpoint.json");
+    let events_path = root.join(".oxo-flow/runs/latest/events.jsonl");
+
+    let mut child = spawn_run(root, &[], None);
+    let submitted = wait_for(Duration::from_secs(30), || {
+        std::fs::read_to_string(&events_path).is_ok_and(|raw| has_event(&raw, "SUBMITTED", "hang"))
+    });
+    assert!(submitted, "the in-flight rule was never submitted");
+    let running = wait_for(Duration::from_secs(30), || {
+        rule_run_status(&checkpoint, "hang").as_deref() == Some("running")
+    });
+    assert!(running, "the rule never reached the running state");
+    send_sigint(&child);
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    assert!(error.exists(), "on_error must fire for an interrupted run");
+    assert!(!complete.exists());
+}

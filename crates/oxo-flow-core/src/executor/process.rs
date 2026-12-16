@@ -4085,7 +4085,40 @@ pub fn build_execution_command(
     interpreter_map: &HashMap<String, String>,
     limits: crate::scheduler::ResourceLimits,
 ) -> Result<Option<String>> {
-    build_execution_command_inner(rule, wildcard_values, interpreter_map, None, None, limits)
+    build_execution_command_inner(
+        rule,
+        wildcard_values,
+        interpreter_map,
+        None,
+        None,
+        limits,
+        false,
+    )
+}
+
+/// Cluster-path variant: the same command as [`build_execution_command`]
+/// but with the rule's `pre_exec` hook rendered into the script — after the
+/// `export` lines for `rule.envvars` and before the `mkdir`/command body,
+/// guarded as `(<pre>) || exit $?` so a failing or timed-out pre_exec aborts
+/// the job shell before the rule runs (issue #1599). The local executor
+/// renders and runs `pre_exec` separately (it routes sensitive values, GPU
+/// pinning and a hook timeout around the hook), so `build_execution_command`
+/// stays pre_exec-free and nothing runs twice.
+pub fn build_execution_command_with_pre_exec(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    interpreter_map: &HashMap<String, String>,
+    limits: crate::scheduler::ResourceLimits,
+) -> Result<Option<String>> {
+    build_execution_command_inner(
+        rule,
+        wildcard_values,
+        interpreter_map,
+        None,
+        None,
+        limits,
+        true,
+    )
 }
 
 /// Workflow-rooted variant (issue #427): when the run workdir differs from
@@ -4109,6 +4142,7 @@ pub(crate) fn build_execution_command_with_root(
         None,
         Some(workflow_root),
         limits,
+        false,
     )
 }
 
@@ -4129,6 +4163,7 @@ pub(crate) fn build_execution_command_in_scratch(
         Some(workdir),
         Some(workdir),
         limits,
+        false,
     )
 }
 
@@ -4139,6 +4174,7 @@ fn build_execution_command_inner(
     input_root: InputRoot<'_>,
     script_root: Option<&Path>,
     limits: crate::scheduler::ResourceLimits,
+    with_pre_exec: bool,
 ) -> Result<Option<String>> {
     let shell_cmd = rule
         .shell
@@ -4213,6 +4249,22 @@ fn build_execution_command_inner(
             .collect();
         let mkdir_cmd = format!("mkdir -p {}", quoted.join(" "));
         base_cmd = format!("{}\n{}", mkdir_cmd, base_cmd);
+    }
+
+    // Cluster-path pre_exec (issue #1599): the job shell runs the hook
+    // before the mkdir/rule body with the same placeholder rendering the
+    // local executor applies to the hook. The parenthesised group keeps an
+    // `exit` inside the hook from skipping the guard, and `|| exit $?`
+    // makes any nonzero status abort the job shell before the rule runs
+    // (fail-fast, matching the local pre_exec contract). envvars exports
+    // are prepended below, so the hook sees them — as it sees the tmpdir
+    // exports and the shell prelude, which are spliced in by the cluster
+    // plan builder around the command.
+    if with_pre_exec && let Some(pre_cmd) = rule.pre_exec.as_deref() {
+        let rendered_pre =
+            render_shell_command_inner(pre_cmd, rule, wildcard_values, input_root, limits);
+        let hook_guard = format!("({}) || exit $?", rendered_pre.trim_end_matches('\n'));
+        base_cmd = format!("{}\n{}", hook_guard, base_cmd);
     }
 
     if !rule.envvars.is_empty() {
@@ -5400,6 +5452,22 @@ async fn discard_scratch(scratch: Option<&Path>) {
 /// `tmp_dir` is the run's global scratch dir (issue #907) — hooks get the
 /// same TMPDIR/TMP/TEMP routing as the rule shell so tools they invoke
 /// spill to the configured volume too.
+///
+/// Public wrapper for the cluster path's settle-time hook runner (issue
+/// #1599): the `run --profile` driver has no local executor, so it calls
+/// this to give `on_success` / `on_failure` the same envvars, tmpdir
+/// routing, shell prelude, container-runtime flag and best-effort warning
+/// behavior the local executor gives them.
+pub async fn run_rule_hook(
+    rendered_cmd: &str,
+    rule: &Rule,
+    workdir: &std::path::Path,
+    shell_prelude: Option<&str>,
+    tmp_dir: Option<&std::path::Path>,
+) {
+    run_hook(rendered_cmd, rule, workdir, shell_prelude, tmp_dir).await;
+}
+
 /// Route the global scratch directory (`[engine] tmp_dir`, issue #907) into
 /// `TMPDIR`/`TMP`/`TEMP` like Snakemake's tmpdir resource, so both POSIX
 /// (TMPDIR) and legacy (TEMP/TMP) readers land on the same scratch volume.

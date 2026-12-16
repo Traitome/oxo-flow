@@ -568,15 +568,20 @@ instead of silently running those jobs in the shared workdir, where tools
 writing fixed filenames collide across concurrent instances. See
 [Scratch tier ladder](../reference/workflow-format.md#scratch-tier-ladder).
 
-**Lifecycle hooks are local-executor-only too.** The rule-level hooks
-`pre_exec` / `on_success` / `on_failure` and the workflow-level terminal
-hooks `on_complete` / `on_error` are run by the local executor and the CLI
-run loop; the cluster job generators render only the rule command and never
-enter that loop. A workflow that declares any of them is **rejected at plan
-time** on both submission paths (`run --profile <name>` and `cluster
-submit`), naming the offending rule and hook field, instead of
-silently dropping the hook on the scheduler. Remove the hooks or run the
-workflow locally (`oxo-flow run`).
+**Lifecycle hooks: supported by `run --profile`, partly by `cluster submit`.**
+On `run --profile <name>`, rule-level `pre_exec` is rendered into the job
+script (compute-node, fail-fast before the rule body), rule-level
+`on_success` / `on_failure` run on the submit host when a job settles
+(`Success` → `on_success`; `Failed`/`TimedOut` → `on_failure`;
+`Cancelled`/`Skipped` → neither), and workflow-level `on_complete` /
+`on_error` fire once at the terminal outcome (an interrupt selects
+`on_error`). Standalone `cluster submit` renders scripts only: it accepts
+`pre_exec` (embedded in the generated script) but **rejects** the
+settle-time hooks (`on_success` / `on_failure`) and the workflow-level
+terminal hooks (`on_complete` / `on_error`) at plan time, naming the
+offending rule and field, instead of silently dropping them on the
+scheduler. See
+[Lifecycle hooks](../reference/workflow-format.md#lifecycle-hooks).
 
 ### Shared volume (`[cluster.volume]`, Kubernetes)
 

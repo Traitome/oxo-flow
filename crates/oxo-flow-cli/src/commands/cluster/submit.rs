@@ -277,43 +277,51 @@ pub(super) fn submit_command(
             ));
         }
 
-        // Lifecycle hooks are run by the local executor only. `cluster
-        // submit` renders just the command, so a declared rule hook
-        // would be silently dropped (issue #1340). Refuse to render a
-        // script, naming the rule and the hook field, rather than
-        // no-op it. The hook fields come from the shared
-        // `Rule::lifecycle_hooks` definition (reuse, never retype).
+        // `pre_exec` is rendered into the job script itself (issue
+        // #1599) via `build_execution_command_with_pre_exec` below, so
+        // it runs on the compute node before the rule shell with a
+        // fail-fast guard. `on_success` / `on_failure` still fire on
+        // the submit host after the job settles — `cluster submit`
+        // only renders scripts and has no settle loop, so a declared
+        // on_success/on_failure would be silently dropped (issue
+        // #1340). Refuse to render a script, naming the rule and the
+        // hook field, rather than no-op it. The hook fields come from
+        // the shared `Rule::lifecycle_hooks` definition (reuse, never
+        // retype).
         for (field, hook) in rule.lifecycle_hooks() {
-            if hook.is_some() {
+            if field != "pre_exec" && hook.is_some() {
                 return Err(anyhow::anyhow!(
                     "lifecycle hook `{field}` on rule '{rule_name}' is not supported by \
-                     `cluster submit` — the job script renders only the command, so the \
-                     hook would be silently dropped on the scheduler; remove it or run \
-                     the workflow on the local path (`oxo-flow run`) instead"
+                     `cluster submit` — the settle loop that fires it is not entered on \
+                     the cluster-submit path, so the hook would be silently dropped on \
+                     the scheduler; remove it or run the workflow with `run --profile` \
+                     or on the local path (`oxo-flow run`) instead"
                 ));
             }
         }
 
-        let shell_cmd = match oxo_flow_core::executor::process::build_execution_command(
-            rule,
-            &wildcard_values,
-            &config.workflow.interpreter_map,
-            oxo_flow_core::scheduler::detect_system_limits(),
-        ) {
-            Ok(Some(cmd)) => cmd,
-            Ok(None) => {
-                eprintln!(
-                    "  {} {} — no shell command or script, skipping",
-                    "⊘".yellow(),
-                    rule_name
-                );
-                continue;
-            }
-            Err(e) => {
-                return Err(e)
-                    .with_context(|| format!("rule '{rule_name}' command construction failed"));
-            }
-        };
+        let shell_cmd =
+            match oxo_flow_core::executor::process::build_execution_command_with_pre_exec(
+                rule,
+                &wildcard_values,
+                &config.workflow.interpreter_map,
+                oxo_flow_core::scheduler::detect_system_limits(),
+            ) {
+                Ok(Some(cmd)) => cmd,
+                Ok(None) => {
+                    eprintln!(
+                        "  {} {} — no shell command or script, skipping",
+                        "⊘".yellow(),
+                        rule_name
+                    );
+                    continue;
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!("rule '{rule_name}' command construction failed")
+                    });
+                }
+            };
 
         // Replace sensitive literals with their shared references
         // BEFORE the environment wrapper is built, so the wrapper

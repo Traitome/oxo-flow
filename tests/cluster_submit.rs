@@ -560,3 +560,114 @@ gpu = 2
         "resources.gpu must map to LSF:\n{script}"
     );
 }
+
+/// Run `cluster submit` without asserting success, returning the output.
+fn submit_raw(dir: &Path, extra: &[&str]) -> std::process::Output {
+    let mut args: Vec<&str> = vec!["cluster", "submit", "wf.oxoflow", "-b", "slurm"];
+    args.extend_from_slice(extra);
+    StdCommand::new(workspace_bin("oxo-flow"))
+        .args(&args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cluster_submit_renders_pre_exec_into_the_generated_script() {
+    // Issue #1599: `pre_exec` is supported by `cluster submit` — it runs on
+    // the compute node inside the job script, before the rule shell, with a
+    // fail-fast guard.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        r#"[workflow]
+name = "submit-pre-exec"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+pre_exec = "echo pre_step"
+shell = "echo body_step > aln/out.txt"
+"#,
+    )
+    .unwrap();
+
+    let out_dir = submit(root, &[]);
+    let script = std::fs::read_to_string(out_dir.join("align.sh")).unwrap();
+    let pre_at = script
+        .find("(echo pre_step) || exit $?")
+        .expect("the generated script must carry the guarded pre_exec");
+    let body_at = script
+        .find("echo body_step")
+        .expect("the generated script must carry the rule shell");
+    assert!(
+        pre_at < body_at,
+        "pre_exec must precede the rule body:\n{script}"
+    );
+}
+
+#[test]
+fn cluster_submit_still_rejects_settle_time_rule_hooks() {
+    // `cluster submit` renders scripts only; `on_success`/`on_failure` fire
+    // on the submit host at settle and would be silently dropped, so they
+    // are still rejected with an actionable message.
+    for field in ["on_success", "on_failure"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("wf.oxoflow"),
+            format!(
+                r#"[workflow]
+name = "submit-settle-hook"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+{field} = "echo hook"
+shell = "echo body > aln/out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let out = submit_raw(dir.path(), &[]);
+        assert!(!out.status.success(), "cluster submit must reject {field}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(field) && stderr.contains("not supported by `cluster submit`"),
+            "the error must name the rejected hook:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("align"),
+            "the error must name the rule:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn cluster_submit_still_rejects_workflow_terminal_hooks() {
+    for field in ["on_complete", "on_error"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("wf.oxoflow"),
+            format!(
+                r#"[workflow]
+name = "submit-workflow-hook"
+{field} = "echo hook"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+shell = "echo body > aln/out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let out = submit_raw(dir.path(), &[]);
+        assert!(!out.status.success(), "cluster submit must reject {field}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(field) && stderr.contains("not supported by `cluster submit`"),
+            "the error must name the rejected hook:\n{stderr}"
+        );
+    }
+}
