@@ -34,7 +34,7 @@ There are two ways to reach a scheduler, and they suit different jobs:
 | **GCP Batch** | Supported (spec generation) | Prototype — CLI wrapper (`gcloud`), mock/wire tests only; live campaign not run (the GCP endpoint was unreachable; see [the cloud live TODO](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-live-campaigns-todo-2026-11-26.md), #1390 closed as not planned) | `gcp-batch` |
 | **Tencent Batch** | Supported (spec generation + live core path) | Prototype — CLI wrapper (`tccli batch`); **live campaign 2026-11-26**: a named compute environment submit ran to `SUCCEED`, with poll, log decode, and cancel verified; no live array or artifact-pull campaign ([audit](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/tencent-batch-live-2026-11-26.md), [static audit](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/cloud-cli-accuracy-2026-11-26.md)) | `tencent-batch` |
 
-**Per-element outcomes.** Array elements settle on their own scheduler record when the backend exposes one (SLURM `squeue` ids, Kubernetes Indexed completion indexes, AWS Batch child ids, GCP Batch task indexes); one failed element never marks successful siblings failed, and a missing accounting record leaves the exit code unknown, never `0`. PBS/LSF/SGE and Tencent Batch are polled by the array base id; their per-instance records name the aggregate provenance in `skip_reason` and carry no base-level exit code or resource numbers.
+**Per-element outcomes.** Array elements settle on their own scheduler record when the backend exposes one (SLURM `squeue` ids, Kubernetes Indexed completion indexes, AWS Batch child ids, GCP Batch task indexes); one failed element never marks successful siblings failed, and a missing accounting record leaves the exit code unknown, never `0`. SLURM's grouped pending row (`131095_[1-2]`) is matched against the requested element ids in its range form (any array size, with no fixed cap), so a queued array instance keeps waiting instead of being settled as failed. PBS/LSF/SGE and Tencent Batch are polled by the array base id; their per-instance records name the aggregate provenance in `skip_reason` and carry no base-level exit code or resource numbers.
 
 AWS Batch and GCP Batch are not qualified by a live campaign, and Tencent Batch has live submit/poll/log/cancel evidence but no live array or artifact-pull campaign: every cloud backend's maturity label stays **Prototype** until the fail/retry/artifact matrix exists.
 
@@ -546,7 +546,13 @@ On clusters, the scheduler enforces resources based on the generated directives.
 !!! note "Failure handling on the cluster path"
     `--keep-going` / `-k` is honored on the cluster path.
     By default a `required = true` rule's failure cancels every in-flight
-    job (`scancel`/`qdel`/`bkill`) and the run exits non-zero. Each
+    job (`scancel`/`qdel`/`bkill`); the failed rule's own array base is
+    cancelled too when any element may still be live (a blind-settled
+    unknown element, or a sibling element still in flight), so queued
+    sibling elements of the failed array are cancelled. An array whose
+    elements all settled known-terminal in the same round is not
+    cancelled again, and multiple elements failing in one round scancel
+    the base once. The run exits non-zero. Each
     cancelled job records a terminal `CANCELLED` state in its
     `jobs/<rule>/status.json` (and a matching `CANCELLED` event), never
     the submit-time `PENDING`; the run's terminal error names the original

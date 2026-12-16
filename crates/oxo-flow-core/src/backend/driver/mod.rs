@@ -319,7 +319,7 @@ impl BackendDriver {
     /// The scheduler ids a cancellation would target: an element cancels via
     /// its array BASE id (qdel/bkill do not understand `{base}_{index}` —
     /// issue #136 H4), and each target appears once.
-    fn cancel_targets(jobs: &[(String, String, Option<String>)]) -> Vec<String> {
+    pub(super) fn cancel_targets(jobs: &[(String, String, Option<String>)]) -> Vec<String> {
         let mut targets: Vec<String> = Vec::new();
         for (id, _rule, base) in jobs {
             let target = base.clone().unwrap_or_else(|| id.clone());

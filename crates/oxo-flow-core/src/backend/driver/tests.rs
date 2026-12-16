@@ -842,6 +842,171 @@ fn required_failure_cancels_inflight_siblings_without_keep_going() {
     assert_eq!(status["slow"], JobStatus::Cancelled);
 }
 
+/// Issue #1595 (PR #1596 review): when every element of an array settles
+/// known-terminal in the same round, the failed element's own array base
+/// has nothing left to cancel. The driver pre-removed all settled ids
+/// from `inflight` before settlement, and the own-base fallback must NOT
+/// unconditionally scancel it — `scancel` on an already-finished array
+/// base errors and logs a spurious cancel failure.
+#[test]
+fn required_failure_does_not_cancel_finished_own_array_base() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // The array submits as base `job-1`; both elements are polled as
+    // `job-1_1` / `job-1_2`. Element 2 fails while element 1 completes,
+    // and both settle in the same round, so `inflight` is empty by the
+    // time the failed element's cancel decision runs.
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Pending)
+            .with_verdict("job-1_1", BackendJobStatus::Completed)
+            .with_verdict("job-1_2", BackendJobStatus::Failed),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    let status = backend.state();
+    let st = status.lock().unwrap();
+    assert!(
+        st.cancelled.is_empty(),
+        "every element settled known-terminal — nothing is live to cancel: {records:?}"
+    );
+}
+
+/// Issue #1595: an array element that blind-settles (Unknown for
+/// UNKNOWN_SETTLE_ROUNDS) may still be live in the scheduler. When a
+/// required blind element fails, its own array base MUST be cancelled
+/// despite every element leaving `inflight` in the same round — and two
+/// elements blind-settling together scancel the base only once.
+#[test]
+fn required_failure_cancels_blind_settled_own_array_base_once() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend =
+        Arc::new(MockBackend::new(true, BackendJobStatus::Unknown).cancel_settles_elements());
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: None,
+            unknown_settle_grace: std::time::Duration::from_millis(0),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .expect("the blind-settlement guard must end the run");
+    assert_eq!(records.len(), 2);
+    let status = backend.state();
+    let st = status.lock().unwrap();
+    assert_eq!(
+        st.cancelled,
+        vec!["job-1".to_string()],
+        "a blind-settled array element may still be live: its base is cancelled exactly once"
+    );
+}
+
+/// Issue #1595: when one element fails while a sibling element of the
+/// same array is still in flight, the array base is cancelled once. Two
+/// elements of the array failing in the same round must not scancel the
+/// same base twice (the second cancel is deduped within the round).
+#[test]
+fn required_failure_cancels_own_array_base_once_with_live_sibling() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 3);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Pending)
+            .with_verdict("job-1_1", BackendJobStatus::Failed)
+            .with_verdict("job-1_2", BackendJobStatus::Failed)
+            .cancel_settles_elements(),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .expect("cancelled sibling settles and ends the run");
+    assert_eq!(records.len(), 3);
+    let status = backend.state();
+    let st = status.lock().unwrap();
+    assert_eq!(
+        st.cancelled,
+        vec!["job-1".to_string()],
+        "the base with a live sibling is cancelled once, not once per failed element"
+    );
+}
+
 /// Issue #1577: when a required rule fails and the driver cancels its
 /// in-flight siblings, every cancelled job must reach a terminal
 /// `status.json` state (`CANCELLED`, never the submit-time `PENDING`), and
@@ -1782,6 +1947,9 @@ struct MockState {
     poll_error: bool,
     /// Every `cancel` call errors (the attempt is still recorded).
     cancel_error: bool,
+    /// Model the scheduler cancelling an array: `cancel(base)` flips every
+    /// non-terminal per-element verdict under `{base}_` to `Cancelled`.
+    cancel_settles_elements: bool,
 }
 impl MockBackend {
     fn new(direct: bool, verdict: BackendJobStatus) -> Self {
@@ -1830,6 +1998,14 @@ impl MockBackend {
     fn fail_cancelling(&self) {
         self.inner.lock().unwrap().cancel_error = true;
     }
+    /// Make `cancel(base)` settle every non-terminal element under
+    /// `{base}_` as `Cancelled`, modelling an array cancel that actually
+    /// reaches the queue (the default mock keeps polling its fixed
+    /// verdicts after a cancel).
+    fn cancel_settles_elements(self) -> Self {
+        self.inner.lock().unwrap().cancel_settles_elements = true;
+        self
+    }
 }
 #[async_trait::async_trait]
 impl ExecutorBackend for MockBackend {
@@ -1866,6 +2042,15 @@ impl ExecutorBackend for MockBackend {
         Ok(job_ids
             .iter()
             .map(|id| {
+                let cancelled_array = st.cancel_settles_elements
+                    && id.rsplit_once('_').is_some_and(|(base, index)| {
+                        !index.is_empty()
+                            && index.bytes().all(|b| b.is_ascii_digit())
+                            && st.cancelled.iter().any(|c| c == base)
+                    });
+                if cancelled_array {
+                    return (id.clone(), BackendJobStatus::Cancelled);
+                }
                 let verdict = st
                     .verdicts
                     .get(id)
@@ -1879,6 +2064,19 @@ impl ExecutorBackend for MockBackend {
     async fn cancel(&self, job_id: &str) -> Result<()> {
         let mut st = self.inner.lock().unwrap();
         st.cancelled.push(job_id.to_string());
+        if st.cancel_settles_elements {
+            let prefix = format!("{job_id}_");
+            for (id, verdict) in st.verdicts.iter_mut() {
+                if id.starts_with(&prefix)
+                    && matches!(
+                        verdict,
+                        BackendJobStatus::Pending | BackendJobStatus::Running
+                    )
+                {
+                    *verdict = BackendJobStatus::Cancelled;
+                }
+            }
+        }
         if st.cancel_error {
             return Err(OxoFlowError::Config {
                 message: format!("injected cancel failure for {job_id}"),

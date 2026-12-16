@@ -270,11 +270,15 @@ region from the AWS config.
 
 On SLURM clusters **without slurmdbd**, settlement in `oxo-flow run` falls
 back to `scontrol show job <id>`, which reads the controller's in-memory
-record (state + exit code; no Elapsed/RSS/CPU). A job that has left both the
-live queue and every probe for longer than the blind-settlement window
-settles as **failed with an unknown exit code** and a warning naming the
-rule — the run ends instead of polling forever, and the operator verifies
-via the rule's output files.
+record (state + exit code; no Elapsed/RSS/CPU). SLURM's live queue reports a
+pending array in grouped form (`131095_[1-2]`); that row's index range is
+matched against the requested element ids (`131095_1`, `131095_2`, …) at
+any configured array size, so a still-queued array instance keeps
+waiting and is never mistaken for a job that left the queue. A job that has
+left both the live queue and every probe for longer than the
+blind-settlement window settles as **failed with an unknown exit code** and
+a warning naming the rule — the run ends instead of polling forever, and the
+operator verifies via the rule's output files.
 
 ---
 
@@ -667,7 +671,10 @@ max_array_size = 1001   # optional — the scheduler's MaxArraySize; larger
 - Each element settles on its own scheduler record where the backend
   exposes one — SLURM element ids, Kubernetes Indexed Job completion
   indexes, AWS Batch child job ids, GCP Batch task indexes — so one
-  element's failure never marks its successful siblings failed. PBS/LSF/SGE
+  element's failure never marks its successful siblings failed. SLURM's
+  grouped queued row (`131095_[1-2]`) is matched against the requested
+  element ids by its index range, so a pending element is never mistaken
+  for a job that left the queue. PBS/LSF/SGE
   and Tencent Batch report only the array base id through this adapter;
   those element records name that aggregate provenance in `skip_reason`
   and carry no base-level exit code, and a Successful job with no
