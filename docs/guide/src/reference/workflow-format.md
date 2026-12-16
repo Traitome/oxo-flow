@@ -1184,21 +1184,32 @@ Hook commands support the same `{config.x}` / `{input}` / `{output}` placeholder
 
 **Cluster submission (issue #1599).** On `oxo-flow run --profile <name>`,
 `pre_exec` is rendered into the job script — after the `envvars` exports and
-`shell_prelude` and before the rule body, in a subshell guarded by an `EXIT`
-trap that records a nonzero status in `.oxo-flow/pre_exec/<hash>` and aborts
-the job before the rule runs (fail-fast, matching the local executor; the
-subshell keeps `set -e` active inside a multiline hook) — while
-`on_success` / `on_failure` run on the submit host when the scheduler settles
-the rule: `Success` fires `on_success`, `Failed` / `TimedOut` fire
-`on_failure`, and `Cancelled` / `Skipped` fire neither. A failed `pre_exec`
-means the rule never started, so the settle step suppresses `on_failure`
-(matching the local executor). Settle-time rule and workflow hooks
+`shell_prelude` and before the rule body, in a subshell whose guard writes a
+`.started` marker under `.oxo-flow/pre_exec/<token>/<hash>` *before* the hook
+runs and an `.ok` marker only *after* it succeeds (and records failure in
+`.fail` otherwise); any failure — including `exec` replacing the shell,
+`trap - EXIT; false`, or a signal kill — leaves `.started` without `.ok` and
+aborts the job before the rule runs (fail-fast, matching the local executor;
+the subshell keeps `set -e` active inside a multiline hook). Markers are keyed
+by a per-submission token and removed after the rule settles, so a stale
+marker can never suppress a later legitimate `on_failure`. `on_success` /
+`on_failure` run on the submit host when the scheduler settles the rule:
+`Success` fires `on_success`, `Failed` / `TimedOut` fire `on_failure`, and
+`Cancelled` / `Skipped` fire neither. A failed `pre_exec` means the rule never
+started, so the settle step suppresses `on_failure` (matching the local
+executor). An interrupt (Ctrl-C / SIGTERM / SIGHUP) records the in-flight
+rules it cancels as `Failed` (`interrupted by <signal>`) and fires their
+`on_failure` once; a poll timeout likewise records the cancelled in-flight
+rules as `Failed` (`poll timeout exceeded`) and fires their `on_failure` once.
+Settle-time rule and workflow hooks
 (`on_success` / `on_failure` / `on_complete` / `on_error`) are best-effort (a
 hook failure or timeout only warns). Standalone `oxo-flow cluster submit`
-renders scripts only: it accepts `pre_exec` (embedded in the generated
-script) but **rejects** `on_success`/`on_failure` at plan time, naming the
-offending rule and field, instead of silently dropping them on the scheduler;
-workflow-level `on_complete`/`on_error` are rejected there the same way.
+renders scripts only: it applies `shell_prelude` and the same unbound
+placeholder gate and per-submission marker token as `run --profile`; it
+accepts `pre_exec` (embedded in the generated script) but **rejects**
+`on_success`/`on_failure` at plan time, naming the offending rule and field,
+instead of silently dropping them on the scheduler; workflow-level
+`on_complete`/`on_error` are rejected there the same way.
 
 Hooks are bounded like rule shells: their stdout/stderr is captured through the same
 capped collector (a chatty hook can no longer grow the engine's memory without

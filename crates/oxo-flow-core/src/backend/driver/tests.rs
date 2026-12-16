@@ -4299,3 +4299,87 @@ fn output_pattern_hook_error_with_keep_going_lets_sibling_finish() {
         "nothing may be cancelled under --keep-going: {records:?}"
     );
 }
+
+#[test]
+fn poll_timeout_records_failed_rules_and_fires_settle_hook_once() {
+    // Issue #1599 re-review finding 3: a poll timeout cancels every
+    // in-flight job. Those rules are terminal failures: the driver must
+    // record each as Failed and hand it to the settle hook (which drives
+    // the rule-level on_failure lifecycle hook) exactly once.
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_millis(200)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let settled: Arc<std::sync::Mutex<Vec<(String, JobStatus)>>> =
+        Arc::new(std::sync::Mutex::new(vec![]));
+    let hook_settled = settled.clone();
+    let on_settle = move |record: JobRecord| -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<()>> + Send>,
+    > {
+        let settled = hook_settled.clone();
+        Box::pin(async move {
+            settled
+                .lock()
+                .unwrap()
+                .push((record.rule.clone(), record.status));
+            Ok(())
+        })
+    };
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(on_settle)),
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    assert!(err.to_string().contains("poll timeout"));
+    let settled = settled.lock().unwrap();
+    let mut rules: Vec<&str> = settled.iter().map(|(r, _)| r.as_str()).collect();
+    rules.sort_unstable();
+    assert_eq!(
+        rules,
+        ["sib_01", "sib_02"],
+        "each timed-out in-flight rule settles exactly once: {settled:?}"
+    );
+    assert!(
+        settled.iter().all(|(_, s)| *s == JobStatus::Failed),
+        "timed-out rules must settle as Failed: {settled:?}"
+    );
+    let failed_events: Vec<_> = events(&fx)
+        .into_iter()
+        .filter(|e| e["t"] == "FAILED")
+        .collect();
+    assert_eq!(
+        failed_events.len(),
+        2,
+        "each timed-out rule must emit a FAILED event: {failed_events:?}"
+    );
+    assert!(
+        failed_events
+            .iter()
+            .all(|e| e["reason"] == "poll timeout exceeded")
+    );
+}

@@ -259,10 +259,19 @@ pub(super) fn submit_command(
         }
     }
 
+    // Per-submission pre_exec marker token (issue #1599 re-review finding
+    // 2): standalone `cluster submit` uses its own namespace so its markers
+    // can never collide with a `run --profile` submission or a later run.
+    let pre_exec_token = oxo_flow_core::executor::process::new_pre_exec_token("submit");
     for rule_name in &order {
         let rule = config
             .get_rule(rule_name)
             .ok_or_else(|| anyhow::anyhow!("rule '{}' not found in workflow", rule_name))?;
+        // Merge this instance's own fan-out bindings exactly as the live
+        // `run --profile` path does (issue #1599 re-review finding 4), so
+        // instance-scoped placeholders resolve identically on both paths.
+        let rendering_values =
+            crate::commands::run::rule_placeholder_values(&config, rule_name, &wildcard_values);
 
         // `localrule = true` promises the rule never leaves this
         // machine. A generated cluster script breaks that promise the
@@ -303,9 +312,11 @@ pub(super) fn submit_command(
         let shell_cmd =
             match oxo_flow_core::executor::process::build_execution_command_with_pre_exec(
                 rule,
-                &wildcard_values,
+                &rendering_values,
                 &config.workflow.interpreter_map,
                 oxo_flow_core::scheduler::detect_system_limits(),
+                rule_name,
+                &pre_exec_token,
             ) {
                 Ok(Some(cmd)) => cmd,
                 Ok(None) => {
@@ -322,6 +333,53 @@ pub(super) fn submit_command(
                     });
                 }
             };
+
+        // Parity with `run --profile` (issue #1599 re-review finding 4):
+        // the configured shell prelude goes inside the environment wrapper
+        // (same ordering as `build_rule`), so submit-rendered scripts carry
+        // the same fail-fast semantics as the live cluster path.
+        let shell_cmd = config.defaults.apply_shell_prelude(&shell_cmd);
+
+        // Same unbound-placeholder gate the cluster run applies before
+        // submitting (issue #1599 re-review finding 4): an unresolved brace
+        // token in the body or rendered pre_exec would ship literally to the
+        // scheduler. Mirrors `reject_unbound_placeholders` (same strip +
+        // evaluate helpers).
+        {
+            let enabled = oxo_flow_core::config::resolve_placeholder_gate(
+                config
+                    .engine
+                    .as_ref()
+                    .and_then(|engine| engine.strict_placeholders),
+            );
+            let scanned_body = oxo_flow_core::wildcard::strip_shell_comments(&shell_cmd);
+            let limits = oxo_flow_core::scheduler::detect_system_limits();
+            let scanned_pre = rule
+                .pre_exec
+                .as_deref()
+                .map(|pre| {
+                    let rendered = oxo_flow_core::executor::process::render_shell_command(
+                        pre,
+                        rule,
+                        &rendering_values,
+                        limits,
+                    );
+                    oxo_flow_core::wildcard::strip_shell_comments(&rendered)
+                })
+                .unwrap_or_default();
+            let outcome = oxo_flow_core::executor::placeholder_gate::evaluate(
+                [scanned_body.as_str(), scanned_pre.as_str()],
+                enabled,
+            );
+            if !outcome.fatal.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "rule '{rule_name}' has unresolved placeholder(s) in its rendered command: {} — \
+                     the remote job would receive the literal brace token; fix the value source or \
+                     run the workflow with `run --profile` / `oxo-flow run`",
+                    outcome.tokens(&outcome.fatal)
+                ));
+            }
+        }
 
         // Same shell-safety gate the local executor runs before spawning
         // (issue #1599 review finding); shell_cmd already embeds the

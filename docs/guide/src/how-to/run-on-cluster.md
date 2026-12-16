@@ -920,28 +920,37 @@ first to materialize them.
 **Lifecycle hooks on the cluster path (issue #1599).** Rule-level
 `pre_exec` is rendered into the job script: it runs on the compute node
 after the `envvars`/tmpdir exports and the `shell_prelude` and before the
-rule body, in a subshell guarded by an `EXIT` trap that records a nonzero
-status in `.oxo-flow/pre_exec/<hash>` and aborts the job before the rule
-runs (fail-fast, matching the local executor; the subshell keeps the
-prelude's `set -e` active inside a multiline hook). A failed `pre_exec`
-means the rule never started, so — matching the local executor — the
-rule-level `on_failure` hook does **not** fire. It sees the rule's
-rendered placeholders/wildcards/config values and runs in the rule
-workdir. Rule-level `on_success` / `on_failure` run on the **submit host**
-when a `run --profile` job settles: `Success` fires `on_success`, `Failed`
-and `TimedOut` fire `on_failure`, and `Cancelled` / `Skipped` fire
-neither. Workflow-level `on_complete` / `on_error` fire once at the
-terminal outcome of `run --profile` on every path — clean success
+rule body, in a subshell whose guard writes a `.started` marker under
+`.oxo-flow/pre_exec/<token>/<hash>` before the hook runs and an `.ok` marker
+only after it succeeds (any failure — `exec`, a `trap - EXIT; false`, or a
+signal kill — leaves `.started` without `.ok` and aborts the job before the
+rule runs; fail-fast, matching the local executor; the subshell keeps the
+prelude's `set -e` active inside a multiline hook). Markers are keyed by a
+unique per-submission token and removed after the rule settles for every
+status, so a stale marker can never suppress a later legitimate
+`on_failure`. A failed `pre_exec` means the rule never started, so —
+matching the local executor — the rule-level `on_failure` hook does **not**
+fire. It sees the rule's rendered placeholders/wildcards/config values and
+runs in the rule workdir. Rule-level `on_success` / `on_failure` run on the
+**submit host** when a `run --profile` job settles: `Success` fires
+`on_success`, `Failed` and `TimedOut` fire `on_failure`, and `Cancelled` /
+`Skipped` fire neither. An interrupt (Ctrl-C / SIGTERM / SIGHUP) records
+each in-flight rule it cancels as `Failed` (`interrupted by <signal>`) and
+fires its `on_failure` once; a poll timeout likewise records the cancelled
+in-flight rules as `Failed` (`poll timeout exceeded`) and fires their
+`on_failure` once. Workflow-level `on_complete` / `on_error` fire once at
+the terminal outcome of `run --profile` on every path — clean success
 (including an all-up-to-date rerun that submits nothing), cost-budget
-halt, driver error, and interrupt (an interrupted run fires `on_error`).
-Settle-time hooks (`on_success` / `on_failure` / `on_complete` /
+halt, driver error, poll timeout, and interrupt (an interrupted run fires
+`on_error`). Settle-time hooks (`on_success` / `on_failure` / `on_complete` /
 `on_error`) are best-effort (a failure only warns) and are rendered with
 the rule/workflow placeholders and config values. Standalone
-`oxo-flow cluster submit` renders scripts only: it accepts `pre_exec`
-(embedded in the generated script) but still **rejects** `on_success` /
-`on_failure` and `on_complete` / `on_error` at plan time with a message
-naming the offending hook, instead of silently dropping them on the
-scheduler.
+`oxo-flow cluster submit` renders scripts only: it applies `shell_prelude`
+and the same unbound-placeholder gate and per-submission marker token as
+`run --profile`; it accepts `pre_exec` (embedded in the generated script)
+but still **rejects** `on_success` / `on_failure` and `on_complete` /
+`on_error` at plan time with a message naming the offending hook, instead
+of silently dropping them on the scheduler.
 
 `--provenance` **is** honored on the cluster path: each rule's
 expanded outputs are hashed when the job settles and recorded into the

@@ -828,39 +828,50 @@ type HookRuleRegistry = Arc<std::sync::Mutex<HashMap<String, (Rule, HashMap<Stri
 ///
 /// A `pre_exec` failure on the cluster aborts the job before the rule body
 /// runs, matching the local executor where no `on_failure` fires (review
-/// finding). The job script writes a deterministic marker file
-/// (`pre_exec_failure_marker`) when `pre_exec` exits nonzero; for a
-/// `Failed`/`TimedOut` record the marker is removed here and `on_failure`
-/// is suppressed. The marker is consumed even when the rule has no hook.
-/// The hook is best-effort (see `run_rule_hook`): a hook failure or timeout
-/// only warns.
+/// finding). The job script's guard writes two marker files under the
+/// submission's token namespace: `started` before `pre_exec` runs, `ok` only
+/// after it exits zero (so `exec`, a removed EXIT trap, or a signal kill —
+/// which exit nonzero without running any trap — still leave `started`
+/// without `ok`). The markers are removed here for EVERY settled status so a
+/// stale one can never affect a later attempt; `on_failure` is suppressed iff
+/// `started` exists and `ok` does not. Marker cleanup happens even when the
+/// rule has no hook. The hook is best-effort (see `run_rule_hook`): a hook
+/// failure or timeout only warns.
 ///
 /// The hook is rendered with the same rule placeholders/wildcards/config
 /// values as the local path (`render_shell_command`), then executed in the
 /// run workdir with the rule's envvars, shell prelude and tmpdir routing.
+///
+/// `pre_exec_token` is the per-submission token embedded in the job commands
+/// when the plan was built; it namespaces the marker paths so concurrent or
+/// subsequent runs/submissions cannot collide.
 async fn run_settle_rule_hook(
     args: &ClusterRunArgs<'_>,
     registry: &HookRuleRegistry,
+    pre_exec_token: &str,
     record: &JobRecord,
 ) {
+    let markers =
+        oxo_flow_core::executor::process::pre_exec_marker_paths(pre_exec_token, &record.rule);
+    let started = args.workdir.join(&markers.started);
+    let ok = args.workdir.join(&markers.ok);
+    let pre_exec_failed = started.exists() && !ok.exists();
+    // Consume the markers for every terminal status (Success, Failed,
+    // TimedOut, Cancelled, Skipped) so no stale marker survives to suppress
+    // a later legitimate on_failure.
+    let _ = std::fs::remove_file(&started);
+    let _ = std::fs::remove_file(&ok);
     let hook_field = match record.status {
         JobStatus::Success => "on_success",
         JobStatus::Failed | JobStatus::TimedOut => "on_failure",
         _ => return,
     };
-    if hook_field == "on_failure" {
-        let marker = args
-            .workdir
-            .join(oxo_flow_core::executor::process::pre_exec_failure_marker(
-                &record.rule,
-            ));
-        if std::fs::remove_file(&marker).is_ok() {
-            tracing::debug!(
-                rule = %record.rule,
-                "pre_exec failed before the rule started; suppressing on_failure"
-            );
-            return;
-        }
+    if hook_field == "on_failure" && pre_exec_failed {
+        tracing::debug!(
+            rule = %record.rule,
+            "pre_exec failed before the rule started; suppressing on_failure"
+        );
+        return;
     }
     let entry = {
         let guard = match registry.lock() {
@@ -1384,7 +1395,11 @@ pub(crate) async fn run_on_cluster(
     // name instead of re-expanding the literal on the compute node. Every
     // backend then gets the value through its own channel: an HPC env file
     // the driver writes and removes, or the cloud body's secret reference.
-    let mut plan = ScheduledPlan::build_with_scratch_and_sensitive(
+    // A unique token namespaces this submission's pre_exec hook markers
+    // (issue #1599 review finding): stale markers from an earlier run or a
+    // standalone `cluster submit` can never be mistaken for this run's.
+    let pre_exec_token = oxo_flow_core::executor::process::new_pre_exec_token("run");
+    let mut plan = ScheduledPlan::build_with_scratch_and_sensitive_token(
         args.config,
         args.dag,
         args.workdir,
@@ -1392,6 +1407,7 @@ pub(crate) async fn run_on_cluster(
         args.wildcard_values,
         args.tmp_dir,
         args.sensitive_values,
+        &pre_exec_token,
     )
     .map_err(|e| anyhow::anyhow!("failed to build the execution plan: {e}"))?;
 
@@ -1637,10 +1653,12 @@ pub(crate) async fn run_on_cluster(
     // restart never has to guess from output existence.
     let settle_args = &args;
     let settle_pending_images = op_pending_images.clone();
+    let settle_pre_exec_token = pre_exec_token.clone();
     let on_settle: oxo_flow_core::backend::driver::SettleHook<'_> =
         Box::new(move |record: JobRecord| {
             let pending_images = settle_pending_images.clone();
             let hook_rules = settle_hook_rules.clone();
+            let pre_exec_token = settle_pre_exec_token.clone();
             Box::pin(async move {
                 fold_record(settle_args, &record).await;
                 let drained = {
@@ -1657,7 +1675,7 @@ pub(crate) async fn run_on_cluster(
                         tracing::warn!("Failed to save checkpoint: {e}");
                     }
                 }
-                run_settle_rule_hook(settle_args, &hook_rules, &record).await;
+                run_settle_rule_hook(settle_args, &hook_rules, &pre_exec_token, &record).await;
                 Ok(())
             })
         });
@@ -1830,6 +1848,7 @@ pub(crate) async fn run_on_cluster(
     let merge_workdir = args.workdir;
     let merge_values = args.wildcard_values;
     let merge_tmp_dir = args.tmp_dir;
+    let merge_pre_exec_token = pre_exec_token.clone();
     let merge_sensitive = args.sensitive_values;
     let merge_budget = args.config.resource_budget.clone();
     let merge_backend = backend;
@@ -1854,7 +1873,7 @@ pub(crate) async fn run_on_cluster(
                     "failed to rebuild workflow DAG after output_pattern fan-out: {e}"
                 ),
             })?;
-            plan.merge_new_instances(
+            plan.merge_new_instances_token(
                 &config,
                 &dag,
                 merge_workdir,
@@ -1863,6 +1882,7 @@ pub(crate) async fn run_on_cluster(
                 merge_tmp_dir,
                 new_names,
                 &oxo_flow_core::executor::process::sensitive_bindings(merge_sensitive),
+                &merge_pre_exec_token,
             )?;
             // Issue #1581 review: the plan-time cluster rejection gates ran
             // only on the initial plan. A deferred output_pattern consumer is
@@ -2099,7 +2119,7 @@ pub(crate) async fn run_on_cluster(
             // finding). They were just persisted with `Failed`, so
             // `on_failure` runs — matching the local path's failure
             // semantics. Fires exactly once here.
-            run_settle_rule_hook(&args, &hook_rules, record).await;
+            run_settle_rule_hook(&args, &hook_rules, &pre_exec_token, record).await;
         }
     }
 
@@ -3045,7 +3065,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             .expect("the envvar export must be present in the job command");
         let pre_at = sr
             .shell_cmd
-            .find("; echo hooked )")
+            .find("( echo hooked )")
             .expect("pre_exec must be rendered inside the guarded subshell");
         assert!(
             sr.shell_cmd.contains("__oxo_pre_rc=$?"),
@@ -3067,7 +3087,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             .as_ref()
             .expect("cluster plan must render a container image command");
         assert!(
-            ci.command.contains("; echo hooked )"),
+            ci.command.contains("( echo hooked )"),
             "container image command must include pre_exec: {}",
             ci.command
         );
@@ -3079,15 +3099,17 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
 
     #[test]
     fn pre_exec_is_guarded_to_abort_the_job_on_failure() {
-        // Shell-level proof (review finding: the old test hand-typed the
-        // guard string and never ran the rendered command). Build a real
-        // plan with a failing pre_exec whose body would leave a marker
-        // file, run the rendered `sr.shell_cmd` through bash, and assert:
-        // nonzero exit, body never ran, and the pre_exec failure marker
-        // was written with the hook's exit status.
+        // Guarded pre_exec proof (review finding: the old test checked a
+        // marker text file, but a `trap - EXIT` / `exec` / signal kill
+        // leaves no EXIT trap). Build a real plan with a failing pre_exec
+        // whose body would leave a marker file, run the rendered
+        // `sr.shell_cmd` through bash, and assert: nonzero exit, body
+        // never ran, the "started" marker exists, and the "ok" marker
+        // does not — the pair the cluster settle hook uses to detect a
+        // pre_exec failure across every failure shape.
         let dir = tempfile::tempdir().unwrap();
         let toml = "[workflow]\nname = \"hooks\"\n[[rules]]\nname = \"align\"\n\
-                    pre_exec = \"exit 3\"\n\
+                    pre_exec = \"exec /bin/false\"\n\
                     shell = \"touch body_ran && touch out.txt\"\noutput = [\"out.txt\"]\n";
         let path = dir.path().join("wf.oxoflow");
         std::fs::write(&path, toml).unwrap();
@@ -3095,12 +3117,15 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         config.apply_defaults();
         config.expand_wildcards().unwrap();
         let dag = WorkflowDag::from_rules(&config.rules).unwrap();
-        let plan = ScheduledPlan::build(
+        let token = oxo_flow_core::executor::process::new_pre_exec_token("test");
+        let plan = ScheduledPlan::build_with_sensitive_token(
             &config,
             &dag,
             dir.path(),
             &EnvironmentResolver::new(),
             &HashMap::new(),
+            &[],
+            &token,
         )
         .unwrap();
         let cmd = &plan.rules["align"].shell_cmd;
@@ -3118,14 +3143,15 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             !dir.path().join("body_ran").exists(),
             "the rule body must not run after a failed pre_exec"
         );
-        let marker = dir
-            .path()
-            .join(oxo_flow_core::executor::process::pre_exec_failure_marker(
-                "align",
-            ));
-        let recorded = std::fs::read_to_string(&marker)
-            .unwrap_or_else(|e| panic!("pre_exec marker {} missing: {e}", marker.display()));
-        assert_eq!(recorded.trim(), "3", "marker records the pre_exec status");
+        let markers = oxo_flow_core::executor::process::pre_exec_marker_paths(&token, "align");
+        assert!(
+            dir.path().join(&markers.started).exists(),
+            "the started marker must exist after pre_exec ran"
+        );
+        assert!(
+            !dir.path().join(&markers.ok).exists(),
+            "the ok marker must NOT exist when pre_exec failed"
+        );
     }
 
     #[test]
@@ -3276,6 +3302,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             !no_pre.contains("echo hooked"),
             "build_execution_command must not embed pre_exec: {no_pre}"
         );
+        let token = oxo_flow_core::executor::process::new_pre_exec_token("test");
         let with_pre = oxo_flow_core::executor::process::build_execution_command_with_pre_exec(
             rule,
             &HashMap::new(),
@@ -3284,12 +3311,17 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 threads: 1,
                 memory_mb: 0,
             },
+            "align",
+            &token,
         )
         .unwrap()
         .expect("rule has a shell");
         assert!(
-            with_pre.contains("; echo hooked )") && with_pre.contains("__oxo_pre_rc=$?"),
-            "build_execution_command_with_pre_exec must embed the guarded pre_exec: {with_pre}"
+            with_pre.contains("__oxo_pre_rc=$?")
+                && with_pre.contains("( echo hooked )")
+                && with_pre.contains(".started")
+                && with_pre.contains(".ok"),
+            "build_execution_command_with_pre_exec must embed the guarded pre_exec and started/ok markers: {with_pre}"
         );
         assert!(
             with_pre.find("echo hooked") < with_pre.rfind("true"),
