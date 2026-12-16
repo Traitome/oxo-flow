@@ -1186,8 +1186,7 @@ Hook commands support the same `{config.x}` / `{input}` / `{output}` placeholder
 `pre_exec` is rendered into the job script — after the `envvars` exports and
 `shell_prelude` and before the rule body, in a subshell whose guard writes a
 `.started` marker under `.oxo-flow/pre_exec/<token>/<hash>` *before* the hook
-runs and an `.ok` marker only *after* it succeeds (and records failure in
-`.fail` otherwise); any failure — including `exec` replacing the shell,
+runs and an `.ok` marker only *after* it succeeds; any failure — including `exec` replacing the shell,
 `trap - EXIT; false`, or a signal kill — leaves `.started` without `.ok` and
 aborts the job before the rule runs (fail-fast, matching the local executor;
 the subshell keeps `set -e` active inside a multiline hook). Markers are keyed
