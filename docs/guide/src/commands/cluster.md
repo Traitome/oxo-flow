@@ -288,7 +288,7 @@ operator verifies via the rule's output files.
 ### Basic Output
 
 ```
-oxo-flow v0.36.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.36.1 — Rust-native bioinformatics pipeline engine
 Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/fastqc.sh
   ✓ cluster_scripts/trim_reads.sh
@@ -303,7 +303,7 @@ Done: 5 scripts written to cluster_scripts
 ### With Dependencies Output
 
 ```
-oxo-flow v0.36.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.36.1 — Rust-native bioinformatics pipeline engine
 Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/fastqc.sh
   ✓ cluster_scripts/trim_reads.sh
