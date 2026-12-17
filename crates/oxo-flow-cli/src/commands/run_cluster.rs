@@ -424,9 +424,33 @@ fn reject_unbound_placeholders(
         let Some(sr) = plan.rules.get(name) else {
             continue;
         };
-        let scanned = oxo_flow_core::wildcard::strip_shell_comments(&sr.shell_cmd);
-        let outcome =
-            oxo_flow_core::executor::placeholder_gate::evaluate([scanned.as_str()], enabled);
+        let scanned_body = oxo_flow_core::wildcard::strip_shell_comments(&sr.shell_cmd);
+        // A rule's `pre_exec` is rendered into the same job script (issue
+        // #1599) and runs before the body, so an unbound token there would
+        // fail just as remotely. Render it with the same helper the script
+        // builder uses first (review finding): the local gate renders
+        // `pre_exec` before scanning, so a valid runtime placeholder like
+        // `{log}` or `{threads}` is substituted, while a truly unbound token
+        // survives rendering and is still rejected.
+        let limits = oxo_flow_core::scheduler::detect_system_limits();
+        let scanned_pre = sr
+            .rule
+            .pre_exec
+            .as_deref()
+            .map(|pre| {
+                let rendered = oxo_flow_core::executor::process::render_shell_command(
+                    pre,
+                    &sr.rule,
+                    &sr.wildcard_values,
+                    limits,
+                );
+                oxo_flow_core::wildcard::strip_shell_comments(&rendered)
+            })
+            .unwrap_or_default();
+        let outcome = oxo_flow_core::executor::placeholder_gate::evaluate(
+            [scanned_body.as_str(), scanned_pre.as_str()],
+            enabled,
+        );
         if !outcome.fatal.is_empty() {
             offenders.push(format!("{name}: {}", outcome.tokens(&outcome.fatal)));
         }
@@ -448,46 +472,48 @@ fn reject_unbound_placeholders(
     ))
 }
 
-/// Lifecycle hooks (rule-level `pre_exec` / `on_success` / `on_failure`,
-/// workflow-level `on_complete` / `on_error`) are run by the local executor
-/// only. The cluster script generators take just the bare shell command, so
-/// a workflow that fires hooks locally would silently no-op them on a
-/// scheduler with no diagnostic (issue #1340). Reject at plan time, naming
-/// every offending rule and hook field, and point at the local path.
-///
-/// The hook fields are enumerated by `Rule::lifecycle_hooks` /
-/// `WorkflowMeta::lifecycle_hooks` in core — the same definitions the local
-/// executor's placeholder gate uses — so the set cannot drift (reuse, never
-/// retype).
-fn reject_lifecycle_hooks(
+/// The local executor screens every rendered command with
+/// `validate_shell_safety_in_workdir` before spawning (issue #1599 review
+/// finding). The cluster path renders the job script itself and previously
+/// never ran that gate, so a dangerous rendered body or `pre_exec` could ship
+/// to the scheduler unchecked. Run the same helper over the rendered command
+/// and the rendered `pre_exec`, naming every offending rule.
+fn reject_unsafe_rendered_commands(
     plan: &ScheduledPlan,
-    config: &WorkflowConfig,
     to_run: &HashSet<String>,
+    workdir: &Path,
 ) -> Result<()> {
     let mut offenders: Vec<String> = Vec::new();
+    let limits = oxo_flow_core::scheduler::detect_system_limits();
     for name in to_run {
         let Some(sr) = plan.rules.get(name) else {
-            continue; // not schedulable — skipped later, nothing to submit
+            continue;
         };
-        for (field, hook) in sr.rule.lifecycle_hooks() {
-            if hook.is_some() {
-                offenders.push(format!("{name}: `{field}`"));
-            }
+        if let Err(e) =
+            oxo_flow_core::executor::validate_shell_safety_in_workdir(&sr.shell_cmd, workdir)
+        {
+            offenders.push(format!("{name}: {e}"));
+            continue;
         }
-    }
-    for (field, hook) in config.workflow.lifecycle_hooks() {
-        if hook.is_some() {
-            offenders.push(format!("(workflow): `{field}`"));
+        if let Some(pre) = sr.rule.pre_exec.as_deref() {
+            let rendered = oxo_flow_core::executor::process::render_shell_command(
+                pre,
+                &sr.rule,
+                &sr.wildcard_values,
+                limits,
+            );
+            if let Err(e) =
+                oxo_flow_core::executor::validate_shell_safety_in_workdir(&rendered, workdir)
+            {
+                offenders.push(format!("{name}: pre_exec: {e}"));
+            }
         }
     }
     if offenders.is_empty() {
         return Ok(());
     }
     Err(anyhow::anyhow!(
-        "lifecycle hooks are not supported on the cluster path yet — the job \
-         script generator renders only the command, so these hooks would be \
-         silently dropped on the scheduler; remove them or run the workflow on \
-         the local path (`oxo-flow run`) instead:\n  {}",
+        "unsafe rendered command(s) rejected before cluster submission:\n  {}",
         offenders.join("\n  ")
     ))
 }
@@ -781,6 +807,109 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     if let Err(e) = ck.save_to_file_async(args.checkpoint_path).await {
         tracing::warn!("Failed to save checkpoint: {e}");
     }
+}
+
+/// Shared registry mapping a rule name to its plan `Rule` and wildcard
+/// bindings, so the driver's settle hook can render `on_success` /
+/// `on_failure` for the settled job (issue #1599).
+type HookRuleRegistry = Arc<std::sync::Mutex<HashMap<String, (Rule, HashMap<String, String>)>>>;
+
+/// Fire a rule's `on_success` / `on_failure` hook on the submit host after
+/// the driver settles it (issue #1599).
+///
+/// Mirrors the local executor's terminal-hook semantics: `on_success` runs
+/// only on `Success`; `on_failure` runs on `Failed` and `TimedOut` (the local
+/// failure paths). `Cancelled` (a scheduler-reported cancel) and `Skipped`
+/// (never executed) fire neither — the local executor's own `on_failure`
+/// paths do not cover them either, and a hook named "on_failure" must not
+/// claim a job that never failed. Records produced by a SIGINT interrupt are
+/// settled by the post-run loop (they never reach the driver's `on_settle`)
+/// and carry `Failed`, so they fire `on_failure` once there.
+///
+/// A `pre_exec` failure on the cluster aborts the job before the rule body
+/// runs, matching the local executor where no `on_failure` fires (review
+/// finding). The job script's guard writes two marker files under the
+/// submission's token namespace: `started` before `pre_exec` runs, `ok` only
+/// after it exits zero (so `exec`, a removed EXIT trap, or a signal kill —
+/// which exit nonzero without running any trap — still leave `started`
+/// without `ok`). The markers are removed here for EVERY settled status so a
+/// stale one can never affect a later attempt; `on_failure` is suppressed iff
+/// `started` exists and `ok` does not. Marker cleanup happens even when the
+/// rule has no hook. The hook is best-effort (see `run_rule_hook`): a hook
+/// failure or timeout only warns.
+///
+/// The hook is rendered with the same rule placeholders/wildcards/config
+/// values as the local path (`render_shell_command`), then executed in the
+/// run workdir with the rule's envvars, shell prelude and tmpdir routing.
+///
+/// `pre_exec_token` is the per-submission token embedded in the job commands
+/// when the plan was built; it namespaces the marker paths so concurrent or
+/// subsequent runs/submissions cannot collide.
+async fn run_settle_rule_hook(
+    args: &ClusterRunArgs<'_>,
+    registry: &HookRuleRegistry,
+    pre_exec_token: &str,
+    record: &JobRecord,
+) {
+    let markers =
+        oxo_flow_core::executor::process::pre_exec_marker_paths(pre_exec_token, &record.rule);
+    let started = args.workdir.join(&markers.started);
+    let ok = args.workdir.join(&markers.ok);
+    let pre_exec_failed = started.exists() && !ok.exists();
+    // Consume the markers for every terminal status (Success, Failed,
+    // TimedOut, Cancelled, Skipped) so no stale marker survives to suppress
+    // a later legitimate on_failure.
+    let _ = std::fs::remove_file(&started);
+    let _ = std::fs::remove_file(&ok);
+    let hook_field = match record.status {
+        JobStatus::Success => "on_success",
+        JobStatus::Failed | JobStatus::TimedOut => "on_failure",
+        _ => return,
+    };
+    if hook_field == "on_failure" && pre_exec_failed {
+        tracing::debug!(
+            rule = %record.rule,
+            "pre_exec failed before the rule started; suppressing on_failure"
+        );
+        return;
+    }
+    let entry = {
+        let guard = match registry.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::warn!("hook rule registry lock was poisoned — recovering");
+                poisoned.into_inner()
+            }
+        };
+        guard.get(&record.rule).cloned()
+    };
+    let Some((rule, rendering_values)) = entry else {
+        // The record's rule is not in the plan (e.g. a stale checkpoint
+        // re-entry record settled by the driver's early path), so there is
+        // no rule definition to render the hook from.
+        return;
+    };
+    let hook_cmd = match hook_field {
+        "on_success" => rule.on_success.as_deref(),
+        _ => rule.on_failure.as_deref(),
+    };
+    let Some(hook_cmd) = hook_cmd else {
+        return;
+    };
+    let rendered = oxo_flow_core::executor::process::render_shell_command(
+        hook_cmd,
+        &rule,
+        &rendering_values,
+        oxo_flow_core::scheduler::detect_system_limits(),
+    );
+    oxo_flow_core::executor::process::run_rule_hook(
+        &rendered,
+        &rule,
+        args.workdir,
+        args.config.defaults.shell_prelude.as_deref(),
+        args.tmp_dir,
+    )
+    .await;
 }
 
 /// Count one driver-returned record into the run summary.
@@ -1211,6 +1340,20 @@ pub(crate) async fn run_on_cluster(
         // `provenance verify` claim "--provenance was never passed" to
         // users who had passed it (issue #1093).
         warn_if_nothing_recorded(&args).await;
+        // Workflow-level terminal hooks (issue #1599): the local path's
+        // all-up-to-date rerun still flows through `handle_run_completion`
+        // and fires `on_complete`; mirror that here (failed = 0, so
+        // `on_error` never fires on a clean no-op). Skipped counts the
+        // already-fresh rules.
+        crate::commands::run::hooks::run_terminal_hook(
+            args.config,
+            args.workdir,
+            args.tmp_dir,
+            0,
+            0,
+            submission.skipped_fresh.len(),
+        )
+        .await;
         return Ok(summary);
     }
 
@@ -1252,7 +1395,11 @@ pub(crate) async fn run_on_cluster(
     // name instead of re-expanding the literal on the compute node. Every
     // backend then gets the value through its own channel: an HPC env file
     // the driver writes and removes, or the cloud body's secret reference.
-    let mut plan = ScheduledPlan::build_with_scratch_and_sensitive(
+    // A unique token namespaces this submission's pre_exec hook markers
+    // (issue #1599 review finding): stale markers from an earlier run or a
+    // standalone `cluster submit` can never be mistaken for this run's.
+    let pre_exec_token = oxo_flow_core::executor::process::new_pre_exec_token("run");
+    let mut plan = ScheduledPlan::build_with_scratch_and_sensitive_token(
         args.config,
         args.dag,
         args.workdir,
@@ -1260,6 +1407,7 @@ pub(crate) async fn run_on_cluster(
         args.wildcard_values,
         args.tmp_dir,
         args.sensitive_values,
+        &pre_exec_token,
     )
     .map_err(|e| anyhow::anyhow!("failed to build the execution plan: {e}"))?;
 
@@ -1294,7 +1442,7 @@ pub(crate) async fn run_on_cluster(
     reject_localrules(&plan, &to_run)?;
     reject_scratch_rules(&plan, &to_run)?;
     reject_unbound_placeholders(&plan, args.config, &to_run)?;
-    reject_lifecycle_hooks(&plan, args.config, &to_run)?;
+    reject_unsafe_rendered_commands(&plan, &to_run, args.workdir)?;
 
     // Container-image provenance (issue #1388). Kubernetes renders a rule's
     // container environment as the pod's own image; record which image each
@@ -1393,6 +1541,23 @@ pub(crate) async fn run_on_cluster(
         .with_name_scope(run_dir.to_string_lossy().into_owned())
         .with_secret_refs(oxo_flow_core::backend::secret_refs_from_env());
     let driver = BackendDriver::new(Arc::new(executor), driver_config);
+    // Rule lifecycle hooks (issue #1599). `on_success`/`on_failure` fire on
+    // the SUBMIT HOST at settle time, from the driver's `on_settle` hook —
+    // the same place the local executor runs them after a rule settles. The
+    // settle hook receives only a `JobRecord` (the rule name), so the plan's
+    // rules and their wildcard bindings are mirrored into a shared registry
+    // keyed by rule name. The registry is extended by the `merge` hook when
+    // an output_pattern producer discovers new instances, so a discovered
+    // consumer's hooks run with the same rendered values as the planned
+    // instances. Lock order is always short: entries are cloned out and the
+    // std mutex guard is dropped before any await or hook execution.
+    let hook_rules: HookRuleRegistry = Arc::new(std::sync::Mutex::new(
+        plan.rules
+            .iter()
+            .map(|(name, sr)| (name.clone(), (sr.rule.clone(), sr.wildcard_values.clone())))
+            .collect(),
+    ));
+    let settle_hook_rules = hook_rules.clone();
     // Submit-time checkpoint recording (issue #136 H6): a crashed driver
     // leaves truthful RUNNING entries for accepted jobs, so `resume` /
     // `--resume-failed` re-queue them instead of losing them. The scheduler
@@ -1488,9 +1653,12 @@ pub(crate) async fn run_on_cluster(
     // restart never has to guess from output existence.
     let settle_args = &args;
     let settle_pending_images = op_pending_images.clone();
+    let settle_pre_exec_token = pre_exec_token.clone();
     let on_settle: oxo_flow_core::backend::driver::SettleHook<'_> =
         Box::new(move |record: JobRecord| {
             let pending_images = settle_pending_images.clone();
+            let hook_rules = settle_hook_rules.clone();
+            let pre_exec_token = settle_pre_exec_token.clone();
             Box::pin(async move {
                 fold_record(settle_args, &record).await;
                 let drained = {
@@ -1507,6 +1675,7 @@ pub(crate) async fn run_on_cluster(
                         tracing::warn!("Failed to save checkpoint: {e}");
                     }
                 }
+                run_settle_rule_hook(settle_args, &hook_rules, &pre_exec_token, &record).await;
                 Ok(())
             })
         });
@@ -1674,10 +1843,12 @@ pub(crate) async fn run_on_cluster(
                 Ok(new_names)
             })
         });
+    let merge_hook_rules = hook_rules.clone();
     let merge_shared_config = args.shared_config.clone();
     let merge_workdir = args.workdir;
     let merge_values = args.wildcard_values;
     let merge_tmp_dir = args.tmp_dir;
+    let merge_pre_exec_token = pre_exec_token.clone();
     let merge_sensitive = args.sensitive_values;
     let merge_budget = args.config.resource_budget.clone();
     let merge_backend = backend;
@@ -1702,7 +1873,7 @@ pub(crate) async fn run_on_cluster(
                     "failed to rebuild workflow DAG after output_pattern fan-out: {e}"
                 ),
             })?;
-            plan.merge_new_instances(
+            plan.merge_new_instances_token(
                 &config,
                 &dag,
                 merge_workdir,
@@ -1711,11 +1882,12 @@ pub(crate) async fn run_on_cluster(
                 merge_tmp_dir,
                 new_names,
                 &oxo_flow_core::executor::process::sensitive_bindings(merge_sensitive),
+                &merge_pre_exec_token,
             )?;
             // Issue #1581 review: the plan-time cluster rejection gates ran
             // only on the initial plan. A deferred output_pattern consumer is
             // a whole Rule clone, so a runtime-discovered instance can carry
-            // `localrule = true`, `scratch = true`, lifecycle hooks, an
+            // `localrule = true`, `scratch = true`, an
             // unbound placeholder, or a budget breach — re-run the SAME
             // helpers over the discovered instances before any submission.
             let discovered: HashSet<String> = new_names.iter().cloned().collect();
@@ -1729,7 +1901,26 @@ pub(crate) async fn run_on_cluster(
             reject_localrules(plan, &discovered).map_err(gate_error)?;
             reject_scratch_rules(plan, &discovered).map_err(gate_error)?;
             reject_unbound_placeholders(plan, &config, &discovered).map_err(gate_error)?;
-            reject_lifecycle_hooks(plan, &config, &discovered).map_err(gate_error)?;
+            reject_unsafe_rendered_commands(plan, &discovered, merge_workdir)
+                .map_err(gate_error)?;
+            // Issue #1599: discovered instances join the settle-time hook
+            // registry BEFORE any of them can be submitted (the driver only
+            // submits after this merge hook returns).
+            {
+                let mut registry = match merge_hook_rules.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => {
+                        tracing::warn!("hook rule registry lock was poisoned — recovering");
+                        poisoned.into_inner()
+                    }
+                };
+                for name in new_names {
+                    if let Some(sr) = plan.rules.get(name) {
+                        registry
+                            .insert(name.clone(), (sr.rule.clone(), sr.wildcard_values.clone()));
+                    }
+                }
+            }
             if merge_backend == ClusterBackend::Kubernetes {
                 let mut sorted: Vec<String> = discovered.into_iter().collect();
                 sorted.sort();
@@ -1785,6 +1976,12 @@ pub(crate) async fn run_on_cluster(
     // summary the webhook + exit contract below rely on). The signal's
     // `128 + signum` exit code rides along: grading the run by its failure
     // counts alone made a `required = false` interrupt look like success.
+    //
+    // Review finding: the driver's cancel path marks each interrupted record
+    // `Failed` and returns without `on_settle`, so the post-run settle-hook
+    // loop below must fire `on_failure` for them (exactly once — they never
+    // passed `on_settle`).
+    let mut from_interrupt = false;
     let records = match run_result {
         Ok(records) => records,
         Err(oxo_flow_core::error::OxoFlowError::Cancelled {
@@ -1801,6 +1998,7 @@ pub(crate) async fn run_on_cluster(
                 eprintln!("{} {}", "Cancelled:".red().bold(), message);
             }
             summary.interrupt_exit_code = Some(exit_code);
+            from_interrupt = true;
             interrupted
         }
         Err(e) => {
@@ -1831,6 +2029,7 @@ pub(crate) async fn run_on_cluster(
                 summary.cost_budget = Some(detail);
                 summary.cost_halt = true;
                 warn_if_nothing_recorded(&args).await;
+                terminal_hook_from_checkpoint(&args).await;
                 return Ok(summary);
             }
             // A real failure after a latched cap: the failure keeps its
@@ -1843,6 +2042,12 @@ pub(crate) async fn run_on_cluster(
                     "Cost budget:".red().bold()
                 );
             }
+            // Workflow-level terminal hooks (issue #1599): the run failed,
+            // so `on_error` must fire before the error propagates. Counts
+            // come from the checkpoint (the records were dropped with the
+            // error), and at least one failure is forced so `on_error` is
+            // selected even when the driver failed before any rule settled.
+            terminal_hook_from_checkpoint(&args).await;
             return Err(anyhow::anyhow!("cluster execution failed: {e}"));
         }
     };
@@ -1908,6 +2113,14 @@ pub(crate) async fn run_on_cluster(
 
     for record in &records {
         record_outcome(&args, record, &mut summary).await;
+        if from_interrupt {
+            // Interrupted records never passed the driver's `on_settle`, so
+            // their rule-level terminal hook still has to fire (review
+            // finding). They were just persisted with `Failed`, so
+            // `on_failure` runs — matching the local path's failure
+            // semantics. Fires exactly once here.
+            run_settle_rule_hook(&args, &hook_rules, &pre_exec_token, record).await;
+        }
     }
 
     if !summary.failures.is_empty() {
@@ -1938,7 +2151,75 @@ pub(crate) async fn run_on_cluster(
     // Settle every scheduled hashing task before reporting, then speak up
     // if nothing was recorded.
     warn_if_nothing_recorded(&args).await;
+
+    // Workflow-level terminal hooks (issue #1599): fire `on_complete` /
+    // `on_error` once the run reached its terminal outcome. The local path
+    // selects between the two from its failure count; mirror that here,
+    // with one deliberate difference for an interrupted run: the scheduler's
+    // Cancelled records count as skipped, so a pure interrupt would leave
+    // `failed == 0` and fire `on_complete` for a run the caller treats as
+    // failed (`interrupt_exit_code`). Force at least one failure so an
+    // interrupted run fires `on_error`.
+    let hook_failed = if summary.interrupt_exit_code.is_some() {
+        summary.failed.max(1)
+    } else {
+        summary.failed
+    };
+    crate::commands::run::hooks::run_terminal_hook(
+        args.config,
+        args.workdir,
+        args.tmp_dir,
+        summary.succeeded,
+        hook_failed,
+        summary.skipped,
+    )
+    .await;
     Ok(summary)
+}
+
+/// Fire the workflow terminal hook (`on_complete` / `on_error`) from the
+/// checkpoint's settled counts (issue #1599).
+///
+/// Used on the terminal paths that do not return a record vector (a
+/// cost-budget halt and a driver error): the checkpoint is the settled
+/// truth because every record was folded by `on_settle`. A non-success
+/// terminal outcome forces `failed >= 1` so `on_error` — not `on_complete`
+/// — is selected.
+async fn terminal_hook_from_checkpoint(args: &ClusterRunArgs<'_>) {
+    let (succeeded, failed, skipped) = {
+        let ck = args.checkpoint.lock().await;
+        let succeeded = ck.completed_rules.len();
+        // Rules in neither the completed nor the failed set were never
+        // settled (still queued, skipped, or in flight) — report them as
+        // skipped so the counters have no silent hole.
+        let known: HashSet<&str> = ck
+            .completed_rules
+            .iter()
+            .chain(ck.failed_rules.iter())
+            .map(String::as_str)
+            .collect();
+        let skipped = ck
+            .rule_runs
+            .iter()
+            .filter(|(rule, rec)| {
+                !known.contains(rule.as_str())
+                    && matches!(
+                        rec.status.as_deref(),
+                        Some("cancelled") | Some("skipped") | Some("timed_out")
+                    )
+            })
+            .count();
+        (succeeded, ck.failed_rules.len().max(1), skipped)
+    };
+    crate::commands::run::hooks::run_terminal_hook(
+        args.config,
+        args.workdir,
+        args.tmp_dir,
+        succeeded,
+        failed,
+        skipped,
+    )
+    .await;
 }
 
 /// The local completion path's zero-checksum warning (issue #276), shared
@@ -1966,10 +2247,10 @@ mod tests {
     use super::plan_submissions;
     use super::record_planned_cluster_images;
     use super::reject_checkpoint_reentry;
-    use super::reject_lifecycle_hooks;
     use super::reject_localrules;
     use super::reject_scratch_rules;
     use super::reject_unbound_placeholders;
+    use super::reject_unsafe_rendered_commands;
     use oxo_flow_core::backend::ScheduledPlan;
     use oxo_flow_core::config::{ResourceBudget, WorkflowConfig};
     use oxo_flow_core::dag::WorkflowDag;
@@ -2717,9 +2998,14 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         workdir: &std::path::Path,
         hook_field: &str,
     ) -> (WorkflowConfig, ScheduledPlan) {
+        let extra = if hook_field == "pre_exec" {
+            "envvars = { EXTRA = \"x\" }\nenvironment = { docker = \"busybox:1.36\" }\n"
+        } else {
+            ""
+        };
         let toml = format!(
             "[workflow]\nname = \"hooks\"\n[[rules]]\nname = \"align\"\n\
-             {hook_field} = \"echo hooked\"\nshell = \"true\"\noutput = [\"out.txt\"]\n"
+             {extra}{hook_field} = \"echo hooked\"\nshell = \"true\"\noutput = [\"out.txt\"]\n"
         );
         let path = workdir.join("wf.oxoflow");
         std::fs::write(&path, toml).unwrap();
@@ -2765,46 +3051,287 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
     }
 
     #[test]
-    fn rule_lifecycle_hooks_are_rejected_on_the_cluster_plan() {
-        // Issue #1340: rule-level hooks run under the local executor only —
-        // the cluster script generator renders just the command, so a hook
-        // would be silently dropped. The gate must reject, naming the rule
-        // and the hook field, before anything leaves for the scheduler.
+    fn pre_exec_is_rendered_into_the_cluster_job_command() {
+        // Issue #1599: the cluster job script renders `pre_exec` inside the
+        // same shell command as the rule body, after the envvar exports and
+        // before the rule shell, guarded so a failing pre_exec aborts the
+        // job (fail-fast, matching the local executor).
+        let dir = tempfile::tempdir().unwrap();
+        let (config, plan) = rule_hook_plan(dir.path(), "pre_exec");
+        let sr = &plan.rules["align"];
+        let exports_at = sr
+            .shell_cmd
+            .find("EXTRA")
+            .expect("the envvar export must be present in the job command");
+        let pre_at = sr
+            .shell_cmd
+            .find("( echo hooked )")
+            .expect("pre_exec must be rendered inside the guarded subshell");
+        assert!(
+            sr.shell_cmd.contains("__oxo_pre_rc=$?"),
+            "the guard must capture the pre_exec status: {}",
+            sr.shell_cmd
+        );
+        let body_at = sr
+            .shell_cmd
+            .rfind("true")
+            .expect("the rule body must be present in the job command");
+        assert!(
+            exports_at < pre_at && pre_at < body_at,
+            "order must be exports -> pre_exec -> body: {}",
+            sr.shell_cmd
+        );
+        // The container image command (Kubernetes) carries the same pre_exec.
+        let ci = sr
+            .container_image
+            .as_ref()
+            .expect("cluster plan must render a container image command");
+        assert!(
+            ci.command.contains("( echo hooked )"),
+            "container image command must include pre_exec: {}",
+            ci.command
+        );
+        assert!(
+            !config.rules.is_empty(),
+            "the workflow must parse with the pre_exec rule"
+        );
+    }
+
+    #[test]
+    fn pre_exec_is_guarded_to_abort_the_job_on_failure() {
+        // Guarded pre_exec proof (review finding: the old test checked a
+        // marker text file, but a `trap - EXIT` / `exec` / signal kill
+        // leaves no EXIT trap). Build a real plan with a failing pre_exec
+        // whose body would leave a marker file, run the rendered
+        // `sr.shell_cmd` through bash, and assert: nonzero exit, body
+        // never ran, the "started" marker exists, and the "ok" marker
+        // does not — the pair the cluster settle hook uses to detect a
+        // pre_exec failure across every failure shape.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = "[workflow]\nname = \"hooks\"\n[[rules]]\nname = \"align\"\n\
+                    pre_exec = \"exec /bin/false\"\n\
+                    shell = \"touch body_ran && touch out.txt\"\noutput = [\"out.txt\"]\n";
+        let path = dir.path().join("wf.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let mut config = WorkflowConfig::from_file(&path).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let token = oxo_flow_core::executor::process::new_pre_exec_token("test");
+        let plan = ScheduledPlan::build_with_sensitive_token(
+            &config,
+            &dag,
+            dir.path(),
+            &EnvironmentResolver::new(),
+            &HashMap::new(),
+            &[],
+            &token,
+        )
+        .unwrap();
+        let cmd = &plan.rules["align"].shell_cmd;
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(cmd)
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "a failing pre_exec must abort the rendered job command: {cmd}"
+        );
+        assert!(
+            !dir.path().join("body_ran").exists(),
+            "the rule body must not run after a failed pre_exec"
+        );
+        let markers = oxo_flow_core::executor::process::pre_exec_marker_paths(&token, "align");
+        assert!(
+            dir.path().join(&markers.started).exists(),
+            "the started marker must exist after pre_exec ran"
+        );
+        assert!(
+            !dir.path().join(&markers.ok).exists(),
+            "the ok marker must NOT exist when pre_exec failed"
+        );
+    }
+
+    #[test]
+    fn cluster_plan_gate_still_accepts_rule_hooks() {
+        // Issue #1599: rule-level hooks are supported on the cluster path
+        // (pre_exec runs inside the job script; on_success/on_failure run
+        // on the submit host at settle). The plan-time gate must not reject
+        // them, and `reject_unbound_placeholders` must accept a well-bound
+        // pre_exec.
         for field in ["pre_exec", "on_success", "on_failure"] {
             let dir = tempfile::tempdir().unwrap();
             let (config, plan) = rule_hook_plan(dir.path(), field);
             let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
-            let msg = reject_lifecycle_hooks(&plan, &config, &to_run)
-                .unwrap_err()
-                .to_string();
             assert!(
-                msg.contains("align") && msg.contains(field) && msg.contains("oxo-flow run"),
-                "the rejection must name the rule, the `{field}` hook, and the local path: {msg}"
+                reject_unbound_placeholders(&plan, &config, &to_run).is_ok(),
+                "the placeholder gate must not reject a plain `{field}` hook"
             );
         }
-    }
-
-    #[test]
-    fn workflow_lifecycle_hooks_are_rejected_on_the_cluster_plan() {
-        // Issue #1340: workflow-level terminal hooks are owned by the CLI run
-        // loop, which the cluster path does not enter.
+        // Workflow-level terminal hooks also pass the plan gate (they are
+        // fired by `run_on_cluster`, not rejected at plan time).
         for field in ["on_complete", "on_error"] {
             let dir = tempfile::tempdir().unwrap();
             let (config, plan) = workflow_hook_plan(dir.path(), field);
             let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
-            let msg = reject_lifecycle_hooks(&plan, &config, &to_run)
-                .unwrap_err()
+            assert!(reject_unbound_placeholders(&plan, &config, &to_run).is_ok());
+        }
+    }
+
+    #[test]
+    fn placeholder_gate_rejects_unbound_pre_exec_tokens() {
+        // Issue #1599: pre_exec is rendered into the cluster job script, so
+        // an unbound placeholder there must fail at plan time like one in
+        // the body (the strict-placeholder gate scans both).
+        let dir = tempfile::tempdir().unwrap();
+        let toml = "[workflow]\nname = \"ph\"\n[[rules]]\nname = \"bad\"\n\
+                    pre_exec = \"echo {sample}\"\nshell = \"true\"\noutput = [\"out.txt\"]\n";
+        let path = dir.path().join("wf.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let mut config = WorkflowConfig::from_file(&path).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let plan = ScheduledPlan::build(
+            &config,
+            &dag,
+            dir.path(),
+            &EnvironmentResolver::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
+        let msg = reject_unbound_placeholders(&plan, &config, &to_run)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("bad") && msg.contains("{sample}"),
+            "the rejection must name the rule and the token: {msg}"
+        );
+    }
+
+    #[test]
+    fn placeholder_gate_accepts_bound_placeholders_in_pre_exec() {
+        // Issue #1599 review finding: the placeholder gate must scan the
+        // RENDERED pre_exec — a runtime placeholder such as `{log}` that
+        // binds at render time is valid and must not be rejected.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = "[workflow]\nname = \"ph\"\n[[rules]]\nname = \"good\"\n\
+                    log = \"x.log\"\npre_exec = \"mkdir -p {log}\"\n\
+                    shell = \"true\"\noutput = [\"out.txt\"]\n";
+        let path = dir.path().join("wf.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let mut config = WorkflowConfig::from_file(&path).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let plan = ScheduledPlan::build(
+            &config,
+            &dag,
+            dir.path(),
+            &EnvironmentResolver::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
+        if let Err(e) = reject_unbound_placeholders(&plan, &config, &to_run) {
+            panic!("rendered pre_exec placeholders must pass: {e}");
+        }
+    }
+
+    #[test]
+    fn unsafe_rendered_body_and_pre_exec_are_rejected() {
+        // Issue #1599 review finding: the cluster plan gate runs the same
+        // shell-safety check as the local executor on the rendered body AND
+        // the rendered pre_exec.
+        let cases = [
+            "[workflow]\nname = \"unsafe\"\n[[rules]]\nname = \"evil\"\n\
+             shell = \"rm -rf /\"\noutput = [\"out.txt\"]\n",
+            "[workflow]\nname = \"unsafe\"\n[[rules]]\nname = \"evil\"\n\
+             pre_exec = \"rm -rf /\"\nshell = \"true\"\noutput = [\"out.txt\"]\n",
+        ];
+        for toml in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("wf.oxoflow");
+            std::fs::write(&path, toml).unwrap();
+            let mut config = WorkflowConfig::from_file(&path).unwrap();
+            config.apply_defaults();
+            config.expand_wildcards().unwrap();
+            let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+            let plan = ScheduledPlan::build(
+                &config,
+                &dag,
+                dir.path(),
+                &EnvironmentResolver::new(),
+                &HashMap::new(),
+            )
+            .unwrap();
+            let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
+            let err = reject_unsafe_rendered_commands(&plan, &to_run, dir.path())
+                .expect_err("unsafe rendered command must be rejected")
                 .to_string();
             assert!(
-                msg.contains(field) && msg.contains("oxo-flow run"),
-                "the rejection must name the `{field}` hook and the local path: {msg}"
+                err.contains("evil"),
+                "the rejection must name the rule: {err}"
             );
         }
     }
 
     #[test]
+    fn build_execution_command_alone_omits_pre_exec() {
+        // Issue #1599: the local executor runs pre_exec itself, so the
+        // shared builder used by the local path must NOT embed it (no
+        // double execution); the cluster wrapper appends it.
+        let dir = tempfile::tempdir().unwrap();
+        let (_config, plan) = rule_hook_plan(dir.path(), "pre_exec");
+        let rule = &plan.rules["align"].rule;
+        let no_pre = oxo_flow_core::executor::process::build_execution_command(
+            rule,
+            &HashMap::new(),
+            &HashMap::new(),
+            oxo_flow_core::scheduler::ResourceLimits {
+                threads: 1,
+                memory_mb: 0,
+            },
+        )
+        .unwrap()
+        .expect("rule has a shell");
+        assert!(
+            !no_pre.contains("echo hooked"),
+            "build_execution_command must not embed pre_exec: {no_pre}"
+        );
+        let token = oxo_flow_core::executor::process::new_pre_exec_token("test");
+        let with_pre = oxo_flow_core::executor::process::build_execution_command_with_pre_exec(
+            rule,
+            &HashMap::new(),
+            &HashMap::new(),
+            oxo_flow_core::scheduler::ResourceLimits {
+                threads: 1,
+                memory_mb: 0,
+            },
+            "align",
+            &token,
+        )
+        .unwrap()
+        .expect("rule has a shell");
+        assert!(
+            with_pre.contains("__oxo_pre_rc=$?")
+                && with_pre.contains("( echo hooked )")
+                && with_pre.contains(".started")
+                && with_pre.contains(".ok"),
+            "build_execution_command_with_pre_exec must embed the guarded pre_exec and started/ok markers: {with_pre}"
+        );
+        assert!(
+            with_pre.find("echo hooked") < with_pre.rfind("true"),
+            "pre_exec must precede the rule body: {with_pre}"
+        );
+    }
+
+    #[test]
     fn lifecycle_hook_gate_passes_plain_workflows() {
-        // No hooks declared => cluster submit behavior is byte-identical.
+        // No hooks declared => cluster plan is byte-identical.
         let dir = tempfile::tempdir().unwrap();
         let toml = "[workflow]\nname = \"clean\"\n[[rules]]\nname = \"align\"\n\
                     shell = \"true\"\noutput = [\"out.txt\"]\n";
@@ -2823,14 +3350,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         )
         .unwrap();
         let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
-        assert!(reject_lifecycle_hooks(&plan, &config, &to_run).is_ok());
-    }
-
-    #[test]
-    fn lifecycle_hook_gate_ignores_rules_outside_this_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let (config, plan) = rule_hook_plan(dir.path(), "pre_exec");
-        assert!(reject_lifecycle_hooks(&plan, &config, &std::collections::HashSet::new()).is_ok());
+        assert!(reject_unbound_placeholders(&plan, &config, &to_run).is_ok());
     }
 
     #[test]

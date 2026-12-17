@@ -8,7 +8,7 @@ use crate::config::WorkflowConfig;
 use crate::dag::WorkflowDag;
 use crate::environment::EnvironmentResolver;
 use crate::error::{OxoFlowError, Result};
-use crate::executor::process::build_execution_command;
+use crate::executor::process::build_execution_command_with_pre_exec;
 use crate::rule::Rule;
 use crate::scheduler::DispatchKeys;
 use std::collections::HashMap;
@@ -760,6 +760,30 @@ impl ScheduledPlan {
         wildcard_values: &HashMap<String, String>,
         sensitive_values: &[String],
     ) -> Result<Self> {
+        Self::build_with_sensitive_token(
+            config,
+            dag,
+            workdir,
+            env_resolver,
+            wildcard_values,
+            sensitive_values,
+            "default",
+        )
+    }
+
+    /// [`Self::build_with_sensitive`] with the per-submission pre_exec marker
+    /// token threaded into every rule command (issue #1599 review finding:
+    /// markers are namespaced per submission so a stale marker from an
+    /// earlier run or a standalone `cluster submit` cannot collide).
+    pub fn build_with_sensitive_token(
+        config: &WorkflowConfig,
+        dag: &WorkflowDag,
+        workdir: &Path,
+        env_resolver: &EnvironmentResolver,
+        wildcard_values: &HashMap<String, String>,
+        sensitive_values: &[String],
+        pre_exec_token: &str,
+    ) -> Result<Self> {
         let order = dag.execution_order()?;
         let groups = dag.parallel_groups()?;
         let bindings = crate::executor::process::sensitive_bindings(sensitive_values);
@@ -773,6 +797,7 @@ impl ScheduledPlan {
                 env_resolver,
                 wildcard_values,
                 &bindings,
+                pre_exec_token,
             )? {
                 rules.insert(name.clone(), sr);
             }
@@ -826,13 +851,40 @@ impl ScheduledPlan {
         tmp_dir: Option<&Path>,
         sensitive_values: &[String],
     ) -> Result<Self> {
-        let mut plan = Self::build_with_sensitive(
+        Self::build_with_scratch_and_sensitive_token(
+            config,
+            dag,
+            workdir,
+            env_resolver,
+            wildcard_values,
+            tmp_dir,
+            sensitive_values,
+            "default",
+        )
+    }
+
+    /// [`Self::build_with_scratch_and_sensitive`] with the per-submission
+    /// pre_exec marker token (issue #1599 review finding) — the production
+    /// cluster-run entry point.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_scratch_and_sensitive_token(
+        config: &WorkflowConfig,
+        dag: &WorkflowDag,
+        workdir: &Path,
+        env_resolver: &EnvironmentResolver,
+        wildcard_values: &HashMap<String, String>,
+        tmp_dir: Option<&Path>,
+        sensitive_values: &[String],
+        pre_exec_token: &str,
+    ) -> Result<Self> {
+        let mut plan = Self::build_with_sensitive_token(
             config,
             dag,
             workdir,
             env_resolver,
             wildcard_values,
             sensitive_values,
+            pre_exec_token,
         )?;
         for rule in plan.rules.values_mut() {
             apply_tmp_dir_exports(rule, tmp_dir);
@@ -885,6 +937,11 @@ impl ScheduledPlan {
     /// `TMPDIR`/`TMP`/`TEMP` exports as every rule in the initial plan
     /// (issue #1588): the cluster job script starts from the scheduler's
     /// clean environment, exactly like the initial submission.
+    ///
+    /// `pre_exec_token` is the per-submission marker token the initial plan
+    /// was built with (issue #1599 review finding): the hook guard embeds it
+    /// in the marker path, so runtime-discovered instances must use the same
+    /// token for settle to find and clean their markers.
     #[allow(clippy::too_many_arguments)]
     pub fn merge_new_instances(
         &mut self,
@@ -897,6 +954,36 @@ impl ScheduledPlan {
         new_names: &[String],
         sensitive_bindings: &[(String, String)],
     ) -> Result<()> {
+        self.merge_new_instances_token(
+            config,
+            dag,
+            workdir,
+            env_resolver,
+            wildcard_values,
+            tmp_dir,
+            new_names,
+            sensitive_bindings,
+            "default",
+        )
+    }
+
+    /// [`Self::merge_new_instances`] with the run's pre_exec marker token
+    /// (issue #1599 review finding): runtime-discovered instances must write
+    /// their hook markers under the same per-submission namespace the
+    /// initial plan used, or settle cannot clean/suppress them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn merge_new_instances_token(
+        &mut self,
+        config: &WorkflowConfig,
+        dag: &WorkflowDag,
+        workdir: &Path,
+        env_resolver: &EnvironmentResolver,
+        wildcard_values: &HashMap<String, String>,
+        tmp_dir: Option<&Path>,
+        new_names: &[String],
+        sensitive_bindings: &[(String, String)],
+        pre_exec_token: &str,
+    ) -> Result<()> {
         for name in new_names {
             if let Some(mut sr) = build_rule(
                 name,
@@ -906,6 +993,7 @@ impl ScheduledPlan {
                 env_resolver,
                 wildcard_values,
                 sensitive_bindings,
+                pre_exec_token,
             )? {
                 apply_tmp_dir_exports(&mut sr, tmp_dir);
                 self.rules.insert(name.clone(), sr);
@@ -920,6 +1008,7 @@ impl ScheduledPlan {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // threads the plan-builder context plus the per-submission token once
 fn build_rule(
     name: &str,
     config: &WorkflowConfig,
@@ -928,6 +1017,7 @@ fn build_rule(
     env_resolver: &EnvironmentResolver,
     wildcard_values: &HashMap<String, String>,
     sensitive_bindings: &[(String, String)],
+    pre_exec_token: &str,
 ) -> Result<Option<ScheduledRule>> {
     let rule = config.get_rule(name).ok_or_else(|| OxoFlowError::Config {
         message: format!("rule '{name}' not found in workflow"),
@@ -943,11 +1033,19 @@ fn build_rule(
     for (key, value) in config.instance_bindings(name) {
         rendering_values.insert(key, value);
     }
-    let Some(cmd) = build_execution_command(
+    // Cluster jobs carry the rule's `pre_exec` inside the job script
+    // (issue #1599): the scheduler path never enters the local executor
+    // that runs the hook separately, so the shared builder renders it
+    // after the envvar exports and before the rule body with a fail-fast
+    // guard. `container_image.command` is built from the same command
+    // below, so Kubernetes-style image rendering keeps the hook too.
+    let Some(cmd) = build_execution_command_with_pre_exec(
         rule,
         &rendering_values,
         &config.workflow.interpreter_map,
         crate::scheduler::detect_system_limits(),
+        name,
+        pre_exec_token,
     )?
     else {
         return Ok(None); // no shell/script — not schedulable
@@ -1095,6 +1193,7 @@ mod tests {
     use crate::config::WorkflowConfig;
     use crate::dag::WorkflowDag;
     use crate::environment::EnvironmentResolver;
+    use crate::executor::process::build_execution_command;
     use std::collections::HashMap;
 
     fn demo_config(dir: &std::path::Path) -> WorkflowConfig {

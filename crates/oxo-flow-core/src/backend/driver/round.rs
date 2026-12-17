@@ -27,6 +27,7 @@ impl RunState<'_, '_> {
             done,
             inflight,
             events,
+            records,
             opts,
             cost_stop,
             deadline,
@@ -136,7 +137,73 @@ impl RunState<'_, '_> {
             let timeout = OxoFlowError::Config {
                 message: "poll timeout exceeded".into(),
             };
-            return Err(match driver.cancel_inflight(&jobs).await {
+            let cancel_outcome = driver.cancel_inflight(&jobs).await;
+            // Issue #1599 re-review finding 3: the timed-out in-flight
+            // rules are terminal failures. Record each as a Failed
+            // JobRecord (checkpoint + events) and fire the settle hook
+            // (rule-level on_failure) once, so a poll timeout behaves
+            // like every other terminal failure for lifecycle hooks.
+            let reason = "poll timeout exceeded".to_string();
+            let run_dir = opts.run_dir;
+            for (job_id, f) in inflight.iter() {
+                let job_dir = run_dir.join("jobs").join(sanitize(&f.rule));
+                let status_id = f.array_base.as_deref().unwrap_or(job_id);
+                if let Err(error) = write_status_full(
+                    &job_dir,
+                    status_id,
+                    "",
+                    "FAILED",
+                    Some((f.submitted_at, Utc::now())),
+                    None,
+                ) {
+                    tracing::warn!(
+                        rule = %f.rule,
+                        error = %error,
+                        "failed to record poll-timeout status for in-flight job"
+                    );
+                }
+                emit(
+                    &mut *events,
+                    "FAILED",
+                    &f.rule,
+                    Some(status_id),
+                    Some(&reason),
+                );
+                let record = JobRecord {
+                    resources: None,
+                    signal: None,
+                    rule: f.rule.clone(),
+                    // Failed, not a fabricated exit: the job was
+                    // cancelled and its real exit is unknown (never
+                    // fabricate — issue #525).
+                    status: JobStatus::Failed,
+                    enqueued_at: Some(f.submitted_at),
+                    started_at: Some(f.submitted_at),
+                    finished_at: Some(Utc::now()),
+                    exit_code: None,
+                    stdout: None,
+                    stderr: None,
+                    command: Some(crate::executor::process::mask_sensitive(
+                        driver.backend.submitted_cmd(&plan.rules[&f.rule]),
+                        opts.sensitive_values,
+                    )),
+                    retries: 0,
+                    skip_reason: Some(reason.clone()),
+                    max_rss_mb: None,
+                    cpu_seconds: None,
+                    caption: crate::executor::process::rule_report_caption(
+                        &plan.rules[&f.rule].rule,
+                        &plan.rules[&f.rule].workdir,
+                    ),
+                };
+                if let Some(ref mut hook) = opts.on_settle
+                    && let Err(e) = hook(record.clone()).await
+                {
+                    tracing::warn!(rule = %record.rule, error = %e, "on_settle hook failed");
+                }
+                records.push(record);
+            }
+            return Err(match cancel_outcome {
                 Ok(()) => timeout,
                 // Never drop the unresolved job ids from the terminal
                 // error: the run is ending, and jobs the scheduler did

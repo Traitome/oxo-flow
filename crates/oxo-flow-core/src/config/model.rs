@@ -395,10 +395,14 @@ impl WorkflowMeta {
     /// The workflow-level terminal hooks, each paired with its TOML field
     /// name (issue #1340): `on_complete`, `on_error`.
     ///
-    /// One definition shared by the local terminal-hook runner and the
-    /// cluster plan-time hook gate so the set of workflow-level hook fields
-    /// cannot drift between them. Only the local run loop runs these hooks;
-    /// the cluster path drops them.
+    /// One definition shared by the local terminal-hook runner, the cluster
+    /// `run --profile` terminal-hook runner, and the `cluster submit` gate so
+    /// the set of workflow-level hook fields cannot drift between them. They
+    /// run at the terminal outcome of a local `run` and of a cluster
+    /// `run --profile` (every terminal path, including an interrupted run,
+    /// which selects `on_error`, and an all-up-to-date rerun, which selects
+    /// `on_complete`). Standalone `cluster submit` renders scripts only and
+    /// rejects them rather than dropping them.
     #[must_use]
     pub fn lifecycle_hooks(&self) -> [(&'static str, Option<&str>); 2] {
         [

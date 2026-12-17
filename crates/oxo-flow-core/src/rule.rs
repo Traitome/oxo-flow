@@ -1768,11 +1768,15 @@ impl Rule {
     /// The rule's lifecycle hooks, each paired with its TOML field name
     /// (issue #1340): `pre_exec`, `on_success`, `on_failure`.
     ///
-    /// One definition shared by the E005 field scan, the cluster plan-time
-    /// hook gate, and the local hook runners so the set of rule-level hook
-    /// fields cannot drift between them (a hand-copied list silently misses a
-    /// future hook). Only the local executor runs these hooks; the cluster
-    /// path drops them.
+    /// One definition shared by the E005 field scan, the plan-time
+    /// placeholder scan, the local hook runners, and the `cluster submit`
+    /// lifecycle-hook gate so the set of rule-level hook fields cannot drift
+    /// between them (a hand-copied list silently misses a future hook).
+    /// `pre_exec` runs inside the cluster job script on the compute node
+    /// (fail-fast, before the rule body); `on_success` / `on_failure` fire on
+    /// the submit host when a `run --profile` job settles. Standalone
+    /// `cluster submit` renders scripts only, so it rejects the settle-time
+    /// hooks rather than dropping them.
     #[must_use]
     pub fn lifecycle_hooks(&self) -> [(&'static str, Option<&str>); 3] {
         [

@@ -259,10 +259,19 @@ pub(super) fn submit_command(
         }
     }
 
+    // Per-submission pre_exec marker token (issue #1599 re-review finding
+    // 2): standalone `cluster submit` uses its own namespace so its markers
+    // can never collide with a `run --profile` submission or a later run.
+    let pre_exec_token = oxo_flow_core::executor::process::new_pre_exec_token("submit");
     for rule_name in &order {
         let rule = config
             .get_rule(rule_name)
             .ok_or_else(|| anyhow::anyhow!("rule '{}' not found in workflow", rule_name))?;
+        // Merge this instance's own fan-out bindings exactly as the live
+        // `run --profile` path does (issue #1599 re-review finding 4), so
+        // instance-scoped placeholders resolve identically on both paths.
+        let rendering_values =
+            crate::commands::run::rule_placeholder_values(&config, rule_name, &wildcard_values);
 
         // `localrule = true` promises the rule never leaves this
         // machine. A generated cluster script breaks that promise the
@@ -277,43 +286,106 @@ pub(super) fn submit_command(
             ));
         }
 
-        // Lifecycle hooks are run by the local executor only. `cluster
-        // submit` renders just the command, so a declared rule hook
-        // would be silently dropped (issue #1340). Refuse to render a
-        // script, naming the rule and the hook field, rather than
-        // no-op it. The hook fields come from the shared
-        // `Rule::lifecycle_hooks` definition (reuse, never retype).
+        // `pre_exec` is rendered into the job script itself (issue
+        // #1599) via `build_execution_command_with_pre_exec` below, so
+        // it runs on the compute node before the rule shell with a
+        // fail-fast guard. `on_success` / `on_failure` still fire on
+        // the submit host after the job settles — `cluster submit`
+        // only renders scripts and has no settle loop, so a declared
+        // on_success/on_failure would be silently dropped (issue
+        // #1340). Refuse to render a script, naming the rule and the
+        // hook field, rather than no-op it. The hook fields come from
+        // the shared `Rule::lifecycle_hooks` definition (reuse, never
+        // retype).
         for (field, hook) in rule.lifecycle_hooks() {
-            if hook.is_some() {
+            if field != "pre_exec" && hook.is_some() {
                 return Err(anyhow::anyhow!(
                     "lifecycle hook `{field}` on rule '{rule_name}' is not supported by \
-                     `cluster submit` — the job script renders only the command, so the \
-                     hook would be silently dropped on the scheduler; remove it or run \
-                     the workflow on the local path (`oxo-flow run`) instead"
+                     `cluster submit` — the settle loop that fires it is not entered on \
+                     the cluster-submit path, so the hook would be silently dropped on \
+                     the scheduler; remove it or run the workflow with `run --profile` \
+                     or on the local path (`oxo-flow run`) instead"
                 ));
             }
         }
 
-        let shell_cmd = match oxo_flow_core::executor::process::build_execution_command(
-            rule,
-            &wildcard_values,
-            &config.workflow.interpreter_map,
-            oxo_flow_core::scheduler::detect_system_limits(),
-        ) {
-            Ok(Some(cmd)) => cmd,
-            Ok(None) => {
-                eprintln!(
-                    "  {} {} — no shell command or script, skipping",
-                    "⊘".yellow(),
-                    rule_name
-                );
-                continue;
+        let shell_cmd =
+            match oxo_flow_core::executor::process::build_execution_command_with_pre_exec(
+                rule,
+                &rendering_values,
+                &config.workflow.interpreter_map,
+                oxo_flow_core::scheduler::detect_system_limits(),
+                rule_name,
+                &pre_exec_token,
+            ) {
+                Ok(Some(cmd)) => cmd,
+                Ok(None) => {
+                    eprintln!(
+                        "  {} {} — no shell command or script, skipping",
+                        "⊘".yellow(),
+                        rule_name
+                    );
+                    continue;
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!("rule '{rule_name}' command construction failed")
+                    });
+                }
+            };
+
+        // Parity with `run --profile` (issue #1599 re-review finding 4):
+        // the configured shell prelude goes inside the environment wrapper
+        // (same ordering as `build_rule`), so submit-rendered scripts carry
+        // the same fail-fast semantics as the live cluster path.
+        let shell_cmd = config.defaults.apply_shell_prelude(&shell_cmd);
+
+        // Same unbound-placeholder gate the cluster run applies before
+        // submitting (issue #1599 re-review finding 4): an unresolved brace
+        // token in the body or rendered pre_exec would ship literally to the
+        // scheduler. Mirrors `reject_unbound_placeholders` (same strip +
+        // evaluate helpers).
+        {
+            let enabled = oxo_flow_core::config::resolve_placeholder_gate(
+                config
+                    .engine
+                    .as_ref()
+                    .and_then(|engine| engine.strict_placeholders),
+            );
+            let scanned_body = oxo_flow_core::wildcard::strip_shell_comments(&shell_cmd);
+            let limits = oxo_flow_core::scheduler::detect_system_limits();
+            let scanned_pre = rule
+                .pre_exec
+                .as_deref()
+                .map(|pre| {
+                    let rendered = oxo_flow_core::executor::process::render_shell_command(
+                        pre,
+                        rule,
+                        &rendering_values,
+                        limits,
+                    );
+                    oxo_flow_core::wildcard::strip_shell_comments(&rendered)
+                })
+                .unwrap_or_default();
+            let outcome = oxo_flow_core::executor::placeholder_gate::evaluate(
+                [scanned_body.as_str(), scanned_pre.as_str()],
+                enabled,
+            );
+            if !outcome.fatal.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "rule '{rule_name}' has unresolved placeholder(s) in its rendered command: {} — \
+                     the remote job would receive the literal brace token; fix the value source or \
+                     run the workflow with `run --profile` / `oxo-flow run`",
+                    outcome.tokens(&outcome.fatal)
+                ));
             }
-            Err(e) => {
-                return Err(e)
-                    .with_context(|| format!("rule '{rule_name}' command construction failed"));
-            }
-        };
+        }
+
+        // Same shell-safety gate the local executor runs before spawning
+        // (issue #1599 review finding); shell_cmd already embeds the
+        // rendered pre_exec, so one check covers both.
+        oxo_flow_core::executor::validate_shell_safety_in_workdir(&shell_cmd, &cluster_workdir)
+            .map_err(|e| anyhow::anyhow!("rule {rule_name} rendered command rejected: {e}"))?;
 
         // Replace sensitive literals with their shared references
         // BEFORE the environment wrapper is built, so the wrapper

@@ -27,7 +27,7 @@ mod env_knobs;
 mod execute;
 mod failure;
 pub(crate) mod findings;
-mod hooks;
+pub(crate) mod hooks;
 mod host;
 mod lock_gate;
 mod narrate;

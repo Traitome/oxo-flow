@@ -560,3 +560,237 @@ gpu = 2
         "resources.gpu must map to LSF:\n{script}"
     );
 }
+
+/// Run `cluster submit` without asserting success, returning the output.
+fn submit_raw(dir: &Path, extra: &[&str]) -> std::process::Output {
+    let mut args: Vec<&str> = vec!["cluster", "submit", "wf.oxoflow", "-b", "slurm"];
+    args.extend_from_slice(extra);
+    StdCommand::new(workspace_bin("oxo-flow"))
+        .args(&args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cluster_submit_renders_pre_exec_into_the_generated_script() {
+    // Issue #1599: `pre_exec` is supported by `cluster submit` — it runs on
+    // the compute node inside the job script, before the rule shell, with a
+    // fail-fast guard.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        r#"[workflow]
+name = "submit-pre-exec"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+pre_exec = "echo pre_step"
+shell = "echo body_step > aln/out.txt"
+"#,
+    )
+    .unwrap();
+
+    let out_dir = submit(root, &[]);
+    let script = std::fs::read_to_string(out_dir.join("align.sh")).unwrap();
+    let pre_at = script
+        .find("echo pre_step")
+        .expect("the generated script must carry the pre_exec");
+    assert!(
+        script.contains("__oxo_pre_rc=$?"),
+        "the generated script must carry the guarded pre_exec:\n{script}"
+    );
+    let body_at = script
+        .find("echo body_step")
+        .expect("the generated script must carry the rule shell");
+    assert!(
+        pre_at < body_at,
+        "pre_exec must precede the rule body:\n{script}"
+    );
+}
+
+#[test]
+fn cluster_submit_applies_configured_shell_prelude() {
+    // Issue #1599 re-review finding 4: standalone `cluster submit` must
+    // apply `[defaults] shell_prelude` exactly like `run --profile`
+    // (`build_rule`), so the generated script carries the prelude before
+    // the rule body.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        r#"[workflow]
+name = "submit-prelude"
+
+[defaults]
+shell_prelude = "set -euo pipefail"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+shell = "echo body > aln/out.txt"
+"#,
+    )
+    .unwrap();
+
+    let out_dir = submit(root, &[]);
+    let script = std::fs::read_to_string(out_dir.join("align.sh")).unwrap();
+    let prelude_at = script
+        .find("set -euo pipefail")
+        .expect("the generated script must carry the configured shell_prelude");
+    let body_at = script
+        .find("echo body > aln/out.txt")
+        .expect("the generated script must carry the rule shell");
+    assert!(
+        prelude_at < body_at,
+        "shell_prelude must precede the rule body:\n{script}"
+    );
+}
+
+#[test]
+fn cluster_submit_rejects_unbound_placeholders_in_body_and_pre_exec() {
+    // Issue #1599 re-review finding 4: `cluster submit` runs the same
+    // unbound-placeholder gate as `run --profile` — a literal `{sample}`
+    // in the body or in `pre_exec` must fail at plan time, naming the rule
+    // and the unresolved token, rather than shipping brace text to the
+    // scheduler.
+    let cases = [
+        (
+            "shell",
+            r#"[workflow]
+name = "submit-placeholder"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+shell = "echo {sample} > aln/out.txt"
+"#,
+        ),
+        (
+            "pre_exec",
+            r#"[workflow]
+name = "submit-placeholder"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+pre_exec = "echo {sample}"
+shell = "echo body > aln/out.txt"
+"#,
+        ),
+    ];
+    for (field, wf) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("wf.oxoflow"), wf).unwrap();
+        let out = submit_raw(dir.path(), &[]);
+        assert!(
+            !out.status.success(),
+            "cluster submit must reject an unbound placeholder in {field}"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("align") && stderr.contains("{sample}"),
+            "the rejection must name the rule and the token:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn cluster_submit_merges_instance_bindings_and_uses_own_marker_token() {
+    // Issue #1599 re-review findings 2 and 4: scatter instances render
+    // `pre_exec` with their own bindings (so `{sample}` resolves per
+    // instance and passes the placeholder gate), and the markers use a
+    // per-submission `submit-` token distinct from `run --profile`.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_scatter(root);
+    let wf = std::fs::read_to_string(root.join("wf.oxoflow"))
+        .unwrap()
+        .replace(
+            "shell = \"mkdir -p aln && cp data/{sample}.fq aln/{sample}.bam\"",
+            "pre_exec = \"echo {sample}\"\nshell = \"mkdir -p aln && cp data/{sample}.fq aln/{sample}.bam\"",
+        );
+    std::fs::write(root.join("wf.oxoflow"), wf).unwrap();
+
+    let out_dir = submit(root, &[]);
+    let script = std::fs::read_to_string(out_dir.join("align_batch_S1.sh")).unwrap();
+    assert!(
+        script.contains("echo S1"),
+        "pre_exec must render with the instance's own bindings:\n{script}"
+    );
+    assert!(
+        script.contains(".oxo-flow/pre_exec/submit-"),
+        "markers must use a distinct per-submission `submit-` token:\n{script}"
+    );
+    assert!(
+        script.contains(".started") && script.contains(".ok"),
+        "the guard must write started/ok markers:\n{script}"
+    );
+}
+
+#[test]
+fn cluster_submit_still_rejects_settle_time_rule_hooks() {
+    // `cluster submit` renders scripts only; `on_success`/`on_failure` fire
+    // on the submit host at settle and would be silently dropped, so they
+    // are still rejected with an actionable message.
+    for field in ["on_success", "on_failure"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("wf.oxoflow"),
+            format!(
+                r#"[workflow]
+name = "submit-settle-hook"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+{field} = "echo hook"
+shell = "echo body > aln/out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let out = submit_raw(dir.path(), &[]);
+        assert!(!out.status.success(), "cluster submit must reject {field}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(field) && stderr.contains("not supported by `cluster submit`"),
+            "the error must name the rejected hook:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("align"),
+            "the error must name the rule:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn cluster_submit_still_rejects_workflow_terminal_hooks() {
+    for field in ["on_complete", "on_error"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("wf.oxoflow"),
+            format!(
+                r#"[workflow]
+name = "submit-workflow-hook"
+{field} = "echo hook"
+
+[[rules]]
+name = "align"
+output = ["aln/out.txt"]
+shell = "echo body > aln/out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let out = submit_raw(dir.path(), &[]);
+        assert!(!out.status.success(), "cluster submit must reject {field}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(field) && stderr.contains("not supported by `cluster submit`"),
+            "the error must name the rejected hook:\n{stderr}"
+        );
+    }
+}
