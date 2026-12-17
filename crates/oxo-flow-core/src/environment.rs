@@ -1541,6 +1541,37 @@ impl SingularityBackend {
             binary: binary.to_string(),
         }
     }
+
+    /// Render the singularity `exec` wrapper with an explicit mirrors value.
+    /// `wrap_command` passes the process environment; tests pass an explicit
+    /// value so the rendered fragment does not depend on `OXO_REGISTRY_MIRRORS`
+    /// being unset in the developer environment (issue #1600 delta review).
+    fn wrap_command_with_mirrors(
+        &self,
+        command: &str,
+        spec: &str,
+        workdir: &std::path::Path,
+        mirrors_env: Option<&str>,
+    ) -> Result<String> {
+        // Same as docker: --bind sources must be absolute host paths.
+        // URI-form specs are validated as image references; a bare local
+        // SIF path keeps path semantics, so only quote it (no whitelist).
+        let spec = mirrored_spec_with(spec, mirrors_env);
+        if spec.contains("://") {
+            ensure_container_spec_safe(&spec)?;
+        }
+        let workdir = absolute_host_path(workdir);
+        // Single-quoted bind source/destination: a workdir under a path
+        // with a space would otherwise split `--bind` into two words.
+        let quoted_workdir = escape_for_sh_single_quote(&workdir);
+        let escaped_cmd = escape_for_sh_single_quote(command);
+        let quoted_spec = escape_for_sh_single_quote(&spec);
+
+        Ok(format!(
+            "{} exec --bind '{quoted_workdir}':'{quoted_workdir}' '{quoted_spec}' sh -c '{CONTAINER_BASH_SHIM}' sh '{escaped_cmd}'",
+            self.binary
+        ))
+    }
 }
 
 impl EnvironmentBackend for SingularityBackend {
@@ -1562,24 +1593,12 @@ impl EnvironmentBackend for SingularityBackend {
         _resources: Option<&crate::rule::Resources>,
         workdir: &std::path::Path,
     ) -> Result<String> {
-        // Same as docker: --bind sources must be absolute host paths.
-        // URI-form specs are validated as image references; a bare local
-        // SIF path keeps path semantics, so only quote it (no whitelist).
-        let spec = mirrored_spec(spec);
-        if spec.contains("://") {
-            ensure_container_spec_safe(&spec)?;
-        }
-        let workdir = absolute_host_path(workdir);
-        // Single-quoted bind source/destination: a workdir under a path
-        // with a space would otherwise split `--bind` into two words.
-        let quoted_workdir = escape_for_sh_single_quote(&workdir);
-        let escaped_cmd = escape_for_sh_single_quote(command);
-        let quoted_spec = escape_for_sh_single_quote(&spec);
-
-        Ok(format!(
-            "{} exec --bind '{quoted_workdir}':'{quoted_workdir}' '{quoted_spec}' sh -c '{CONTAINER_BASH_SHIM}' sh '{escaped_cmd}'",
-            self.binary
-        ))
+        self.wrap_command_with_mirrors(
+            command,
+            spec,
+            workdir,
+            std::env::var("OXO_REGISTRY_MIRRORS").ok().as_deref(),
+        )
     }
 
     fn setup_command(&self, spec: &str) -> Result<String> {
@@ -1587,26 +1606,21 @@ impl EnvironmentBackend for SingularityBackend {
         // - a pull URI (docker://, library://, oras://, https://): pull
         //   when the derived SIF is absent — `pull` refuses to overwrite
         //   an existing SIF, and pulling per rule would rebuild the image
-        //   every time. The SIF name follows the pull naming (last path
-        //   segment, ':' -> '_'); an https URI whose final segment already
-        //   ends in `.sif` must not get a second `.sif` appended — the
-        //   existence guard would then never match the pulled artifact
-        //   and every rule would re-pull (issue #136). The per-key env
-        //   lock serializes the truly-missing case.
+        //   every time. The SIF name derives from the ORIGINAL spec's final
+        //   segment (the registry host is not part of it), so the local-cache
+        //   guard keeps matching across mirrored and direct boxes; only the
+        //   pull target is rewritten through the box's mirrors.
         // - a local SIF path: already deployed (e.g. a shared site image
         //   store) — nothing to pull. `{binary} pull` accepts only URIs,
         //   so a path must bypass it entirely; a missing local file fails
         //   with a clear diagnostic instead of pull's URI parse error.
-        // - URI-encoded colons (%3A/%3a) are decoded BEFORE the colon
-        //   substitution so the derived IMG name matches the name a
-        //   previous `pull` produced — otherwise the existence guard
-        //   never fires and every rule re-pulls (issue #162). Only %3A
-        //   is decoded on purpose: decoding %2F would introduce path
-        //   separators into the segment-derived filename.
-        // The SIF name derives from the ORIGINAL spec's final segment (the
-        // registry host is not part of it), so the local-cache guard keeps
-        // matching across mirrored and direct boxes; only the pull target
-        // is rewritten through the box's mirrors.
+        // The SIF name is computed here by the shared
+        // [`singularity_sif_name`] so the local setup path and submit-host
+        // resolution (issue #1600) can never derive different artifact
+        // names; an https URI whose final segment already ends in `.sif`
+        // must not get a second `.sif` appended (issue #136), and
+        // URI-encoded colons (%3A/%3a) are decoded before the colon
+        // substitution (issue #162).
         // #534: the backend boundary guard (ensure_container_spec_safe)
         // ran only on docker's setup and singularity's WRAP — the setup
         // interpolated {spec} raw into a shell case statement. Guard here
@@ -1619,18 +1633,31 @@ impl EnvironmentBackend for SingularityBackend {
         // spec from breaking out of the case word / test / message even
         // when validation is skipped upstream. `{pull_spec}` only executes
         // in the URI arm, which the guard above already cleared of quotes.
-        if spec.contains("://") {
-            ensure_container_spec_safe(spec)?;
-        }
+        let escaped_spec = escape_for_sh_single_quote(spec);
         // pull_spec only EXECUTES in the URI arm (pre-guarded above, so it
         // can never carry a quote), but the shell parses the entire case
         // statement before choosing an arm — a raw `'` in a local-path spec
         // would re-pair quote contexts at parse time and restructure the
         // command. Escape it like every other interpolation.
         let pull_spec = escape_for_sh_single_quote(&mirrored_spec(spec));
-        let escaped_spec = escape_for_sh_single_quote(spec);
+        let escaped_img = if spec.contains("://") {
+            ensure_container_spec_safe(spec)?;
+            let img = singularity_sif_name(spec).ok_or_else(|| OxoFlowError::Config {
+                message: format!(
+                    "cannot derive a local SIF file name from singularity spec '{spec}'"
+                ),
+            })?;
+            escape_for_sh_single_quote(&img)
+        } else {
+            // The URI arm is dead for a local path (the case pattern cannot
+            // match); keep its IMG assignment syntactically valid with the
+            // derived name when there is one. The local arm never executes it.
+            singularity_sif_name(spec)
+                .map(|name| escape_for_sh_single_quote(&name))
+                .unwrap_or_default()
+        };
         Ok(format!(
-            "case '{escaped_spec}' in *://*) IMG=$(printf '%s' '{escaped_spec}' | sed 's#^docker://##; s#.*/##; s#%3A#:#g; s#%3a#:#g; s#:#_#g'); case \"$IMG\" in *.sif) ;; *) IMG=\"$IMG.sif\" ;; esac; [ -f \"$IMG\" ] || {b} pull \"$IMG\" {pull_spec} ;; *) [ -f '{escaped_spec}' ] || {{ echo \"singularity spec '{escaped_spec}' is neither a pull URI nor an existing file\" >&2; exit 1; }} ;; esac",
+            "case '{escaped_spec}' in *://*) IMG='{escaped_img}'; [ -f \"$IMG\" ] || {b} pull \"$IMG\" {pull_spec} ;; *) [ -f '{escaped_spec}' ] || {{ echo \"singularity spec '{escaped_spec}' is neither a pull URI nor an existing file\" >&2; exit 1; }} ;; esac",
             b = self.binary,
         ))
     }
@@ -1646,6 +1673,582 @@ impl EnvironmentBackend for SingularityBackend {
     fn cache_key(&self, spec: &str) -> String {
         format!("singularity:{spec}")
     }
+}
+
+/// Derive the local SIF file name for a singularity pull URI (issue #1600).
+/// Strip a leading `docker://`, take the final `/` segment, decode `%3A`/`%3a`
+/// to `:`, replace every `:` with `_`, and append `.sif` unless already
+/// present. `None` when no usable file name remains (e.g. `docker://`).
+pub fn singularity_sif_name(spec: &str) -> Option<String> {
+    let stripped = spec.strip_prefix("docker://").unwrap_or(spec);
+    let last = stripped.rsplit('/').next().unwrap_or(stripped);
+    let decoded = last.replace("%3A", ":").replace("%3a", ":");
+    let underscored = decoded.replace(':', "_");
+    if underscored.is_empty() {
+        return None;
+    }
+    if underscored.ends_with(".sif") {
+        Some(underscored)
+    } else {
+        Some(format!("{underscored}.sif"))
+    }
+}
+
+/// A singularity pull URI resolved for cluster execution (issue #1600).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SingularitySifTarget {
+    /// Local SIF path rendered into the job wrapper (absolute for cache/mapping).
+    pub path: std::path::PathBuf,
+    /// Mirror-rewritten pull URI when the SIF must be pulled on the submit host;
+    /// `None` when the file already exists (cache hit, pre-staged, or mapped).
+    pub pull_uri: Option<String>,
+    /// True when the path came from `[cluster.singularity_sifs]`.
+    pub from_mapping: bool,
+    /// The workflow-declared spec (not the mirror-rewritten `pull_uri`),
+    /// recorded in the sidecar beside a pulled SIF.
+    pub source_spec: String,
+}
+
+/// Per-submission memo for submit-host singularity SIF resolution (issue #1600):
+/// a scatter's expanded instances verify one cached SIF once, and distinct
+/// declared specs resolving to one path fail closed across initial, merge, and
+/// cluster-submit resolution.
+#[derive(Debug, Default)]
+pub struct SingularitySifMemo {
+    /// Cache-derived path -> declared spec already verified this submission.
+    verified: std::collections::BTreeMap<std::path::PathBuf, String>,
+    /// Resolved path -> declared spec for collision detection (all resolutions,
+    /// including operator mappings).
+    sources: std::collections::BTreeMap<std::path::PathBuf, String>,
+}
+
+impl SingularitySifMemo {
+    /// Record a resolved path for collision detection. A different declared
+    /// spec on the same path in one submission fails closed.
+    fn record_resolution(&mut self, path: &std::path::Path, declared_spec: &str) -> Result<()> {
+        match self.sources.get(path) {
+            Some(first) if first != declared_spec => Err(OxoFlowError::Config {
+                message: format!(
+                    "singularity URIs '{first}' and '{declared_spec}' both resolve to the SIF \
+                     path '{}' in this submission — use distinct paths via \
+                     [cluster.singularity_sifs], distinct/digest-pinned URIs, or remove the \
+                     stale cache file",
+                    path.display()
+                ),
+            }),
+            Some(_) => Ok(()),
+            None => {
+                self.sources
+                    .insert(path.to_path_buf(), declared_spec.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    /// Mark a cache-derived SIF as verified for `declared_spec` this submission.
+    pub(crate) fn mark_verified(&mut self, path: &std::path::Path, declared_spec: &str) {
+        self.verified
+            .insert(path.to_path_buf(), declared_spec.to_string());
+    }
+}
+
+/// Source-identity record written beside a pulled SIF (issue #1600 review).
+///
+/// Locks a pulled SIF to the workflow-declared spec that produced it and to
+/// its exact bytes, so a later plan cannot silently exec a tag-mutated image
+/// or a file another URI overwrote under the same derived name.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SingularitySourceRecord {
+    source: String,
+    sif_size: u64,
+    sif_sha256: String,
+}
+
+/// Sidecar path for a SIF's source record: append `.source.json` to the
+/// SIF file name (`bwa.sif` -> `bwa.sif.source.json`).
+fn singularity_sif_sidecar_path(sif: &std::path::Path) -> std::path::PathBuf {
+    let mut sidecar = sif.as_os_str().to_os_string();
+    sidecar.push(".source.json");
+    std::path::PathBuf::from(sidecar)
+}
+
+/// Stream `path` through SHA-256 in 1 MiB chunks and return lowercase hex.
+pub fn singularity_sif_sha256(path: &std::path::Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| OxoFlowError::Config {
+        message: format!(
+            "cannot open singularity SIF '{}' for SHA-256 hashing: {e}",
+            path.display()
+        ),
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| OxoFlowError::Config {
+            message: format!(
+                "cannot read singularity SIF '{}' for SHA-256 hashing: {e}",
+                path.display()
+            ),
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Publish a SIF's source record atomically: same-directory temp + rename.
+fn write_singularity_source_record(
+    sif: &std::path::Path,
+    record: &SingularitySourceRecord,
+) -> Result<()> {
+    let sidecar = singularity_sif_sidecar_path(sif);
+    let bytes = serde_json::to_vec(record).map_err(|e| OxoFlowError::Config {
+        message: format!(
+            "cannot serialize singularity source record '{}': {e}",
+            sidecar.display()
+        ),
+    })?;
+    let counter = SIF_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = sidecar
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("singularity.source.json");
+    let tmp = sidecar.with_file_name(format!(".{file_name}.{}.{counter}.tmp", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, &bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "cannot write singularity source record '{}': {e}",
+                sidecar.display()
+            ),
+        });
+    }
+    if let Err(e) = std::fs::rename(&tmp, &sidecar) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "cannot publish singularity source record '{}': {e}",
+                sidecar.display()
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Verify a cache-derived SIF against its source record (issue #1600 review).
+///
+/// A missing sidecar means the operator pre-staged the file: accepted with a
+/// log note. A present sidecar pins the declared spec, size, and SHA-256; any
+/// mismatch fails closed with the remediation named.
+fn verify_cached_singularity_sif(path: &std::path::Path, declared_spec: &str) -> Result<()> {
+    let sidecar = singularity_sif_sidecar_path(path);
+    if !sidecar.exists() {
+        tracing::info!(
+            path = %path.display(),
+            "accepting pre-staged singularity SIF with no source record"
+        );
+        return Ok(());
+    }
+    let bytes = std::fs::read(&sidecar).map_err(|e| OxoFlowError::Config {
+        message: format!(
+            "cannot read singularity source record '{}' for SIF '{}': {e} — remove the SIF and \
+             its .source.json sidecar to re-pull",
+            sidecar.display(),
+            path.display()
+        ),
+    })?;
+    let record: SingularitySourceRecord =
+        serde_json::from_slice(&bytes).map_err(|e| OxoFlowError::Config {
+            message: format!(
+                "corrupt singularity source record '{}' for SIF '{}': {e} — remove the SIF and \
+                 its .source.json sidecar to re-pull",
+                sidecar.display(),
+                path.display()
+            ),
+        })?;
+    if record.source != declared_spec {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "singularity SIF '{}' was pulled for a different declared spec: cached for '{}' \
+                 but this workflow declares '{}' (two distinct URIs can derive the same file \
+                 name) — remove the stale cache entry (SIF + .source.json), use distinct paths \
+                 via [cluster.singularity_sifs], or use distinct/digest-pinned URIs",
+                path.display(),
+                record.source,
+                declared_spec
+            ),
+        });
+    }
+    let actual_size = std::fs::metadata(path)
+        .map_err(|e| OxoFlowError::Config {
+            message: format!(
+                "cannot stat cached singularity SIF '{}': {e}",
+                path.display()
+            ),
+        })?
+        .len();
+    if actual_size != record.sif_size {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "singularity SIF '{}' size mismatch against its source record: expected {} \
+                 bytes, found {} bytes — remove the file and its .source.json sidecar to re-pull",
+                path.display(),
+                record.sif_size,
+                actual_size
+            ),
+        });
+    }
+    let actual_sha256 = singularity_sif_sha256(path)?;
+    if actual_sha256 != record.sif_sha256 {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "singularity SIF '{}' SHA-256 mismatch against its source record: expected {}, \
+                 found {} — remove the file and its .source.json sidecar to re-pull",
+                path.display(),
+                record.sif_sha256,
+                actual_sha256
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Shared temp-file counter for SIF pulls and source-record writes.
+static SIF_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Verify a cache-derived SIF once per submission for a given `(path, spec)`.
+///
+/// The memo skips the sidecar/size/SHA-256 check (and the pre-staged info log)
+/// after the first verification, so a scatter expanded to N instances hashes
+/// the SIF once.
+fn verify_cached_singularity_sif_memo(
+    path: &std::path::Path,
+    declared_spec: &str,
+    memo: &mut SingularitySifMemo,
+) -> Result<()> {
+    if memo.verified.get(path).map(String::as_str) == Some(declared_spec) {
+        return Ok(());
+    }
+    verify_cached_singularity_sif(path, declared_spec)?;
+    memo.mark_verified(path, declared_spec);
+    Ok(())
+}
+
+/// Resolve one singularity spec to a local SIF path (issue #1600).
+///
+/// Returns `Ok(None)` for a local SIF path (no `://`). For a pull URI:
+/// 1. an exact key match in `mapping` wins — mapped path must be non-empty,
+///    absolute, and an existing file (`OxoFlowError::Config` otherwise);
+/// 2. else derive the SIF name with [`singularity_sif_name`] under
+///    `cache_dir` (made absolute via `absolute_host_path`); an existing file
+///    is accepted as-is; otherwise `pull_uri = Some(mirrored_spec(spec))`.
+///
+/// Pull URIs are validated with `ensure_container_spec_safe`.
+pub fn resolve_singularity_target(
+    spec: &str,
+    cache_dir: &std::path::Path,
+    mapping: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<SingularitySifTarget>> {
+    resolve_singularity_target_shared(spec, cache_dir, mapping, &mut SingularitySifMemo::default())
+}
+
+/// [`resolve_singularity_target`] with a submission-scoped memo (issue #1600
+/// delta review): verification runs once per unique `(path, declared spec)`
+/// and collisions are detected across every resolution sharing the memo.
+pub(crate) fn resolve_singularity_target_shared(
+    spec: &str,
+    cache_dir: &std::path::Path,
+    mapping: &std::collections::BTreeMap<String, String>,
+    memo: &mut SingularitySifMemo,
+) -> Result<Option<SingularitySifTarget>> {
+    resolve_singularity_target_with(
+        spec,
+        cache_dir,
+        mapping,
+        std::env::var("OXO_REGISTRY_MIRRORS").ok().as_deref(),
+        memo,
+    )
+}
+
+fn resolve_singularity_target_with(
+    spec: &str,
+    cache_dir: &std::path::Path,
+    mapping: &std::collections::BTreeMap<String, String>,
+    mirrors_env: Option<&str>,
+    memo: &mut SingularitySifMemo,
+) -> Result<Option<SingularitySifTarget>> {
+    if !spec.contains("://") {
+        return Ok(None);
+    }
+    ensure_container_spec_safe(spec)?;
+    if let Some(raw) = mapping.get(spec) {
+        if raw.is_empty() {
+            return Err(OxoFlowError::Config {
+                message: format!(
+                    "[cluster.singularity_sifs] entry for '{spec}' must be a non-empty absolute \
+                     path to a pre-staged SIF"
+                ),
+            });
+        }
+        let mapped = std::path::Path::new(raw);
+        if !mapped.is_absolute() {
+            return Err(OxoFlowError::Config {
+                message: format!(
+                    "[cluster.singularity_sifs] entry for '{spec}' must be an absolute path, \
+                     got '{raw}' — compute nodes resolve the SIF from their own filesystem"
+                ),
+            });
+        }
+        if !mapped.is_file() {
+            return Err(OxoFlowError::Config {
+                message: format!(
+                    "[cluster.singularity_sifs] entry for '{spec}' points to '{raw}', which \
+                     does not exist as a file on the submit host — pre-stage the SIF on a \
+                     filesystem shared with compute nodes or fix the mapping"
+                ),
+            });
+        }
+        let path = mapped.to_path_buf();
+        memo.record_resolution(&path, spec)?;
+        return Ok(Some(SingularitySifTarget {
+            path,
+            pull_uri: None,
+            from_mapping: true,
+            source_spec: spec.to_string(),
+        }));
+    }
+    let name = singularity_sif_name(spec).ok_or_else(|| OxoFlowError::Config {
+        message: format!("cannot derive a local SIF file name from singularity spec '{spec}'"),
+    })?;
+    let abs_cache = std::path::PathBuf::from(absolute_host_path(cache_dir));
+    let path = abs_cache.join(&name);
+    memo.record_resolution(&path, spec)?;
+    if path.is_file() {
+        verify_cached_singularity_sif_memo(&path, spec, memo)?;
+        return Ok(Some(SingularitySifTarget {
+            path,
+            pull_uri: None,
+            from_mapping: false,
+            source_spec: spec.to_string(),
+        }));
+    }
+    Ok(Some(SingularitySifTarget {
+        path,
+        pull_uri: Some(mirrored_spec_with(spec, mirrors_env)),
+        from_mapping: false,
+        source_spec: spec.to_string(),
+    }))
+}
+
+/// Pull a resolved SIF on the submit host with `<binary> pull <tmp> <pull_uri>`,
+/// publishing atomically at `target.path` (temp name in the same directory,
+/// rename on success, cleanup on failure). `Ok(false)` when `pull_uri` is
+/// `None` or `dry_run`; `Ok(true)` when a pull ran. Error messages must be
+/// actionable: missing binary, non-zero exit with captured stderr tail, and a
+/// hint to pre-stage the SIF or add a `[cluster.singularity_sifs]` mapping.
+pub fn pull_singularity_sif(
+    binary: &str,
+    target: &SingularitySifTarget,
+    dry_run: bool,
+) -> Result<bool> {
+    let Some(uri) = target.pull_uri.as_deref() else {
+        return Ok(false);
+    };
+    if dry_run {
+        return Ok(false);
+    }
+    let Some(parent) = target.path.parent() else {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "cannot pull singularity image '{uri}': resolved SIF path '{}' has no parent \
+                 directory",
+                target.path.display()
+            ),
+        });
+    };
+    if !parent.as_os_str().is_empty() {
+        std::fs::create_dir_all(parent).map_err(|e| OxoFlowError::Config {
+            message: format!(
+                "cannot create SIF cache directory '{}' for '{uri}': {e}",
+                parent.display()
+            ),
+        })?;
+    }
+    let file_name = target
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image.sif");
+    let counter = SIF_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Apptainer decides the output format from the destination suffix, so
+    // the temp name must end in `.sif` or `pull` writes a sandbox directory.
+    let tmp = target.path.with_file_name(format!(
+        ".{file_name}.{}.{counter}.tmp.sif",
+        std::process::id()
+    ));
+    let output = match std::process::Command::new(binary)
+        .arg("pull")
+        .arg("--force")
+        .arg(&tmp)
+        .arg(uri)
+        .output()
+    {
+        Ok(output) => output,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(OxoFlowError::Config {
+                message: format!(
+                    "cannot pull singularity image '{uri}' to '{}': failed to run '{binary} \
+                     pull': {e} — install apptainer/singularity on the submit host, pre-stage \
+                     the SIF at that path, or add a [cluster.singularity_sifs] mapping",
+                    target.path.display()
+                ),
+            });
+        }
+    };
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        let tail = output_tail(&output.stderr);
+        let status = output.status.code().map_or_else(
+            || "terminated by signal".to_string(),
+            |c| format!("exit {c}"),
+        );
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "singularity pull failed for '{uri}' to '{}' ({status}): {tail} — pre-stage the \
+                 SIF at that path, add a [cluster.singularity_sifs] mapping, or check registry \
+                 access / OXO_REGISTRY_MIRRORS",
+                target.path.display()
+            ),
+        });
+    }
+    let sif_size = match std::fs::metadata(&tmp) {
+        Ok(meta) => meta.len(),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(OxoFlowError::Config {
+                message: format!(
+                    "pulled singularity image '{uri}' but cannot stat temporary SIF '{}': {e}",
+                    tmp.display()
+                ),
+            });
+        }
+    };
+    let sif_sha256 = match singularity_sif_sha256(&tmp) {
+        Ok(hash) => hash,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    let record = SingularitySourceRecord {
+        source: target.source_spec.clone(),
+        sif_size,
+        sif_sha256: sif_sha256.clone(),
+    };
+    // Publish the source record BEFORE renaming the SIF into place: a reader
+    // only treats a SIF as present when `target.path.is_file()`, so a dangling
+    // sidecar from a crash between the two renames is ignored and the next
+    // pull overwrites it. On failure only the temp SIF is removed — never
+    // `target.path`, which may belong to another process (delta review).
+    if let Err(e) = write_singularity_source_record(&target.path, &record) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, &target.path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "pulled singularity image '{uri}' but could not publish it at '{}': {e}",
+                target.path.display()
+            ),
+        });
+    }
+    tracing::info!(
+        path = %target.path.display(),
+        source = %target.source_spec,
+        sha256 = %sif_sha256,
+        "pulled singularity image to a local SIF on the submit host"
+    );
+    Ok(true)
+}
+
+/// Last non-empty lines of captured stderr, bounded so a failed pull's
+/// diagnostic stays readable in a terminal.
+fn output_tail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let skip = lines.len().saturating_sub(8);
+    let tail = lines
+        .iter()
+        .skip(skip)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if tail.is_empty() {
+        "(no stderr output)".to_string()
+    } else if tail.chars().count() > 600 {
+        let drop = tail.chars().count() - 600;
+        format!("…{}", tail.chars().skip(drop).collect::<String>())
+    } else {
+        tail
+    }
+}
+
+/// Rewrite a rendered singularity wrapper command so it execs `resolved_sif`
+/// instead of `declared_spec`'s (mirrored) URI (issue #1600). `shell_cmd` must
+/// contain the exact wrapper fragment `'<escaped-mirrored-spec>' sh -c '`
+/// emitted by `SingularityBackend::wrap_command`; returns a Config error when
+/// the fragment is missing (fail closed, never silently leave the URI).
+/// Only the first occurrence is replaced.
+pub fn rewrite_singularity_wrapper_spec(
+    shell_cmd: &str,
+    declared_spec: &str,
+    resolved_sif: &std::path::Path,
+) -> Result<String> {
+    rewrite_singularity_wrapper_spec_with(
+        shell_cmd,
+        declared_spec,
+        resolved_sif,
+        std::env::var("OXO_REGISTRY_MIRRORS").ok().as_deref(),
+    )
+}
+
+fn rewrite_singularity_wrapper_spec_with(
+    shell_cmd: &str,
+    declared_spec: &str,
+    resolved_sif: &std::path::Path,
+    mirrors_env: Option<&str>,
+) -> Result<String> {
+    let expected = format!(
+        "'{}' sh -c '",
+        escape_for_sh_single_quote(&mirrored_spec_with(declared_spec, mirrors_env))
+    );
+    let replacement = format!(
+        "'{}' sh -c '",
+        escape_for_sh_single_quote(&resolved_sif.display().to_string())
+    );
+    if !shell_cmd.contains(&expected) {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "cannot rewrite singularity wrapper for spec '{declared_spec}': expected \
+                 {expected} in the rendered command; refusing to leave the registry URI in the \
+                 cluster job script"
+            ),
+        });
+    }
+    Ok(shell_cmd.replacen(&expected, &replacement, 1))
 }
 
 /// Python venv environment backend.
@@ -2196,6 +2799,13 @@ impl EnvironmentResolver {
             setup_origins: std::sync::Mutex::new(HashMap::new()),
             setup_started: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The singularity binary this resolver would invoke (`apptainer` when
+    /// available, else `singularity`), exposed for submit-host SIF resolution
+    /// (issue #1600).
+    pub(crate) fn singularity_binary(&self) -> &str {
+        &self.singularity.binary
     }
 
     /// Return a reference to the environment cache (async).
@@ -3560,10 +4170,12 @@ mod tests {
         let backend = SingularityBackend::new();
         let cmd = backend.setup_command("docker://ubuntu:22.04").unwrap();
         assert!(cmd.contains(r#" pull "$IMG" docker://ubuntu:22.04"#));
-        // inspect-first guard for the SIF naming
+        // inspect-first guard for the SIF naming, computed at build time by
+        // the shared helper (issue #1600)
         assert!(cmd.starts_with("case 'docker://ubuntu:22.04' in *://*)"));
-        assert!(cmd.contains("IMG=$(printf '%s' 'docker://ubuntu:22.04'"));
+        assert!(cmd.contains("IMG='ubuntu_22.04.sif'"));
         assert!(cmd.contains("[ -f \"$IMG\" ] || "));
+        assert!(!cmd.contains("sed '"), "no runtime SIF-name sed: {cmd}");
     }
 
     #[test]
@@ -3577,11 +4189,11 @@ mod tests {
         // existence guard look for the wrong artifact, so every rule
         // re-pulled (issue #136).
         assert!(
-            cmd.contains("IMG=$(printf '%s' 'https://example.com/images/foo.sif'"),
+            cmd.contains("IMG='foo.sif'"),
             "the URI arm must derive the name from the spec: {cmd}"
         );
         assert!(
-            cmd.contains("case \"$IMG\" in *.sif) ;; *) IMG=\"$IMG.sif\" ;; esac;"),
+            !cmd.contains("foo.sif.sif"),
             "a final segment already ending in .sif must not get a second .sif: {cmd}"
         );
         assert!(cmd.contains("[ -f \"$IMG\" ] || "));
@@ -3595,13 +4207,15 @@ mod tests {
         // existence guard never matches and a second rule re-pulls —
         // and apptainer refuses to overwrite the stale artifact, killing
         // the run (live: clindet SV_delly_mini on tx-ubuntu). The pull
-        // must write into $IMG explicitly so check and artifact agree.
+        // must write into the shared derived name explicitly so check and
+        // artifact agree.
         let backend = SingularityBackend::new();
         let cmd = backend
             .setup_command("https://depot.galaxyproject.org/singularity/delly%3A1.7.2--h4d20210_0")
             .unwrap();
         assert!(
-            cmd.contains(r#"[ -f "$IMG" ] || "#)
+            cmd.contains("IMG='delly_1.7.2--h4d20210_0.sif'")
+                && cmd.contains(r#"[ -f "$IMG" ] || "#)
                 && cmd.contains(r#" pull "$IMG" https://depot.galaxyproject.org/singularity/delly%3A1.7.2--h4d20210_0"#),
             "the pull must write into the derived $IMG name: {cmd}"
         );
@@ -3609,7 +4223,7 @@ mod tests {
 
     #[test]
     fn singularity_setup_decodes_uri_encoded_colons_before_img_naming() {
-        // %3A-encoded colons must be decoded before the `s#:#_#g`
+        // %3A-encoded colons must be decoded before the colon-to-underscore
         // substitution, or the derived IMG name never matches the file a
         // previous pull produced and every rule re-pulls (issue #162 —
         // live evidence: clindet's lofreq URI on tx-ubuntu).
@@ -3618,7 +4232,7 @@ mod tests {
             .setup_command("docker://quay.io/biocontainers/tool%3A1.2.3--h1a2b3c4")
             .unwrap();
         assert!(
-            cmd.contains("sed 's#^docker://##; s#.*/##; s#%3A#:#g; s#%3a#:#g; s#:#_#g'"),
+            cmd.contains("IMG='tool_1.2.3--h1a2b3c4.sif'"),
             "the URI arm must decode %3A before the colon substitution: {cmd}"
         );
     }
@@ -3635,6 +4249,7 @@ mod tests {
         assert!(cmd.contains("case '/data/images/bwa_0.7.17.sif' in"));
         assert!(cmd.contains("*) [ -f '/data/images/bwa_0.7.17.sif' ] ||"));
         assert!(cmd.contains("neither a pull URI nor an existing file"));
+        assert!(cmd.contains("IMG='bwa_0.7.17.sif'"));
     }
 
     #[test]
@@ -3658,6 +4273,568 @@ mod tests {
             !cmd.contains(evil),
             "raw spec must never reach the shell: {cmd}"
         );
+    }
+
+    #[test]
+    fn singularity_sif_name_derives_pull_artifact_names() {
+        assert_eq!(
+            singularity_sif_name("docker://ubuntu:22.04").as_deref(),
+            Some("ubuntu_22.04.sif")
+        );
+        assert_eq!(
+            singularity_sif_name("https://example.com/images/foo.sif").as_deref(),
+            Some("foo.sif")
+        );
+        assert_eq!(
+            singularity_sif_name(
+                "https://depot.galaxyproject.org/singularity/delly%3A1.7.2--h4d20210_0"
+            )
+            .as_deref(),
+            Some("delly_1.7.2--h4d20210_0.sif")
+        );
+        assert_eq!(
+            singularity_sif_name("docker://quay.io/biocontainers/tool%3A1.2.3--h1a2b3c4")
+                .as_deref(),
+            Some("tool_1.2.3--h1a2b3c4.sif")
+        );
+        assert_eq!(
+            singularity_sif_name("docker://quay.io/x/tool%3atag").as_deref(),
+            Some("tool_tag.sif")
+        );
+        assert_eq!(singularity_sif_name("docker://"), None);
+        assert_eq!(
+            singularity_sif_name("image.sif").as_deref(),
+            Some("image.sif")
+        );
+    }
+
+    #[test]
+    fn resolve_singularity_target_handles_local_cache_mapping_and_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let empty = std::collections::BTreeMap::new();
+
+        // Local paths (no `://`) are not resolved — used as-is.
+        assert!(
+            resolve_singularity_target("image.sif", &cache, &empty)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            resolve_singularity_target("/data/images/image.sif", &cache, &empty)
+                .unwrap()
+                .is_none()
+        );
+
+        // Cache hit: an existing derived SIF is accepted without a pull.
+        let cached = cache.join("tool_1.2.3.sif");
+        std::fs::write(&cached, "sif").unwrap();
+        let hit = resolve_singularity_target(
+            "docker://quay.io/biocontainers/tool%3A1.2.3",
+            &cache,
+            &empty,
+        )
+        .unwrap()
+        .expect("pull URI resolves");
+        assert_eq!(hit.path, cached);
+        assert_eq!(hit.pull_uri, None);
+        assert!(!hit.from_mapping);
+        assert_eq!(
+            hit.source_spec,
+            "docker://quay.io/biocontainers/tool%3A1.2.3"
+        );
+
+        // Cache miss rewrites through the box's registry mirrors and asks
+        // for a pull.
+        let miss = resolve_singularity_target_with(
+            "docker://quay.io/biocontainers/missing:1.0",
+            &cache,
+            &empty,
+            Some("docker.io=m.example.com;quay.io=m-quay.example.com"),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap()
+        .expect("pull URI resolves");
+        assert_eq!(miss.path, cache.join("missing_1.0.sif"));
+        assert_eq!(
+            miss.pull_uri.as_deref(),
+            Some("docker://m-quay.example.com/biocontainers/missing:1.0")
+        );
+        assert!(!miss.from_mapping);
+        assert_eq!(
+            miss.source_spec,
+            "docker://quay.io/biocontainers/missing:1.0"
+        );
+
+        // Review finding 9: mirror rewrite end-to-end for a simple host map.
+        let mirrored = resolve_singularity_target_with(
+            "docker://quay.io/x/tool:1",
+            &cache,
+            &empty,
+            Some("quay.io=mirror.example"),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap()
+        .expect("pull URI resolves");
+        assert_eq!(
+            mirrored.pull_uri.as_deref(),
+            Some("docker://mirror.example/x/tool:1")
+        );
+        assert_eq!(mirrored.source_spec, "docker://quay.io/x/tool:1");
+
+        // Mapping wins over both the cache file and a pull.
+        let mapped_file = dir.path().join("site-staged.sif");
+        std::fs::write(&mapped_file, "sif").unwrap();
+        let mapping = std::collections::BTreeMap::from([(
+            "docker://quay.io/biocontainers/tool%3A1.2.3".to_string(),
+            mapped_file.display().to_string(),
+        )]);
+        let mapped = resolve_singularity_target(
+            "docker://quay.io/biocontainers/tool%3A1.2.3",
+            &cache,
+            &mapping,
+        )
+        .unwrap()
+        .expect("mapped URI resolves");
+        assert_eq!(mapped.path, mapped_file);
+        assert_eq!(mapped.pull_uri, None);
+        assert!(mapped.from_mapping);
+        assert_eq!(
+            mapped.source_spec,
+            "docker://quay.io/biocontainers/tool%3A1.2.3"
+        );
+
+        // Missing mapped file fails closed, naming the entry and path.
+        let missing_map = std::collections::BTreeMap::from([(
+            "docker://x/y:1".to_string(),
+            dir.path().join("absent.sif").display().to_string(),
+        )]);
+        let err = resolve_singularity_target("docker://x/y:1", &cache, &missing_map)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("docker://x/y:1") && err.contains("absent.sif"),
+            "{err}"
+        );
+
+        // Relative mapping path rejected.
+        let relative = std::collections::BTreeMap::from([(
+            "docker://x/y:1".to_string(),
+            "images/y.sif".to_string(),
+        )]);
+        let err = resolve_singularity_target("docker://x/y:1", &cache, &relative)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("absolute"), "{err}");
+
+        // Unsafe URI rejected at the backend boundary.
+        let err = resolve_singularity_target("docker://evil;rm", &cache, &empty)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("shell-unsafe"), "{err}");
+    }
+
+    fn write_test_source_record(sif: &std::path::Path, source: &str) {
+        let sif_sha256 = singularity_sif_sha256(sif).unwrap();
+        let sif_size = std::fs::metadata(sif).unwrap().len();
+        write_singularity_source_record(
+            sif,
+            &SingularitySourceRecord {
+                source: source.to_string(),
+                sif_size,
+                sif_sha256,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn resolve_singularity_target_enforces_source_record_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let empty = std::collections::BTreeMap::new();
+        let spec = "docker://quay.io/x/tool:1.0";
+        let sif = cache.join("tool_1.0.sif");
+        std::fs::write(&sif, "good-sif-bytes").unwrap();
+
+        // Matching sidecar (source + size + SHA-256) is accepted.
+        write_test_source_record(&sif, spec);
+        let hit = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap()
+            .expect("locked cache hit resolves");
+        assert_eq!(hit.path, sif);
+        assert_eq!(hit.pull_uri, None);
+        assert_eq!(hit.source_spec, spec);
+        assert!(singularity_sif_sidecar_path(&sif).is_file());
+
+        // Source mismatch: another URI derived the same file name.
+        write_test_source_record(&sif, "docker://quay.io/other/tool:1.0");
+        let err = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("docker://quay.io/other/tool:1.0")
+                && err.contains(spec)
+                && err.contains("tool_1.0.sif"),
+            "{err}"
+        );
+
+        // Size mismatch (tamper bytes after writing a matching record).
+        std::fs::write(&sif, "good-sif-bytes").unwrap();
+        write_test_source_record(&sif, spec);
+        std::fs::write(&sif, "tampered-longer-bytes").unwrap();
+        let err = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("size mismatch") && err.contains("remove"),
+            "{err}"
+        );
+
+        // Same-size SHA-256 mismatch.
+        std::fs::write(&sif, "0123456789abcde").unwrap();
+        write_test_source_record(&sif, spec);
+        std::fs::write(&sif, "fedcba987654321").unwrap();
+        let err = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("SHA-256 mismatch") && err.contains("remove"),
+            "{err}"
+        );
+
+        // Corrupt sidecar is rejected rather than ignored.
+        std::fs::write(&sif, "good-sif-bytes").unwrap();
+        std::fs::write(singularity_sif_sidecar_path(&sif), "{not json").unwrap();
+        let err = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("corrupt") && err.contains("source.json") && err.contains("remove"),
+            "{err}"
+        );
+
+        // Pre-staged SIF with no sidecar is accepted.
+        std::fs::remove_file(singularity_sif_sidecar_path(&sif)).unwrap();
+        let hit = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap()
+            .expect("pre-staged SIF resolves");
+        assert_eq!(hit.pull_uri, None);
+    }
+
+    #[test]
+    fn singularity_sif_memo_verifies_each_path_spec_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let empty = std::collections::BTreeMap::new();
+        let spec = "docker://quay.io/x/memo:1";
+        let sif = cache.join("memo_1.sif");
+        std::fs::write(&sif, "good-sif-bytes").unwrap();
+        write_test_source_record(&sif, spec);
+
+        let mut memo = SingularitySifMemo::default();
+        let first = resolve_singularity_target_with(spec, &cache, &empty, None, &mut memo)
+            .unwrap()
+            .expect("first resolve verifies and succeeds");
+        assert_eq!(first.path, sif);
+        assert_eq!(memo.verified.get(&sif).map(String::as_str), Some(spec));
+
+        // Tamper the file between calls: the memoized second call skips
+        // verification (no hashing) and still succeeds, while a fresh memo
+        // rejects the tampered bytes.
+        std::fs::write(&sif, "tampered-bytes").unwrap();
+        let second = resolve_singularity_target_with(spec, &cache, &empty, None, &mut memo)
+            .unwrap()
+            .expect("memoized second resolve skips re-hashing");
+        assert_eq!(second.path, sif);
+        let err = resolve_singularity_target_with(
+            spec,
+            &cache,
+            &empty,
+            None,
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("mismatch"), "{err}");
+    }
+
+    #[cfg(unix)]
+    fn fake_singularity_script(dir: &std::path::Path, name: &str, body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pull_singularity_sif_publishes_atomically_and_cleans_up_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let declared = "docker://example.com/tool:1.0";
+        let target = SingularitySifTarget {
+            path: dir.path().join("cache").join("tool_1.0.sif"),
+            pull_uri: Some("docker://mirror.example/tool:1.0".to_string()),
+            from_mapping: false,
+            source_spec: declared.to_string(),
+        };
+        // Fake binary: `pull --force <tmp> <uri>` writes the destination (`$3`).
+        let ok_bin = fake_singularity_script(
+            dir.path(),
+            "fake-singularity-ok",
+            r#"[ "$2" = "--force" ] || { echo 'missing --force' >&2; exit 9; }
+printf 'sif-bytes' > "$3""#,
+        );
+        assert!(pull_singularity_sif(&ok_bin, &target, false).unwrap());
+        assert_eq!(std::fs::read_to_string(&target.path).unwrap(), "sif-bytes");
+        let sidecar_path = singularity_sif_sidecar_path(&target.path);
+        assert!(sidecar_path.is_file(), "source sidecar must be published");
+        let sidecar: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&sidecar_path).unwrap()).unwrap();
+        assert_eq!(sidecar["source"], declared, "declared spec, not pull_uri");
+        assert_eq!(sidecar["sif_size"], 9);
+        assert_eq!(
+            sidecar["sif_sha256"],
+            singularity_sif_sha256(&target.path).unwrap()
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(target.path.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+
+        // dry-run never pulls and reports false even with a pull_uri.
+        let dry_target = SingularitySifTarget {
+            path: dir.path().join("cache").join("dry.sif"),
+            pull_uri: Some("docker://example.com/dry:1".to_string()),
+            from_mapping: false,
+            source_spec: "docker://example.com/dry:1".to_string(),
+        };
+        assert!(!pull_singularity_sif(&ok_bin, &dry_target, true).unwrap());
+        assert!(!dry_target.path.exists());
+        assert!(!singularity_sif_sidecar_path(&dry_target.path).exists());
+        // No pull_uri -> nothing to do.
+        let mapped = SingularitySifTarget {
+            pull_uri: None,
+            ..target.clone()
+        };
+        assert!(!pull_singularity_sif(&ok_bin, &mapped, false).unwrap());
+
+        // Failing pull: error carries exit code, stderr tail and the
+        // pre-stage/mapping hint; the temp file is cleaned up.
+        let fail_bin = fake_singularity_script(
+            dir.path(),
+            "fake-singularity-fail",
+            "echo 'registry unreachable' >&2; exit 3",
+        );
+        let fail_target = SingularitySifTarget {
+            path: dir.path().join("cache").join("fail.sif"),
+            pull_uri: Some("docker://example.com/fail:1".to_string()),
+            from_mapping: false,
+            source_spec: "docker://example.com/fail:1".to_string(),
+        };
+        let err = pull_singularity_sif(&fail_bin, &fail_target, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("registry unreachable")
+                && err.contains("exit 3")
+                && err.contains("singularity_sifs")
+                && err.contains("pre-stage"),
+            "{err}"
+        );
+        assert!(!fail_target.path.exists());
+        let leftovers: Vec<_> = std::fs::read_dir(fail_target.path.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains("fail.sif"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "failed pull must clean up its temp file: {leftovers:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pull_overwrites_dangling_sidecar_and_fresh_resolution_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let spec = "docker://example.com/dangling:1";
+        let sif = cache.join("dangling_1.sif");
+        // Crash artifact: stale sidecar present, SIF absent.
+        std::fs::write(
+            singularity_sif_sidecar_path(&sif),
+            r#"{"source":"docker://old/x:1","sif_size":1,"sif_sha256":"00"}"#,
+        )
+        .unwrap();
+        let empty = std::collections::BTreeMap::new();
+        let mut memo = SingularitySifMemo::default();
+        let target = resolve_singularity_target_with(spec, &cache, &empty, None, &mut memo)
+            .unwrap()
+            .expect("missing SIF ignores a dangling sidecar");
+        assert_eq!(target.path, sif);
+        assert!(target.pull_uri.is_some());
+
+        let bin = fake_singularity_script(
+            dir.path(),
+            "fake-singularity-dangling",
+            r#"printf 'fresh-sif' > "$3""#,
+        );
+        assert!(pull_singularity_sif(&bin, &target, false).unwrap());
+        assert_eq!(std::fs::read_to_string(&sif).unwrap(), "fresh-sif");
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(singularity_sif_sidecar_path(&sif)).unwrap())
+                .unwrap();
+        assert_eq!(record["source"], spec);
+        assert_eq!(record["sif_size"], 9);
+        assert_eq!(record["sif_sha256"], singularity_sif_sha256(&sif).unwrap());
+        // A fresh resolution accepts the rewritten SIF + sidecar.
+        let hit = resolve_singularity_target(spec, &cache, &empty)
+            .unwrap()
+            .expect("fresh resolution verifies the rewritten cache entry");
+        assert_eq!(hit.path, sif);
+        assert_eq!(hit.pull_uri, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pull_sidecar_failure_never_deletes_existing_target_or_leaves_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let sif = cache.join("existing.sif");
+        std::fs::write(&sif, "existing-bytes").unwrap();
+        // A directory at the sidecar path makes the atomic sidecar rename fail.
+        let sidecar_dir = singularity_sif_sidecar_path(&sif);
+        std::fs::create_dir_all(&sidecar_dir).unwrap();
+        std::fs::write(sidecar_dir.join("blocker"), "x").unwrap();
+        let target = SingularitySifTarget {
+            path: sif.clone(),
+            pull_uri: Some("docker://example.com/existing:1".to_string()),
+            from_mapping: false,
+            source_spec: "docker://example.com/existing:1".to_string(),
+        };
+        let bin = fake_singularity_script(
+            dir.path(),
+            "fake-singularity-sidecar-fail",
+            "printf 'new-bytes' > \"$3\"",
+        );
+        let err = pull_singularity_sif(&bin, &target, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("source record"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&sif).unwrap(),
+            "existing-bytes",
+            "a sidecar failure must never delete target.path"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn pull_singularity_sif_missing_binary_is_actionable() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = SingularitySifTarget {
+            path: dir.path().join("x.sif"),
+            pull_uri: Some("docker://example.com/x:1".to_string()),
+            from_mapping: false,
+            source_spec: "docker://example.com/x:1".to_string(),
+        };
+        let err = pull_singularity_sif(
+            "oxo-flow-definitely-missing-singularity-binary",
+            &target,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("oxo-flow-definitely-missing-singularity-binary"),
+            "{err}"
+        );
+        assert!(
+            err.contains("singularity_sifs") && err.contains("pre-stage"),
+            "the missing-binary error must offer the pre-stage/mapping escape hatch: {err}"
+        );
+    }
+
+    #[test]
+    fn rewrite_singularity_wrapper_spec_swaps_only_the_spec_fragment() {
+        let spec = "docker://quay.io/biocontainers/bwa:0.7.17";
+        let backend = SingularityBackend::new();
+        let wrapper = backend
+            .wrap_command_with_mirrors("bwa mem ref.fa", spec, std::path::Path::new("/work"), None)
+            .unwrap();
+        let resolved = std::path::Path::new("/shared/sifs/bwa_0.7.17.sif");
+        let rewritten =
+            rewrite_singularity_wrapper_spec_with(&wrapper, spec, resolved, None).unwrap();
+        assert!(
+            rewritten.contains("'/shared/sifs/bwa_0.7.17.sif' sh -c '"),
+            "{rewritten}"
+        );
+        assert!(
+            !rewritten.contains(spec),
+            "the registry URI must not survive in the wrapper: {rewritten}"
+        );
+        assert!(rewritten.contains("bwa mem ref.fa"), "{rewritten}");
+        assert!(
+            rewritten.contains("--bind '/work':'/work'"),
+            "the bind mount must survive: {rewritten}"
+        );
+
+        // Review finding 9: the wrapper carries the MIRRORED spec when mirrors
+        // are configured, and the rewrite matches that fragment. Both sides
+        // use explicit mirrors so the test is independent of the process
+        // environment's OXO_REGISTRY_MIRRORS.
+        let mirrored_wrapper = backend
+            .wrap_command_with_mirrors(
+                "bwa mem ref.fa",
+                spec,
+                std::path::Path::new("/work"),
+                Some("quay.io=mirror.example"),
+            )
+            .unwrap();
+        assert!(mirrored_wrapper.contains("docker://mirror.example/biocontainers/bwa:0.7.17"));
+        let mirrored = rewrite_singularity_wrapper_spec_with(
+            &mirrored_wrapper,
+            spec,
+            resolved,
+            Some("quay.io=mirror.example"),
+        )
+        .unwrap();
+        assert!(
+            mirrored.contains("'/shared/sifs/bwa_0.7.17.sif' sh -c '"),
+            "{mirrored}"
+        );
+        assert!(
+            !mirrored.contains("mirror.example"),
+            "the mirrored URI must not survive in the wrapper: {mirrored}"
+        );
+
+        // Missing fragment fails closed instead of leaving the URI in place.
+        let err = rewrite_singularity_wrapper_spec_with(
+            "apptainer exec 'other.sif' sh -c 'echo hi'",
+            "docker://quay.io/x/y:1",
+            resolved,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("cannot rewrite singularity wrapper"), "{err}");
     }
 
     #[test]

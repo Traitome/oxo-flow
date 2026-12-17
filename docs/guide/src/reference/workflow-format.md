@@ -1034,7 +1034,30 @@ Specs without `::` (paths, lockfiles) keep the YAML-path semantics.
 converts it to a SIF in the workdir on first use, reusing the SIF when it
 exists — or a **local SIF path** (e.g. a site image store's
 `/data/images/bwa_0.7.17.sif`), which is used as-is with no pull step. A
-local path that does not exist fails the rule with a clear diagnostic.
+local path that does not exist fails the rule with a clear diagnostic. On
+the cluster path (SLURM, PBS, SGE, LSF), a pull URI is resolved on the
+submit host before any job script is rendered: pulled mirror-aware
+(`OXO_REGISTRY_MIRRORS`) into `<env-cache>/<derived>.sif` (default
+`<workdir>/.oxo-flow/env-cache`, `run --cache-dir`), accepted from a
+pre-staged SIF there, or mapped through `[cluster.singularity_sifs]` — a
+`[cluster]` table mapping workflow-declared pull URIs to absolute
+pre-staged SIF paths shared with compute nodes
+(`"docker://..." = "/shared/sifs/...sif"`). The cache dir and mapped SIF
+paths must live on a filesystem shared with compute nodes. Pulled SIFs carry
+a `.source.json` sidecar (declared URI, size, SHA-256) verified once per
+submission for each unique SIF/spec on cache hits; pre-staged SIFs without
+one are accepted, while mismatches fail closed. Distinct declared URIs
+resolving to the same SIF path during one submission (including mapped paths
+alongside cache-derived ones) fail closed; mapped targets are operator-
+explicit and not source-record verified, and changing a mapping does not
+invalidate completed rules. Digest-pinned URIs
+(`docker://repo/image@sha256:...`) are recommended when tag mutability
+matters. The job script execs the resolved local SIF path, so compute nodes
+need no registry access; a missing local SIF path or resolution failure
+aborts before submission (and `--skip-env-setup` disables submit-host
+pulls). `cluster submit` also accepts `--singularity-sif URI=PATH`.
+Kubernetes renders container environments as pod images (#1388); cloud batch
+backends are unchanged. See [Run on a cluster](../how-to/run-on-cluster.md#environment-wrapping).
 
 **GPU passthrough (`gpus`):** `environment = { docker = "nvcr.io/nvidia/clara-parabricks:4.4.0-1", gpus = "all" }`
 passes the host's GPU devices to the container via docker's

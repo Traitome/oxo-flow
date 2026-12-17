@@ -111,6 +111,13 @@ Singularity is the preferred container runtime for HPC clusters because it:
 - Integrates with cluster schedulers (SLURM, PBS)
 - Supports shared filesystem mounts automatically
 
+On the cluster path (`run --profile` / `cluster submit`), a pull URI is
+resolved on the submit host to a local SIF before job submission, so compute
+nodes need no registry access. For air-gapped sites, pre-stage the SIF on a
+shared filesystem and map the URI with `[cluster.singularity_sifs]` or
+`cluster submit --singularity-sif URI=PATH`. See
+[Run on a cluster](run-on-cluster.md#environment-wrapping).
+
 ---
 
 ## Pixi Environments
@@ -280,7 +287,7 @@ oxo-flow env check pipeline.oxoflow
 |---|---|
 | `conda: command not found` | Install Miniconda/Miniforge and ensure `conda` is on your `$PATH` |
 | Docker permission denied | Add your user to the `docker` group or use Singularity |
-| Singularity pull fails | Check network access; pre-pull images with `singularity pull` |
+| Singularity pull fails | Check network access and `OXO_REGISTRY_MIRRORS`; pre-stage SIFs / map URIs with `[cluster.singularity_sifs]` or `cluster submit --singularity-sif`, or pre-pull images with `singularity pull` |
 | Pip install fails in venv | Ensure `python3` and `pip` are available on the system |
 
 ---

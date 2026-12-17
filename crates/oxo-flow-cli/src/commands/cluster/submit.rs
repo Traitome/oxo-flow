@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::backend::ExecutorBackend;
-use oxo_flow_core::cluster::ClusterBackend;
+use oxo_flow_core::backend::SingularitySifOptions;
 use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::dag::WorkflowDag;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ pub(super) fn submit_command(
     account: Option<String>,
     walltime: Option<String>,
     extra_args: Vec<String>,
+    singularity_sifs: Vec<String>,
     output: PathBuf,
     target: Vec<String>,
     module: Vec<String>,
@@ -195,9 +196,6 @@ pub(super) fn submit_command(
         );
     }
 
-    // Create environment resolver for command wrapping
-    let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new();
-
     // The scripts run in the workflow's own directory: that is where
     // their `logs/` directory is created below, and a relative `cd`
     // would otherwise make the job run in whatever directory the
@@ -207,6 +205,39 @@ pub(super) fn submit_command(
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
+
+    // Environment resolver and submit-host SIF cache share the local
+    // executor's default cache directory (issue #136 tier-2 audit; #1600).
+    let sif_cache_dir = crate::commands::run_cluster::cluster_env_cache_dir(None, &cluster_workdir);
+    let env_resolver =
+        oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(&sif_cache_dir);
+
+    // Operator URI→SIF map from the workflow's own optional `[cluster]`
+    // block plus repeatable `--singularity-sif URI=PATH` CLI overrides
+    // (issue #1600), validated once before any rule is rendered.
+    let mut cli_mapping = std::collections::BTreeMap::new();
+    for value in singularity_sifs {
+        let Some((uri, path)) = value.split_once('=') else {
+            return Err(anyhow::anyhow!(
+                "invalid --singularity-sif '{value}': expected URI=PATH \
+                 (e.g. docker://quay.io/biocontainers/bwa:0.7.17=/shared/sifs/bwa.sif)"
+            ));
+        };
+        if uri.is_empty() || path.is_empty() || !uri.contains("://") {
+            return Err(anyhow::anyhow!(
+                "invalid --singularity-sif '{value}': expected URI=PATH \
+                 (e.g. docker://quay.io/biocontainers/bwa:0.7.17=/shared/sifs/bwa.sif)"
+            ));
+        }
+        cli_mapping.insert(uri.to_string(), path.to_string());
+    }
+    let mut sif_mapping = config
+        .cluster
+        .as_ref()
+        .map(|cluster| cluster.singularity_sifs.clone())
+        .unwrap_or_default();
+    sif_mapping.extend(cli_mapping);
+    crate::commands::run_cluster::validate_singularity_sifs(&sif_mapping, cluster_backend)?;
 
     // issue #1013 C2: the run driver exports the run's scratch
     // directory into every job shell; this standalone path must
@@ -232,10 +263,7 @@ pub(super) fn submit_command(
     );
     // Script-based schedulers copy the script into scheduler-visible
     // storage, so the value can only travel in the sidecar env file.
-    let hpc_scripts = matches!(
-        cluster_backend,
-        ClusterBackend::Slurm | ClusterBackend::Pbs | ClusterBackend::Sge | ClusterBackend::Lsf
-    );
+    let hpc_scripts = cluster_backend.is_hpc_scheduler();
     let mut secret_env_files: Vec<std::path::PathBuf> = Vec::new();
     let executor = oxo_flow_core::backend::cluster::ClusterExecutor::new(
         cluster_backend,
@@ -263,6 +291,10 @@ pub(super) fn submit_command(
     // 2): standalone `cluster submit` uses its own namespace so its markers
     // can never collide with a `run --profile` submission or a later run.
     let pre_exec_token = oxo_flow_core::executor::process::new_pre_exec_token("submit");
+    // One memo for the whole script-generation pass: a cached SIF shared by
+    // several rule instances is hashed once and collisions fail closed across
+    // every rule rendered by this submission (issue #1600 delta review).
+    let mut sif_memo = oxo_flow_core::environment::SingularitySifMemo::default();
     for rule_name in &order {
         let rule = config
             .get_rule(rule_name)
@@ -441,7 +473,7 @@ pub(super) fn submit_command(
                 );
             }
         }
-        let scheduled = oxo_flow_core::backend::ScheduledRule {
+        let mut scheduled = oxo_flow_core::backend::ScheduledRule {
             rule: rule.clone(),
             // The standalone `cluster submit` command has no
             // expansion templates to consult — an instance maps to
@@ -464,6 +496,33 @@ pub(super) fn submit_command(
             dependencies: dag.dependencies(rule_name).unwrap_or_default(),
             wildcard_values: wildcard_values.clone(),
         };
+        // Issue #1600: HPC jobs share the submit host's filesystem, so
+        // singularity pull URIs resolve to local SIF paths here (pulled or
+        // mapped) and the wrapper is rewritten before the script is rendered.
+        if hpc_scripts {
+            let resolution = oxo_flow_core::backend::resolve_rule_singularity_sif(
+                &mut scheduled,
+                &env_resolver,
+                SingularitySifOptions {
+                    cache_dir: &sif_cache_dir,
+                    mapping: &sif_mapping,
+                    dry_run,
+                    allow_pull: true,
+                },
+                &mut sif_memo,
+            )?;
+            if dry_run
+                && let Some(res) = &resolution
+                && let Some(uri) = &res.pull_uri
+                && !res.pulled
+            {
+                eprintln!(
+                    "  {} dry-run: would pull singularity image {uri} to {}",
+                    "Note:".yellow(),
+                    res.path.display()
+                );
+            }
+        }
         let script = executor.render_script(&scheduled)?;
 
         let ext = oxo_flow_core::cluster::job_file_extension(&cluster_backend);

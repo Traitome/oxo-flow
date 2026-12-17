@@ -1457,10 +1457,7 @@ impl super::ExecutorBackend for ClusterExecutor {
     /// storage; their routed sensitive values travel through the private
     /// env file the driver writes beside the script (issue #1120 / RB-12).
     fn uses_secret_env_file(&self) -> bool {
-        matches!(
-            self.backend,
-            ClusterBackend::Slurm | ClusterBackend::Pbs | ClusterBackend::Sge | ClusterBackend::Lsf
-        )
+        self.backend.is_hpc_scheduler()
     }
 
     async fn submit(&self, script_path: &Path) -> Result<String> {

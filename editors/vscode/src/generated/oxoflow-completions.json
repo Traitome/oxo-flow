@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "e2a393ed620c175f5e67abbd7f28f480e26772c97809ab1cd2cc328cce1f4b9f",
+  "schemaSha256": "cad1553438cef454290b99bd63c97205dc074d232035a51feb8a0cf0e3c58bf9",
   "contexts": {
     "root": {
       "keys": [
@@ -159,7 +159,7 @@
         },
         {
           "key": "metadata_schema",
-          "description": "Validated cohort/metadata contract for the metadata_file table (issue #1368): id column, required/typed/unique/enumerated/regex-checked columns, extra-column policy, and sample/pair domain coverage. Declaring this table opts the workflow into STRICT metadata validation: non-coverage findings are errors (without it, free-form tables only report warnings, and the schema-dependent codes cannot fire). Findings are META-001..META-012; the canonical digest of the contract plus rows is recorded in checkpoint provenance.",
+          "description": "Validated cohort/metadata contract for the metadata_file table: id column, required/typed/unique/enumerated/regex-checked columns, extra-column policy, and sample/pair domain coverage. Declaring this table opts the workflow into STRICT metadata validation: non-coverage findings are errors (without it, free-form tables only report warnings, and the schema-dependent codes cannot fire). Findings are META-001..META-012; the canonical digest of the contract plus rows is recorded in checkpoint provenance.",
           "type": "object"
         },
         {
@@ -276,7 +276,7 @@
       "keys": [
         {
           "key": "max_cost",
-          "description": "User-declared cost budget (issue #1400): the scheduler stops dispatching new work once the cost accrued from rules that already executed reaches amount, in currency. Rates are applied to the ledger's measured CPU-seconds and GB-seconds; unknown metrics are never treated as zero.",
+          "description": "User-declared cost budget: the scheduler stops dispatching new work once the cost accrued from rules that already executed reaches amount, in currency. Rates are applied to the ledger's measured CPU-seconds and GB-seconds; unknown metrics are never treated as zero.",
           "type": "object"
         },
         {
@@ -309,7 +309,7 @@
         },
         {
           "key": "locked",
-          "description": "Enforce oxo-flow.lock (issue #1399): every run verifies the workflow lock before executing and fails closed on a missing, stale, or malformed lock (LOCK-001..LOCK-007). This is the persistent form and covers web-spawned and queued runs; run --locked is the per-invocation form and wins. Unset/false reads no lock — behavior is unchanged.",
+          "description": "Enforce oxo-flow.lock: every run verifies the workflow lock before executing and fails closed on a missing, stale, or malformed lock (LOCK-001..LOCK-007). This is the persistent form and covers web-spawned and queued runs; run --locked is the per-invocation form and wins. Unset/false reads no lock — behavior is unchanged.",
           "type": "boolean"
         },
         {
@@ -411,6 +411,11 @@
         {
           "key": "poll_interval",
           "description": "Schema synced from config whitelist (see known_keys.rs)"
+        },
+        {
+          "key": "singularity_sifs",
+          "description": "Operator URI→local SIF path map for HPC cluster jobs: workflow-declared singularity pull URIs mapped to absolute pre-staged SIF paths shared with compute nodes",
+          "type": "object"
         },
         {
           "key": "volume",

@@ -207,6 +207,7 @@ const CLUSTER_KEYS: &[&str] = &[
     "max_submitted",
     "partition",
     "poll_interval",
+    "singularity_sifs",
     "volume",
     "walltime",
 ];
@@ -1000,6 +1001,28 @@ mod tests {
             errs[0].contains("'enable'") && errs[0].contains("'enabled'"),
             "{errs:?}"
         );
+    }
+
+    #[test]
+    fn accepts_cluster_singularity_sifs_mapping() {
+        // Issue #1600: the operator URI→SIF map is a known `[cluster]` key
+        // whose arbitrary URI keys must be exempt from unknown-key reports.
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [cluster]
+            backend = "slurm"
+
+            [cluster.singularity_sifs]
+            "docker://quay.io/biocontainers/bwa:0.7.17" = "/shared/sifs/bwa_0.7.17.sif"
+            "https://depot.galaxyproject.org/singularity/delly%3A1.7.2" = "/shared/sifs/delly.sif"
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        assert!(errors(toml).is_empty(), "{:?}", errors(toml));
     }
 
     // ---- typo'd keys ---------------------------------------------------------
