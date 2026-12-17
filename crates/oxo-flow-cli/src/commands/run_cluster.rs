@@ -520,8 +520,10 @@ fn reject_unbound_placeholders(
 /// `validate_shell_safety_in_workdir` before spawning (issue #1599 review
 /// finding). The cluster path renders the job script itself and previously
 /// never ran that gate, so a dangerous rendered body or `pre_exec` could ship
-/// to the scheduler unchecked. Run the same helper over the rendered command
-/// and the rendered `pre_exec`, naming every offending rule.
+/// to the scheduler unchecked. Run the same helper over the bare rendered
+/// rule body (`unwrapped_shell_cmd` — the environment wrapper is engine text,
+/// and validating it produced false positives on conda/pixi quote escaping,
+/// issue #1603) and the rendered `pre_exec`, naming every offending rule.
 fn reject_unsafe_rendered_commands(
     plan: &ScheduledPlan,
     to_run: &HashSet<String>,
@@ -533,9 +535,10 @@ fn reject_unsafe_rendered_commands(
         let Some(sr) = plan.rules.get(name) else {
             continue;
         };
-        if let Err(e) =
-            oxo_flow_core::executor::validate_shell_safety_in_workdir(&sr.shell_cmd, workdir)
-        {
+        if let Err(e) = oxo_flow_core::executor::validate_shell_safety_in_workdir(
+            &sr.unwrapped_shell_cmd,
+            workdir,
+        ) {
             offenders.push(format!("{name}: {e}"));
             continue;
         }
@@ -3467,6 +3470,89 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 "the rejection must name the rule: {err}"
             );
         }
+    }
+
+    /// Build a one-rule conda-environment plan (conda wrapping is pure
+    /// string formatting — no conda binary needed). Issue #1603.
+    fn conda_rule_plan(dir: &std::path::Path, name: &str, shell: &str) -> ScheduledPlan {
+        let toml = format!(
+            "[workflow]\nname = \"conda\"\n[[rules]]\nname = \"{name}\"\n\
+             shell = {shell:?}\noutput = [\"out.txt\"]\n\
+             environment = {{ conda = \"envs/e.yaml\" }}\n"
+        );
+        let path = dir.join("wf.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let mut config = WorkflowConfig::from_file(&path).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        ScheduledPlan::build(
+            &config,
+            &dag,
+            dir,
+            &EnvironmentResolver::new(),
+            &HashMap::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn conda_wrapped_trap_cleanups_pass_the_shell_safety_gate() {
+        // Issue #1603: validate the bare rendered rule shell, not the conda
+        // wrapper whose escaped trap quotes (`'\''`) tripped the
+        // unbalanced-quote repair before any job was submitted.
+        for shell in [
+            "trap 'rm -rf \"$scratch\"' EXIT",
+            "trap \"rm -rf $SCRATCH\" EXIT",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let plan = conda_rule_plan(dir.path(), "cleanup", shell);
+            let sr = &plan.rules["cleanup"];
+            assert!(sr.shell_cmd.contains("conda run"), "{}", sr.shell_cmd);
+            // Negative control: the escaped wrapper text itself would have
+            // failed the gate before the fix — proving the test is meaningful.
+            assert!(
+                oxo_flow_core::executor::validate_shell_safety_in_workdir(
+                    &sr.shell_cmd,
+                    dir.path()
+                )
+                .is_err(),
+                "negative control: the conda-wrapped text must trip the gate: {}",
+                sr.shell_cmd
+            );
+            let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
+            reject_unsafe_rendered_commands(&plan, &to_run, dir.path()).unwrap_or_else(|e| {
+                panic!("conda-wrapped cleanup `{shell}` must pass the gate: {e}")
+            });
+        }
+        // The single-quoted shape must really exercise conda's `'\''`
+        // escaping, or the regression test proves nothing.
+        let dir = tempfile::tempdir().unwrap();
+        let plan = conda_rule_plan(dir.path(), "cleanup", "trap 'rm -rf \"$scratch\"' EXIT");
+        let wrapped = &plan.rules["cleanup"].shell_cmd;
+        assert!(
+            wrapped.contains("'\\''"),
+            "conda escaping must be present: {wrapped}"
+        );
+    }
+
+    #[test]
+    fn conda_wrapped_unsafe_command_is_still_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = conda_rule_plan(dir.path(), "evil", "rm -rf /");
+        assert!(
+            plan.rules["evil"].shell_cmd.contains("conda run"),
+            "{}",
+            plan.rules["evil"].shell_cmd
+        );
+        let to_run: std::collections::HashSet<String> = plan.order.iter().cloned().collect();
+        let err = reject_unsafe_rendered_commands(&plan, &to_run, dir.path())
+            .expect_err("a conda-wrapped `rm -rf /` must still be rejected")
+            .to_string();
+        assert!(
+            err.contains("evil"),
+            "the rejection must name the rule: {err}"
+        );
     }
 
     #[test]

@@ -4038,12 +4038,10 @@ impl LocalExecutor {
                 // Apply shell safety checks in dry-run mode so dangerous
                 // commands are visible to users before actual execution.
                 // Workdir-aware (issue #428) so absolute in-workdir cleanups
-                // don't produce spurious warnings. `wrapped` is always Some
-                // when the rule has a command, and a wrapping failure falls
-                // back to the raw text inside it — so checking the wrapped
-                // form alone covers both, and a second raw pass would print
-                // every warning twice.
-                if let Some(ref cmd) = wrapped {
+                // don't produce spurious warnings. Check the rendered USER
+                // shell (issue #1603): the environment wrapper is engine text,
+                // and scanning it false-warned on conda/pixi quote escaping.
+                if let Some(ref cmd) = command {
                     if let Err(e) =
                         validate_shell_safety_in_workdir(cmd, &self.config.workdir)
                     {
@@ -4051,7 +4049,7 @@ impl LocalExecutor {
                     }
                     // L2: warn about USER idioms only — the wrapper's own
                     // `$(id -u)` / bash-shim `>/dev/null` are engine text.
-                    for warning in sanitize_shell_command(command.as_deref().unwrap_or_default()) {
+                    for warning in sanitize_shell_command(cmd) {
                         tracing::info!(rule = %rule.name, "{warning}");
                     }
                 }
@@ -4929,24 +4927,26 @@ fn warn_shell_fallback_once() {
 /// Shared by the initial environment wrap and the issue #1011 degraded
 /// re-wrap (`LocalExecutor::rewrap_if_pixi_degraded`).
 ///
-/// `cmd` is the WRAPPED command (environment + optional numactl); the
-/// safety and binding checks see it because the user text is embedded in
-/// it. The suspicious-idiom warnings scan `user_cmd` — the rendered rule
-/// shell BEFORE wrapping — because the engine's own container wrapper
-/// contains `$(id -u)` and the bash shim's `>/dev/null`, which used to
-/// produce two INFO notes on every docker rule (journey L2).
+/// `_cmd` is the WRAPPED command (environment + optional numactl); all three
+/// checks inspect `user_cmd` — the rendered rule shell BEFORE wrapping — so
+/// the engine's own wrapper escaping can neither hide user content (conda/pixi
+/// `'\''` hiding an apostrophe-bearing wildcard value containing `$(` or a
+/// backtick from the binding check, issue #1603) nor add text of its own
+/// (`$(id -u)`, bash shim `>/dev/null`, journey L2) that produces false
+/// errors or INFO notes. The wrapped-command parameter stays in the signature
+/// for the per-resolved-command call sites.
 fn validate_rendered_command(
     rule: &Rule,
-    cmd: &str,
+    _cmd: &str,
     user_cmd: &str,
     wildcard_values: &HashMap<String, String>,
     workdir: &Path,
 ) -> Result<()> {
-    validate_instance_bindings(cmd, wildcard_values)?;
+    validate_instance_bindings(user_cmd, wildcard_values)?;
     // Workdir-aware check (issue #428): `rm -rf <workdir>/...` with an
     // absolute {config.out_dir} is a legitimate output cleanup idiom;
     // deletions outside the workdir stay hard errors.
-    validate_shell_safety_in_workdir(cmd, workdir)?;
+    validate_shell_safety_in_workdir(user_cmd, workdir)?;
     // #890 string batch: every wildcard instance of the same rule shares
     // the template's idioms, so the identical warning would re-print once
     // per instance (hundreds of lines for a fan-out rule). Emit each
@@ -8195,6 +8195,67 @@ mod tests {
             .resolve_command("echo hi", "echo hi", &docker_rule("1G"), None)
             .unwrap();
         assert!(cmd.contains("--memory 1G"), "cmd: {cmd}");
+    }
+
+    /// Issue #1603: `validate_rendered_command` must run workdir-scoped shell
+    /// safety on the rendered USER shell, not the engine-generated conda
+    /// wrapper whose escaped trap quotes (`'\''`) tripped the unbalanced-quote
+    /// repair and blocked legitimate cleanup at run start.
+    #[test]
+    fn validate_rendered_command_ignores_conda_wrapper_escaping() {
+        let workdir = Path::new("/data/run");
+        let rule = Rule {
+            name: "cleanup".to_string(),
+            ..Default::default()
+        };
+        let values = HashMap::new();
+
+        let single = "trap 'rm -rf \"$scratch\"' EXIT";
+        let single_wrapped = crate::environment::conda_wrap_named_env("conda", single, "e");
+        assert!(single_wrapped.contains("conda run"), "{single_wrapped}");
+        assert!(
+            single_wrapped.contains("'\\''"),
+            "precondition: conda escapes the trap apostrophes as '\\'': {single_wrapped}"
+        );
+        validate_rendered_command(&rule, &single_wrapped, single, &values, workdir)
+            .expect("the wrapper's quote escaping must not block the trap cleanup");
+
+        let double = "trap \"rm -rf $SCRATCH\" EXIT";
+        let double_wrapped = crate::environment::conda_wrap_named_env("conda", double, "e");
+        assert!(double_wrapped.contains("conda run"), "{double_wrapped}");
+        validate_rendered_command(&rule, &double_wrapped, double, &values, workdir)
+            .expect("double-quoted trap cleanup must pass with the wrapper");
+
+        let evil = "rm -rf /";
+        let evil_wrapped = crate::environment::conda_wrap_named_env("conda", evil, "e");
+        let err = validate_rendered_command(&rule, &evil_wrapped, evil, &values, workdir)
+            .expect_err("a conda-wrapped `rm -rf /` must still be rejected");
+        assert!(
+            err.to_string().contains("recursive deletion"),
+            "expected the workdir deletion verdict, got: {err}"
+        );
+
+        // Issue #1603 review: conda's `'\''` escaping hides an
+        // apostrophe-bearing wildcard value from the wrapped text; the
+        // binding check must inspect the unwrapped user shell so the
+        // injection stays detectable.
+        let hostile = "sample'$(id)";
+        let hostile_user = format!("echo {hostile}");
+        let hostile_wrapped = crate::environment::conda_wrap_named_env("conda", &hostile_user, "e");
+        assert!(
+            !hostile_wrapped.contains(hostile),
+            "precondition: conda escaping hides the value from the wrapper: {hostile_wrapped}"
+        );
+        let bindings = HashMap::from([("sample".to_string(), hostile.to_string())]);
+        let err =
+            validate_rendered_command(&rule, &hostile_wrapped, &hostile_user, &bindings, workdir)
+                .expect_err(
+                    "an apostrophe-bearing wildcard `$(` must be rejected under a conda wrapper",
+                );
+        assert!(
+            err.to_string().contains("Wildcard injection detected"),
+            "expected the wildcard-injection verdict, got: {err}"
+        );
     }
 
     /// Issue #1177 (RB-12 residual): sensitive routing replaces a
