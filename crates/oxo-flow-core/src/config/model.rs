@@ -789,6 +789,12 @@ pub struct ClusterProfile {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<ClusterVolume>,
+    /// Operator URI→local-SIF map for HPC cluster jobs (`[cluster.singularity_sifs]`,
+    /// issue #1600): keys are workflow-declared singularity pull URIs, values are
+    /// absolute paths to pre-staged SIFs on a filesystem shared with compute nodes.
+    /// Applied at submit time instead of pulling on compute nodes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub singularity_sifs: std::collections::BTreeMap<String, String>,
 }
 
 /// A shared volume a Kubernetes pod mounts so multi-node clusters can see
@@ -988,6 +994,44 @@ mod volume_tests {
     }
 }
 
+#[cfg(test)]
+mod cluster_profile_tests {
+    use super::ClusterProfile;
+
+    #[test]
+    fn singularity_sifs_round_trip_through_toml() {
+        let toml = r#"
+            backend = "slurm"
+            [singularity_sifs]
+            "docker://quay.io/biocontainers/bwa:0.7.17" = "/shared/sifs/bwa_0.7.17.sif"
+            "https://depot.galaxyproject.org/singularity/delly%3A1.7.2" = "/shared/sifs/delly.sif"
+        "#;
+        let profile: ClusterProfile = toml::from_str(toml).expect("profile deserializes");
+        assert_eq!(
+            profile
+                .singularity_sifs
+                .get("docker://quay.io/biocontainers/bwa:0.7.17")
+                .map(String::as_str),
+            Some("/shared/sifs/bwa_0.7.17.sif")
+        );
+        assert_eq!(
+            profile
+                .singularity_sifs
+                .get("https://depot.galaxyproject.org/singularity/delly%3A1.7.2")
+                .map(String::as_str),
+            Some("/shared/sifs/delly.sif")
+        );
+        let serialized = toml::to_string(&profile).expect("profile serializes");
+        let round_tripped: ClusterProfile =
+            toml::from_str(&serialized).expect("serialized profile deserializes");
+        assert_eq!(round_tripped.singularity_sifs, profile.singularity_sifs);
+
+        // The empty default map is omitted from serialization.
+        let empty = toml::to_string(&ClusterProfile::default()).expect("default serializes");
+        assert!(!empty.contains("singularity_sifs"), "{empty}");
+    }
+}
+
 impl ClusterProfile {
     /// Poll interval in seconds, or `None` when unset/unparseable — the
     /// caller supplies the driver default rather than guessing here.
@@ -1022,6 +1066,20 @@ impl ClusterProfile {
         // `deep_merge_value` treats arrays elsewhere in the profile merge.
         if !other.extra_args.is_empty() && (override_mode || self.extra_args.is_empty()) {
             self.extra_args = other.extra_args.clone();
+        }
+        // Maps mirror the scalar rule: override replaces the whole map when
+        // the profile sets entries; fill adds only keys absent from the
+        // workflow's own map.
+        if !other.singularity_sifs.is_empty() {
+            if override_mode {
+                self.singularity_sifs = other.singularity_sifs.clone();
+            } else {
+                for (uri, path) in &other.singularity_sifs {
+                    self.singularity_sifs
+                        .entry(uri.clone())
+                        .or_insert_with(|| path.clone());
+                }
+            }
         }
     }
 }

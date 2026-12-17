@@ -67,6 +67,7 @@ export OXO_FLOW_CLUSTER_BACKEND=pbs   # or sge / lsf / kubernetes / aws-batch / 
 | `--account` | `-a` | — | Account / project name |
 | `--walltime` | — | — | Wall-time limit for every job (`24h`, `2d`, or `24:00:00`) |
 | `--extra-arg` | — | — | Extra scheduler argument, passed through verbatim (repeatable) |
+| `--singularity-sif` | — | — | Map a workflow singularity pull URI to an absolute pre-staged SIF path shared with compute nodes: `URI=PATH` (repeatable; overrides `[cluster.singularity_sifs]` for the same URI) |
 | `--output` | `-o` | `cluster_scripts` | Directory for generated scripts |
 | `--target` | `-t` | — | Target rule(s) to execute |
 | `--module` | — | — | Run one include module plus the producers of its declared inputs (repeatable; unions with `--target`). Module names are the include's `name` field or its file stem |
@@ -647,6 +648,54 @@ the second node by resource fit — see
 `kind = "nfs"` is live-qualified in that drill; `kind = "pvc"` remains
 render-tested only, and `kind = "hostpath"` keeps its single-node
 semantics.
+
+### Singularity SIF mapping (`[cluster.singularity_sifs]`)
+
+On the file-based HPC schedulers (SLURM, PBS, SGE, LSF), singularity pull
+URIs (`docker://`, `https://`, ...) are resolved on the submit host before
+any job script is rendered: the engine pulls mirror-aware
+(`OXO_REGISTRY_MIRRORS`, the same rewriting local pulls use) into
+`<env-cache>/<derived>.sif` (default `<workdir>/.oxo-flow/env-cache`,
+`run --cache-dir`), accepts a pre-staged SIF already there, and renders
+`singularity exec '<resolved-sif>'` into the job script so compute nodes
+need no registry access. The env cache directory and mapped SIF paths must
+live on a filesystem shared with the compute nodes (the job executes the
+rendered path there). Pulled SIFs carry a `.source.json` sidecar recording
+the declared URI, size, and SHA-256: cache hits verify it once per submission
+for each unique SIF/spec, pre-staged SIFs without a sidecar are accepted, and
+a digest/source mismatch fails closed. Distinct declared URIs resolving to
+the same SIF path during one submission — including mapped paths alongside
+cache-derived ones — fail closed: mapped targets are operator-explicit and
+not source-record verified, and changing a mapping does not invalidate
+completed rules. Remove the stale cache entry or use distinct paths/mappings.
+When tag mutability matters, prefer digest-pinned URIs
+(`docker://repo/image@sha256:...`). For
+air-gapped sites, map a workflow-declared pull URI to an absolute pre-staged
+SIF on a filesystem shared with compute nodes:
+
+```toml
+# profiles/slurm.toml
+[cluster]
+backend = "slurm"
+
+[cluster.singularity_sifs]
+"docker://broadinstitute/gatk:4.4.0.0" = "/shared/sifs/gatk_4.4.0.0.sif"
+```
+
+The map is keyed by the exact `singularity` spec declared in the workflow;
+keys must be pull URIs and values absolute paths. A mapping is only
+accepted on the HPC schedulers — a non-HPC backend declaring one fails
+before submission rather than silently ignoring it. File existence is
+checked when a planned rule actually uses the entry, local SIF paths are
+checked at submit, and any resolution failure aborts before submission
+(fail closed). `cluster submit` reads `[cluster.singularity_sifs]` from the
+workflow's own `[cluster]` table, and `--singularity-sif URI=PATH`
+(repeatable) supplies or overrides entries from the command line.
+`--skip-env-setup` (on `run --profile`) disables submit-host SIF pulls: a
+missing cache SIF must be pre-staged or mapped or submission fails before any
+job is submitted. Kubernetes renders container environments as pod images
+(#1388); cloud batch backends are unchanged. See
+[Run on a cluster — Environment Wrapping](../how-to/run-on-cluster.md#environment-wrapping).
 
 ### Job arrays
 

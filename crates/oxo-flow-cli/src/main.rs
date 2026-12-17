@@ -1386,6 +1386,12 @@ pub enum ClusterAction {
         )]
         extra_args: Vec<String>,
         #[arg(
+            long = "singularity-sif",
+            value_name = "URI=PATH",
+            help = "Map a workflow singularity pull URI to an absolute pre-staged SIF path shared with compute nodes (repeatable; overrides [cluster.singularity_sifs])"
+        )]
+        singularity_sifs: Vec<String>,
+        #[arg(
             short = 'o',
             long,
             default_value = "cluster_scripts",

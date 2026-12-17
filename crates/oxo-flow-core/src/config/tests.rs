@@ -7184,6 +7184,101 @@ fn cluster_profile_merge_fill_mode_keeps_own_max_array_size() {
 }
 
 #[test]
+fn cluster_profile_merge_override_replaces_singularity_sifs_map() {
+    // Issue #1600: override mode replaces the whole map when the profile
+    // declares entries.
+    let toml = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+        profile_mode = "override"
+
+        [cluster]
+        backend = "slurm"
+
+        [cluster.singularity_sifs]
+        "docker://wf/tool:1" = "/wf/tool.sif"
+        "docker://wf/keep:1" = "/wf/keep.sif"
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    let profile: toml::Value = toml::from_str(
+        r#"
+        [cluster.singularity_sifs]
+        "docker://wf/tool:1" = "/profile/tool.sif"
+        "docker://wf/other:1" = "/profile/other.sif"
+        "#,
+    )
+    .unwrap();
+    config.merge_profile(&profile).unwrap();
+    let cluster = config.cluster.as_ref().expect("cluster block present");
+    assert_eq!(
+        cluster.singularity_sifs.len(),
+        2,
+        "override replaces the whole map: {:?}",
+        cluster.singularity_sifs
+    );
+    assert_eq!(
+        cluster
+            .singularity_sifs
+            .get("docker://wf/tool:1")
+            .map(String::as_str),
+        Some("/profile/tool.sif")
+    );
+    assert_eq!(
+        cluster
+            .singularity_sifs
+            .get("docker://wf/other:1")
+            .map(String::as_str),
+        Some("/profile/other.sif")
+    );
+    assert!(!cluster.singularity_sifs.contains_key("docker://wf/keep:1"));
+}
+
+#[test]
+fn cluster_profile_merge_fill_mode_adds_absent_singularity_sifs_entries() {
+    // Issue #1600: fill mode keeps the workflow's entries and inserts the
+    // profile's entries only for URIs the workflow does not map.
+    let toml = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+
+        [cluster]
+        backend = "slurm"
+
+        [cluster.singularity_sifs]
+        "docker://wf/tool:1" = "/wf/tool.sif"
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    let profile: toml::Value = toml::from_str(
+        r#"
+        [cluster.singularity_sifs]
+        "docker://wf/tool:1" = "/profile/tool.sif"
+        "docker://wf/extra:1" = "/profile/extra.sif"
+        "#,
+    )
+    .unwrap();
+    config.merge_profile(&profile).unwrap();
+    let cluster = config.cluster.as_ref().expect("cluster block present");
+    assert_eq!(
+        cluster
+            .singularity_sifs
+            .get("docker://wf/tool:1")
+            .map(String::as_str),
+        Some("/wf/tool.sif"),
+        "fill mode keeps the workflow's own mapping"
+    );
+    assert_eq!(
+        cluster
+            .singularity_sifs
+            .get("docker://wf/extra:1")
+            .map(String::as_str),
+        Some("/profile/extra.sif"),
+        "fill mode adds entries the workflow does not declare"
+    );
+}
+
+#[test]
 fn transform_chunks_inherit_required_from_the_parent_rule() {
     // H5 (#142): engine-generated map/combine chunk rules were built
     // with Rule::default() — bools false — so a required=true transform

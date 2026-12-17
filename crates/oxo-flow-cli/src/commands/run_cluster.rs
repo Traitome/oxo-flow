@@ -10,12 +10,13 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::backend::ScheduledPlan;
+use oxo_flow_core::backend::SingularitySifOptions;
 use oxo_flow_core::backend::cluster::ClusterExecutor;
 use oxo_flow_core::backend::driver::{BackendDriver, CancelSignal, DriverConfig, DriverOptions};
 use oxo_flow_core::cluster::{ClusterBackend, ClusterJobConfig};
 use oxo_flow_core::config::{ClusterProfile, WorkflowConfig};
 use oxo_flow_core::dag::WorkflowDag;
-use oxo_flow_core::environment::EnvironmentResolver;
+use oxo_flow_core::environment::{EnvironmentResolver, SingularitySifMemo};
 use oxo_flow_core::executor::checkpoint::{
     BenchmarkRecord, CheckpointState, ClusterJobRecord, ClusterRunRecord,
 };
@@ -132,13 +133,14 @@ pub(crate) struct ClusterRunArgs<'a> {
     /// the two execution paths share env state — issue #136 tier-2 audit).
     pub cache_dir: Option<PathBuf>,
     /// `--skip-env-setup`: honored by the local executor for rule
-    /// environments. On the cluster path rule environments are never
-    /// auto-created (they are prepared inside each job script), so the flag
-    /// has no effect on them — it is announced at submit time, never
-    /// silently accepted. Reference-build environments declared on
-    /// `[[references]]` are still prepared on the submit host, matching the
-    /// local executor (which also does not pass `skip_env_setup` to
-    /// `auto_build_references`).
+    /// environments. On the cluster path rule environments are prepared inside
+    /// each job script on compute nodes, and this flag also disables
+    /// submit-host singularity SIF pulls — a pull URI missing from the env
+    /// cache must be pre-staged or mapped via `[cluster.singularity_sifs]`, or
+    /// submission fails before any job is submitted (issue #1600 review).
+    /// Reference-build environments declared on `[[references]]` are still
+    /// prepared on the submit host, matching the local executor (which also
+    /// does not pass `skip_env_setup` to `auto_build_references`).
     pub skip_env_setup: bool,
     /// `--ai-recover`: supported by the local loop only; the cluster path
     /// has no AI recovery. A request is announced at submit time, never
@@ -238,6 +240,7 @@ fn job_config(cluster: &ClusterProfile) -> Result<(ClusterBackend, ClusterJobCon
             );
         }
     }
+    validate_singularity_sifs(&cluster.singularity_sifs, backend)?;
     Ok((
         backend,
         ClusterJobConfig {
@@ -250,6 +253,47 @@ fn job_config(cluster: &ClusterProfile) -> Result<(ClusterBackend, ClusterJobCon
             volume,
         },
     ))
+}
+
+/// Validate `[cluster.singularity_sifs]` shape for `backend` (issue #1600):
+/// keys must be pull URIs (`contains("://")`), values absolute non-empty paths,
+/// and the mapping is only supported on HPC schedulers (slurm/pbs/sge/lsf).
+/// File existence is checked only when a planned rule actually uses an entry
+/// (a shared profile map may hold entries for other workflows).
+pub(crate) fn validate_singularity_sifs(
+    mapping: &std::collections::BTreeMap<String, String>,
+    backend: ClusterBackend,
+) -> Result<()> {
+    if mapping.is_empty() {
+        return Ok(());
+    }
+    if !backend.is_hpc_scheduler() {
+        anyhow::bail!(
+            "[cluster.singularity_sifs] is only used by HPC schedulers \
+             (slurm, pbs, sge, lsf) — backend '{backend}' would ignore it"
+        );
+    }
+    for (uri, path) in mapping {
+        if !uri.contains("://") {
+            anyhow::bail!(
+                "[cluster.singularity_sifs] key '{uri}' must be a pull URI \
+                 (e.g. docker://image:tag or https://depot.galaxyproject.org/singularity/...)"
+            );
+        }
+        if path.is_empty() {
+            anyhow::bail!(
+                "[cluster.singularity_sifs] '{uri}' maps to an empty path — set an absolute \
+                 SIF path on a filesystem shared with the compute nodes"
+            );
+        }
+        if !Path::new(path).is_absolute() {
+            anyhow::bail!(
+                "[cluster.singularity_sifs] '{uri}' maps to relative path '{path}' — the SIF \
+                 path must be absolute (compute nodes resolve it from their own filesystem)"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Fail before any submission when a rule declares more than the workflow's
@@ -1361,18 +1405,19 @@ pub(crate) async fn run_on_cluster(
     // --cache-dir); the cluster path must share it so env state is not
     // split across two caches (issue #136 tier-2 audit — `EnvironmentResolver::new()`
     // would silently use the process-global default instead).
-    let env_resolver = EnvironmentResolver::with_cache_dir(&cluster_env_cache_dir(
-        args.cache_dir.as_deref(),
-        args.workdir,
-    ));
+    let env_cache_dir = cluster_env_cache_dir(args.cache_dir.as_deref(), args.workdir);
+    let env_resolver = EnvironmentResolver::with_cache_dir(&env_cache_dir);
     // Flags the cluster path cannot honor are announced at submit time —
     // never silently accepted (issue #136 tier-2 audit).
     if args.skip_env_setup {
         eprintln!(
-            "  {} --skip-env-setup has no effect on rule environments on the cluster path \
-             — rule environments are never auto-created there. Reference-build environments \
-             declared on [[references]] are still prepared on the submit host, matching \
-             the local executor (accepted for command-line parity)",
+            "  {} --skip-env-setup: rule environments are prepared inside each job script on \
+             compute nodes, and this flag also disables submit-host singularity SIF pulls on \
+             the cluster path — a singularity pull URI missing from the env cache must be \
+             pre-staged or mapped via [cluster.singularity_sifs], or submission fails before \
+             any job is submitted. Reference-build environments declared on [[references]] are \
+             still prepared on the submit host, matching the local executor (accepted for \
+             command-line parity)",
             "Warning:".bold().yellow()
         );
     }
@@ -1443,6 +1488,36 @@ pub(crate) async fn run_on_cluster(
     reject_scratch_rules(&plan, &to_run)?;
     reject_unbound_placeholders(&plan, args.config, &to_run)?;
     reject_unsafe_rendered_commands(&plan, &to_run, args.workdir)?;
+
+    // Submit-host singularity SIF resolution (issue #1600): HPC job scripts
+    // share the submit host's filesystem, so pull URIs are resolved to local
+    // SIF paths here and the wrapper is rewritten before any script leaves.
+    // One memo spans the initial plan and merge-discovered rules: a cached
+    // SIF verifies once per unique (path, spec) and collisions fail closed
+    // across both resolution passes.
+    let sif_memo = std::sync::Arc::new(std::sync::Mutex::new(SingularitySifMemo::default()));
+    if backend.is_hpc_scheduler() {
+        let mut planned: Vec<String> = to_run.iter().cloned().collect();
+        planned.sort();
+        let mut memo = sif_memo
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        oxo_flow_core::backend::resolve_plan_singularity_sifs(
+            &mut plan,
+            &planned,
+            &env_resolver,
+            SingularitySifOptions {
+                cache_dir: &env_cache_dir,
+                mapping: &cluster.singularity_sifs,
+                dry_run: false,
+                allow_pull: !args.skip_env_setup,
+            },
+            &mut memo,
+        )
+        .map_err(|e| {
+            anyhow::anyhow!("singularity image resolution failed before submission: {e}")
+        })?;
+    }
 
     // Container-image provenance (issue #1388). Kubernetes renders a rule's
     // container environment as the pod's own image; record which image each
@@ -1852,6 +1927,10 @@ pub(crate) async fn run_on_cluster(
     let merge_sensitive = args.sensitive_values;
     let merge_budget = args.config.resource_budget.clone();
     let merge_backend = backend;
+    let merge_sif_cache_dir = env_cache_dir.clone();
+    let merge_singularity_sifs = cluster.singularity_sifs.clone();
+    let merge_allow_pull = !args.skip_env_setup;
+    let merge_sif_memo = sif_memo.clone();
     let merge_pending_images = op_pending_images.clone();
     let merge: oxo_flow_core::backend::driver::PlanMerge<'_> = Box::new(
         move |plan: &mut ScheduledPlan,
@@ -1920,6 +1999,26 @@ pub(crate) async fn run_on_cluster(
                             .insert(name.clone(), (sr.rule.clone(), sr.wildcard_values.clone()));
                     }
                 }
+            }
+            if merge_backend.is_hpc_scheduler() {
+                let mut sorted: Vec<String> = discovered.iter().cloned().collect();
+                sorted.sort();
+                let mut memo = merge_sif_memo
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                oxo_flow_core::backend::resolve_plan_singularity_sifs(
+                    plan,
+                    &sorted,
+                    &env_resolver,
+                    SingularitySifOptions {
+                        cache_dir: &merge_sif_cache_dir,
+                        mapping: &merge_singularity_sifs,
+                        dry_run: false,
+                        allow_pull: merge_allow_pull,
+                    },
+                    &mut memo,
+                )
+                .map_err(|e| gate_error(anyhow::anyhow!(e)))?;
             }
             if merge_backend == ClusterBackend::Kubernetes {
                 let mut sorted: Vec<String> = discovered.into_iter().collect();
@@ -2244,6 +2343,7 @@ async fn warn_if_nothing_recorded(args: &ClusterRunArgs<'_>) {
 mod tests {
     use super::check_budget;
     use super::cluster_env_cache_dir;
+    use super::job_config;
     use super::plan_submissions;
     use super::record_planned_cluster_images;
     use super::reject_checkpoint_reentry;
@@ -2251,8 +2351,9 @@ mod tests {
     use super::reject_scratch_rules;
     use super::reject_unbound_placeholders;
     use super::reject_unsafe_rendered_commands;
+    use super::validate_singularity_sifs;
     use oxo_flow_core::backend::ScheduledPlan;
-    use oxo_flow_core::config::{ResourceBudget, WorkflowConfig};
+    use oxo_flow_core::config::{ClusterProfile, ResourceBudget, WorkflowConfig};
     use oxo_flow_core::dag::WorkflowDag;
     use oxo_flow_core::environment::EnvironmentResolver;
     use oxo_flow_core::executor::checkpoint::{CheckpointState, RuleRunRecord};
@@ -2274,6 +2375,95 @@ mod tests {
             std::path::Path::new("/wf"),
         );
         assert_eq!(dir, std::path::PathBuf::from("/custom/cache"));
+    }
+
+    #[test]
+    fn validate_singularity_sifs_accepts_hpc_mappings_and_rejects_bad_shapes() {
+        use oxo_flow_core::cluster::ClusterBackend;
+        let valid = std::collections::BTreeMap::from([(
+            "docker://quay.io/x/y:1".to_string(),
+            "/shared/sifs/y.sif".to_string(),
+        )]);
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            assert!(
+                validate_singularity_sifs(&valid, backend).is_ok(),
+                "{backend} must accept a valid mapping"
+            );
+        }
+        // Empty mappings never fail, even on a non-HPC backend.
+        assert!(
+            validate_singularity_sifs(
+                &std::collections::BTreeMap::new(),
+                ClusterBackend::Kubernetes
+            )
+            .is_ok()
+        );
+        // Non-HPC backend with a mapping is rejected with the actionable text.
+        let err = validate_singularity_sifs(&valid, ClusterBackend::Kubernetes)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("only used by HPC schedulers (slurm, pbs, sge, lsf)")
+                && err.contains("kubernetes")
+                && err.contains("would ignore it"),
+            "{err}"
+        );
+        // Relative mapped path rejected.
+        let relative = std::collections::BTreeMap::from([(
+            "docker://x/y:1".to_string(),
+            "sifs/y.sif".to_string(),
+        )]);
+        let err = validate_singularity_sifs(&relative, ClusterBackend::Slurm)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("absolute") && err.contains("sifs/y.sif"),
+            "{err}"
+        );
+        // Non-URI key rejected.
+        let non_uri = std::collections::BTreeMap::from([(
+            "image.sif".to_string(),
+            "/shared/sifs/image.sif".to_string(),
+        )]);
+        let err = validate_singularity_sifs(&non_uri, ClusterBackend::Slurm)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("must be a pull URI"), "{err}");
+        // Empty value rejected.
+        let empty =
+            std::collections::BTreeMap::from([("docker://x/y:1".to_string(), String::new())]);
+        assert!(validate_singularity_sifs(&empty, ClusterBackend::Slurm).is_err());
+    }
+
+    #[test]
+    fn job_config_rejects_singularity_sifs_on_kubernetes_and_accepts_slurm() {
+        let mapping = std::collections::BTreeMap::from([(
+            "docker://quay.io/x/y:1".to_string(),
+            "/shared/sifs/y.sif".to_string(),
+        )]);
+        let mut k8s = ClusterProfile {
+            backend: Some("kubernetes".to_string()),
+            singularity_sifs: mapping,
+            ..Default::default()
+        };
+        let err = job_config(&k8s).unwrap_err().to_string();
+        assert!(
+            err.contains("[cluster.singularity_sifs]") && err.contains("kubernetes"),
+            "{err}"
+        );
+        let mut slurm = k8s.clone();
+        slurm.backend = Some("slurm".to_string());
+        let (backend, config) = job_config(&slurm).expect("mapping is valid for slurm");
+        assert_eq!(backend, oxo_flow_core::cluster::ClusterBackend::Slurm);
+        assert_eq!(config.backend, backend);
+        // No mapping: kubernetes remains accepted.
+        k8s.singularity_sifs.clear();
+        assert!(job_config(&k8s).is_ok());
     }
 
     /// A plan with one rule declaring `memory` and `threads`.

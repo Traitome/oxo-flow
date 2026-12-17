@@ -6,7 +6,7 @@
 
 use crate::config::WorkflowConfig;
 use crate::dag::WorkflowDag;
-use crate::environment::EnvironmentResolver;
+use crate::environment::{EnvironmentResolver, SingularitySifMemo};
 use crate::error::{OxoFlowError, Result};
 use crate::executor::process::build_execution_command_with_pre_exec;
 use crate::rule::Rule;
@@ -595,6 +595,171 @@ pub fn container_image_render(rule: &Rule, command: &str) -> Option<ContainerIma
         spec: image.spec,
         command: command.to_string(),
     })
+}
+
+/// Options for resolving singularity SIFs on the cluster path (issue #1600).
+#[derive(Debug, Clone, Copy)]
+pub struct SingularitySifOptions<'a> {
+    pub cache_dir: &'a Path,
+    pub mapping: &'a std::collections::BTreeMap<String, String>,
+    pub dry_run: bool,
+    pub allow_pull: bool,
+}
+
+/// Outcome of resolving one rule's singularity environment for the cluster path
+/// (issue #1600).
+#[derive(Debug, Clone)]
+pub struct SingularitySifResolution {
+    pub path: std::path::PathBuf,
+    pub pull_uri: Option<String>,
+    /// True when this call performed the pull (false for cache hit/mapping/dry-run).
+    pub pulled: bool,
+    pub from_mapping: bool,
+}
+
+/// Resolve one scheduled rule's singularity environment (issue #1600).
+/// Only acts when `rule.environment.kind() == "singularity"` (backend precedence:
+/// a rule with both docker and singularity set uses docker). A pull URI is
+/// resolved via `resolve_singularity_target`, pulled (unless `dry_run` or
+/// `allow_pull` is false), and the rule's `shell_cmd` wrapper is rewritten to
+/// the local SIF path. A local SIF path (no `://`) is verified to exist on the
+/// submit host (relative paths checked against `scheduled.workdir`) and fails
+/// closed with a clear Config error when missing. A missing cache SIF with
+/// `allow_pull == false` (e.g. `--skip-env-setup`) fails closed with an
+/// actionable error instead of pulling. Returns `Ok(None)` for non-singularity
+/// environments and for an existing local SIF path.
+pub fn resolve_rule_singularity_sif(
+    scheduled: &mut ScheduledRule,
+    env_resolver: &EnvironmentResolver,
+    options: SingularitySifOptions<'_>,
+    memo: &mut SingularitySifMemo,
+) -> Result<Option<SingularitySifResolution>> {
+    resolve_rule_singularity_sif_with_binary(
+        scheduled,
+        env_resolver.singularity_binary(),
+        options,
+        memo,
+    )
+}
+
+/// [`resolve_rule_singularity_sif`] with an explicit binary name, so core
+/// tests can drive a fake pull executable.
+fn resolve_rule_singularity_sif_with_binary(
+    scheduled: &mut ScheduledRule,
+    binary: &str,
+    options: SingularitySifOptions<'_>,
+    memo: &mut SingularitySifMemo,
+) -> Result<Option<SingularitySifResolution>> {
+    if scheduled.rule.environment.kind() != "singularity" {
+        return Ok(None);
+    }
+    let Some(spec) = scheduled.rule.environment.singularity.clone() else {
+        return Ok(None);
+    };
+    if !spec.contains("://") {
+        let raw = Path::new(&spec);
+        let resolved = if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            scheduled.workdir.join(raw)
+        };
+        if !resolved.is_file() {
+            return Err(OxoFlowError::Config {
+                message: format!(
+                    "singularity local SIF path '{spec}' for rule '{}' does not exist on the \
+                     submit host (resolved to '{}') — stage the SIF on a filesystem shared with \
+                     the compute nodes, or use a pull URI / [cluster.singularity_sifs] mapping",
+                    scheduled.rule.name,
+                    resolved.display()
+                ),
+            });
+        }
+        return Ok(None);
+    }
+    let target = match crate::environment::resolve_singularity_target_shared(
+        &spec,
+        options.cache_dir,
+        options.mapping,
+        memo,
+    ) {
+        Ok(Some(target)) => target,
+        Ok(None) => return Ok(None),
+        Err(e) => return Err(with_rule_context(&scheduled.rule.name, e)),
+    };
+    if target.pull_uri.is_some() && !options.allow_pull && !options.dry_run {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "singularity image '{spec}' for rule '{}' is not present in the SIF cache at \
+                 '{}' and pulling on the submit host is disabled (--skip-env-setup) — pre-stage \
+                 the SIF there, map it with [cluster.singularity_sifs], or drop \
+                 --skip-env-setup",
+                scheduled.rule.name,
+                target.path.display()
+            ),
+        });
+    }
+    let pulled = match crate::environment::pull_singularity_sif(binary, &target, options.dry_run) {
+        Ok(pulled) => pulled,
+        Err(e) => return Err(with_rule_context(&scheduled.rule.name, e)),
+    };
+    if pulled {
+        // Later instances in this submission skip re-hashing the file we
+        // just published and hashed.
+        memo.mark_verified(&target.path, &spec);
+    }
+    scheduled.shell_cmd = crate::environment::rewrite_singularity_wrapper_spec(
+        &scheduled.shell_cmd,
+        &spec,
+        &target.path,
+    )
+    .map_err(|e| with_rule_context(&scheduled.rule.name, e))?;
+    Ok(Some(SingularitySifResolution {
+        path: target.path,
+        pull_uri: target.pull_uri,
+        pulled,
+        from_mapping: target.from_mapping,
+    }))
+}
+
+/// Prefix a rule's name onto a Config error so a multi-rule submit names
+/// the offending rule (issue #1600). Other variants pass through unchanged.
+fn with_rule_context(rule: &str, err: OxoFlowError) -> OxoFlowError {
+    match err {
+        OxoFlowError::Config { message } => OxoFlowError::Config {
+            message: format!("rule '{rule}': {message}"),
+        },
+        other => other,
+    }
+}
+
+/// Resolve every named rule's singularity environment (issue #1600).
+/// Ignores names not in `plan.rules`. Returns per-rule resolutions keyed by
+/// rule instance name (only URI-resolved rules appear).
+///
+/// `memo` is shared across the submission's initial plan, merge-discovered
+/// rules, and `cluster submit`: a cached SIF is verified once per unique
+/// `(path, declared spec)`, and distinct declared specs resolving to one path
+/// (including mapped paths) fail closed across all of those resolutions.
+pub fn resolve_plan_singularity_sifs(
+    plan: &mut ScheduledPlan,
+    rules: &[String],
+    env_resolver: &EnvironmentResolver,
+    options: SingularitySifOptions<'_>,
+    memo: &mut SingularitySifMemo,
+) -> Result<std::collections::BTreeMap<String, SingularitySifResolution>> {
+    let mut resolutions = std::collections::BTreeMap::new();
+    for name in rules {
+        let Some(scheduled) = plan.rules.get_mut(name) else {
+            continue;
+        };
+        let Some(resolution) =
+            resolve_rule_singularity_sif(scheduled, env_resolver, options, memo)?
+        else {
+            continue;
+        };
+        resolutions.insert(name.clone(), resolution);
+    }
+    Ok(resolutions)
 }
 
 /// Per-rule container-image provenance for a cluster run (issue #1388),
@@ -2280,5 +2445,517 @@ environment = { docker = "busybox:1.36" }
         // Handshake so the parent can tell a real run from an empty filter
         // match (a renamed child would otherwise make the probe vacuous).
         println!("CLOUD_AMBIENT_PROBE_OK {backend_name}");
+    }
+
+    /// A one-rule plan declaring a singularity environment (issue #1600).
+    fn singularity_plan(spec: &str) -> ScheduledPlan {
+        environment_plan(&format!("singularity = \"{spec}\""))
+    }
+
+    fn sif_options<'a>(
+        cache: &'a Path,
+        mapping: &'a std::collections::BTreeMap<String, String>,
+        dry_run: bool,
+        allow_pull: bool,
+    ) -> SingularitySifOptions<'a> {
+        SingularitySifOptions {
+            cache_dir: cache,
+            mapping,
+            dry_run,
+            allow_pull,
+        }
+    }
+
+    #[test]
+    fn singularity_sif_plan_resolves_uri_through_mapping_and_rewrites_the_wrapper() {
+        let dir = tempfile::tempdir().unwrap();
+        let sif = dir.path().join("site-bwa.sif");
+        std::fs::write(&sif, "sif").unwrap();
+        let spec = "docker://quay.io/biocontainers/bwa:0.7.17";
+        let mut plan = singularity_plan(spec);
+        let cache = dir.path().join("env-cache");
+        let mapping =
+            std::collections::BTreeMap::from([(spec.to_string(), sif.display().to_string())]);
+        let resolutions = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string(), "not-a-rule".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &mapping, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        let res = resolutions.get("align").expect("URI rule resolves");
+        assert_eq!(res.path, sif);
+        assert!(res.from_mapping);
+        assert!(!res.pulled);
+        assert_eq!(res.pull_uri, None);
+        assert_eq!(resolutions.len(), 1, "unknown names are ignored");
+        let cmd = &plan.rules["align"].shell_cmd;
+        assert!(
+            cmd.contains(&format!("'{}' sh -c '", sif.display())),
+            "wrapper must exec the mapped SIF: {cmd}"
+        );
+        assert!(
+            !cmd.contains(spec) && !cmd.contains("docker://"),
+            "the registry URI must not survive in the job command: {cmd}"
+        );
+        assert!(
+            !cache.join("bwa_0.7.17.sif").exists(),
+            "a mapping must not trigger a cache pull"
+        );
+        // Review finding 9: the job command the driver submits — including
+        // per-index array command files, which are written from
+        // `submitted_cmd` — and the rendered script both carry the SIF path.
+        let exec = crate::backend::cluster::ClusterExecutor::new(
+            crate::cluster::ClusterBackend::Slurm,
+            crate::cluster::ClusterJobConfig {
+                backend: crate::cluster::ClusterBackend::Slurm,
+                queue: None,
+                account: None,
+                walltime: None,
+                extra_args: Vec::new(),
+                name_scope: None,
+                volume: None,
+            },
+        );
+        let submitted = exec.submitted_cmd(&plan.rules["align"]);
+        assert!(
+            submitted.contains(&sif.display().to_string()) && !submitted.contains(spec),
+            "submitted command (array cmd source) must carry the SIF path: {submitted}"
+        );
+        let script = exec
+            .render_script(&plan.rules["align"])
+            .expect("slurm script renders");
+        assert!(
+            script.contains(&sif.display().to_string()) && !script.contains(spec),
+            "rendered script must carry the SIF path: {script}"
+        );
+    }
+
+    #[test]
+    fn singularity_sif_plan_accepts_a_pre_staged_cache_hit_without_pulling() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let cached = cache.join("tool_1.2.3--h1a2b3c4.sif");
+        std::fs::write(&cached, "sif").unwrap();
+        let spec = "docker://quay.io/biocontainers/tool%3A1.2.3--h1a2b3c4";
+        let mut plan = singularity_plan(spec);
+        let empty = std::collections::BTreeMap::new();
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap()
+        .remove("align")
+        .expect("cache hit resolves");
+        assert_eq!(res.path, cached);
+        assert_eq!(res.pull_uri, None);
+        assert!(!res.pulled);
+        assert!(!res.from_mapping);
+        assert!(
+            plan.rules["align"]
+                .shell_cmd
+                .contains(&format!("'{}' sh -c '", cached.display()))
+        );
+    }
+
+    #[test]
+    fn singularity_sif_dry_run_rewrites_the_path_without_pulling() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        let spec = "docker://quay.io/biocontainers/dry:1.0";
+        let mut plan = singularity_plan(spec);
+        let empty = std::collections::BTreeMap::new();
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, true, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap()
+        .remove("align")
+        .expect("URI rule resolves");
+        assert_eq!(res.path, cache.join("dry_1.0.sif"));
+        let expected_uri = crate::environment::mirrored_spec(spec);
+        assert_eq!(res.pull_uri.as_deref(), Some(expected_uri.as_str()));
+        assert!(!res.pulled);
+        assert!(!res.path.exists(), "dry run must not pull");
+        let cmd = &plan.rules["align"].shell_cmd;
+        assert!(
+            cmd.contains(&format!("'{}' sh -c '", res.path.display())),
+            "dry run must still render the resolved path: {cmd}"
+        );
+        assert!(!cmd.contains(spec));
+    }
+
+    #[test]
+    fn singularity_sif_resolution_leaves_non_singularity_and_docker_priority_rules_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        let empty = std::collections::BTreeMap::new();
+
+        let mut docker_plan = environment_plan("docker = \"busybox:1.36\"");
+        let before = docker_plan.rules["align"].shell_cmd.clone();
+        let res = resolve_plan_singularity_sifs(
+            &mut docker_plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert!(res.is_empty());
+        assert_eq!(docker_plan.rules["align"].shell_cmd, before);
+
+        // Both keys set: docker wins by backend precedence, so nothing is
+        // resolved or rewritten for the singularity spec.
+        let mut mixed =
+            environment_plan("docker = \"busybox:1.36\", singularity = \"docker://quay.io/x/y:1\"");
+        let before = mixed.rules["align"].shell_cmd.clone();
+        let res = resolve_plan_singularity_sifs(
+            &mut mixed,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert!(res.is_empty());
+        assert_eq!(mixed.rules["align"].shell_cmd, before);
+        assert!(before.contains("docker run"), "{before}");
+    }
+
+    #[test]
+    fn singularity_sif_resolution_fails_closed_for_missing_local_sifs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        let empty = std::collections::BTreeMap::new();
+
+        let missing = dir.path().join("absent.sif");
+        let mut plan = singularity_plan(&missing.display().to_string());
+        let err = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("align") && err.contains("absent.sif"),
+            "the error must name the rule and missing SIF path: {err}"
+        );
+
+        // Existing local SIF: accepted as-is, untouched (Ok(None)).
+        std::fs::write(&missing, "sif").unwrap();
+        let mut plan = singularity_plan(&missing.display().to_string());
+        let before = plan.rules["align"].shell_cmd.clone();
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert!(res.is_empty());
+        assert_eq!(plan.rules["align"].shell_cmd, before);
+
+        // Relative local SIF paths resolve against the scheduled workdir
+        // (`/tmp/wf`, as environment_plan builds it).
+        let mut plan = singularity_plan("images/relative-missing.sif");
+        let err = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("/tmp/wf/images/relative-missing.sif"),
+            "a relative local path must report its workdir-resolved location: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn singularity_sif_resolution_pulls_through_the_resolver_binary() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        let fake = dir.path().join("fake-apptainer");
+        std::fs::write(&fake, "#!/bin/sh\nprintf 'pulled' > \"$3\"\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let spec = "docker://quay.io/biocontainers/realpull:1.0";
+        let mut plan = singularity_plan(spec);
+        let empty = std::collections::BTreeMap::new();
+        let mut memo = SingularitySifMemo::default();
+        let res = {
+            let scheduled = plan.rules.get_mut("align").expect("align in plan");
+            resolve_rule_singularity_sif_with_binary(
+                scheduled,
+                &fake.display().to_string(),
+                sif_options(&cache, &empty, false, true),
+                &mut memo,
+            )
+            .unwrap()
+            .expect("URI rule resolves")
+        };
+        assert!(res.pulled);
+        assert_eq!(res.path, cache.join("realpull_1.0.sif"));
+        assert_eq!(std::fs::read_to_string(&res.path).unwrap(), "pulled");
+        let submitted = &plan.rules["align"].shell_cmd;
+        assert!(submitted.contains(&format!("'{}' sh -c '", res.path.display())));
+        assert!(!submitted.contains(spec));
+
+        // The successful pull is recorded in the memo, so a later instance
+        // sharing the memo skips re-hashing the just-published file: tamper
+        // it and resolve a fresh plan with the same memo.
+        std::fs::write(&res.path, "tampered-after-pull").unwrap();
+        let mut plan2 = singularity_plan(spec);
+        let res2 = {
+            let scheduled2 = plan2.rules.get_mut("align").expect("align in plan");
+            resolve_rule_singularity_sif_with_binary(
+                scheduled2,
+                &fake.display().to_string(),
+                sif_options(&cache, &empty, false, true),
+                &mut memo,
+            )
+            .unwrap()
+            .expect("memoized cache hit resolves")
+        };
+        assert!(!res2.pulled);
+        assert_eq!(res2.path, res.path);
+    }
+
+    #[test]
+    fn singularity_sif_resolution_honors_allow_pull_false() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        let spec = "docker://quay.io/biocontainers/skip:1.0";
+        let empty = std::collections::BTreeMap::new();
+
+        // Missing cache SIF with pulling disabled fails with the actionable
+        // --skip-env-setup message.
+        let mut plan = singularity_plan(spec);
+        let err = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, false),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("singularity image")
+                && err.contains(spec)
+                && err.contains("align")
+                && err.contains("--skip-env-setup")
+                && err.contains("pre-stage")
+                && err.contains("singularity_sifs"),
+            "{err}"
+        );
+
+        // Cache hit succeeds with pulling disabled.
+        std::fs::create_dir_all(&cache).unwrap();
+        let cached = cache.join("skip_1.0.sif");
+        std::fs::write(&cached, "sif").unwrap();
+        let mut plan = singularity_plan(spec);
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, false),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert_eq!(res["align"].path, cached);
+
+        // Mapping succeeds with pulling disabled.
+        let dir2 = tempfile::tempdir().unwrap();
+        let mapped = dir2.path().join("mapped.sif");
+        std::fs::write(&mapped, "sif").unwrap();
+        let map =
+            std::collections::BTreeMap::from([(spec.to_string(), mapped.display().to_string())]);
+        let mut plan = singularity_plan(spec);
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &map, false, false),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert_eq!(res["align"].path, mapped);
+
+        // Dry run still previews without pulling even when pulling is disabled.
+        let dir3 = tempfile::tempdir().unwrap();
+        let fresh_cache = dir3.path().join("env-cache");
+        let mut plan = singularity_plan(spec);
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&fresh_cache, &empty, true, false),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert!(res["align"].pull_uri.is_some());
+        assert!(!res["align"].pulled);
+    }
+
+    fn singular_two_rule_plan(spec_a: &str, spec_b: &str) -> ScheduledPlan {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "[workflow]\nname = \"env\"\n\
+             [[rules]]\nname = \"a\"\nshell = \"true\"\noutput = [\"a.out\"]\n\
+             environment = {{ singularity = \"{spec_a}\" }}\n\
+             [[rules]]\nname = \"b\"\nshell = \"true\"\noutput = [\"b.out\"]\n\
+             environment = {{ singularity = \"{spec_b}\" }}\n"
+        );
+        let path = dir.path().join("wf.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let mut config = WorkflowConfig::from_file(&path).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        ScheduledPlan::build(
+            &config,
+            &dag,
+            std::path::Path::new("/tmp/wf"),
+            &EnvironmentResolver::new(),
+            &HashMap::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn singularity_sif_plan_rejects_two_uris_colliding_on_one_cache_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        // A pre-staged SIF with no sidecar: both rules resolve the cache
+        // hit, then the memo collision check fails closed.
+        std::fs::write(cache.join("tool_1.sif"), "sif").unwrap();
+        let spec_a = "docker://quay.io/a/tool:1";
+        let spec_b = "docker://quay.io/b/tool:1";
+        let mut plan = singular_two_rule_plan(spec_a, spec_b);
+        let empty = std::collections::BTreeMap::new();
+        let err = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["a".to_string(), "b".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains(spec_a)
+                && err.contains(spec_b)
+                && err.contains("tool_1.sif")
+                && err.contains("singularity_sifs")
+                && err.contains("in this submission"),
+            "{err}"
+        );
+
+        // The same spec on multiple rules is fine.
+        let mut plan = singular_two_rule_plan(spec_a, spec_a);
+        let res = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["a".to_string(), "b".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap();
+        assert_eq!(res.len(), 2);
+    }
+
+    #[test]
+    fn singularity_sif_memo_rejects_collision_across_initial_and_merge_calls() {
+        // Issue #1600 delta review: the memo is shared across the initial
+        // plan and merge-discovered rules, so a collision spanning two
+        // resolve_plan calls still fails closed.
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("tool_1.sif"), "sif").unwrap();
+        let spec_a = "docker://quay.io/a/tool:1";
+        let spec_b = "docker://quay.io/b/tool:1";
+        let empty = std::collections::BTreeMap::new();
+        let mut memo = SingularitySifMemo::default();
+
+        let mut initial = singularity_plan(spec_a);
+        resolve_plan_singularity_sifs(
+            &mut initial,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut memo,
+        )
+        .unwrap();
+
+        let mut merged = singularity_plan(spec_b);
+        let err = resolve_plan_singularity_sifs(
+            &mut merged,
+            &["align".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &empty, false, true),
+            &mut memo,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains(spec_a)
+                && err.contains(spec_b)
+                && err.contains("tool_1.sif")
+                && err.contains("in this submission"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn singularity_sif_memo_rejects_mapping_vs_cache_collision() {
+        // Issue #1600 delta review: mapped paths participate in collision
+        // detection, so a mapping and a cache-derived resolution for a
+        // different declared spec fail closed in one submission.
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("env-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let staged = cache.join("tool_1.sif");
+        std::fs::write(&staged, "sif").unwrap();
+        let mapped_spec = "docker://quay.io/x/mapped:1";
+        let cache_spec = "docker://quay.io/y/tool:1";
+        let mapping = std::collections::BTreeMap::from([(
+            mapped_spec.to_string(),
+            staged.display().to_string(),
+        )]);
+        let mut plan = singular_two_rule_plan(mapped_spec, cache_spec);
+        let err = resolve_plan_singularity_sifs(
+            &mut plan,
+            &["a".to_string(), "b".to_string()],
+            &EnvironmentResolver::new(),
+            sif_options(&cache, &mapping, false, true),
+            &mut SingularitySifMemo::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains(mapped_spec)
+                && err.contains(cache_spec)
+                && err.contains("tool_1.sif")
+                && err.contains("in this submission"),
+            "{err}"
+        );
     }
 }

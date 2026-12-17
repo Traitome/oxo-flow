@@ -65,6 +65,14 @@ impl FromStr for ClusterBackend {
     }
 }
 
+impl ClusterBackend {
+    /// True for the file-based HPC schedulers (SLURM, PBS, SGE, LSF): job
+    /// scripts run on compute nodes that share the submit host's filesystem.
+    pub fn is_hpc_scheduler(self) -> bool {
+        matches!(self, Self::Slurm | Self::Pbs | Self::Sge | Self::Lsf)
+    }
+}
+
 /// Configuration for submitting a job to a cluster scheduler.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClusterJobConfig {
@@ -443,14 +451,10 @@ pub const SUPPORTED_BACKENDS_HINT: &str = "slurm, pbs, sge, lsf, kubernetes (k8s
 /// shell schedulers emit bash scripts (`.sh`), whereas cloud/container backends
 /// emit JSON job manifests (`.json`).
 pub fn job_file_extension(backend: &ClusterBackend) -> &'static str {
-    match backend {
-        ClusterBackend::Slurm | ClusterBackend::Pbs | ClusterBackend::Sge | ClusterBackend::Lsf => {
-            "sh"
-        }
-        ClusterBackend::Kubernetes
-        | ClusterBackend::AwsBatch
-        | ClusterBackend::GcpBatch
-        | ClusterBackend::TencentBatch => "json",
+    if backend.is_hpc_scheduler() {
+        "sh"
+    } else {
+        "json"
     }
 }
 
@@ -1124,6 +1128,29 @@ mod tests {
     use super::*;
     use crate::rule::{EnvironmentSpec, Resources};
     use std::collections::HashMap;
+
+    #[test]
+    fn hpc_scheduler_classification_matches_file_based_backends() {
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            assert!(backend.is_hpc_scheduler(), "{backend} is an HPC scheduler");
+        }
+        for backend in [
+            ClusterBackend::Kubernetes,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            assert!(
+                !backend.is_hpc_scheduler(),
+                "{backend} does not share the submit-host filesystem"
+            );
+        }
+    }
 
     #[test]
     fn array_script_carries_directive_and_dispatch() {

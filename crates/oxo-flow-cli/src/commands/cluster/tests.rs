@@ -76,6 +76,16 @@ fn submit_action(
     backend: &str,
     dry_run: bool,
 ) -> ClusterAction {
+    submit_action_with_sifs(workflow, output, backend, dry_run, Vec::new())
+}
+
+fn submit_action_with_sifs(
+    workflow: PathBuf,
+    output: PathBuf,
+    backend: &str,
+    dry_run: bool,
+    singularity_sifs: Vec<String>,
+) -> ClusterAction {
     ClusterAction::Submit {
         workflow,
         backend: Some(backend.to_string()),
@@ -83,6 +93,7 @@ fn submit_action(
         account: None,
         walltime: None,
         extra_args: Vec::new(),
+        singularity_sifs,
         output,
         target: Vec::new(),
         module: Vec::new(),
@@ -371,6 +382,261 @@ fn dry_run_writes_the_scripts_but_no_wrapper() {
     std::fs::remove_dir_all(&scripts).unwrap();
     run(submit_action(workflow, scripts.clone(), "slurm", false)).unwrap();
     assert!(scripts.join("submit.sh").exists());
+}
+
+/// A one-rule workflow whose rule declares a singularity spec (issue #1600).
+fn singularity_workflow_file(dir: &std::path::Path, workflow_extra: &str, spec: &str) -> PathBuf {
+    let path = dir.join("singularity.oxoflow");
+    std::fs::write(
+        &path,
+        format!(
+            "[workflow]\nname = \"wf\"\n{workflow_extra}\
+             [[rules]]\nname = \"align\"\nshell = \"bwa mem ref.fa > out.bam\"\n\
+             output = [\"out.bam\"]\nenvironment = {{ singularity = \"{spec}\" }}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn submit_resolves_singularity_uri_through_cluster_singularity_sifs_mapping() {
+    // Issue #1600: an operator mapping turns the workflow-declared pull URI
+    // into a local SIF path in the rendered job script so compute nodes
+    // need no registry access.
+    let dir = tempfile::tempdir().unwrap();
+    let sif = dir.path().join("site-bwa.sif");
+    std::fs::write(&sif, "sif").unwrap();
+    let spec = "docker://quay.io/biocontainers/bwa:0.7.17";
+    let workflow = singularity_workflow_file(
+        dir.path(),
+        &format!(
+            "[cluster]\nbackend = \"slurm\"\n\n[cluster.singularity_sifs]\n\
+             \"{spec}\" = \"{}\"\n\n",
+            sif.display()
+        ),
+        spec,
+    );
+    let scripts = dir.path().join("scripts");
+    run(submit_action(workflow, scripts.clone(), "slurm", true)).unwrap();
+    let body = std::fs::read_to_string(scripts.join("align.sh")).unwrap();
+    assert!(
+        body.contains(&sif.display().to_string()),
+        "job script must exec the mapped SIF: {body}"
+    );
+    assert!(
+        !body.contains(spec) && !body.contains("docker://"),
+        "the registry URI must not survive in the job script: {body}"
+    );
+}
+
+#[test]
+fn submit_rejects_a_missing_mapped_sif_naming_rule_and_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("absent.sif");
+    let spec = "docker://quay.io/biocontainers/bwa:0.7.17";
+    let workflow = singularity_workflow_file(
+        dir.path(),
+        &format!(
+            "[cluster]\nbackend = \"slurm\"\n\n[cluster.singularity_sifs]\n\
+             \"{spec}\" = \"{}\"\n\n",
+            missing.display()
+        ),
+        spec,
+    );
+    let err = run(submit_action(
+        workflow,
+        dir.path().join("scripts"),
+        "slurm",
+        true,
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("align") && err.contains("absent.sif"),
+        "the failure must name the rule and missing mapped SIF: {err}"
+    );
+}
+
+#[test]
+fn submit_dry_run_renders_the_cache_sif_path_without_pulling() {
+    // Issue #1600: a dry run resolves the SIF path into the rendered script
+    // but never pulls; the cache dir defaults to workdir/.oxo-flow/env-cache.
+    let dir = tempfile::tempdir().unwrap();
+    let spec = "docker://quay.io/biocontainers/tool:1.0";
+    let workflow = singularity_workflow_file(dir.path(), "", spec);
+    let scripts = dir.path().join("scripts");
+    run(submit_action(workflow, scripts.clone(), "slurm", true)).unwrap();
+    let body = std::fs::read_to_string(scripts.join("align.sh")).unwrap();
+    let expected = dir.path().join(".oxo-flow/env-cache/tool_1.0.sif");
+    assert!(
+        body.contains(&expected.display().to_string()),
+        "dry-run script must render the resolved cache SIF path: {body}"
+    );
+    assert!(
+        !body.contains(spec),
+        "the registry URI must not survive in the dry-run script: {body}"
+    );
+    assert!(!expected.exists(), "dry run must never pull the image");
+}
+
+#[test]
+fn submit_rejects_singularity_sifs_for_non_hpc_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = "docker://quay.io/biocontainers/tool:1.0";
+    let workflow = singularity_workflow_file(
+        dir.path(),
+        &format!(
+            "[cluster]\nbackend = \"kubernetes\"\n\n[cluster.singularity_sifs]\n\
+             \"{spec}\" = \"/shared/sifs/tool.sif\"\n\n"
+        ),
+        spec,
+    );
+    let err = run(submit_action(
+        workflow,
+        dir.path().join("scripts"),
+        "kubernetes",
+        true,
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("only used by HPC schedulers") && err.contains("kubernetes"),
+        "{err}"
+    );
+}
+
+#[test]
+fn submit_rejects_two_uris_colliding_on_one_sif_path() {
+    // Issue #1600 delta review: one memo spans the whole `cluster submit`
+    // rule loop, so distinct specs deriving the same cache name fail closed.
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join(".oxo-flow/env-cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("tool_1.sif"), "sif").unwrap();
+    let spec_a = "docker://quay.io/a/tool:1";
+    let spec_b = "docker://quay.io/b/tool:1";
+    let workflow = dir.path().join("collision.oxoflow");
+    std::fs::write(
+        &workflow,
+        format!(
+            "[workflow]\nname = \"wf\"\n\
+             [[rules]]\nname = \"a\"\nshell = \"true\"\noutput = [\"a.out\"]\n\
+             environment = {{ singularity = \"{spec_a}\" }}\n\
+             [[rules]]\nname = \"b\"\nshell = \"true\"\noutput = [\"b.out\"]\n\
+             environment = {{ singularity = \"{spec_b}\" }}\n"
+        ),
+    )
+    .unwrap();
+    let err = run(submit_action(
+        workflow,
+        dir.path().join("scripts"),
+        "slurm",
+        true,
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains(spec_a)
+            && err.contains(spec_b)
+            && err.contains("tool_1.sif")
+            && err.contains("in this submission"),
+        "{err}"
+    );
+}
+
+#[test]
+fn submit_cli_singularity_sif_flag_maps_uri_for_non_dry_run() {
+    // Issue #1600 review: the operator-side --singularity-sif flag maps a
+    // workflow URI to a pre-staged SIF, and a real (non-dry-run) submit
+    // renders the local path without pulling.
+    let dir = tempfile::tempdir().unwrap();
+    let sif = dir.path().join("site-bwa.sif");
+    std::fs::write(&sif, "sif").unwrap();
+    let spec = "docker://quay.io/biocontainers/bwa:0.7.17";
+    let workflow = singularity_workflow_file(dir.path(), "", spec);
+    let scripts = dir.path().join("scripts");
+    run(submit_action_with_sifs(
+        workflow,
+        scripts.clone(),
+        "slurm",
+        false,
+        vec![format!("{spec}={}", sif.display())],
+    ))
+    .unwrap();
+    let body = std::fs::read_to_string(scripts.join("align.sh")).unwrap();
+    assert!(
+        body.contains(&sif.display().to_string()),
+        "non-dry-run script must exec the mapped SIF: {body}"
+    );
+    assert!(
+        !body.contains(spec) && !body.contains("docker://"),
+        "the registry URI must not survive in the script: {body}"
+    );
+}
+
+#[test]
+fn submit_cli_singularity_sif_flag_overrides_workflow_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let workflow_sif = dir.path().join("workflow-missing.sif");
+    let cli_sif = dir.path().join("cli-staged.sif");
+    std::fs::write(&cli_sif, "sif").unwrap();
+    let spec = "docker://quay.io/biocontainers/bwa:0.7.17";
+    let workflow = singularity_workflow_file(
+        dir.path(),
+        &format!(
+            "[cluster]\nbackend = \"slurm\"\n\n[cluster.singularity_sifs]\n\
+             \"{spec}\" = \"{}\"\n\n",
+            workflow_sif.display()
+        ),
+        spec,
+    );
+    let scripts = dir.path().join("scripts");
+    run(submit_action_with_sifs(
+        workflow,
+        scripts.clone(),
+        "slurm",
+        true,
+        vec![format!("{spec}={}", cli_sif.display())],
+    ))
+    .unwrap();
+    let body = std::fs::read_to_string(scripts.join("align.sh")).unwrap();
+    assert!(
+        body.contains(&cli_sif.display().to_string()),
+        "CLI mapping must win over the workflow mapping: {body}"
+    );
+    assert!(
+        !body.contains(&workflow_sif.display().to_string()),
+        "the overridden workflow path must not be rendered: {body}"
+    );
+    assert!(!body.contains(spec), "{body}");
+}
+
+#[test]
+fn submit_cli_singularity_sif_flag_rejects_invalid_values() {
+    for bad in [
+        "not-a-pair",
+        "relative/path.sif=/shared/sifs/x.sif",
+        "docker://x/y=",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = "docker://quay.io/biocontainers/tool:1.0";
+        let workflow = singularity_workflow_file(dir.path(), "", spec);
+        let err = run(submit_action_with_sifs(
+            workflow,
+            dir.path().join("scripts"),
+            "slurm",
+            true,
+            vec![bad.to_string()],
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains(&format!("invalid --singularity-sif '{bad}'"))
+                && err.contains("expected URI=PATH"),
+            "{err}"
+        );
+    }
 }
 
 /// Issue #1388: `cluster submit -b kubernetes` renders a docker /

@@ -53,9 +53,9 @@ keys matching nothing declared keep the literal spelling.
 | `--max-threads` | — | `0` (auto-detect) | Maximum CPU threads available for execution. A workflow `[resource_budget] max_threads` caps the effective value (see [Resource budgets](../how-to/resource-tuning.md#resource-budgets)) |
 | `--max-memory` | — | `0` (auto-detect) | Maximum memory in MB available for execution. Auto-detect is cgroup-aware on Linux (clamped to the tightest `memory.max` — see [Notes](#notes)); a workflow `[resource_budget] max_memory` also caps the effective value. Set it explicitly (e.g. `--max-memory 430000 --retry 2`) when the clamp misreads a deliberately generous slice |
 | `--max-gpus` | — | absent (unset) | Maximum GPU units concurrently held by running rules on the **local** scheduler. Absent: `OXO_FLOW_MAX_GPUS` applies (unset/`0` = GPU stays metadata — the historical behavior, with the local-executor warning). `0` forces enforcement off even when the env is set. N enables a capacity-level pool: a rule's demand is `max(resources.gpu, resources.gpu_spec.count)`, its reservation is `min(demand, N)`, and a rule over capacity reserves the whole pool and runs alone. A malformed env value is a hard error on the local path. Local-only — `run --profile` ignores flag/env with a warning (without parsing the env) and leaves the cluster GPU directives unchanged. With the pool enabled, each running GPU rule is pinned to distinct logical device indices via `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` (a rule's explicit `envvars` for those keys win); this reaches host-process backends and Singularity/Apptainer, while Docker does not forward the variables and relies on its own `environment.gpus` flag. This is device pinning, not memory/compute isolation (see [Local GPU capacity](#local-gpu-capacity)) |
-| `--skip-env-setup` | — | — | Skip environment setup (assume environments are ready) |
+| `--skip-env-setup` | — | — | Skip environment setup (assume environments are ready). On the cluster path (`run --profile`) this also disables submit-host singularity SIF pulls: a singularity pull URI missing from the env cache must be pre-staged or mapped via `[cluster.singularity_sifs]`, or submission fails before any job is submitted |
 | `--skip-ref-build` | — | — | Skip automatic reference/index building (assume pre-built); applies to both local and cluster (`--profile`) runs |
-| `--cache-dir` | — | — | Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run `cache_max_age_days` aging sweep warns and points at `oxo-flow env gc`, which reclaims the shared env store (`OXO_FLOW_ENV_STORE`) — not this directory |
+| `--cache-dir` | — | — | Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run `cache_max_age_days` aging sweep warns and points at `oxo-flow env gc`, which reclaims the shared env store (`OXO_FLOW_ENV_STORE`) — not this directory. On the HPC cluster path (`run --profile`) this directory also caches pulled singularity SIFs (large files; it and mapped SIF paths must be on a filesystem shared with compute nodes), and `env gc` does not remove them — delete them manually to reclaim space. `cluster submit` has no `--cache-dir` flag and uses `<workflow-dir>/.oxo-flow/env-cache` |
 | `--resume-failed` | — | — | Resume only failed rules from a previous run. Also clears stale checkpoint entries for rules whose `when` gate recorded `false` (they are skips, not failures); `status` reports them as skipped, not failed |
 | `--profile` | — | — | Execution profile name, loaded from `profiles/<NAME>.toml` or `profiles/<NAME>.oxoflow` (see [Execution profiles](#execution-profiles)) |
 | `--max-submitted` | — | profile default (`50`) | Cluster jobs in flight at once (overrides the profile's `max_submitted`) |
@@ -543,9 +543,15 @@ oxo-flow run pipeline.oxoflow --cache-dir .oxo-flow/cache
 
 The cache is **not** aged automatically — `--cache-dir` only selects where
 environment setup state lives, and that state is a small readiness manifest
-that rebuilds itself on the next run if entries go missing. To reclaim the
-bulk of environment disk usage, target the shared env store instead: run
-`oxo-flow env gc` (see [env](env.md)), which collects
+that rebuilds itself on the next run if entries go missing. On the HPC
+cluster path (`run --profile`), `--cache-dir` also caches pulled singularity
+SIFs (`<cache-dir>/<derived>.sif` plus their `.source.json` sidecars): those
+are large files, the directory must be on a filesystem shared with compute
+nodes, and `oxo-flow env gc` does **not** remove them — delete them manually
+to reclaim space. `cluster submit` has no `--cache-dir` flag; it uses
+`<workflow-dir>/.oxo-flow/env-cache` (where it also caches pulled SIFs). To
+reclaim the bulk of environment disk usage, target the shared env store
+instead: run `oxo-flow env gc` (see [env](env.md)), which collects
 `OXO_FLOW_ENV_STORE` directories under its `--min-age-days` gate (default 90)
 so entries that recent runs may still reference survive.
 
@@ -562,6 +568,12 @@ so entries that recent runs may still reference survive.
 ```bash
 oxo-flow run pipeline.oxoflow --skip-env-setup
 ```
+
+On the cluster path (`run --profile`), `--skip-env-setup` also disables
+submit-host singularity SIF pulls: a singularity pull URI missing from the
+env cache must be pre-staged there or mapped via `[cluster.singularity_sifs]`
+(pre-staged SIFs and mappings still resolve), or the run fails before any job
+is submitted.
 
 ### Shared environment store (pixi/venv, opt-in)
 
@@ -821,8 +833,18 @@ accepted job's scheduler id, removed as the job settles — the evidence
 [`resume`](resume.md#cluster-runs-re-attach-or-abandon) uses to re-attach to a
 crashed run's live jobs (or to abandon them) instead of executing them again.
 
+On the file-based HPC schedulers (SLURM, PBS, SGE, LSF), singularity pull
+URIs (`docker://`, `https://`, ...) are resolved to local SIF paths on the
+submit host before any job script is submitted — pulled mirror-aware into
+`<env-cache>/<derived>.sif`, taken from a pre-staged SIF there, or mapped
+through the `[cluster.singularity_sifs]` profile key for air-gapped sites —
+and the job script renders the local SIF path so compute nodes need no
+registry access. Failures abort before submission (fail closed). See
+[Run on a cluster — Environment Wrapping](../how-to/run-on-cluster.md#environment-wrapping).
+
 The full story — the `[cluster]` TOML reference and driver-default fallbacks,
-profile lookup rules, `TMPDIR` exports on job scripts, the `scratch = true`
+profile lookup rules, `[cluster.singularity_sifs]` for submit-host SIF
+resolution, `TMPDIR` exports on job scripts, the `scratch = true`
 plan-time rejection, job arrays, the run directory layout, what `status.json`
 records, and interrupt/re-attach semantics — lives in
 [Cluster submission](cluster.md#cluster-submission-run-profile) on the

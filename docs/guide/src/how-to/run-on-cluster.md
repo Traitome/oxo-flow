@@ -432,9 +432,9 @@ Three details worth knowing:
   container. The Singularity/Apptainer backend does not add these mounts —
   if your site needs them, keep inputs inside the workdir or wrap the
   command yourself. (There is no `[cluster.container]` sub-table: the
-  `[cluster]` profile block accepts exactly eight keys — `account`,
-  `backend`, `extra_args`, `max_array_size`, `max_submitted`, `partition`,
-  `poll_interval`, `walltime`.)
+  `[cluster]` profile block accepts these ten keys — `account`, `backend`,
+  `extra_args`, `max_array_size`, `max_submitted`, `partition`,
+  `poll_interval`, `singularity_sifs`, `volume`, `walltime`.)
 - **`apptainer` wins when both it and `singularity` are installed**, so
   clusters that renamed the binary keep working without configuration.
 
@@ -475,6 +475,40 @@ threads = 16
 memory = "32G"
 ```
 
+On the file-based HPC schedulers (SLURM, PBS, SGE, LSF), a singularity pull
+URI is resolved on the **submit host** before any job script is written or
+submitted: the engine pulls it mirror-aware (`OXO_REGISTRY_MIRRORS`, the
+same rewriting local pulls use) into `<env-cache>/<derived>.sif` — the env
+cache defaults to `<workdir>/.oxo-flow/env-cache` and is overridable with
+`run --cache-dir` — accepts an existing SIF there (pre-staged), and renders
+`singularity exec '<resolved-sif>'` into the job script so compute nodes
+need no registry access. The env cache directory and mapped SIF paths must
+live on a filesystem shared with the compute nodes (the job executes the
+rendered path there). Pulled SIFs carry a `.source.json` sidecar recording
+the declared URI, size, and SHA-256: cache hits verify it once per submission
+for each unique SIF/spec, pre-staged SIFs without a sidecar are accepted, and
+a mismatch fails closed. Distinct declared URIs resolving to the same SIF
+path during one submission — including mapped paths alongside cache-derived
+ones — fail closed; mapped targets are operator-explicit and not
+source-record verified, and changing a mapping does not invalidate completed
+rules (remove the stale cache entry, or use distinct paths/mappings). When
+tag mutability matters, prefer digest-pinned URIs
+(`docker://repo/image@sha256:...`). For
+air-gapped sites, `[cluster.singularity_sifs]` maps a workflow-declared pull
+URI to an absolute pre-staged SIF on a filesystem shared with compute nodes:
+
+```toml
+[cluster.singularity_sifs]
+"docker://broadinstitute/gatk:4.4.0.0" = "/shared/sifs/gatk_4.4.0.0.sif"
+```
+
+A local SIF path is checked to exist on the submit host at submit; any
+resolution failure aborts before submission (fail closed). `cluster submit`
+reads `[cluster.singularity_sifs]` from the workflow's own `[cluster]`
+table, and `--singularity-sif URI=PATH` (repeatable) supplies or overrides
+entries from the command line. Kubernetes renders container environments as
+pod images instead (#1388); cloud batch backends are unchanged.
+
 Only **one** backend applies per rule, so combining e.g. `singularity` with
 `modules` in the same rule is rejected outright (the module loads would be
 silently dropped) — use the module-based example below for module-only
@@ -510,7 +544,7 @@ memory = "64G"
 ```
 
 !!! tip "Pre-build environments on cluster nodes"
-    Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use `--skip-env-setup` when environments are pre-built. Rule environments are prepared inside each job script on the cluster path, so `--skip-env-setup` affects only the local executor's rule-environment setup; reference-build environments declared on `[[references]]` are still prepared on the submit host under both paths.
+    Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use `--skip-env-setup` when environments are pre-built. On the cluster path, rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless `--skip-env-setup` is set. `--skip-env-setup` disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via `[cluster.singularity_sifs]`, or submission fails before any job is submitted. Reference-build environments declared on `[[references]]` are still prepared on the submit host under both paths.
 
 ---
 
@@ -538,7 +572,7 @@ On clusters, the scheduler enforces resources based on the generated directives.
 ## Best Practices
 
 !!! tip "Use Singularity on clusters"
-    Most HPC clusters do not allow Docker. Use Singularity instead — oxo-flow handles the conversion automatically when you specify `singularity = "docker://..."`.
+    Most HPC clusters do not allow Docker. Use Singularity instead — specify `singularity = "docker://..."` and oxo-flow resolves the URI to a local SIF on the submit host before submitting the job (see [Environment Wrapping](#environment-wrapping)).
 
 !!! tip "Set realistic time limits"
     Generous wall-time limits prevent premature job termination but may lower scheduling priority. Profile your jobs first.
@@ -883,7 +917,7 @@ warning and the run proceeds (`-j` is dropped silently):
 | `--max-threads` / `--max-memory` | Warned and dropped — per-rule `[resources]` and the `[cluster]` profile drive scheduler limits; `[resource_budget]` performs the pre-submit check. |
 | `--max-gpus` / `OXO_FLOW_MAX_GPUS` | Warned and dropped — GPU allocation is the cluster scheduler's job; the rendered GPU directives are unchanged (the local capacity pool is never used on this path). |
 | `-j` / `--jobs` | Silently inapplicable — cluster concurrency is governed by `max_submitted` (the profile key or `--max-submitted`), clamped by `[resource_budget] max_jobs`. |
-| `--skip-env-setup`, `--ai-recover` | Accepted for command-line parity (warned): rule environments are prepared inside each job script (never auto-created on the submit host), and AI recovery does not run on the cluster path. Environments declared on a `[[references]]` entry are still prepared on the submit host during the reference build, even with `--skip-env-setup` — matching the local executor, which also does not forward the flag to `auto_build_references`. |
+| `--skip-env-setup`, `--ai-recover` | Warned: rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless `--skip-env-setup` is set. `--skip-env-setup` disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via `[cluster.singularity_sifs]`, or submission fails before any job is submitted. AI recovery does not run on the cluster path. Environments declared on a `[[references]]` entry are still prepared on the submit host during the reference build, even with `--skip-env-setup` — matching the local executor, which also does not forward the flag to `auto_build_references`. |
 
 A declared `[resource_budget] max_cost` table **is** enforced on the cluster
 path: it does not consume a `run` flag, so it is neither warned
