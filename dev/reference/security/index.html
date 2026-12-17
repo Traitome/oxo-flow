@@ -4672,14 +4672,20 @@ standard defensive spelling in shell loops), and the quotes are stripped
 before the in-workdir check. Command substitution (<code>$(...)</code>, backticks),
 unbalanced quotes, and quote pairs spanning multiple operands
 (<code>rm -rf "a b" c</code>) still fail closed as unparseable.</p>
-<p>One unbalanced shape is repaired rather than rejected: the shell-trap idiom
-<code>trap 'rm -rf "$D"' EXIT</code> wraps the command in single quotes, and the closing
-apostrophe rides along inside the captured operand (<code>"..." ' — five quote
-characters, odd parity). When exactly one token carries that stray trailing
-apostrophe and the double-quote parity is intact, it is stripped as the trap
-artifact and the operand is judged normally —</code>trap 'rm -rf "$WORKDIR/interim"' EXIT` inside the workdir passes, outside fails with the usual
-outside-the-workdir error. Any other unbalanced-quote shape still fails
-closed, with the error's suggestion naming the trap apostrophe so the fix is
+<p>Two unbalanced trap shapes are repaired rather than rejected. In the
+single-quoted trap idiom <code>trap 'rm -rf "$D"' EXIT</code>, the closing apostrophe
+rides along inside the captured operand (<code>"..." ' — five quote characters,
+odd parity). In the symmetric double-quoted form —</code>trap "rm -rf $SCRATCH" EXIT<code>or</code>trap "rm -rf ${SCRATCH}" EXIT<code>— the closing double quote rides into the
+last captured operand token. When exactly one token carries that stray trailing
+quote and the other quote kind's parity is intact, the trailing quote is
+stripped and the operands are judged normally: in-workdir targets pass (for
+example</code>trap 'rm -rf "$WORKDIR/interim"' EXIT<code>inside the workdir) and
+outside-workdir targets fail with the usual outside-the-workdir error. Bare
+variables such as</code>$D<code>and</code>$SCRATCH<code>remain trusted as relative operands per
+the parser's existing convention, so</code>trap "rm -rf '$D'" EXIT` also repairs to
+a relative operand. Any other unbalanced shape (two trailing quotes of one
+kind, both quote kinds odd, a quote mid-token, or any unrepairable form) still
+fails closed, with the error's suggestion naming the stray quote so the fix is
 obvious.</p>
 <h3 id="warning-patterns-non-blocking">Warning Patterns (Non-Blocking)<a class="headerlink" href="#warning-patterns-non-blocking" title="Permanent link">#</a></h3>
 <p>These emit <strong>warnings</strong> but allow execution — the rule runs either way. The
