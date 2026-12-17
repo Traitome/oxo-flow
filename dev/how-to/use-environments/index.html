@@ -4942,6 +4942,12 @@ pulled verbatim and never shadowed by the retry.</p>
 <li>Integrates with cluster schedulers (SLURM, PBS)</li>
 <li>Supports shared filesystem mounts automatically</li>
 </ul>
+<p>On the cluster path (<code>run --profile</code> / <code>cluster submit</code>), a pull URI is
+resolved on the submit host to a local SIF before job submission, so compute
+nodes need no registry access. For air-gapped sites, pre-stage the SIF on a
+shared filesystem and map the URI with <code>[cluster.singularity_sifs]</code> or
+<code>cluster submit --singularity-sif URI=PATH</code>. See
+<a href="../run-on-cluster/#environment-wrapping">Run on a cluster</a>.</p>
 <hr />
 <h2 id="pixi-environments">Pixi Environments<a class="headerlink" href="#pixi-environments" title="Permanent link">#</a></h2>
 <h3 id="create-a-pixitoml">Create a pixi.toml<a class="headerlink" href="#create-a-pixitoml" title="Permanent link">#</a></h3>
@@ -5123,7 +5129,7 @@ section for <code>modules = ["gcc/11.2.0", …]</code> recipes.</p>
 </tr>
 <tr>
 <td>Singularity pull fails</td>
-<td>Check network access; pre-pull images with <code>singularity pull</code></td>
+<td>Check network access and <code>OXO_REGISTRY_MIRRORS</code>; pre-stage SIFs / map URIs with <code>[cluster.singularity_sifs]</code> or <code>cluster submit --singularity-sif</code>, or pre-pull images with <code>singularity pull</code></td>
 </tr>
 <tr>
 <td>Pip install fails in venv</td>

@@ -5483,9 +5483,9 @@ wrapping forms — other pages link here instead of restating them:</p>
   container. The Singularity/Apptainer backend does not add these mounts —
   if your site needs them, keep inputs inside the workdir or wrap the
   command yourself. (There is no <code>[cluster.container]</code> sub-table: the
-  <code>[cluster]</code> profile block accepts exactly eight keys — <code>account</code>,
-  <code>backend</code>, <code>extra_args</code>, <code>max_array_size</code>, <code>max_submitted</code>, <code>partition</code>,
-  <code>poll_interval</code>, <code>walltime</code>.)</li>
+  <code>[cluster]</code> profile block accepts these ten keys — <code>account</code>, <code>backend</code>,
+  <code>extra_args</code>, <code>max_array_size</code>, <code>max_submitted</code>, <code>partition</code>,
+  <code>poll_interval</code>, <code>singularity_sifs</code>, <code>volume</code>, <code>walltime</code>.)</li>
 <li><strong><code>apptainer</code> wins when both it and <code>singularity</code> are installed</strong>, so
   clusters that renamed the binary keep working without configuration.</li>
 </ul>
@@ -5518,36 +5518,66 @@ wrapping forms — other pages link here instead of restating them:</p>
 </span><span id="__span-9-9"><a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">16</span>
 </span><span id="__span-9-10"><a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="n">memory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"32G"</span>
 </span></code></pre></div>
+<p>On the file-based HPC schedulers (SLURM, PBS, SGE, LSF), a singularity pull
+URI is resolved on the <strong>submit host</strong> before any job script is written or
+submitted: the engine pulls it mirror-aware (<code>OXO_REGISTRY_MIRRORS</code>, the
+same rewriting local pulls use) into <code>&lt;env-cache&gt;/&lt;derived&gt;.sif</code> — the env
+cache defaults to <code>&lt;workdir&gt;/.oxo-flow/env-cache</code> and is overridable with
+<code>run --cache-dir</code> — accepts an existing SIF there (pre-staged), and renders
+<code>singularity exec '&lt;resolved-sif&gt;'</code> into the job script so compute nodes
+need no registry access. The env cache directory and mapped SIF paths must
+live on a filesystem shared with the compute nodes (the job executes the
+rendered path there). Pulled SIFs carry a <code>.source.json</code> sidecar recording
+the declared URI, size, and SHA-256: cache hits verify it once per submission
+for each unique SIF/spec, pre-staged SIFs without a sidecar are accepted, and
+a mismatch fails closed. Distinct declared URIs resolving to the same SIF
+path during one submission — including mapped paths alongside cache-derived
+ones — fail closed; mapped targets are operator-explicit and not
+source-record verified, and changing a mapping does not invalidate completed
+rules (remove the stale cache entry, or use distinct paths/mappings). When
+tag mutability matters, prefer digest-pinned URIs
+(<code>docker://repo/image@sha256:...</code>). For
+air-gapped sites, <code>[cluster.singularity_sifs]</code> maps a workflow-declared pull
+URI to an absolute pre-staged SIF on a filesystem shared with compute nodes:</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">[cluster.singularity_sifs]</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="s2">"docker://broadinstitute/gatk:4.4.0.0"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/shared/sifs/gatk_4.4.0.0.sif"</span>
+</span></code></pre></div>
+<p>A local SIF path is checked to exist on the submit host at submit; any
+resolution failure aborts before submission (fail closed). <code>cluster submit</code>
+reads <code>[cluster.singularity_sifs]</code> from the workflow's own <code>[cluster]</code>
+table, and <code>--singularity-sif URI=PATH</code> (repeatable) supplies or overrides
+entries from the command line. Kubernetes renders container environments as
+pod images instead (#1388); cloud batch backends are unchanged.</p>
 <p>Only <strong>one</strong> backend applies per rule, so combining e.g. <code>singularity</code> with
 <code>modules</code> in the same rule is rejected outright (the module loads would be
 silently dropped) — use the module-based example below for module-only
 setups.</p>
 <p><strong>Pixi for reproducible environments:</strong></p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">[[rules]]</span>
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc_check"</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"{sample}.fastq.gz"</span><span class="p">]</span>
-</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"qc/{sample}_fastqc.html"</span><span class="p">]</span>
-</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">pixi</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"envs/pixi.toml"</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1"># the manifest FILE, not an env name</span>
-</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fastqc -t {threads} -o qc/ {input}"</span>
-</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>
-</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="k">[rules.resources]</span>
-</span><span id="__span-10-9"><a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span>
-</span></code></pre></div>
-<p><strong>Pure Module-based (traditional HPC):</strong></p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">[[rules]]</span>
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"reads/{sample}.fq"</span><span class="p">]</span>
-</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"aligned/{sample}.bam"</span><span class="p">]</span>
-</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">modules</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"bwa/0.7.17"</span><span class="p">,</span><span class="w"> </span><span class="s2">"samtools/1.17"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gcc/11"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"bwa mem -t {threads} ref.fa {input} | samtools sort -o {output}"</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc_check"</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"{sample}.fastq.gz"</span><span class="p">]</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"qc/{sample}_fastqc.html"</span><span class="p">]</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">pixi</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"envs/pixi.toml"</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1"># the manifest FILE, not an env name</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fastqc -t {threads} -o qc/ {input}"</span>
 </span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>
 </span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="k">[rules.resources]</span>
-</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="n">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">32</span>
-</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="n">memory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"64G"</span>
+</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="n">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span>
+</span></code></pre></div>
+<p><strong>Pure Module-based (traditional HPC):</strong></p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="k">[[rules]]</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"reads/{sample}.fq"</span><span class="p">]</span>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"aligned/{sample}.bam"</span><span class="p">]</span>
+</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">modules</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"bwa/0.7.17"</span><span class="p">,</span><span class="w"> </span><span class="s2">"samtools/1.17"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gcc/11"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-12-6"><a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"bwa mem -t {threads} ref.fa {input} | samtools sort -o {output}"</span>
+</span><span id="__span-12-7"><a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>
+</span><span id="__span-12-8"><a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="k">[rules.resources]</span>
+</span><span id="__span-12-9"><a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="n">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">32</span>
+</span><span id="__span-12-10"><a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="n">memory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"64G"</span>
 </span></code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">Pre-build environments on cluster nodes</p>
-<p>Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use <code>--skip-env-setup</code> when environments are pre-built. Rule environments are prepared inside each job script on the cluster path, so <code>--skip-env-setup</code> affects only the local executor's rule-environment setup; reference-build environments declared on <code>[[references]]</code> are still prepared on the submit host under both paths.</p>
+<p>Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use <code>--skip-env-setup</code> when environments are pre-built. On the cluster path, rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless <code>--skip-env-setup</code> is set. <code>--skip-env-setup</code> disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via <code>[cluster.singularity_sifs]</code>, or submission fails before any job is submitted. Reference-build environments declared on <code>[[references]]</code> are still prepared on the submit host under both paths.</p>
 </div>
 <hr />
 <h2 id="resource-enforcement">Resource Enforcement<a class="headerlink" href="#resource-enforcement" title="Permanent link">#</a></h2>
@@ -5558,8 +5588,8 @@ setups.</p>
 <li><strong>Reserve</strong>: Reserve resources before starting the job</li>
 <li><strong>Release</strong>: Release resources after completion (or on failure/timeout)</li>
 </ul>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Limit to 16 threads and 32GB memory for local execution</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--max-threads<span class="w"> </span><span class="m">16</span><span class="w"> </span>--max-memory<span class="w"> </span><span class="m">32768</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Limit to 16 threads and 32GB memory for local execution</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--max-threads<span class="w"> </span><span class="m">16</span><span class="w"> </span>--max-memory<span class="w"> </span><span class="m">32768</span>
 </span></code></pre></div>
 <h3 id="cluster-execution">Cluster Execution<a class="headerlink" href="#cluster-execution" title="Permanent link">#</a></h3>
 <p>On clusters, the scheduler enforces resources based on the generated directives. oxo-flow does not manage resources during cluster execution — the scheduler handles that.</p>
@@ -5567,7 +5597,7 @@ setups.</p>
 <h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">#</a></h2>
 <div class="admonition tip">
 <p class="admonition-title">Use Singularity on clusters</p>
-<p>Most HPC clusters do not allow Docker. Use Singularity instead — oxo-flow handles the conversion automatically when you specify <code>singularity = "docker://..."</code>.</p>
+<p>Most HPC clusters do not allow Docker. Use Singularity instead — specify <code>singularity = "docker://..."</code> and oxo-flow resolves the URI to a local SIF on the submit host before submitting the job (see <a href="#environment-wrapping">Environment Wrapping</a>).</p>
 </div>
 <div class="admonition tip">
 <p class="admonition-title">Set realistic time limits</p>
@@ -5749,31 +5779,31 @@ in the REST API reference, and <a href="../deploy-modes/#mode-3-hpc">Deploy mode
 for the HPC serve mode.</p>
 <h2 id="monitoring-jobs">Monitoring Jobs<a class="headerlink" href="#monitoring-jobs" title="Permanent link">#</a></h2>
 <p>After submission, use your cluster's native tools:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># SLURM</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>squeue<span class="w"> </span>-u<span class="w"> </span><span class="nv">$USER</span>
-</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># PBS</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>qstat<span class="w"> </span>-u<span class="w"> </span><span class="nv">$USER</span>
-</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>
-</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="c1"># SGE</span>
-</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>qstat
-</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>
-</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="c1"># LSF</span>
-</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>bjobs
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># SLURM</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>squeue<span class="w"> </span>-u<span class="w"> </span><span class="nv">$USER</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="c1"># PBS</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>qstat<span class="w"> </span>-u<span class="w"> </span><span class="nv">$USER</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>
+</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="c1"># SGE</span>
+</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>qstat
+</span><span id="__span-14-9"><a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>
+</span><span id="__span-14-10"><a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="c1"># LSF</span>
+</span><span id="__span-14-11"><a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>bjobs
 </span></code></pre></div>
 <p>Or use oxo-flow's status command with a checkpoint file:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>oxo-flow<span class="w"> </span>status<span class="w"> </span>.oxo-flow/checkpoint.json
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>oxo-flow<span class="w"> </span>status<span class="w"> </span>.oxo-flow/checkpoint.json
 </span></code></pre></div>
 <p><code>oxo-flow cluster status</code> answers two questions. For a deployment that runs
 through <code>run --profile &lt;cluster&gt;</code>, it reads the newest run directory
 (<code>.oxo-flow/runs/latest</code>, or <code>--run-dir &lt;DIR&gt;</code>) and prints one row per rule
 instance — mapping scheduler ids back through <code>jobs/&lt;instance&gt;/job.id</code> —
 plus per-state counts:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>status
-</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>Cluster:<span class="w"> </span>run<span class="w"> </span>.oxo-flow/runs/latest
-</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="w">  </span>completed<span class="w"> </span><span class="m">12</span><span class="w">   </span>running<span class="w"> </span><span class="m">3</span><span class="w">    </span>pending<span class="w"> </span><span class="m">47</span><span class="w">      </span>failed<span class="w"> </span><span class="m">1</span>
-</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="w">  </span>instance<span class="w">            </span>job<span class="w">      </span>state<span class="w">    </span>elapsed<span class="w">    </span><span class="nb">exit</span>
-</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="w">  </span>align_all_9c4e12<span class="w">  </span>1400_1<span class="w">   </span>running<span class="w">  </span><span class="m">2</span>:24:11<span class="w">    </span>-
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>status
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>Cluster:<span class="w"> </span>run<span class="w"> </span>.oxo-flow/runs/latest
+</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span>completed<span class="w"> </span><span class="m">12</span><span class="w">   </span>running<span class="w"> </span><span class="m">3</span><span class="w">    </span>pending<span class="w"> </span><span class="m">47</span><span class="w">      </span>failed<span class="w"> </span><span class="m">1</span>
+</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span>instance<span class="w">            </span>job<span class="w">      </span>state<span class="w">    </span>elapsed<span class="w">    </span><span class="nb">exit</span>
+</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">  </span>align_all_9c4e12<span class="w">  </span>1400_1<span class="w">   </span>running<span class="w">  </span><span class="m">2</span>:24:11<span class="w">    </span>-
 </span></code></pre></div>
 <p><code>--json</code> emits the same document for dashboards. For logs,
 <code>oxo-flow cluster logs &lt;id-or-instance&gt;</code> reads the engine-captured
@@ -5782,16 +5812,16 @@ without <code>slurmdbd</code>; <code>--tail N</code> trims the output.</p>
 <p><strong>With <code>--all</code> or no run directory</strong> it falls back to the raw scheduler
 view. With no ids it lists every job the scheduler currently reports for
 your user — the natural check right after a plain <code>cluster submit</code>:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>status<span class="w"> </span>--all
-</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>Cluster:<span class="w"> </span>Executing<span class="w"> </span><span class="s1">'squeue -u alice --noheader -o %i|%T'</span>...
-</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>Cluster:<span class="w"> </span><span class="m">2</span><span class="w"> </span>queued<span class="w"> </span><span class="nb">jobs</span>
-</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span><span class="m">12345</span>:<span class="w"> </span>running
-</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">  </span><span class="m">12346</span>:<span class="w"> </span>pending
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>status<span class="w"> </span>--all
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>Cluster:<span class="w"> </span>Executing<span class="w"> </span><span class="s1">'squeue -u alice --noheader -o %i|%T'</span>...
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>Cluster:<span class="w"> </span><span class="m">2</span><span class="w"> </span>queued<span class="w"> </span><span class="nb">jobs</span>
+</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">  </span><span class="m">12345</span>:<span class="w"> </span>running
+</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">  </span><span class="m">12346</span>:<span class="w"> </span>pending
 </span></code></pre></div>
 <p><strong>With ids</strong> (the ones submit/run printed) it answers exactly those,
 settling finished jobs from the scheduler's accounting store:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>status<span class="w"> </span><span class="m">12345</span><span class="w"> </span><span class="m">12346</span>
-</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>cancel<span class="w"> </span><span class="m">12345</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>status<span class="w"> </span><span class="m">12345</span><span class="w"> </span><span class="m">12346</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>cancel<span class="w"> </span><span class="m">12345</span>
 </span></code></pre></div>
 <p>Every cluster action resolves its backend the same way: the <code>--backend</code> /
 <code>-b</code> flag if given, then <code>$OXO_FLOW_CLUSTER_BACKEND</code>, then <code>slurm</code>. On a
@@ -5943,7 +5973,7 @@ warning and the run proceeds (<code>-j</code> is dropped silently):</p>
 </tr>
 <tr>
 <td><code>--skip-env-setup</code>, <code>--ai-recover</code></td>
-<td>Accepted for command-line parity (warned): rule environments are prepared inside each job script (never auto-created on the submit host), and AI recovery does not run on the cluster path. Environments declared on a <code>[[references]]</code> entry are still prepared on the submit host during the reference build, even with <code>--skip-env-setup</code> — matching the local executor, which also does not forward the flag to <code>auto_build_references</code>.</td>
+<td>Warned: rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless <code>--skip-env-setup</code> is set. <code>--skip-env-setup</code> disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via <code>[cluster.singularity_sifs]</code>, or submission fails before any job is submitted. AI recovery does not run on the cluster path. Environments declared on a <code>[[references]]</code> entry are still prepared on the submit host during the reference build, even with <code>--skip-env-setup</code> — matching the local executor, which also does not forward the flag to <code>auto_build_references</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -6092,28 +6122,28 @@ The first <code>merge</code> cannot run until the slowest sample's producers fin
 and no per-sample result exists until the end of the run.</p>
 <p>Set <code>[engine] dispatch_order = "sample"</code> to order ties by the sample
 binding first, then by rule declaration order:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="k">[engine]</span>
-</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="n">dispatch_order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sample"</span>
-</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
-</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="k">[[sample_groups]]</span>
-</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
-</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"S1"</span><span class="p">,</span><span class="w"> </span><span class="s2">"S2"</span><span class="p">]</span>
-</span><span id="__span-18-7"><a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>
-</span><span id="__span-18-8"><a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a><span class="k">[[rules]]</span>
-</span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
-</span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">]</span>
-</span><span id="__span-18-11"><a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align {sample} &gt; out/{sample}/align.bam"</span>
-</span><span id="__span-18-12"><a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>
-</span><span id="__span-18-13"><a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a><span class="k">[[rules]]</span>
-</span><span id="__span-18-14"><a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc"</span>
-</span><span id="__span-18-15"><a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
-</span><span id="__span-18-16"><a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc {sample} &gt; out/{sample}/qc.txt"</span>
-</span><span id="__span-18-17"><a id="__codelineno-18-17" name="__codelineno-18-17" href="#__codelineno-18-17"></a>
-</span><span id="__span-18-18"><a id="__codelineno-18-18" name="__codelineno-18-18" href="#__codelineno-18-18"></a><span class="k">[[rules]]</span>
-</span><span id="__span-18-19"><a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge"</span>
-</span><span id="__span-18-20"><a id="__codelineno-18-20" name="__codelineno-18-20" href="#__codelineno-18-20"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">,</span><span class="w"> </span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
-</span><span id="__span-18-21"><a id="__codelineno-18-21" name="__codelineno-18-21" href="#__codelineno-18-21"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/merge.txt"</span><span class="p">]</span>
-</span><span id="__span-18-22"><a id="__codelineno-18-22" name="__codelineno-18-22" href="#__codelineno-18-22"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge out/{sample}/align.bam out/{sample}/qc.txt &gt; out/{sample}/merge.txt"</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[engine]</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">dispatch_order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sample"</span>
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="k">[[sample_groups]]</span>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"S1"</span><span class="p">,</span><span class="w"> </span><span class="s2">"S2"</span><span class="p">]</span>
+</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>
+</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="k">[[rules]]</span>
+</span><span id="__span-19-9"><a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
+</span><span id="__span-19-10"><a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">]</span>
+</span><span id="__span-19-11"><a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align {sample} &gt; out/{sample}/align.bam"</span>
+</span><span id="__span-19-12"><a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>
+</span><span id="__span-19-13"><a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a><span class="k">[[rules]]</span>
+</span><span id="__span-19-14"><a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc"</span>
+</span><span id="__span-19-15"><a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
+</span><span id="__span-19-16"><a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc {sample} &gt; out/{sample}/qc.txt"</span>
+</span><span id="__span-19-17"><a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a>
+</span><span id="__span-19-18"><a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a><span class="k">[[rules]]</span>
+</span><span id="__span-19-19"><a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge"</span>
+</span><span id="__span-19-20"><a id="__codelineno-19-20" name="__codelineno-19-20" href="#__codelineno-19-20"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">,</span><span class="w"> </span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
+</span><span id="__span-19-21"><a id="__codelineno-19-21" name="__codelineno-19-21" href="#__codelineno-19-21"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/merge.txt"</span><span class="p">]</span>
+</span><span id="__span-19-22"><a id="__codelineno-19-22" name="__codelineno-19-22" href="#__codelineno-19-22"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge out/{sample}/align.bam out/{sample}/qc.txt &gt; out/{sample}/merge.txt"</span>
 </span></code></pre></div>
 <p>Both producers read the same sample independently, and <code>merge</code> joins
 them. Under the default <code>"rule"</code> mode the ready list is

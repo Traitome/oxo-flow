@@ -8984,7 +8984,30 @@ Specs without <code>::</code> (paths, lockfiles) keep the YAML-path semantics.</
 converts it to a SIF in the workdir on first use, reusing the SIF when it
 exists — or a <strong>local SIF path</strong> (e.g. a site image store's
 <code>/data/images/bwa_0.7.17.sif</code>), which is used as-is with no pull step. A
-local path that does not exist fails the rule with a clear diagnostic.</p>
+local path that does not exist fails the rule with a clear diagnostic. On
+the cluster path (SLURM, PBS, SGE, LSF), a pull URI is resolved on the
+submit host before any job script is rendered: pulled mirror-aware
+(<code>OXO_REGISTRY_MIRRORS</code>) into <code>&lt;env-cache&gt;/&lt;derived&gt;.sif</code> (default
+<code>&lt;workdir&gt;/.oxo-flow/env-cache</code>, <code>run --cache-dir</code>), accepted from a
+pre-staged SIF there, or mapped through <code>[cluster.singularity_sifs]</code> — a
+<code>[cluster]</code> table mapping workflow-declared pull URIs to absolute
+pre-staged SIF paths shared with compute nodes
+(<code>"docker://..." = "/shared/sifs/...sif"</code>). The cache dir and mapped SIF
+paths must live on a filesystem shared with compute nodes. Pulled SIFs carry
+a <code>.source.json</code> sidecar (declared URI, size, SHA-256) verified once per
+submission for each unique SIF/spec on cache hits; pre-staged SIFs without
+one are accepted, while mismatches fail closed. Distinct declared URIs
+resolving to the same SIF path during one submission (including mapped paths
+alongside cache-derived ones) fail closed; mapped targets are operator-
+explicit and not source-record verified, and changing a mapping does not
+invalidate completed rules. Digest-pinned URIs
+(<code>docker://repo/image@sha256:...</code>) are recommended when tag mutability
+matters. The job script execs the resolved local SIF path, so compute nodes
+need no registry access; a missing local SIF path or resolution failure
+aborts before submission (and <code>--skip-env-setup</code> disables submit-host
+pulls). <code>cluster submit</code> also accepts <code>--singularity-sif URI=PATH</code>.
+Kubernetes renders container environments as pod images (#1388); cloud batch
+backends are unchanged. See <a href="../../how-to/run-on-cluster/#environment-wrapping">Run on a cluster</a>.</p>
 <p><strong>GPU passthrough (<code>gpus</code>):</strong> <code>environment = { docker = "nvcr.io/nvidia/clara-parabricks:4.4.0-1", gpus = "all" }</code>
 passes the host's GPU devices to the container via docker's
 <code>--gpus &lt;value&gt;</code> (also <code>"0"</code> or <code>"device=0,1"</code>). Requires

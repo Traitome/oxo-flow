@@ -5869,7 +5869,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--skip-env-setup</code></td>
 <td>—</td>
 <td>—</td>
-<td>Skip environment setup (assume environments are ready)</td>
+<td>Skip environment setup (assume environments are ready). On the cluster path (<code>run --profile</code>) this also disables submit-host singularity SIF pulls: a singularity pull URI missing from the env cache must be pre-staged or mapped via <code>[cluster.singularity_sifs]</code>, or submission fails before any job is submitted</td>
 </tr>
 <tr>
 <td><code>--skip-ref-build</code></td>
@@ -5881,7 +5881,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--cache-dir</code></td>
 <td>—</td>
 <td>—</td>
-<td>Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run <code>cache_max_age_days</code> aging sweep warns and points at <code>oxo-flow env gc</code>, which reclaims the shared env store (<code>OXO_FLOW_ENV_STORE</code>) — not this directory</td>
+<td>Directory for caching environment setup state (a small readiness manifest that rebuilds itself on demand). The retired post-run <code>cache_max_age_days</code> aging sweep warns and points at <code>oxo-flow env gc</code>, which reclaims the shared env store (<code>OXO_FLOW_ENV_STORE</code>) — not this directory. On the HPC cluster path (<code>run --profile</code>) this directory also caches pulled singularity SIFs (large files; it and mapped SIF paths must be on a filesystem shared with compute nodes), and <code>env gc</code> does not remove them — delete them manually to reclaim space. <code>cluster submit</code> has no <code>--cache-dir</code> flag and uses <code>&lt;workflow-dir&gt;/.oxo-flow/env-cache</code></td>
 </tr>
 <tr>
 <td><code>--resume-failed</code></td>
@@ -6454,9 +6454,15 @@ demand into a <strong>capacity-level</strong> local scheduling constraint:</p>
 </span></code></pre></div>
 <p>The cache is <strong>not</strong> aged automatically — <code>--cache-dir</code> only selects where
 environment setup state lives, and that state is a small readiness manifest
-that rebuilds itself on the next run if entries go missing. To reclaim the
-bulk of environment disk usage, target the shared env store instead: run
-<code>oxo-flow env gc</code> (see <a href="../env/">env</a>), which collects
+that rebuilds itself on the next run if entries go missing. On the HPC
+cluster path (<code>run --profile</code>), <code>--cache-dir</code> also caches pulled singularity
+SIFs (<code>&lt;cache-dir&gt;/&lt;derived&gt;.sif</code> plus their <code>.source.json</code> sidecars): those
+are large files, the directory must be on a filesystem shared with compute
+nodes, and <code>oxo-flow env gc</code> does <strong>not</strong> remove them — delete them manually
+to reclaim space. <code>cluster submit</code> has no <code>--cache-dir</code> flag; it uses
+<code>&lt;workflow-dir&gt;/.oxo-flow/env-cache</code> (where it also caches pulled SIFs). To
+reclaim the bulk of environment disk usage, target the shared env store
+instead: run <code>oxo-flow env gc</code> (see <a href="../env/">env</a>), which collects
 <code>OXO_FLOW_ENV_STORE</code> directories under its <code>--min-age-days</code> gate (default 90)
 so entries that recent runs may still reference survive.</p>
 <div class="admonition note">
@@ -6470,6 +6476,11 @@ pointing at <code>env gc</code>; the key has no effect.</p>
 <h3 id="skip-environment-setup-when-environments-are-pre-built">Skip environment setup (when environments are pre-built)<a class="headerlink" href="#skip-environment-setup-when-environments-are-pre-built" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--skip-env-setup
 </span></code></pre></div>
+<p>On the cluster path (<code>run --profile</code>), <code>--skip-env-setup</code> also disables
+submit-host singularity SIF pulls: a singularity pull URI missing from the
+env cache must be pre-staged there or mapped via <code>[cluster.singularity_sifs]</code>
+(pre-staged SIFs and mappings still resolve), or the run fails before any job
+is submitted.</p>
 <h3 id="shared-environment-store-pixivenv-opt-in">Shared environment store (pixi/venv, opt-in)<a class="headerlink" href="#shared-environment-store-pixivenv-opt-in" title="Permanent link">#</a></h3>
 <p>Pixi and venv environments can be materialized <strong>once per content key</strong> in a
 shared store (opt-in: set <code>$OXO_FLOW_ENV_STORE</code> to a non-empty path —
@@ -6688,8 +6699,17 @@ does. The checkpoint also records the run's profile/backend/queue and each
 accepted job's scheduler id, removed as the job settles — the evidence
 <a href="../resume/#cluster-runs-re-attach-or-abandon"><code>resume</code></a> uses to re-attach to a
 crashed run's live jobs (or to abandon them) instead of executing them again.</p>
+<p>On the file-based HPC schedulers (SLURM, PBS, SGE, LSF), singularity pull
+URIs (<code>docker://</code>, <code>https://</code>, ...) are resolved to local SIF paths on the
+submit host before any job script is submitted — pulled mirror-aware into
+<code>&lt;env-cache&gt;/&lt;derived&gt;.sif</code>, taken from a pre-staged SIF there, or mapped
+through the <code>[cluster.singularity_sifs]</code> profile key for air-gapped sites —
+and the job script renders the local SIF path so compute nodes need no
+registry access. Failures abort before submission (fail closed). See
+<a href="../../how-to/run-on-cluster/#environment-wrapping">Run on a cluster — Environment Wrapping</a>.</p>
 <p>The full story — the <code>[cluster]</code> TOML reference and driver-default fallbacks,
-profile lookup rules, <code>TMPDIR</code> exports on job scripts, the <code>scratch = true</code>
+profile lookup rules, <code>[cluster.singularity_sifs]</code> for submit-host SIF
+resolution, <code>TMPDIR</code> exports on job scripts, the <code>scratch = true</code>
 plan-time rejection, job arrays, the run directory layout, what <code>status.json</code>
 records, and interrupt/re-attach semantics — lives in
 <a href="../cluster/#cluster-submission-run-profile">Cluster submission</a> on the
