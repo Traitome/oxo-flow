@@ -98,8 +98,8 @@ pub fn with_tmp_dir_exports(cmd: &str, tmp_dir: &Path) -> String {
 }
 
 /// Apply the run's scratch-directory exports (#907 / #1013 C2) to one
-/// scheduled rule's job shell and wrapper-free container command. Shared by
-/// [`ScheduledPlan::build_with_scratch_and_sensitive`] and
+/// scheduled rule's job shell, bare rendered shell and wrapper-free container
+/// command. Shared by [`ScheduledPlan::build_with_scratch_and_sensitive`] and
 /// [`ScheduledPlan::merge_new_instances`] so a runtime-discovered instance
 /// (issue #1588) gets the same exports as the initial plan.
 fn apply_tmp_dir_exports(rule: &mut ScheduledRule, tmp_dir: Option<&Path>) {
@@ -107,9 +107,10 @@ fn apply_tmp_dir_exports(rule: &mut ScheduledRule, tmp_dir: Option<&Path>) {
         return;
     };
     rule.shell_cmd = with_tmp_dir_exports(&rule.shell_cmd, tmp);
-    // The wrapper-free sibling must carry the same scratch exports — an
-    // image-rendered pod starts from the same clean scheduler environment
-    // (issue #1388).
+    // The unwrapped sibling and wrapper-free container command must carry
+    // the same scratch exports — shell-safety validation and an image-rendered
+    // pod both start from the same clean scheduler environment (issue #1388).
+    rule.unwrapped_shell_cmd = with_tmp_dir_exports(&rule.unwrapped_shell_cmd, tmp);
     if let Some(render) = &mut rule.container_image {
         render.command = with_tmp_dir_exports(&render.command, tmp);
     }
@@ -865,6 +866,13 @@ pub struct ScheduledRule {
     pub template: String,
     /// Environment-wrapped command with `cd <workdir>` folded in.
     pub shell_cmd: String,
+    /// Bare rendered rule shell with `cd <workdir>` folded in and NO
+    /// environment wrapper — the wrapper-free sibling of [`Self::shell_cmd`]
+    /// used by shell-safety validation, whose user content appears identically
+    /// but without the engine's conda/pixi/docker escaping. Equal to
+    /// [`Self::container_image`]'s `command` before scratch exports for
+    /// image-renderable environments (issue #1603).
+    pub unwrapped_shell_cmd: String,
     /// Image-based environment rendering (issue #1388): `Some` when the
     /// rule's container environment resolves to an image a cluster backend
     /// can run directly; `command` is then the SAME command without the
@@ -1089,7 +1097,16 @@ impl ScheduledPlan {
                 &bindings,
             );
             sr.shell_cmd = cmd;
+            // The bare rendered sibling carries the same user text, so route
+            // it with the same binding table (issue #1603).
+            let (unwrapped, unwrapped_refs) =
+                crate::executor::process::route_sensitive_values_with_bindings(
+                    &sr.unwrapped_shell_cmd,
+                    &bindings,
+                );
+            sr.unwrapped_shell_cmd = unwrapped;
             env.extend(refs);
+            env.extend(unwrapped_refs);
         }
         env
     }
@@ -1255,13 +1272,15 @@ fn build_rule(
     // the quoting and injected).
     let quoted_workdir =
         crate::environment::escape_for_sh_single_quote(&workdir.display().to_string());
+    // Issue #1603: keep the bare rendered rule shell beside the wrapped one.
+    // `cmd` at this point carries the prelude and the routed sensitive
+    // references — the same text the wrapper received.
+    let unwrapped_shell_cmd = format!("cd '{quoted_workdir}' && {cmd}");
     let shell_cmd = format!("cd '{quoted_workdir}' && {wrapped}");
     // Issue #1388: keep the wrapper-free command beside the wrapped one, so an
     // image-rendering backend (Kubernetes) can run the environment as the
     // job's own image instead of starting a container runtime inside the job.
-    // `cmd` at this point carries the prelude and the routed sensitive
-    // references — the same text the wrapper received.
-    let container_image = container_image_render(rule, &format!("cd '{quoted_workdir}' && {cmd}"));
+    let container_image = container_image_render(rule, &unwrapped_shell_cmd);
     let template = config
         .template_of(name)
         .map(str::to_string)
@@ -1270,6 +1289,7 @@ fn build_rule(
         rule: rule.clone(),
         template,
         shell_cmd,
+        unwrapped_shell_cmd,
         container_image,
         workdir: workdir.to_path_buf(),
         dependencies,
@@ -1448,6 +1468,21 @@ mod tests {
             "exports must follow the cd guard and precede the wrapped command: {}",
             r.shell_cmd
         );
+        // Issue #1603: the bare rendered sibling carries the same splice.
+        assert!(
+            r.unwrapped_shell_cmd.starts_with(
+                "cd '/tmp/wf' && export TMPDIR='/scratch/oxo' TMP='/scratch/oxo' \
+                 TEMP='/scratch/oxo' && "
+            ),
+            "the unwrapped shell must carry the same exports after the cd guard: {}",
+            r.unwrapped_shell_cmd
+        );
+        if let Some(render) = &r.container_image {
+            assert_eq!(
+                render.command, r.unwrapped_shell_cmd,
+                "the wrapper-free container command and unwrapped shell must agree"
+            );
+        }
         let plain = ScheduledPlan::build(
             &config,
             &dag,
@@ -1460,6 +1495,13 @@ mod tests {
             !plain.rules["preprocess"].shell_cmd.contains("TMPDIR"),
             "no-scratch build must leave the ambient environment untouched: {}",
             plain.rules["preprocess"].shell_cmd
+        );
+        assert!(
+            !plain.rules["preprocess"]
+                .unwrapped_shell_cmd
+                .contains("TMPDIR"),
+            "no-scratch build must leave the unwrapped shell untouched: {}",
+            plain.rules["preprocess"].unwrapped_shell_cmd
         );
     }
 
@@ -1695,6 +1737,10 @@ environment = { docker = "busybox:1.36" }
             "the wrapper-free command must carry the scratch exports: {}",
             render.command
         );
+        assert_eq!(
+            render.command, plan.rules["align"].unwrapped_shell_cmd,
+            "the wrapper-free container command must match the unwrapped shell"
+        );
         assert!(
             !render.command.contains("docker run"),
             "and still no wrapper: {}",
@@ -1916,6 +1962,7 @@ environment = { docker = "busybox:1.36" }
             rule: crate::rule::Rule::default(),
             template: "t".to_string(),
             shell_cmd: cmd.to_string(),
+            unwrapped_shell_cmd: cmd.to_string(),
             container_image: None,
             workdir: std::path::PathBuf::from("/tmp/wf"),
             dependencies: Vec::new(),
@@ -1948,6 +1995,15 @@ environment = { docker = "busybox:1.36" }
             plan.rules["b"].shell_cmd,
             "tool --long ${OXO_FLOW_SENSITIVE_0}"
         );
+        // Issue #1603: the unwrapped sibling gets the same shared references.
+        assert_eq!(
+            plan.rules["a"].unwrapped_shell_cmd,
+            "tool --short ${OXO_FLOW_SENSITIVE_1}"
+        );
+        assert_eq!(
+            plan.rules["b"].unwrapped_shell_cmd,
+            "tool --long ${OXO_FLOW_SENSITIVE_0}"
+        );
         assert_eq!(env.len(), 2);
         assert_eq!(env["OXO_FLOW_SENSITIVE_0"], "A-MUCH-LONGER-VALUE-9");
         assert_eq!(env["OXO_FLOW_SENSITIVE_1"], "SHORTVALUE-7");
@@ -1955,6 +2011,8 @@ environment = { docker = "busybox:1.36" }
         for rule in plan.rules.values() {
             assert!(!rule.shell_cmd.contains("SHORTVALUE-7"));
             assert!(!rule.shell_cmd.contains("A-MUCH-LONGER-VALUE-9"));
+            assert!(!rule.unwrapped_shell_cmd.contains("SHORTVALUE-7"));
+            assert!(!rule.unwrapped_shell_cmd.contains("A-MUCH-LONGER-VALUE-9"));
         }
     }
 
@@ -2016,6 +2074,21 @@ environment = { docker = "busybox:1.36" }
         assert!(
             cmd.contains("${OXO_FLOW_SENSITIVE_0}"),
             "the command must reference the routed var: {cmd}"
+        );
+        // Issue #1603: the unwrapped sibling is routed identically and stays
+        // wrapper-free.
+        let unwrapped = &plan.rules["leak_probe"].unwrapped_shell_cmd;
+        assert!(
+            !unwrapped.contains(sentinel),
+            "the sentinel must not survive routing in the unwrapped shell: {unwrapped}"
+        );
+        assert!(
+            unwrapped.contains("${OXO_FLOW_SENSITIVE_0}"),
+            "the unwrapped shell must carry the routed reference: {unwrapped}"
+        );
+        assert!(
+            !unwrapped.contains("docker run"),
+            "the unwrapped shell must not contain the container wrapper: {unwrapped}"
         );
         // Issue #1388: the wrapper-free sibling carries the SAME reference —
         // on an image-rendered pod the `-e NAME` forwarding is gone, so the

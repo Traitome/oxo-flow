@@ -2619,8 +2619,9 @@ fn workdir_safety_still_blocks_trap_cleanup_outside_workdir() {
 #[test]
 fn workdir_safety_still_fails_closed_on_non_trap_unbalanced_quotes() {
     let workdir = Path::new("/data/run");
-    // Only the exact trailing-apostrophe shape is repaired. Everything else
-    // with odd quote parity keeps failing closed.
+    // Only the exact single-trailing-quote shapes (apostrophe per #637,
+    // double quote per #1603) are repaired. Everything else with odd quote
+    // parity keeps failing closed.
     assert!(
         validate_shell_safety_in_workdir("rm -rf \"/data/run/a", workdir).is_err(),
         "unbalanced double quote must still fail closed"
@@ -2633,15 +2634,107 @@ fn workdir_safety_still_fails_closed_on_non_trap_unbalanced_quotes() {
         validate_shell_safety_in_workdir("rm -rf '/data/run/a x' y' /etc", workdir).is_err(),
         "two trailing-apostrophe tokens is not the trap artifact — fail closed"
     );
+    // #1603 symmetric repair: `trap "rm -rf '$D'" EXIT` now parses — the
+    // outer double-quoted trap string's one trailing double quote is
+    // repaired, leaving the relative mixed-quote operand `'$D'`. The bare
+    // variable is trusted as relative by the parser's existing convention
+    // (matching #637's wording/behavior). Deliberate broadening, matching
+    // #637's single-quoted trap support.
     assert!(
-        validate_shell_safety_in_workdir("trap \"rm -rf '$D'\" EXIT", workdir).is_err(),
-        "trap with double-quoted string (odd double quotes) must fail closed"
+        validate_shell_safety_in_workdir("trap \"rm -rf '$D'\" EXIT", workdir).is_ok(),
+        "relative mixed-quote trap cleanup must be allowed after #1603 repair"
     );
-    // A stray apostrophe with an unbalanced double quote still has odd
-    // double-quote parity after the apostrophe repair — fail closed below.
+    // Still fail closed: two tokens ending in `"` is not the single trap
+    // artifact (the repair requires exactly one such token).
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"$D\" x\"", workdir).is_err(),
+        "two trailing-double-quote tokens is not the trap artifact — fail closed"
+    );
+    // A stray apostrophe with an unbalanced double quote has BOTH quote
+    // kinds odd — neither repair applies, so it keeps failing closed.
     assert!(
         validate_shell_safety_in_workdir("rm -rf \"$D' EXIT", workdir).is_err(),
         "unbalanced double quote + stray apostrophe must fail closed"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// validate_shell_safety_in_workdir — issue #1603: the symmetric
+// double-quoted trap cleanup `trap "rm -rf $SCRATCH" EXIT` leaves one
+// trailing `"` on the last captured operand, tripping the parity reject even
+// though the rm operands are balanced. That single-trailing-quote artifact is
+// repaired; the target check still runs on the remaining operands and every
+// other unbalanced shape keeps failing closed.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn workdir_safety_allows_double_quoted_trap_cleanup_with_relative_target() {
+    let workdir = Path::new("/data/run");
+    for cmd in [
+        "trap \"rm -rf $SCRATCH\" EXIT",
+        "trap \"rm -rf ${SCRATCH}\" EXIT",
+        "SCRATCH=results/tmp; trap \"rm -rf $SCRATCH\" EXIT; mkdir -p $SCRATCH",
+    ] {
+        assert!(
+            validate_shell_safety_in_workdir(cmd, workdir).is_ok(),
+            "double-quoted trap cleanup with a relative target must be allowed: {cmd}"
+        );
+    }
+    // The bare segment shape parses to the same operands without the trap
+    // prefix.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf $SCRATCH\" EXIT", workdir).is_ok(),
+        "the trailing-double-quote segment shape stays allowed for relative targets"
+    );
+}
+
+#[test]
+fn workdir_safety_still_blocks_double_quoted_trap_cleanup_outside_workdir() {
+    let workdir = Path::new("/data/run");
+    assert!(
+        validate_shell_safety_in_workdir("trap \"rm -rf /etc\" EXIT", workdir).is_err(),
+        "double-quoted trap deleting /etc must stay blocked"
+    );
+    assert!(
+        validate_shell_safety_in_workdir("trap \"rm -rf $SCRATCH /etc\" EXIT", workdir).is_err(),
+        "mixed double-quoted trap operands: the outside-workdir one must block"
+    );
+}
+
+#[test]
+fn workdir_safety_double_quoted_trap_repair_stays_fail_closed_on_other_shapes() {
+    let workdir = Path::new("/data/run");
+    // Odd double quotes with no trailing-quote token: nothing to repair.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"/data/run/a", workdir).is_err(),
+        "leading-only unbalanced double quote must stay blocked"
+    );
+    // Both quote kinds odd: neither the apostrophe nor the double-quote
+    // repair applies.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"$D' EXIT", workdir).is_err(),
+        "both quote kinds odd must stay blocked"
+    );
+    // Two tokens ending in `"` is ambiguous, not the single trap artifact.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"$D\" x\"", workdir).is_err(),
+        "two trailing-double-quote tokens must stay blocked"
+    );
+    // Mid-token quote survives balanced-pair stripping and still fails.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"/data/run/a\"b", workdir).is_err(),
+        "interior double quote must stay blocked"
+    );
+    // A lone quote token is never a repairable trap artifact: erasing it
+    // would leave an empty operand list and silently pass (issue #1603
+    // review).
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"", workdir).is_err(),
+        "a lone double-quote token must fail closed"
+    );
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf '", workdir).is_err(),
+        "a lone apostrophe token must fail closed"
     );
 }
 
@@ -2658,6 +2751,10 @@ fn workdir_safety_trap_case_error_message_names_the_quote_artifact() {
     assert!(
         text.contains("stray apostrophe"),
         "error should name the stray-apostrophe trap artifact, got: {text}"
+    );
+    assert!(
+        text.contains("double quote"),
+        "error should also name the symmetric double-quote trap artifact, got: {text}"
     );
 }
 

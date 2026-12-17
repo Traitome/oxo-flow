@@ -48,14 +48,21 @@ before the in-workdir check. Command substitution (`$(...)`, backticks),
 unbalanced quotes, and quote pairs spanning multiple operands
 (`rm -rf "a b" c`) still fail closed as unparseable.
 
-One unbalanced shape is repaired rather than rejected: the shell-trap idiom
-`trap 'rm -rf "$D"' EXIT` wraps the command in single quotes, and the closing
-apostrophe rides along inside the captured operand (`"..." ' — five quote
-characters, odd parity). When exactly one token carries that stray trailing
-apostrophe and the double-quote parity is intact, it is stripped as the trap
-artifact and the operand is judged normally — `trap 'rm -rf "$WORKDIR/interim"' EXIT` inside the workdir passes, outside fails with the usual
-outside-the-workdir error. Any other unbalanced-quote shape still fails
-closed, with the error's suggestion naming the trap apostrophe so the fix is
+Two unbalanced trap shapes are repaired rather than rejected. In the
+single-quoted trap idiom `trap 'rm -rf "$D"' EXIT`, the closing apostrophe
+rides along inside the captured operand (`"..." ' — five quote characters,
+odd parity). In the symmetric double-quoted form — `trap "rm -rf $SCRATCH" EXIT`
+or `trap "rm -rf ${SCRATCH}" EXIT` — the closing double quote rides into the
+last captured operand token. When exactly one token carries that stray trailing
+quote and the other quote kind's parity is intact, the trailing quote is
+stripped and the operands are judged normally: in-workdir targets pass (for
+example `trap 'rm -rf "$WORKDIR/interim"' EXIT` inside the workdir) and
+outside-workdir targets fail with the usual outside-the-workdir error. Bare
+variables such as `$D` and `$SCRATCH` remain trusted as relative operands per
+the parser's existing convention, so `trap "rm -rf '$D'" EXIT` also repairs to
+a relative operand. Any other unbalanced shape (two trailing quotes of one
+kind, both quote kinds odd, a quote mid-token, or any unrepairable form) still
+fails closed, with the error's suggestion naming the stray quote so the fix is
 obvious.
 
 ### Warning Patterns (Non-Blocking)

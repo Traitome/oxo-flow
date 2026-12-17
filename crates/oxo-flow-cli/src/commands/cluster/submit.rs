@@ -413,12 +413,6 @@ pub(super) fn submit_command(
             }
         }
 
-        // Same shell-safety gate the local executor runs before spawning
-        // (issue #1599 review finding); shell_cmd already embeds the
-        // rendered pre_exec, so one check covers both.
-        oxo_flow_core::executor::validate_shell_safety_in_workdir(&shell_cmd, &cluster_workdir)
-            .map_err(|e| anyhow::anyhow!("rule {rule_name} rendered command rejected: {e}"))?;
-
         // Replace sensitive literals with their shared references
         // BEFORE the environment wrapper is built, so the wrapper
         // itself (and the manifest it feeds) never sees the value.
@@ -431,6 +425,24 @@ pub(super) fn submit_command(
             )
             .0
         };
+        // Issue #1603: the bare rendered rule shell (post-routing, with the
+        // same scratch exports) beside the environment wrapper below.
+        let unwrapped_with_tmp = match tmp_dir.as_deref() {
+            Some(tmp) => oxo_flow_core::backend::with_tmp_dir_exports(&shell_cmd, tmp),
+            None => shell_cmd.clone(),
+        };
+        // Same shell-safety gate the local executor runs before spawning
+        // (issue #1599 review finding), on the post-routing unwrapped shell —
+        // matching run_cluster's `unwrapped_shell_cmd` (scratch exports
+        // included). Running after routing keeps secret literals out of gate
+        // errors and stops a secret-shaped token from false-rejecting. The
+        // unwrapped shell already embeds the rendered pre_exec, so one check
+        // covers both (issue #1603 review).
+        oxo_flow_core::executor::validate_shell_safety_in_workdir(
+            &unwrapped_with_tmp,
+            &cluster_workdir,
+        )
+        .map_err(|e| anyhow::anyhow!("rule {rule_name} rendered command rejected: {e}"))?;
 
         // Render through the ExecutorBackend trait (issue #78): the
         // command stays a thin render layer over the same directive
@@ -486,12 +498,12 @@ pub(super) fn submit_command(
             // forms.
             container_image: oxo_flow_core::backend::container_image_render(
                 rule,
-                &match tmp_dir.as_deref() {
-                    Some(tmp) => oxo_flow_core::backend::with_tmp_dir_exports(&shell_cmd, tmp),
-                    None => shell_cmd.clone(),
-                },
+                &unwrapped_with_tmp,
             ),
             shell_cmd: wrapped_cmd,
+            // Issue #1603: the bare rendered rule shell, used by the
+            // shell-safety gate instead of the escaped wrapper.
+            unwrapped_shell_cmd: unwrapped_with_tmp,
             workdir: cluster_workdir.clone(),
             dependencies: dag.dependencies(rule_name).unwrap_or_default(),
             wildcard_values: wildcard_values.clone(),

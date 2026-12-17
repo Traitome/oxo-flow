@@ -429,7 +429,7 @@ fn parse_deletion_operands(segment: &str, cmd: &str) -> Result<Vec<DeletionTarge
             ),
         });
     }
-    let quote_count = segment.matches('"').count();
+    let mut quote_count = segment.matches('"').count();
     let mut apostrophes = segment.matches('\'').count();
     // #637: the `trap 'rm -rf "$dir"' EXIT` cleanup idiom leaves the trap
     // string's closing apostrophe at the END of the last captured operand
@@ -438,16 +438,19 @@ fn parse_deletion_operands(segment: &str, cmd: &str) -> Result<Vec<DeletionTarge
     // rm operands themselves are fine. When exactly one token ends with
     // `'` and dropping that trailing apostrophe restores even parity, it
     // is that artifact: strip it and parse the remaining operands
-    // normally. Any other unbalanced shape (apostrophe mid-token, several
-    // tokens ending in quotes, odd double quotes — including the
-    // `trap "rm -rf '$dir'"` variant) still fails closed below.
+    // normally. Issue #1603 adds the symmetric double-quoted trap artifact
+    // (`trap "rm -rf $SCRATCH" EXIT`, below). Any other unbalanced shape
+    // (quote mid-token, several tokens ending in the same quote, both
+    // quote kinds odd) still fails closed below.
     let mut segment = segment.to_string();
     if !apostrophes.is_multiple_of(2) && quote_count.is_multiple_of(2) {
         let tokens: Vec<&str> = segment.split_whitespace().collect();
+        // `len() > 1`: a lone quote token is not a trap artifact — erasing
+        // it would leave an empty operand list and silently pass.
         let stray: Vec<usize> = tokens
             .iter()
             .enumerate()
-            .filter(|(_, tok)| tok.ends_with('\''))
+            .filter(|(_, tok)| tok.len() > 1 && tok.ends_with('\''))
             .map(|(idx, _)| idx)
             .collect();
         if let [idx] = stray[..] {
@@ -461,6 +464,33 @@ fn parse_deletion_operands(segment: &str, cmd: &str) -> Result<Vec<DeletionTarge
             apostrophes -= 1;
         }
     }
+    // Issue #1603 / symmetric of #637: `trap "rm -rf $SCRATCH" EXIT` leaves
+    // the double-quoted trap string's closing quote at the END of the last
+    // captured operand. When exactly one token ends with `"` and dropping
+    // that trailing quote restores even parity (apostrophes already even),
+    // strip it and parse the remaining operands normally. Everything else
+    // stays fail-closed.
+    if !quote_count.is_multiple_of(2) && apostrophes.is_multiple_of(2) {
+        let tokens: Vec<&str> = segment.split_whitespace().collect();
+        // `len() > 1`: never erase a lone quote token into an empty operand
+        // list (fail closed instead).
+        let stray: Vec<usize> = tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, tok)| tok.len() > 1 && tok.ends_with('"'))
+            .map(|(idx, _)| idx)
+            .collect();
+        if let [idx] = stray[..] {
+            let repaired = tokens
+                .iter()
+                .enumerate()
+                .map(|(i, tok)| if i == idx { &tok[..tok.len() - 1] } else { tok })
+                .collect::<Vec<_>>()
+                .join(" ");
+            segment = repaired;
+            quote_count -= 1;
+        }
+    }
     if !quote_count.is_multiple_of(2) || !apostrophes.is_multiple_of(2) {
         return Err(OxoFlowError::Validation {
             message: format!(
@@ -470,9 +500,9 @@ fn parse_deletion_operands(segment: &str, cmd: &str) -> Result<Vec<DeletionTarge
             rule: None,
             suggestion: Some(
                 "Recursive deletions must be plainly spelled out: quote each rm operand \
-                     individually and keep quote pairs balanced — a stray apostrophe (e.g. \
-                     from a trap 'rm ...' SIGNAL string) leaves the operands unparseable; \
-                     or use a script file instead"
+                     individually and keep quote pairs balanced — a stray apostrophe or stray \
+                     double quote (e.g. from a trap 'rm ...' or trap \"rm ...\" SIGNAL string) \
+                     leaves the operands unparseable; or use a script file instead"
                     .to_string(),
             ),
         });
