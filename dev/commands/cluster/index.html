@@ -5638,15 +5638,20 @@ are <strong>rejected at plan time</strong> on the cluster path (naming every off
 instead of silently running those jobs in the shared workdir, where tools
 writing fixed filenames collide across concurrent instances. See
 <a href="../../reference/workflow-format/#scratch-tier-ladder">Scratch tier ladder</a>.</p>
-<p><strong>Lifecycle hooks are local-executor-only too.</strong> The rule-level hooks
-<code>pre_exec</code> / <code>on_success</code> / <code>on_failure</code> and the workflow-level terminal
-hooks <code>on_complete</code> / <code>on_error</code> are run by the local executor and the CLI
-run loop; the cluster job generators render only the rule command and never
-enter that loop. A workflow that declares any of them is <strong>rejected at plan
-time</strong> on both submission paths (<code>run --profile &lt;name&gt;</code> and <code>cluster
-submit</code>), naming the offending rule and hook field, instead of
-silently dropping the hook on the scheduler. Remove the hooks or run the
-workflow locally (<code>oxo-flow run</code>).</p>
+<p><strong>Lifecycle hooks: supported by <code>run --profile</code>, partly by <code>cluster submit</code>.</strong>
+On <code>run --profile &lt;name&gt;</code>, rule-level <code>pre_exec</code> is rendered into the job
+script (compute-node, fail-fast before the rule body), rule-level
+<code>on_success</code> / <code>on_failure</code> run on the submit host when a job settles
+(<code>Success</code> → <code>on_success</code>; <code>Failed</code>/<code>TimedOut</code> → <code>on_failure</code>;
+<code>Cancelled</code>/<code>Skipped</code> → neither), and workflow-level <code>on_complete</code> /
+<code>on_error</code> fire once at the terminal outcome (an interrupt selects
+<code>on_error</code>). Standalone <code>cluster submit</code> renders scripts only: it accepts
+<code>pre_exec</code> (embedded in the generated script) but <strong>rejects</strong> the
+settle-time hooks (<code>on_success</code> / <code>on_failure</code>) and the workflow-level
+terminal hooks (<code>on_complete</code> / <code>on_error</code>) at plan time, naming the
+offending rule and field, instead of silently dropping them on the
+scheduler. See
+<a href="../../reference/workflow-format/#lifecycle-hooks">Lifecycle hooks</a>.</p>
 <h3 id="shared-volume-clustervolume-kubernetes">Shared volume (<code>[cluster.volume]</code>, Kubernetes)<a class="headerlink" href="#shared-volume-clustervolume-kubernetes" title="Permanent link">#</a></h3>
 <p>The default Kubernetes renderer mounts the run workdir (and array command
 directories) as <code>hostPath</code> volumes at their submit-host absolute paths —

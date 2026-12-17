@@ -7774,14 +7774,14 @@ had written them:</p>
 <td>String</td>
 <td>No</td>
 <td>—</td>
-<td>Shell command run once after the whole workflow completes successfully (no failed rules). Rendered with <code>{config.*}</code> and the counters <code>{succeeded}</code>/<code>{failed}</code>/<code>{skipped}</code> plus <code>{workdir}</code>; runs in the workflow root with the workflow <code>shell_prelude</code>. Best-effort: a failing hook warns, never changes the run status.</td>
+<td>Shell command run once after the whole workflow completes successfully (no failed rules). Rendered with <code>{config.*}</code> and the counters <code>{succeeded}</code>/<code>{failed}</code>/<code>{skipped}</code> plus <code>{workdir}</code>; runs in the workflow root with the workflow <code>shell_prelude</code>. Best-effort: a failing hook warns, never changes the run status. Also runs on <code>oxo-flow run --profile &lt;name&gt;</code>; rejected by <code>cluster submit</code>.</td>
 </tr>
 <tr>
 <td><code>on_error</code></td>
 <td>String</td>
 <td>No</td>
 <td>—</td>
-<td>Shell command run once after the workflow reaches a terminal state with at least one failed rule. Same rendering and best-effort semantics as <code>on_complete</code>.</td>
+<td>Shell command run once after the workflow reaches a terminal state with at least one failed rule. Same rendering and best-effort semantics as <code>on_complete</code>; also runs on <code>oxo-flow run --profile &lt;name&gt;</code> and is rejected by <code>cluster submit</code>.</td>
 </tr>
 <tr>
 <td><code>profile_mode</code></td>
@@ -7802,21 +7802,22 @@ snakemake <code>onerror</code> pattern (completion emails, cleanup, notification
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="n">on_complete</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"notify 'run done: {succeeded} succeeded, {failed} failed' --tag {config.project}"</span>
 </span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">on_error</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"notify 'run FAILED: {failed} failed' --tag {config.project} &amp;&amp; tar czf failed-run.tar.gz {workdir}/logs"</span>
 </span></code></pre></div>
-<p>Both hooks run exactly once per <code>oxo-flow run</code> (the CLI) that reaches a
-terminal state (including <code>--keep-going</code> runs); <code>on_complete</code> fires only
-when no rule failed, <code>on_error</code> otherwise. A web-initiated run spawns the
-same <code>oxo-flow run</code> CLI as a subprocess (the web server has no run loop of
-its own), so these hooks fire there too. Placeholders: every
-<code>[config]</code> key is available as <code>{config.&lt;key&gt;}</code>, plus <code>{succeeded}</code>,
-<code>{failed}</code>, <code>{skipped}</code>, and <code>{workdir}</code>. Unknown keys stay literal.</p>
-<p>The cluster submission paths (<code>oxo-flow run --profile &lt;name&gt;</code> and
-<code>oxo-flow cluster submit</code>) do <strong>not</strong> run these hooks — the job script
-generator renders only the rule command and never enters the CLI run
-loop. A workflow that declares <code>on_complete</code>/<code>on_error</code> is <strong>rejected at
-plan time</strong> on the cluster path rather than silently
-dropped; remove the hooks or run the workflow locally
-(<code>oxo-flow run</code>). The rule-level hooks below are rejected on the cluster
-path the same way.</p>
+<p>Both hooks run exactly once per terminal workflow outcome — <code>oxo-flow run</code>
+on the local path, and <code>oxo-flow run --profile &lt;name&gt;</code> on the cluster path
+(issue #1599) — including <code>--keep-going</code> runs and an all-up-to-date rerun
+that submits nothing; <code>on_complete</code> fires only when no rule failed,
+<code>on_error</code> otherwise. An interrupted run or a cost-budget halt selects
+<code>on_error</code>. A web-initiated run spawns the same <code>oxo-flow run</code> CLI as a
+subprocess (the web server has no run loop of its own), so these hooks fire
+there too. Placeholders: every <code>[config]</code> key is available as
+<code>{config.&lt;key&gt;}</code>, plus <code>{succeeded}</code>, <code>{failed}</code>, <code>{skipped}</code>, and
+<code>{workdir}</code>. Unknown keys stay literal.</p>
+<p>Standalone <code>oxo-flow cluster submit</code> renders job scripts only and does
+<strong>not</strong> run these hooks; a workflow that declares <code>on_complete</code>/<code>on_error</code>
+is <strong>rejected at plan time</strong> there, naming the offending hook, rather than
+silently dropped — remove the hooks or use <code>oxo-flow run --profile &lt;name&gt;</code>
+(or a local <code>oxo-flow run</code>) instead. Rule-level hooks on the cluster path
+are described under <a href="#lifecycle-hooks">Lifecycle Hooks</a>.</p>
 <p><strong>Cross-run chaining.</strong> A command in <code>on_complete</code> runs synchronously
 inside the finishing run (bounded by <code>OXO_FLOW_HOOK_TIMEOUT_SECS</code>, default
 300 s), so a downstream <code>oxo-flow run</code> started there keeps the upstream
@@ -9103,20 +9104,43 @@ script under an auto-detected interpreter.</p>
 <li><strong><code>on_failure</code></strong>: Runs if the main command fails, <em>after</em> all <code>retries</code> have been exhausted.</li>
 </ul>
 <p>Hook commands support the same <code>{config.x}</code> / <code>{input}</code> / <code>{output}</code> placeholder expansion as <code>shell</code>.</p>
-<p><strong>Cluster submission does not run these hooks.</strong> The cluster job
-generators (<code>oxo-flow run --profile &lt;name&gt;</code>, <code>oxo-flow cluster submit</code>)
-render only the rule command, so a declared rule hook never reaches the
-scheduler. A workflow that declares <code>pre_exec</code>/<code>on_success</code>/<code>on_failure</code>
-is <strong>rejected at plan time</strong> on the cluster path — the same
-for workflow-level <code>on_complete</code>/<code>on_error</code> — rather than silently
-dropped. Remove the hooks or run the workflow locally (<code>oxo-flow run</code>).</p>
+<p><strong>Cluster submission (issue #1599).</strong> On <code>oxo-flow run --profile &lt;name&gt;</code>,
+<code>pre_exec</code> is rendered into the job script — after the <code>envvars</code> exports and
+<code>shell_prelude</code> and before the rule body, in a subshell whose guard writes a
+<code>.started</code> marker under <code>.oxo-flow/pre_exec/&lt;token&gt;/&lt;hash&gt;</code> <em>before</em> the hook
+runs and an <code>.ok</code> marker only <em>after</em> it succeeds; any failure — including <code>exec</code> replacing the shell,
+<code>trap - EXIT; false</code>, or a signal kill — leaves <code>.started</code> without <code>.ok</code> and
+aborts the job before the rule runs (fail-fast, matching the local executor;
+the subshell keeps <code>set -e</code> active inside a multiline hook). Markers are keyed
+by a per-submission token and removed after the rule settles, so a stale
+marker can never suppress a later legitimate <code>on_failure</code>. <code>on_success</code> /
+<code>on_failure</code> run on the submit host when the scheduler settles the rule:
+<code>Success</code> fires <code>on_success</code>, <code>Failed</code> / <code>TimedOut</code> fire <code>on_failure</code>, and
+<code>Cancelled</code> / <code>Skipped</code> fire neither. A failed <code>pre_exec</code> means the rule never
+started, so the settle step suppresses <code>on_failure</code> (matching the local
+executor). An interrupt (Ctrl-C / SIGTERM / SIGHUP) records the in-flight
+rules it cancels as <code>Failed</code> (<code>interrupted by &lt;signal&gt;</code>) and fires their
+<code>on_failure</code> once; a poll timeout likewise records the cancelled in-flight
+rules as <code>Failed</code> (<code>poll timeout exceeded</code>) and fires their <code>on_failure</code> once.
+Settle-time rule and workflow hooks
+(<code>on_success</code> / <code>on_failure</code> / <code>on_complete</code> / <code>on_error</code>) are best-effort (a
+hook failure or timeout only warns). Standalone <code>oxo-flow cluster submit</code>
+renders scripts only: it applies <code>shell_prelude</code> and the same unbound
+placeholder gate and per-submission marker token as <code>run --profile</code>; it
+accepts <code>pre_exec</code> (embedded in the generated script) but <strong>rejects</strong>
+<code>on_success</code>/<code>on_failure</code> at plan time, naming the offending rule and field,
+instead of silently dropping them on the scheduler; workflow-level
+<code>on_complete</code>/<code>on_error</code> are rejected there the same way.</p>
 <p>Hooks are bounded like rule shells: their stdout/stderr is captured through the same
 capped collector (a chatty hook can no longer grow the engine's memory without
 limit), and each hook gets a timeout — 300 s by default, overridable with
 <code>OXO_FLOW_HOOK_TIMEOUT_SECS</code> (invalid or <code>0</code> values fall back to the default).
 A <code>pre_exec</code> hook that trips the timeout aborts the rule (same as a failed
-<code>pre_exec</code>); rule-level and workflow-level hooks time out as a warning, since
-they are best-effort.</p>
+<code>pre_exec</code>); settle-time rule-level and workflow-level hooks time out as a
+warning, since they are best-effort. Inline <code>pre_exec</code> in a cluster job script
+runs under the job shell itself, so the scheduler/job governs its time — the
+CLI hook timeout does not separately apply there, and a cluster <code>pre_exec</code> has
+no cluster-side timeout.</p>
 <p><strong>Output validation:</strong> After a rule's shell command exits successfully (exit code 0),
 oxo-flow verifies that all declared <code>output</code> files exist on disk. If any declared output
 is missing — for example, because a multi-step shell script's cleanup step masked an
@@ -12552,9 +12576,11 @@ domain per sample instance, and consumers instantiate over the union.</p>
   semantics, and failure/skip attribution match the local path. Because
   discovered consumer instances are instantiated at runtime, the plan-time
   cluster rejection gates (budget, checkpoint re-entry, <code>localrule</code>,
-  <code>scratch</code>, lifecycle hooks, unbound placeholders, Kubernetes image
-  provenance) are re-applied to each newly merged instance before it is
-  submitted; a violation fails the run before the instance is dispatched.</li>
+  <code>scratch</code>, unbound placeholders, Kubernetes image provenance) are
+  re-applied to each newly merged instance before it is submitted; a
+  violation fails the run before the instance is dispatched. Discovered
+  instances are also registered for their settle-time <code>on_success</code> /
+  <code>on_failure</code> hooks.</li>
 </ul>
 <h2 id="webhook-workflow-level-notifications"><code>[webhook]</code> — Workflow-Level Notifications<a class="headerlink" href="#webhook-workflow-level-notifications" title="Permanent link">#</a></h2>
 <p>Post <code>workflow_started</code> / <code>workflow_completed</code> / <code>workflow_failed</code> events

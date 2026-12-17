@@ -5977,15 +5977,40 @@ reports the same <code>reference_builds</code> list the cluster run will execute
 Standalone <code>oxo-flow cluster submit</code> only renders job scripts and never
 builds references; run <code>oxo-flow run --profile &lt;name&gt;</code> (or a local <code>run</code>)
 first to materialize them.</p>
-<p><strong>Lifecycle hooks do not run on the cluster path.</strong> Rule-level
-<code>pre_exec</code> / <code>on_success</code> / <code>on_failure</code> and workflow-level
-<code>on_complete</code> / <code>on_error</code> are run by the local executor and the CLI run
-loop, neither of which the cluster path enters. A workflow that declares
-any of them is <strong>rejected at plan time</strong> — before any job script is
-rendered — naming the offending rule and hook field, on
-both <code>run --profile &lt;name&gt;</code> and <code>cluster submit</code>, instead of silently
-dropping the hook on the scheduler. Remove the hooks or run the workflow
-locally (<code>oxo-flow run</code>).</p>
+<p><strong>Lifecycle hooks on the cluster path (issue #1599).</strong> Rule-level
+<code>pre_exec</code> is rendered into the job script: it runs on the compute node
+after the <code>envvars</code>/tmpdir exports and the <code>shell_prelude</code> and before the
+rule body, in a subshell whose guard writes a <code>.started</code> marker under
+<code>.oxo-flow/pre_exec/&lt;token&gt;/&lt;hash&gt;</code> before the hook runs and an <code>.ok</code> marker
+only after it succeeds (any failure — <code>exec</code>, a <code>trap - EXIT; false</code>, or a
+signal kill — leaves <code>.started</code> without <code>.ok</code> and aborts the job before the
+rule runs; fail-fast, matching the local executor; the subshell keeps the
+prelude's <code>set -e</code> active inside a multiline hook). Markers are keyed by a
+unique per-submission token and removed after the rule settles for every
+status, so a stale marker can never suppress a later legitimate
+<code>on_failure</code>. A failed <code>pre_exec</code> means the rule never started, so —
+matching the local executor — the rule-level <code>on_failure</code> hook does <strong>not</strong>
+fire. It sees the rule's rendered placeholders/wildcards/config values and
+runs in the rule workdir. Rule-level <code>on_success</code> / <code>on_failure</code> run on the
+<strong>submit host</strong> when a <code>run --profile</code> job settles: <code>Success</code> fires
+<code>on_success</code>, <code>Failed</code> and <code>TimedOut</code> fire <code>on_failure</code>, and <code>Cancelled</code> /
+<code>Skipped</code> fire neither. An interrupt (Ctrl-C / SIGTERM / SIGHUP) records
+each in-flight rule it cancels as <code>Failed</code> (<code>interrupted by &lt;signal&gt;</code>) and
+fires its <code>on_failure</code> once; a poll timeout likewise records the cancelled
+in-flight rules as <code>Failed</code> (<code>poll timeout exceeded</code>) and fires their
+<code>on_failure</code> once. Workflow-level <code>on_complete</code> / <code>on_error</code> fire once at
+the terminal outcome of <code>run --profile</code> on every path — clean success
+(including an all-up-to-date rerun that submits nothing), cost-budget
+halt, driver error, poll timeout, and interrupt (an interrupted run fires
+<code>on_error</code>). Settle-time hooks (<code>on_success</code> / <code>on_failure</code> / <code>on_complete</code> /
+<code>on_error</code>) are best-effort (a failure only warns) and are rendered with
+the rule/workflow placeholders and config values. Standalone
+<code>oxo-flow cluster submit</code> renders scripts only: it applies <code>shell_prelude</code>
+and the same unbound-placeholder gate and per-submission marker token as
+<code>run --profile</code>; it accepts <code>pre_exec</code> (embedded in the generated script)
+but still <strong>rejects</strong> <code>on_success</code> / <code>on_failure</code> and <code>on_complete</code> /
+<code>on_error</code> at plan time with a message naming the offending hook, instead
+of silently dropping them on the scheduler.</p>
 <p><code>--provenance</code> <strong>is</strong> honored on the cluster path: each rule's
 expanded outputs are hashed when the job settles and recorded into the
 checkpoint's <code>checksums</code> map, exactly like a local run — <code>provenance verify</code>
@@ -5999,8 +6024,9 @@ pattern and, once every producer instance has completed, merges the
 discovered consumer instances into the live plan and submits them in the
 same cluster run. Discovered consumer instances pass the same plan-time
 cluster gates as declared rules (budget, checkpoint re-entry, <code>localrule</code>,
-<code>scratch</code>, lifecycle hooks, unbound placeholders, Kubernetes image
-provenance) before submission. The zero-match warning, required-failure
+<code>scratch</code>, unbound placeholders including a <code>pre_exec</code> token, Kubernetes image
+provenance) before submission, and are registered for their settle-time
+<code>on_success</code> / <code>on_failure</code> hooks like declared rules. The zero-match warning, required-failure
 cancel/<code>--keep-going</code> behavior, and failure attribution match the local
 path: consumers left uninstantiated by a failed producer appear as
 structured entries in the "Failed rules:" block (<code>not instantiated —

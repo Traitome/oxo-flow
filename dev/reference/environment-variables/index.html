@@ -4530,7 +4530,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_HOOK_TIMEOUT_SECS</code></td>
 <td>No</td>
 <td><code>300</code></td>
-<td>Per-hook timeout for <code>pre_exec</code>, rule-level, and workflow-level hooks (issue #1015 H-3). Hook output is captured through the same capped collector as rule shells; a <code>pre_exec</code> hook past the deadline aborts the rule, best-effort hooks warn. Invalid or <code>0</code> values fall back to the default so a typo can never disable the abort</td>
+<td>Per-hook timeout for <code>pre_exec</code>, rule-level, and workflow-level hooks (issue #1015 H-3). Hook output is captured through the same capped collector as rule shells; a <code>pre_exec</code> hook past the deadline aborts the rule, best-effort hooks warn. Invalid or <code>0</code> values fall back to the default so a typo can never disable the abort. Inline <code>pre_exec</code> in a cluster job script (<code>run --profile</code>, <code>cluster submit</code>) runs under the job shell, so the scheduler/job governs its time rather than this timeout</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_TMPDIR</code></td>
