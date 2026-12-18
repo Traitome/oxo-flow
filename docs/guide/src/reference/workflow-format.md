@@ -938,7 +938,7 @@ backends without `prefer`, an invalid `prefer`, a `prefer` that selects
 nothing, `modules` combined with another backend, or an operator preference
 that excludes every declared backend is validation error
 [E026](../reference/glossary.md#diagnostic-codes) — also a plan-time gate
-for `run`/`dry-run`. `prefer` is accepted on a rule's `environment`,
+for `run`/`dry-run`/`cluster submit` and lock paths. `prefer` is accepted on a rule's `environment`,
 `[defaults].environment`, and `[env_groups.*]`.
 
 The operator can override the workflow's selection without editing the
@@ -1110,8 +1110,14 @@ passes the host's GPU devices to the container via docker's
 `--gpus <value>` (also `"0"` or `"device=0,1"`). Requires
 nvidia-container-toolkit on the host. Declaring `gpus` without a docker
 image is a validation error — the flag would otherwise be silently
-ignored on system/conda backends. (Singularity `--nv` passthrough is not
-implemented yet; `gpus` with a `singularity` image is rejected for now.)
+ignored on system/conda backends. Effective selection is checked too:
+`validate` rejects (`E002`) a spec whose statically selected backend (author
+`prefer`, operator preference) is not docker, and `run`/`dry-run`/`cluster
+submit` plus lock generation and `run --locked` fail closed when the
+resolver's host-effective selection would land on a non-docker backend
+(e.g. a host-capability fallback), so `gpus` is never silently dropped.
+(Singularity `--nv` passthrough is not implemented yet; `gpus` with a
+`singularity` image is rejected for now.)
 
 #### Named Environment Groups (`[env_groups]`)
 

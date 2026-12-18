@@ -125,6 +125,12 @@ pub fn validate_pipeline(
             &config,
             operator_prefer.as_deref(),
         ));
+    validation
+        .diagnostics
+        .extend(oxo_flow_core::format::gpu_selection_diagnostics(
+            &config,
+            operator_prefer.as_deref(),
+        ));
     let lints = oxo_flow_core::format::lint_format(&config, None);
 
     // Errors vs warnings stay separate (issue #81: lints previously

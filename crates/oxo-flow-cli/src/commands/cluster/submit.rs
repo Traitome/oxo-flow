@@ -210,8 +210,14 @@ pub(super) fn submit_command(
     // executor's default cache directory (issue #136 tier-2 audit; #1600).
     let sif_cache_dir = crate::commands::run_cluster::cluster_env_cache_dir(None, &cluster_workdir);
     // Issue #1605: operator backend preference applies to the generated job
-    // scripts as well.
+    // scripts as well, and the same plan-time gates as `run`/`dry-run` apply
+    // — an ambiguous/operator-excluded spec or a host-effective selection that
+    // would silently drop `gpus` must fail before any script is rendered.
     let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+    crate::commands::env_prefer::validate_environment_selection(
+        &config,
+        operator_prefer.as_deref(),
+    )?;
     let env_resolver =
         oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(&sif_cache_dir)
             .with_operator_prefer(operator_prefer);

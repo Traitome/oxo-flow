@@ -45,7 +45,12 @@ pub fn workflow_stats_with_prefer(
     let mut script_rules = 0;
 
     for rule in &config.rules {
-        let kind = rule.environment.selected_backend_offline(operator_prefer);
+        // Effective environment (env_group / [defaults].environment), then the
+        // prefer/operator-aware static selection (issue #1605 review).
+        let env = config
+            .resolve_environment(rule)
+            .unwrap_or_else(|| rule.environment.clone());
+        let kind = env.selected_backend_offline(operator_prefer);
         if kind != "system" && !environments.contains(&kind.to_string()) {
             environments.push(kind.to_string());
         }

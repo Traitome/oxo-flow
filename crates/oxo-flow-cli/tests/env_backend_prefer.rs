@@ -127,6 +127,22 @@ fn write_fake_docker_without_daemon(bin_dir: &Path) {
     fs::set_permissions(&path, perms).unwrap();
 }
 
+/// A `conda` shim that answers `conda --version`: makes conda the only
+/// usable backend on a minimal test PATH.
+#[cfg(unix)]
+fn write_fake_conda(bin_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin_dir.join("conda");
+    fs::write(
+        &path,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"conda 0.0-fake\"; exit 0; fi\nexit 0\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+}
+
 #[test]
 fn validate_reports_selected_backend_and_candidates() {
     let dir = tempfile::tempdir().unwrap();
@@ -923,4 +939,151 @@ shell = "echo b > b.txt"
     let err = stderr(&out);
     assert!(err.contains("missing.yaml"), "{err}");
     assert!(err.contains("create the environment file"), "{err}");
+}
+
+#[test]
+fn validate_gpu_selection_is_static_while_host_fallback_gates_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "gpu-host"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { docker = "ubuntu:22.04", conda = "bioconda::samtools=1.21", gpus = "all", prefer = ["docker", "conda"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let fake_bin = tempfile::tempdir().unwrap();
+    write_fake_conda(fake_bin.path());
+    let conda_only_path = format!("{}", fake_bin.path().display());
+
+    // Static validate: author prefer selects docker, no host probing → clean,
+    // even though only conda is usable on this host.
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .env("PATH", &conda_only_path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], true, "{v}");
+    assert_eq!(v["environments"][0]["backend"], "docker", "{v}");
+
+    // Host-aware gates fail closed: the resolver would fall back to conda,
+    // which cannot honor gpus.
+    for cmd in ["dry-run", "run"] {
+        let out = oxo()
+            .args([cmd, "w.oxoflow"])
+            .env("PATH", &conda_only_path)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{cmd} must reject host conda fallback for gpus"
+        );
+        assert!(
+            stderr(&out).contains("selected backend is 'conda'"),
+            "{cmd}: {}",
+            stderr(&out)
+        );
+    }
+    let out = oxo()
+        .args([
+            "cluster",
+            "submit",
+            "w.oxoflow",
+            "-b",
+            "slurm",
+            "-o",
+            "sched",
+            "--dry-run",
+        ])
+        .env("PATH", &conda_only_path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "cluster submit must reject host conda fallback for gpus"
+    );
+    assert!(
+        stderr(&out).contains("selected backend is 'conda'"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn cluster_submit_and_lock_reject_gpus_under_operator_non_docker_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "gpu-ops"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { docker = "ubuntu:22.04", gpus = "all", prefer = ["docker", "system"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let out = oxo()
+        .args([
+            "cluster",
+            "submit",
+            "w.oxoflow",
+            "-b",
+            "slurm",
+            "-o",
+            "sched",
+            "--dry-run",
+        ])
+        .env("OXO_FLOW_ENV_PREFER", "system")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "cluster submit must reject gpus when operator selects system"
+    );
+    assert!(
+        stderr(&out).contains("selected backend is 'system'"),
+        "{}",
+        stderr(&out)
+    );
+
+    // Lock generation and `--check` both fail closed under the operator
+    // selection that cannot honor gpus.
+    for args in [
+        vec!["lock", "w.oxoflow"],
+        vec!["lock", "--check", "w.oxoflow"],
+    ] {
+        let out = oxo()
+            .args(&args)
+            .env("OXO_FLOW_ENV_PREFER", "system")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "lock must reject gpus under operator system: {args:?}"
+        );
+        assert!(
+            stderr(&out).contains("selected backend is 'system'"),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+    }
 }

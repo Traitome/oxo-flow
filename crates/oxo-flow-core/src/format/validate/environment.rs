@@ -174,13 +174,10 @@ pub fn operator_environment_findings(
         .collect()
 }
 
-/// Effective-selection GPU passthrough diagnostics (issue #1605): `gpus`
-/// maps only to docker's `--gpus`, so a resolver selection (author `prefer`,
-/// operator preference, host capability) that lands on another backend would
-/// silently drop the request. Returned as E002 (rule validity) diagnostics.
-pub fn gpu_selection_diagnostics(
+fn gpu_selection_diagnostics_with(
     config: &crate::config::WorkflowConfig,
     operator_prefer: Option<&[String]>,
+    host_aware: bool,
 ) -> Vec<Diagnostic> {
     let resolver = crate::environment::EnvironmentResolver::new()
         .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
@@ -189,7 +186,11 @@ pub fn gpu_selection_diagnostics(
         let Some(gpus) = env.gpus.as_deref() else {
             return;
         };
-        let selected = resolver.selected_backend_or_offline(env);
+        let selected = if host_aware {
+            resolver.selected_backend_or_offline(env)
+        } else {
+            env.selected_backend_offline(operator_prefer)
+        };
         if selected == "docker" {
             return;
         }
@@ -220,13 +221,28 @@ pub fn gpu_selection_diagnostics(
     out
 }
 
-/// Plan-time GPU passthrough gate for `run`/`dry-run` (issue #1605):
-/// rendered one-line findings from [`gpu_selection_diagnostics`].
+/// Static effective-selection GPU passthrough diagnostics for `validate`
+/// (issue #1605): `gpus` maps only to docker's `--gpus`, so an effective
+/// environment whose **statically** selected backend (author `prefer`,
+/// operator preference, eligibility) is not docker is E002. No host-capability
+/// probing — `validate` stays host-independent; `run`/`dry-run`/`cluster
+/// submit`/lock apply the host-aware [`gpu_selection_findings`] gate.
+pub fn gpu_selection_diagnostics(
+    config: &crate::config::WorkflowConfig,
+    operator_prefer: Option<&[String]>,
+) -> Vec<Diagnostic> {
+    gpu_selection_diagnostics_with(config, operator_prefer, false)
+}
+
+/// Host-effective GPU passthrough gate for `run`/`dry-run`, `cluster submit`,
+/// and lock generation/verification (issue #1605): rendered one-line findings
+/// when a host-capability fallback (or author/operator preference) would
+/// select a non-docker backend for a rule that declares `gpus`.
 pub fn gpu_selection_findings(
     config: &crate::config::WorkflowConfig,
     operator_prefer: Option<&[String]>,
 ) -> Vec<String> {
-    gpu_selection_diagnostics(config, operator_prefer)
+    gpu_selection_diagnostics_with(config, operator_prefer, true)
         .iter()
         .map(render_backend_finding)
         .collect()

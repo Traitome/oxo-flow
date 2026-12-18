@@ -273,8 +273,9 @@ container. See
 
 A rule resolves to exactly **one** backend (issue #1605).
 
-- **One declared backend** is the default and the strictest form: it is
-  selected directly and never falls back to another backend.
+- **One declared backend** with no `prefer` is the default and the strictest
+  form: it is selected directly with no fallback to another backend; adding
+  `system` to `prefer` is the explicit opt-in to host-shell fallback.
 - **Several declared backends** require an explicit `prefer = [...]` order,
   e.g. `environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml",
   prefer = ["pixi", "conda"] }`. Candidates are tried in `prefer` order and
@@ -282,7 +283,8 @@ A rule resolves to exactly **one** backend (issue #1605).
   execution host, while cluster job scripts use the submit host's resolver
   view (compute-node capability is not probed). A multi-backend spec
   without `prefer` is validation error `E026` (also a plan-time gate in
-  `run`/`dry-run`), never silently resolved by source order.
+  `run`/`dry-run`/`cluster submit` and lock paths), never silently resolved
+  by source order.
 - **No declared backend** means `system` (the host shell). `system` may also
   appear as an explicit author fallback in `prefer` and is always usable.
 - **Operator override:** `OXO_FLOW_ENV_PREFER` (comma-separated) wins over

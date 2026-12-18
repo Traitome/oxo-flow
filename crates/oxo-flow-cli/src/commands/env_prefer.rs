@@ -31,6 +31,37 @@ pub(crate) fn resolve_operator_prefer_lenient(config: &WorkflowConfig) -> Option
     resolve_operator_prefer(config).ok().flatten()
 }
 
+/// Plan-time environment selection gates shared by `run`/`dry-run`,
+/// `cluster submit`, lock generation, and the `run --locked` gate (issue
+/// #1605): static E026 ambiguity/invalid-`prefer`/modules conflict, operator
+/// preference excluding every declared backend, and the host-effective GPU
+/// passthrough check (declaring `gpus` while the backend the resolver would
+/// actually select on this host is not docker).
+pub(crate) fn validate_environment_selection(
+    config: &WorkflowConfig,
+    operator_prefer: Option<&[String]>,
+) -> Result<()> {
+    let mut backend_findings = oxo_flow_core::format::environment_backend_findings(config);
+    backend_findings.extend(oxo_flow_core::format::operator_environment_findings(
+        config,
+        operator_prefer,
+    ));
+    if !backend_findings.is_empty() {
+        anyhow::bail!(
+            "workflow has an invalid or ambiguous environment backend specification — fix before running:\n  {}",
+            backend_findings.join("\n  ")
+        );
+    }
+    let gpu_findings = oxo_flow_core::format::gpu_selection_findings(config, operator_prefer);
+    if !gpu_findings.is_empty() {
+        anyhow::bail!(
+            "GPU passthrough is declared for an environment whose selected backend cannot honor it — fix before running:\n  {}",
+            gpu_findings.join("\n  ")
+        );
+    }
+    Ok(())
+}
+
 /// The backend the resolver selects for `rule_name`'s effective environment
 /// on this host under the operator preference (issue #1605), or `None` for an
 /// environment-less rule. Used by synthetic failure/interrupt records so they

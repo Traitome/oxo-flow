@@ -48,29 +48,16 @@ pub(crate) fn build_dag_and_targets(
     }
 
     // E026 (issue #1605): an environment declaring more than one backend
-    // without an explicit `prefer` order — or a malformed `prefer` list —
-    // must fail at plan time exactly as `validate` reports it, never
-    // silently pick a backend by source order.
+    // without an explicit `prefer` order — or a malformed `prefer` list or
+    // operator-excluded backend — must fail at plan time exactly as
+    // `validate` reports it, never silently pick a backend by source order.
+    // The same helper gates `cluster submit` and lock paths, including the
+    // host-effective GPU passthrough check.
     let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
-    let mut backend_findings = oxo_flow_core::format::environment_backend_findings(config);
-    backend_findings.extend(oxo_flow_core::format::operator_environment_findings(
+    crate::commands::env_prefer::validate_environment_selection(
         config,
         operator_prefer.as_deref(),
-    ));
-    if !backend_findings.is_empty() {
-        anyhow::bail!(
-            "workflow has an invalid or ambiguous environment backend specification — fix before running:\n  {}",
-            backend_findings.join("\n  ")
-        );
-    }
-    let gpu_findings =
-        oxo_flow_core::format::gpu_selection_findings(config, operator_prefer.as_deref());
-    if !gpu_findings.is_empty() {
-        anyhow::bail!(
-            "GPU passthrough is declared for an environment whose selected backend cannot honor it — fix before running:\n  {}",
-            gpu_findings.join("\n  ")
-        );
-    }
+    )?;
 
     // E024 (issue #1463 F1): an engine-reserved placeholder that can never
     // be bound on its surface is a guaranteed execution-time failure. Catch

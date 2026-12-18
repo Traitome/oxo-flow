@@ -77,6 +77,10 @@ pub(crate) fn enforce_workflow_lock(
             )
         })?;
     let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
+    crate::commands::env_prefer::validate_environment_selection(
+        config,
+        operator_prefer.as_deref(),
+    )?;
     oxo_flow_core::environment::EnvironmentResolver::new()
         .with_operator_prefer(operator_prefer.clone())
         .validate_configuration(config)?;
