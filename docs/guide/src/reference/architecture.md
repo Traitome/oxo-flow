@@ -651,13 +651,19 @@ explicitly set. Unset context, the budget is sent as configured (real
 Anthropic models size their window server-side). Below the
 orchestrator, the
 provider backends retry transient transport failures (dropped or
-reset connections, response bodies that fail to decode), plus the
+reset connections, truncated non-2xx error bodies), plus the
 gateway-outage signature — a transient HTTP status (408, 502, 503,
 504, 522, 524) answering with an empty body — twice with a short
-backoff before surfacing an error. Error bodies that do parse are
-never replayed (a 503 `model_not_found` JSON is a provider decision,
-not a flake), and timeouts are excluded, since a retry would
-deterministically re-timeout and the knob above is the remedy. When
+backoff before surfacing an error. A 2xx response whose body fails to
+read or decode is never retried: the provider may already have
+generated and billed that completion, so it surfaces immediately as a
+billed `InvalidResponse` (terminal for the web fallback spend guard).
+Error bodies that do parse are never replayed (a 503
+`model_not_found` JSON is a provider decision, not a flake), and
+timeouts are excluded, since a retry would deterministically
+re-timeout and the knob above is the remedy; a 2xx body that times out
+under `OXO_FLOW_AI_TIMEOUT_SECS` keeps the `Timeout` classification
+(504 `AI_TIMEOUT`). When
 every attempt fails on the gateway signature, the surfaced error names
 the status and points at the endpoint/model knobs (`ANTHROPIC_BASE_URL`
 / `OXO_FLOW_AI_API_URL`, `ANTHROPIC_MODEL` / `OXO_FLOW_AI_PROVIDER`).

@@ -148,10 +148,17 @@ const TRANSPORT_BACKOFFS: &[std::time::Duration] = &[
 ];
 
 /// Whether a [`reqwest::Error`] is a transient transport failure worth
-/// retrying: connection setup/reset and mid-transfer failures ("error
-/// sending request" was the observed benchmark flake), plus response
-/// bodies that fail to decode ("error decoding response body" — a
-/// truncated or garbled body from a flaky proxy; retrying refetches it).
+/// retrying: connection setup/reset, mid-transfer failures ("error sending
+/// request" was the observed benchmark flake), and response-body read/decode
+/// errors (`is_body` / `is_decode` — reqwest wraps a truncated or reset body
+/// read as `is_decode`, e.g. a non-2xx body read via `response.text()`).
+///
+/// A 2xx body failure never reaches this predicate: [`send_with_retry`]
+/// intercepts it as `SuccessBodyDecode` before retry classification, because
+/// a 2xx response proves the provider may already have generated and billed a
+/// completion; replaying identical request bytes would pay twice (issue
+/// #1607). Non-2xx body read/decode failures stay retryable here.
+///
 /// Timeouts are deliberately excluded — the request timeout has its own
 /// documented knob (`OXO_FLOW_AI_TIMEOUT_SECS`), and a retry would
 /// deterministically re-timeout against the same slow completion.
@@ -169,9 +176,13 @@ fn is_transient_http_status(status: reqwest::StatusCode) -> bool {
 }
 
 /// Send a request produced by `build_request` and hand the response to
-/// `decode` inside the retry scope, so a transient failure in either half —
-/// the send, or reading/decoding the body — replays the whole attempt with
-/// `backoffs` pauses between tries (see [`is_transient_transport_error`]).
+/// `decode` inside the retry scope, so a transient transport failure in the
+/// send half — or a transient failure before a response arrives — replays the
+/// whole attempt with `backoffs` pauses between tries (see
+/// [`is_transient_transport_error`]). A failure while the `decode` closure
+/// reads or decodes a 2xx body is deliberately NOT replayed: the provider
+/// already answered 2xx, so it may have completed and billed the request
+/// (issue #1607).
 ///
 /// The request is built FRESH on every attempt instead of being cloned:
 /// `reqwest::RequestBuilder::try_clone` cannot clone a streaming body, and
@@ -201,10 +212,18 @@ where
     enum StepFailure {
         Transport(reqwest::Error),
         /// A decode failure on a non-2xx response: the status carries
-        /// provider semantics (429 back-off, auth), so the request must
-        /// not be replayed — surface the status instead of masking it as
-        /// a flaky parse.
+        /// provider semantics (429 back-off, auth), so the request must not
+        /// be replayed — surface the status instead of masking it as a flaky
+        /// parse.
         HttpErrorBody(reqwest::StatusCode, reqwest::Error),
+        /// A read/decode failure on a 2xx response body: the provider
+        /// already accepted and processed the request, so a non-timeout
+        /// attempt may have been completed and billed. Replaying the
+        /// identical request would risk paying for the same generation twice
+        /// (issue #1607), so this is terminal; non-timeout failures classify
+        /// as a billed `InvalidResponse`, while a body-read timeout preserves
+        /// [`AiError::Timeout`] (504 `AI_TIMEOUT` semantics).
+        SuccessBodyDecode(reqwest::Error),
         /// A transient HTTP status answering with an empty body: nothing
         /// for the caller to classify, characteristic of a gateway or
         /// proxy outage — replay the request.
@@ -219,12 +238,14 @@ where
     // prefix; plain transport errors render as reqwest names them. A timeout
     // is called out explicitly — reqwest's Display drops the cause, leaving
     // "error sending request for url (...)" with no hint that the endpoint
-    // stalled (issue #1040 B1: the chat error state must say why).
+    // stalled (issue #1040 B1: the chat error state must say why). A body
+    // read that times out sets BOTH is_timeout() and is_decode(), so check
+    // is_timeout() first to keep its message timeout-framed.
     let describe = |e: reqwest::Error| {
-        if e.is_decode() {
-            format!("response parse failed: {e}")
-        } else if e.is_timeout() {
+        if e.is_timeout() {
             format!("request timed out: {e}")
+        } else if e.is_decode() {
+            format!("response parse failed: {e}")
         } else {
             e.to_string()
         }
@@ -258,9 +279,13 @@ where
             };
             let decoded = decode(response).await.map_err(|e| {
                 if status.is_success() {
-                    // Garbled success body — the flaky-proxy case retrying
-                    // refetches.
-                    StepFailure::Transport(e)
+                    // A 2xx response whose body fails to read or decode may
+                    // belong to a completion the provider already generated
+                    // and billed. Never retry it: retrying replays identical
+                    // request bytes and can pay for the same generation twice
+                    // (issue #1607). Classify it as a billed invalid response
+                    // below, not as transient transport noise.
+                    StepFailure::SuccessBodyDecode(e)
                 } else {
                     StepFailure::HttpErrorBody(status, e)
                 }
@@ -298,6 +323,29 @@ where
                     secret,
                     None,
                 ));
+            }
+            Err(StepFailure::SuccessBodyDecode(e)) => {
+                // A 2xx body that failed to read/decode is terminal. A
+                // body-read timeout is flagged by reqwest as BOTH is_timeout()
+                // and is_decode(); preserve the documented Timeout class
+                // (504 AI_TIMEOUT / fallthrough semantics) and its timeout
+                // message, while still never retrying it.
+                if e.is_timeout() {
+                    return Err(AiError::Timeout {
+                        provider: provider.into(),
+                        message: mask(describe(e)),
+                    });
+                }
+                // A non-timeout 2xx body failure means the provider already
+                // answered the request and may have generated (and charged
+                // for) a completion whose response was garbled or truncated
+                // in transit. InvalidResponse carries `may_have_billed() ==
+                // true`, keeping this class terminal for the web fallback
+                // spend guard and never replayed by this retry loop (issue
+                // #1607).
+                return Err(AiError::InvalidResponse {
+                    message: mask(describe(e)),
+                });
             }
             Err(StepFailure::EmptyGatewayError(status)) if attempt >= backoffs.len() => {
                 return Err(AiError::RetryExhausted {
@@ -3140,29 +3188,267 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn transport_retry_replays_garbled_response_bodies() {
-        // The wave-F2 benchmark failure: a 200 whose body fails to decode
-        // ("error decoding response body" — a truncated/garbled response
-        // from a flaky proxy). The retry scope covers the decode, so the
-        // request is refetched instead of surfacing the parse failure.
+    /// Tiny local HTTP server answering up to `responses.len()` requests in
+    /// order and counting every accepted connection. The non-blocking accept
+    /// loop lets a no-retry test stop and join the thread even when later
+    /// responses are never requested.
+    fn spawn_sequence_server(
+        responses: &[&'static str],
+        hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> (u16, std::thread::JoinHandle<()>) {
         use std::io::{Read, Write};
+        use std::sync::atomic::Ordering;
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let responses = [
-                // Headers claim JSON; the body is not decodable as JSON.
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 8\r\nconnection: close\r\n\r\nnot-json",
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
-            ];
+        listener.set_nonblocking(true).unwrap();
+        let responses = responses.to_vec();
+        let handle = std::thread::spawn(move || {
             for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf); // drain the request head
-                let _ = stream.write_all(response.as_bytes());
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
+                            hits.fetch_add(1, Ordering::SeqCst);
+                            let mut buf = [0u8; 1024];
+                            let _ = stream.read(&mut buf); // drain the request head
+                            let _ = stream.write_all(response.as_bytes());
+                            break;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                        Err(_) => return,
+                    }
+                }
             }
         });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn garbled_success_body_is_sent_once_and_marked_billed() {
+        // Issue #1607: a 200 whose body fails to decode may belong to a
+        // completion the provider already generated and billed. The request
+        // must be sent exactly once: the second response is valid, so a
+        // replay would silently turn this failure into a success and pay
+        // twice. It must surface as a billed InvalidResponse keeping the
+        // "response parse failed" prefix.
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (port, server) = spawn_sequence_server(
+            &[
+                // Headers claim JSON; the body is not decodable as JSON.
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 8\r\nconnection: close\r\n\r\nnot-json",
+                // A retry would receive this valid response and mask the bug.
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            ],
+            hits.clone(),
+            stop.clone(),
+        );
+
+        let client = reqwest::Client::new();
+        let request = client
+            .post(format!("http://127.0.0.1:{port}/v1/messages"))
+            .header("content-type", "application/json")
+            .body(r#"{"x":1}"#);
+
+        let backoffs = [std::time::Duration::from_millis(1)];
+        let err = send_with_retry(replayable(request), "test", None, &backoffs, |resp| {
+            resp.json::<serde_json::Value>()
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a 2xx decode failure must be sent exactly once, never retried"
+        );
+        stop.store(true, Ordering::SeqCst);
+        server.join().expect("sequence server thread");
+        assert!(
+            err.may_have_billed(),
+            "a 2xx decode failure may have billed: {err:?}"
+        );
+        match &err {
+            AiError::InvalidResponse { message } => {
+                assert!(
+                    message.contains("response parse failed"),
+                    "unexpected message: {message}"
+                );
+            }
+            other => panic!("expected InvalidResponse, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn truncated_success_body_is_sent_once_and_marked_billed() {
+        // Issue #1607: a 200 whose declared Content-Length is never satisfied
+        // (the connection closes mid-body) surfaces as a body/decode error,
+        // not invalid JSON. Receiving 2xx headers means the provider may
+        // already have completed and billed, so fail closed: no replay, and
+        // the billed InvalidResponse classification.
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (port, server) = spawn_sequence_server(
+            &[
+                // Content-Length promises 100 bytes; only a prefix is sent.
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\nconnection: close\r\n\r\n{\"partial\":",
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            ],
+            hits.clone(),
+            stop.clone(),
+        );
+
+        let client = reqwest::Client::new();
+        let request = client
+            .post(format!("http://127.0.0.1:{port}/v1/messages"))
+            .header("content-type", "application/json")
+            .body(r#"{"x":1}"#);
+
+        let backoffs = [std::time::Duration::from_millis(1)];
+        let err = send_with_retry(replayable(request), "test", None, &backoffs, |resp| {
+            resp.json::<serde_json::Value>()
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a truncated 2xx body must be sent exactly once, never retried"
+        );
+        stop.store(true, Ordering::SeqCst);
+        server.join().expect("sequence server thread");
+        assert!(
+            err.may_have_billed(),
+            "a truncated 2xx body may have billed: {err:?}"
+        );
+        assert!(
+            matches!(err, AiError::InvalidResponse { .. }),
+            "expected InvalidResponse, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn success_body_read_timeout_preserves_timeout_classification() {
+        // reqwest flags a body-read timeout as BOTH is_timeout() and
+        // is_decode(). A 2xx response whose body stalls after the headers must
+        // stay in the Timeout class (504 AI_TIMEOUT / fallthrough semantics)
+        // with a timeout-framed message — and still must not be retried.
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let hits_for_server = hits.clone();
+        let stop_for_server = stop.clone();
+        let server = std::thread::spawn(move || {
+            loop {
+                if stop_for_server.load(Ordering::SeqCst) {
+                    return;
+                }
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf); // drain the request head
+                        // Headers + partial body; the connection then stalls
+                        // without closing so the client's total timeout fires
+                        // while reading the 2xx body.
+                        let partial = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\nconnection: close\r\n\r\n{\"partial\":";
+                        let _ = stream.write_all(partial.as_bytes());
+                        hits_for_server.fetch_add(1, Ordering::SeqCst);
+                        while !stop_for_server.load(Ordering::SeqCst) {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        return;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(300))
+            .build()
+            .unwrap();
+        let request = client
+            .post(format!("http://127.0.0.1:{port}/v1/messages"))
+            .header("content-type", "application/json")
+            .body(r#"{"x":1}"#);
+
+        let backoffs = [std::time::Duration::from_millis(1)];
+        let err = send_with_retry(replayable(request), "test", None, &backoffs, |resp| {
+            resp.json::<serde_json::Value>()
+        })
+        .await
+        .unwrap_err();
+
+        stop.store(true, Ordering::SeqCst);
+        server.join().expect("stalled-body server thread");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a timed-out 2xx body must not be retried"
+        );
+        assert!(
+            err.is_timeout(),
+            "2xx body-read timeout must preserve Timeout semantics: {err:?}"
+        );
+        match &err {
+            AiError::Timeout { message, .. } => {
+                assert!(
+                    message.contains("request timed out"),
+                    "unexpected message: {message}"
+                );
+                assert!(
+                    !message.contains("response parse failed"),
+                    "a timeout must not be framed as a parse failure: {message}"
+                );
+            }
+            other => panic!("expected Timeout, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn truncated_non_2xx_body_is_retried_then_second_response_succeeds() {
+        // reqwest reports a truncated error-response body read as a decode
+        // error (is_decode, not is_body). Because the status is non-2xx the
+        // provider never billed a completion, so the request stays retryable
+        // like any transient transport failure (issue #1607).
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (port, server) = spawn_sequence_server(
+            &[
+                // 502 error body promises 100 bytes; only a prefix is sent.
+                "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/html\r\ncontent-length: 100\r\nconnection: close\r\n\r\n<html>truncated",
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            ],
+            hits.clone(),
+            stop.clone(),
+        );
 
         let client = reqwest::Client::new();
         let request = client
@@ -3178,51 +3464,15 @@ mod tests {
             .await
             .unwrap();
 
+        stop.store(true, Ordering::SeqCst);
+        server.join().expect("sequence server thread");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            2,
+            "a truncated non-2xx error body must be retried once"
+        );
         assert!(status.is_success());
         assert_eq!(json, serde_json::json!({}));
-    }
-
-    #[tokio::test]
-    async fn transport_retry_exhausts_garbled_bodies_with_parse_prefix() {
-        // Deterministic garbage must not loop forever: after the backoff
-        // budget the decode failure surfaces as RetryExhausted, keeping the
-        // "response parse failed" prefix the session archival path reports.
-        use std::io::{Read, Write};
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let response = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 8\r\nconnection: close\r\n\r\nnot-json";
-            while let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf);
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
-
-        let client = reqwest::Client::new();
-        let request = client
-            .post(format!("http://127.0.0.1:{port}/v1/messages"))
-            .header("content-type", "application/json")
-            .body(r#"{"x":1}"#);
-
-        let backoffs = [std::time::Duration::from_millis(1)];
-        let err = send_with_retry(replayable(request), "test", None, &backoffs, |resp| {
-            resp.json::<serde_json::Value>()
-        })
-        .await
-        .unwrap_err();
-
-        match err {
-            AiError::RetryExhausted { attempts, message } => {
-                assert_eq!(attempts, backoffs.len() as u32 + 1);
-                assert!(
-                    message.contains("response parse failed"),
-                    "unexpected message: {message}"
-                );
-            }
-            other => panic!("expected RetryExhausted, got {other:?}"),
-        }
     }
 
     #[tokio::test]
