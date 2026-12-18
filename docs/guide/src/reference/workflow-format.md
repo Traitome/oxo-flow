@@ -2473,7 +2473,9 @@ requeue, so a permanently wedged rule cycles between Running and
 Pending rather than failing the run; there is currently no cumulative
 requeue cap. If the requeue itself cannot find the rule's spawn task
 the run fails loudly with an internal error rather than silently
-shrinking the submit cap.
+shrinking the submit cap. Both watchdog knobs tune local execution, and
+the local web spawn allowlist forwards both, so a web-spawned CLI run
+uses the same threshold and requeue fire count as a direct CLI run.
 
 **Array-valued `{config.*}`** — a `[config]` key holding an array renders
 as a space-joined list in the shell (`["a", "b"]` → `a b`), matching the
