@@ -3,7 +3,7 @@ use super::*;
 use crate::config::WorkflowConfig;
 use crate::executor::checkpoint::{compute_file_checksum, compute_workflow_resolved_hash};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const BASE_WORKFLOW: &str = r#"
 [workflow]
@@ -955,4 +955,157 @@ fn credential_key_heuristic_is_conservative() {
     ] {
         assert!(!is_credential_key(key), "{key} should stay verbatim");
     }
+}
+
+/// (issue #1611) one observation opens each distinct env-spec/script path
+/// once across environment identity, declared software, and script pinning,
+/// while producing the same identities, sentinels, and lock state as the
+/// uncached reference observation.
+#[test]
+fn shared_files_are_read_once_per_lock_observation() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("envs")).unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    let shared_spec = dir.path().join("envs/shared.yaml");
+    std::fs::write(
+        &shared_spec,
+        "name: shared\ndependencies:\n  - bwa=0.7.17\n",
+    )
+    .unwrap();
+    let missing_spec = dir.path().join("envs/absent.yaml");
+    let shared_script = dir.path().join("scripts/run.py");
+    std::fs::write(&shared_script, "print('shared')\n").unwrap();
+    let missing_script = dir.path().join("scripts/absent.py");
+    let workflow = write_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "shared-spec-lock"
+version = "1.0"
+
+[[rules]]
+name = "sample_a"
+shell = "echo a"
+script = "python scripts/run.py"
+
+[rules.environment]
+conda = "envs/shared.yaml"
+
+[[rules]]
+name = "sample_b"
+shell = "echo b"
+script = "python scripts/run.py"
+
+[rules.environment]
+conda = "envs/shared.yaml"
+
+[[rules]]
+name = "missing_a"
+shell = "echo c"
+script = "python scripts/absent.py"
+
+[rules.environment]
+conda = "envs/absent.yaml"
+
+[[rules]]
+name = "missing_b"
+shell = "echo d"
+script = "python scripts/absent.py"
+
+[rules.environment]
+conda = "envs/absent.yaml"
+"#,
+    );
+    let config = loaded_config(&workflow);
+    let content_hash = compute_file_checksum(&workflow).expect("workflow hashes");
+    let opened = std::cell::RefCell::new(Vec::<PathBuf>::new());
+    let opener = |path: &Path| -> crate::error::Result<std::io::BufReader<std::fs::File>> {
+        opened.borrow_mut().push(path.to_path_buf());
+        crate::env_lock::open_env_spec_file(path)
+    };
+    let mut cache = crate::env_lock::EnvSpecDigestCache::with_opener(&opener);
+    let observed = LockState::observe_with_prefer_and_cache(
+        &config,
+        Some(&workflow),
+        &content_hash,
+        None,
+        &mut cache,
+    );
+    let opened = opened.into_inner();
+    for (label, expected) in [
+        ("shared spec", &shared_spec),
+        ("missing spec", &missing_spec),
+        ("shared script", &shared_script),
+        ("missing script", &missing_script),
+    ] {
+        assert_eq!(
+            opened.iter().filter(|seen| *seen == expected).count(),
+            1,
+            "{label} must be opened once per observation: {opened:?}"
+        );
+    }
+    assert_eq!(
+        opened.len(),
+        4,
+        "exactly one open per distinct path: {opened:?}"
+    );
+
+    let baseline = LockState::observe(&config, Some(&workflow), &content_hash);
+    assert_eq!(
+        observed, baseline,
+        "cached observation must be byte-for-byte identical to the reference"
+    );
+
+    let spec_hash = compute_file_checksum(&shared_spec).expect("shared spec hashes");
+    let script_hash = compute_file_checksum(&shared_script).expect("script hashes");
+    for rule in ["sample_a", "sample_b"] {
+        let pinned = &observed.rules[rule];
+        assert!(
+            crate::env_lock::env_lock_is_resolved(&pinned.environment),
+            "{rule} must resolve: {}",
+            pinned.environment
+        );
+        assert_eq!(
+            pinned.declared_software.get("conda_file_sha256"),
+            Some(&spec_hash)
+        );
+        assert_eq!(
+            pinned
+                .declared_software
+                .get("conda_env")
+                .map(String::as_str),
+            Some("shared")
+        );
+        assert_eq!(pinned.script.as_ref().unwrap().content_sha256, script_hash);
+    }
+    assert_eq!(
+        observed.rules["sample_a"].environment,
+        observed.rules["sample_b"].environment
+    );
+    for rule in ["missing_a", "missing_b"] {
+        let pinned = &observed.rules[rule];
+        assert_eq!(pinned.environment, "conda|unresolved");
+        assert!(
+            !crate::env_lock::env_lock_is_resolved(&pinned.environment),
+            "a missing spec must stay unresolved"
+        );
+        assert!(
+            !pinned.declared_software.contains_key("conda_file_sha256"),
+            "declared software must not fabricate a hash for a missing spec"
+        );
+        let script = pinned
+            .script
+            .as_ref()
+            .expect("a declared missing script is pinned as unresolved");
+        assert_eq!(script.declared, "scripts/absent.py");
+        assert_eq!(script.content_sha256, crate::env_lock::ENV_LOCK_UNRESOLVED);
+    }
+    assert_eq!(
+        observed.rules["missing_a"].environment,
+        observed.rules["missing_b"].environment
+    );
+    assert_eq!(
+        observed.rules["missing_a"].script,
+        observed.rules["missing_b"].script
+    );
 }
