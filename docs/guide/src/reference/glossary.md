@@ -604,6 +604,22 @@ have their errors fed back to the model for correction
 ([AI CLI](../commands/ai.md)); deterministic repairs for purely mechanical
 classes run first, before any model round is spent.
 
+### Deep check findings (`D001`–`D006`)
+
+Emitted by `oxo-flow test --deep` (not by `validate` or `lint`). Each code's
+check and rationale are documented in the
+[test command reference](../commands/test.md#check-categories); `D001` is
+the only error-severity deep check, the rest are warnings.
+
+| Code | Severity | Check |
+|---|---|---|
+| [`D001`](../commands/test.md#check-categories) | error | Script file exists (`script =` first token, plain interpreter invocations like `Rscript scripts/x.R`, explicit-path commands) |
+| [`D002`](../commands/test.md#check-categories) | warning | Environment definition exists (conda/mamba YAML, venv directory, `venv_requirements`, `pixi.toml`) |
+| [`D003`](../commands/test.md#check-categories) | warning | System-backend binaries are in `PATH` |
+| [`D004`](../commands/test.md#check-categories) | warning | Reference data exists (path-like `[config]` values used in commands, `reference_dir`-derived tool indexes, `[[references]]` outputs) |
+| [`D005`](../commands/test.md#check-categories) | warning | Biological header contract matches `[rules.types]` annotations |
+| [`D006`](../commands/test.md#check-categories) | warning | A `[[reference_db]]` entry's declared `checksum` matches the reference file on disk |
+
 ### Scientific preflight advisories (`SCI-*`)
 
 The `SCI-*` scientific-preflight catalog is enumerated by
