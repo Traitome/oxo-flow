@@ -110,6 +110,23 @@ esac\n",
     fs::set_permissions(&path, perms).unwrap();
 }
 
+/// A `docker` shim whose CLI answers `--version` but whose daemon probe
+/// (`docker info`) fails — the classic "CLI installed, daemon unreachable"
+/// host state.
+#[cfg(unix)]
+fn write_fake_docker_without_daemon(bin_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin_dir.join("docker");
+    fs::write(
+        &path,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"Docker 0.0\"; exit 0; fi\nexit 1\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+}
+
 #[test]
 fn validate_reports_selected_backend_and_candidates() {
     let dir = tempfile::tempdir().unwrap();
@@ -604,4 +621,41 @@ fn lock_identity_tracks_selected_backend_and_run_locked_fails_on_fallback() {
     let err = stderr(&out);
     assert!(err.contains("LOCK-"), "{err}");
     assert!(!dir.path().join("out.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn docker_daemon_unreachable_falls_back_to_declared_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake_bin = tempfile::tempdir().unwrap();
+    write_fake_docker_without_daemon(fake_bin.path());
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "docker-down"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { docker = "ubuntu:22.04", prefer = ["docker", "system"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let path = format!("{}:/usr/bin:/bin", fake_bin.path().display());
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(
+        v["plan"][0]["environment"], "system",
+        "a docker CLI without a reachable daemon must not be selected as usable: {v}"
+    );
+    assert!(v["plan"][0].get("environment_unavailable").is_none(), "{v}");
 }

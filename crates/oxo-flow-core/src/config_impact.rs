@@ -3368,4 +3368,38 @@ mod script_content_tests {
             "the selection-only exemption must not mask a script edit"
         );
     }
+
+    #[test]
+    fn reference_fingerprint_reflects_resolver_selected_backend() {
+        let def = ReferenceDef {
+            name: "ref".to_string(),
+            source: Some("genome.fa".to_string()),
+            output: "genome.idx".to_string(),
+            build: "bwa index {input}".to_string(),
+            threads: None,
+            memory: None,
+            environment: Some(crate::rule::EnvironmentSpec {
+                conda: Some("envs/ref.yaml".to_string()),
+                prefer: vec!["conda".to_string()],
+                ..Default::default()
+            }),
+            description: None,
+        };
+        let config = HashMap::new();
+        let base = reference_fingerprint(&def, &config, None);
+        // Selection matching the author's offline pick keeps the legacy
+        // fingerprint byte-identical (no mass rebuild on upgrade).
+        assert_eq!(
+            base,
+            reference_fingerprint_with_selected(&def, &config, None, Some("conda"))
+        );
+        // A host/operator fallback to another backend changes the build
+        // environment and must rebuild the reference.
+        let system = reference_fingerprint_with_selected(&def, &config, None, Some("system"));
+        assert_ne!(base, system);
+        assert_eq!(
+            system,
+            reference_fingerprint_with_selected(&def, &config, None, Some("system"))
+        );
+    }
 }
