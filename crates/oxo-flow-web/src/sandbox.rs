@@ -929,36 +929,34 @@ mod linux {
 
         // Grant every tree, then restrict. Any failure aborts the spawn
         // (fail-closed): a partially-applied ruleset never reaches exec.
-        let mut path_fds = Vec::new();
+        //
+        // Each O_PATH descriptor is closed immediately after
+        // `landlock_add_rule`: the kernel copies the rule into the ruleset
+        // and does not retain the descriptor. Collecting the descriptors in
+        // a `Vec` until the end would allocate on the heap after fork in a
+        // multithreaded server, where another thread may hold the allocator
+        // lock (deadlock); closing each one also bounds the open-fd count
+        // on every success and error path.
         let result = (|| -> io::Result<()> {
-            for path in &plan.write_dirs {
-                let pfd = open_path(path)?;
-                path_fds.push(pfd);
-                add_rule(pfd, plan.handled_fs)?;
-            }
-            for path in &plan.read_dirs {
-                let pfd = open_path(path)?;
-                path_fds.push(pfd);
-                add_rule(pfd, GRANT_READ)?;
-            }
-            for path in &plan.read_files {
-                let pfd = open_path(path)?;
-                path_fds.push(pfd);
-                add_rule(pfd, GRANT_READ_FILE)?;
-            }
-            for path in &plan.dev_files {
-                let pfd = open_path(path)?;
-                path_fds.push(pfd);
-                add_rule(pfd, FS_READ_FILE | FS_WRITE_FILE)?;
-            }
+            let grant_all = |paths: &[CString], allowed: u64| -> io::Result<()> {
+                for path in paths {
+                    let pfd = open_path(path)?;
+                    let added = add_rule(pfd, allowed);
+                    // SAFETY: closing the O_PATH fd opened just above; valid
+                    // whether `landlock_add_rule` succeeded or failed.
+                    unsafe { nix::libc::close(pfd) };
+                    added?;
+                }
+                Ok(())
+            };
+            grant_all(&plan.write_dirs, plan.handled_fs)?;
+            grant_all(&plan.read_dirs, GRANT_READ)?;
+            grant_all(&plan.read_files, GRANT_READ_FILE)?;
+            grant_all(&plan.dev_files, FS_READ_FILE | FS_WRITE_FILE)?;
             restrict(fd)
         })();
-        // SAFETY: closing the fds this function opened; valid regardless of
+        // SAFETY: closing the ruleset fd opened above; valid regardless of
         // the grant loop's outcome.
-        for pfd in path_fds {
-            unsafe { nix::libc::close(pfd) };
-        }
-        // SAFETY: closing the ruleset fd opened above.
         unsafe { nix::libc::close(fd) };
         result
     }
@@ -971,6 +969,161 @@ mod linux {
         // see this code — it is cfg'd out there).
         use super::super::{SANDBOX_MODE_ENV, parse_path_list, utf8_value};
         use super::*;
+
+        /// Fork a child that runs `body` and return its exit code. The body
+        /// runs after fork in a multithreaded test process, so it must use
+        /// only raw syscalls and stack memory (no allocation); symbols used
+        /// after fork are resolved here, in the parent.
+        #[allow(unsafe_code)] // raw fork/waitpid/exit_group in the post-fork test
+        fn in_forked_child(body: impl FnOnce() -> i32) -> i32 {
+            let _ = std::io::Error::last_os_error();
+            let mut limits = nix::libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: plain query/no-op syscalls and an open/close pair;
+            // resolving the symbols before fork keeps the child free of
+            // lazy dynamic-linker work.
+            unsafe {
+                let _ = nix::libc::getrlimit(nix::libc::RLIMIT_NOFILE, &mut limits);
+                let _ = nix::libc::setrlimit(nix::libc::RLIMIT_NOFILE, &limits);
+                let _ = nix::libc::syscall(nix::libc::SYS_getpid);
+                let _ =
+                    nix::libc::prctl(nix::libc::PR_GET_DUMPABLE, 0usize, 0usize, 0usize, 0usize);
+                let fd = nix::libc::open(
+                    b"/dev/null\0".as_ptr().cast::<nix::libc::c_char>(),
+                    nix::libc::O_RDONLY | nix::libc::O_CLOEXEC,
+                );
+                if fd >= 0 {
+                    let _ = nix::libc::close(fd);
+                }
+            }
+            // SAFETY: in the child, only `body` (raw syscalls/stack, no
+            // allocation or locks) and exit_group run after fork.
+            let pid = unsafe { nix::libc::fork() };
+            assert!(pid >= 0, "fork failed: {}", std::io::Error::last_os_error());
+            if pid == 0 {
+                let code = body();
+                // SAFETY: raw exit_group; skips Rust destructors, the
+                // allocator, and atexit handlers after fork.
+                let _ = unsafe {
+                    nix::libc::syscall(nix::libc::SYS_exit_group, code as nix::libc::c_long)
+                };
+                loop {
+                    std::hint::spin_loop();
+                }
+            }
+            let mut status = 0;
+            // SAFETY: waits for the child just forked; `status` is stack.
+            let waited = unsafe { nix::libc::waitpid(pid, &mut status, 0) };
+            assert_eq!(
+                waited,
+                pid,
+                "waitpid failed: {}",
+                std::io::Error::last_os_error()
+            );
+            assert!(
+                nix::libc::WIFEXITED(status),
+                "forked child did not exit normally (status {status})"
+            );
+            nix::libc::WEXITSTATUS(status)
+        }
+
+        /// Child-side setup: drop inherited descriptors above stdio and cap
+        /// `RLIMIT_NOFILE` at 16. Raw syscalls only; 0 means success.
+        #[allow(unsafe_code)] // raw close/getrlimit/setrlimit in the child
+        fn cap_child_fds() -> i32 {
+            for fd in 3..4096 {
+                // SAFETY: closing inherited fds in the forked child only.
+                unsafe { nix::libc::close(fd) };
+            }
+            let mut limits = nix::libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: stack rlimit structs; plain syscalls.
+            unsafe {
+                if nix::libc::getrlimit(nix::libc::RLIMIT_NOFILE, &mut limits) != 0 {
+                    return 10;
+                }
+                limits.rlim_cur = limits.rlim_max.min(16);
+                if nix::libc::setrlimit(nix::libc::RLIMIT_NOFILE, &limits) != 0 {
+                    return 11;
+                }
+            }
+            0
+        }
+
+        /// Build an enforcement plan matching `configure_with` for this
+        /// kernel, granting read-only access to `read_files`.
+        fn read_files_plan(read_files: Vec<CString>) -> Enforcement {
+            let abi = probe_abi().expect("CI Linux kernels ship Landlock");
+            let (net, scoped) = probe_features(abi);
+            Enforcement {
+                handled_fs: handled_fs_for_abi(abi),
+                handled_net: if net {
+                    NET_BIND_TCP | NET_CONNECT_TCP
+                } else {
+                    0
+                },
+                handled_scoped: if scoped {
+                    SCOPE_ABSTRACT_UNIX_SOCKET | (if abi >= 6 { SCOPE_SIGNAL } else { 0 })
+                } else {
+                    0
+                },
+                read_dirs: Vec::new(),
+                read_files,
+                write_dirs: Vec::new(),
+                dev_files: Vec::new(),
+            }
+        }
+
+        /// Open `path` read-only, immediately close it, and return the
+        /// descriptor number (-1 on error): the lowest free descriptor.
+        /// Raw syscalls only; callable in the forked child.
+        #[allow(unsafe_code)] // raw open/close in the forked child
+        fn open_and_close(path: &CString) -> i32 {
+            // SAFETY: `path` is a NUL-terminated CString held by the test.
+            let fd = unsafe {
+                nix::libc::open(path.as_ptr(), nix::libc::O_RDONLY | nix::libc::O_CLOEXEC)
+            };
+            if fd >= 0 {
+                // SAFETY: closing the fd just opened.
+                unsafe { nix::libc::close(fd) };
+            }
+            fd
+        }
+
+        /// Open `path` eight times (keeping the descriptors open) and check
+        /// they occupy a contiguous run starting at `baseline`, then close
+        /// them. Any descriptor leaked by `enforce` leaves a hole and fails
+        /// the check. Raw syscalls and stack memory only.
+        #[allow(unsafe_code)] // raw open/close in the forked child
+        fn fds_are_contiguous_from(path: &CString, baseline: i32) -> bool {
+            let mut opened = [0i32; 8];
+            let mut count = 0usize;
+            let mut ok = true;
+            while count < opened.len() {
+                // SAFETY: `path` is a NUL-terminated CString held by the test.
+                let fd = unsafe {
+                    nix::libc::open(path.as_ptr(), nix::libc::O_RDONLY | nix::libc::O_CLOEXEC)
+                };
+                if fd < 0 {
+                    ok = false;
+                    break;
+                }
+                if fd != baseline + count as i32 {
+                    ok = false;
+                }
+                opened[count] = fd;
+                count += 1;
+            }
+            for &fd in &opened[..count] {
+                // SAFETY: closing the fds just opened.
+                unsafe { nix::libc::close(fd) };
+            }
+            ok
+        }
 
         #[test]
         fn net_mode_knob_defaults_and_garbage() {
@@ -1028,6 +1181,117 @@ mod linux {
             } else {
                 assert!(!scoped);
             }
+        }
+
+        /// Regression for #1608: `enforce` closes each O_PATH fd right after
+        /// `landlock_add_rule` instead of collecting them in a `Vec` (a
+        /// post-fork heap allocation that can deadlock on the allocator
+        /// lock, and that kept every fd open until the end). With
+        /// `RLIMIT_NOFILE` capped at 16 in a forked child, 64 per-path
+        /// descriptors cannot coexist; immediate closing lets all 64 grants
+        /// succeed and leaves the lowest descriptor (3) free. Linux-only.
+        #[test]
+        fn enforce_grants_many_paths_within_a_tight_fd_limit() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let mut files = Vec::new();
+            for i in 0..64 {
+                let path = dir.path().join(format!("granted-{i}"));
+                std::fs::write(&path, b"x").expect("write granted file");
+                files.push(cstr(&path).expect("encode granted path"));
+            }
+            let probe = cstr(&dir.path().join("granted-0")).expect("encode probe path");
+            let plan = read_files_plan(files);
+
+            let code = in_forked_child(|| {
+                let setup = cap_child_fds();
+                if setup != 0 {
+                    return setup;
+                }
+                let baseline = open_and_close(&probe);
+                if baseline < 0 {
+                    return 14;
+                }
+                if enforce(&plan).is_err() {
+                    return 12;
+                }
+                if !fds_are_contiguous_from(&probe, baseline) {
+                    return 13;
+                }
+                0
+            });
+            drop(dir);
+            assert_eq!(code, 0, "enforce failed in forked child (code {code})");
+        }
+
+        /// A failed grant still aborts `enforce` (fail-closed) and closes
+        /// the ruleset fd plus any O_PATH fd opened so far. Linux-only.
+        #[test]
+        fn enforce_missing_path_error_closes_descriptors() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let existing_path = dir.path().join("granted");
+            std::fs::write(&existing_path, b"x").expect("write granted file");
+            let existing = cstr(&existing_path).expect("encode granted path");
+            let missing = cstr(&dir.path().join("missing")).expect("encode missing path");
+            let plan = read_files_plan(vec![existing, missing]);
+            let probe = cstr(&existing_path).expect("encode probe path");
+
+            let code = in_forked_child(|| {
+                let setup = cap_child_fds();
+                if setup != 0 {
+                    return setup;
+                }
+                let baseline = open_and_close(&probe);
+                if baseline < 0 {
+                    return 23;
+                }
+                match enforce(&plan) {
+                    Ok(()) => return 20,
+                    Err(e) if e.raw_os_error() == Some(nix::libc::ENOENT) => {}
+                    Err(_) => return 21,
+                }
+                if !fds_are_contiguous_from(&probe, baseline) {
+                    return 22;
+                }
+                0
+            });
+            drop(dir);
+            assert_eq!(code, 0, "enforce error path leaked state (code {code})");
+        }
+
+        /// A failed `landlock_add_rule` (directory-only bits on a regular
+        /// file → EINVAL) must close the already-opened O_PATH fd and the
+        /// ruleset fd. Linux-only.
+        #[test]
+        fn enforce_add_rule_error_closes_open_descriptors() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let file_path = dir.path().join("not-a-directory");
+            std::fs::write(&file_path, b"x").expect("write probe file");
+            let file = cstr(&file_path).expect("encode probe path");
+            let mut plan = read_files_plan(Vec::new());
+            plan.write_dirs.push(file);
+            let probe = cstr(&file_path).expect("encode probe path");
+
+            let code = in_forked_child(|| {
+                let setup = cap_child_fds();
+                if setup != 0 {
+                    return setup;
+                }
+                let baseline = open_and_close(&probe);
+                if baseline < 0 {
+                    return 33;
+                }
+                match enforce(&plan) {
+                    Ok(()) => return 30,
+                    Err(e) if e.raw_os_error() == Some(nix::libc::EINVAL) => {}
+                    Err(_) => return 31,
+                }
+                if !fds_are_contiguous_from(&probe, baseline) {
+                    return 32;
+                }
+                0
+            });
+            drop(dir);
+            assert_eq!(code, 0, "enforce add_rule error leaked state (code {code})");
         }
 
         #[test]
