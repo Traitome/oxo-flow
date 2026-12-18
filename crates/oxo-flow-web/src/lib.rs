@@ -1,13 +1,13 @@
 // RB-09 (#1133): unsafe code is denied by default. A small, audited set of
 // scoped `#[allow(unsafe_code)]` sites exists only for Linux kernel bindings
 // with no safe API: RLIMIT installation through `Command::pre_exec`
-// (executor.rs); Landlock ABI probing, ruleset construction, and the
-// post-fork restriction hook via raw syscalls (sandbox.rs); and cgroup/uid
-// composition — cgroup setup, uid leasing, and the `pre_exec` migration
-// (cgroup_uid.rs). Each site carries its own `#[allow(unsafe_code)]` plus a
-// SAFETY comment; any new unsafe block anywhere else fails the build. This
-// list names categories, not a fixed count — add a category here when a new
-// binding family lands.
+// (executor.rs); Landlock ABI probing, ruleset construction, the post-fork
+// restriction hook, and its test-only raw fork/waitpid/rlimit/exit_group
+// helpers (sandbox.rs); and cgroup/uid composition — cgroup setup, uid
+// leasing, and the `pre_exec` migration (cgroup_uid.rs). Each site carries
+// its own `#[allow(unsafe_code)]` plus a SAFETY comment; any new unsafe block
+// anywhere else fails the build. This list names categories, not a fixed
+// count — add a category here when a new binding family lands.
 #![deny(unsafe_code)]
 //! oxo-flow-web — Web interface for the oxo-flow pipeline engine.
 //!
