@@ -345,7 +345,11 @@ const WEB_SPAWN_ENV_ALLOWLIST: &[&str] = &[
     "OXO_FLOW_STRICT_PLACEHOLDERS",
     "OXO_FLOW_DISK_TICK_SECS",
     "OXO_FLOW_DISK_HOLD_ROUNDS",
+    // Paired local spawn-watchdog knobs (#685/#872): both must reach a
+    // web-spawned CLI so its watchdog threshold and requeue escalation match
+    // a direct CLI run (#1619).
     "OXO_FLOW_SPAWN_WATCHDOG_SECS",
+    "OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES",
     "OXO_ENV_LOCK_TIMEOUT_SECS",
     // Operator-tuned content-hash cap for the per-rule output manifest
     // (#1426). Forwarding keeps web-spawned runs and retries consistent
@@ -2462,6 +2466,22 @@ mod tests {
         assert!(
             WEB_SPAWN_ENV_ALLOWLIST.contains(&"OXO_FLOW_TAIL_EXCERPT_BYTES"),
             "the web spawn allowlist must forward the inline-excerpt cap"
+        );
+    }
+
+    #[test]
+    fn web_spawn_env_allowlist_forwards_both_watchdog_knobs() {
+        // Issue #1619: the paired local spawn-watchdog knobs (#685/#872) must
+        // resolve identically on a web-spawned CLI run and a direct CLI run —
+        // forwarding only the threshold would leave an operator's tuned
+        // requeue fire count at the default on the web surface.
+        assert!(
+            WEB_SPAWN_ENV_ALLOWLIST.contains(&"OXO_FLOW_SPAWN_WATCHDOG_SECS"),
+            "the web spawn allowlist must forward the watchdog threshold"
+        );
+        assert!(
+            WEB_SPAWN_ENV_ALLOWLIST.contains(&"OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES"),
+            "the web spawn allowlist must forward the watchdog requeue fire count"
         );
     }
 
