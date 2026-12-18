@@ -68,12 +68,28 @@ pub fn group_alive(pgid: i32) -> bool {
     nix::sys::signal::killpg(Pid::from_raw(pgid), None::<nix::sys::signal::Signal>).is_ok()
 }
 
+/// Interpret a `ps -p <pid> -o stat=` result. Shared by the sync and async
+/// probes so their semantics cannot drift: a successful `ps` report
+/// containing the zombie marker means dead; when `ps` cannot be consulted
+/// the caller's liveness verdict stands (fail-safe toward keeping a run
+/// monitored rather than reaping it early).
+fn probe_alive_output(out: io::Result<std::process::Output>) -> bool {
+    match out {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).contains('Z'),
+        _ => true,
+    }
+}
+
 /// Probe whether `pid` still exists (signal 0).
 ///
 /// Zombies answer the probe but are semantically dead, so the state is
 /// double-checked via `ps`; a zombie counts as gone. When `ps` itself
 /// cannot be consulted, the probe result stands (fail-safe toward keeping
 /// a run monitored rather than reaping it early).
+///
+/// Synchronous helper for sync callers and tests; async callers use
+/// [`probe_alive_async`] so the `ps` subprocess never blocks a runtime
+/// worker thread.
 pub fn probe_alive(pid: i32) -> bool {
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
@@ -81,12 +97,35 @@ pub fn probe_alive(pid: i32) -> bool {
     if kill(Pid::from_raw(pid), None).is_err() {
         return false;
     }
-    match std::process::Command::new("ps")
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output();
+    probe_alive_output(out)
+}
+
+/// Non-blocking [`probe_alive`] for async handlers and background tasks:
+/// the signal-0 check is a syscall, and the zombie double-check runs `ps`
+/// through `tokio::process` instead of blocking a tokio worker thread.
+pub async fn probe_alive_async(pid: i32) -> bool {
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+
+    if kill(Pid::from_raw(pid), None).is_err() {
+        return false;
+    }
+    let out = tokio::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "stat="])
         .output()
-    {
-        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).contains('Z'),
-        _ => true,
+        .await;
+    probe_alive_output(out)
+}
+
+/// Interpret a `ps -p <pid> -o args=` result (shared by the sync and async
+/// identity probes). An unavailable `ps` fails closed: identity is unproven.
+fn looks_like_oxo_flow_output(out: io::Result<std::process::Output>, hint: Option<&str>) -> bool {
+    match out {
+        Ok(out) => cmdline_is_oxo_flow(&String::from_utf8_lossy(&out.stdout), hint),
+        Err(_) => false,
     }
 }
 
@@ -101,15 +140,25 @@ pub fn probe_alive(pid: i32) -> bool {
 /// "oxo-flow" — an editor session, `grep -r oxo-flow`, a shell whose cwd
 /// contains the name — must NOT pass the probe; the guard's only job is to
 /// prove the pid belongs to a run the server itself started.
+///
+/// Synchronous helper; async callers use [`looks_like_oxo_flow_async`].
 pub fn looks_like_oxo_flow(pid: i32) -> bool {
     let hint = resolved_binary_hint();
-    match std::process::Command::new("ps")
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output();
+    looks_like_oxo_flow_output(out, hint.as_deref())
+}
+
+/// Non-blocking [`looks_like_oxo_flow`] for async handlers and background
+/// tasks: `ps` runs through `tokio::process`.
+pub async fn looks_like_oxo_flow_async(pid: i32) -> bool {
+    let hint = resolved_binary_hint();
+    let out = tokio::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "args="])
         .output()
-    {
-        Ok(out) => cmdline_is_oxo_flow(&String::from_utf8_lossy(&out.stdout), hint.as_deref()),
-        Err(_) => false,
-    }
+        .await;
+    looks_like_oxo_flow_output(out, hint.as_deref())
 }
 
 /// The resolved CLI path, when it is discriminating enough to match against
@@ -296,15 +345,14 @@ fn is_oxo_flow_token(token: &str) -> bool {
 /// The leader's command line is gone, so every surviving member is scanned:
 /// at least one must look like the CLI or its wrapper.
 ///
-/// `ps -g <pgid>` means something different per platform (user group here,
-/// session-or-group on Linux), so all processes are enumerated and filtered
-/// on the `pgid` column instead — identical output on both.
-pub fn group_looks_like_oxo_flow(pgid: i32) -> bool {
-    let hint = resolved_binary_hint();
-    match std::process::Command::new("ps")
-        .args(["-e", "-o", "pid=,pgid=,args="])
-        .output()
-    {
+/// Interpret a `ps -e -o pid=,pgid=,args=` result (shared by the sync and
+/// async group probes). A failed `ps` fails closed (identity unproven).
+fn group_looks_like_output(
+    out: io::Result<std::process::Output>,
+    pgid: i32,
+    hint: Option<&str>,
+) -> bool {
+    match out {
         Ok(out) if out.status.success() => {
             String::from_utf8_lossy(&out.stdout).lines().any(|line| {
                 // Skip the padded `pid`/`pgid` columns while keeping the
@@ -314,12 +362,35 @@ pub fn group_looks_like_oxo_flow(pgid: i32) -> bool {
                     .split_whitespace()
                     .nth(1)
                     .and_then(|g| g.parse::<i32>().ok());
-                member_pgid == Some(pgid)
-                    && cmdline_is_oxo_flow(after_n_fields(line, 2), hint.as_deref())
+                member_pgid == Some(pgid) && cmdline_is_oxo_flow(after_n_fields(line, 2), hint)
             })
         }
         _ => false,
     }
+}
+
+/// `ps -g <pgid>` means something different per platform (user group here,
+/// session-or-group on Linux), so all processes are enumerated and filtered
+/// on the `pgid` column instead — identical output on both.
+///
+/// Synchronous helper; async callers use [`group_looks_like_oxo_flow_async`].
+pub fn group_looks_like_oxo_flow(pgid: i32) -> bool {
+    let hint = resolved_binary_hint();
+    let out = std::process::Command::new("ps")
+        .args(["-e", "-o", "pid=,pgid=,args="])
+        .output();
+    group_looks_like_output(out, pgid, hint.as_deref())
+}
+
+/// Non-blocking [`group_looks_like_oxo_flow`] for async handlers: `ps` runs
+/// through `tokio::process`.
+pub async fn group_looks_like_oxo_flow_async(pgid: i32) -> bool {
+    let hint = resolved_binary_hint();
+    let out = tokio::process::Command::new("ps")
+        .args(["-e", "-o", "pid=,pgid=,args="])
+        .output()
+        .await;
+    group_looks_like_output(out, pgid, hint.as_deref())
 }
 
 /// The raw remainder of `line` after skipping its first `n` whitespace
@@ -339,6 +410,7 @@ fn after_n_fields(line: &str, n: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use std::os::unix::process::CommandExt;
+    use std::os::unix::process::ExitStatusExt;
     use std::process::{Command, Stdio};
     use std::thread;
     use std::time::Duration;
@@ -352,6 +424,35 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn sleep")
+    }
+
+    /// The executor's wrapper composition (`sh -c <script> sh <exitfile>
+    /// <binary> run …`): its first argv element is `sh`, the binary token
+    /// follows the exit record.
+    fn spawn_wrapper_child(exit_file: &std::path::Path, binary: &str) -> std::process::Child {
+        Command::new("sh")
+            .args(["-c", "f=\"$1\"; shift; sleep 5"])
+            .arg("sh")
+            .arg(exit_file)
+            .arg(binary)
+            .arg("run")
+            .arg("wf.oxoflow")
+            .process_group(0)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn wrapper-shaped child")
+    }
+
+    /// A process whose argv[0] merely mentions `oxo-flow`.
+    fn spawn_forged_mention_child() -> std::process::Child {
+        Command::new("sh")
+            .args(["-c", "exec -a 'grep -r oxo-flow .' sleep 5"])
+            .process_group(0)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn forged-argv child")
     }
 
     #[test]
@@ -603,5 +704,167 @@ mod tests {
             !super::probe_alive(pid),
             "killed-and-reaped child must probe dead"
         );
+    }
+
+    /// The shared verdict parsers preserve the exact sync semantics for the
+    /// edge cases a live child cannot deterministically reproduce: zombie
+    /// status output, missing `ps` (fail-safe for liveness, fail-closed for
+    /// identity), non-zero `ps` exit, and anchored group-member matching.
+    #[test]
+    fn ps_output_verdict_semantics() {
+        fn output(code: i32, stdout: &str) -> std::process::Output {
+            std::process::Output {
+                status: std::process::ExitStatus::from_raw(code),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            }
+        }
+        let missing_ps = || {
+            Err::<std::process::Output, std::io::Error>(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "ps missing",
+            ))
+        };
+
+        // Liveness: live stat is alive, any zombie marker is dead; when ps
+        // cannot be consulted the liveness verdict stands (fail-safe).
+        assert!(super::probe_alive_output(Ok(output(0, "S+\n"))));
+        assert!(!super::probe_alive_output(Ok(output(0, "Z+\n"))));
+        assert!(!super::probe_alive_output(Ok(output(0, "Z\n"))));
+        assert!(super::probe_alive_output(Ok(output(1 << 8, ""))));
+        assert!(super::probe_alive_output(missing_ps()));
+
+        // Identity: anchored cmdline matching; missing ps fails closed.
+        assert!(!super::looks_like_oxo_flow_output(missing_ps(), None));
+        assert!(super::looks_like_oxo_flow_output(
+            Ok(output(0, "/usr/local/bin/oxo-flow run wf\n")),
+            None
+        ));
+        assert!(!super::looks_like_oxo_flow_output(
+            Ok(output(0, "grep -r oxo-flow .\n")),
+            None
+        ));
+
+        // Group: non-zero ps or missing ps fails closed; only a member whose
+        // pgid column matches and whose args pass the identity guard counts.
+        assert!(!super::group_looks_like_output(missing_ps(), 42, None));
+        assert!(!super::group_looks_like_output(
+            Ok(output(1 << 8, "")),
+            42,
+            None
+        ));
+        assert!(super::group_looks_like_output(
+            Ok(output(
+                0,
+                "  101    42 /usr/local/bin/oxo-flow run wf\n  202    43 sleep 5\n"
+            )),
+            42,
+            None
+        ));
+        assert!(!super::group_looks_like_output(
+            Ok(output(0, "  101    42 sleep 5\n")),
+            42,
+            None
+        ));
+    }
+
+    /// The async probe must match the sync probe's definition of alive: live
+    /// children answer alive, killed-and-reaped children answer dead.
+    #[tokio::test]
+    async fn async_probe_alive_tracks_process_lifecycle() {
+        let mut child = spawn_sleep_child();
+        let pid = child.id() as i32;
+        assert!(
+            super::probe_alive_async(pid).await,
+            "live child must probe alive"
+        );
+        super::signal_group(pid, super::SIGKILL).expect("kill");
+        let _ = child.wait();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while super::probe_alive_async(pid).await && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            !super::probe_alive_async(pid).await,
+            "killed-and-reaped child must probe dead"
+        );
+    }
+
+    /// A killed-but-unreaped child is a zombie: signal 0 still succeeds, but
+    /// both the sync and async probes must report it dead (the `ps` stat
+    /// double-check, not ESRCH, is what answers).
+    #[tokio::test]
+    async fn async_and_sync_probe_report_zombie_as_dead() {
+        let mut child = spawn_sleep_child();
+        let pid = child.id() as i32;
+        super::signal_group(pid, super::SIGKILL).expect("kill");
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let sync_dead = !super::probe_alive(pid);
+            let async_dead = !super::probe_alive_async(pid).await;
+            if sync_dead && async_dead {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "killed child (zombie) must probe dead through both probes"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Not waited for yet: the pid still exists and answers signal 0, so
+        // the dead verdict came from the zombie state check.
+        assert!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok(),
+            "an unreaped zombie must still answer kill(pid, 0)"
+        );
+        child.wait().expect("reap zombie");
+    }
+
+    /// Async identity probe keeps the anchored wrapper match and rejects a
+    /// process that merely mentions the CLI name.
+    #[tokio::test]
+    async fn async_looks_like_oxo_flow_preserves_cmdline_semantics() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exit_file = dir.path().join(".exit-code");
+        let mut wrapper = spawn_wrapper_child(&exit_file, "/opt/oxo/bin/oxo-flow");
+        let wrapper_pid = wrapper.id() as i32;
+        let mut forged = spawn_forged_mention_child();
+        let forged_pid = forged.id() as i32;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            super::looks_like_oxo_flow_async(wrapper_pid).await,
+            "the executor wrapper shape must pass the async identity probe"
+        );
+        assert!(
+            !super::looks_like_oxo_flow_async(forged_pid).await,
+            "a substring mention of oxo-flow must not pass the async identity probe"
+        );
+        let _ = super::signal_group(wrapper_pid, super::SIGKILL);
+        let _ = super::signal_group(forged_pid, super::SIGKILL);
+        let _ = wrapper.wait();
+        let _ = forged.wait();
+    }
+
+    /// Async group identity probe scans surviving members like the sync one.
+    #[tokio::test]
+    async fn async_group_identity_scans_surviving_members() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut member =
+            spawn_wrapper_child(&dir.path().join(".exit-code"), "/opt/oxo/bin/oxo-flow");
+        let pgid = member.id() as i32;
+        let mut plain = spawn_sleep_child();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            super::group_looks_like_oxo_flow_async(pgid).await,
+            "a group with an oxo-flow-shaped member must pass"
+        );
+        assert!(
+            !super::group_looks_like_oxo_flow_async(plain.id() as i32).await,
+            "a group of unrelated processes must fail"
+        );
+        let _ = super::signal_group(pgid, super::SIGKILL);
+        let _ = super::signal_group(plain.id() as i32, super::SIGKILL);
+        let _ = member.wait();
+        let _ = plain.wait();
     }
 }

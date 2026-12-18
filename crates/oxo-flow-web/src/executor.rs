@@ -1636,7 +1636,7 @@ pub fn resume_monitoring(run_id: String, pid: i32, workdir: PathBuf, started_at:
                 finalize_run(&run_id, Some(code), &log_path).await;
                 break;
             }
-            if !crate::process_control::probe_alive(pid) {
+            if !crate::process_control::probe_alive_async(pid).await {
                 // Killed without leaving a record (SIGKILL to the group).
                 finalize_run(&run_id, None, &log_path).await;
                 break;
