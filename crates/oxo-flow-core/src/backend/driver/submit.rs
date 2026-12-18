@@ -95,6 +95,7 @@ impl RunState<'_, '_> {
                     // a declared caption from, so the record's caption is
                     // always None here.
                     records.push(JobRecord {
+                        selected_backend: None,
                         resources: None,
                         signal: None,
                         rule: name.clone(),
@@ -219,7 +220,7 @@ impl RunState<'_, '_> {
                                 &path,
                                 sensitive_bindings,
                                 &sensitive_refs,
-                                chunk[0].1.rule.environment.kind(),
+                                chunk[0].1.selected_backend_or_offline(),
                             ));
                             Some(path)
                         } else {
@@ -318,6 +319,7 @@ impl RunState<'_, '_> {
                                 element_id,
                                 InFlight {
                                     rule: c_name.clone(),
+                                    selected_backend: chunk[i].1.selected_backend.clone(),
                                     submitted_at,
                                     array_base: Some(base_id.clone()),
                                     env_file: env_file.clone(),
@@ -451,7 +453,7 @@ impl RunState<'_, '_> {
                                     &path,
                                     sensitive_bindings,
                                     &refs,
-                                    c_sr.rule.environment.kind(),
+                                    c_sr.selected_backend_or_offline(),
                                 ));
                                 Some(path)
                             } else {
@@ -480,6 +482,7 @@ impl RunState<'_, '_> {
                             job_id.clone(),
                             InFlight {
                                 rule: c_name.clone(),
+                                selected_backend: c_sr.selected_backend.clone(),
                                 submitted_at: Utc::now(),
                                 array_base: None,
                                 env_file,

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "cad1553438cef454290b99bd63c97205dc074d232035a51feb8a0cf0e3c58bf9",
+  "schemaSha256": "cf34b9a240821c8081e7dbfb0737568df6b9ed56564d518aa3ef2c936cd12310",
   "contexts": {
     "root": {
       "keys": [
@@ -389,6 +389,11 @@
             "sge",
             "slurm"
           ]
+        },
+        {
+          "key": "environment_prefer",
+          "description": "Operator backend preference list for this cluster profile (issue #1605): when non-empty, only backends named here (or system) are candidates, tried in this order instead of the workflow author's `prefer` list.",
+          "type": "array"
         },
         {
           "key": "extra_args",
@@ -986,6 +991,11 @@
           "key": "pixi",
           "description": "",
           "type": "string"
+        },
+        {
+          "key": "prefer",
+          "description": "Explicit backend priority list (issue #1605): ordered subset of mamba/conda/pixi/docker/singularity/venv/modules/system. Declaring more than one backend without `prefer` is rejected (E026); with `prefer`, the first available candidate wins, and a single backend never falls back.",
+          "type": "array"
         },
         {
           "key": "singularity",

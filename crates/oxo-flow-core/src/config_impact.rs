@@ -372,6 +372,36 @@ fn rule_fingerprint_no_input(
     )
 }
 
+/// Fold the operator backend preference (issue #1605) into a rule
+/// fingerprint: switching `OXO_FLOW_ENV_PREFER` / `[cluster]
+/// environment_prefer` changes the selected backend and candidate order for
+/// every rule that declares an environment, so completed work is invalidated
+/// like any other environment change. A rule without an environment is
+/// unaffected.
+fn with_operator_env_preference(
+    fingerprint: String,
+    rule: &Rule,
+    operator_prefer: Option<&[String]>,
+) -> String {
+    let Some(prefer) = operator_prefer.filter(|p| !p.is_empty()) else {
+        return fingerprint;
+    };
+    if rule.environment.is_empty() {
+        return fingerprint;
+    }
+    let selected = rule.environment.selected_backend_offline(Some(prefer));
+    let candidates = rule.environment.candidate_backends(Some(prefer));
+    let material = format!(
+        "{fingerprint}\u{1}operator_prefer={}\u{1}selected_backend={selected}\u{1}candidates={}",
+        prefer.join(","),
+        candidates.join(","),
+    );
+    format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(material.as_bytes()))
+    )
+}
+
 /// File-content tags, memoized across the rules of one analysis pass.
 ///
 /// A cohort's rule instances share a handful of environment specs and script
@@ -762,6 +792,40 @@ pub fn detect_config_changes_with_replay(
     workdir: Option<&Path>,
     config: Option<&crate::config::WorkflowConfig>,
 ) -> ConfigChangeReport {
+    detect_config_changes_with_replay_and_prefer(
+        checkpoint,
+        rules,
+        dag,
+        current,
+        sensitive_keys,
+        interpreter_map,
+        shell_prelude,
+        base_dir,
+        workdir,
+        config,
+        None,
+    )
+}
+
+/// [`detect_config_changes_with_replay`] with an explicit operator backend
+/// preference list (`OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`,
+/// issue #1605): a change to the preference re-fingerprints every rule that
+/// declares an environment, invalidating completed work exactly like any
+/// other environment change.
+#[allow(clippy::too_many_arguments)]
+pub fn detect_config_changes_with_replay_and_prefer(
+    checkpoint: &mut CheckpointState,
+    rules: &[Rule],
+    dag: &WorkflowDag,
+    current: &HashMap<String, toml::Value>,
+    sensitive_keys: &HashSet<String>,
+    interpreter_map: &HashMap<String, String>,
+    shell_prelude: Option<&str>,
+    base_dir: Option<&Path>,
+    workdir: Option<&Path>,
+    config: Option<&crate::config::WorkflowConfig>,
+    operator_prefer: Option<&[String]>,
+) -> ConfigChangeReport {
     // A checkpoint with neither snapshot nor fingerprints predates config
     // tracking: bootstrap only (no invalidation) — documented one-time window.
     let is_legacy =
@@ -836,15 +900,31 @@ pub fn detect_config_changes_with_replay(
         } else {
             base_dir
         };
-        let fingerprint = rule_fingerprint_impl(
+        let fingerprint = with_operator_env_preference(
+            rule_fingerprint_impl(
+                rule,
+                interpreter_map,
+                shell_prelude,
+                base_dir,
+                Some(&config_vars),
+                script_base,
+                &mut env_tag_cache,
+                true,
+            ),
             rule,
-            interpreter_map,
-            shell_prelude,
-            base_dir,
-            Some(&config_vars),
-            script_base,
-            &mut env_tag_cache,
-            true,
+            operator_prefer,
+        );
+        let no_input_fingerprint = with_operator_env_preference(
+            rule_fingerprint_no_input(
+                rule,
+                interpreter_map,
+                shell_prelude,
+                base_dir,
+                Some(&config_vars),
+                script_base,
+            ),
+            rule,
+            operator_prefer,
         );
         if let Some(stored) = checkpoint.rule_fingerprints.get(&rule.name)
             && *stored != fingerprint
@@ -860,14 +940,7 @@ pub fn detect_config_changes_with_replay(
             // input-excluded fingerprints — those keep invalidating.
             let selection_only = expand_inputs_refs_engine_injected(rule, config)
                 && checkpoint.rule_fingerprints_no_input.get(&rule.name)
-                    == Some(&rule_fingerprint_no_input(
-                        rule,
-                        interpreter_map,
-                        shell_prelude,
-                        base_dir,
-                        Some(&config_vars),
-                        script_base,
-                    ));
+                    == Some(&no_input_fingerprint);
             if selection_only {
                 sample_selection_exempt.push(rule.name.clone());
             } else {
@@ -875,17 +948,7 @@ pub fn detect_config_changes_with_replay(
             }
         }
         current_fingerprints.insert(rule.name.clone(), fingerprint);
-        current_no_input_fingerprints.insert(
-            rule.name.clone(),
-            rule_fingerprint_no_input(
-                rule,
-                interpreter_map,
-                shell_prelude,
-                base_dir,
-                Some(&config_vars),
-                script_base,
-            ),
-        );
+        current_no_input_fingerprints.insert(rule.name.clone(), no_input_fingerprint);
     }
     fingerprint_mismatches.sort();
     sample_selection_exempt.sort();

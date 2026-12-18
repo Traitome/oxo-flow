@@ -598,6 +598,24 @@ pub fn container_image_render(rule: &Rule, command: &str) -> Option<ContainerIma
     })
 }
 
+/// [`container_image_render`] under the run's resolver selection (issue
+/// #1605): an operator preference or `prefer` order that selects a
+/// non-container backend keeps the rule un-renderable even when a
+/// docker/singularity field is also declared.
+pub fn container_image_render_with_resolver(
+    rule: &Rule,
+    command: &str,
+    env_resolver: &EnvironmentResolver,
+) -> Option<ContainerImageRender> {
+    let selected = env_resolver.selected_backend_or_offline(&rule.environment);
+    let image = crate::environment::renderable_container_image_for(&rule.environment, selected)?;
+    Some(ContainerImageRender {
+        kind: image.kind,
+        spec: image.spec,
+        command: command.to_string(),
+    })
+}
+
 /// Options for resolving singularity SIFs on the cluster path (issue #1600).
 #[derive(Debug, Clone, Copy)]
 pub struct SingularitySifOptions<'a> {
@@ -619,8 +637,9 @@ pub struct SingularitySifResolution {
 }
 
 /// Resolve one scheduled rule's singularity environment (issue #1600).
-/// Only acts when `rule.environment.kind() == "singularity"` (backend precedence:
-/// a rule with both docker and singularity set uses docker). A pull URI is
+/// Only acts when the resolver's selected backend is `singularity` (issue
+/// #1605: `prefer` / operator override / host capability decide; a rule with
+/// both docker and singularity set uses whichever is selected). A pull URI is
 /// resolved via `resolve_singularity_target`, pulled (unless `dry_run` or
 /// `allow_pull` is false), and the rule's `shell_cmd` wrapper is rewritten to
 /// the local SIF path. A local SIF path (no `://`) is verified to exist on the
@@ -635,9 +654,11 @@ pub fn resolve_rule_singularity_sif(
     options: SingularitySifOptions<'_>,
     memo: &mut SingularitySifMemo,
 ) -> Result<Option<SingularitySifResolution>> {
+    let selected = env_resolver.selected_backend_or_offline(&scheduled.rule.environment);
     resolve_rule_singularity_sif_with_binary(
         scheduled,
         env_resolver.singularity_binary(),
+        selected,
         options,
         memo,
     )
@@ -648,10 +669,11 @@ pub fn resolve_rule_singularity_sif(
 fn resolve_rule_singularity_sif_with_binary(
     scheduled: &mut ScheduledRule,
     binary: &str,
+    selected_backend: &str,
     options: SingularitySifOptions<'_>,
     memo: &mut SingularitySifMemo,
 ) -> Result<Option<SingularitySifResolution>> {
-    if scheduled.rule.environment.kind() != "singularity" {
+    if selected_backend != "singularity" {
         return Ok(None);
     }
     let Some(spec) = scheduled.rule.environment.singularity.clone() else {
@@ -828,7 +850,7 @@ fn cluster_image_records_with(
                 }
             }
             _ => {
-                let kind = env.kind();
+                let kind = scheduled.selected_backend_or_offline();
                 ClusterImageRecord {
                     // A `system` rule has no wrapper at all; naming it a
                     // fallback would be a false claim about what executed.
@@ -879,12 +901,29 @@ pub struct ScheduledRule {
     /// local container wrapper. `None` keeps the historical wrapper-folded
     /// `shell_cmd`.
     pub container_image: Option<ContainerImageRender>,
+    /// Backend the resolver selected for this instance at plan time
+    /// (issue #1605): `None` when the rule declares no environment.
+    pub selected_backend: Option<String>,
     /// Working directory the command runs in.
     pub workdir: PathBuf,
     /// Instance-level dependencies (DAG edges + resolved `depends_on`).
     pub dependencies: Vec<String>,
     /// `{config.x}`-style bindings for late path expansion.
     pub wildcard_values: HashMap<String, String>,
+}
+
+impl ScheduledRule {
+    /// The backend selected for this instance (issue #1605): the plan
+    /// builder's resolver selection when present, else the offline
+    /// attribution (`prefer` order, legacy dispatch order, or `system` for a
+    /// rule declaring no environment). Used for labels and sensitive-env-file
+    /// routing; the wrapper was built from the same selection.
+    #[must_use]
+    pub fn selected_backend_or_offline(&self) -> &str {
+        self.selected_backend
+            .as_deref()
+            .unwrap_or_else(|| self.rule.environment.selected_backend_offline(None))
+    }
 }
 
 /// The executor-agnostic static plan: topological order, parallel groups,
@@ -1241,15 +1280,27 @@ fn build_rule(
     // the routed reference so docker forwards by name (`-e NAME`) instead of
     // re-expanding the literal on the compute node — the same ordering the
     // local executor uses.
-    let external_mounts = if rule.environment.kind() == "docker" && !sensitive_bindings.is_empty() {
-        Some(crate::environment::external_bind_mounts_for(
-            &cmd,
-            workdir,
-            sensitive_bindings,
-        ))
-    } else {
+    // Issue #1605: selection follows the resolver (`prefer` / operator
+    // override / host capability), never the legacy first-declared field.
+    let selected_backend = if rule.environment.is_empty() {
         None
+    } else {
+        Some(
+            env_resolver
+                .selected_backend_or_offline(&rule.environment)
+                .to_string(),
+        )
     };
+    let external_mounts =
+        if selected_backend.as_deref() == Some("docker") && !sensitive_bindings.is_empty() {
+            Some(crate::environment::external_bind_mounts_for(
+                &cmd,
+                workdir,
+                sensitive_bindings,
+            ))
+        } else {
+            None
+        };
     let cmd = if sensitive_bindings.is_empty() {
         cmd
     } else {
@@ -1280,7 +1331,8 @@ fn build_rule(
     // Issue #1388: keep the wrapper-free command beside the wrapped one, so an
     // image-rendering backend (Kubernetes) can run the environment as the
     // job's own image instead of starting a container runtime inside the job.
-    let container_image = container_image_render(rule, &unwrapped_shell_cmd);
+    let container_image =
+        container_image_render_with_resolver(rule, &unwrapped_shell_cmd, env_resolver);
     let template = config
         .template_of(name)
         .map(str::to_string)
@@ -1291,6 +1343,7 @@ fn build_rule(
         shell_cmd,
         unwrapped_shell_cmd,
         container_image,
+        selected_backend,
         workdir: workdir.to_path_buf(),
         dependencies,
         wildcard_values: rendering_values,
@@ -1636,6 +1689,10 @@ environment = { docker = "busybox:1.36" }
     /// A one-rule plan whose rule declares `environment` (issue #1388
     /// fixtures), built through the canonical TOML/plan path.
     fn environment_plan(environment: &str) -> ScheduledPlan {
+        environment_plan_with(environment, &EnvironmentResolver::new())
+    }
+
+    fn environment_plan_with(environment: &str, resolver: &EnvironmentResolver) -> ScheduledPlan {
         let dir = tempfile::tempdir().unwrap();
         let toml = format!(
             "[workflow]\nname = \"env\"\n[[rules]]\nname = \"align\"\n\
@@ -1652,7 +1709,7 @@ environment = { docker = "busybox:1.36" }
             &config,
             &dag,
             std::path::Path::new("/tmp/wf"),
-            &EnvironmentResolver::new(),
+            resolver,
             &HashMap::new(),
         )
         .unwrap()
@@ -1964,6 +2021,7 @@ environment = { docker = "busybox:1.36" }
             shell_cmd: cmd.to_string(),
             unwrapped_shell_cmd: cmd.to_string(),
             container_image: None,
+            selected_backend: None,
             workdir: std::path::PathBuf::from("/tmp/wf"),
             dependencies: Vec::new(),
             wildcard_values: HashMap::new(),
@@ -2685,15 +2743,22 @@ environment = { docker = "busybox:1.36" }
         assert!(res.is_empty());
         assert_eq!(docker_plan.rules["align"].shell_cmd, before);
 
-        // Both keys set: docker wins by backend precedence, so nothing is
-        // resolved or rewritten for the singularity spec.
-        let mut mixed =
-            environment_plan("docker = \"busybox:1.36\", singularity = \"docker://quay.io/x/y:1\"");
+        // Both keys set: the explicit `prefer` order (docker first) selects
+        // docker, so nothing is resolved or rewritten for the singularity
+        // spec. Pin the operator's view to docker so the assertion does not
+        // depend on which container binary the host happens to have.
+        let docker_first =
+            EnvironmentResolver::new().with_operator_prefer(Some(vec!["docker".to_string()]));
+        let mut mixed = environment_plan_with(
+            "docker = \"busybox:1.36\", singularity = \"docker://quay.io/x/y:1\", \
+             prefer = [\"docker\", \"singularity\"]",
+            &docker_first,
+        );
         let before = mixed.rules["align"].shell_cmd.clone();
         let res = resolve_plan_singularity_sifs(
             &mut mixed,
             &["align".to_string()],
-            &EnvironmentResolver::new(),
+            &docker_first,
             sif_options(&cache, &empty, false, true),
             &mut SingularitySifMemo::default(),
         )
@@ -2776,6 +2841,7 @@ environment = { docker = "busybox:1.36" }
             resolve_rule_singularity_sif_with_binary(
                 scheduled,
                 &fake.display().to_string(),
+                "singularity",
                 sif_options(&cache, &empty, false, true),
                 &mut memo,
             )
@@ -2799,6 +2865,7 @@ environment = { docker = "busybox:1.36" }
             resolve_rule_singularity_sif_with_binary(
                 scheduled2,
                 &fake.display().to_string(),
+                "singularity",
                 sif_options(&cache, &empty, false, true),
                 &mut memo,
             )

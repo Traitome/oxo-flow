@@ -225,6 +225,9 @@ pub struct BackendDriver {
 #[derive(Clone)]
 struct InFlight {
     rule: String,
+    /// Backend the plan selected for this rule (issue #1605), carried onto
+    /// every JobRecord the driver produces for it.
+    selected_backend: Option<String>,
     submitted_at: DateTime<Utc>,
     /// Base array job id for element submissions (`None` = a plain job).
     /// Polling/cancelling targets the base for schedulers that report
@@ -749,6 +752,7 @@ fn return_record_failure(
     e: &OxoFlowError,
 ) -> JobRecord {
     let record = JobRecord {
+        selected_backend: f.selected_backend.clone(),
         resources: None,
         signal: None,
         rule: f.rule.clone(),

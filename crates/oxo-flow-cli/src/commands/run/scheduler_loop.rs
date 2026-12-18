@@ -84,6 +84,7 @@ async fn record_processing_failure(
     tracing::error!(rule = %rule, error = %error, log_message);
     let required = config.get_rule(rule).map(|r| r.required).unwrap_or(true);
     let record = oxo_flow_core::executor::JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: rule.to_string(),
@@ -182,6 +183,7 @@ async fn mark_pre_completed(
     }
     submitted.insert(rule_name.to_string());
     sched.mark_completed(oxo_flow_core::executor::JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: rule_name.to_string(),
@@ -881,6 +883,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 blocked.lock().await.push((rule_name.clone(), dep));
                 submitted.insert(rule_name.clone());
                 sched.mark_completed(oxo_flow_core::executor::JobRecord {
+                    selected_backend: None,
                     resources: None,
                     signal: None,
                     rule: rule_name.clone(),
@@ -1394,6 +1397,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     frs.insert(rule_name.clone());
                 }
                 let record = oxo_flow_core::executor::JobRecord {
+                    selected_backend: None,
                     resources: None,
                     signal: None,
                     rule: rule_name.clone(),

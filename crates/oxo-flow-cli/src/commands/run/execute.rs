@@ -248,8 +248,14 @@ pub(crate) fn build_local_executor_setup(
         }
     }
 
+    // Issue #1605: operator backend preference (`OXO_FLOW_ENV_PREFER` >
+    // `[cluster] environment_prefer`), resolved once for the executor and
+    // the backend pre-flight below.
+    let environment_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
+
     let exec_config = ExecutorConfig {
         max_jobs: jobs,
+        environment_prefer,
         dry_run: false,
         // Issue #427: absolutized — the executor's rule shells run with
         // cwd = workdir, and anchored {input}/{log} rendering assumes a
@@ -496,9 +502,11 @@ pub(crate) async fn local_preflight(
         );
         pending_rule_environments(&preview.plan, config, workflow_dir)
     };
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
     if let Err(e) = validate_pending_backends(
         &pending_envs,
-        &oxo_flow_core::environment::EnvironmentResolver::new(),
+        &oxo_flow_core::environment::EnvironmentResolver::new()
+            .with_operator_prefer(operator_prefer),
     ) {
         progress.finish_and_clear();
         json_summary.emit("failed", &RunCounts::default(), vec![]);

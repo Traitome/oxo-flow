@@ -170,6 +170,7 @@ impl RunState<'_, '_> {
                     Some(&reason),
                 );
                 let record = JobRecord {
+                    selected_backend: f.selected_backend.clone(),
                     resources: None,
                     signal: None,
                     rule: f.rule.clone(),
@@ -251,6 +252,7 @@ impl RunState<'_, '_> {
                     Some(&reason),
                 );
                 interrupted.push(JobRecord {
+                    selected_backend: f.selected_backend.clone(),
                     resources: None,
                     signal: Some(sig.signum),
                     rule: f.rule.clone(),

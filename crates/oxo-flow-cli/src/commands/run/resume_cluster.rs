@@ -535,6 +535,10 @@ fn record_abandoned(
         query.job.backend,
         query.job.job_id
     );
+    let selected_backend = checkpoint
+        .rule_runs
+        .get(&query.rule)
+        .and_then(|r| r.selected_backend.clone());
     checkpoint.record_run(
         &terminal_job_record(
             query,
@@ -544,6 +548,7 @@ fn record_abandoned(
                 "cancelled by `resume --abandon-jobs` ({} job {})",
                 query.job.backend, query.job.job_id
             )),
+            selected_backend,
         ),
         tails,
     );
@@ -571,6 +576,10 @@ fn record_failed(
         query.job.job_id,
         status.label()
     );
+    let selected_backend = checkpoint
+        .rule_runs
+        .get(&query.rule)
+        .and_then(|r| r.selected_backend.clone());
     checkpoint.record_run(
         &terminal_job_record(
             query,
@@ -581,6 +590,7 @@ fn record_failed(
                 query.job.job_id,
                 status.label()
             )),
+            selected_backend,
         ),
         tails,
     );
@@ -689,8 +699,15 @@ async fn adopt_completed(
     // per-process numbers, keep the shared duration (same rule the driver
     // applies when it settles array elements, issue #1132/RB-06).
     let per_element = query.per_element.then_some(record).flatten();
+    // Issue #1605: the RUNNING record written at submit time carries the
+    // selected backend; keep it on the adopted terminal record too.
+    let selected_backend = checkpoint
+        .rule_runs
+        .get(rule)
+        .and_then(|r| r.selected_backend.clone());
     checkpoint.record_run(
         &JobRecord {
+            selected_backend,
             resources: per_element.and_then(|r| r.resources.clone()),
             signal: None,
             rule: rule.to_string(),
@@ -788,8 +805,18 @@ fn record_unadoptable(
     reason: String,
     tails: &TailCapture,
 ) {
+    let selected_backend = checkpoint
+        .rule_runs
+        .get(&query.rule)
+        .and_then(|r| r.selected_backend.clone());
     checkpoint.record_run(
-        &terminal_job_record(query, JobStatus::Failed, None, Some(reason)),
+        &terminal_job_record(
+            query,
+            JobStatus::Failed,
+            None,
+            Some(reason),
+            selected_backend,
+        ),
         tails,
     );
     checkpoint.mark_failed(&query.rule);
@@ -811,8 +838,10 @@ fn terminal_job_record(
     status: JobStatus,
     exit_code: Option<i32>,
     skip_reason: Option<String>,
+    selected_backend: Option<String>,
 ) -> JobRecord {
     JobRecord {
+        selected_backend,
         resources: None,
         signal: None,
         rule: query.rule.clone(),

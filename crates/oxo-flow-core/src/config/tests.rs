@@ -12021,3 +12021,48 @@ fn resource_group_wait_policy_parses_and_rejects_unknown_values() {
         "an unknown wait value must fail to parse, not silently default"
     );
 }
+
+#[test]
+fn cluster_profile_merge_environment_prefer_override_and_fill() {
+    // Issue #1605: `[cluster] environment_prefer` is the operator backend
+    // preference for a profile; override mode replaces the workflow's list,
+    // fill mode supplies it only when the workflow declared none.
+    let toml = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+        profile_mode = "override"
+
+        [cluster]
+        backend = "slurm"
+        environment_prefer = ["conda"]
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    let profile: toml::Value = toml::from_str(
+        r#"
+        [cluster]
+        environment_prefer = ["pixi", "singularity"]
+        "#,
+    )
+    .unwrap();
+    config.merge_profile(&profile).unwrap();
+    assert_eq!(
+        config.cluster.as_ref().expect("cluster").environment_prefer,
+        vec!["pixi".to_string(), "singularity".to_string()]
+    );
+
+    let fill_toml = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+
+        [cluster]
+        backend = "slurm"
+    "#;
+    let mut fill = WorkflowConfig::parse(fill_toml).unwrap();
+    fill.merge_profile(&profile).unwrap();
+    assert_eq!(
+        fill.cluster.as_ref().expect("cluster").environment_prefer,
+        vec!["pixi".to_string(), "singularity".to_string()]
+    );
+}

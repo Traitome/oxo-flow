@@ -199,7 +199,7 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 - **Detection**: Checks for `modulecmd` or `module` on `$PATH`
 - **Resolution**: Parses the module list (comma-separated) from `environment.modules`
 - **Activation**: Initializes the module system (sources `/etc/profile.d/modules.sh` or common Lmod/Modules init scripts), then runs `module load <modules>` before the command. Fails with a clear error if the `module` command is unavailable.
-- **Usage**: Set `environment.modules = ["gcc/11.2", "cuda/11.7"]` in the rule. Modules are used when `environment.modules` is set and no other backend is declared (priority: mamba, conda, pixi, docker, singularity, venv, modules).
+- **Usage**: Set `environment.modules = ["gcc/11.2", "cuda/11.7"]` in the rule. Modules are used only when `environment.modules` is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads.
 - **Site quirks (live-verified)**: the wrap mutates `$PATH` inside the rule's
   shell, so a same-named binary from a user-level tool manager (e.g.
   `~/.pixi/bin`, `~/.local/bin`, a conda base) **shadows** the
@@ -220,7 +220,10 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 
 Every run records a per-rule **environment identity** in its checkpoint
 (`env_lock_identity`), computed entirely offline by the same resolver the
-workflow lock uses:
+workflow lock uses — attributed to the backend selected under the workflow's
+`prefer` order and the operator preference (`OXO_FLOW_ENV_PREFER` >
+`[cluster] environment_prefer`), so switching the selected backend changes
+the environment identity too:
 
 - **container** (`docker`/`singularity`): the resolved image digest
   (`repo@sha256:…`) when the local runtime can report one; otherwise the
@@ -263,9 +266,23 @@ container. See
 
 ## Resolver Order
 
-A rule resolves at most **one** backend, checked in this order:
+A rule resolves to exactly **one** backend (issue #1605).
 
-`mamba` → `conda` → `pixi` → `docker` → `singularity` → `venv`.
+- **One declared backend** is the default and the strictest form: it is
+  selected directly and never falls back to another backend.
+- **Several declared backends** require an explicit `prefer = [...]` order,
+  e.g. `environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml",
+  prefer = ["pixi", "conda"] }`. Candidates are tried in `prefer` order and
+  the first backend usable on the execution host wins. A multi-backend spec
+  without `prefer` is validation error `E026` (also a plan-time gate in
+  `run`/`dry-run`), never silently resolved by source order.
+- **No declared backend** means `system` (the host shell). `system` may also
+  appear as an explicit author fallback in `prefer` and is always usable.
+- **Operator override:** `OXO_FLOW_ENV_PREFER` (comma-separated) wins over
+  `[cluster] environment_prefer`. The override replaces the author's
+  `prefer` and restricts eligibility to declared backends named in it (plus
+  `system` when listed). If it excludes every declared backend, selection
+  fails closed with an actionable diagnostic.
 
 Declaring `modules` alongside any other backend is a hard error rather than a
 silent drop — a container has no module system, so the `module load`s could
@@ -275,7 +292,7 @@ only ever be lost. `modules` is therefore selected only when declared alone.
 
 ## Environment Specification
 
-The `EnvironmentSpec` struct supports one backend per rule:
+The `EnvironmentSpec` struct declares a rule's backend(s):
 
 ```rust
 pub struct EnvironmentSpec {
@@ -292,23 +309,28 @@ pub struct EnvironmentSpec {
     /// GPU passthrough for docker — `--gpus <value>` (e.g. `"all"`);
     /// rejected at validate time unless a docker image is set.
     pub gpus: Option<String>,
+    /// Explicit backend priority order when several backends are declared
+    /// (issue #1605); entries are backend names in try order.
+    pub prefer: Vec<String>,
 }
 ```
 
 In TOML:
 
 ```toml
-# Only one backend per rule — uncomment the one you need:
+# One backend per rule by default — uncomment the one you need:
 environment = { conda = "envs/tools.yaml" }
 # environment = { docker = "biocontainers/bwa:0.7.17" }
 # environment = { venv = ".venv/", venv_requirements = "envs/dev-requirements.txt" }
 # environment = { modules = ["gcc/11.2", "cuda/11.7"] }
+
+# Several backends require an explicit priority order (first usable wins):
+# environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["pixi", "conda"] }
 ```
 
-If multiple non-`modules` backends are specified, the first one found is used
-in this priority order: mamba, conda, pixi, docker, singularity, venv. The
-`system` backend is not declared in `environment`; it is used when a rule
-declares no environment spec.
+A spec declaring several backends without `prefer` fails validation (`E026`).
+The `system` backend is not declared via a field; it is used when a rule
+declares no environment spec, or explicitly as a `prefer` entry.
 
 ---
 

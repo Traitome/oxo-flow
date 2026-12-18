@@ -114,6 +114,40 @@ pub async fn validate_command(
             } else {
                 cfg.metadata_contract_report()
             };
+            // Issue #1605: static environment backend selection per rule.
+            // `validate` has no host-capability context, so this reports the
+            // `prefer` / operator-preference-selected backend an operator
+            // can expect before `dry-run`/`run` probe that host.
+            let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&cfg)?;
+            let env_selections: Vec<(String, String, Vec<String>)> = cfg
+                .rules
+                .iter()
+                .filter_map(|rule| {
+                    let env = cfg.resolve_environment(rule)?;
+                    if env.is_empty() {
+                        return None;
+                    }
+                    let backend = env
+                        .selected_backend_offline(operator_prefer.as_deref())
+                        .to_string();
+                    let candidates = env
+                        .candidate_backends(operator_prefer.as_deref())
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect();
+                    Some((rule.name.clone(), backend, candidates))
+                })
+                .collect();
+            let environments_json: Vec<serde_json::Value> = env_selections
+                .iter()
+                .map(|(rule, backend, candidates)| {
+                    serde_json::json!({
+                        "rule": rule,
+                        "backend": backend,
+                        "candidates": candidates,
+                    })
+                })
+                .collect();
             if cfg.rules.is_empty() {
                 if json {
                     let mut output = serde_json::json!({
@@ -404,6 +438,7 @@ pub async fn validate_command(
                                 "missing_inputs": [],
                                 "metadata": metadata_findings_json(&metadata_report.findings),
                                 "metadata_digest": &cfg.metadata_digest,
+                                "environments": environments_json,
                             });
                             // Issue #1400: inserted ONLY when `max_cost` is
                             // declared, so workflows without it keep their
@@ -450,6 +485,7 @@ pub async fn validate_command(
                     "missing_inputs": missing_inputs,
                     "metadata": metadata_findings_json(&metadata_report.findings),
                     "metadata_digest": &cfg.metadata_digest,
+                    "environments": environments_json,
                 });
                 // Issue #1400: inserted ONLY when `max_cost` is declared, so
                 // workflows without it keep their exact prior bytes.
@@ -477,6 +513,31 @@ pub async fn validate_command(
                         workflow.display(),
                         plural(error_count, "validation error", "validation errors")
                     );
+                }
+
+                // Issue #1605: show the backend each rule would select on
+                // the static selection (prefer order / operator preference);
+                // multi-candidate rules print their full priority order.
+                if !env_selections.is_empty() {
+                    let mut counts: std::collections::BTreeMap<&str, usize> =
+                        std::collections::BTreeMap::new();
+                    for (_, backend, _) in &env_selections {
+                        *counts.entry(backend.as_str()).or_default() += 1;
+                    }
+                    let summary = counts
+                        .iter()
+                        .map(|(backend, count)| format!("{backend}={count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    eprintln!("  environments: {summary}");
+                    for (rule, backend, candidates) in &env_selections {
+                        if candidates.len() > 1 {
+                            eprintln!(
+                                "    {rule}: {backend} (candidates: {})",
+                                candidates.join(", ")
+                            );
+                        }
+                    }
                 }
 
                 for d in &warnings {

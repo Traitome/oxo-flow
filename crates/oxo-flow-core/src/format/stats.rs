@@ -36,7 +36,7 @@ pub fn workflow_stats(config: &WorkflowConfig) -> WorkflowStats {
     let mut script_rules = 0;
 
     for rule in &config.rules {
-        let kind = rule.environment.kind();
+        let kind = rule.environment.selected_backend_offline(None);
         if kind != "system" && !environments.contains(&kind.to_string()) {
             environments.push(kind.to_string());
         }

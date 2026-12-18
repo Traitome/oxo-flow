@@ -626,6 +626,20 @@ The remediation depends on **why** the spec failed:
   located for another reason): the hint is the per-backend install advice
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).
 
+With `environment.prefer = [...]` (issue #1605) the preflight walks the
+rule's candidates in priority order and fails only when **no** allowed
+backend is usable, listing every candidate tried and why; the failure entry
+names `candidates = [...]`. `OXO_FLOW_ENV_PREFER` > `[cluster]
+environment_prefer` replaces the author's order and restricts eligibility
+(the run fails closed when it excludes every declared backend). A
+multi-backend spec without an explicit `prefer` order is rejected at plan
+time as [E026](../reference/glossary.md#diagnostic-codes) before any backend
+probe. The backend that actually wrapped the rule is recorded on its
+checkpoint row (`rule_runs.<rule>.selected_backend`), named by `report`
+(`Selected backend <rule>`), and switching it (author `prefer` change or
+operator override) invalidates completed rules through the rule
+fingerprint, like any other environment change.
+
 This is the run-time safety net. `validate` and `plan`/dry-run preflight
 pixi manifests up front (error
 [E019](../reference/glossary.md#diagnostic-codes)) so the failure surfaces before you

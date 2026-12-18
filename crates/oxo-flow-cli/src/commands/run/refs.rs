@@ -542,6 +542,9 @@ pub(crate) async fn auto_build_references(
     if skip_ref_build || config.references.is_empty() {
         return Ok(());
     }
+    // Issue #1605: reference-build environments obey the operator backend
+    // preference list exactly like rule environments.
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
     let ref_workdir = workdir;
 
     let ref_checkpoint = reference_checkpoint_path(checkpoint_path);
@@ -671,7 +674,8 @@ pub(crate) async fn auto_build_references(
                 && !env.is_empty()
             {
                 let resolver =
-                    oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(env_cache_dir);
+                    oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(env_cache_dir)
+                        .with_operator_prefer(operator_prefer.clone());
                 // Issue #427: file-backed env specs (`conda = "envs/x.yaml"`)
                 // resolve against the workflow directory — the build shell's
                 // cwd is the ref workdir, so a workflow-relative spec would

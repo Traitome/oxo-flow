@@ -222,7 +222,14 @@ pub(crate) async fn reconcile_checkpoint(
         // review M8), so the bounded offline docker probe is not repeated.
         ck.set_env_lock_identity(match verified_lock {
             Some(verified) => verified.env_identity.clone(),
-            None => oxo_flow_core::env_lock::compute_env_lock_identity(config, Some(workflow_abs)),
+            None => {
+                let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
+                oxo_flow_core::env_lock::compute_env_lock_identity_with_prefer(
+                    config,
+                    Some(workflow_abs),
+                    operator_prefer.as_deref(),
+                )
+            }
         });
         // Record the verified workflow-lock digest (issue #1399). `None`
         // when no lock is in effect — the field stays absent from the
@@ -271,7 +278,8 @@ pub(crate) async fn detect_config_changes(
     };
     let (change_report, force_rules, completed_in_run) = {
         let mut ck = checkpoint.lock().await;
-        let report = oxo_flow_core::config_impact::detect_config_changes_with_replay(
+        let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer_lenient(config);
+        let report = oxo_flow_core::config_impact::detect_config_changes_with_replay_and_prefer(
             &mut ck,
             &config.rules,
             dag,
@@ -282,6 +290,7 @@ pub(crate) async fn detect_config_changes(
             Some(workflow_dir),
             Some(run_workdir),
             Some(config),
+            operator_prefer.as_deref(),
         );
         let mut force_rules: std::collections::HashSet<String> =
             report.invalidated.iter().cloned().collect();

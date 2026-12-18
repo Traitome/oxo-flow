@@ -684,6 +684,7 @@ fn checkpoint_json_round_trip() {
 fn checkpoint_record_run_persists_diagnostics() {
     let mut state = CheckpointState::new();
     let record = JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: "call".to_string(),
@@ -735,6 +736,7 @@ fn checkpoint_stderr_excerpt_is_bounded_and_sidecar_holds_the_full_tail() {
     let mut state = CheckpointState::new();
     let long = "x".repeat(DEFAULT_OUTPUT_TAIL_BYTES + 1_000);
     let record = JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: "noisy".to_string(),
@@ -796,6 +798,7 @@ fn checkpoint_stdout_excerpt_is_bounded_and_masking_ready() {
     let mut state = CheckpointState::new();
     let long = "y".repeat(DEFAULT_OUTPUT_TAIL_BYTES + 1_000);
     let record = JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: "verbose".to_string(),
@@ -839,6 +842,7 @@ fn checkpoint_stdout_excerpt_is_bounded_and_masking_ready() {
     let quiet_dir = tempfile::tempdir().unwrap();
     let mut quiet = CheckpointState::new();
     let quiet_record = JobRecord {
+        selected_backend: None,
         resources: None,
         stdout: None,
         stderr: None,
@@ -885,6 +889,7 @@ fn checkpoint_sidecar_refs_round_trip_through_json() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = CheckpointState::new();
     let record = JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: "trim:fastq".to_string(),
@@ -945,6 +950,7 @@ fn checkpoint_excerpt_configurable_small_and_multi_byte() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = CheckpointState::new();
     let record = JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: "unicode".to_string(),

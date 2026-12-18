@@ -36,7 +36,15 @@ pub fn parse_pipeline(
             // and DAG-status paths use — never the raw authored inline value
             // (issue #1220). An unset environment stays `None` so the editor
             // can distinguish "no environment" from "system".
-            environment: config.resolve_environment(r).map(|e| e.kind().to_string()),
+            environment: config.resolve_environment(r).map(|e| {
+                let cluster: &[String] = config
+                    .cluster
+                    .as_ref()
+                    .map(|c| c.environment_prefer.as_slice())
+                    .unwrap_or(&[]);
+                e.selected_backend_offline((!cluster.is_empty()).then_some(cluster))
+                    .to_string()
+            }),
             threads: Some(r.effective_threads()),
         })
         .collect();
@@ -259,19 +267,45 @@ pub fn prepare_pipeline(
         config.rules.len()
     };
 
-    let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new();
-    let setup_cmds: Vec<String> = config
-        .rules
-        .iter()
-        .filter_map(|rule| {
-            config.resolve_environment(rule).and_then(|env_spec| {
-                env_resolver
-                    .setup_command(&env_spec)
-                    .ok()
-                    .map(|cmd| format!("{}: {}", rule.name, cmd))
-            })
-        })
-        .collect();
+    // Issue #1605: honour the operator backend preference with the same
+    // precedence as the CLI (`OXO_FLOW_ENV_PREFER` > `[cluster]
+    // environment_prefer`); the env var is forwarded to spawned runs by the
+    // web spawn allowlist, so server-side and child-side selection agree.
+    let raw_env_prefer = std::env::var("OXO_FLOW_ENV_PREFER").ok();
+    let cluster_prefer: &[String] = config
+        .cluster
+        .as_ref()
+        .map(|c| c.environment_prefer.as_slice())
+        .unwrap_or(&[]);
+    let operator_prefer = oxo_flow_core::rule::resolve_operator_prefer_list(
+        raw_env_prefer.as_deref(),
+        cluster_prefer,
+    )
+    .map_err(|e| {
+        let env_active = raw_env_prefer
+            .as_deref()
+            .map(|raw| !oxo_flow_core::rule::parse_prefer_list(raw).is_empty())
+            .unwrap_or(false);
+        let source = if env_active {
+            "OXO_FLOW_ENV_PREFER"
+        } else {
+            "[cluster] environment_prefer"
+        };
+        format!("{source}: {e}")
+    })?;
+    let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer);
+    // Fail closed (issue #1605): a spec that cannot select a backend is a
+    // workflow defect, not a rule to silently drop from the setup list.
+    let mut setup_cmds: Vec<String> = Vec::new();
+    for rule in &config.rules {
+        if let Some(env_spec) = config.resolve_environment(rule) {
+            let cmd = env_resolver
+                .setup_command(&env_spec)
+                .map_err(|e| format!("environment setup for '{}': {e}", rule.name))?;
+            setup_cmds.push(format!("{}: {}", rule.name, cmd));
+        }
+    }
 
     Ok(PrepareResponse {
         pipeline_id: uuid::Uuid::new_v4().to_string(),
@@ -383,7 +417,16 @@ pub fn dag_json(config: &WorkflowConfig, dag: &WorkflowDag) -> DagJsonResponse {
             // `env_group`-selected backend paints here as it does in the
             // run/dry-run/DAG-status paths.
             let resolved_env = config.resolve_environment(r);
-            let env_str = resolved_env.as_ref().map(|e| e.kind()).unwrap_or("system");
+            let cluster_prefer: &[String] = config
+                .cluster
+                .as_ref()
+                .map(|c| c.environment_prefer.as_slice())
+                .unwrap_or(&[]);
+            let operator_prefer = (!cluster_prefer.is_empty()).then_some(cluster_prefer);
+            let env_str = resolved_env
+                .as_ref()
+                .map(|e| e.selected_backend_offline(operator_prefer))
+                .unwrap_or("system");
             let color = if env_str == "conda" {
                 "#3B82F6"
             } else if env_str == "docker" {

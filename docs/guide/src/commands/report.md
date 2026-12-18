@@ -306,6 +306,14 @@ repository the report also names its HEAD SHA, and each pinned git
 checkout's resolved HEAD SHA at parse time) — comparable across a
 run/resume pair to prove module content did not drift.
 
+Each rule whose checkpoint row records a selected environment backend
+(`rule_runs.<rule>.selected_backend`, issue #1605) also gets a
+`Selected backend <rule>` row naming the backend the resolver actually
+selected at run time (author `prefer` / operator preference + host
+capability). The environment and task-summary sections attribute rules to
+that recorded backend, falling back to the static `prefer`-aware selection
+for rules that have not executed.
+
 ---
 
 ## Clinical Reporting

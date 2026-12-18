@@ -350,14 +350,14 @@ fn environment_annotations(
             "oxoflow.io/environment-kind": image.kind,
             "oxoflow.io/environment-image": image.spec,
         }),
-        None if rule.environment.kind() == "system" => json!({
+        None if rule.environment.selected_backend_offline(None) == "system" => json!({
             "oxoflow.io/environment-render": crate::executor::checkpoint::ClusterImageRecord::SYSTEM,
             "oxoflow.io/environment-kind": "system",
         }),
         None => json!({
             "oxoflow.io/environment-render":
                 crate::executor::checkpoint::ClusterImageRecord::WRAPPER_FALLBACK,
-            "oxoflow.io/environment-kind": rule.environment.kind(),
+            "oxoflow.io/environment-kind": rule.environment.selected_backend_offline(None),
         }),
     }
 }
@@ -367,7 +367,7 @@ fn environment_annotations(
 /// `system` rule declares no environment, so its fallback is the documented
 /// deployment mode, not a degradation — no warning for it.
 fn warn_wrapper_fallback(rule: &Rule) {
-    let kind = rule.environment.kind();
+    let kind = rule.environment.selected_backend_offline(None);
     if kind == "system" {
         return;
     }

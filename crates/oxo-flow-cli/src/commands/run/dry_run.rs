@@ -159,6 +159,16 @@ async fn dry_run_command_inner(
         crate::commands::run_preview::merge_profile(&mut config, profile_name, &workflow_dir)?;
     }
 
+    // Issue #1605: operator backend preference (OXO_FLOW_ENV_PREFER >
+    // [cluster] environment_prefer), resolved after the profile merge
+    // because a profile may set `cluster.environment_prefer`. The preview
+    // attributes every rule to the backend the resolver selects (author
+    // `prefer` order plus this host's capability), never the legacy
+    // first-declared field.
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+    let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer.clone());
+
     // ── [resource_budget] local caps (issue #1080 R2) ────────────────────
     // Preview the same ceilings `run` applies: the workflow budget caps
     // local execution, so the suggested -j and the summary must honor it.
@@ -513,7 +523,10 @@ async fn dry_run_command_inner(
             let Some(rule) = config.get_rule(&entry.name) else {
                 continue;
             };
-            let resolved = rule.environment.resolve_relative_paths(Some(&workflow_dir));
+            let resolved = config
+                .resolve_environment(rule)
+                .unwrap_or_else(|| rule.environment.clone())
+                .resolve_relative_paths(Some(&workflow_dir));
             if let Some(spec) = resolved.pixi
                 && oxo_flow_core::environment::validate_pixi_manifest(&spec).is_err()
             {
@@ -645,7 +658,20 @@ async fn dry_run_command_inner(
         eprintln!("     threads={}", threads);
 
         if !rule.environment.is_empty() {
-            eprintln!("     env={}", rule.environment.kind());
+            // Issue #1605: show the backend the resolver would select.
+            let selected = env_resolver.selected_backend_or_offline(&rule.environment);
+            let candidates = rule
+                .environment
+                .candidate_backends(operator_prefer.as_deref());
+            if candidates.len() > 1 {
+                eprintln!(
+                    "     env={} (candidates: {})",
+                    selected,
+                    candidates.join(", ")
+                );
+            } else {
+                eprintln!("     env={}", selected);
+            }
         }
 
         if let Some(ref mem) = rule.effective_memory() {
@@ -862,13 +888,21 @@ async fn dry_run_command_inner(
             .iter()
             .filter_map(|name| config.get_rule(name))
             .map(|r| {
-                serde_json::json!({
+                let selected = env_resolver.selected_backend_or_offline(&r.environment);
+                let candidates = r.environment.candidate_backends(operator_prefer.as_deref());
+                let mut entry = serde_json::json!({
                     "name": r.name,
                     "threads": r.effective_threads(),
-                    "environment": r.environment.kind(),
+                    "environment": selected,
                     "memory": r.effective_memory(),
                     "checkpoint": r.checkpoint,
-                })
+                });
+                // Additive (issue #1605): the full priority order, present
+                // only when the spec allows more than one candidate.
+                if candidates.len() > 1 {
+                    entry["environment_candidates"] = serde_json::json!(candidates);
+                }
+                entry
             })
             .collect();
 
@@ -971,20 +1005,31 @@ async fn dry_run_command_inner(
                         oxo_flow_core::executor::checkpoint::expand_config_in_path(p, &rule_scope)
                     })
                     .collect();
-                Some(serde_json::json!({
+                let selected_backend =
+                    env_resolver.selected_backend_or_offline(&rule.environment);
+                let env_candidates = rule
+                    .environment
+                    .candidate_backends(operator_prefer.as_deref());
+                let mut entry = serde_json::json!({
                     "name": rule.name,
                     "status": status,
                     "reason": reason,
                     "cascaded_from": cascaded_from,
                     "threads": rule.effective_threads(),
                     "memory": rule.effective_memory(),
-                    "environment": rule.environment.kind(),
+                    "environment": selected_backend,
                     "command": expanded_shell,
                     "inputs": serde_json::to_value(&rule.input).unwrap_or(serde_json::Value::Null),
                     "outputs": serde_json::to_value(&rule.output).unwrap_or(serde_json::Value::Null),
                     "inputs_expanded": inputs_expanded,
                     "outputs_expanded": outputs_expanded,
-                }))
+                });
+                // Additive (issue #1605): the full priority order, present
+                // only when the spec allows more than one candidate.
+                if env_candidates.len() > 1 {
+                    entry["environment_candidates"] = serde_json::json!(env_candidates);
+                }
+                Some(entry)
             })
             .collect();
 

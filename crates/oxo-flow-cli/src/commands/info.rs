@@ -154,13 +154,15 @@ fn derive_meta(
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, m)| m.to_string());
 
-    // Environment backend distribution (system/conda/docker/…).
+    // Environment backend distribution (system/conda/docker/…). Issue
+    // #1605: prefer-aware selection (`prefer` order / operator preference).
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer_lenient(cfg);
     let mut environments: BTreeMap<String, usize> = BTreeMap::new();
     for rule in &cfg.rules {
         let kind = cfg
             .resolve_environment(rule)
             .unwrap_or_default()
-            .kind()
+            .selected_backend_offline(operator_prefer.as_deref())
             .to_string();
         *environments.entry(kind).or_insert(0) += 1;
     }

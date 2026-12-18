@@ -365,6 +365,9 @@ const WEB_SPAWN_ENV_ALLOWLIST: &[&str] = &[
     // an operator's passthrough names reach rule shells on direct CLI runs
     // but silently NOT on web-spawned runs (review of RB-01a, #1241).
     "OXO_FLOW_ENV_PASSTHROUGH",
+    // Operator backend preference (issue #1605): forwarding keeps a
+    // web-spawned run's backend selection identical to a direct CLI run's.
+    "OXO_FLOW_ENV_PREFER",
     // Wildcard relaxation + registry/cloud mirrors (operator-set policy).
     "OXO_FLOW_UNSAFE_WILDCARDS",
     "OXO_REGISTRY_MIRRORS",

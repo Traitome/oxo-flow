@@ -47,6 +47,18 @@ pub(crate) fn build_dag_and_targets(
         );
     }
 
+    // E026 (issue #1605): an environment declaring more than one backend
+    // without an explicit `prefer` order — or a malformed `prefer` list —
+    // must fail at plan time exactly as `validate` reports it, never
+    // silently pick a backend by source order.
+    let backend_findings = oxo_flow_core::format::environment_backend_findings(config);
+    if !backend_findings.is_empty() {
+        anyhow::bail!(
+            "workflow has an ambiguous environment backend specification — fix before running:\n  {}",
+            backend_findings.join("\n  ")
+        );
+    }
+
     // E024 (issue #1463 F1): an engine-reserved placeholder that can never
     // be bound on its surface is a guaranteed execution-time failure. Catch
     // it at plan time like E005 so `run` and `dry-run` cannot disagree with
@@ -163,6 +175,30 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
     if failure.message.contains("declares no dependencies") {
         return "";
     }
+    // Issue #1605: selection-level failures name the remedy themselves —
+    // no install hint applies to a preference that excludes every declared
+    // backend, and a multi-candidate miss needs "install one of these".
+    if failure.message.starts_with("operator backend preference") {
+        return "adjust OXO_FLOW_ENV_PREFER / [cluster] environment_prefer, or declare a backend the preference allows";
+    }
+    if failure.message.starts_with("`prefer = [") {
+        return "add a backend named in `prefer` to the rule's environment, or correct `prefer`";
+    }
+    if failure
+        .message
+        .starts_with("no usable environment backend among [")
+    {
+        return "install at least one of the listed candidate backends or make one available on PATH";
+    }
+    if failure
+        .message
+        .starts_with("environment declares multiple backends")
+    {
+        return "add `prefer = [\"…\"]` naming the backends in priority order, or declare a single backend";
+    }
+    if failure.message.contains("in prefer list") {
+        return "";
+    }
     match failure.kind.as_str() {
         "pixi" => "install pixi (https://pixi.sh) and ensure it is on PATH",
         "mamba" => "install mamba or micromamba and ensure it is on PATH",
@@ -176,6 +212,12 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
 
 /// Primary spec string for an environment, for the failure message.
 pub(crate) fn primary_env_spec(env: &oxo_flow_core::rule::EnvironmentSpec) -> String {
+    // Issue #1605: a priority/fallback spec is identified by its candidate
+    // order, not by the legacy first-declared backend.
+    let candidates = env.candidate_backends(None);
+    if candidates.len() > 1 {
+        return format!("candidates = [{}]", candidates.join(", "));
+    }
     env.mamba
         .as_deref()
         .or(env.conda.as_deref())
@@ -258,11 +300,13 @@ pub(crate) fn pending_rule_environments(
     plan.iter()
         .filter(|entry| !entry.status.is_skip())
         .filter_map(|entry| {
-            config.get_rule(&entry.name).map(|rule| {
-                (
-                    entry.name.clone(),
-                    rule.environment.resolve_relative_paths(Some(workflow_dir)),
-                )
+            config.get_rule(&entry.name).and_then(|rule| {
+                // Issue #1210/#1605: env_group / defaults.environment take
+                // the same precedence here as on the run path.
+                config
+                    .resolve_environment(rule)
+                    .map(|env| env.resolve_relative_paths(Some(workflow_dir)))
+                    .map(|env| (entry.name.clone(), env))
             })
         })
         .filter(|(_, env)| !env.is_empty())

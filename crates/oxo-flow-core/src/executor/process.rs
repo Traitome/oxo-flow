@@ -397,6 +397,12 @@ pub struct JobRecord {
     /// sampler or accounting store ran for this attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<crate::resource_ledger::ResourceUsage>,
+    /// The environment backend actually selected for this rule attempt
+    /// (issue #1605): the first declared/preferred candidate that was usable,
+    /// or the offline-resolved candidate recorded before execution. `None`
+    /// when the rule declares no environment backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_backend: Option<String>,
 }
 
 /// Configuration for the executor.
@@ -524,6 +530,12 @@ pub struct ExecutorConfig {
     /// without requiring the content manifest. Ignored when
     /// `verify_outputs` is false.
     pub trust_mtime: bool,
+    /// Operator backend preference list (issue #1605): an ordered subset of
+    /// environment backends that restricts and orders the candidates of every
+    /// rule environment on this host (see
+    /// [`crate::rule::EnvironmentSpec::candidate_backends`]). `None`/empty
+    /// leaves the workflow author's `prefer` list authoritative.
+    pub environment_prefer: Option<Vec<String>>,
 }
 
 impl Default for ExecutorConfig {
@@ -562,6 +574,7 @@ impl Default for ExecutorConfig {
             strict_placeholders: None,
             verify_outputs: false,
             trust_mtime: false,
+            environment_prefer: None,
         }
     }
 }
@@ -827,6 +840,7 @@ impl LocalExecutor {
                 .clone()
                 .unwrap_or_else(|| config.workdir.join(".oxo-flow").join("env-cache"));
             EnvironmentResolver::with_cache_dir(&cache_dir)
+                .with_operator_prefer(config.environment_prefer.clone())
         };
         let (max_threads, max_memory_mb) = Self::detect_system_resources(&config);
         tracing::debug!(
@@ -891,7 +905,11 @@ impl LocalExecutor {
         }
         let (routed, mut envs) =
             route_sensitive_values_through_env(cmd, &self.config.sensitive_values);
-        if rule.environment.kind() == "singularity" {
+        if self
+            .env_resolver
+            .selected_backend_or_offline(&rule.environment)
+            == "singularity"
+        {
             let prefixed: Vec<(String, String)> = envs
                 .iter()
                 .flat_map(|(name, value)| {
@@ -1170,6 +1188,10 @@ impl LocalExecutor {
         if env_spec.is_empty() {
             return Ok(());
         }
+        // Issue #1605: every label/error/hint/dispatch decision in this
+        // function follows the backend the resolver actually selects, never
+        // the legacy first-declared `kind()`.
+        let selected_backend = self.env_resolver.selected_backend_or_offline(env_spec);
         let key = self.env_resolver.cache_key(env_spec);
         // Issue #1011: a persisted degraded marker means a previous run
         // re-solved this environment after a stale-lock fetch failure.
@@ -1338,7 +1360,7 @@ impl LocalExecutor {
                 .detach_link_for_rebuild(kind, &spec_str, store_base, &key)
             {
                 return Err(OxoFlowError::Environment {
-                    kind: env_spec.kind().to_string(),
+                    kind: selected_backend.to_string(),
                     message: format!(
                         "failed to detach the stale or broken env-store symlink for \
                          '{spec_str}' before rebuilding (refusing to install through a link \
@@ -1373,7 +1395,7 @@ impl LocalExecutor {
                     let now = tokio::time::Instant::now();
                     if now >= setup_deadline {
                         return Err(OxoFlowError::Environment {
-                            kind: env_spec.kind().to_string(),
+                            kind: selected_backend.to_string(),
                             message: format!(
                                 "in-process env setup lock for '{key}' was not released within \
                                  {}s; the holder task may be stuck — restart the run or raise \
@@ -1402,7 +1424,7 @@ impl LocalExecutor {
         // bundle is linked, so their curls die with SSL 77 (live evidence:
         // clindet + enrichment region_enrichment_analysis envs). Export
         // the base conda CA bundle for the setup command when available.
-        let kind = env_spec.kind();
+        let kind = selected_backend;
         let setup_cmd = if kind == "conda" || kind == "mamba" {
             format!(
                 "CB=\"$(dirname \"$(dirname \"$(command -v conda)\")\")/ssl/cacert.pem\"; \
@@ -1548,7 +1570,7 @@ impl LocalExecutor {
                                 }
                             }
                             Err(OxoFlowError::Environment {
-                                kind: env_spec.kind().to_string(),
+                                kind: selected_backend.to_string(),
                                 message:
                                     "environment setup exited 0 but verification failed — the \
                                      environment is broken (a previous interrupted creation \
@@ -1575,7 +1597,7 @@ impl LocalExecutor {
                     return Ok(());
                 }
                 let hint = if self.config.strict_envs
-                    && env_spec.kind() == "pixi"
+                    && selected_backend == "pixi"
                     && crate::executor::pixi_lock_fallback::is_stale_lock_fetch_failure(&stderr)
                 {
                     Some(
@@ -1587,10 +1609,10 @@ impl LocalExecutor {
                             .to_string(),
                     )
                 } else {
-                    Self::env_setup_hint(env_spec.kind(), &stderr)
+                    Self::env_setup_hint(selected_backend, &stderr)
                 };
                 Err(OxoFlowError::Environment {
-                    kind: env_spec.kind().to_string(),
+                    kind: selected_backend.to_string(),
                     message: if let Some(h) = hint {
                         format!("setup failed: {}\nHint: {}", stderr.trim(), h)
                     } else {
@@ -1600,9 +1622,9 @@ impl LocalExecutor {
             }
             Err(e) => {
                 let err_msg = e.to_string();
-                let hint = Self::env_setup_hint(env_spec.kind(), &err_msg);
+                let hint = Self::env_setup_hint(selected_backend, &err_msg);
                 Err(OxoFlowError::Environment {
-                    kind: env_spec.kind().to_string(),
+                    kind: selected_backend.to_string(),
                     message: if let Some(h) = hint {
                         format!("setup command failed: {}\nHint: {}", err_msg, h)
                     } else {
@@ -1642,7 +1664,9 @@ impl LocalExecutor {
         store_kind: Option<super::env_store::StoreKind>,
         store_base: Option<&std::path::Path>,
     ) -> bool {
-        if self.config.strict_envs || env_spec.kind() != "pixi" {
+        if self.config.strict_envs
+            || self.env_resolver.selected_backend_or_offline(env_spec) != "pixi"
+        {
             return false;
         }
         if !crate::executor::pixi_lock_fallback::is_stale_lock_fetch_failure(stderr) {
@@ -1915,7 +1939,8 @@ impl LocalExecutor {
         // path IS a sensitive value is rendered through its variable, so the
         // literal never re-enters the wrapper string / child argv. Other
         // backends ignore the list.
-        let external_mounts = if resolved_env.kind() == "docker" {
+        let selected_backend = self.env_resolver.selected_backend_or_offline(&resolved_env);
+        let external_mounts = if selected_backend == "docker" {
             Some(external_bind_mounts_for(
                 mount_source,
                 &self.config.workdir,
@@ -1934,7 +1959,7 @@ impl LocalExecutor {
             Ok(wrapped) => Ok(match scratch_dir {
                 Some(scratch) => fixup_container_wrapper(
                     &wrapped,
-                    rule.environment.kind(),
+                    selected_backend,
                     &self.config.workdir,
                     scratch,
                 ),
@@ -1949,12 +1974,11 @@ impl LocalExecutor {
                 Ok(command.to_string())
             }
             Err(e) => Err(OxoFlowError::Environment {
-                kind: rule.environment.kind().to_string(),
+                kind: selected_backend.to_string(),
                 message: format!(
                     "rule '{}' declares environment '{}' but the wrapper could not be built \
                      (refusing to run the tool from PATH instead): {e}",
-                    rule.name,
-                    rule.environment.kind()
+                    rule.name, selected_backend
                 ),
             }),
         }?;
@@ -2433,6 +2457,11 @@ impl LocalExecutor {
         let timeout = self.get_timeout(rule);
 
         let mut record = JobRecord {
+            selected_backend: (!rule.environment.is_empty()).then(|| {
+                self.env_resolver
+                    .selected_backend_or_offline(&rule.environment)
+                    .to_string()
+            }),
             resources: None,
             signal: None,
             rule: rule.name.clone(),
@@ -4055,6 +4084,7 @@ impl LocalExecutor {
                 }
 
                 JobRecord {
+                    selected_backend: None,
                     resources: None,
                     signal: None,
                     rule: rule.name.clone(),

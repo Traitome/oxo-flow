@@ -3,6 +3,7 @@ use crate::executor::process::JobRecord;
 
 fn noisy_record(rule: &str, stdout: Option<String>, stderr: Option<String>) -> JobRecord {
     JobRecord {
+        selected_backend: None,
         resources: None,
         signal: None,
         rule: rule.to_string(),

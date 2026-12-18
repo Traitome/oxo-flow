@@ -386,8 +386,16 @@ for CI scripts and tooling that today grep the colored text:
 ```
 
 `status` ∈ `run | skip | rerun` matches the stderr bracket prefix;
-`reason` carries the status text. The human stderr output is unchanged
-by `--json`. `inputs`/`outputs` carry the declared patterns as written;
+`reason` carries the status text. `environment` names the backend the
+resolver selects on this host for the rule's effective environment —
+following the author's `prefer` order, the operator preference
+(`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`), and host
+capability (issue #1605) — never the legacy first-declared field. When the
+spec allows more than one candidate, the plan entry (and the corresponding
+`rules` array entry) also carries `environment_candidates` with the full
+priority order, and the human listing renders
+`env=<selected> (candidates: …)`. The human stderr output is otherwise
+unchanged by `--json`. `inputs`/`outputs` carry the declared patterns as written;
 `inputs_expanded`/`outputs_expanded` are the exact per-instance paths
 the engine will touch — `{config.x}` values **and** the instance's own
 fan-out bindings (`[[sample_groups]]`/`[[pairs]]` metadata columns,
@@ -405,7 +413,10 @@ With `--json`, stdout is always exactly **one** JSON document, success or
 failure, once argument parsing succeeds. **Exception:** a clap-level parse
 error (unknown option/subcommand, missing required argument) exits `2` with
 clap's stderr diagnostics and **no** JSON document on stdout — there is no
-parsed command to report. When dry-run fails before the plan can be built
+parsed command to report. An ambiguous multi-backend environment without `prefer` (E026) or a
+malformed `prefer` list fails even earlier as a plan-time gate (the same
+check `validate` reports), with no plan built. When dry-run fails before the
+plan can be built
 (unreadable workflow, TOML parse error, invalid `--arg` override, …) that
 document is the shared failure envelope and the command exits 1:
 

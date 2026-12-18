@@ -19,7 +19,83 @@ fn environment_field_value(env: &EnvironmentSpec, field: &str) -> String {
     value.unwrap_or_default().to_string()
 }
 
+/// E026 + invalid `prefer` diagnostics for one environment spec
+/// (issue #1605). `rule` is the rule/env-group/defaults label the
+/// diagnostic attaches to.
+fn check_prefer_and_backend_ambiguity(
+    env: &EnvironmentSpec,
+    rule: Option<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if let Err(err) = env.validate_prefer() {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            message: err.to_string(),
+            rule: rule.map(str::to_string),
+            code: "E026".to_string(),
+            suggestion: err.suggestion(),
+            coercion_rule: None,
+        });
+    }
+    if let Some((message, suggestion)) = env.backend_conflict_message() {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            message,
+            rule: rule.map(str::to_string),
+            code: "E026".to_string(),
+            suggestion: Some(suggestion),
+            coercion_rule: None,
+        });
+    }
+}
+
+/// Workflow-level E026 pass: `env_groups` and `defaults.environment` are
+/// shared `EnvironmentSpec`s that rules inherit, so an ambiguous spec there
+/// must fail validation even if no rule happens to reference it yet.
+pub(super) fn check_environment_backend_ambiguity(
+    config: &crate::config::WorkflowConfig,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut groups: Vec<(&String, &EnvironmentSpec)> = config.env_groups.iter().collect();
+    groups.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, env) in groups {
+        check_prefer_and_backend_ambiguity(env, Some(name), diagnostics);
+    }
+    if let Some(env) = config.defaults.environment.as_ref() {
+        check_prefer_and_backend_ambiguity(env, Some("defaults.environment"), diagnostics);
+    }
+}
+
+/// Plan-time E026 gate shared by `run` and `dry-run` (issue #1605): the
+/// ambiguous-backend / invalid-`prefer` checks `validate` emits as E026
+/// diagnostics, rendered as one-line actionable findings. Empty means every
+/// rule's environment resolves to an unambiguous backend order. `config` is
+/// expected post-`apply_defaults`, so inherited `env_group` / `[defaults]`
+/// environments are checked on each rule too.
+pub fn environment_backend_findings(config: &crate::config::WorkflowConfig) -> Vec<String> {
+    let mut diagnostics = Vec::new();
+    check_environment_backend_ambiguity(config, &mut diagnostics);
+    for rule in &config.rules {
+        check_prefer_and_backend_ambiguity(&rule.environment, Some(&rule.name), &mut diagnostics);
+    }
+    diagnostics
+        .into_iter()
+        .map(|d| {
+            let subject = d.rule.as_deref().unwrap_or("workflow");
+            match d.suggestion {
+                Some(s) => format!("[{}] {subject}: {} ({s})", d.code, d.message),
+                None => format!("[{}] {subject}: {}", d.code, d.message),
+            }
+        })
+        .collect()
+}
+
 pub(super) fn check_environment_shell_safety(rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
+    // E026: explicit backend order (issue #1605). A spec declaring more
+    // than one runnable backend without a non-empty `prefer` must fail
+    // validation instead of silently picking one by source order; invalid
+    // or duplicate `prefer` entries are rejected too.
+    check_prefer_and_backend_ambiguity(&rule.environment, Some(&rule.name), diagnostics);
     // E016: shell-unsafe characters in the environment spec. Every
     // environment field is interpolated into a rendered shell line, so
     // a metacharacter in e.g. `environment.docker` would execute on

@@ -114,14 +114,14 @@ fn backend_rows(resolver: &oxo_flow_core::environment::EnvironmentResolver) -> V
 }
 
 /// Resolve the per-rule environment rows for `env list --json` (issue #1336).
-fn list_rule_rows(config: &WorkflowConfig) -> Vec<EnvRuleJson> {
+fn list_rule_rows(config: &WorkflowConfig, operator_prefer: Option<&[String]>) -> Vec<EnvRuleJson> {
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
     for rule in &config.rules {
         // Share the resolver `run` uses ([defaults] environment, [env_groups],
         // then the rule's own spec) — same resolution as the text path.
         let env = resolved_rule_environment(config, rule);
-        let kind = env.kind().to_string();
+        let kind = env.selected_backend_offline(operator_prefer).to_string();
         if seen.insert(format!("{}:{kind}", rule.name)) {
             rows.push(EnvRuleJson {
                 name: rule.name.clone(),
@@ -141,12 +141,14 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
             Some(wf_path) => {
                 let config = WorkflowConfig::from_file(&wf_path)
                     .with_context(|| format!("failed to parse {}", wf_path.display()))?;
+                let operator_prefer =
+                    crate::commands::env_prefer::resolve_operator_prefer(&config)?;
                 if json {
                     let doc = EnvListJson {
                         command: "env list",
                         workflow: Some(wf_path.display().to_string()),
                         backends: Vec::new(),
-                        rules: list_rule_rows(&config),
+                        rules: list_rule_rows(&config, operator_prefer.as_deref()),
                     };
                     doc.emit();
                     return Ok(());
@@ -164,7 +166,9 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                     // as `system` while the run bootstrapped conda
                     // (journey-power P1).
                     let env = resolved_rule_environment(&config, rule);
-                    let kind = env.kind().to_string();
+                    let kind = env
+                        .selected_backend_offline(operator_prefer.as_deref())
+                        .to_string();
                     if seen.insert(format!("{}:{kind}", rule.name)) {
                         eprintln!("  {} {} [{}]", "✓".green(), rule.name, kind);
                     }
@@ -209,6 +213,12 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                     // Validate each rule's declared environment in the workflow.
                     let config = WorkflowConfig::from_file(&wf_path)
                         .with_context(|| format!("failed to parse {}", wf_path.display()))?;
+                    // Issue #1605: `env check` resolves backends the way a run
+                    // would, including the operator preference list.
+                    let operator_prefer =
+                        crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+                    let resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+                        .with_operator_prefer(operator_prefer.clone());
 
                     // A rule's `pixi = "envs/pixi.toml"` is resolved relative
                     // to the WORKFLOW (that is what the engine's error message
@@ -228,26 +238,34 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                         let spec = resolved.resolve_relative_paths(Some(workflow_dir));
                         match resolver.validate_spec(&spec) {
                             Ok(()) => {
+                                // The backend actually selected on this host
+                                // (issue #1605), not the legacy first-declared
+                                // one — `prefer` and the operator list reorder
+                                // the candidates.
+                                let selected = resolver
+                                    .select_backend(&spec)
+                                    .unwrap_or_else(|_| {
+                                        resolved
+                                            .selected_backend_offline(operator_prefer.as_deref())
+                                    })
+                                    .to_string();
                                 rows.push(EnvRuleJson {
                                     name: rule.name.clone(),
-                                    backend: resolved.kind().to_string(),
+                                    backend: selected.clone(),
                                     ok: Some(true),
                                     error: None,
                                 });
                                 if !json {
-                                    eprintln!(
-                                        "  {} {} ({})",
-                                        "✓".green(),
-                                        rule.name,
-                                        resolved.kind()
-                                    );
+                                    eprintln!("  {} {} ({})", "✓".green(), rule.name, selected);
                                 }
                             }
                             Err(e) => {
                                 all_ok = false;
                                 rows.push(EnvRuleJson {
                                     name: rule.name.clone(),
-                                    backend: resolved.kind().to_string(),
+                                    backend: resolved
+                                        .selected_backend_offline(operator_prefer.as_deref())
+                                        .to_string(),
                                     ok: Some(false),
                                     error: Some(e.to_string()),
                                 });

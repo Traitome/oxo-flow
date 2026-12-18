@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::config::WorkflowConfig;
-use crate::env_lock::compute_env_lock_identity;
+use crate::env_lock::compute_env_lock_identity_with_prefer;
 use crate::executor::checkpoint::compute_workflow_resolved_hash;
 
 use super::document::{LockedInclude, LockedRule, LockedScript};
@@ -47,6 +47,21 @@ impl LockState {
         workflow_path: Option<&Path>,
         workflow_content_sha256: &str,
     ) -> Self {
+        Self::observe_with_prefer(config, workflow_path, workflow_content_sha256, None)
+    }
+
+    /// [`Self::observe`] with an explicit operator backend preference list
+    /// (`OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`, issue #1605):
+    /// the per-rule environment identity is attributed to the backend that
+    /// selection resolves under `operator_prefer`, so changing the operator
+    /// preference invalidates a lock generated under another backend.
+    #[must_use]
+    pub fn observe_with_prefer(
+        config: &WorkflowConfig,
+        workflow_path: Option<&Path>,
+        workflow_content_sha256: &str,
+        operator_prefer: Option<&[String]>,
+    ) -> Self {
         let config_snapshot = crate::config_impact::canonical_config_snapshot(config);
         let resolved_hash = compute_workflow_resolved_hash(
             workflow_content_sha256,
@@ -71,7 +86,8 @@ impl LockState {
                 }
             })
             .collect();
-        let env_identity = compute_env_lock_identity(config, workflow_path);
+        let env_identity =
+            compute_env_lock_identity_with_prefer(config, workflow_path, operator_prefer);
         let software =
             crate::software_versions::collect_software_versions(config, None, workflow_path);
         // Declared software per rule, shaped for canonical comparison. The

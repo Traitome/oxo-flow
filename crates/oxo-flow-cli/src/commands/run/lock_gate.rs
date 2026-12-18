@@ -76,7 +76,13 @@ pub(crate) fn enforce_workflow_lock(
                 workflow_abs.display()
             )
         })?;
-    let state = LockState::observe(config, Some(&workflow_abs), &content_hash);
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
+    let state = LockState::observe_with_prefer(
+        config,
+        Some(&workflow_abs),
+        &content_hash,
+        operator_prefer.as_deref(),
+    );
     let verification = verify_lock(&lock, &state);
     if verification.ok() {
         diagnostic_narrate(

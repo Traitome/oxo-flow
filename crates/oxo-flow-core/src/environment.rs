@@ -1002,12 +1002,23 @@ pub struct ContainerImageSpec {
 /// Not renderable: a local SIF path, any non-`docker://` singularity URI, and
 /// every other backend (conda/mamba/pixi/venv/system/modules) — materializing
 /// a conda environment into an image needs an explicit bake step, which is out
-/// of scope. The environment's primary [`EnvironmentSpec::kind`] decides, so a
-/// rule that declares several backends resolves the same one the local
-/// executor would wrap.
+/// of scope. The selected backend (issue #1605: `prefer` order, then the
+/// legacy dispatch order) decides, so a rule that declares several backends
+/// resolves the same one the local executor would wrap.
 #[must_use]
 pub fn renderable_container_image(env_spec: &EnvironmentSpec) -> Option<ContainerImageSpec> {
-    match env_spec.kind() {
+    renderable_container_image_for(env_spec, env_spec.selected_backend_offline(None))
+}
+
+/// [`renderable_container_image`] for an explicit selected backend — the
+/// resolver's `selected_backend_or_offline` when an operator preference or
+/// host capability is in play (issue #1605).
+#[must_use]
+pub fn renderable_container_image_for(
+    env_spec: &EnvironmentSpec,
+    selected_backend: &str,
+) -> Option<ContainerImageSpec> {
+    match selected_backend {
         "docker" => env_spec.docker.as_deref().map(|spec| ContainerImageSpec {
             kind: "docker",
             spec: spec.to_string(),
@@ -1048,6 +1059,25 @@ pub(crate) fn dir_glob_input_pattern(pattern: &str) -> bool {
 /// (a container has no module system, and conda/mamba/pixi ignore module
 /// environment), so fail loudly instead.
 fn ensure_no_backend_conflict(env_spec: &EnvironmentSpec) -> Result<()> {
+    // Issue #1605: an invalid/duplicate `prefer` list or a spec declaring
+    // more than one runnable backend without an explicit `prefer` order must
+    // fail at every resolver entry point. `validate` reports these as E026;
+    // the resolver failing closed here means a caller that skips `validate`
+    // (run, dry-run, cluster submit, web admission) can never silently pick
+    // one backend by source order.
+    let kind = env_spec.selected_backend_offline(None);
+    if let Err(err) = env_spec.validate_prefer() {
+        return Err(OxoFlowError::Environment {
+            kind: kind.to_string(),
+            message: err.to_string(),
+        });
+    }
+    if let Some((message, _suggestion)) = env_spec.backend_conflict_message() {
+        return Err(OxoFlowError::Environment {
+            kind: kind.to_string(),
+            message,
+        });
+    }
     if env_spec.modules.is_empty() {
         return Ok(());
     }
@@ -2756,6 +2786,17 @@ pub struct EnvironmentResolver {
     /// [`EnvironmentCache`] type — persistence is identical, only the entry
     /// semantics differ (see [`Self::pixi_mark_degraded`]).
     pixi_degraded: std::sync::Mutex<EnvironmentCache>,
+    /// Operator-level backend preference (issue #1605): a host/cluster
+    /// profile or `OXO_FLOW_ENV_PREFER` list that replaces a workflow's
+    /// `environment.prefer` and restricts eligibility to the listed backends.
+    /// `None` (the default) leaves selection entirely to the workflow.
+    operator_prefer: Option<Vec<String>>,
+    /// Per-resolver cache of backend availability probes (issue #1605):
+    /// `select_backend` runs on every rule's wrap/cache-key/setup path and
+    /// each probe spawns a `--version` subprocess. Probing once per backend
+    /// per resolver keeps a 1,000-rule workflow from spawning thousands of
+    /// processes.
+    availability: std::sync::Mutex<HashMap<&'static str, bool>>,
 }
 
 impl Default for EnvironmentResolver {
@@ -2798,7 +2839,140 @@ impl EnvironmentResolver {
             setup_locks: std::sync::Mutex::new(HashMap::new()),
             setup_origins: std::sync::Mutex::new(HashMap::new()),
             setup_started: std::sync::Mutex::new(HashMap::new()),
+            operator_prefer: None,
+            availability: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Apply an operator-level backend preference (issue #1605): a non-empty
+    /// list replaces any workflow `environment.prefer` and restricts
+    /// eligibility to the listed backends (`system` always stays eligible).
+    /// `None` or an empty list leaves selection to the workflow.
+    pub fn with_operator_prefer(mut self, prefer: Option<Vec<String>>) -> Self {
+        self.operator_prefer = prefer.filter(|p| !p.is_empty());
+        self
+    }
+
+    /// The operator-level preference currently applied to this resolver.
+    pub fn operator_prefer(&self) -> Option<&[String]> {
+        self.operator_prefer.as_deref()
+    }
+
+    /// Whether `backend` is usable on this host. `system` is always usable.
+    /// Probed at most once per backend per resolver (issue #1605).
+    fn backend_available(&self, backend: &str) -> bool {
+        if backend == "system" {
+            return true;
+        }
+        if let Ok(cache) = self.availability.lock()
+            && let Some(&cached) = cache.get(backend)
+        {
+            return cached;
+        }
+        let available = match backend {
+            "mamba" => self.mamba.is_available(),
+            "conda" => self.conda.is_available(),
+            "pixi" => self.pixi.is_available(),
+            "docker" => self.docker.is_available(),
+            "singularity" => self.singularity.is_available(),
+            "venv" => self.venv.is_available(),
+            "modules" => self.modules.is_available(),
+            _ => false,
+        };
+        if let Some(key) = crate::rule::EnvironmentSpec::BACKEND_NAMES
+            .iter()
+            .find(|b| **b == backend)
+            && let Ok(mut cache) = self.availability.lock()
+        {
+            cache.insert(key, available);
+        }
+        available
+    }
+
+    /// The operator-facing reason a candidate backend was rejected.
+    fn backend_unavailable_reason(&self, backend: &str) -> String {
+        match backend {
+            "mamba" => "neither mamba nor micromamba is installed or in PATH".to_string(),
+            "conda" => "conda is not installed or not in PATH".to_string(),
+            "pixi" => "pixi is not installed or not in PATH".to_string(),
+            "docker" => "docker is not installed or not in PATH".to_string(),
+            "singularity" => "singularity/apptainer is not installed or not in PATH".to_string(),
+            "venv" => {
+                "python3 venv support is missing (install python3-venv / ensurepip)".to_string()
+            }
+            "modules" => {
+                "environment modules (modulecmd) is not installed or not in PATH".to_string()
+            }
+            _ => format!("unknown environment backend {backend:?}"),
+        }
+    }
+
+    /// The backend this host attributes `env_spec` to: the first usable
+    /// candidate under [`Self::select_backend`], or — when every candidate
+    /// is unusable — the offline attribution (issue #1605). Callers use this
+    /// for labelling and command shaping; the fail-closed gate is
+    /// [`Self::select_backend`].
+    #[must_use]
+    pub fn selected_backend_or_offline(&self, env_spec: &EnvironmentSpec) -> &'static str {
+        self.select_backend(env_spec)
+            .unwrap_or_else(|_| env_spec.selected_backend_offline(self.operator_prefer.as_deref()))
+    }
+
+    /// Select the backend this host will run for `env_spec` (issue #1605).
+    ///
+    /// Walks `env_spec.candidate_backends(operator_prefer)` in priority order
+    /// and returns the first candidate usable on this host. A single-backend
+    /// spec never falls back; only an author `prefer` list or an operator
+    /// override that names several backends allows trying the next one. Fails
+    /// closed when no candidate is usable, listing every candidate tried and
+    /// why it was rejected.
+    pub fn select_backend(&self, env_spec: &EnvironmentSpec) -> Result<&'static str> {
+        ensure_no_backend_conflict(env_spec)?;
+        let candidates = env_spec.candidate_backends(self.operator_prefer.as_deref());
+        if candidates.is_empty() {
+            let declared = env_spec.declared_backends();
+            let declared_list = if declared.is_empty() {
+                "none (system)".to_string()
+            } else {
+                declared.join(", ")
+            };
+            let message = match self.operator_prefer.as_deref() {
+                Some(over) => format!(
+                    "operator backend preference [{}] excludes every backend this rule declares \
+                     ({declared_list}) — no backend was selected",
+                    over.join(", ")
+                ),
+                None => format!(
+                    "`prefer = [{}]` names no backend this rule declares ({declared_list}) — no \
+                     backend was selected",
+                    env_spec.prefer.join(", ")
+                ),
+            };
+            return Err(OxoFlowError::Environment {
+                kind: env_spec
+                    .selected_backend_offline(self.operator_prefer.as_deref())
+                    .to_string(),
+                message,
+            });
+        }
+        let mut rejected: Vec<String> = Vec::new();
+        for candidate in &candidates {
+            if self.backend_available(candidate) {
+                return Ok(candidate);
+            }
+            rejected.push(format!(
+                "{candidate}: {}",
+                self.backend_unavailable_reason(candidate)
+            ));
+        }
+        Err(OxoFlowError::Environment {
+            kind: candidates[0].to_string(),
+            message: format!(
+                "no usable environment backend among [{}]: {}",
+                candidates.join(", "),
+                rejected.join("; ")
+            ),
+        })
     }
 
     /// The singularity binary this resolver would invoke (`apptainer` when
@@ -2901,53 +3075,69 @@ impl EnvironmentResolver {
         external_mounts: Option<&[ExternalBindMount]>,
     ) -> Result<String> {
         ensure_no_backend_conflict(env_spec)?;
-        if let Some(ref mamba) = env_spec.mamba {
-            return self.mamba.wrap_command_with_opts(
-                command,
-                mamba,
-                env_spec.mamba_prefix.as_deref(),
-            );
-        }
-        if let Some(ref conda) = env_spec.conda {
-            return self.conda.wrap_command_with_opts(
-                command,
-                conda,
-                env_spec.conda_prefix.as_deref(),
-            );
-        }
-        if let Some(ref pixi) = env_spec.pixi {
-            // Issue #1011: a degraded environment (stale-lock fallback)
-            // wraps with `--as-is` — the committed lock was restored
-            // byte-identical and re-validating it would fail on the
-            // vanished upstream build.
-            if self.pixi_degraded_contains(&self.pixi.cache_key(pixi)) {
-                return self.pixi.wrap_shell(command, pixi, true);
+        let backend = self.selected_backend_or_offline(env_spec);
+        match backend {
+            "mamba" => {
+                if let Some(ref mamba) = env_spec.mamba {
+                    return self.mamba.wrap_command_with_opts(
+                        command,
+                        mamba,
+                        env_spec.mamba_prefix.as_deref(),
+                    );
+                }
             }
-            return self.pixi.wrap_command(command, pixi, resources, workdir);
-        }
-        if let Some(ref docker) = env_spec.docker {
-            return self.docker.wrap_command_with_gpus_and_mounts(
-                command,
-                docker,
-                resources,
-                workdir,
-                env_spec.gpus.as_deref(),
-                external_mounts,
-            );
-        }
-        if let Some(ref singularity) = env_spec.singularity {
-            return self
-                .singularity
-                .wrap_command(command, singularity, resources, workdir);
-        }
-        if let Some(ref venv) = env_spec.venv {
-            return self.venv.wrap_command(command, venv, resources, workdir);
-        }
-        if !env_spec.modules.is_empty() {
-            let spec = env_spec.modules.join(",");
-            return self
-                .modules
-                .wrap_command(command, &spec, resources, workdir);
+            "conda" => {
+                if let Some(ref conda) = env_spec.conda {
+                    return self.conda.wrap_command_with_opts(
+                        command,
+                        conda,
+                        env_spec.conda_prefix.as_deref(),
+                    );
+                }
+            }
+            "pixi" => {
+                if let Some(ref pixi) = env_spec.pixi {
+                    // Issue #1011: a degraded environment (stale-lock fallback)
+                    // wraps with `--as-is` — the committed lock was restored
+                    // byte-identical and re-validating it would fail on the
+                    // vanished upstream build.
+                    if self.pixi_degraded_contains(&self.pixi.cache_key(pixi)) {
+                        return self.pixi.wrap_shell(command, pixi, true);
+                    }
+                    return self.pixi.wrap_command(command, pixi, resources, workdir);
+                }
+            }
+            "docker" => {
+                if let Some(ref docker) = env_spec.docker {
+                    return self.docker.wrap_command_with_gpus_and_mounts(
+                        command,
+                        docker,
+                        resources,
+                        workdir,
+                        env_spec.gpus.as_deref(),
+                        external_mounts,
+                    );
+                }
+            }
+            "singularity" => {
+                if let Some(ref singularity) = env_spec.singularity {
+                    return self
+                        .singularity
+                        .wrap_command(command, singularity, resources, workdir);
+                }
+            }
+            "venv" => {
+                if let Some(ref venv) = env_spec.venv {
+                    return self.venv.wrap_command(command, venv, resources, workdir);
+                }
+            }
+            "modules" if !env_spec.modules.is_empty() => {
+                let spec = env_spec.modules.join(",");
+                return self
+                    .modules
+                    .wrap_command(command, &spec, resources, workdir);
+            }
+            _ => {}
         }
         self.system.wrap_command(command, "", resources, workdir)
     }
@@ -2955,32 +3145,48 @@ impl EnvironmentResolver {
     /// Get the cache key for an environment specification.
     /// Used to track whether an environment has already been set up.
     pub fn cache_key(&self, env_spec: &EnvironmentSpec) -> String {
-        if let Some(ref mamba) = env_spec.mamba {
-            return self
-                .mamba
-                .cache_key_with_opts(mamba, env_spec.mamba_prefix.as_deref());
-        }
-        if let Some(ref conda) = env_spec.conda {
-            return self
-                .conda
-                .cache_key_with_opts(conda, env_spec.conda_prefix.as_deref());
-        }
-        if let Some(ref pixi) = env_spec.pixi {
-            return self.pixi.cache_key(pixi);
-        }
-        if let Some(ref docker) = env_spec.docker {
-            return self.docker.cache_key(docker);
-        }
-        if let Some(ref singularity) = env_spec.singularity {
-            return self.singularity.cache_key(singularity);
-        }
-        if let Some(ref venv) = env_spec.venv {
-            return self
-                .venv
-                .cache_key_with_reqs(venv, env_spec.venv_requirements.as_deref());
-        }
-        if !env_spec.modules.is_empty() {
-            return self.modules.cache_key(&env_spec.modules.join(","));
+        let backend = self.selected_backend_or_offline(env_spec);
+        match backend {
+            "mamba" => {
+                if let Some(ref mamba) = env_spec.mamba {
+                    return self
+                        .mamba
+                        .cache_key_with_opts(mamba, env_spec.mamba_prefix.as_deref());
+                }
+            }
+            "conda" => {
+                if let Some(ref conda) = env_spec.conda {
+                    return self
+                        .conda
+                        .cache_key_with_opts(conda, env_spec.conda_prefix.as_deref());
+                }
+            }
+            "pixi" => {
+                if let Some(ref pixi) = env_spec.pixi {
+                    return self.pixi.cache_key(pixi);
+                }
+            }
+            "docker" => {
+                if let Some(ref docker) = env_spec.docker {
+                    return self.docker.cache_key(docker);
+                }
+            }
+            "singularity" => {
+                if let Some(ref singularity) = env_spec.singularity {
+                    return self.singularity.cache_key(singularity);
+                }
+            }
+            "venv" => {
+                if let Some(ref venv) = env_spec.venv {
+                    return self
+                        .venv
+                        .cache_key_with_reqs(venv, env_spec.venv_requirements.as_deref());
+                }
+            }
+            "modules" if !env_spec.modules.is_empty() => {
+                return self.modules.cache_key(&env_spec.modules.join(","));
+            }
+            _ => {}
         }
         self.system.cache_key("")
     }
@@ -3003,15 +3209,17 @@ impl EnvironmentResolver {
         if let Some(ref mamba) = env_spec.mamba {
             ensure_conda_dependencies_nonempty("mamba", mamba)?;
         }
+        let backend = self.selected_backend_or_offline(env_spec);
         // Announce the bootstrap and start its timer: this is the single
         // choke point right before the executor runs the setup command, and
         // `cache_mark_ready` reports the duration from here. Backends with
         // no environment (system) are not a bootstrap — logging one for
         // them would be noise on every rule of a plain workflow.
         let key = self.cache_key(env_spec);
-        if env_spec.kind() != "system" {
+        if backend != "system" {
             tracing::info!(
                 env = %key,
+                backend = backend,
                 "environment not ready — running setup (a cold bootstrap can take several minutes; \
                  conda's own progress is captured and reported if the setup fails)"
             );
@@ -3020,44 +3228,59 @@ impl EnvironmentResolver {
                 .expect("environment cache mutex poisoned")
                 .insert(key, std::time::Instant::now());
         }
-        if let Some(ref mamba) = env_spec.mamba {
-            let pre_existed = env_spec
-                .mamba_prefix
-                .as_deref()
-                .map(|p| std::path::Path::new(p).exists())
-                .unwrap_or(false);
-            self.record_setup(&self.cache_key(env_spec), pre_existed);
-            return self
-                .mamba
-                .setup_command_with_opts(mamba, env_spec.mamba_prefix.as_deref());
-        }
-        if let Some(ref conda) = env_spec.conda {
-            let pre_existed = env_spec
-                .conda_prefix
-                .as_deref()
-                .map(|p| std::path::Path::new(p).exists())
-                .unwrap_or(false);
-            self.record_setup(&self.cache_key(env_spec), pre_existed);
-            return self
-                .conda
-                .setup_command_with_opts(conda, env_spec.conda_prefix.as_deref());
-        }
-        if let Some(ref pixi) = env_spec.pixi {
-            return self.pixi.setup_command(pixi);
-        }
-        if let Some(ref docker) = env_spec.docker {
-            return self.docker.setup_command(docker);
-        }
-        if let Some(ref singularity) = env_spec.singularity {
-            return self.singularity.setup_command(singularity);
-        }
-        if let Some(ref venv) = env_spec.venv {
-            return self
-                .venv
-                .setup_command_with_reqs(venv, env_spec.venv_requirements.as_deref());
-        }
-        if !env_spec.modules.is_empty() {
-            return self.modules.setup_command(&env_spec.modules.join(","));
+        match backend {
+            "mamba" => {
+                if let Some(ref mamba) = env_spec.mamba {
+                    let pre_existed = env_spec
+                        .mamba_prefix
+                        .as_deref()
+                        .map(|p| std::path::Path::new(p).exists())
+                        .unwrap_or(false);
+                    self.record_setup(&self.cache_key(env_spec), pre_existed);
+                    return self
+                        .mamba
+                        .setup_command_with_opts(mamba, env_spec.mamba_prefix.as_deref());
+                }
+            }
+            "conda" => {
+                if let Some(ref conda) = env_spec.conda {
+                    let pre_existed = env_spec
+                        .conda_prefix
+                        .as_deref()
+                        .map(|p| std::path::Path::new(p).exists())
+                        .unwrap_or(false);
+                    self.record_setup(&self.cache_key(env_spec), pre_existed);
+                    return self
+                        .conda
+                        .setup_command_with_opts(conda, env_spec.conda_prefix.as_deref());
+                }
+            }
+            "pixi" => {
+                if let Some(ref pixi) = env_spec.pixi {
+                    return self.pixi.setup_command(pixi);
+                }
+            }
+            "docker" => {
+                if let Some(ref docker) = env_spec.docker {
+                    return self.docker.setup_command(docker);
+                }
+            }
+            "singularity" => {
+                if let Some(ref singularity) = env_spec.singularity {
+                    return self.singularity.setup_command(singularity);
+                }
+            }
+            "venv" => {
+                if let Some(ref venv) = env_spec.venv {
+                    return self
+                        .venv
+                        .setup_command_with_reqs(venv, env_spec.venv_requirements.as_deref());
+                }
+            }
+            "modules" if !env_spec.modules.is_empty() => {
+                return self.modules.setup_command(&env_spec.modules.join(","));
+            }
+            _ => {}
         }
         self.system.setup_command("")
     }
@@ -3082,15 +3305,23 @@ impl EnvironmentResolver {
     /// would always fail and drive the executor into the teardown path that
     /// deletes the user's own pre-existing prefix env (issue #136).
     pub fn verify_command(&self, env_spec: &EnvironmentSpec) -> Result<Option<String>> {
-        if let Some(ref mamba) = env_spec.mamba {
-            return self
-                .mamba
-                .verify_command_with_opts(mamba, env_spec.mamba_prefix.as_deref());
-        }
-        if let Some(ref conda) = env_spec.conda {
-            return self
-                .conda
-                .verify_command_with_opts(conda, env_spec.conda_prefix.as_deref());
+        let backend = self.selected_backend_or_offline(env_spec);
+        match backend {
+            "mamba" => {
+                if let Some(ref mamba) = env_spec.mamba {
+                    return self
+                        .mamba
+                        .verify_command_with_opts(mamba, env_spec.mamba_prefix.as_deref());
+                }
+            }
+            "conda" => {
+                if let Some(ref conda) = env_spec.conda {
+                    return self
+                        .conda
+                        .verify_command_with_opts(conda, env_spec.conda_prefix.as_deref());
+                }
+            }
+            _ => {}
         }
         Ok(None)
     }
@@ -3127,15 +3358,22 @@ impl EnvironmentResolver {
             }
             Some(false) => {}
         }
-        if let Some(ref mamba) = env_spec.mamba {
-            return self
-                .mamba
-                .teardown_command_with_opts(mamba, env_spec.mamba_prefix.as_deref());
-        }
-        if let Some(ref conda) = env_spec.conda {
-            return self
-                .conda
-                .teardown_command_with_opts(conda, env_spec.conda_prefix.as_deref());
+        match self.selected_backend_or_offline(env_spec) {
+            "mamba" => {
+                if let Some(ref mamba) = env_spec.mamba {
+                    return self
+                        .mamba
+                        .teardown_command_with_opts(mamba, env_spec.mamba_prefix.as_deref());
+                }
+            }
+            "conda" => {
+                if let Some(ref conda) = env_spec.conda {
+                    return self
+                        .conda
+                        .teardown_command_with_opts(conda, env_spec.conda_prefix.as_deref());
+                }
+            }
+            _ => {}
         }
         Ok(None)
     }
@@ -3206,74 +3444,82 @@ impl EnvironmentResolver {
         }
     }
 
-    /// Validate that the required environment backend is available for a spec.
+    /// Validate the environment spec against this host (issue #1605).
+    ///
+    /// Static checks first (modules conflict, empty dependency sets, declared
+    /// conda/mamba files and pixi manifests must exist — so a host without
+    /// the backend still reports the actionable missing-file diagnosis),
+    /// then capability resolution: every candidate in
+    /// `candidate_backends(operator_prefer)` is probed in priority order and
+    /// the first usable one wins. A single-backend spec never falls back; a
+    /// `prefer` list or operator override that names several backends allows
+    /// trying the next when an earlier one is unusable. Fails closed when no
+    /// candidate is usable, preserving the exact per-backend diagnosis for a
+    /// single candidate and listing every candidate tried for several.
     pub fn validate_spec(&self, env_spec: &EnvironmentSpec) -> Result<()> {
         ensure_no_backend_conflict(env_spec)?;
         if let Some(ref conda) = env_spec.conda {
             ensure_conda_dependencies_nonempty("conda", conda)?;
-            // The declared spec file must exist before the backend can
-            // consume it — checked before the backend-availability gate so
-            // the diagnosis is the actionable one on every host (and so a
-            // host without conda still reports the missing file).
             validate_conda_spec_file("conda", conda)?;
         }
         if let Some(ref mamba) = env_spec.mamba {
             ensure_conda_dependencies_nonempty("mamba", mamba)?;
             validate_conda_spec_file("mamba", mamba)?;
         }
-        if env_spec.mamba.is_some() && !self.mamba.is_available() {
-            return Err(OxoFlowError::Environment {
-                kind: "mamba".to_string(),
-                message: "neither mamba nor micromamba is installed or in PATH".to_string(),
-            });
-        }
-        if env_spec.conda.is_some() && !self.conda.is_available() {
-            return Err(OxoFlowError::Environment {
-                kind: "conda".to_string(),
-                message: "conda is not installed or not in PATH".to_string(),
-            });
-        }
         if let Some(ref pixi_spec) = env_spec.pixi {
-            if !self.pixi.is_available() {
-                return Err(OxoFlowError::Environment {
-                    kind: "pixi".to_string(),
-                    message: "pixi is not installed or not in PATH".to_string(),
-                });
-            }
             validate_pixi_manifest(pixi_spec)?;
         }
-        if env_spec.docker.is_some() && !self.docker.is_available() {
+        let candidates = env_spec.candidate_backends(self.operator_prefer.as_deref());
+        if candidates.is_empty() {
+            let declared = env_spec.declared_backends();
+            let declared_list = if declared.is_empty() {
+                "none (system)".to_string()
+            } else {
+                declared.join(", ")
+            };
+            let message = match self.operator_prefer.as_deref() {
+                Some(over) => format!(
+                    "operator backend preference [{}] excludes every backend this rule declares \
+                     ({declared_list}) — no backend was selected",
+                    over.join(", ")
+                ),
+                None => format!(
+                    "`prefer = [{}]` names no backend this rule declares ({declared_list}) — no \
+                     backend was selected",
+                    env_spec.prefer.join(", ")
+                ),
+            };
             return Err(OxoFlowError::Environment {
-                kind: "docker".to_string(),
-                message: "docker is not installed or not in PATH".to_string(),
-            });
-        }
-        if !env_spec.modules.is_empty() && !self.modules.is_available() {
-            return Err(OxoFlowError::Environment {
-                kind: "modules".to_string(),
-                message: "environment modules (modulecmd) is not installed or not in PATH"
+                kind: env_spec
+                    .selected_backend_offline(self.operator_prefer.as_deref())
                     .to_string(),
+                message,
             });
         }
-        if env_spec.singularity.is_some() && !self.singularity.is_available() {
+        let mut rejected: Vec<String> = Vec::new();
+        for candidate in &candidates {
+            if self.backend_available(candidate) {
+                return Ok(());
+            }
+            rejected.push(format!(
+                "{candidate}: {}",
+                self.backend_unavailable_reason(candidate)
+            ));
+        }
+        if candidates.len() == 1 {
             return Err(OxoFlowError::Environment {
-                kind: "singularity".to_string(),
-                message: "singularity/apptainer is not installed or not in PATH".to_string(),
+                kind: candidates[0].to_string(),
+                message: self.backend_unavailable_reason(candidates[0]),
             });
         }
-        if env_spec.venv.is_some() && !self.venv.is_available() {
-            // Stock Debian/Ubuntu ships python3 WITHOUT python3-venv:
-            // advertising venv as available while every setup fails at
-            // pip bootstrap was the "lying probe" this availability check
-            // exists to kill (issue #315 review). Preflight must answer
-            // the same question the setup step will.
-            return Err(OxoFlowError::Environment {
-                kind: "venv".to_string(),
-                message: "python3 venv support is missing (install python3-venv / ensurepip)"
-                    .to_string(),
-            });
-        }
-        Ok(())
+        Err(OxoFlowError::Environment {
+            kind: candidates[0].to_string(),
+            message: format!(
+                "no usable environment backend among [{}]: {}",
+                candidates.join(", "),
+                rejected.join("; ")
+            ),
+        })
     }
 }
 
@@ -5642,6 +5888,9 @@ printf 'sif-bytes' > "$3""#,
         let spec = EnvironmentSpec {
             mamba: Some("envs/qc.yaml".to_string()),
             conda: Some("envs/other.yaml".to_string()),
+            // Issue #1605: the legacy source-order preference is now an
+            // explicit author opt-in (`prefer`), not implicit field order.
+            prefer: vec!["mamba".to_string(), "conda".to_string()],
             ..Default::default()
         };
         let wrapped = resolver
@@ -6945,5 +7194,42 @@ environment = {{ conda = "{spec}" }}
             .unwrap();
         assert!(!wrapped.contains(sentinel), "{wrapped}");
         assert!(wrapped.contains("${OXO_FLOW_SENSITIVE_0}"), "{wrapped}");
+    }
+
+    #[test]
+    fn resolver_selection_prefers_explicit_order_and_fails_closed() {
+        // Author opt-in to the host-shell fallback is always usable.
+        let env: EnvironmentSpec =
+            toml::from_str("conda = \"bioconda::samtools\"\nprefer = [\"system\"]").unwrap();
+        let resolver = EnvironmentResolver::new();
+        assert_eq!(resolver.select_backend(&env).unwrap(), "system");
+        assert_eq!(resolver.selected_backend_or_offline(&env), "system");
+
+        // The operator preference replaces the author's and restricts
+        // eligibility; an override that excludes every declared backend
+        // fails closed with an actionable message.
+        let restricted =
+            EnvironmentResolver::new().with_operator_prefer(Some(vec!["pixi".to_string()]));
+        let err = restricted.select_backend(&env).unwrap_err().to_string();
+        assert!(err.contains("operator backend preference"), "{err}");
+        assert!(restricted.validate_spec(&env).is_err());
+
+        // `system` is always eligible under an operator override.
+        let sys_override =
+            EnvironmentResolver::new().with_operator_prefer(Some(vec!["system".to_string()]));
+        assert_eq!(sys_override.select_backend(&env).unwrap(), "system");
+
+        // An ambiguous multi-backend spec without `prefer` fails closed at
+        // every resolver entry point (E026 parity).
+        let ambiguous: EnvironmentSpec =
+            toml::from_str("conda = \"bioconda::samtools\"\ndocker = \"ubuntu:22.04\"").unwrap();
+        let err = resolver.select_backend(&ambiguous).unwrap_err().to_string();
+        assert!(err.contains("multiple backends"), "{err}");
+        assert!(resolver.validate_spec(&ambiguous).is_err());
+        assert!(
+            resolver
+                .wrap_command("echo hi", &ambiguous, None, std::path::Path::new("."))
+                .is_err()
+        );
     }
 }

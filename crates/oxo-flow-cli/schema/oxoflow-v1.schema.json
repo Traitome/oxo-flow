@@ -722,6 +722,14 @@
           "description": "Operator URI→local SIF path map for HPC cluster jobs: workflow-declared singularity pull URIs mapped to absolute pre-staged SIF paths shared with compute nodes",
           "additionalProperties": { "type": "string" }
         },
+        "environment_prefer": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["mamba", "conda", "pixi", "docker", "singularity", "venv", "modules", "system"]
+          },
+          "description": "Operator backend preference list for this cluster profile (issue #1605): when non-empty, only backends named here (or system) are candidates, tried in this order instead of the workflow author's `prefer` list."
+        },
         "partition": {
           "type": "string"
         },
@@ -1042,6 +1050,14 @@
         },
         "pixi": {
           "type": "string"
+        },
+        "prefer": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["mamba", "conda", "pixi", "docker", "singularity", "venv", "modules", "system"]
+          },
+          "description": "Explicit backend priority list (issue #1605): ordered subset of mamba/conda/pixi/docker/singularity/venv/modules/system. Declaring more than one backend without `prefer` is rejected (E026); with `prefer`, the first available candidate wins, and a single backend never falls back."
         },
         "docker": {
           "type": "string"

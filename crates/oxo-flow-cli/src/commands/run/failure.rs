@@ -204,6 +204,7 @@ pub(crate) async fn handle_run_failure_abort(
                     continue;
                 }
                 let record = oxo_flow_core::executor::JobRecord {
+                    selected_backend: None,
                     resources: None,
                     signal: None,
                     rule: rule_name.clone(),
@@ -585,6 +586,7 @@ pub(crate) async fn propagate_transitive_failures(ctx: TransitiveFailureContext<
         }
         ctx.sched
             .mark_completed(oxo_flow_core::executor::JobRecord {
+                selected_backend: None,
                 resources: None,
                 signal: None,
                 rule: name.clone(),

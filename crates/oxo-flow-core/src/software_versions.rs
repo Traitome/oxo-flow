@@ -216,7 +216,7 @@ pub fn collect_software_versions(
             SoftwareVersionEntry {
                 key: format!("{}:{}", config.workflow.name, rule.name),
                 rule: rule.name.clone(),
-                environment: env.kind().to_string(),
+                environment: env.selected_backend_offline(None).to_string(),
                 specs,
                 modules,
                 notes,
