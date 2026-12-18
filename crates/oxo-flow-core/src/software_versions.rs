@@ -9,8 +9,8 @@
 //! pretending otherwise (issue #83 P0-6: real facts only).
 
 use crate::config::WorkflowConfig;
+use crate::env_lock::EnvSpecDigestCache;
 use crate::executor::CheckpointState;
-use crate::executor::checkpoint::compute_file_checksum;
 use std::path::{Path, PathBuf};
 
 /// `schema_version` of the emitted `versions.yml` document.
@@ -155,6 +155,27 @@ pub fn collect_software_versions_with_prefer(
     workflow_path: Option<&Path>,
     operator_prefer: Option<&[String]>,
 ) -> SoftwareVersionsDoc {
+    let mut cache = EnvSpecDigestCache::new();
+    collect_software_versions_with_cache(
+        config,
+        checkpoint,
+        workflow_path,
+        operator_prefer,
+        &mut cache,
+    )
+}
+
+/// Pass-sharing variant of [`collect_software_versions_with_prefer`] (issue
+/// #1611): spec-file digests resolve through `cache`, so a `LockState`
+/// observation that already hashed a shared spec during environment-lock
+/// identity collection reuses that digest instead of hashing the file again.
+pub(crate) fn collect_software_versions_with_cache(
+    config: &WorkflowConfig,
+    checkpoint: Option<&CheckpointState>,
+    workflow_path: Option<&Path>,
+    operator_prefer: Option<&[String]>,
+    cache: &mut EnvSpecDigestCache<'_>,
+) -> SoftwareVersionsDoc {
     // Env-file specs are relative to the workflow file's directory (same
     // resolution deep_check uses for environment candidates).
     let base_dir: Option<PathBuf> = workflow_path
@@ -171,16 +192,31 @@ pub fn collect_software_versions_with_prefer(
             let mut notes: Vec<String> = Vec::new();
 
             if let Some(spec) = &env.conda {
-                push_env_file_like("conda", spec, base_dir.as_deref(), &mut specs, &mut notes);
+                push_env_file_like(
+                    "conda",
+                    spec,
+                    base_dir.as_deref(),
+                    cache,
+                    &mut specs,
+                    &mut notes,
+                );
             }
             if let Some(spec) = &env.mamba {
-                push_env_file_like("mamba", spec, base_dir.as_deref(), &mut specs, &mut notes);
+                push_env_file_like(
+                    "mamba",
+                    spec,
+                    base_dir.as_deref(),
+                    cache,
+                    &mut specs,
+                    &mut notes,
+                );
             }
             if let Some(spec) = &env.pixi {
                 push_manifest_file(
                     "pixi_manifest",
                     spec,
                     base_dir.as_deref(),
+                    cache,
                     &mut specs,
                     &mut notes,
                 );
@@ -206,6 +242,7 @@ pub fn collect_software_versions_with_prefer(
                     "venv_requirements",
                     req,
                     base_dir.as_deref(),
+                    cache,
                     &mut specs,
                     &mut notes,
                 );
@@ -275,6 +312,7 @@ fn push_env_file_like(
     field: &str,
     spec: &str,
     base_dir: Option<&Path>,
+    cache: &mut EnvSpecDigestCache<'_>,
     specs: &mut Vec<(String, String)>,
     notes: &mut Vec<String>,
 ) {
@@ -287,13 +325,13 @@ fn push_env_file_like(
         return;
     }
     let resolved = resolve_under(spec, base_dir);
-    match compute_file_checksum(&resolved) {
-        Ok(hash) => {
+    match cache.digest(&resolved) {
+        Some(hash) => {
             specs.push((format!("{field}_file"), spec.to_string()));
             specs.push((format!("{field}_file_sha256"), hash));
             specs.push((format!("{field}_env"), env_name_from_file(&resolved, spec)));
         }
-        Err(_) => {
+        None => {
             specs.push((format!("{field}_file"), spec.to_string()));
             notes.push(format!(
                 "{field} env file could not be read for a content hash"
@@ -308,16 +346,17 @@ fn push_manifest_file(
     field: &str,
     spec: &str,
     base_dir: Option<&Path>,
+    cache: &mut EnvSpecDigestCache<'_>,
     specs: &mut Vec<(String, String)>,
     notes: &mut Vec<String>,
 ) {
     let resolved = resolve_under(spec, base_dir);
-    match compute_file_checksum(&resolved) {
-        Ok(hash) => {
+    match cache.digest(&resolved) {
+        Some(hash) => {
             specs.push((field.to_string(), spec.to_string()));
             specs.push((format!("{field}_sha256"), hash));
         }
-        Err(_) => {
+        None => {
             specs.push((field.to_string(), spec.to_string()));
             notes.push(format!("{field} could not be read for a content hash"));
         }
@@ -780,5 +819,72 @@ mod tests {
         assert!(names.contains(&"software-versions"));
         // 16 default generators (issue #1164 added the `ai-repair` one).
         assert_eq!(names.len(), 16);
+    }
+
+    // (issue #1611) fan-out rules sharing one env spec hash it once per pass,
+    // preserving the hashes and missing-file notes of the reference path.
+    #[test]
+    fn shared_spec_file_is_hashed_once_per_pass() {
+        let (config, path) = config_from(
+            "[[rules]]\nname = \"a\"\nenv.conda = \"envs/qc.yaml\"\nenv.venv_requirements = \"envs/missing.txt\"\nshell = \"x\"\n\n\
+             [[rules]]\nname = \"b\"\nenv.conda = \"envs/qc.yaml\"\nenv.venv_requirements = \"envs/missing.txt\"\nshell = \"x\"\n",
+        );
+        std::fs::create_dir_all(path.parent().unwrap().join("envs")).unwrap();
+        std::fs::write(
+            path.parent().unwrap().join("envs/qc.yaml"),
+            "name: qc-tools\nchannels: []\n",
+        )
+        .unwrap();
+        let calls = std::cell::Cell::new(0usize);
+        let hasher = |spec: &Path| -> crate::error::Result<String> {
+            calls.set(calls.get() + 1);
+            crate::executor::checkpoint::compute_file_checksum(spec)
+        };
+        let mut cache = EnvSpecDigestCache::with_hasher(&hasher);
+        let doc =
+            collect_software_versions_with_cache(&config, None, Some(&path), None, &mut cache);
+        assert_eq!(
+            calls.get(),
+            2,
+            "one hash for the shared readable spec and one for the shared missing spec"
+        );
+        let expected_hash = crate::executor::checkpoint::compute_file_checksum(
+            &path.parent().unwrap().join("envs/qc.yaml"),
+        )
+        .unwrap();
+        assert_eq!(doc.entries.len(), 2);
+        for entry in &doc.entries {
+            assert!(
+                entry
+                    .specs
+                    .contains(&("conda_file_sha256".into(), expected_hash.clone()))
+            );
+            assert!(
+                entry
+                    .specs
+                    .contains(&("conda_env".into(), "qc-tools".into()))
+            );
+            assert!(
+                !entry
+                    .specs
+                    .iter()
+                    .any(|(field, _)| field == "venv_requirements_sha256"),
+                "missing spec must not fabricate a hash: {:?}",
+                entry.specs
+            );
+            assert!(
+                entry
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("venv_requirements could not be read")),
+                "missing spec note must be preserved: {:?}",
+                entry.notes
+            );
+        }
+        assert_eq!(
+            doc,
+            collect_software_versions(&config, None, Some(&path)),
+            "cached pass must match the reference software document"
+        );
     }
 }

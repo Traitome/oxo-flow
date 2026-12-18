@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::config::WorkflowConfig;
-use crate::env_lock::compute_env_lock_identity_resolved;
+use crate::env_lock::{EnvSpecDigestCache, compute_env_lock_identity_resolved_with_cache};
 use crate::executor::checkpoint::compute_workflow_resolved_hash;
 
 use super::document::{LockedInclude, LockedRule, LockedScript};
@@ -62,6 +62,28 @@ impl LockState {
         workflow_content_sha256: &str,
         operator_prefer: Option<&[String]>,
     ) -> Self {
+        let mut digest_cache = EnvSpecDigestCache::new();
+        Self::observe_with_prefer_and_cache(
+            config,
+            workflow_path,
+            workflow_content_sha256,
+            operator_prefer,
+            &mut digest_cache,
+        )
+    }
+
+    /// Pass-sharing core of [`Self::observe_with_prefer`] (issue #1611): one
+    /// digest cache is threaded through environment-lock identity, declared
+    /// software collection, and script pinning, so a spec file shared by N
+    /// rules is hashed once per observation instead of N times (and not again
+    /// for declared software).
+    pub(super) fn observe_with_prefer_and_cache(
+        config: &WorkflowConfig,
+        workflow_path: Option<&Path>,
+        workflow_content_sha256: &str,
+        operator_prefer: Option<&[String]>,
+        digest_cache: &mut EnvSpecDigestCache<'_>,
+    ) -> Self {
         let config_snapshot = crate::config_impact::canonical_config_snapshot(config);
         let resolved_hash = compute_workflow_resolved_hash(
             workflow_content_sha256,
@@ -86,13 +108,18 @@ impl LockState {
                 }
             })
             .collect();
-        let env_identity =
-            compute_env_lock_identity_resolved(config, workflow_path, operator_prefer);
-        let software = crate::software_versions::collect_software_versions_with_prefer(
+        let env_identity = compute_env_lock_identity_resolved_with_cache(
+            config,
+            workflow_path,
+            operator_prefer,
+            digest_cache,
+        );
+        let software = crate::software_versions::collect_software_versions_with_cache(
             config,
             None,
             workflow_path,
             operator_prefer,
+            digest_cache,
         );
         // Declared software per rule, shaped for canonical comparison. The
         // environment map is the authoritative rule set (it is built from
@@ -119,10 +146,10 @@ impl LockState {
             .collect();
 
         // Fan-out instances share one script file; hash each distinct path
-        // once per observation (the same reason the rule fingerprint caches
-        // environment-spec content). `{config.*}` expands first — the same
-        // values the executor bakes into a config-routed script path.
-        let mut script_cache: HashMap<PathBuf, String> = HashMap::new();
+        // once per observation through the same pass cache that already
+        // memoized the shared environment-spec digests. `{config.*}` expands
+        // first — the same values the executor bakes into a config-routed
+        // script path.
         let config_vars = config.config_placeholder_values();
         let rules: BTreeMap<String, LockedRule> = env_identity
             .into_iter()
@@ -143,7 +170,7 @@ impl LockState {
                         }
                     })
                     .and_then(|declared| {
-                        locked_script(declared, workflow_path, &config_vars, &mut script_cache)
+                        locked_script(declared, workflow_path, &config_vars, digest_cache)
                     });
                 (
                     rule,
@@ -188,12 +215,13 @@ impl LockState {
 /// script must not become a permanently unresolved lock. A statically
 /// declared-but-unreadable file pins the `unresolved` sentinel rather than
 /// nothing, so verification never reads unknown as a match.
-/// `cache` memoizes the digest per resolved path across the rule set.
+/// `cache` memoizes the digest per resolved path across the rule set (the
+/// pass-scoped digest cache shared with environment-lock identity).
 fn locked_script(
     declared: &str,
     workflow_path: Option<&Path>,
     config_vars: &HashMap<String, String>,
-    cache: &mut HashMap<PathBuf, String>,
+    cache: &mut EnvSpecDigestCache<'_>,
 ) -> Option<LockedScript> {
     let base = crate::parent_dir(workflow_path?);
     let expanded = crate::executor::checkpoint::expand_config_in_path(declared, config_vars);
@@ -206,13 +234,7 @@ fn locked_script(
     } else {
         base.join(&target.path)
     };
-    let content_sha256 = cache
-        .entry(path.clone())
-        .or_insert_with(|| {
-            crate::executor::checkpoint::compute_file_checksum(&path)
-                .unwrap_or_else(|_| crate::env_lock::ENV_LOCK_UNRESOLVED.to_string())
-        })
-        .clone();
+    let content_sha256 = cache.digest_or_unresolved(&path);
     Some(LockedScript {
         declared: target.path,
         content_sha256,

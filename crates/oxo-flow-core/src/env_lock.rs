@@ -53,9 +53,19 @@
 //! [`crate::executor::checkpoint::compute_file_checksum`] is the canonical
 //! streaming SHA-256 used for output integrity. The NUL-framed hashing loop
 //! mirrors `config_impact::rule_fingerprint_impl`.
+//!
+//! ## Per-pass digest cache (issue #1611)
+//!
+//! Fan-out turns one shared `conda`/`pixi`/`venv` spec into one rule per
+//! sample, so hashing each rule's spec independently reads the same file
+//! once per rule; `LockState` then hashed every spec again during declared
+//! software collection. `EnvSpecDigestCache` is a bounded, pass-scoped cache
+//! threaded through the environment-lock, declared-software, and lock-script
+//! paths so each distinct file is hashed at most once per observation, with
+//! identical labels, digests, and sentinels.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -76,6 +86,88 @@ pub const ENV_LOCK_UNAVAILABLE: &str = "unavailable";
 #[must_use]
 pub fn env_lock_is_resolved(value: &str) -> bool {
     !value.ends_with(ENV_LOCK_UNRESOLVED) && !value.ends_with(ENV_LOCK_UNAVAILABLE)
+}
+
+/// Maximum number of distinct file paths one [`EnvSpecDigestCache`] retains.
+///
+/// Real workflows share a handful of manifests/scripts; the ceiling only
+/// bounds memory for a pathological workflow naming a distinct file in every
+/// rule. Once full, new paths are still hashed correctly but not retained.
+const ENV_SPEC_DIGEST_CACHE_MAX_ENTRIES: usize = 4096;
+
+/// Bounded, per-pass cache of full-file SHA-256 digests for the files a
+/// lock/identity observation hashes: environment spec files, declared-software
+/// spec files, and lock-pinned scripts (issue #1611).
+///
+/// Entries are keyed by canonical path when the file resolves, falling back
+/// to the exact resolved path when canonicalization fails (e.g. a missing
+/// file). A cached failure (`None`) represents "missing/unreadable/non-regular"
+/// so repeated rules do not re-probe the same absent path. The cache is
+/// created and dropped by one pass; there is no global or static memo.
+pub(crate) struct EnvSpecDigestCache<'a> {
+    entries: HashMap<PathBuf, Option<String>>,
+    max_entries: usize,
+    hasher: &'a dyn Fn(&Path) -> crate::error::Result<String>,
+}
+
+/// Default hasher: the canonical streaming SHA-256 wrapper, shared so hashing
+/// logic is never retyped.
+fn compute_env_file_digest(path: &Path) -> crate::error::Result<String> {
+    crate::executor::checkpoint::compute_file_checksum(path)
+}
+
+/// Cache key: canonical path when it resolves, else the exact path.
+fn env_digest_cache_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+impl EnvSpecDigestCache<'static> {
+    /// A fresh bounded cache using the production hasher.
+    pub(crate) fn new() -> Self {
+        Self::with_hasher(&compute_env_file_digest)
+    }
+}
+
+impl<'a> EnvSpecDigestCache<'a> {
+    /// A fresh bounded cache with an injected hasher (tests / callers that
+    /// need to observe hashing).
+    pub(crate) fn with_hasher(hasher: &'a dyn Fn(&Path) -> crate::error::Result<String>) -> Self {
+        Self::with_capacity_and_hasher(ENV_SPEC_DIGEST_CACHE_MAX_ENTRIES, hasher)
+    }
+
+    fn with_capacity_and_hasher(
+        max_entries: usize,
+        hasher: &'a dyn Fn(&Path) -> crate::error::Result<String>,
+    ) -> Self {
+        Self {
+            entries: HashMap::new(),
+            max_entries,
+            hasher,
+        }
+    }
+
+    /// Cached digest of `path`: `Some("sha256:<hex>")` when hashing succeeded,
+    /// `None` when it failed (missing, unreadable, or non-regular). Callers
+    /// map `None` to their existing sentinel/note, preserving their output.
+    pub(crate) fn digest(&mut self, path: &Path) -> Option<String> {
+        let key = env_digest_cache_key(path);
+        if let Some(cached) = self.entries.get(&key) {
+            return cached.clone();
+        }
+        let digest = (self.hasher)(path).ok();
+        if self.entries.len() < self.max_entries {
+            self.entries.insert(key, digest.clone());
+        }
+        digest
+    }
+
+    /// Environment-lock face of [`Self::digest`]: a readable spec yields its
+    /// `sha256:<hex>` digest; a missing/unreadable one yields the explicit
+    /// [`ENV_LOCK_UNRESOLVED`] sentinel, never a fabricated digest.
+    pub(crate) fn digest_or_unresolved(&mut self, path: &Path) -> String {
+        self.digest(path)
+            .unwrap_or_else(|| ENV_LOCK_UNRESOLVED.to_string())
+    }
 }
 
 /// Compute the per-rule environment-lock identity for a workflow, keyed by
@@ -120,20 +212,70 @@ pub fn compute_env_lock_identity_with_prefer(
 
 /// Testable core of [`compute_env_lock_identity`]: the container-digest source
 /// is injected so the container branch can be exercised deterministically
-/// without a container runtime.
+/// without a container runtime. Spec-file digests resolve through a fresh
+/// pass cache created here.
 fn compute_env_lock_identity_with(
     config: &crate::config::WorkflowConfig,
     workflow_path: Option<&Path>,
     container_digest: &dyn Fn(&str, &str) -> String,
     operator_prefer: Option<&[String]>,
 ) -> BTreeMap<String, String> {
+    let mut cache = EnvSpecDigestCache::new();
+    compute_env_lock_identity_with_cache(
+        config,
+        workflow_path,
+        container_digest,
+        operator_prefer,
+        &mut cache,
+    )
+}
+
+/// [`compute_env_lock_identity_with`] with a caller-owned pass cache (issue
+/// #1611), so tests can inject a counting hasher and a larger pass can share
+/// one cache across observations.
+fn compute_env_lock_identity_with_cache(
+    config: &crate::config::WorkflowConfig,
+    workflow_path: Option<&Path>,
+    container_digest: &dyn Fn(&str, &str) -> String,
+    operator_prefer: Option<&[String]>,
+    cache: &mut EnvSpecDigestCache<'_>,
+) -> BTreeMap<String, String> {
+    compute_env_lock_identity_pass(
+        config,
+        workflow_path,
+        container_digest,
+        operator_prefer,
+        |_| None,
+        cache,
+    )
+}
+
+/// Shared pass loop for the identity variants: `selected_backend` supplies
+/// the resolved backend (`None` = static offline selection), and `cache`
+/// memoizes spec-file digests across all rules of the pass.
+fn compute_env_lock_identity_pass(
+    config: &crate::config::WorkflowConfig,
+    workflow_path: Option<&Path>,
+    container_digest: &dyn Fn(&str, &str) -> String,
+    operator_prefer: Option<&[String]>,
+    selected_backend: impl Fn(&crate::rule::EnvironmentSpec) -> Option<&'static str>,
+    cache: &mut EnvSpecDigestCache<'_>,
+) -> BTreeMap<String, String> {
     let base_dir = workflow_path.map(crate::parent_dir);
     let mut out = BTreeMap::new();
     for rule in &config.rules {
         let env = config.resolve_environment(rule).unwrap_or_default();
+        let selected = selected_backend(&env);
         out.insert(
             rule.name.clone(),
-            rule_env_lock_identity(&env, base_dir, container_digest, operator_prefer, None),
+            rule_env_lock_identity(
+                &env,
+                base_dir,
+                container_digest,
+                operator_prefer,
+                selected,
+                cache,
+            ),
         );
     }
     out
@@ -153,25 +295,35 @@ pub fn compute_env_lock_identity_resolved(
     workflow_path: Option<&Path>,
     operator_prefer: Option<&[String]>,
 ) -> BTreeMap<String, String> {
-    let base_dir = workflow_path.map(crate::parent_dir);
+    let mut cache = EnvSpecDigestCache::new();
+    compute_env_lock_identity_resolved_with_cache(
+        config,
+        workflow_path,
+        operator_prefer,
+        &mut cache,
+    )
+}
+
+/// Pass-sharing variant of [`compute_env_lock_identity_resolved`] (issue
+/// #1611): spec-file digests resolve through `cache`, letting one
+/// [`crate::workflow_lock::LockState`] observation hash each shared spec once
+/// across environment identity, declared software, and pinned scripts.
+pub(crate) fn compute_env_lock_identity_resolved_with_cache(
+    config: &crate::config::WorkflowConfig,
+    workflow_path: Option<&Path>,
+    operator_prefer: Option<&[String]>,
+    cache: &mut EnvSpecDigestCache<'_>,
+) -> BTreeMap<String, String> {
     let resolver = crate::environment::EnvironmentResolver::new()
         .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
-    let mut out = BTreeMap::new();
-    for rule in &config.rules {
-        let env = config.resolve_environment(rule).unwrap_or_default();
-        let selected = resolver.selected_backend_or_offline(&env);
-        out.insert(
-            rule.name.clone(),
-            rule_env_lock_identity(
-                &env,
-                base_dir,
-                &default_container_digest,
-                operator_prefer,
-                Some(selected),
-            ),
-        );
-    }
-    out
+    compute_env_lock_identity_pass(
+        config,
+        workflow_path,
+        &default_container_digest,
+        operator_prefer,
+        |env| Some(resolver.selected_backend_or_offline(env)),
+        cache,
+    )
 }
 
 /// Whether an `environment_spec_files` label belongs to the spec-file set
@@ -200,6 +352,7 @@ fn rule_env_lock_identity(
     container_digest: &dyn Fn(&str, &str) -> String,
     operator_prefer: Option<&[String]>,
     selected_backend: Option<&'static str>,
+    cache: &mut EnvSpecDigestCache<'_>,
 ) -> String {
     let kind = selected_backend.unwrap_or_else(|| env.selected_backend_offline(operator_prefer));
     let mut pairs: Vec<(String, String)> = Vec::new();
@@ -214,8 +367,7 @@ fn rule_env_lock_identity(
             if filter_to_selected && !spec_label_matches_backend(&label, kind) {
                 continue;
             }
-            let digest = crate::executor::checkpoint::compute_file_checksum(&path)
-                .unwrap_or_else(|_| ENV_LOCK_UNRESOLVED.to_string());
+            let digest = cache.digest_or_unresolved(&path);
             pairs.push((label, digest));
         }
     }
@@ -608,5 +760,96 @@ mod tests {
         let only_system = vec!["system".to_string()];
         let map = compute_env_lock_identity_with(&cfg, None, digest, Some(&only_system));
         assert_eq!(map.get("r").unwrap(), "system|unavailable");
+    }
+
+    // (issue #1611) one pass hashes each distinct spec path once, including a
+    // shared readable spec and a shared missing spec, while preserving labels,
+    // digests, sentinels, and the reference output byte for byte.
+    #[test]
+    fn shared_spec_file_is_hashed_once_and_output_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = dir.path().join("env.yaml");
+        std::fs::write(&spec, "name: shared\ndependencies:\n  - bwa=0.7.17\n").unwrap();
+        let cfg = config_with(concat!(
+            "[[rules]]\nname = \"a\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"env.yaml\"\n\n",
+            "[[rules]]\nname = \"b\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"env.yaml\"\n\n",
+            "[[rules]]\nname = \"missing1\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"absent.yaml\"\n\n",
+            "[[rules]]\nname = \"missing2\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"absent.yaml\"\n",
+        ));
+        let wf = dir.path().join("wf.oxoflow");
+        let calls = std::cell::Cell::new(0usize);
+        let hasher = |path: &Path| -> crate::error::Result<String> {
+            calls.set(calls.get() + 1);
+            crate::executor::checkpoint::compute_file_checksum(path)
+        };
+        let mut cache = EnvSpecDigestCache::with_hasher(&hasher);
+        let map = compute_env_lock_identity_with_cache(
+            &cfg,
+            Some(&wf),
+            &|_backend, _spec| String::new(),
+            None,
+            &mut cache,
+        );
+        assert_eq!(
+            calls.get(),
+            2,
+            "one hash for the shared readable spec and one for the shared missing spec"
+        );
+        let digest = crate::executor::checkpoint::compute_file_checksum(&spec).unwrap();
+        let shared_expected = format!(
+            "conda|sha256:{}",
+            lock_hash(&[("environment_file:conda:env.yaml".to_string(), digest)])
+        );
+        assert_eq!(map.get("a"), Some(&shared_expected));
+        assert_eq!(map.get("b"), Some(&shared_expected));
+        assert_eq!(
+            map.get("missing1").map(String::as_str),
+            Some("conda|unresolved")
+        );
+        assert_eq!(
+            map.get("missing2").map(String::as_str),
+            Some("conda|unresolved")
+        );
+        assert!(!env_lock_is_resolved(map.get("missing1").unwrap()));
+        assert_eq!(
+            map,
+            compute_env_lock_identity(&cfg, Some(&wf)),
+            "cached pass must preserve the reference identity output"
+        );
+    }
+
+    // (issue #1611) the cache stays bounded; overflow paths are still hashed
+    // correctly, just not retained.
+    #[test]
+    fn digest_cache_bound_preserves_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.yaml");
+        let second = dir.path().join("second.yaml");
+        std::fs::write(&first, "a: 1\n").unwrap();
+        std::fs::write(&second, "b: 2\n").unwrap();
+        let calls = std::cell::Cell::new(0usize);
+        let hasher = |path: &Path| -> crate::error::Result<String> {
+            calls.set(calls.get() + 1);
+            crate::executor::checkpoint::compute_file_checksum(path)
+        };
+        let mut cache = EnvSpecDigestCache::with_capacity_and_hasher(1, &hasher);
+        let first_hash = cache.digest_or_unresolved(&first);
+        let second_hash = cache.digest_or_unresolved(&second);
+        assert_eq!(
+            first_hash,
+            crate::executor::checkpoint::compute_file_checksum(&first).unwrap()
+        );
+        assert_eq!(
+            second_hash,
+            crate::executor::checkpoint::compute_file_checksum(&second).unwrap()
+        );
+        assert_eq!(calls.get(), 2);
+        assert_eq!(cache.entries.len(), 1, "cache must stay at its cap");
+        assert_eq!(cache.digest_or_unresolved(&second), second_hash);
+        assert_eq!(
+            calls.get(),
+            3,
+            "an unretained overflow path recomputes rather than answering wrong"
+        );
     }
 }
