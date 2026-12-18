@@ -4501,8 +4501,12 @@ conda family).</p>
 </span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span><span class="p">]</span>
 </span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="p">}</span>
 </span></code></pre></div>
+<p><code>backend</code> reflects the static selection under the workflow's <code>prefer</code>
+order and the operator preference (<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster]
+environment_prefer</code>, issue #1605); <code>env check</code> additionally probes host
+availability and reports the candidate selected on this host.</p>
 <h3 id="env-check"><code>env check</code><a class="headerlink" href="#env-check" title="Permanent link">#</a></h3>
-<p>Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (<code>env_group</code> → rule <code>environment</code> → <code>[defaults] environment</code>), so a rule that inherits the defaults is validated against the backend that will actually execute.</p>
+<p>Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (<code>env_group</code> → rule <code>environment</code> → <code>[defaults] environment</code>) and selected using the same <code>prefer</code> / operator preference rules as <code>run</code>, so a rule that inherits the defaults is validated against the backend that will actually execute.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span><span class="o">[</span>WORKFLOW<span class="o">]</span><span class="w"> </span><span class="o">[</span>--json<span class="o">]</span>
 </span></code></pre></div>
 <table>

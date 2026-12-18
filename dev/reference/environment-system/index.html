@@ -5034,8 +5034,10 @@ or rename it, build the suffixed env, or drop <code>--skip-env-setup</code>.</p>
 </ul>
 <h3 id="docker">Docker<a class="headerlink" href="#docker" title="Permanent link">#</a></h3>
 <ul>
-<li><strong>Detection</strong>: Checks for <code>docker</code> on <code>$PATH</code> (the daemon itself is only
-  contacted when a rule runs)</li>
+<li><strong>Detection</strong>: Checks for <code>docker</code> on <code>$PATH</code> and probes the daemon
+  (<code>docker info</code>) during selection/preflight — a CLI without a reachable
+  daemon is not considered usable, so an explicit fallback (e.g. <code>system</code>)
+  is taken instead of failing at setup</li>
 <li><strong>Resolution</strong>: Parses image reference (registry/image:tag)</li>
 <li><strong>Execution</strong>: Wraps the command in <code>docker run --rm --user $(id -u):$(id -g) -v &lt;workdir&gt;:&lt;workdir&gt; -w &lt;workdir&gt; &lt;image&gt; sh -c '&lt;bash shim&gt;' sh '&lt;command&gt;'</code>; absolute host paths referenced by the rule but living outside the workdir are added as extra <strong>read-only</strong> binds (<code>-v /data/ref:/data/ref:ro</code>)</li>
 <li><strong>Pull policy</strong>: Images are pulled on first use if not locally available</li>
@@ -5076,7 +5078,7 @@ ships it, and falls back to <code>sh</code> when it does not.</p>
 <li><strong>Detection</strong>: Checks for <code>modulecmd</code> or <code>module</code> on <code>$PATH</code></li>
 <li><strong>Resolution</strong>: Parses the module list (comma-separated) from <code>environment.modules</code></li>
 <li><strong>Activation</strong>: Initializes the module system (sources <code>/etc/profile.d/modules.sh</code> or common Lmod/Modules init scripts), then runs <code>module load &lt;modules&gt;</code> before the command. Fails with a clear error if the <code>module</code> command is unavailable.</li>
-<li><strong>Usage</strong>: Set <code>environment.modules = ["gcc/11.2", "cuda/11.7"]</code> in the rule. Modules are used when <code>environment.modules</code> is set and no other backend is declared (priority: mamba, conda, pixi, docker, singularity, venv, modules).</li>
+<li><strong>Usage</strong>: Set <code>environment.modules = ["gcc/11.2", "cuda/11.7"]</code> in the rule. Modules are used only when <code>environment.modules</code> is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads.</li>
 <li><strong>Site quirks (live-verified)</strong>: the wrap mutates <code>$PATH</code> inside the rule's
   shell, so a same-named binary from a user-level tool manager (e.g.
   <code>~/.pixi/bin</code>, <code>~/.local/bin</code>, a conda base) <strong>shadows</strong> the
@@ -5095,7 +5097,13 @@ ships it, and falls back to <code>sh</code> when it does not.</p>
 <h2 id="environment-identity-and-the-workflow-lock">Environment identity and the workflow lock<a class="headerlink" href="#environment-identity-and-the-workflow-lock" title="Permanent link">#</a></h2>
 <p>Every run records a per-rule <strong>environment identity</strong> in its checkpoint
 (<code>env_lock_identity</code>), computed entirely offline by the same resolver the
-workflow lock uses:</p>
+workflow lock uses — attributed to the backend the resolver actually selects
+on this host under the workflow's <code>prefer</code> order, the operator preference
+(<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code>), and host
+capability, so switching the selected backend (including a capability
+fallback) changes the environment identity too. <code>run --locked</code> compares the
+current host's selection against the pinned identity and fails closed when
+the host would execute a different backend than the lock pinned:</p>
 <ul>
 <li><strong>container</strong> (<code>docker</code>/<code>singularity</code>): the resolved image digest
   (<code>repo@sha256:…</code>) when the local runtime can report one; otherwise the
@@ -5135,14 +5143,34 @@ need stronger evidence should use a locked environment or a digest-pinned
 container. See
 <a href="https://github.com/Traitome/oxo-flow/blob/main/REPRODUCIBILITY.md#reproducibility-levels">Reproducibility levels</a>.</p>
 <h2 id="resolver-order">Resolver Order<a class="headerlink" href="#resolver-order" title="Permanent link">#</a></h2>
-<p>A rule resolves at most <strong>one</strong> backend, checked in this order:</p>
-<p><code>mamba</code> → <code>conda</code> → <code>pixi</code> → <code>docker</code> → <code>singularity</code> → <code>venv</code>.</p>
+<p>A rule resolves to exactly <strong>one</strong> backend (issue #1605).</p>
+<ul>
+<li><strong>One declared backend</strong> with no <code>prefer</code> is the default and the strictest
+  form: it is selected directly with no fallback to another backend; adding
+  <code>system</code> to <code>prefer</code> is the explicit opt-in to host-shell fallback.</li>
+<li><strong>Several declared backends</strong> require an explicit <code>prefer = [...]</code> order,
+  e.g. <code>environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml",
+  prefer = ["pixi", "conda"] }</code>. Candidates are tried in <code>prefer</code> order and
+  the first backend usable wins; on local runs availability is probed on the
+  execution host, while cluster job scripts use the submit host's resolver
+  view (compute-node capability is not probed). A multi-backend spec
+  without <code>prefer</code> is validation error <code>E026</code> (also a plan-time gate in
+  <code>run</code>/<code>dry-run</code>/<code>cluster submit</code> and lock paths), never silently resolved
+  by source order.</li>
+<li><strong>No declared backend</strong> means <code>system</code> (the host shell). <code>system</code> may also
+  appear as an explicit author fallback in <code>prefer</code> and is always usable.</li>
+<li><strong>Operator override:</strong> <code>OXO_FLOW_ENV_PREFER</code> (comma-separated) wins over
+  <code>[cluster] environment_prefer</code>. The override replaces the author's
+  <code>prefer</code> and restricts eligibility to declared backends named in it (plus
+  <code>system</code> when listed). If it excludes every declared backend, selection
+  fails closed with an actionable diagnostic.</li>
+</ul>
 <p>Declaring <code>modules</code> alongside any other backend is a hard error rather than a
 silent drop — a container has no module system, so the <code>module load</code>s could
 only ever be lost. <code>modules</code> is therefore selected only when declared alone.</p>
 <hr />
 <h2 id="environment-specification">Environment Specification<a class="headerlink" href="#environment-specification" title="Permanent link">#</a></h2>
-<p>The <code>EnvironmentSpec</code> struct supports one backend per rule:</p>
+<p>The <code>EnvironmentSpec</code> struct declares a rule's backend(s):</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">EnvironmentSpec</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">conda</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">mamba</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
@@ -5157,19 +5185,24 @@ only ever be lost. <code>modules</code> is therefore selected only when declared
 </span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">    </span><span class="sd">/// GPU passthrough for docker — `--gpus &lt;value&gt;` (e.g. `"all"`);</span>
 </span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">    </span><span class="sd">/// rejected at validate time unless a docker image is set.</span>
 </span><span id="__span-3-14"><a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">gpus</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-</span><span id="__span-3-15"><a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="p">}</span>
+</span><span id="__span-3-15"><a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="w">    </span><span class="sd">/// Explicit backend priority order when several backends are declared</span>
+</span><span id="__span-3-16"><a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="w">    </span><span class="sd">/// (issue #1605); entries are backend names in try order.</span>
+</span><span id="__span-3-17"><a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">prefer</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+</span><span id="__span-3-18"><a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>In TOML:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Only one backend per rule — uncomment the one you need:</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># One backend per rule by default — uncomment the one you need:</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">conda</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"envs/tools.yaml"</span><span class="w"> </span><span class="p">}</span>
 </span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="c1"># environment = { docker = "biocontainers/bwa:0.7.17" }</span>
 </span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># environment = { venv = ".venv/", venv_requirements = "envs/dev-requirements.txt" }</span>
 </span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="c1"># environment = { modules = ["gcc/11.2", "cuda/11.7"] }</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1"># Several backends require an explicit priority order (first usable wins):</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="c1"># environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["pixi", "conda"] }</span>
 </span></code></pre></div>
-<p>If multiple non-<code>modules</code> backends are specified, the first one found is used
-in this priority order: mamba, conda, pixi, docker, singularity, venv. The
-<code>system</code> backend is not declared in <code>environment</code>; it is used when a rule
-declares no environment spec.</p>
+<p>A spec declaring several backends without <code>prefer</code> fails validation (<code>E026</code>).
+The <code>system</code> backend is not declared via a field; it is used when a rule
+declares no environment spec, or explicitly as a <code>prefer</code> entry.</p>
 <hr />
 <h2 id="default-environments">Default Environments<a class="headerlink" href="#default-environments" title="Permanent link">#</a></h2>
 <p>Set a default in <code>[defaults]</code>:</p>

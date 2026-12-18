@@ -5464,6 +5464,13 @@ repository the report also names its HEAD SHA, and each pinned git
 <code>[[include]]</code> gets its own row (<code>Include &lt;repo&gt;@&lt;ref&gt; &lt;path&gt;</code> → the
 checkout's resolved HEAD SHA at parse time) — comparable across a
 run/resume pair to prove module content did not drift.</p>
+<p>Each rule whose checkpoint row records a selected environment backend
+(<code>rule_runs.&lt;rule&gt;.selected_backend</code>, issue #1605) also gets a
+<code>Selected backend &lt;rule&gt;</code> row naming the backend the resolver actually
+selected at run time (author <code>prefer</code> / operator preference + host
+capability). The environment and task-summary sections attribute rules to
+that recorded backend, falling back to the static <code>prefer</code>-aware selection
+for rules that have not executed.</p>
 <hr />
 <h2 id="clinical-reporting">Clinical Reporting<a class="headerlink" href="#clinical-reporting" title="Permanent link">#</a></h2>
 <h3 id="honest-scope">Honest scope<a class="headerlink" href="#honest-scope" title="Permanent link">#</a></h3>

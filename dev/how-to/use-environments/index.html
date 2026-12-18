@@ -1685,6 +1685,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Mixing Backends in One Workflow">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#priority-and-fallback-within-one-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Priority and fallback within one rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4791,6 +4808,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Mixing Backends in One Workflow">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#priority-and-fallback-within-one-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Priority and fallback within one rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5092,6 +5126,28 @@ itself.</p>
 </span><span id="__span-11-18"><a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">venv</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"venv/"</span><span class="p">,</span><span class="w"> </span><span class="n">venv_requirements</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"envs/requirements.txt"</span><span class="w"> </span><span class="p">}</span>
 </span><span id="__span-11-19"><a id="__codelineno-11-19" name="__codelineno-11-19" href="#__codelineno-11-19"></a><span class="c1"># ...</span>
 </span></code></pre></div>
+<h3 id="priority-and-fallback-within-one-rule">Priority and fallback within one rule<a class="headerlink" href="#priority-and-fallback-within-one-rule" title="Permanent link">#</a></h3>
+<p>Declaring one backend per rule with no <code>prefer</code> is the default and selects it
+directly with no fallback; adding <code>system</code> to <code>prefer</code> is the explicit
+host-shell fallback opt-in. When a workflow really ships two non-equivalent
+backends for the same rule — e.g. a pixi environment with a conda fallback
+for machines where pixi is not installed — list them in an explicit priority
+order (issue #1605):</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">environment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">pixi</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"envs/pixi.toml"</span><span class="p">,</span><span class="w"> </span><span class="n">conda</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"envs/tools.yaml"</span><span class="p">,</span><span class="w"> </span><span class="n">prefer</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"pixi"</span><span class="p">,</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</span></code></pre></div>
+<p>The resolver tries the candidates in <code>prefer</code> order and uses the first one
+usable on the execution host (Docker also checks the daemon answers); fallback
+is opt-in by the author. Declaring several backends without <code>prefer</code> is
+validation error <code>E026</code>. Operators can override the order host-wide without
+editing the workflow via <code>OXO_FLOW_ENV_PREFER=pixi,conda</code> or <code>[cluster]
+environment_prefer = [...]</code> in a cluster profile; the override replaces the
+author's <code>prefer</code> and restricts eligibility, failing closed when it excludes
+every declared backend. On cluster paths the generated job script is wrapped
+for the backend selected from the submit host's view (compute-node capability
+is not probed); <code>run --locked</code> fails if the host would select a different
+backend than the lock pinned. The backend actually selected is recorded in
+the checkpoint and report, and switching it (including a capability fallback)
+re-runs previously completed rules.</p>
 <hr />
 <h2 id="mamba-and-hpc-modules">Mamba and HPC Modules<a class="headerlink" href="#mamba-and-hpc-modules" title="Permanent link">#</a></h2>
 <p>The <code>mamba</code> backend uses the exact same YAML format as <code>conda</code> with a faster
@@ -5103,11 +5159,11 @@ rule's shell command. Both have dedicated walkthroughs in the
 section for <code>modules = ["gcc/11.2.0", …]</code> recipes.</p>
 <hr />
 <h2 id="checking-availability">Checking Availability<a class="headerlink" href="#checking-availability" title="Permanent link">#</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># List all backends available on this system</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>list
-</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>
-</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="c1"># Check all environments in a specific workflow</span>
-</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># List all backends available on this system</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>list
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Check all environments in a specific workflow</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
 </span></code></pre></div>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">#</a></h2>

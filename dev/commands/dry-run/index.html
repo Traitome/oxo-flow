@@ -5095,8 +5095,21 @@ for CI scripts and tooling that today grep the colored text:</p>
 </span><span id="__span-10-12"><a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/A.txt"</span><span class="p">,</span><span class="w"> </span><span class="s2">"inputs/B.txt"</span><span class="p">]</span>
 </span></code></pre></div>
 <p><code>status</code> ∈ <code>run | skip | rerun</code> matches the stderr bracket prefix;
-<code>reason</code> carries the status text. The human stderr output is unchanged
-by <code>--json</code>. <code>inputs</code>/<code>outputs</code> carry the declared patterns as written;
+<code>reason</code> carries the status text. <code>environment</code> names the backend the
+resolver selects on this host for the rule's effective environment —
+following the author's <code>prefer</code> order, the operator preference
+(<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code>), and host
+capability (issue #1605) — never the legacy first-declared field. When the
+spec allows more than one candidate, the plan entry (and the corresponding
+<code>rules</code> array entry) also carries <code>environment_candidates</code> with the full
+priority order, and the human listing renders
+<code>env=&lt;selected&gt; (candidates: …)</code>. When no candidate is usable on the preview
+host the entry also carries <code>"environment_unavailable": true</code> (the human line
+says <code>unavailable on this host</code>) — the preview still renders for offline
+inspection, and <code>run</code> is the fail-closed gate. An operator preference that
+excludes every declared backend fails the plan gate before any listing (E026).
+The human stderr output is otherwise
+unchanged by <code>--json</code>. <code>inputs</code>/<code>outputs</code> carry the declared patterns as written;
 <code>inputs_expanded</code>/<code>outputs_expanded</code> are the exact per-instance paths
 the engine will touch — <code>{config.x}</code> values <strong>and</strong> the instance's own
 fan-out bindings (<code>[[sample_groups]]</code>/<code>[[pairs]]</code> metadata columns,
@@ -5112,7 +5125,10 @@ unproducible inputs without parsing the human text.</p>
 failure, once argument parsing succeeds. <strong>Exception:</strong> a clap-level parse
 error (unknown option/subcommand, missing required argument) exits <code>2</code> with
 clap's stderr diagnostics and <strong>no</strong> JSON document on stdout — there is no
-parsed command to report. When dry-run fails before the plan can be built
+parsed command to report. An ambiguous multi-backend environment without <code>prefer</code> (E026) or a
+malformed <code>prefer</code> list fails even earlier as a plan-time gate (the same
+check <code>validate</code> reports), with no plan built. When dry-run fails before the
+plan can be built
 (unreadable workflow, TOML parse error, invalid <code>--arg</code> override, …) that
 document is the shared failure envelope and the command exits 1:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="p">{</span>

@@ -4914,7 +4914,7 @@
 </tbody>
 </table>
 <p><code>run --profile</code> is the everyday path; it inherits everything <code>run</code> does — wildcard expansion, checkpoint/resume, <code>--samples</code>, <code>--rerun</code>, config-change invalidation. See <a href="../../commands/run/#cluster-submission">Cluster submission</a> for the <code>[cluster]</code> profile block. <code>cluster submit</code> remains the escape hatch and is documented below.</p>
-<p><strong>Environment wrapping is applied automatically</strong> — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies <strong>one</strong> backend (the first declared in the resolver order mamba → conda → pixi → docker → singularity → venv → modules), so declaring e.g. both <code>singularity</code> and <code>modules</code> fails loudly instead of silently dropping the module loads.</p>
+<p><strong>Environment wrapping is applied automatically</strong> — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies <strong>one</strong> backend: a single declared backend is used directly, while several declared backends require an explicit <code>prefer = [...]</code> priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without <code>prefer</code> fails with <code>E026</code>). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use <code>OXO_FLOW_ENV_PREFER</code> / <code>[cluster] environment_prefer</code> to pin the order for a site. Declaring e.g. both <code>singularity</code> and <code>modules</code> fails loudly instead of silently dropping the module loads.</p>
 <hr />
 <h2 id="supported-schedulers">Supported Schedulers<a class="headerlink" href="#supported-schedulers" title="Permanent link">#</a></h2>
 <table>
@@ -5059,22 +5059,22 @@ a local container runtime folded into the command:</p>
 <tr>
 <td><code>singularity = "/shared/x.sif"</code> (or any non-<code>docker://</code> URI)</td>
 <td>Wrapper fallback: the folded <code>singularity exec …</code> runs in the pod</td>
-<td>None available: the base is <code>ubuntu:latest</code> (no singularity), and adding <code>docker</code> wins <code>kind()</code> → image mode; bake the SIF into an image</td>
+<td>None available: the base is <code>ubuntu:latest</code> (no singularity); pair with <code>docker</code> and <code>prefer = ["docker", "singularity"]</code> to run image mode, or bake the SIF into an image</td>
 </tr>
 <tr>
 <td><code>conda</code> / <code>mamba</code> / <code>pixi</code></td>
 <td>Wrapper fallback: the folded wrapper runs in the pod</td>
-<td>Declare <code>docker = "&lt;image with the runtime&gt;"</code> too — these rank above <code>docker</code>, so the wrapper stays and the image supplies the runtime; without it <code>ubuntu:latest</code> has no conda</td>
+<td>Declare <code>docker = "&lt;image with the runtime&gt;"</code> too with <code>prefer = ["conda", "docker"]</code> (or your wrapper first): the wrapper stays and the docker image supplies the runtime; without it <code>ubuntu:latest</code> has no conda</td>
 </tr>
 <tr>
 <td><code>venv</code></td>
 <td>Wrapper fallback: <code>source …/activate</code> runs in the pod</td>
-<td>None available: <code>docker</code> outranks <code>venv</code>, so adding an image flips to image mode; bake the venv into an image or run locally</td>
+<td>None available: pair with <code>docker</code> and <code>prefer = ["venv", "docker"]</code> for a base image; or bake the venv into an image and declare <code>docker</code> with <code>docker</code> first</td>
 </tr>
 <tr>
 <td><code>modules</code></td>
 <td>Wrapper fallback: <code>module load</code> runs in the pod shell</td>
-<td>None available: <code>modules</code> + <code>docker</code> is rejected by validation and <code>ubuntu:latest</code> has no module system; run on HPC</td>
+<td>None available: <code>modules</code> + <code>docker</code> is rejected by validation (E026) and <code>ubuntu:latest</code> has no module system; run on HPC</td>
 </tr>
 <tr>
 <td>no environment (<code>system</code>)</td>
@@ -5116,14 +5116,18 @@ says rendering is disabled — not that it is impossible. Truthy values keep
 rendering on; an unrecognized value warns and stays on.</p>
 <p><strong>Fallback reality check.</strong> The fallback pod's base image is <code>ubuntu:latest</code>
 unless the rule ALSO declares <code>docker</code>, which the fallback then uses as the pod
-base image. Whether that stays a fallback depends on <code>EnvironmentSpec::kind()</code>
-precedence: <code>mamba</code> / <code>conda</code> / <code>pixi</code> rank ABOVE <code>docker</code>, so
-<code>environment = { conda = "envs/qc.yaml", docker = "&lt;image with conda&gt;" }</code> keeps
-the conda wrapper and supplies a runtime-bearing base image (runnable). A local
-SIF and <code>venv</code> rank BELOW <code>docker</code> — adding an image flips them to image mode
-and the SIF/venv is ignored; <code>modules</code> + <code>docker</code> is rejected by validation.
-Those three cannot acquire a compatible base image today: bake the environment
-into an image and declare <code>docker = "&lt;image&gt;"</code>, or run the rule on a local/HPC
+base image. Whether a rule renders as an image or stays a fallback follows the
+resolver-selected backend (issue #1605): a single declared backend is
+unambiguous, and a multi-backend rule must list an explicit <code>prefer = [...]</code>
+order (without it validation fails with E026). For example
+<code>environment = { conda = "envs/qc.yaml", docker = "&lt;image with conda&gt;", prefer = ["conda", "docker"] }</code>
+keeps the conda wrapper and supplies a runtime-bearing base image (runnable);
+<code>prefer = ["docker", "conda"]</code> selects docker and renders image mode. The
+manifest's <code>image</code>/<code>docker</code> decisions are derived from that same selected
+backend (including an operator override). <code>modules</code> + <code>docker</code> is rejected by
+validation. A local SIF or <code>venv</code> that needs a runtime-bearing base image
+should put its wrapper first with <code>prefer</code>; otherwise bake the environment into
+an image and declare <code>docker = "&lt;image&gt;"</code>, or run the rule on a local/HPC
 backend. The fallback remains functional for conda-family rules with a
 runtime-bearing base image, for a docker rule that opts out (above), and for a
 <code>system</code> rule that invokes docker itself.</p>

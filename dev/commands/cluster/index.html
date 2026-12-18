@@ -2403,89 +2403,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Cluster submission (run --profile)">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#shared-volume-clustervolume-kubernetes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Shared volume ([cluster.volume], Kubernetes)
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#singularity-sif-mapping-clustersingularity_sifs" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Singularity SIF mapping ([cluster.singularity_sifs])
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#job-arrays" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Job arrays
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#run-directory-layout" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Run directory layout
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#what-a-finished-job-records" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        What a finished job records
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#crash-safe-checkpoint-folding" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Crash-safe checkpoint folding
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#notes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Notes
-      
-    </span>
-  </a>
-  
 </li>
       
     </ul>
@@ -4982,89 +4899,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Cluster submission (run --profile)">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#shared-volume-clustervolume-kubernetes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Shared volume ([cluster.volume], Kubernetes)
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#singularity-sif-mapping-clustersingularity_sifs" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Singularity SIF mapping ([cluster.singularity_sifs])
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#job-arrays" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Job arrays
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#run-directory-layout" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Run directory layout
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#what-a-finished-job-records" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        What a finished job records
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#crash-safe-checkpoint-folding" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Crash-safe checkpoint folding
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#notes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Notes
-      
-    </span>
-  </a>
-  
 </li>
       
     </ul>
@@ -5610,10 +5444,19 @@ to a scheduler instead of executing locally:</p>
 </span><span id="__span-25-7"><a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="n">max_submitted</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">50</span><span class="w">           </span><span class="c1"># jobs in flight at once</span>
 </span><span id="__span-25-8"><a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a><span class="n">poll_interval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"30s"</span>
 </span><span id="__span-25-9"><a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a><span class="n">extra_args</span><span class="w">    </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"--exclusive"</span><span class="p">,</span><span class="w"> </span><span class="s2">"--constraint=haswell"</span><span class="p">]</span><span class="w">  </span><span class="c1"># verbatim directives</span>
-</span><span id="__span-25-10"><a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a>
-</span><span id="__span-25-11"><a id="__codelineno-25-11" name="__codelineno-25-11" href="#__codelineno-25-11"></a><span class="k">[config]</span>
-</span><span id="__span-25-12"><a id="__codelineno-25-12" name="__codelineno-25-12" href="#__codelineno-25-12"></a><span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/data/ref/hg38.fa"</span>
+</span><span id="__span-25-10"><a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a><span class="c1"># Operator backend preference (issue #1605): replaces each rule's `prefer`</span>
+</span><span id="__span-25-11"><a id="__codelineno-25-11" name="__codelineno-25-11" href="#__codelineno-25-11"></a><span class="c1"># and restricts eligibility to these declared backends, in this order.</span>
+</span><span id="__span-25-12"><a id="__codelineno-25-12" name="__codelineno-25-12" href="#__codelineno-25-12"></a><span class="n">environment_prefer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"pixi"</span><span class="p">,</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">]</span>
+</span><span id="__span-25-13"><a id="__codelineno-25-13" name="__codelineno-25-13" href="#__codelineno-25-13"></a>
+</span><span id="__span-25-14"><a id="__codelineno-25-14" name="__codelineno-25-14" href="#__codelineno-25-14"></a><span class="k">[config]</span>
+</span><span id="__span-25-15"><a id="__codelineno-25-15" name="__codelineno-25-15" href="#__codelineno-25-15"></a><span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/data/ref/hg38.fa"</span>
 </span></code></pre></div>
+<p><code>environment_prefer</code> is the operator's backend preference list (issue</p>
+<h1 id="1605-same-backend-names-as-a-rules-prefer-and-the-comma-separated">1605; same backend names as a rule's <code>prefer</code>, and the comma-separated<a class="headerlink" href="#1605-same-backend-names-as-a-rules-prefer-and-the-comma-separated" title="Permanent link">#</a></h1>
+<p><code>OXO_FLOW_ENV_PREFER</code> wins over it): a non-empty list replaces each rule's
+authored <code>prefer</code> and restricts eligibility to declared backends in that
+order (<code>system</code> stays eligible when listed). A list that excludes every
+backend a rule declares fails closed instead of falling back silently.</p>
 <p>Keys the profile omits fall back to the driver defaults: <code>max_submitted</code>
 50, <code>max_array_size</code> 1001, <code>poll_interval</code> 5s — the authoritative
 <a href="../../reference/execution-backends/#backenddriver"><code>DriverConfig</code> table</a>

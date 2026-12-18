@@ -4573,7 +4573,9 @@ ends with a <strong>Done when</strong> condition — do not proceed without it.<
 <li>Choose tools via the knowledge bases (see Link Index); containers must be
   fully qualified (<code>quay.io/...</code>) — there is no implicit registry fallback.</li>
 <li>Decide sample dimensions (<code>sample_pattern</code>, <code>[[pairs]]</code>, <code>[[sample_groups]]</code>),
-  one of the 8 environment backends, and explicit <code>depends_on</code> between rules.</li>
+  one of the 8 environment backends (one per rule by default; several only
+  with an explicit <code>prefer = [...]</code> order, E026 otherwise), and explicit
+  <code>depends_on</code> between rules.</li>
 <li>Done when: rule sketch + tool list + chosen base approved by PI.</li>
 </ul>
 <h3 id="2-author-the-oxoflow-project">2. Author the .oxoflow Project<a class="headerlink" href="#2-author-the-oxoflow-project" title="Permanent link">#</a></h3>
