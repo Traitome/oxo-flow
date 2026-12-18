@@ -39,6 +39,15 @@
 //! bounds staleness only for coarse-timestamp filesystems (NFS exports and
 //! some network mounts) where a same-size rewrite could alias the old key.
 //!
+//! # Concurrency
+//!
+//! Every mutex guards only its LRU map: cache-miss compute (checkpoint read,
+//! node merge, DAG build) runs OUTSIDE the locks (issue #1610), so one slow
+//! cold miss cannot serialize every `/status`, `/dag-status`, or `/ai-status`
+//! poller. Concurrent misses on the same key may duplicate the parse; the
+//! insertion double-check returns the already-cached value and keeps a single
+//! entry, so duplicates never accumulate or churn the LRU.
+//!
 //! # What is never cached
 //!
 //! - A FAILED read: the OPT-05 stat-first gates stay upstream. A
@@ -158,28 +167,6 @@ impl<K: Eq + Hash + Clone, V: Clone> Lru<K, V> {
         );
     }
 
-    /// Cached value or `f()`-computed-and-recorded value. `f` runs only on
-    /// a miss; a hit never re-reads anything.
-    fn get_or_insert(&mut self, key: K, f: impl FnOnce() -> V) -> V {
-        if let Some(hit) = self.get(&key) {
-            return hit;
-        }
-        let value = f();
-        self.insert(key, value.clone());
-        value
-    }
-
-    /// [`Self::get_or_insert`] for fallible producers: an `Err` is returned
-    /// WITHOUT being inserted (a failed read is never cached).
-    fn get_or_try_insert<E>(&mut self, key: K, f: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
-        if let Some(hit) = self.get(&key) {
-            return Ok(hit);
-        }
-        let value = f()?;
-        self.insert(key, value.clone());
-        Ok(value)
-    }
-
     #[cfg(test)]
     fn len(&self) -> usize {
         self.map.len()
@@ -190,6 +177,50 @@ impl<K: Eq + Hash + Clone, V: Clone> Lru<K, V> {
 /// must degrade to recompute, never take down a polled endpoint.
 fn lock<K, V>(mutex: &Mutex<Lru<K, V>>) -> MutexGuard<'_, Lru<K, V>> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Cached value for `key`, or compute it OUTSIDE the lock and insert it.
+///
+/// The mutex guards only the LRU map, never the producer: a cold miss parses
+/// a checkpoint (or merges a node vector) and can take milliseconds, so
+/// holding the global cache lock across `compute` serialized every concurrent
+/// poller behind one slow miss. Concurrent misses on the same key may both
+/// compute (accepted — a duplicate parse is visible to at most the racing
+/// pollers); the second one double-checks under the lock and returns the
+/// first entry instead of re-inserting or churning the LRU. An `Err` is
+/// returned WITHOUT being inserted (a failed read is never cached).
+fn cached_or_try_compute<K, V, E>(
+    mutex: &Mutex<Lru<K, V>>,
+    key: K,
+    compute: impl FnOnce() -> Result<V, E>,
+) -> Result<V, E>
+where
+    K: Eq + Hash + Clone,
+    V: Clone,
+{
+    let hit = { lock(mutex).get(&key) };
+    if let Some(hit) = hit {
+        return Ok(hit);
+    }
+    let value = compute()?;
+    let mut lru = lock(mutex);
+    if let Some(hit) = lru.get(&key) {
+        return Ok(hit);
+    }
+    lru.insert(key, value.clone());
+    Ok(value)
+}
+
+/// Infallible [`cached_or_try_compute`].
+fn cached_or_compute<K, V>(mutex: &Mutex<Lru<K, V>>, key: K, compute: impl FnOnce() -> V) -> V
+where
+    K: Eq + Hash + Clone,
+    V: Clone,
+{
+    match cached_or_try_compute::<K, V, std::convert::Infallible>(mutex, key, || Ok(compute())) {
+        Ok(value) => value,
+        Err(never) => match never {},
+    }
 }
 
 /// The parsed-checkpoint + raw-node + merged-node + workflow + metrics
@@ -358,7 +389,7 @@ pub(crate) fn cached_node_statuses(
         unreachable!("the match above returns on both non-Some arms");
     };
 
-    let checkpoint = lock(&POLL_CACHE.checkpoints).get_or_try_insert(identity.clone(), || {
+    let checkpoint = cached_or_try_compute(&POLL_CACHE.checkpoints, identity.clone(), || {
         // The value read goes through the SAME chain gate as the identity.
         checkpoint_status::load_web_checkpoint(run_dir)
             .map(|opt| std::sync::Arc::new(opt.unwrap_or_else(CheckpointState::new)))
@@ -382,7 +413,7 @@ pub(crate) fn cached_node_statuses(
         checkpoint: identity.clone(),
         run_status: run_status.to_string(),
     };
-    let items = lock(&POLL_CACHE.raw_nodes).get_or_insert(key, || {
+    let items = cached_or_compute(&POLL_CACHE.raw_nodes, key, || {
         std::sync::Arc::new(checkpoint_status::node_statuses_from_checkpoint(
             &checkpoint,
             run_status,
@@ -408,13 +439,13 @@ pub(crate) fn dag_state_cached(
     workdir: Option<&str>,
 ) -> Option<std::sync::Arc<CachedDagState>> {
     let key = workflow_key(snapshot, workdir);
-    if let Some(hit) = lock(&POLL_CACHE.workflows).get(&key) {
-        return Some(hit);
-    }
-    let (wf, _source) = load_run_workflow_sourced(snapshot, workdir)?;
-    let state = build_dag_state(wf);
-    lock(&POLL_CACHE.workflows).insert(key, state.clone());
-    Some(state)
+    cached_or_try_compute(&POLL_CACHE.workflows, key, || -> Result<_, ()> {
+        // `None` (unparseable workflow) is the unit-error signal: it is
+        // returned WITHOUT being cached, exactly like the uncached path.
+        let (wf, _source) = load_run_workflow_sourced(snapshot, workdir).ok_or(())?;
+        Ok(build_dag_state(wf))
+    })
+    .ok()
 }
 
 /// Build the cached workflow products from one parsed config (cache miss
@@ -517,10 +548,11 @@ pub(crate) fn cached_merged_nodes(
         workflow: wf_key,
     };
     let items = nodes.items.clone();
-    // Lock-order invariant: `merged_nodes` may acquire `workflows` (its
-    // producer calls the workflow-key cache below), and the reverse order is
-    // never taken anywhere in this module — keep it that way or deadlock.
-    Ok(lock(&POLL_CACHE.merged_nodes).get_or_insert(key, || {
+    // The merge runs OUTSIDE every cache lock (`cached_or_compute`), so its
+    // producer may safely consult the workflow cache (`dag_state_cached`)
+    // without nesting locks. Keep producers out of the guards: never hold one
+    // cache's lock while acquiring another.
+    Ok(cached_or_compute(&POLL_CACHE.merged_nodes, key, || {
         std::sync::Arc::new(merge_with_workflow(&items, snapshot, workdir))
     }))
 }
@@ -549,7 +581,7 @@ pub(crate) fn cached_metrics(run_dir: &Path) -> std::sync::Arc<Vec<serde_json::V
     let Some(identity) = regular_identity(&path) else {
         return std::sync::Arc::new(Vec::new());
     };
-    lock(&POLL_CACHE.metrics).get_or_insert(identity, || {
+    cached_or_compute(&POLL_CACHE.metrics, identity, || {
         std::sync::Arc::new(checkpoint_status::load_metrics_bounded(run_dir, 256 * 1024))
     })
 }
@@ -584,14 +616,14 @@ mod tests {
 
     #[test]
     fn lru_hit_is_served_without_recompute() {
-        let mut lru: Lru<u64, Arc<u64>> = Lru::new(4, Duration::from_secs(60));
+        let cache: Mutex<Lru<u64, Arc<u64>>> = Mutex::new(Lru::new(4, Duration::from_secs(60)));
         let mut calls = 0u64;
-        let v = lru.get_or_insert(1, || {
+        let v = cached_or_compute(&cache, 1, || {
             calls += 1;
             Arc::new(42)
         });
         assert_eq!(*v, 42);
-        let v2 = lru.get_or_insert(1, || {
+        let v2 = cached_or_compute(&cache, 1, || {
             calls += 1;
             Arc::new(7)
         });
@@ -615,12 +647,12 @@ mod tests {
 
     #[test]
     fn lru_expired_entry_is_removed_not_served() {
-        let mut lru: Lru<u64, u64> = Lru::new(4, Duration::from_millis(20));
-        lru.insert(1, 10);
-        assert_eq!(lru.get(&1), Some(10));
+        let cache: Mutex<Lru<u64, u64>> = Mutex::new(Lru::new(4, Duration::from_millis(20)));
+        lock(&cache).insert(1, 10);
+        assert_eq!(lock(&cache).get(&1), Some(10));
         std::thread::sleep(Duration::from_millis(40));
         let mut recomputed = 0;
-        let v = lru.get_or_insert(1, || {
+        let v = cached_or_compute(&cache, 1, || {
             recomputed += 1;
             99
         });
@@ -632,13 +664,17 @@ mod tests {
     fn failed_producer_is_never_inserted() {
         #[derive(Debug)]
         struct Boom;
-        let mut lru: Lru<u64, u64> = Lru::new(4, Duration::from_secs(60));
-        assert!(lru.get_or_try_insert(1, || Err(Boom)).is_err());
-        assert_eq!(lru.len(), 0, "an Err producer must not populate the cache");
+        let cache: Mutex<Lru<u64, u64>> = Mutex::new(Lru::new(4, Duration::from_secs(60)));
+        assert!(cached_or_try_compute(&cache, 1, || Err::<u64, Boom>(Boom)).is_err());
+        assert_eq!(
+            lock(&cache).len(),
+            0,
+            "an Err producer must not populate the cache"
+        );
         // A later success is cached normally.
-        let v = lru.get_or_try_insert(1, || Ok::<u64, Boom>(5)).unwrap();
+        let v = cached_or_try_compute(&cache, 1, || Ok::<u64, Boom>(5)).unwrap();
         assert_eq!(v, 5);
-        assert_eq!(lru.len(), 1);
+        assert_eq!(lock(&cache).len(), 1);
     }
 
     #[test]
@@ -650,8 +686,9 @@ mod tests {
         let path = dir.path().join("checkpoint.json");
         std::fs::write(&path, b"{\"v\":1}").unwrap();
         let key = identity_of(&path);
-        let mut lru: Lru<ContentStatIdentity, Arc<String>> = Lru::new(4, Duration::from_secs(60));
-        let first = lru.get_or_insert(key.clone(), || Arc::new("v1".to_string()));
+        let cache: Mutex<Lru<ContentStatIdentity, Arc<String>>> =
+            Mutex::new(Lru::new(4, Duration::from_secs(60)));
+        let first = cached_or_compute(&cache, key.clone(), || Arc::new("v1".to_string()));
         assert_eq!(&*first, "v1");
 
         // Same size, new mtime: the normal engine rewrite shape. The mtime
@@ -660,8 +697,124 @@ mod tests {
         bump_mtime(&path);
         let key2 = identity_of(&path);
         assert_ne!(key, key2, "rewrite must change the stat identity");
-        let second = lru.get_or_insert(key2, || Arc::new("v2".to_string()));
+        let second = cached_or_compute(&cache, key2, || Arc::new("v2".to_string()));
         assert_eq!(&*second, "v2", "new key must recompute, not serve v1");
+    }
+
+    /// Two-thread rendezvous with a timeout: a compute closure enters and
+    /// waits for the sibling. If the global cache lock were held across the
+    /// producer (the pre-#1610 bug), the first closure would time out waiting
+    /// for the second and the test would fail cleanly instead of hanging.
+    struct TwoPartyGate {
+        state: (Mutex<usize>, std::sync::Condvar),
+    }
+
+    impl TwoPartyGate {
+        fn new() -> Self {
+            Self {
+                state: (Mutex::new(0), std::sync::Condvar::new()),
+            }
+        }
+
+        fn arrive_and_wait_for_two(&self) -> bool {
+            let (lock, cv) = &self.state;
+            let mut count = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *count += 1;
+            cv.notify_all();
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                if *count >= 2 {
+                    return true;
+                }
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return false;
+                }
+                let (guard, timeout) = cv
+                    .wait_timeout(count, deadline - now)
+                    .unwrap_or_else(|e| e.into_inner());
+                count = guard;
+                if timeout.timed_out() && *count < 2 {
+                    return false;
+                }
+            }
+        }
+    }
+
+    /// Cold misses on DISTINCT keys must compute concurrently: holding the
+    /// cache mutex across the producer serialized every poller behind one
+    /// slow parse. Both producers rendezvous while inside their closure; if
+    /// the lock serialized them, the first would time out (overlapped=false).
+    #[test]
+    fn concurrent_misses_for_distinct_keys_compute_off_the_lock() {
+        let cache: Mutex<Lru<u64, (u64, bool)>> = Mutex::new(Lru::new(4, Duration::from_secs(60)));
+        let gate = Arc::new(TwoPartyGate::new());
+        let results: Vec<(u64, bool)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2u64)
+                .map(|key| {
+                    let gate = Arc::clone(&gate);
+                    let cache = &cache;
+                    scope.spawn(move || {
+                        cached_or_compute(cache, key, || {
+                            let overlapped = gate.arrive_and_wait_for_two();
+                            (key, overlapped)
+                        })
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("compute thread"))
+                .collect()
+        });
+        for (key, overlapped) in &results {
+            assert!(
+                *overlapped,
+                "cold miss for key {key} waited on the global cache lock while another key computed"
+            );
+        }
+        assert_eq!(lock(&cache).len(), 2);
+    }
+
+    /// Concurrent misses on the SAME key may duplicate the parse (accepted),
+    /// but the double-check keeps one cached value: both callers return the
+    /// same value (the one first inserted) and the LRU holds a single entry.
+    #[test]
+    fn concurrent_same_key_misses_return_one_cached_value() {
+        let cache: Mutex<Lru<u64, u64>> = Mutex::new(Lru::new(4, Duration::from_secs(60)));
+        let gate = Arc::new(TwoPartyGate::new());
+        let results: Vec<u64> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2u64)
+                .map(|id| {
+                    let gate = Arc::clone(&gate);
+                    let cache = &cache;
+                    scope.spawn(move || {
+                        cached_or_compute(cache, 7u64, || {
+                            gate.arrive_and_wait_for_two();
+                            id + 100
+                        })
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("compute thread"))
+                .collect()
+        });
+        assert_eq!(
+            results[0], results[1],
+            "the second finisher must return the already-cached value"
+        );
+        assert_eq!(
+            lock(&cache).len(),
+            1,
+            "double-check must keep one entry for the same key"
+        );
+        let cached = cached_or_compute(&cache, 7u64, || panic!("hit must not recompute"));
+        assert_eq!(
+            cached, results[0],
+            "cache must hold the value both callers saw"
+        );
     }
 
     /// The workflow key must churn when the host snapshot text changes and

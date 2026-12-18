@@ -55,8 +55,8 @@ pub async fn recover_orphaned_runs() -> Result<()> {
         match pid {
             Some(pid) => {
                 let pid = pid as i32;
-                if crate::process_control::probe_alive(pid) {
-                    if !crate::process_control::looks_like_oxo_flow(pid) {
+                if crate::process_control::probe_alive_async(pid).await {
+                    if !crate::process_control::looks_like_oxo_flow_async(pid).await {
                         // The pid was recycled by an unrelated process — the
                         // CLI is gone and cannot be attributed.
                         tracing::warn!(

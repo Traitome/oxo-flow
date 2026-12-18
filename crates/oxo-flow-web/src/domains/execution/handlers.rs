@@ -2864,28 +2864,30 @@ pub async fn cancel_run(
         Some(pgid) => Some(pgid),
         None => {
             let db_pid: Option<i64> = backend.get_run_pid(&id).await.unwrap_or(None);
-            db_pid.and_then(|pid| {
-                let pid = pid as i32;
-                if pid <= 0 {
-                    return None;
+            match db_pid {
+                Some(pid) if pid > 0 => {
+                    let pid = pid as i32;
+                    // Leader alive: probe + identity guard on the pid itself.
+                    // The `ps` probes are async (issue #1610) so a cancel
+                    // never blocks a tokio worker thread.
+                    if crate::process_control::probe_alive_async(pid).await
+                        && crate::process_control::looks_like_oxo_flow_async(pid).await
+                    {
+                        Some(pid)
+                    } else if crate::process_control::group_alive(pid)
+                        && crate::process_control::group_looks_like_oxo_flow_async(pid).await
+                    {
+                        // Leader reaped but the GROUP outlived it: probe group
+                        // liveness (the wrapper was the group leader, so pid ==
+                        // pgid) and guard against pid reuse by scanning the
+                        // surviving members' command lines.
+                        Some(pid)
+                    } else {
+                        None
+                    }
                 }
-                // Leader alive: probe + identity guard on the pid itself.
-                if crate::process_control::probe_alive(pid)
-                    && crate::process_control::looks_like_oxo_flow(pid)
-                {
-                    return Some(pid);
-                }
-                // Leader reaped but the GROUP outlived it: probe group
-                // liveness (the wrapper was the group leader, so pid ==
-                // pgid) and guard against pid reuse by scanning the
-                // surviving members' command lines.
-                if crate::process_control::group_alive(pid)
-                    && crate::process_control::group_looks_like_oxo_flow(pid)
-                {
-                    return Some(pid);
-                }
-                None
-            })
+                _ => None,
+            }
         }
     };
 
