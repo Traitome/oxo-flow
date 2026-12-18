@@ -91,6 +91,37 @@ fn translate_error_parts(
     }
 }
 
+/// Structured answer when a provider's timeout-bearing HTTP client cannot be
+/// constructed (issue #1609). Provider construction runs on the request path,
+/// so a TLS/client initialization failure must surface here rather than
+/// panicking the handler task.
+///
+/// The detail uses [`oxo_flow_ai::error::AiError::attribution_reason`], a
+/// category-only summary: endpoint URLs and credentials never enter the
+/// response.
+pub(crate) fn provider_init_error(
+    error: &oxo_flow_ai::error::AiError,
+) -> (StatusCode, Json<ApiError>) {
+    tracing::error!(
+        "AI provider initialization failed: {}",
+        error.attribution_reason()
+    );
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ApiError {
+            code: "AI_PROVIDER_INIT_FAILED".into(),
+            message: "AI provider HTTP client could not be initialized".into(),
+            detail: Some(format!(
+                "The provider client could not be built with timeouts: {}",
+                error.attribution_reason()
+            )),
+            suggestion: Some(
+                "Check the server's HTTP/TLS client runtime and restart the server.".into(),
+            ),
+        }),
+    )
+}
+
 /// One owner for every AI-provider storage failure so logs and HTTP errors
 /// cannot drift between config endpoints. Delegates to the shared
 /// storage-failure mapper: `500 DB_ERROR` with the generic message (a missing
@@ -291,7 +322,9 @@ pub async fn translate(
         ));
     }
 
-    let provider = crate::ai_provider::provider_for(&user.id).await;
+    let provider = crate::ai_provider::provider_for(&user.id)
+        .await
+        .map_err(|error| provider_init_error(&error))?;
     let templates = super::super::workflow::handlers::top_template_names().await;
 
     let budget = super::timeout::json_route_timeout();
@@ -373,7 +406,11 @@ pub async fn translate_sse(
     let provider = if invalid_intent {
         None
     } else {
-        Some(crate::ai_provider::provider_for(&user.id).await)
+        Some(
+            crate::ai_provider::provider_for(&user.id)
+                .await
+                .map_err(|error| provider_init_error(&error))?,
+        )
     };
 
     let templates = if invalid_intent {
@@ -467,7 +504,9 @@ pub async fn explain(
 ) -> ApiResult<ExplainResponse> {
     let user = resolve(authenticated.as_ref());
     require_ai_writer(&user)?;
-    let provider = crate::ai_provider::provider_for(&user.id).await;
+    let provider = crate::ai_provider::provider_for(&user.id)
+        .await
+        .map_err(|error| provider_init_error(&error))?;
 
     // Try to look up run diagnostics from DB. Ownership is enforced exactly
     // like the execution handlers (#515): foreign and unknown runs both 404
@@ -559,7 +598,9 @@ pub async fn interpret(
 ) -> ApiResult<InterpretResponse> {
     let user = resolve(authenticated.as_ref());
     require_ai_writer(&user)?;
-    let provider = crate::ai_provider::provider_for(&user.id).await;
+    let provider = crate::ai_provider::provider_for(&user.id)
+        .await
+        .map_err(|error| provider_init_error(&error))?;
 
     // Try to get output summary from run. Ownership is enforced exactly
     // like the execution handlers (#515): foreign and unknown runs both 404
@@ -633,7 +674,9 @@ pub async fn optimize(
 ) -> ApiResult<OptimizeResponse> {
     let user = resolve(authenticated.as_ref());
     require_ai_writer(&user)?;
-    let provider = crate::ai_provider::provider_for(&user.id).await;
+    let provider = crate::ai_provider::provider_for(&user.id)
+        .await
+        .map_err(|error| provider_init_error(&error))?;
 
     // Use provided TOML, or load from DB. A `pipeline_id` lookup enforces
     // the same read permission as the pipeline library (#515): private
@@ -1535,7 +1578,7 @@ pub async fn knowledge_skills(
 mod tests {
     use super::{
         ai_config_fields, ai_reconfigure_failed_error, pinned_test_response, probe_ai_provider,
-        reject_config_update_when_pinned, runtime_api_key, runtime_optional,
+        provider_init_error, reject_config_update_when_pinned, runtime_api_key, runtime_optional,
     };
     use axum::http::StatusCode;
 
@@ -1593,6 +1636,25 @@ mod tests {
         assert!(!response.success);
         assert_eq!(response.provider, "disabled");
         assert!(response.message.contains("no connection attempted"));
+    }
+
+    #[test]
+    fn provider_init_error_is_a_sanitized_structured_error() {
+        // Issue #1609: provider HTTP client construction runs on the request
+        // path and must surface a structured error, never a panic or a raw
+        // reqwest message that could carry URLs/credentials.
+        let error = oxo_flow_ai::error::AiError::Config {
+            message: "failed to initialize the AI HTTP client with timeouts \
+                      (TLS/transport initialization failed)"
+                .into(),
+        };
+        let (status, body) = provider_init_error(&error);
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body.0.code, "AI_PROVIDER_INIT_FAILED");
+        let detail = body.0.detail.unwrap_or_default();
+        assert!(!detail.contains("http"), "{detail}");
+        assert!(!detail.contains("sk-"), "{detail}");
+        assert!(body.0.suggestion.is_some());
     }
 
     /// Audit batch C (R5): both config writers normalize the body through

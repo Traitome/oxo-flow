@@ -88,7 +88,8 @@ fn install_blackhole_provider(addr: std::net::SocketAddr) {
         Some("sk-test-key".to_string()),
         Some(format!("http://{addr}/v1/chat/completions")),
         Some("gpt-test".to_string()),
-    );
+    )
+    .expect("build mock provider");
     oxo_flow_ai::AI.set_provider(provider);
 }
 

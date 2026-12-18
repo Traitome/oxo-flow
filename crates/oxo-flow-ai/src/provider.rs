@@ -82,6 +82,15 @@ const OLLAMA_DEFAULT_MODEL: &str = "llama3";
 /// or by OLLAMA_HOST when it is set (the standard Ollama endpoint variable).
 const OLLAMA_API_URL: &str = "http://localhost:11434/api/chat";
 
+/// Connect timeout for every provider HTTP client.
+const PROVIDER_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Sanitized text for a provider HTTP client that cannot be built with
+/// timeouts. Constant so reqwest's builder error (which may name a proxy/TLS
+/// path or host) never reaches a caller or HTTP response (issue #1609).
+const PROVIDER_CLIENT_INIT_ERROR: &str =
+    "failed to initialize the AI HTTP client with timeouts (TLS/transport initialization failed)";
+
 /// Shared HTTP client for all provider backends. Without explicit timeouts a
 /// hung endpoint would block the agent loop indefinitely; the request timeout
 /// (default 300s, `OXO_FLOW_AI_TIMEOUT_SECS`) must also cover slow long-form
@@ -90,32 +99,47 @@ const OLLAMA_API_URL: &str = "http://localhost:11434/api/chat";
 /// timeout surfaces as a confusing "error decoding response body". The 10s
 /// connect timeout still fails fast on dead endpoints, so the longer wall
 /// only binds while a server is actively generating.
-fn provider_http_client() -> reqwest::Client {
-    match reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(request_timeout_secs()))
-        .build()
-    {
-        Ok(client) => client,
-        Err(e) => {
-            // M-13: the fallback MUST still carry the timeouts — the old
-            // path installed reqwest::Client::default(), which has NO
-            // timeout, voiding the "a hung endpoint must not stall the
-            // agent loop forever" guarantee while logging that it did.
+///
+/// Returns a sanitized [`AiError::Config`] when both build attempts fail.
+/// Construction runs on the web request path (per-user providers and runtime
+/// reconfiguration), so a TLS/client initialization failure must surface as
+/// an error instead of panicking the handler/task (issue #1609).
+fn provider_http_client() -> Result<reqwest::Client, AiError> {
+    let request_timeout = std::time::Duration::from_secs(request_timeout_secs());
+    provider_http_client_with(|| {
+        reqwest::Client::builder()
+            .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
+            .timeout(request_timeout)
+            .build()
+    })
+}
+
+/// Core of [`provider_http_client`]: build with the timeout-bearing closure
+/// and retry once on failure. Both attempts keep the timeouts (M-13: the old
+/// fallback installed `reqwest::Client::default()`, which has NO timeout,
+/// voiding the "a hung endpoint must not stall the agent loop forever"
+/// guarantee). A second failure returns a sanitized error rather than
+/// panicking.
+///
+/// The closure is the test seam: unit tests inject a factory that fails both
+/// attempts and prove the error path (issue #1609).
+fn provider_http_client_with<E: std::fmt::Display>(
+    mut build: impl FnMut() -> Result<reqwest::Client, E>,
+) -> Result<reqwest::Client, AiError> {
+    match build() {
+        Ok(client) => Ok(client),
+        Err(first_error) => {
             tracing::error!(
-                "failed to build the AI HTTP client with timeouts ({e}); retrying with a minimal-timeout client"
+                "failed to build the AI HTTP client with timeouts ({first_error}); retrying with a fresh timeout-bearing client"
             );
-            reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .timeout(std::time::Duration::from_secs(request_timeout_secs()))
-                .build()
-                .unwrap_or_else(|retry_error| {
-                    panic!(
-                        "no usable AI HTTP client can be built ({e}, then {retry_error}) — \
-                         a timeout-less client would silently violate the agent-loop \
-                         stall guarantee, so startup fails instead"
-                    )
-                })
+            build().map_err(|retry_error| {
+                tracing::error!(
+                    "failed to build the AI HTTP client on retry ({retry_error}); returning an error instead of installing a timeout-less client"
+                );
+                AiError::Config {
+                    message: PROVIDER_CLIENT_INIT_ERROR.to_string(),
+                }
+            })
         }
     }
 }
@@ -518,8 +542,12 @@ impl AiProvider {
     /// that was chosen by the environment/saved-config/detection tiers.
     /// `None` keeps the backend's current value (the env-tier default), so
     /// an absent config key never clobbers a working environment setting.
-    fn with_config_overrides(self, model: Option<String>, api_url: Option<String>) -> Self {
-        match self {
+    fn with_config_overrides(
+        self,
+        model: Option<String>,
+        api_url: Option<String>,
+    ) -> Result<Self, AiError> {
+        Ok(match self {
             Self::Claude(p) => {
                 let temperature = p.temperature;
                 Self::Claude(
@@ -527,7 +555,7 @@ impl AiProvider {
                         p.api_key,
                         model.or(Some(p.model)),
                         api_url.or(Some(p.api_url)),
-                    )
+                    )?
                     .with_temperature(temperature),
                 )
             }
@@ -539,7 +567,7 @@ impl AiProvider {
                         model.or(Some(p.model)),
                         api_url.or(Some(p.api_url)),
                         &p.label,
-                    )
+                    )?
                     .with_temperature(temperature),
                 )
             }
@@ -551,19 +579,19 @@ impl AiProvider {
                         model.or(Some(p.model)),
                         api_url.or(Some(p.api_url)),
                         &p.label,
-                    )
+                    )?
                     .with_temperature(temperature),
                 )
             }
             Self::Ollama(p) => {
                 let temperature = p.temperature;
                 Self::Ollama(
-                    OllamaBackend::new(model.or(Some(p.model)), api_url.or(Some(p.api_url)))
+                    OllamaBackend::new(model.or(Some(p.model)), api_url.or(Some(p.api_url)))?
                         .with_temperature(temperature),
                 )
             }
             other => other,
-        }
+        })
     }
 
     /// Simple chat — convenience wrapper for single-turn messaging.
@@ -884,9 +912,13 @@ pub struct ClaudeBackend {
 }
 
 impl ClaudeBackend {
-    pub fn new(api_key: String, model: Option<String>, api_url: Option<String>) -> Self {
-        Self {
-            client: provider_http_client(),
+    pub fn new(
+        api_key: String,
+        model: Option<String>,
+        api_url: Option<String>,
+    ) -> Result<Self, AiError> {
+        Ok(Self {
+            client: provider_http_client()?,
             api_key,
             model: model.unwrap_or_else(|| CLAUDE_DEFAULT_MODEL.to_string()),
             api_url: {
@@ -897,7 +929,7 @@ impl ClaudeBackend {
                 url
             },
             temperature: None,
-        }
+        })
     }
 
     /// Set the sampling temperature for every request from this backend.
@@ -1382,7 +1414,11 @@ pub struct OpenAiBackend {
 }
 
 impl OpenAiBackend {
-    pub fn new(api_key: String, model: Option<String>, api_url: Option<String>) -> Self {
+    pub fn new(
+        api_key: String,
+        model: Option<String>,
+        api_url: Option<String>,
+    ) -> Result<Self, AiError> {
         Self::new_labeled(api_key, model, api_url, "openai")
     }
 
@@ -1394,9 +1430,9 @@ impl OpenAiBackend {
         model: Option<String>,
         api_url: Option<String>,
         label: &str,
-    ) -> Self {
-        Self {
-            client: provider_http_client(),
+    ) -> Result<Self, AiError> {
+        Ok(Self {
+            client: provider_http_client()?,
             api_key,
             label: label.to_string(),
             model: model.unwrap_or_else(|| OPENAI_DEFAULT_MODEL.to_string()),
@@ -1432,7 +1468,7 @@ impl OpenAiBackend {
                 }
             },
             temperature: None,
-        }
+        })
     }
 
     /// Set the sampling temperature for every request from this backend.
@@ -1674,12 +1710,12 @@ pub struct OllamaBackend {
 }
 
 impl OllamaBackend {
-    pub fn new(model: Option<String>, api_url: Option<String>) -> Self {
+    pub fn new(model: Option<String>, api_url: Option<String>) -> Result<Self, AiError> {
         // The token knobs are honored by Claude and OpenAI-compatible
         // backends, not by Ollama; say so once.
         warn_ollama_ignores_token_knobs_once();
-        Self {
-            client: provider_http_client(),
+        Ok(Self {
+            client: provider_http_client()?,
             model: model.unwrap_or_else(|| OLLAMA_DEFAULT_MODEL.to_string()),
             api_url: {
                 let url = api_url.unwrap_or_else(|| OLLAMA_API_URL.to_string());
@@ -1697,7 +1733,7 @@ impl OllamaBackend {
                 }
             },
             temperature: None,
-        }
+        })
     }
 
     /// Set the sampling temperature for every request from this backend.
@@ -1989,12 +2025,15 @@ fn degraded_reason_in(selected: Option<ProviderKind>, provider_env: &str) -> AiD
 
 /// Create an AI provider from kind and optional overrides.
 /// Override parameters take precedence over environment variables.
+///
+/// Returns a sanitized [`AiError::Config`] when the provider HTTP client
+/// cannot be built with timeouts (issue #1609).
 pub fn create_provider(
     kind: ProviderKind,
     api_key: Option<String>,
     api_url: Option<String>,
     model: Option<String>,
-) -> AiProvider {
+) -> Result<AiProvider, AiError> {
     create_provider_in(
         kind,
         api_key,
@@ -2014,7 +2053,7 @@ fn create_provider_in(
     api_url: Option<String>,
     model: Option<String>,
     env: &EnvSnapshot,
-) -> AiProvider {
+) -> Result<AiProvider, AiError> {
     // "Empty means unset" — the factory is its single owner. Persisted
     // tiers (DB rows, saved files) store blank Settings form fields
     // verbatim; a `Some("")` URL would build a relative endpoint
@@ -2041,13 +2080,17 @@ fn create_provider_in(
                 tracing::info!(
                     "claude provider selected but no API key found (set ANTHROPIC_AUTH_TOKEN) — treated as unconfigured"
                 );
-                return AiProvider::Noop;
+                return Ok(AiProvider::Noop);
             };
             let api_url = url
                 .or_else(|| env.anthropic_base_url.clone())
                 .unwrap_or_else(|| CLAUDE_API_URL.to_string());
             let model_name = mdl.or_else(|| env.anthropic_model.clone());
-            AiProvider::Claude(ClaudeBackend::new(api_key, model_name, Some(api_url)))
+            Ok(AiProvider::Claude(ClaudeBackend::new(
+                api_key,
+                model_name,
+                Some(api_url),
+            )?))
         }
         ProviderKind::OpenAi => {
             // Specific before generic — see the claude arm above (#645).
@@ -2058,11 +2101,13 @@ fn create_provider_in(
                 tracing::info!(
                     "openai provider selected but no API key found (set OPENAI_API_KEY) — treated as unconfigured"
                 );
-                return AiProvider::Noop;
+                return Ok(AiProvider::Noop);
             };
             let api_url = url.or_else(|| env.openai_base_url.clone());
             let model_name = mdl.or_else(|| env.openai_model.clone());
-            AiProvider::OpenAi(OpenAiBackend::new(api_key, model_name, api_url))
+            Ok(AiProvider::OpenAi(OpenAiBackend::new(
+                api_key, model_name, api_url,
+            )?))
         }
         ProviderKind::DeepSeek => {
             // Specific before generic — see the claude arm above (#645).
@@ -2072,18 +2117,18 @@ fn create_provider_in(
                 tracing::info!(
                     "deepseek provider selected but no API key found (set DEEPSEEK_API_KEY) — treated as unconfigured"
                 );
-                return AiProvider::Noop;
+                return Ok(AiProvider::Noop);
             };
             let api_url = url
                 .or_else(|| env.deepseek_base_url.clone())
                 .unwrap_or_else(|| DEEPSEEK_API_URL.to_string());
             let model_name = mdl.or_else(|| Some(DEEPSEEK_DEFAULT_MODEL.to_string()));
-            AiProvider::DeepSeek(OpenAiBackend::new_labeled(
+            Ok(AiProvider::DeepSeek(OpenAiBackend::new_labeled(
                 api_key,
                 model_name,
                 Some(api_url),
                 "deepseek",
-            ))
+            )?))
         }
         ProviderKind::Ollama => {
             // Ollama is keyless by design; OLLAMA_HOST is its opt-in signal
@@ -2099,7 +2144,7 @@ fn create_provider_in(
             // out-of-chain; now every provider's model override is
             // resolved through the one snapshot).
             let model_name = mdl.or_else(|| env.ollama_model.clone());
-            AiProvider::Ollama(OllamaBackend::new(model_name, url))
+            Ok(AiProvider::Ollama(OllamaBackend::new(model_name, url)?))
         }
     }
 }
@@ -2175,12 +2220,12 @@ pub fn env_api_key(kind: ProviderKind) -> Option<String> {
 }
 
 /// Create a provider from environment variables or persisted config.
-pub fn create_provider_from_env() -> AiProvider {
+pub fn create_provider_from_env() -> Result<AiProvider, AiError> {
     create_provider_from_env_in(&EnvSnapshot::from_process_env())
 }
 
 /// [`create_provider_from_env`] against an explicit environment snapshot.
-fn create_provider_from_env_in(env: &EnvSnapshot) -> AiProvider {
+fn create_provider_from_env_in(env: &EnvSnapshot) -> Result<AiProvider, AiError> {
     let provider_str = env.oxo_flow_provider.clone().unwrap_or_default();
     resolve_provider(
         &provider_str,
@@ -2214,7 +2259,7 @@ fn create_provider_from_env_in(env: &EnvSnapshot) -> AiProvider {
 pub fn create_provider_from_config_chain(
     config: &crate::config::AiConfig,
     saved: Option<&crate::config::AiConfig>,
-) -> AiProvider {
+) -> Result<AiProvider, AiError> {
     create_provider_from_config_in(config, saved, &EnvSnapshot::from_process_env())
 }
 
@@ -2223,12 +2268,12 @@ fn create_provider_from_config_in(
     config: &crate::config::AiConfig,
     saved: Option<&crate::config::AiConfig>,
     env: &EnvSnapshot,
-) -> AiProvider {
+) -> Result<AiProvider, AiError> {
     let provider_env = env.oxo_flow_provider.clone().unwrap_or_default();
     // The explicit off switch outranks every tier, including a workflow
     // that names a provider.
     if provider_name_is_disabled(&provider_env) {
-        return AiProvider::Noop;
+        return Ok(AiProvider::Noop);
     }
     // An explicit workflow/project selection wins over a typo'd env value,
     // but the typo must not be silent (RB-14 review).
@@ -2260,7 +2305,7 @@ fn create_provider_from_config_in(
             s.model.as_deref().unwrap_or(""),
         )
     });
-    resolve_provider(&provider_env, saved_tuple, env)
+    resolve_provider(&provider_env, saved_tuple, env)?
         .with_config_overrides(config.model.clone(), config.api_url.clone())
 }
 
@@ -2329,22 +2374,22 @@ fn resolve_provider(
     provider_env: &str,
     saved: Option<(&str, &str, &str, &str)>,
     env: &EnvSnapshot,
-) -> AiProvider {
+) -> Result<AiProvider, AiError> {
     if provider_name_is_disabled(provider_env) {
         tracing::info!("AI provider disabled via OXO_FLOW_AI_PROVIDER=disabled");
-        return AiProvider::Noop;
+        return Ok(AiProvider::Noop);
     }
 
     if !provider_env.is_empty()
         && let Ok(kind) = provider_env.parse::<ProviderKind>()
     {
-        let provider = create_provider_in(kind, None, None, None, env);
+        let provider = create_provider_in(kind, None, None, None, env)?;
         tracing::info!(
             "AI provider from env: {} (model: {})",
             provider.name(),
             provider.model().unwrap_or_else(|| "default".into())
         );
-        return provider;
+        return Ok(provider);
     }
 
     // A non-empty value that did not parse is almost certainly a typo
@@ -2387,18 +2432,18 @@ fn resolve_provider(
                 Some(api_url.to_string()),
                 Some(model.to_string()),
                 env,
-            );
+            )?;
             tracing::info!("AI provider from saved config: {}", provider.name());
-            return provider;
+            return Ok(provider);
         }
     }
 
-    if let Some(provider) = detect_provider_from_env(env) {
-        return provider;
+    if let Some(provider) = detect_provider_from_env(env)? {
+        return Ok(provider);
     }
 
     tracing::info!("AI provider disabled (set OXO_FLOW_AI_PROVIDER or configure via Settings)");
-    AiProvider::Noop
+    Ok(AiProvider::Noop)
 }
 
 /// The provider kind the standard credential variables select, if any.
@@ -2436,9 +2481,11 @@ fn detect_env_provider_kind(env: &EnvSnapshot) -> Option<ProviderKind> {
 /// their shell. Mirrors the web fallback chain's philosophy — never
 /// invent a configuration the user did not signal (no phantom
 /// localhost:11434 unless OLLAMA_HOST says otherwise).
-fn detect_provider_from_env(env: &EnvSnapshot) -> Option<AiProvider> {
-    let kind = detect_env_provider_kind(env)?;
-    let provider = create_provider_in(kind, None, None, None, env);
+fn detect_provider_from_env(env: &EnvSnapshot) -> Result<Option<AiProvider>, AiError> {
+    let Some(kind) = detect_env_provider_kind(env) else {
+        return Ok(None);
+    };
+    let provider = create_provider_in(kind, None, None, None, env)?;
     match kind {
         ProviderKind::Claude => tracing::info!(
             "AI provider auto-detected from ANTHROPIC_* env: {} (endpoint: {})",
@@ -2460,7 +2507,7 @@ fn detect_provider_from_env(env: &EnvSnapshot) -> Option<AiProvider> {
             provider.api_url().unwrap_or_default()
         ),
     }
-    Some(provider)
+    Ok(Some(provider))
 }
 
 /// The environment tier's provider metadata: which provider the process
@@ -2814,6 +2861,26 @@ pub struct ProviderConfig {
 mod tests {
     use super::*;
 
+    /// Resolve a provider in tests where a successful client build is
+    /// guaranteed; the failure path is tested separately through
+    /// [`provider_http_client_with`].
+    fn resolve_ok(
+        provider_env: &str,
+        saved: Option<(&str, &str, &str, &str)>,
+        env: &EnvSnapshot,
+    ) -> AiProvider {
+        resolve_provider(provider_env, saved, env).expect("resolve provider in test")
+    }
+
+    /// Config-chain construction for tests (same fallible production core).
+    fn config_chain_provider(
+        config: &crate::config::AiConfig,
+        saved: Option<&crate::config::AiConfig>,
+        env: &EnvSnapshot,
+    ) -> AiProvider {
+        create_provider_from_config_in(config, saved, env).expect("build provider from config")
+    }
+
     /// Adapt a static test request to the factory-based retry API. Test
     /// bodies are byte-reusable, so `try_clone` is total here.
     fn replayable(request: reqwest::RequestBuilder) -> impl Fn() -> reqwest::RequestBuilder {
@@ -2950,7 +3017,8 @@ mod tests {
             "test-key".to_string(),
             Some("glm-4.7".to_string()),
             Some("http://localhost:1234".to_string()),
-        );
+        )
+        .expect("build claude test backend");
         let filler = "x".repeat(400_000); // ~100k tokens at 4 chars/token
         let messages = vec![
             Message::system("You are a pipeline generator."),
@@ -2983,7 +3051,8 @@ mod tests {
             "test-key".to_string(),
             Some("qwen3.8-flash-next-nothink".to_string()),
             Some("http://localhost:1234/v1".to_string()),
-        );
+        )
+        .expect("build openai test backend");
         let messages = vec![Message::user("generate a pipeline")];
         let body = backend.build_body_with_budget(&messages, &[], None, Some(131_072));
         assert!(
@@ -3001,7 +3070,8 @@ mod tests {
             "test-key".to_string(),
             Some("qwen3.8-flash-next-nothink".to_string()),
             Some("http://localhost:1234/v1".to_string()),
-        );
+        )
+        .expect("build openai test backend");
         let messages = vec![Message::user("generate a pipeline")];
         let body = backend.build_body_with_budget(&messages, &[], Some(32_000), None);
         assert_eq!(
@@ -3020,7 +3090,8 @@ mod tests {
             "test-key".to_string(),
             Some("qwen3.8-flash-next-nothink".to_string()),
             Some("http://localhost:1234/v1".to_string()),
-        );
+        )
+        .expect("build openai test backend");
         let filler = "x".repeat(400_000); // ~100k tokens at 4 chars/token
         let messages = vec![Message::user(&filler)];
         let body = backend.build_body_with_budget(&messages, &[], Some(32_000), Some(131_072));
@@ -3044,6 +3115,68 @@ mod tests {
         assert_eq!(parse_timeout_secs(Some("0")), 300);
         assert_eq!(parse_timeout_secs(Some("x")), 300);
         assert_eq!(parse_timeout_secs(None), 300);
+    }
+
+    #[test]
+    fn provider_http_client_failure_returns_a_sanitized_error_instead_of_panicking() {
+        // Issue #1609: provider construction runs on the web request path.
+        // Both timeout-bearing build attempts fail here; the old code
+        // panicked. The returned error must be sanitized — no URL and no
+        // credential from the underlying builder failure may leak.
+        let mut attempts = 0;
+        let result: Result<reqwest::Client, AiError> = provider_http_client_with(|| {
+            attempts += 1;
+            Err::<reqwest::Client, &str>(
+                "TLS init failed for https://api.example.com/v1 key=sk-secret",
+            )
+        });
+        assert_eq!(attempts, 2, "the timeout-bearing build is retried once");
+        let error = result.expect_err("both attempts failing must return an error, not panic");
+        assert!(matches!(error, AiError::Config { .. }), "{error:?}");
+        let display = error.to_string();
+        let reason = error.attribution_reason();
+        for text in [&display, &reason] {
+            assert!(!text.contains("api.example.com"), "{text}");
+            assert!(!text.contains("sk-secret"), "{text}");
+            assert!(!text.contains("http"), "{text}");
+        }
+        assert!(display.contains("HTTP client"), "{display}");
+    }
+
+    #[test]
+    fn provider_http_client_success_path_makes_one_attempt() {
+        let mut attempts = 0;
+        let result = provider_http_client_with(|| -> Result<reqwest::Client, String> {
+            attempts += 1;
+            reqwest::Client::builder()
+                .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
+                .timeout(std::time::Duration::from_secs(1))
+                .build()
+                .map_err(|e| e.to_string())
+        });
+        assert!(result.is_ok(), "a timeout-bearing client must build");
+        assert_eq!(attempts, 1, "success on the first attempt skips retry");
+    }
+
+    #[test]
+    fn provider_http_client_retries_once_then_returns_the_client() {
+        let mut attempts = 0;
+        let result = provider_http_client_with(|| -> Result<reqwest::Client, String> {
+            attempts += 1;
+            if attempts == 1 {
+                return Err("transient first build failure".to_string());
+            }
+            reqwest::Client::builder()
+                .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
+                .timeout(std::time::Duration::from_secs(1))
+                .build()
+                .map_err(|e| e.to_string())
+        });
+        assert_eq!(attempts, 2);
+        assert!(
+            result.is_ok(),
+            "second attempt succeeds with timeouts intact"
+        );
     }
 
     #[tokio::test]
@@ -3903,18 +4036,12 @@ mod tests {
         let saved = ("deepseek", "sk-test", "", "");
         let env = EnvSnapshot::default();
         assert!(
-            matches!(
-                resolve_provider("disabled", Some(saved), &env),
-                AiProvider::Noop
-            ),
+            matches!(resolve_ok("disabled", Some(saved), &env), AiProvider::Noop),
             "OXO_FLOW_AI_PROVIDER=disabled must win over a saved config"
         );
         // Case-insensitive, like the ProviderKind parse.
         assert!(
-            matches!(
-                resolve_provider("DISABLED", Some(saved), &env),
-                AiProvider::Noop
-            ),
+            matches!(resolve_ok("DISABLED", Some(saved), &env), AiProvider::Noop),
             "the disabled spelling must be case-insensitive"
         );
         // ...and over shell credentials too: an explicit opt-out must not
@@ -3926,7 +4053,7 @@ mod tests {
         };
         assert!(
             matches!(
-                resolve_provider("disabled", None, &env_with_anthropic),
+                resolve_ok("disabled", None, &env_with_anthropic),
                 AiProvider::Noop
             ),
             "disabled must win over auto-detectable credentials"
@@ -3964,7 +4091,7 @@ mod tests {
             anthropic_auth_token: Some("sk-env-anthropic".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("disabled", Some(saved), &env);
+        let provider = resolve_ok("disabled", Some(saved), &env);
         assert!(matches!(provider, AiProvider::Noop));
         assert_eq!(provider.name(), "disabled");
         assert!(!provider.is_usable());
@@ -3980,7 +4107,7 @@ mod tests {
             "http://127.0.0.1:9/v1",
             "saved-model",
         );
-        let provider = resolve_provider("", Some(saved), &EnvSnapshot::default());
+        let provider = resolve_ok("", Some(saved), &EnvSnapshot::default());
         assert_eq!(provider.name(), "deepseek");
         // The openai-compatible backend normalizes a /v1 base to its
         // chat-completions endpoint; the saved endpoint is honored.
@@ -4006,7 +4133,7 @@ mod tests {
             deepseek_api_key: Some("sk-env-deepseek".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("deepseek", Some(saved), &env);
+        let provider = resolve_ok("deepseek", Some(saved), &env);
         assert_eq!(provider.name(), "deepseek");
         assert_eq!(provider.model().as_deref(), Some(DEEPSEEK_DEFAULT_MODEL));
         assert_eq!(provider.api_url().as_deref(), Some(DEEPSEEK_API_URL));
@@ -4016,10 +4143,10 @@ mod tests {
     fn env_absent_falls_back_to_saved_config() {
         let saved = ("deepseek", "sk-test", "", "");
         let env = EnvSnapshot::default();
-        let provider = resolve_provider("", Some(saved), &env);
+        let provider = resolve_ok("", Some(saved), &env);
         assert_eq!(provider.name(), "deepseek");
         // No env, no config → Noop.
-        assert!(matches!(resolve_provider("", None, &env), AiProvider::Noop));
+        assert!(matches!(resolve_ok("", None, &env), AiProvider::Noop));
     }
 
     #[test]
@@ -4028,7 +4155,7 @@ mod tests {
         // leftover) must behave exactly like an unset variable.
         let saved = ("deepseek", "sk-test", "", "");
         let env = EnvSnapshot::default();
-        assert_eq!(resolve_provider("", Some(saved), &env).name(), "deepseek");
+        assert_eq!(resolve_ok("", Some(saved), &env).name(), "deepseek");
     }
 
     #[test]
@@ -4041,13 +4168,10 @@ mod tests {
             anthropic_auth_token: Some("sk-gw".into()),
             ..EnvSnapshot::default()
         };
-        assert_eq!(
-            resolve_provider("nonsenseprovider", None, &env).name(),
-            "claude"
-        );
+        assert_eq!(resolve_ok("nonsenseprovider", None, &env).name(), "claude");
         // "disabled" stays special-cased (Noop), not flagged as invalid.
         assert!(matches!(
-            resolve_provider("disabled", None, &env),
+            resolve_ok("disabled", None, &env),
             AiProvider::Noop
         ));
     }
@@ -4065,7 +4189,7 @@ mod tests {
             anthropic_model: Some("glm-4".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", None, &env);
+        let provider = resolve_ok("", None, &env);
         assert_eq!(provider.name(), "claude");
         assert_eq!(provider.model().as_deref(), Some("glm-4"));
         let url = provider.api_url().expect("claude always has a url");
@@ -4086,7 +4210,7 @@ mod tests {
                 ..EnvSnapshot::default()
             };
             assert_eq!(
-                resolve_provider("", None, &env).name(),
+                resolve_ok("", None, &env).name(),
                 "claude",
                 "{var} must trigger claude auto-detection"
             );
@@ -4101,7 +4225,7 @@ mod tests {
             openai_model: Some("qwen-max".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", None, &env);
+        let provider = resolve_ok("", None, &env);
         assert_eq!(provider.name(), "openai");
         assert_eq!(provider.model().as_deref(), Some("qwen-max"));
         let url = provider.api_url().expect("openai url");
@@ -4114,7 +4238,7 @@ mod tests {
             deepseek_api_key: Some("sk-ds".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", None, &deepseek);
+        let provider = resolve_ok("", None, &deepseek);
         assert_eq!(provider.name(), "deepseek");
         assert_eq!(provider.model().as_deref(), Some(DEEPSEEK_DEFAULT_MODEL));
 
@@ -4123,14 +4247,14 @@ mod tests {
             ollama_host: Some("http://localhost:11434".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", None, &ollama);
+        let provider = resolve_ok("", None, &ollama);
         assert_eq!(provider.name(), "ollama");
         let url = provider.api_url().expect("ollama url");
         assert!(url.ends_with("/api/chat"), "got {url}");
 
         // No OLLAMA_HOST → no phantom localhost daemon.
         assert!(matches!(
-            resolve_provider("", None, &EnvSnapshot::default()),
+            resolve_ok("", None, &EnvSnapshot::default()),
             AiProvider::Noop
         ));
     }
@@ -4266,17 +4390,19 @@ mod tests {
         };
         // OllamaBackend::new normalizes a bare host to {host}/api/chat (its
         // chat endpoint); the key property is the HOST, not the path.
-        let provider = resolve_provider("ollama", None, &env);
+        let provider = resolve_ok("ollama", None, &env);
         let url = provider.api_url().expect("ollama always has a url");
         assert!(url.starts_with("http://10.1.2.3:11434"), "got: {url}");
         assert!(url.ends_with("/api/chat"), "got: {url}");
         // Detection tier gets the same treatment.
-        let detected = detect_provider_from_env(&env).expect("detected");
+        let detected = detect_provider_from_env(&env)
+            .expect("detection resolves")
+            .expect("detected");
         let url = detected.api_url().expect("url");
         assert!(url.starts_with("http://10.1.2.3:11434"), "got: {url}");
         // Sanity: with no OLLAMA_HOST and no explicit URL, the default
         // localhost daemon endpoint applies.
-        let fallback = resolve_provider("ollama", None, &EnvSnapshot::default());
+        let fallback = resolve_ok("ollama", None, &EnvSnapshot::default());
         assert!(
             fallback
                 .api_url()
@@ -4313,7 +4439,8 @@ mod tests {
             ),
         ];
         for (input, expected) in cases {
-            let backend = OllamaBackend::new(None, Some((*input).to_string()));
+            let backend = OllamaBackend::new(None, Some((*input).to_string()))
+                .expect("build ollama test backend");
             assert_eq!(backend.api_url, *expected, "input {input}");
         }
     }
@@ -4328,13 +4455,14 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert_eq!(
-            resolve_provider("ollama", None, &env).model().as_deref(),
+            resolve_ok("ollama", None, &env).model().as_deref(),
             Some("qwen3:32b")
         );
         // Explicit model beats the snapshot tier (saved-config tuple:
         // kind, key, url, model; the explicit model field wins over the
         // env var even though OLLAMA_MODEL is set).
-        let explicit = create_provider(ProviderKind::Ollama, None, None, Some("llama3".into()));
+        let explicit = create_provider(ProviderKind::Ollama, None, None, Some("llama3".into()))
+            .expect("build ollama test provider");
         assert_eq!(explicit.model().as_deref(), Some("llama3"));
     }
 
@@ -4347,17 +4475,14 @@ mod tests {
             openai_api_key: Some("sk-o".into()),
             ..EnvSnapshot::default()
         };
-        assert_eq!(resolve_provider("", None, &both).name(), "claude");
+        assert_eq!(resolve_ok("", None, &both).name(), "claude");
 
         let openai_and_deepseek = EnvSnapshot {
             openai_api_key: Some("sk-o".into()),
             deepseek_api_key: Some("sk-d".into()),
             ..EnvSnapshot::default()
         };
-        assert_eq!(
-            resolve_provider("", None, &openai_and_deepseek).name(),
-            "openai"
-        );
+        assert_eq!(resolve_ok("", None, &openai_and_deepseek).name(), "openai");
     }
 
     #[test]
@@ -4370,7 +4495,7 @@ mod tests {
             anthropic_base_url: Some("https://api.chat.example.edu.cn".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", Some(saved), &env);
+        let provider = resolve_ok("", Some(saved), &env);
         assert_eq!(provider.name(), "openai");
     }
 
@@ -4384,11 +4509,11 @@ mod tests {
             anthropic_base_url: Some("https://api.chat.example.edu.cn".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", Some(saved), &env);
+        let provider = resolve_ok("", Some(saved), &env);
         assert_eq!(provider.name(), "claude");
         // ...and with no shell credentials either, still Noop.
         assert!(matches!(
-            resolve_provider("", Some(saved), &EnvSnapshot::default()),
+            resolve_ok("", Some(saved), &EnvSnapshot::default()),
             AiProvider::Noop
         ));
     }
@@ -4401,7 +4526,7 @@ mod tests {
         // (`/v1/chat/completions`) that failed on every call while status
         // still reported the provider configured.
         let saved = ("deepseek", "sk-test", "", "");
-        let provider = resolve_provider("", Some(saved), &EnvSnapshot::default());
+        let provider = resolve_ok("", Some(saved), &EnvSnapshot::default());
         assert_eq!(provider.name(), "deepseek");
         let url = provider.api_url().expect("deepseek always has a url");
         assert_eq!(
@@ -4412,7 +4537,7 @@ mod tests {
         // Same contract on the claude tier, with an explicit-but-blank
         // override shape (a whitespace-only field is blank too).
         let saved = ("claude", "sk-test", "  ", "");
-        let provider = resolve_provider("", Some(saved), &EnvSnapshot::default());
+        let provider = resolve_ok("", Some(saved), &EnvSnapshot::default());
         let url = provider.api_url().expect("claude always has a url");
         assert_eq!(
             url, CLAUDE_API_URL,
@@ -4431,7 +4556,7 @@ mod tests {
             anthropic_base_url: Some("http://snapshot.example/v1/messages".into()),
             ..EnvSnapshot::default()
         };
-        let provider = resolve_provider("", Some(("claude", "sk-test", "", "")), &env);
+        let provider = resolve_ok("", Some(("claude", "sk-test", "", "")), &env);
         assert_eq!(
             provider.api_url().as_deref(),
             Some("http://snapshot.example/v1/messages"),
@@ -4447,15 +4572,12 @@ mod tests {
         // must resolve to Noop instead. Ollama is the keyless exception.
         let env = EnvSnapshot::default();
         assert!(
-            matches!(resolve_provider("claude", None, &env), AiProvider::Noop),
+            matches!(resolve_ok("claude", None, &env), AiProvider::Noop),
             "explicit claude without a key must be unconfigured"
         );
+        assert!(matches!(resolve_ok("openai", None, &env), AiProvider::Noop));
         assert!(matches!(
-            resolve_provider("openai", None, &env),
-            AiProvider::Noop
-        ));
-        assert!(matches!(
-            resolve_provider("deepseek", None, &env),
+            resolve_ok("deepseek", None, &env),
             AiProvider::Noop
         ));
         // ...but with a credential present the provider comes alive.
@@ -4463,12 +4585,9 @@ mod tests {
             anthropic_auth_token: Some("sk-gw".into()),
             ..EnvSnapshot::default()
         };
-        assert_eq!(
-            resolve_provider("claude", None, &env_with_key).name(),
-            "claude"
-        );
+        assert_eq!(resolve_ok("claude", None, &env_with_key).name(), "claude");
         // Ollama never needs a key.
-        assert_eq!(resolve_provider("ollama", None, &env).name(), "ollama");
+        assert_eq!(resolve_ok("ollama", None, &env).name(), "ollama");
     }
 
     #[test]
@@ -4484,7 +4603,7 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert_eq!(
-            resolve_provider("claude", None, &env).name(),
+            resolve_ok("claude", None, &env).name(),
             "claude",
             "ANTHROPIC_AUTH_TOKEN must win over the generic tier"
         );
@@ -4497,7 +4616,7 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert_eq!(
-            resolve_provider("openai", None, &blank_specific).name(),
+            resolve_ok("openai", None, &blank_specific).name(),
             "openai",
             "a blank specific key must fall through to the generic tier"
         );
@@ -4515,11 +4634,11 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert!(
-            matches!(resolve_provider("claude", None, &env), AiProvider::Noop),
+            matches!(resolve_ok("claude", None, &env), AiProvider::Noop),
             "explicit claude with a whitespace-only key must be unconfigured"
         );
         // Detection must also ignore blank credentials...
-        assert!(matches!(resolve_provider("", None, &env), AiProvider::Noop));
+        assert!(matches!(resolve_ok("", None, &env), AiProvider::Noop));
         // ...including when the blank value would bury a real credential
         // for another provider behind a doomed claude backend.
         let mixed = EnvSnapshot {
@@ -4527,7 +4646,7 @@ mod tests {
             openai_api_key: Some("sk-real".into()),
             ..EnvSnapshot::default()
         };
-        assert_eq!(resolve_provider("", None, &mixed).name(), "openai");
+        assert_eq!(resolve_ok("", None, &mixed).name(), "openai");
         // Explicit openai/deepseek with blank keys → Noop.
         let ws = |v: &str| Some(v.to_string());
         let openai_env = EnvSnapshot {
@@ -4535,7 +4654,7 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert!(matches!(
-            resolve_provider("openai", None, &openai_env),
+            resolve_ok("openai", None, &openai_env),
             AiProvider::Noop
         ));
         let deepseek_env = EnvSnapshot {
@@ -4543,13 +4662,13 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert!(matches!(
-            resolve_provider("deepseek", None, &deepseek_env),
+            resolve_ok("deepseek", None, &deepseek_env),
             AiProvider::Noop
         ));
         // Saved config with a blank stored key falls through as unconfigured.
         let saved = ("claude", "   ", "", "");
         assert!(matches!(
-            resolve_provider("", Some(saved), &EnvSnapshot::default()),
+            resolve_ok("", Some(saved), &EnvSnapshot::default()),
             AiProvider::Noop
         ));
         // A real key still works after trimming, and a padded key is sent
@@ -4559,7 +4678,7 @@ mod tests {
             anthropic_base_url: Some("https://gw.example.com".into()),
             ..EnvSnapshot::default()
         };
-        assert_eq!(resolve_provider("claude", None, &padded).name(), "claude");
+        assert_eq!(resolve_ok("claude", None, &padded).name(), "claude");
     }
 
     #[tokio::test]
@@ -4576,7 +4695,8 @@ mod tests {
 
     #[test]
     fn openai_backend_builds_body_with_tools() {
-        let backend = OpenAiBackend::new("sk-test".into(), Some("gpt-4o".into()), None);
+        let backend = OpenAiBackend::new("sk-test".into(), Some("gpt-4o".into()), None)
+            .expect("build openai test backend");
         let messages = vec![Message::system("You are helpful."), Message::user("Hello")];
         let tools = vec![ToolDef {
             name: "read_file".into(),
@@ -5388,22 +5508,26 @@ mod tests {
         let messages = vec![Message::user("hi")];
         // 0.0 is a meaningful value ("deterministic") and must be sent,
         // not treated as unset.
-        let claude = ClaudeBackend::new("k".into(), None, None).with_temperature(Some(0.0));
+        let claude = ClaudeBackend::new("k".into(), None, None)
+            .expect("build claude test backend")
+            .with_temperature(Some(0.0));
         assert_eq!(claude.build_body(&messages, &[])["temperature"], 0.0);
-        let openai = OpenAiBackend::new("k".into(), None, None).with_temperature(Some(0.3));
+        let openai = OpenAiBackend::new("k".into(), None, None)
+            .expect("build openai test backend")
+            .with_temperature(Some(0.3));
         assert_eq!(openai.build_body(&messages, &[])["temperature"], 0.3);
         let ollama = build_ollama_body(&messages, &[], "llama3", Some(0.7));
         assert_eq!(ollama["options"]["temperature"], 0.7);
 
         // Unset → the field is omitted and the endpoint default applies.
-        let claude = ClaudeBackend::new("k".into(), None, None);
+        let claude = ClaudeBackend::new("k".into(), None, None).expect("build claude test backend");
         assert!(
             claude
                 .build_body(&messages, &[])
                 .get("temperature")
                 .is_none()
         );
-        let openai = OpenAiBackend::new("k".into(), None, None);
+        let openai = OpenAiBackend::new("k".into(), None, None).expect("build openai test backend");
         assert!(
             openai
                 .build_body(&messages, &[])
@@ -5469,7 +5593,8 @@ mod tests {
             ),
             Message::assistant_with_reasoning("answer", "step by step"),
         ];
-        let backend = OpenAiBackend::new("k".into(), None, None);
+        let backend =
+            OpenAiBackend::new("k".into(), None, None).expect("build openai test backend");
         let body = backend.build_body(&messages, &[]);
         let msgs = body["messages"].as_array().unwrap();
         assert!(
@@ -5515,7 +5640,7 @@ mod tests {
             ollama_host: Some("http://10.0.0.5:11434".into()),
             ..EnvSnapshot::default()
         };
-        let provider = create_provider_from_config_in(&config, None, &env);
+        let provider = config_chain_provider(&config, None, &env);
         assert_eq!(provider.name(), "ollama");
         assert_eq!(provider.model().as_deref(), Some("qwen3"));
         assert!(
@@ -5543,7 +5668,7 @@ mod tests {
             deepseek_api_key: Some("sk-env-deepseek".into()),
             ..EnvSnapshot::default()
         };
-        let provider = create_provider_from_config_in(&config, Some(&saved), &env);
+        let provider = config_chain_provider(&config, Some(&saved), &env);
         assert!(
             matches!(provider, AiProvider::Noop),
             "claude selected with no ANTHROPIC credential must degrade, not reuse the DeepSeek key"
@@ -5564,7 +5689,7 @@ mod tests {
 
         // Same provider: the saved credential applies.
         let same = chain_config(ProviderKind::Claude, "workflow-model");
-        let provider = create_provider_from_config_in(&same, Some(&saved), &env);
+        let provider = config_chain_provider(&same, Some(&saved), &env);
         assert_eq!(provider.name(), "claude");
         assert_eq!(provider.model().as_deref(), Some("workflow-model"));
 
@@ -5573,7 +5698,7 @@ mod tests {
             anthropic_auth_token: Some("sk-env-claude".into()),
             ..EnvSnapshot::default()
         };
-        let provider = create_provider_from_config_in(&same, Some(&saved), &env_with_key);
+        let provider = config_chain_provider(&same, Some(&saved), &env_with_key);
         match provider {
             AiProvider::Claude(p) => assert_eq!(p.api_key, "sk-env-claude"),
             other => panic!("expected claude, got {}", other.name()),
@@ -5593,7 +5718,7 @@ mod tests {
             ollama_host: Some("http://localhost:11434".into()),
             ..EnvSnapshot::default()
         };
-        let provider = create_provider_from_config_in(&config, None, &env);
+        let provider = config_chain_provider(&config, None, &env);
         assert_eq!(provider.name(), "ollama");
         assert_eq!(provider.model().as_deref(), Some("qwen3"));
     }
@@ -5607,7 +5732,7 @@ mod tests {
             ..EnvSnapshot::default()
         };
         assert!(matches!(
-            create_provider_from_config_in(&config, None, &env),
+            config_chain_provider(&config, None, &env),
             AiProvider::Noop
         ));
     }
@@ -5649,7 +5774,7 @@ mod tests {
             deepseek_api_key: Some("sk-env-deepseek".into()),
             ..EnvSnapshot::default()
         };
-        let provider = create_provider_from_config_in(&config, Some(&saved), &env);
+        let provider = config_chain_provider(&config, Some(&saved), &env);
         match provider {
             AiProvider::Claude(p) => {
                 assert_eq!(p.api_key, "sk-env-claude", "the env credential must win");
@@ -5675,7 +5800,7 @@ mod tests {
             ollama_host: Some("http://localhost:11434".into()),
             ..EnvSnapshot::default()
         };
-        let provider = create_provider_from_config_in(&config, None, &env);
+        let provider = config_chain_provider(&config, None, &env);
         assert_eq!(provider.name(), "ollama");
         assert_eq!(provider.model().as_deref(), Some("qwen3"));
     }

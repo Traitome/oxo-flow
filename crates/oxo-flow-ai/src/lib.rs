@@ -109,7 +109,7 @@ impl AiRegistry {
                 config.api_key.clone(),
                 config.api_url.clone(),
                 config.model.clone(),
-            )
+            )?
             .with_temperature(config.temperature)
         } else {
             AiProvider::Noop
@@ -121,7 +121,7 @@ impl AiRegistry {
         // config-file-only setups resolved to Noop here after a restart
         // (audit #648).
         if matches!(provider, AiProvider::Noop) {
-            provider = create_provider_from_env();
+            provider = create_provider_from_env()?;
             config.enabled = !matches!(provider, AiProvider::Noop);
             if let Ok(kind) = provider.name().parse::<ProviderKind>() {
                 config.provider = kind;
@@ -215,7 +215,7 @@ impl AiRegistry {
                 config.api_key.clone(),
                 config.api_url.clone(),
                 config.model.clone(),
-            )
+            )?
             .with_temperature(config.temperature)
         } else {
             AiProvider::Noop

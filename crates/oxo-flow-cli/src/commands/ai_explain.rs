@@ -334,7 +334,7 @@ pub async fn ai_explain_command(
     // Resolve through the shared config chain (RB-14 review): a workflow
     // `[ai] provider/model` (or a project file) applies to `ai explain` the
     // same way it applies to every other AI surface.
-    let scope = crate::commands::ai_runtime::resolve_ai_scope(Some(workflow), None, None);
+    let scope = crate::commands::ai_runtime::resolve_ai_scope(Some(workflow), None, None)?;
     let provider = match scope.degraded_reason() {
         Some(reason) => {
             // Degraded mode (issue #142 M10): the model is optional — the

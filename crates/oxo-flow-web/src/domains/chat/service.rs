@@ -551,11 +551,14 @@ mod tests {
         // model=claude` while the real backend was claude + a GLM-class
         // ANTHROPIC_MODEL override. The session must carry the resolved
         // backend name and the resolved model.
-        let provider = AiProvider::Claude(oxo_flow_ai::provider::ClaudeBackend::new(
-            "test-key".to_string(),
-            Some("glm-4.7".to_string()),
-            Some("https://gateway.example.com".to_string()),
-        ));
+        let provider = AiProvider::Claude(
+            oxo_flow_ai::provider::ClaudeBackend::new(
+                "test-key".to_string(),
+                Some("glm-4.7".to_string()),
+                Some("https://gateway.example.com".to_string()),
+            )
+            .expect("build claude test backend"),
+        );
 
         let session = chat_session(&provider);
 

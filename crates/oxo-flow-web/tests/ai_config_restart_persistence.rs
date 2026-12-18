@@ -138,7 +138,9 @@ async fn server_save_updates_a_pre_existing_personal_row_and_survives_restart() 
     }
 
     // Per-call resolution uses the new value, not the stale private row.
-    let provider = oxo_flow_web::ai_provider::provider_for("default").await;
+    let provider = oxo_flow_web::ai_provider::provider_for("default")
+        .await
+        .expect("resolve provider");
     assert_eq!(provider.name(), "deepseek");
     assert_eq!(provider.model().as_deref(), Some("deepseek-new-model"));
 
@@ -174,7 +176,9 @@ async fn server_save_updates_a_pre_existing_personal_row_and_survives_restart() 
         );
         assert_eq!(model, "deepseek-v2-model", "tier {user_id:?}");
     }
-    let provider = oxo_flow_web::ai_provider::provider_for("default").await;
+    let provider = oxo_flow_web::ai_provider::provider_for("default")
+        .await
+        .expect("resolve provider");
     assert_eq!(provider.model().as_deref(), Some("deepseek-v2-model"));
 
     // Simulate a restart: the registry loses its runtime state, then the

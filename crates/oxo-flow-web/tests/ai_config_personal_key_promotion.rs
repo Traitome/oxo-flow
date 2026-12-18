@@ -163,7 +163,9 @@ async fn personal_blank_key_promotes_a_matching_stored_key_and_never_leaves_a_ke
     assert_eq!(mirror.2, "shared-model");
     assert_eq!(mirror.3, 0, "the private advanced toggle is preserved");
 
-    let provider = oxo_flow_web::ai_provider::provider_for("default").await;
+    let provider = oxo_flow_web::ai_provider::provider_for("default")
+        .await
+        .expect("resolve provider");
     assert_eq!(provider.name(), "deepseek");
     assert_eq!(provider.model().as_deref(), Some("shared-model"));
 
