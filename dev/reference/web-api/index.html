@@ -7932,6 +7932,14 @@ size, not the hit count.</p>
 <p>The translate endpoints take <code>{ "intent": "&lt;natural-language description&gt;",
 "context": { "data_analysis_id": "&lt;uuid&gt;" } }</code> — <code>intent</code> is REQUIRED (sending
 only a <code>prompt</code> field fails deserialization); <code>context</code> is optional.</p>
+<p>Provider construction happens on the request path. If the provider's
+timeout-bearing HTTP client cannot be initialized at runtime (a TLS/transport
+initialization failure), the request answers a structured
+<code>500 {code: "AI_PROVIDER_INIT_FAILED"}</code> envelope instead of panicking the
+handler task; <code>detail</code> carries only the sanitized error category — never an
+endpoint URL or credential — and <code>suggestion</code> points at the server's
+HTTP/TLS runtime. Every successfully constructed client keeps the 10 s
+connect timeout and the <code>OXO_FLOW_AI_TIMEOUT_SECS</code> request timeout.</p>
 <p><code>POST /api/ai/test</code> requires a JSON request body — send <code>{}</code> when no
 overrides are needed (a bodyless request answers <code>400 INVALID_BODY</code>). The
 probe ignores provider fields in the body; it tests the resolved runtime
