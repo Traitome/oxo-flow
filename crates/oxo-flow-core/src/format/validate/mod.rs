@@ -17,6 +17,8 @@ use crate::format::{Severity, ValidationResult};
 // One expansion-domain-aware producer definition for `validate`/`lint` and
 // the W020 pass (audit C2 / round-2 B1).
 pub use environment::environment_backend_findings;
+pub use environment::gpu_selection_diagnostics;
+pub use environment::gpu_selection_findings;
 pub use environment::operator_environment_findings;
 pub use environment::operator_preference_diagnostics;
 pub use paths::expanded_produced_paths;

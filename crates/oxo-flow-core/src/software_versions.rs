@@ -225,10 +225,17 @@ pub fn collect_software_versions_with_prefer(
                 );
             }
 
+            // Issue #1605: prefer the backend recorded when the rule ran
+            // (checkpoint `selected_backend`), else the static selection.
+            let recorded_backend = checkpoint
+                .and_then(|ck| ck.rule_runs.get(&rule.name))
+                .and_then(|run| run.selected_backend.as_deref());
             SoftwareVersionEntry {
                 key: format!("{}:{}", config.workflow.name, rule.name),
                 rule: rule.name.clone(),
-                environment: env.selected_backend_offline(operator_prefer).to_string(),
+                environment: recorded_backend
+                    .map(str::to_string)
+                    .unwrap_or_else(|| env.selected_backend_offline(operator_prefer).to_string()),
                 specs,
                 modules,
                 notes,

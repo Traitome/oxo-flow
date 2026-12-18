@@ -3001,6 +3001,27 @@ impl EnvironmentResolver {
         Ok(candidates[0])
     }
 
+    /// Fail closed when any rule or reference environment spec is
+    /// configuration-invalid under the current operator preference (E026
+    /// multi-backend ambiguity, modules conflict, invalid/empty-selection
+    /// `prefer`, operator preference excluding every declared backend).
+    /// Host availability is ignored (command-shaping fallback semantics), so
+    /// offline lock generation/check works on hosts without the backend but
+    /// never on a spec the resolver could not legally select.
+    pub fn validate_configuration(&self, config: &crate::config::WorkflowConfig) -> Result<()> {
+        for rule in &config.rules {
+            if let Some(env) = config.resolve_environment(rule) {
+                self.configured_backend_or_offline(&env)?;
+            }
+        }
+        for reference in &config.references {
+            if let Some(env) = reference.environment.as_ref() {
+                self.configured_backend_or_offline(env)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The singularity binary this resolver would invoke (`apptainer` when
     /// available, else `singularity`), exposed for submit-host SIF resolution
     /// (issue #1600).

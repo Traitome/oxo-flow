@@ -828,7 +828,11 @@ pub fn handle_config(action: ConfigAction) -> Result<()> {
             let config = WorkflowConfig::from_file(&workflow)
                 .with_context(|| format!("failed to parse {}", workflow.display()))?;
 
-            let stats = oxo_flow_core::format::workflow_stats(&config);
+            let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+            let stats = oxo_flow_core::format::workflow_stats_with_prefer(
+                &config,
+                operator_prefer.as_deref(),
+            );
             eprintln!("{}", "Workflow Statistics:".bold());
             eprintln!("  Workflow:           {}", config.workflow.name);
             eprintln!("  Rules:              {}", stats.rule_count);

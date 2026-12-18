@@ -216,6 +216,12 @@ pub async fn validate_command(
                     &cfg,
                     operator_prefer.as_deref(),
                 ));
+            validation
+                .diagnostics
+                .extend(oxo_flow_core::format::gpu_selection_diagnostics(
+                    &cfg,
+                    operator_prefer.as_deref(),
+                ));
             // W024-class warnings (#973 F6): `lint` already flags wildcards
             // with no declared source, but `validate` — the first gate in the
             // documented validate → dry-run → run path — stayed silent and
@@ -358,7 +364,7 @@ pub async fn validate_command(
             // first rule runs (issue #848) — fail here with the same
             // severity as missing static inputs.
             let missing_manifests = if !as_include {
-                collect_missing_pixi_manifests(&cfg, workflow_dir)
+                collect_missing_pixi_manifests(&cfg, workflow_dir, operator_prefer.as_deref())
             } else {
                 Vec::new()
             };
@@ -1417,6 +1423,7 @@ fn collect_bound_wildcard_missing_inputs(
 fn collect_missing_pixi_manifests(
     cfg: &WorkflowConfig,
     workflow_dir: &std::path::Path,
+    operator_prefer: Option<&[String]>,
 ) -> Vec<(String, String)> {
     let mut missing = Vec::new();
     for rule in &cfg.rules {
@@ -1433,10 +1440,12 @@ fn collect_missing_pixi_manifests(
         if cfg.scatter_fan_out_is_empty(rule) {
             continue;
         }
-        let resolved = rule.environment.resolve_relative_paths(Some(workflow_dir));
-        if let Some(spec) = resolved.pixi
-            && oxo_flow_core::environment::validate_pixi_manifest(&spec).is_err()
-        {
+        if let Some(spec) = crate::commands::run::missing_pixi_manifest_for_rule(
+            cfg,
+            rule,
+            workflow_dir,
+            operator_prefer,
+        ) {
             missing.push((rule.name.clone(), spec));
         }
     }
@@ -1613,17 +1622,17 @@ pixi = "{pixi_spec}"
         };
         // Resolved-and-present → silent.
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml("envs/pixi.toml")).unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, None).is_empty());
         // Absolute spec that exists → silent (spec passes through untouched).
         let absolute = wf_dir.join("envs/pixi.toml");
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml(&absolute.display().to_string()))
                 .unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, None).is_empty());
         // Missing relative to the workflow dir → flagged with the RESOLVED
         // spec (not the raw declaration).
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml("envs/absent.toml")).unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, &wf_dir);
+        let missing = collect_missing_pixi_manifests(&cfg, &wf_dir, None);
         assert_eq!(
             missing,
             vec![(
@@ -1677,12 +1686,12 @@ pixi = "envs/absent.toml"
         // when-gated-off + empty scatter list → both silent.
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml("config.prepare", "[]")).unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, dir.path()).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, dir.path(), None).is_empty());
         // Non-empty scatter → the rule can run → its manifest is required.
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml("config.prepare", r#"["item-a"]"#))
                 .unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, dir.path());
+        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), None);
         assert_eq!(
             missing.len(),
             1,
@@ -1692,7 +1701,7 @@ pixi = "envs/absent.toml"
         // when-gated-on → the gated rule's manifest is required too.
         let toml_on = toml("true", "[]");
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml_on).unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, dir.path());
+        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), None);
         assert!(
             missing.iter().any(|(rule, _)| rule == "gated"),
             "a when-gated-on rule's manifest must be checked: {missing:?}"

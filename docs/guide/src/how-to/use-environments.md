@@ -258,9 +258,9 @@ environment = { venv = "venv/", venv_requirements = "envs/requirements.txt" }
 ### Priority and fallback within one rule
 
 Declaring one backend per rule is the default and never falls back. When a
-workflow really ships two backends for the same rule — e.g. a pixi
-environment with a conda fallback for a cluster whose compute nodes lack
-pixi — list them in an explicit priority order (issue #1605):
+workflow really ships two non-equivalent backends for the same rule — e.g. a
+pixi environment with a conda fallback for machines where pixi is not
+installed — list them in an explicit priority order (issue #1605):
 
 ```toml
 environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["pixi", "conda"] }

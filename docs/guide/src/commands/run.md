@@ -616,12 +616,13 @@ for per-backend checks.
 
 The remediation depends on **why** the spec failed:
 
-- **Manifest file not found** (pixi declared by relative path): the spec
-  is resolved against the workflow directory (the same base the executor
-  uses), and the hint says to create the manifest at the
-  resolved path or correct the rule's `pixi` path — installing the backend
-  would not help when the file itself is absent. Other backends keep the
-  install advice (a missing conda YAML surfaces only at task execution).
+- **Spec file not found** (pixi manifest, conda/mamba YAML, or venv
+  requirements declared by relative path): the spec is resolved against the
+  workflow directory (the same base the executor uses), and the hint says
+  to create the file at the resolved path or correct the rule's path —
+  installing the backend would not help when the file itself is absent.
+  Static spec-file checks apply to eligible candidates only (an excluded
+  `prefer`/operator backend cannot fail the run through unselected files).
 - **Backend binary missing** (the manifest exists, or the backend cannot be
   located for another reason): the hint is the per-backend install advice
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).

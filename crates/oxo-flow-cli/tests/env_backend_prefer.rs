@@ -659,3 +659,268 @@ shell = "echo hi > out.txt"
     );
     assert!(v["plan"][0].get("environment_unavailable").is_none(), "{v}");
 }
+
+#[test]
+fn hook_container_env_follows_resolver_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "hook-env"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { docker = "ubuntu:22.04", prefer = ["docker", "system"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+on_success = "if [ -n \"$DOCKER_HOST\" ]; then echo set > hook.txt; else echo unset > hook.txt; fi"
+"#,
+    );
+    // Operator forces the non-container backend: the hook must not receive
+    // container-daemon ambient variables (issue #1605).
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .env("OXO_FLOW_ENV_PREFER", "system")
+        .env("DOCKER_HOST", "tcp://sentinel.example:2376")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("hook.txt"))
+            .unwrap()
+            .trim(),
+        "unset"
+    );
+}
+
+#[test]
+fn gpu_passthrough_rejected_when_effective_selection_is_not_docker() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "gpu-prefer"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { docker = "ubuntu:22.04", gpus = "all", prefer = ["docker", "system"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .env("OXO_FLOW_ENV_PREFER", "system")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "validate must reject gpus on system");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], false, "{v}");
+    assert!(
+        v["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| { e["code"] == "E002" && e["message"].as_str().unwrap().contains("gpus") }),
+        "{v}"
+    );
+    for cmd in ["dry-run", "run"] {
+        let out = oxo()
+            .args([cmd, "w.oxoflow"])
+            .env("OXO_FLOW_ENV_PREFER", "system")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{cmd} must reject gpus on system");
+        assert!(
+            stderr(&out).contains("selected backend is 'system'"),
+            "{cmd}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn excluded_pixi_manifest_does_not_fail_validate_dry_run_or_run() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "excluded-pixi"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { pixi = "envs/missing.toml", prefer = ["system"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], true, "{v}");
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["env_manifest_issues"].as_array().unwrap().len(), 0, "{v}");
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn lock_generation_and_check_fail_closed_on_operator_exclusion() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "lock-exclusion"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { conda = "bioconda::samtools=1.21" }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    for args in [
+        vec!["lock", "w.oxoflow"],
+        vec!["lock", "--check", "w.oxoflow"],
+    ] {
+        let out = oxo()
+            .args(&args)
+            .env("OXO_FLOW_ENV_PREFER", "pixi")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} must fail on exclusion");
+        assert!(
+            stderr(&out).contains("operator backend preference"),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn env_group_missing_pixi_manifest_fails_consistently() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "group-pixi"
+version = "1.0"
+
+[env_groups.g]
+pixi = "envs/missing.toml"
+
+[[rules]]
+name = "r"
+env_group = "g"
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "validate must fail on env_group pixi"
+    );
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert!(
+        v["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E019"),
+        "{v}"
+    );
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "dry-run must fail on env_group pixi");
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "run must fail on env_group pixi");
+}
+
+#[test]
+fn preflight_dedup_does_not_skip_distinct_specs_sharing_selected_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("envs")).unwrap();
+    write(
+        dir.path(),
+        "envs/a.yaml",
+        "name: a\ndependencies:\n  - samtools=1.21\n",
+    );
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "dedup"
+version = "1.0"
+
+[[rules]]
+name = "r1"
+environment = { conda = "envs/a.yaml", prefer = ["system", "conda"] }
+output = ["a.txt"]
+shell = "echo a > a.txt"
+
+[[rules]]
+name = "r2"
+depends_on = ["r1"]
+environment = { conda = "envs/missing.yaml", prefer = ["system", "conda"] }
+output = ["b.txt"]
+shell = "echo b > b.txt"
+"#,
+    );
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "run must validate every distinct spec even when the selected backend matches"
+    );
+    let err = stderr(&out);
+    assert!(err.contains("missing.yaml"), "{err}");
+    assert!(err.contains("create the environment file"), "{err}");
+}

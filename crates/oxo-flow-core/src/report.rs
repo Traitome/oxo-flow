@@ -2320,7 +2320,9 @@ fn report_rule_backend<'a>(ctx: &'a ReportContext<'_>, rule: &'a crate::rule::Ru
     {
         return recorded;
     }
-    rule.environment
+    ctx.config
+        .resolve_environment(rule)
+        .unwrap_or_else(|| rule.environment.clone())
         .selected_backend_offline(ctx.operator_prefer)
 }
 

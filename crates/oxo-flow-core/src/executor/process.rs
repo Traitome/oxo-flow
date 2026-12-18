@@ -3781,6 +3781,7 @@ impl LocalExecutor {
                         &self.config.workdir,
                         self.config.shell_prelude.as_deref(),
                         self.config.tmp_dir.as_deref(),
+                        container_runtime,
                     )
                     .await;
                 }
@@ -3825,6 +3826,7 @@ impl LocalExecutor {
                             &self.config.workdir,
                             self.config.shell_prelude.as_deref(),
                             self.config.tmp_dir.as_deref(),
+                            container_runtime,
                         )
                         .await;
                     }
@@ -3858,6 +3860,7 @@ impl LocalExecutor {
                                 &self.config.workdir,
                                 self.config.shell_prelude.as_deref(),
                                 self.config.tmp_dir.as_deref(),
+                                container_runtime,
                             )
                             .await;
                         }
@@ -3878,6 +3881,7 @@ impl LocalExecutor {
                                 &self.config.workdir,
                                 self.config.shell_prelude.as_deref(),
                                 self.config.tmp_dir.as_deref(),
+                                container_runtime,
                             )
                             .await;
                         }
@@ -3957,6 +3961,7 @@ impl LocalExecutor {
                         &self.config.workdir,
                         self.config.shell_prelude.as_deref(),
                         self.config.tmp_dir.as_deref(),
+                        container_runtime,
                     )
                     .await;
                 }
@@ -3985,6 +3990,7 @@ impl LocalExecutor {
                     &self.config.workdir,
                     self.config.shell_prelude.as_deref(),
                     self.config.tmp_dir.as_deref(),
+                    container_runtime,
                 )
                 .await;
             }
@@ -5612,8 +5618,17 @@ pub async fn run_rule_hook(
     workdir: &std::path::Path,
     shell_prelude: Option<&str>,
     tmp_dir: Option<&std::path::Path>,
+    container_daemon: bool,
 ) {
-    run_hook(rendered_cmd, rule, workdir, shell_prelude, tmp_dir).await;
+    run_hook(
+        rendered_cmd,
+        rule,
+        workdir,
+        shell_prelude,
+        tmp_dir,
+        container_daemon,
+    )
+    .await;
 }
 
 /// Route the global scratch directory (`[engine] tmp_dir`, issue #907) into
@@ -5652,17 +5667,13 @@ async fn run_hook(
     workdir: &std::path::Path,
     shell_prelude: Option<&str>,
     tmp_dir: Option<&std::path::Path>,
+    container_daemon: bool,
 ) {
     // Hooks take the same prelude as rule commands (issue #92).
     let cmd = crate::config::prepend_shell_prelude(cmd, shell_prelude);
     let mut envs = rule.envvars.clone();
     insert_tmpdir_vars(&mut envs, tmp_dir);
-    let child = match spawn_rule_shell(
-        &cmd,
-        workdir,
-        &envs,
-        rule.environment.is_container_runtime(),
-    ) {
+    let child = match spawn_rule_shell(&cmd, workdir, &envs, container_daemon) {
         Ok(child) => child,
         Err(e) => {
             tracing::warn!(rule = %rule.name, error = %e, "failed to spawn rule hook");

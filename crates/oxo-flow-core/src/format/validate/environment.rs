@@ -174,6 +174,64 @@ pub fn operator_environment_findings(
         .collect()
 }
 
+/// Effective-selection GPU passthrough diagnostics (issue #1605): `gpus`
+/// maps only to docker's `--gpus`, so a resolver selection (author `prefer`,
+/// operator preference, host capability) that lands on another backend would
+/// silently drop the request. Returned as E002 (rule validity) diagnostics.
+pub fn gpu_selection_diagnostics(
+    config: &crate::config::WorkflowConfig,
+    operator_prefer: Option<&[String]>,
+) -> Vec<Diagnostic> {
+    let resolver = crate::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
+    let mut out = Vec::new();
+    let mut check = |env: &EnvironmentSpec, label: String| {
+        let Some(gpus) = env.gpus.as_deref() else {
+            return;
+        };
+        let selected = resolver.selected_backend_or_offline(env);
+        if selected == "docker" {
+            return;
+        }
+        out.push(Diagnostic {
+            severity: Severity::Error,
+            message: format!(
+                "environment declares 'gpus' = {gpus:?} but the selected backend is '{selected}' — GPU passthrough maps only to docker's --gpus"
+            ),
+            rule: Some(label),
+            code: "E002".to_string(),
+            suggestion: Some(
+                "put docker first in prefer / adjust the operator preference, or remove gpus"
+                    .to_string(),
+            ),
+            coercion_rule: None,
+        });
+    };
+    for rule in &config.rules {
+        if let Some(env) = config.resolve_environment(rule) {
+            check(&env, rule.name.clone());
+        }
+    }
+    for reference in &config.references {
+        if let Some(env) = reference.environment.as_ref() {
+            check(env, format!("reference {}", reference.name));
+        }
+    }
+    out
+}
+
+/// Plan-time GPU passthrough gate for `run`/`dry-run` (issue #1605):
+/// rendered one-line findings from [`gpu_selection_diagnostics`].
+pub fn gpu_selection_findings(
+    config: &crate::config::WorkflowConfig,
+    operator_prefer: Option<&[String]>,
+) -> Vec<String> {
+    gpu_selection_diagnostics(config, operator_prefer)
+        .iter()
+        .map(render_backend_finding)
+        .collect()
+}
+
 pub(super) fn check_environment_shell_safety(rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
     // E016: shell-unsafe characters in the environment spec. Every
     // environment field is interpolated into a rendered shell line, so

@@ -52,7 +52,8 @@ pub fn parse_pipeline(
         WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values())
             .map_err(|e| format!("DAG build: {e}"))?;
 
-    let stats = oxo_flow_core::format::workflow_stats(&config);
+    let stats =
+        oxo_flow_core::format::workflow_stats_with_prefer(&config, operator_prefer.as_deref());
 
     Ok(ParseResponse {
         pipeline_id: uuid::Uuid::new_v4().to_string(),
@@ -365,7 +366,8 @@ pub fn lint_workflow(toml_content: &str) -> Result<ValidateResponse, String> {
 /// Build workflow statistics from TOML content.
 pub fn workflow_stats(toml_content: &str) -> Result<WorkflowStatsResponse, String> {
     let config = WorkflowConfig::parse(toml_content).map_err(|e| format!("Parse: {e}"))?;
-    let s = oxo_flow_core::format::workflow_stats(&config);
+    let operator_prefer = web_operator_prefer(&config);
+    let s = oxo_flow_core::format::workflow_stats_with_prefer(&config, operator_prefer.as_deref());
     Ok(WorkflowStatsResponse {
         rule_count: s.rule_count,
         shell_rules: s.shell_rules,

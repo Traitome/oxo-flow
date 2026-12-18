@@ -17,7 +17,7 @@ There are two ways to reach a scheduler, and they suit different jobs:
 
 `run --profile` is the everyday path; it inherits everything `run` does — wildcard expansion, checkpoint/resume, `--samples`, `--rerun`, config-change invalidation. See [Cluster submission](../commands/run.md#cluster-submission) for the `[cluster]` profile block. `cluster submit` remains the escape hatch and is documented below.
 
-**Environment wrapping is applied automatically** — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies **one** backend: a single declared backend is used directly, while several declared backends require an explicit `prefer = [...]` priority order (issue #1605; first usable candidate wins, and a multi-backend spec without `prefer` fails with `E026`). Declaring e.g. both `singularity` and `modules` fails loudly instead of silently dropping the module loads.
+**Environment wrapping is applied automatically** — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies **one** backend: a single declared backend is used directly, while several declared backends require an explicit `prefer = [...]` priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without `prefer` fails with `E026`). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use `OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer` to pin the order for a site. Declaring e.g. both `singularity` and `modules` fails loudly instead of silently dropping the module loads.
 
 ---
 

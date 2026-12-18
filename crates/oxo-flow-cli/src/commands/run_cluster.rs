@@ -949,12 +949,19 @@ async fn run_settle_rule_hook(
         &rendering_values,
         oxo_flow_core::scheduler::detect_system_limits(),
     );
+    // Issue #1605: hook env admission follows the backend the resolver
+    // selected for the settled rule (driver record, else current resolution).
+    let selected_backend = record.selected_backend.clone().or_else(|| {
+        crate::commands::env_prefer::selected_backend_for_rule(args.config, &record.rule)
+    });
+    let container_daemon = matches!(selected_backend.as_deref(), Some("docker" | "singularity"));
     oxo_flow_core::executor::process::run_rule_hook(
         &rendered,
         &rule,
         args.workdir,
         args.config.defaults.shell_prelude.as_deref(),
         args.tmp_dir,
+        container_daemon,
     )
     .await;
 }

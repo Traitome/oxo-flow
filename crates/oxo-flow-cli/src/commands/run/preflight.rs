@@ -63,6 +63,14 @@ pub(crate) fn build_dag_and_targets(
             backend_findings.join("\n  ")
         );
     }
+    let gpu_findings =
+        oxo_flow_core::format::gpu_selection_findings(config, operator_prefer.as_deref());
+    if !gpu_findings.is_empty() {
+        anyhow::bail!(
+            "GPU passthrough is declared for an environment whose selected backend cannot honor it — fix before running:\n  {}",
+            gpu_findings.join("\n  ")
+        );
+    }
 
     // E024 (issue #1463 F1): an engine-reserved placeholder that can never
     // be bound on its surface is a guaranteed execution-time failure. Catch
@@ -170,8 +178,16 @@ impl std::fmt::Display for BackendPreflightFailure {
 /// advise creating/correcting the declared file; a missing backend BINARY
 /// is an environment defect — advise installing the tool.
 pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'static str {
-    if failure.kind == "pixi" && failure.message.contains("not found") {
-        return "create the manifest or correct the rule's `pixi` path (resolved relative to the workflow directory)";
+    if failure.message.contains("not found") {
+        return match failure.kind.as_str() {
+            "pixi" => {
+                "create the manifest or correct the rule's `pixi` path (resolved relative to the workflow directory)"
+            }
+            "conda" | "mamba" => {
+                "create the environment file or correct the rule's conda/mamba path (resolved relative to the workflow directory)"
+            }
+            _ => "",
+        };
     }
     // A spec defect (e.g. a conda YAML with an empty `dependencies:` list)
     // is a workflow error, not a missing tool — installing the backend
@@ -233,6 +249,21 @@ pub(crate) fn primary_env_spec(
     if candidates.len() > 1 {
         return format!("candidates = [{}]", candidates.join(", "));
     }
+    // A single selected candidate names ITS declared spec — never another
+    // declared-but-excluded backend's field.
+    if let Some(backend) = candidates.first() {
+        return match *backend {
+            "mamba" => env.mamba.clone().unwrap_or_default(),
+            "conda" => env.conda.clone().unwrap_or_default(),
+            "pixi" => env.pixi.clone().unwrap_or_default(),
+            "docker" => env.docker.clone().unwrap_or_default(),
+            "singularity" => env.singularity.clone().unwrap_or_default(),
+            "venv" => env.venv.clone().unwrap_or_default(),
+            "modules" => env.modules.join(","),
+            "system" => "system".to_string(),
+            other => other.to_string(),
+        };
+    }
     env.mamba
         .as_deref()
         .or(env.conda.as_deref())
@@ -242,6 +273,32 @@ pub(crate) fn primary_env_spec(
         .or(env.venv.as_deref())
         .map(str::to_string)
         .unwrap_or_else(|| env.modules.join(","))
+}
+
+/// Resolved pixi manifest path for `rule` when — and only when — pixi is an
+/// ELIGIBLE candidate under the effective environment and operator preference
+/// (issue #1605): an env_group/defaults env takes precedence, and an excluded
+/// pixi fallback (e.g. `prefer = ["system"]` or an operator override) must not
+/// fail validate/dry-run through a manifest the run will never use. Returns
+/// `Some(spec)` only when the manifest is missing.
+pub(crate) fn missing_pixi_manifest_for_rule(
+    config: &WorkflowConfig,
+    rule: &oxo_flow_core::rule::Rule,
+    workflow_dir: &Path,
+    operator_prefer: Option<&[String]>,
+) -> Option<String> {
+    let env = config.resolve_environment(rule)?;
+    if env.is_empty() {
+        return None;
+    }
+    if !env.candidate_backends(operator_prefer).contains(&"pixi") {
+        return None;
+    }
+    let resolved = env.resolve_relative_paths(Some(workflow_dir));
+    let spec = resolved.pixi?;
+    oxo_flow_core::environment::validate_pixi_manifest(&spec)
+        .err()
+        .map(|_| spec)
 }
 
 /// Validate each unique environment spec among the pending rules once
@@ -263,7 +320,11 @@ pub(crate) fn backend_preflight_failures(
         std::collections::HashMap::new();
     let mut out: Vec<BackendPreflightFailure> = Vec::new();
     for (rule_name, env) in pending {
-        let key = resolver.cache_key(env);
+        // Issue #1605 review: dedup by the FULL spec (all declared backends,
+        // prefer, resolved paths), never the materialized backend cache key —
+        // two system-selected specs with different eligible conda/pixi
+        // fallbacks must be validated independently.
+        let key = toml::to_string(env).unwrap_or_else(|_| format!("{env:?}"));
         match spec_slot.get(&key) {
             Some(Some(slot)) => {
                 out[*slot].count += 1;

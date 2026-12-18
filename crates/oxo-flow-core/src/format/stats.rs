@@ -29,6 +29,15 @@ pub struct WorkflowStats {
 
 /// Compute statistics for a workflow configuration.
 pub fn workflow_stats(config: &WorkflowConfig) -> WorkflowStats {
+    workflow_stats_with_prefer(config, None)
+}
+
+/// [`workflow_stats`] with the operator backend preference (issue #1605):
+/// `environments` lists the selected backend per `prefer`/operator order.
+pub fn workflow_stats_with_prefer(
+    config: &WorkflowConfig,
+    operator_prefer: Option<&[String]>,
+) -> WorkflowStats {
     let mut environments = Vec::new();
     let mut total_threads: u32 = 0;
     let mut wildcard_names = Vec::new();
@@ -36,7 +45,7 @@ pub fn workflow_stats(config: &WorkflowConfig) -> WorkflowStats {
     let mut script_rules = 0;
 
     for rule in &config.rules {
-        let kind = rule.environment.selected_backend_offline(None);
+        let kind = rule.environment.selected_backend_offline(operator_prefer);
         if kind != "system" && !environments.contains(&kind.to_string()) {
             environments.push(kind.to_string());
         }

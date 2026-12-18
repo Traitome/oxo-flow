@@ -158,8 +158,10 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 
 ### Docker
 
-- **Detection**: Checks for `docker` on `$PATH` (the daemon itself is only
-  contacted when a rule runs)
+- **Detection**: Checks for `docker` on `$PATH` and probes the daemon
+  (`docker info`) during selection/preflight — a CLI without a reachable
+  daemon is not considered usable, so an explicit fallback (e.g. `system`)
+  is taken instead of failing at setup
 - **Resolution**: Parses image reference (registry/image:tag)
 - **Execution**: Wraps the command in `docker run --rm --user $(id -u):$(id -g) -v <workdir>:<workdir> -w <workdir> <image> sh -c '<bash shim>' sh '<command>'`; absolute host paths referenced by the rule but living outside the workdir are added as extra **read-only** binds (`-v /data/ref:/data/ref:ro`)
 - **Pull policy**: Images are pulled on first use if not locally available
@@ -276,7 +278,9 @@ A rule resolves to exactly **one** backend (issue #1605).
 - **Several declared backends** require an explicit `prefer = [...]` order,
   e.g. `environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml",
   prefer = ["pixi", "conda"] }`. Candidates are tried in `prefer` order and
-  the first backend usable on the execution host wins. A multi-backend spec
+  the first backend usable wins; on local runs availability is probed on the
+  execution host, while cluster job scripts use the submit host's resolver
+  view (compute-node capability is not probed). A multi-backend spec
   without `prefer` is validation error `E026` (also a plan-time gate in
   `run`/`dry-run`), never silently resolved by source order.
 - **No declared backend** means `system` (the host shell). `system` may also

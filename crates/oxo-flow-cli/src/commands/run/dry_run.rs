@@ -523,13 +523,12 @@ async fn dry_run_command_inner(
             let Some(rule) = config.get_rule(&entry.name) else {
                 continue;
             };
-            let resolved = config
-                .resolve_environment(rule)
-                .unwrap_or_else(|| rule.environment.clone())
-                .resolve_relative_paths(Some(&workflow_dir));
-            if let Some(spec) = resolved.pixi
-                && oxo_flow_core::environment::validate_pixi_manifest(&spec).is_err()
-            {
+            if let Some(spec) = super::preflight::missing_pixi_manifest_for_rule(
+                &config,
+                rule,
+                &workflow_dir,
+                operator_prefer.as_deref(),
+            ) {
                 issues.push((entry.name.clone(), spec));
             }
         }
