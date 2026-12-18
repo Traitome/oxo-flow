@@ -75,8 +75,8 @@ impl LockState {
     /// Pass-sharing core of [`Self::observe_with_prefer`] (issue #1611): one
     /// digest cache is threaded through environment-lock identity, declared
     /// software collection, and script pinning, so a spec file shared by N
-    /// rules is hashed once per observation instead of N times (and not again
-    /// for declared software).
+    /// rules is read and hashed once per observation instead of N times (and
+    /// not again for declared software).
     pub(super) fn observe_with_prefer_and_cache(
         config: &WorkflowConfig,
         workflow_path: Option<&Path>,

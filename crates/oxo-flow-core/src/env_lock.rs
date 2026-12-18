@@ -61,8 +61,9 @@
 //! once per rule; `LockState` then hashed every spec again during declared
 //! software collection. `EnvSpecDigestCache` is a bounded, pass-scoped cache
 //! threaded through the environment-lock, declared-software, and lock-script
-//! paths so each distinct file is hashed at most once per observation, with
-//! identical labels, digests, and sentinels.
+//! paths so each distinct file is read and hashed at most once per
+//! observation (the conda/mamba YAML `name:` is parsed from that same read),
+//! with identical labels, digests, and sentinels.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -95,25 +96,55 @@ pub fn env_lock_is_resolved(value: &str) -> bool {
 /// rule. Once full, new paths are still hashed correctly but not retained.
 const ENV_SPEC_DIGEST_CACHE_MAX_ENTRIES: usize = 4096;
 
-/// Bounded, per-pass cache of full-file SHA-256 digests for the files a
-/// lock/identity observation hashes: environment spec files, declared-software
-/// spec files, and lock-pinned scripts (issue #1611).
+/// One cache entry: the full-file SHA-256 digest when the file was readable,
+/// plus the conda/mamba YAML `name:` parsed from that same streamed read
+/// (`None` when absent, empty, or the content is not valid UTF-8).
+#[derive(Clone, Debug)]
+struct CachedEnvSpec {
+    digest: Option<String>,
+    yaml_name: Option<String>,
+}
+
+impl CachedEnvSpec {
+    fn unreadable() -> Self {
+        Self {
+            digest: None,
+            yaml_name: None,
+        }
+    }
+}
+
+/// Opens one environment-spec/script file as a buffered regular-file reader
+/// for the pass. Production uses [`open_env_spec_file`]; tests wrap it to
+/// count actual file opens (issue #1611).
+pub(crate) type EnvSpecOpener<'a> =
+    &'a dyn Fn(&Path) -> crate::error::Result<std::io::BufReader<std::fs::File>>;
+
+/// Production opener: the canonical stat-gated regular-file open shared with
+/// [`crate::executor::checkpoint::compute_file_checksum`] (issue #714 keeps a
+/// writer-less FIFO from blocking).
+pub(crate) fn open_env_spec_file(
+    path: &Path,
+) -> crate::error::Result<std::io::BufReader<std::fs::File>> {
+    crate::executor::checkpoint::open_buffered_file_for_checksum(path)
+}
+
+/// Bounded, per-pass cache of full-file SHA-256 digests (and the YAML `name:`
+/// parsed from the same read) for the files a lock/identity observation
+/// hashes: environment spec files, declared-software spec files, and
+/// lock-pinned scripts (issue #1611).
 ///
 /// Entries are keyed by canonical path when the file resolves, falling back
 /// to the exact resolved path when canonicalization fails (e.g. a missing
-/// file). A cached failure (`None`) represents "missing/unreadable/non-regular"
-/// so repeated rules do not re-probe the same absent path. The cache is
-/// created and dropped by one pass; there is no global or static memo.
+/// file). A cached failure (`None`) represents "missing/unreadable/non-regular":
+/// repeated rules skip the opener and hasher for that path (the path-key
+/// canonicalization still runs on every lookup), so an absent path is not
+/// re-opened per rule. The cache is created and dropped by one pass; there is
+/// no global or static memo.
 pub(crate) struct EnvSpecDigestCache<'a> {
-    entries: HashMap<PathBuf, Option<String>>,
+    entries: HashMap<PathBuf, CachedEnvSpec>,
     max_entries: usize,
-    hasher: &'a dyn Fn(&Path) -> crate::error::Result<String>,
-}
-
-/// Default hasher: the canonical streaming SHA-256 wrapper, shared so hashing
-/// logic is never retyped.
-fn compute_env_file_digest(path: &Path) -> crate::error::Result<String> {
-    crate::executor::checkpoint::compute_file_checksum(path)
+    opener: EnvSpecOpener<'a>,
 }
 
 /// Cache key: canonical path when it resolves, else the exact path.
@@ -122,43 +153,73 @@ fn env_digest_cache_key(path: &Path) -> PathBuf {
 }
 
 impl EnvSpecDigestCache<'static> {
-    /// A fresh bounded cache using the production hasher.
+    /// A fresh bounded cache using the production opener.
     pub(crate) fn new() -> Self {
-        Self::with_hasher(&compute_env_file_digest)
+        Self::with_opener(&open_env_spec_file)
     }
 }
 
 impl<'a> EnvSpecDigestCache<'a> {
-    /// A fresh bounded cache with an injected hasher (tests / callers that
-    /// need to observe hashing).
-    pub(crate) fn with_hasher(hasher: &'a dyn Fn(&Path) -> crate::error::Result<String>) -> Self {
-        Self::with_capacity_and_hasher(ENV_SPEC_DIGEST_CACHE_MAX_ENTRIES, hasher)
+    /// A fresh bounded cache with an injected opener (tests wrap
+    /// [`open_env_spec_file`] to count actual file reads).
+    pub(crate) fn with_opener(opener: EnvSpecOpener<'a>) -> Self {
+        Self::with_capacity_and_opener(ENV_SPEC_DIGEST_CACHE_MAX_ENTRIES, opener)
     }
 
-    fn with_capacity_and_hasher(
-        max_entries: usize,
-        hasher: &'a dyn Fn(&Path) -> crate::error::Result<String>,
-    ) -> Self {
+    fn with_capacity_and_opener(max_entries: usize, opener: EnvSpecOpener<'a>) -> Self {
         Self {
             entries: HashMap::new(),
             max_entries,
-            hasher,
+            opener,
         }
+    }
+
+    /// Stream `path` through SHA-256 while parsing a conda/mamba YAML `name:`
+    /// from the same chunks. One opener call = one file read for both facts.
+    fn load(&self, path: &Path) -> CachedEnvSpec {
+        let Ok(reader) = (self.opener)(path) else {
+            return CachedEnvSpec::unreadable();
+        };
+        let mut parser = EnvYamlNameParser::new();
+        match crate::executor::checkpoint::hash_reader_with_algorithm(
+            reader,
+            crate::executor::checkpoint::OutputChecksumAlgorithm::Sha256,
+            |chunk| parser.feed(chunk),
+        ) {
+            Ok(digest) => CachedEnvSpec {
+                digest: Some(digest),
+                yaml_name: parser.finish(),
+            },
+            Err(_) => CachedEnvSpec::unreadable(),
+        }
+    }
+
+    fn probe(&mut self, path: &Path) -> CachedEnvSpec {
+        let key = env_digest_cache_key(path);
+        if let Some(cached) = self.entries.get(&key) {
+            return cached.clone();
+        }
+        let loaded = self.load(path);
+        if self.entries.len() < self.max_entries {
+            self.entries.insert(key, loaded.clone());
+        }
+        loaded
     }
 
     /// Cached digest of `path`: `Some("sha256:<hex>")` when hashing succeeded,
     /// `None` when it failed (missing, unreadable, or non-regular). Callers
     /// map `None` to their existing sentinel/note, preserving their output.
     pub(crate) fn digest(&mut self, path: &Path) -> Option<String> {
-        let key = env_digest_cache_key(path);
-        if let Some(cached) = self.entries.get(&key) {
-            return cached.clone();
-        }
-        let digest = (self.hasher)(path).ok();
-        if self.entries.len() < self.max_entries {
-            self.entries.insert(key, digest.clone());
-        }
-        digest
+        self.probe(path).digest
+    }
+
+    /// Digest plus the YAML `name:` parsed from the same streamed read.
+    /// Outer `None` means the file could not be read/hashed (same as
+    /// [`Self::digest`]); the inner `Option` is the non-empty `name:` value,
+    /// `None` when absent or the content is not valid UTF-8.
+    pub(crate) fn digest_and_yaml_name(&mut self, path: &Path) -> Option<(String, Option<String>)> {
+        let entry = self.probe(path);
+        entry.digest.map(|digest| (digest, entry.yaml_name))
     }
 
     /// Environment-lock face of [`Self::digest`]: a readable spec yields its
@@ -167,6 +228,79 @@ impl<'a> EnvSpecDigestCache<'a> {
     pub(crate) fn digest_or_unresolved(&mut self, path: &Path) -> String {
         self.digest(path)
             .unwrap_or_else(|| ENV_LOCK_UNRESOLVED.to_string())
+    }
+}
+
+/// Incremental extractor for a conda/mamba env file's YAML `name:` field,
+/// fed the same streaming chunks as the SHA-256 hasher (issue #1611).
+///
+/// Reproduces the previous whole-file derivation byte for byte: the whole
+/// file must be valid UTF-8 (any invalid byte discards a name found earlier),
+/// and the first line whose trimmed form starts with `name:`/`name :` and
+/// carries a non-empty value wins.
+struct EnvYamlNameParser {
+    line: Vec<u8>,
+    name: Option<String>,
+    valid_utf8: bool,
+}
+
+impl EnvYamlNameParser {
+    fn new() -> Self {
+        Self {
+            line: Vec::new(),
+            name: None,
+            valid_utf8: true,
+        }
+    }
+
+    fn feed(&mut self, chunk: &[u8]) {
+        if !self.valid_utf8 {
+            return;
+        }
+        for &byte in chunk {
+            if byte == b'\n' {
+                self.finish_line();
+                if !self.valid_utf8 {
+                    return;
+                }
+            } else {
+                self.line.push(byte);
+            }
+        }
+    }
+
+    fn finish(mut self) -> Option<String> {
+        if self.valid_utf8 {
+            self.finish_line();
+        }
+        if self.valid_utf8 { self.name } else { None }
+    }
+
+    fn finish_line(&mut self) {
+        let line = std::mem::take(&mut self.line);
+        let Ok(line) = std::str::from_utf8(&line) else {
+            self.valid_utf8 = false;
+            self.name = None;
+            return;
+        };
+        if self.name.is_some() {
+            return;
+        }
+        let trimmed = line.trim();
+        let is_name = trimmed.starts_with("name:") || trimmed.starts_with("name :");
+        if !is_name {
+            return;
+        }
+        let value = trimmed
+            .split_once(':')
+            .map(|(_, v)| v)
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
+        if !value.is_empty() {
+            self.name = Some(value.to_string());
+        }
     }
 }
 
@@ -231,7 +365,7 @@ fn compute_env_lock_identity_with(
 }
 
 /// [`compute_env_lock_identity_with`] with a caller-owned pass cache (issue
-/// #1611), so tests can inject a counting hasher and a larger pass can share
+/// #1611), so tests can inject a counting opener and a larger pass can share
 /// one cache across observations.
 fn compute_env_lock_identity_with_cache(
     config: &crate::config::WorkflowConfig,
@@ -762,13 +896,14 @@ mod tests {
         assert_eq!(map.get("r").unwrap(), "system|unavailable");
     }
 
-    // (issue #1611) one pass hashes each distinct spec path once, including a
+    // (issue #1611) one pass opens each distinct spec path once, including a
     // shared readable spec and a shared missing spec, while preserving labels,
     // digests, sentinels, and the reference output byte for byte.
     #[test]
-    fn shared_spec_file_is_hashed_once_and_output_is_unchanged() {
+    fn shared_spec_file_is_read_once_and_output_is_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let spec = dir.path().join("env.yaml");
+        let missing_spec = dir.path().join("absent.yaml");
         std::fs::write(&spec, "name: shared\ndependencies:\n  - bwa=0.7.17\n").unwrap();
         let cfg = config_with(concat!(
             "[[rules]]\nname = \"a\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"env.yaml\"\n\n",
@@ -777,12 +912,12 @@ mod tests {
             "[[rules]]\nname = \"missing2\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"absent.yaml\"\n",
         ));
         let wf = dir.path().join("wf.oxoflow");
-        let calls = std::cell::Cell::new(0usize);
-        let hasher = |path: &Path| -> crate::error::Result<String> {
-            calls.set(calls.get() + 1);
-            crate::executor::checkpoint::compute_file_checksum(path)
+        let opened = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let opener = |path: &Path| -> crate::error::Result<std::io::BufReader<std::fs::File>> {
+            opened.borrow_mut().push(path.to_path_buf());
+            open_env_spec_file(path)
         };
-        let mut cache = EnvSpecDigestCache::with_hasher(&hasher);
+        let mut cache = EnvSpecDigestCache::with_opener(&opener);
         let map = compute_env_lock_identity_with_cache(
             &cfg,
             Some(&wf),
@@ -790,10 +925,21 @@ mod tests {
             None,
             &mut cache,
         );
+        let opened = opened.into_inner();
         assert_eq!(
-            calls.get(),
+            opened.len(),
             2,
-            "one hash for the shared readable spec and one for the shared missing spec"
+            "one open for the shared readable spec and one for the shared missing spec"
+        );
+        assert_eq!(
+            opened.iter().filter(|path| *path == &spec).count(),
+            1,
+            "shared readable spec opened once: {opened:?}"
+        );
+        assert_eq!(
+            opened.iter().filter(|path| *path == &missing_spec).count(),
+            1,
+            "shared missing spec probed once: {opened:?}"
         );
         let digest = crate::executor::checkpoint::compute_file_checksum(&spec).unwrap();
         let shared_expected = format!(
@@ -818,8 +964,8 @@ mod tests {
         );
     }
 
-    // (issue #1611) the cache stays bounded; overflow paths are still hashed
-    // correctly, just not retained.
+    // (issue #1611) the cache stays bounded; overflow paths are still opened
+    // and hashed correctly, just not retained.
     #[test]
     fn digest_cache_bound_preserves_results() {
         let dir = tempfile::tempdir().unwrap();
@@ -827,12 +973,12 @@ mod tests {
         let second = dir.path().join("second.yaml");
         std::fs::write(&first, "a: 1\n").unwrap();
         std::fs::write(&second, "b: 2\n").unwrap();
-        let calls = std::cell::Cell::new(0usize);
-        let hasher = |path: &Path| -> crate::error::Result<String> {
-            calls.set(calls.get() + 1);
-            crate::executor::checkpoint::compute_file_checksum(path)
+        let opens = std::cell::Cell::new(0usize);
+        let opener = |path: &Path| -> crate::error::Result<std::io::BufReader<std::fs::File>> {
+            opens.set(opens.get() + 1);
+            open_env_spec_file(path)
         };
-        let mut cache = EnvSpecDigestCache::with_capacity_and_hasher(1, &hasher);
+        let mut cache = EnvSpecDigestCache::with_capacity_and_opener(1, &opener);
         let first_hash = cache.digest_or_unresolved(&first);
         let second_hash = cache.digest_or_unresolved(&second);
         assert_eq!(
@@ -843,13 +989,41 @@ mod tests {
             second_hash,
             crate::executor::checkpoint::compute_file_checksum(&second).unwrap()
         );
-        assert_eq!(calls.get(), 2);
+        assert_eq!(opens.get(), 2);
         assert_eq!(cache.entries.len(), 1, "cache must stay at its cap");
         assert_eq!(cache.digest_or_unresolved(&second), second_hash);
         assert_eq!(
-            calls.get(),
+            opens.get(),
             3,
             "an unretained overflow path recomputes rather than answering wrong"
         );
+    }
+
+    // (issue #1611) the streaming YAML name parser matches the previous
+    // whole-file derivation, including chunk-split UTF-8 and invalid bytes.
+    #[test]
+    fn yaml_name_parser_preserves_whole_file_semantics() {
+        let mut parser = EnvYamlNameParser::new();
+        let content = "channels: []\nname: \"bwa-é\"\n".as_bytes();
+        for chunk in content.chunks(2) {
+            parser.feed(chunk);
+        }
+        assert_eq!(parser.finish().as_deref(), Some("bwa-é"));
+
+        let mut spaced = EnvYamlNameParser::new();
+        spaced.feed(b"name : spaced-value\r\n");
+        assert_eq!(spaced.finish().as_deref(), Some("spaced-value"));
+
+        // Any invalid UTF-8 byte invalidates the whole file, even if a valid
+        // name line appeared first (String::from_utf8 semantics).
+        let mut invalid = EnvYamlNameParser::new();
+        invalid.feed(b"name: ok\n");
+        invalid.feed(&[0xff, b'\n']);
+        assert_eq!(invalid.finish(), None);
+
+        // Empty name values are skipped in favor of a later non-empty name.
+        let mut empty_first = EnvYamlNameParser::new();
+        empty_first.feed(b"name:\nname: second\n");
+        assert_eq!(empty_first.finish().as_deref(), Some("second"));
     }
 }

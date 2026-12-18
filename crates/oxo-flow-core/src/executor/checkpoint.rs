@@ -2690,21 +2690,21 @@ impl OutputChecksumAlgorithm {
     }
 }
 
-/// Hash a regular file with the requested algorithm, returning
-/// `"<algo>:<hex>"`. Streaming with a 64KB buffer — avoids loading entire
-/// files into memory (BAM, FASTQ can be >100GB).
-///
-/// Refuses special files before opening: `File::open` on a writer-less
-/// FIFO blocks forever (seen with STAR's leftover `tmp.fifo.read*`
-/// under `.oxo-flow/tmp/` after a killed run, issue #695), and sockets /
-/// char devices have no meaningful content checksum.
-pub fn hash_file_with_algorithm(path: &Path, algorithm: OutputChecksumAlgorithm) -> Result<String> {
-    use std::io::Read;
+/// Streaming checksum read buffer size (64KB — avoids loading entire files
+/// into memory; BAM/FASTQ can be >100GB).
+const CHECKSUM_READ_BUFFER_BYTES: usize = 65536;
 
-    // Refuse special files before opening: `File::open` on a writer-less
-    // FIFO blocks forever (seen with STAR's leftover `tmp.fifo.read*`
-    // under .oxo-flow/tmp/ after a killed run, issue #695), and sockets /
-    // char devices have no meaningful content checksum.
+/// Open `path` for checksumming after the stat-first regular-file gate.
+///
+/// Refuses special files before opening: `File::open` on a writer-less FIFO
+/// blocks forever (seen with STAR's leftover `tmp.fifo.read*` under
+/// `.oxo-flow/tmp/` after a killed run, issue #695), and sockets / char
+/// devices have no meaningful content checksum. Shared by the file checksum
+/// path and the per-pass environment-spec digest cache (issue #1611), and is
+/// the injectable seam tests wrap to count actual opens.
+pub(crate) fn open_buffered_file_for_checksum(
+    path: &Path,
+) -> Result<std::io::BufReader<std::fs::File>> {
     let md = std::fs::metadata(path).map_err(|e| OxoFlowError::Execution {
         rule: String::new(),
         message: format!("failed to stat {} for checksum: {e}", path.display()),
@@ -2720,26 +2720,38 @@ pub fn hash_file_with_algorithm(path: &Path, algorithm: OutputChecksumAlgorithm)
         rule: String::new(),
         message: format!("failed to open {} for checksum: {e}", path.display()),
     })?;
+    Ok(std::io::BufReader::with_capacity(
+        CHECKSUM_READ_BUFFER_BYTES,
+        file,
+    ))
+}
 
+/// Hash every byte read from `reader` with `algorithm`, returning
+/// `"<algo>:<hex>"`.
+///
+/// `observe` receives each chunk exactly as it is hashed (the environment
+/// spec cache parses a conda/mamba YAML `name:` from the same streaming
+/// pass, issue #1611). Read errors are returned as `io::Error`; callers map
+/// them with their own path context.
+pub(crate) fn hash_reader_with_algorithm<R: std::io::Read>(
+    mut reader: R,
+    algorithm: OutputChecksumAlgorithm,
+    mut observe: impl FnMut(&[u8]),
+) -> std::io::Result<String> {
     // Streaming hash with 64KB buffer — avoids loading entire file into memory.
     // Critical for large bioinformatics files (BAM, FASTQ can be >100GB).
-    let mut reader = std::io::BufReader::with_capacity(65536, file);
-    let mut buffer = [0u8; 65536];
+    let mut buffer = [0u8; CHECKSUM_READ_BUFFER_BYTES];
     let hash_hex = match algorithm {
         OutputChecksumAlgorithm::Sha256 => {
             use sha2::Digest;
             let mut hasher = sha2::Sha256::new();
             loop {
-                let n = reader
-                    .read(&mut buffer)
-                    .map_err(|e| OxoFlowError::Execution {
-                        rule: String::new(),
-                        message: format!("failed to read {} for checksum: {e}", path.display()),
-                    })?;
+                let n = reader.read(&mut buffer)?;
                 if n == 0 {
                     break;
                 }
                 hasher.update(&buffer[..n]);
+                observe(&buffer[..n]);
             }
             hex::encode(hasher.finalize())
         }
@@ -2747,21 +2759,33 @@ pub fn hash_file_with_algorithm(path: &Path, algorithm: OutputChecksumAlgorithm)
             use md5::Digest;
             let mut hasher = md5::Md5::new();
             loop {
-                let n = reader
-                    .read(&mut buffer)
-                    .map_err(|e| OxoFlowError::Execution {
-                        rule: String::new(),
-                        message: format!("failed to read {} for checksum: {e}", path.display()),
-                    })?;
+                let n = reader.read(&mut buffer)?;
                 if n == 0 {
                     break;
                 }
                 hasher.update(&buffer[..n]);
+                observe(&buffer[..n]);
             }
             hex::encode(hasher.finalize())
         }
     };
     Ok(format!("{}:{}", algorithm.prefix(), hash_hex))
+}
+
+/// Hash a regular file with the requested algorithm, returning
+/// `"<algo>:<hex>"`. Streaming with a 64KB buffer — avoids loading entire
+/// files into memory (BAM, FASTQ can be >100GB).
+///
+/// Refuses special files before opening: `File::open` on a writer-less
+/// FIFO blocks forever (seen with STAR's leftover `tmp.fifo.read*`
+/// under `.oxo-flow/tmp/` after a killed run, issue #695), and sockets /
+/// char devices have no meaningful content checksum.
+pub fn hash_file_with_algorithm(path: &Path, algorithm: OutputChecksumAlgorithm) -> Result<String> {
+    let reader = open_buffered_file_for_checksum(path)?;
+    hash_reader_with_algorithm(reader, algorithm, |_| {}).map_err(|e| OxoFlowError::Execution {
+        rule: String::new(),
+        message: format!("failed to read {} for checksum: {e}", path.display()),
+    })
 }
 
 /// mtime in nanoseconds since the UNIX epoch, for change detection.

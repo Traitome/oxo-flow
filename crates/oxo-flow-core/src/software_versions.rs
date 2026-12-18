@@ -325,11 +325,14 @@ fn push_env_file_like(
         return;
     }
     let resolved = resolve_under(spec, base_dir);
-    match cache.digest(&resolved) {
-        Some(hash) => {
+    match cache.digest_and_yaml_name(&resolved) {
+        Some((hash, yaml_name)) => {
             specs.push((format!("{field}_file"), spec.to_string()));
             specs.push((format!("{field}_file_sha256"), hash));
-            specs.push((format!("{field}_env"), env_name_from_file(&resolved, spec)));
+            specs.push((
+                format!("{field}_env"),
+                env_name_from_parsed(yaml_name, spec),
+            ));
         }
         None => {
             specs.push((format!("{field}_file"), spec.to_string()));
@@ -373,31 +376,12 @@ fn resolve_under(spec: &str, base_dir: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Environment name for a file-backed conda spec: the `name:` field from
-/// the YAML when present, else the file stem (environment.rs's derivation,
-/// minus the content-hash suffix that only matters for env-directory naming).
-fn env_name_from_file(path: &Path, spec: &str) -> String {
-    let from_yaml = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|content| {
-            content.lines().find_map(|line| {
-                let trimmed = line.trim();
-                let is_name = trimmed.starts_with("name:") || trimmed.starts_with("name :");
-                if !is_name {
-                    return None;
-                }
-                let value = trimmed
-                    .split_once(':')
-                    .map(|(_, v)| v)
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'');
-                (!value.is_empty()).then(|| value.to_string())
-            })
-        });
-    from_yaml.unwrap_or_else(|| {
+/// Environment name for a file-backed conda spec: the `name:` field parsed
+/// from the same streamed read as the content digest, else the spec file
+/// stem (environment.rs's derivation, minus the content-hash suffix that only
+/// matters for env-directory naming).
+fn env_name_from_parsed(yaml_name: Option<String>, spec: &str) -> String {
+    yaml_name.unwrap_or_else(|| {
         Path::new(spec)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -821,48 +805,63 @@ mod tests {
         assert_eq!(names.len(), 16);
     }
 
-    // (issue #1611) fan-out rules sharing one env spec hash it once per pass,
-    // preserving the hashes and missing-file notes of the reference path.
+    // (issue #1611) fan-out rules sharing conda/mamba env specs open each
+    // distinct file once per pass (hash + YAML name from the same read),
+    // preserving names, hashes, missing-file notes, and the reference doc.
     #[test]
-    fn shared_spec_file_is_hashed_once_per_pass() {
+    fn shared_specs_are_read_once_per_pass_with_same_output() {
         let (config, path) = config_from(
-            "[[rules]]\nname = \"a\"\nenv.conda = \"envs/qc.yaml\"\nenv.venv_requirements = \"envs/missing.txt\"\nshell = \"x\"\n\n\
-             [[rules]]\nname = \"b\"\nenv.conda = \"envs/qc.yaml\"\nenv.venv_requirements = \"envs/missing.txt\"\nshell = \"x\"\n",
+            "[[rules]]\nname = \"a\"\nenv.conda = \"envs/qc.yaml\"\nenv.mamba = \"envs/mamba.yaml\"\nenv.venv_requirements = \"envs/missing.txt\"\nshell = \"x\"\n\n\
+             [[rules]]\nname = \"b\"\nenv.conda = \"envs/qc.yaml\"\nenv.mamba = \"envs/mamba.yaml\"\nenv.venv_requirements = \"envs/missing.txt\"\nshell = \"x\"\n",
         );
-        std::fs::create_dir_all(path.parent().unwrap().join("envs")).unwrap();
-        std::fs::write(
-            path.parent().unwrap().join("envs/qc.yaml"),
-            "name: qc-tools\nchannels: []\n",
-        )
-        .unwrap();
-        let calls = std::cell::Cell::new(0usize);
-        let hasher = |spec: &Path| -> crate::error::Result<String> {
-            calls.set(calls.get() + 1);
-            crate::executor::checkpoint::compute_file_checksum(spec)
+        let base = path.parent().unwrap();
+        std::fs::create_dir_all(base.join("envs")).unwrap();
+        let qc = base.join("envs/qc.yaml");
+        let mamba = base.join("envs/mamba.yaml");
+        let missing = base.join("envs/missing.txt");
+        std::fs::write(&qc, "name: qc-tools\nchannels: []\n").unwrap();
+        std::fs::write(&mamba, "name: mamba-tools\nchannels: []\n").unwrap();
+        let opened = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let opener = |spec: &Path| -> crate::error::Result<std::io::BufReader<std::fs::File>> {
+            opened.borrow_mut().push(spec.to_path_buf());
+            crate::env_lock::open_env_spec_file(spec)
         };
-        let mut cache = EnvSpecDigestCache::with_hasher(&hasher);
+        let mut cache = EnvSpecDigestCache::with_opener(&opener);
         let doc =
             collect_software_versions_with_cache(&config, None, Some(&path), None, &mut cache);
+        let opened = opened.into_inner();
+        for (label, expected) in [("conda", &qc), ("mamba", &mamba), ("missing", &missing)] {
+            let count = opened.iter().filter(|seen| *seen == expected).count();
+            assert_eq!(count, 1, "{label} spec opened once per pass: {opened:?}");
+        }
         assert_eq!(
-            calls.get(),
-            2,
-            "one hash for the shared readable spec and one for the shared missing spec"
+            opened.len(),
+            3,
+            "exactly one open per distinct spec path: {opened:?}"
         );
-        let expected_hash = crate::executor::checkpoint::compute_file_checksum(
-            &path.parent().unwrap().join("envs/qc.yaml"),
-        )
-        .unwrap();
+        let expected_conda = crate::executor::checkpoint::compute_file_checksum(&qc).unwrap();
+        let expected_mamba = crate::executor::checkpoint::compute_file_checksum(&mamba).unwrap();
         assert_eq!(doc.entries.len(), 2);
         for entry in &doc.entries {
             assert!(
                 entry
                     .specs
-                    .contains(&("conda_file_sha256".into(), expected_hash.clone()))
+                    .contains(&("conda_file_sha256".into(), expected_conda.clone()))
             );
             assert!(
                 entry
                     .specs
                     .contains(&("conda_env".into(), "qc-tools".into()))
+            );
+            assert!(
+                entry
+                    .specs
+                    .contains(&("mamba_file_sha256".into(), expected_mamba.clone()))
+            );
+            assert!(
+                entry
+                    .specs
+                    .contains(&("mamba_env".into(), "mamba-tools".into()))
             );
             assert!(
                 !entry
@@ -885,6 +884,42 @@ mod tests {
             doc,
             collect_software_versions(&config, None, Some(&path)),
             "cached pass must match the reference software document"
+        );
+    }
+
+    // (issue #1611) a shared conda spec without a `name:` keeps the fallback
+    // stem behavior and is still opened once across rules.
+    #[test]
+    fn shared_conda_without_name_falls_back_to_stem_once() {
+        let (config, path) = config_from(
+            "[[rules]]\nname = \"a\"\nenv.conda = \"envs/plain.yaml\"\nshell = \"x\"\n\n\
+             [[rules]]\nname = \"b\"\nenv.conda = \"envs/plain.yaml\"\nshell = \"x\"\n",
+        );
+        let base = path.parent().unwrap();
+        std::fs::create_dir_all(base.join("envs")).unwrap();
+        let plain = base.join("envs/plain.yaml");
+        std::fs::write(&plain, "channels: []\n").unwrap();
+        let opens = std::cell::Cell::new(0usize);
+        let opener = |spec: &Path| -> crate::error::Result<std::io::BufReader<std::fs::File>> {
+            opens.set(opens.get() + 1);
+            crate::env_lock::open_env_spec_file(spec)
+        };
+        let mut cache = EnvSpecDigestCache::with_opener(&opener);
+        let doc =
+            collect_software_versions_with_cache(&config, None, Some(&path), None, &mut cache);
+        assert_eq!(opens.get(), 1, "shared nameless spec opened once per pass");
+        assert_eq!(doc.entries.len(), 2);
+        for entry in &doc.entries {
+            assert!(
+                entry.specs.contains(&("conda_env".into(), "plain".into())),
+                "fallback stem must still be recorded: {:?}",
+                entry.specs
+            );
+        }
+        assert_eq!(
+            doc,
+            collect_software_versions(&config, None, Some(&path)),
+            "fallback output must match the reference software document"
         );
     }
 }
