@@ -64,7 +64,7 @@ pub async fn ai_status_command() -> Result<()> {
     println!("{}", "AI Status".bold().green().underline());
     println!();
 
-    let provider = provider::create_provider_from_env();
+    let provider = provider::create_provider_from_env()?;
     let name = provider.name();
     let model = provider.model().unwrap_or_else(|| "default".into());
 
@@ -186,7 +186,7 @@ pub async fn ai_test_command() -> Result<()> {
     println!("{}", "AI Self-Test".bold().green().underline());
     println!();
 
-    let provider = provider::create_provider_from_env();
+    let provider = provider::create_provider_from_env()?;
     if provider.name() == "disabled" {
         anyhow::bail!("AI is disabled. Run 'oxo-flow ai setup' first.");
     }
@@ -374,7 +374,7 @@ pub async fn ai_setup_command() -> Result<()> {
 
     // Test connectivity (provider picks up from saved config)
     print!("  Testing connectivity ... ");
-    let provider = provider::create_provider_from_env();
+    let provider = provider::create_provider_from_env()?;
     match provider.chat("You are helpful.", "Say OK").await {
         Ok(_) => println!("{}", "Connected!".green()),
         Err(e) => println!("{}: {}", "Failed".red(), e),

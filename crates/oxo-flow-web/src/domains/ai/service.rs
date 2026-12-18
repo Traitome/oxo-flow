@@ -825,16 +825,22 @@ mod tests {
         // Arrange — a user row and the runtime row can point at the same
         // provider/model/endpoint; only the credential differs. The identical
         // pair must dedup (no pointless retry), the distinct key must stay.
-        let user = AiProvider::OpenAi(oxo_flow_ai::provider::OpenAiBackend::new(
-            "user-key".into(),
-            Some("m".into()),
-            Some("https://gw.example.com/v1".into()),
-        ));
-        let runtime = AiProvider::OpenAi(oxo_flow_ai::provider::OpenAiBackend::new(
-            "server-key".into(),
-            Some("m".into()),
-            Some("https://gw.example.com/v1".into()),
-        ));
+        let user = AiProvider::OpenAi(
+            oxo_flow_ai::provider::OpenAiBackend::new(
+                "user-key".into(),
+                Some("m".into()),
+                Some("https://gw.example.com/v1".into()),
+            )
+            .expect("build user test backend"),
+        );
+        let runtime = AiProvider::OpenAi(
+            oxo_flow_ai::provider::OpenAiBackend::new(
+                "server-key".into(),
+                Some("m".into()),
+                Some("https://gw.example.com/v1".into()),
+            )
+            .expect("build runtime test backend"),
+        );
         let mut candidates = vec![user.clone()];
 
         // Act + Assert — same endpoint and model, different key: kept.
@@ -852,11 +858,14 @@ mod tests {
         // credential used to make /api/ai/translate call the real provider —
         // the env-discovered fallback tier ignored the pin. The pin must
         // empty the chain even when the acting user has a usable provider.
-        let user = AiProvider::OpenAi(oxo_flow_ai::provider::OpenAiBackend::new(
-            "user-key".into(),
-            Some("m".into()),
-            Some("http://127.0.0.1:9/v1".into()),
-        ));
+        let user = AiProvider::OpenAi(
+            oxo_flow_ai::provider::OpenAiBackend::new(
+                "user-key".into(),
+                Some("m".into()),
+                Some("http://127.0.0.1:9/v1".into()),
+            )
+            .expect("build user test backend"),
+        );
         assert!(
             provider_candidates_for(&user, true, FallbackMode::Auto).is_empty(),
             "the pinned-disabled path must yield no candidates"
@@ -892,11 +901,14 @@ mod tests {
         let providers: Vec<AiProvider> = ["a", "b", "c"]
             .iter()
             .map(|model| {
-                AiProvider::OpenAi(oxo_flow_ai::provider::OpenAiBackend::new(
-                    "key".into(),
-                    Some((*model).into()),
-                    Some(format!("http://127.0.0.1:9/{model}")),
-                ))
+                AiProvider::OpenAi(
+                    oxo_flow_ai::provider::OpenAiBackend::new(
+                        "key".into(),
+                        Some((*model).into()),
+                        Some(format!("http://127.0.0.1:9/{model}")),
+                    )
+                    .expect("build test backend"),
+                )
             })
             .collect();
 

@@ -56,7 +56,7 @@ pub fn resolve_ai_scope(
     workflow_path: Option<&Path>,
     project_dir: Option<&Path>,
     cli_max_retries: Option<u32>,
-) -> ResolvedAiScope {
+) -> Result<ResolvedAiScope> {
     let global = AiConfig::from_global_file();
     let env_layer = AiConfig::from_env();
     let project_root = project_dir.or_else(|| workflow_path.and_then(|p| p.parent()));
@@ -85,8 +85,8 @@ pub fn resolve_ai_scope(
     // building it from the environment before `[ai] provider/model` was
     // known.
     let provider =
-        oxo_flow_ai::provider::create_provider_from_config_chain(&config, global.as_ref());
-    ResolvedAiScope { provider, config }
+        oxo_flow_ai::provider::create_provider_from_config_chain(&config, global.as_ref())?;
+    Ok(ResolvedAiScope { provider, config })
 }
 
 /// Fully-configured AI runtime for a command execution.
@@ -106,7 +106,7 @@ impl AiRuntime {
         project_dir: Option<&Path>,
         cli_max_retries: Option<u32>,
     ) -> Result<Self> {
-        let scope = resolve_ai_scope(workflow_path, project_dir, cli_max_retries);
+        let scope = resolve_ai_scope(workflow_path, project_dir, cli_max_retries)?;
         if !scope.provider.is_usable() {
             let reason = scope
                 .degraded_reason()

@@ -85,11 +85,14 @@ async fn openai_max_tokens_follows_the_env_knob() {
     // Explicitly set: the field is sent.
     set_env("OXO_FLOW_AI_MAX_TOKENS", "32000");
     let (url, handle) = serve_once();
-    let provider = AiProvider::OpenAi(OpenAiBackend::new(
-        "test-key".into(),
-        Some("qwen3.8-flash-next-nothink".into()),
-        Some(url),
-    ));
+    let provider = AiProvider::OpenAi(
+        OpenAiBackend::new(
+            "test-key".into(),
+            Some("qwen3.8-flash-next-nothink".into()),
+            Some(url),
+        )
+        .expect("build mock openai backend"),
+    );
     provider
         .chat("You are a helpful assistant.", "Reply with exactly: OK")
         .await
@@ -103,11 +106,14 @@ async fn openai_max_tokens_follows_the_env_knob() {
     // Unset: the field is omitted (historical contract).
     unset_env("OXO_FLOW_AI_MAX_TOKENS");
     let (url, handle) = serve_once();
-    let provider = AiProvider::OpenAi(OpenAiBackend::new(
-        "test-key".into(),
-        Some("qwen3.8-flash-next-nothink".into()),
-        Some(url),
-    ));
+    let provider = AiProvider::OpenAi(
+        OpenAiBackend::new(
+            "test-key".into(),
+            Some("qwen3.8-flash-next-nothink".into()),
+            Some(url),
+        )
+        .expect("build mock openai backend"),
+    );
     provider
         .chat("You are a helpful assistant.", "Reply with exactly: OK")
         .await
@@ -121,11 +127,14 @@ async fn openai_max_tokens_follows_the_env_knob() {
     // Invalid explicit values stay omitted rather than imposing a budget.
     set_env("OXO_FLOW_AI_MAX_TOKENS", "not-a-number");
     let (url, handle) = serve_once();
-    let provider = AiProvider::OpenAi(OpenAiBackend::new(
-        "test-key".into(),
-        Some("qwen3.8-flash-next-nothink".into()),
-        Some(url),
-    ));
+    let provider = AiProvider::OpenAi(
+        OpenAiBackend::new(
+            "test-key".into(),
+            Some("qwen3.8-flash-next-nothink".into()),
+            Some(url),
+        )
+        .expect("build mock openai backend"),
+    );
     provider
         .chat("You are a helpful assistant.", "Reply with exactly: OK")
         .await

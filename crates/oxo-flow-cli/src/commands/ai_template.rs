@@ -242,7 +242,7 @@ fn emit_degraded_reason(reason: &oxo_flow_ai::provider::AiDegradedReason) {
 /// structured degraded-mode reason if enabled AI cannot resolve one.
 pub fn resolve_ai_provider() -> Result<AiProvider> {
     let project_dir = std::env::current_dir().ok();
-    let scope = crate::commands::ai_runtime::resolve_ai_scope(None, project_dir.as_deref(), None);
+    let scope = crate::commands::ai_runtime::resolve_ai_scope(None, project_dir.as_deref(), None)?;
     match scope.degraded_reason() {
         Some(reason) => Err(anyhow::Error::new(reason)),
         None => Ok(scope.provider),
@@ -280,7 +280,17 @@ pub fn try_resolve_ai(workflow_path: Option<&Path>, cli_flag: bool) -> Option<Ai
     // `None` project dir: resolve_ai_scope falls back to the workflow's
     // parent directory for `.oxo-flow/ai.toml`, matching the recovery
     // path's `resolve_auto_fix_mode`.
-    let scope = crate::commands::ai_runtime::resolve_ai_scope(workflow_path, None, None);
+    let scope = match crate::commands::ai_runtime::resolve_ai_scope(workflow_path, None, None) {
+        Ok(scope) => scope,
+        Err(error) => {
+            let reason = error
+                .downcast_ref::<oxo_flow_ai::error::AiError>()
+                .map(|err| err.attribution_reason().to_string())
+                .unwrap_or_else(|| "provider initialization failed".to_string());
+            tracing::error!("AI provider initialization failed: {reason}");
+            return None;
+        }
+    };
     match scope.degraded_reason() {
         Some(reason) => {
             emit_degraded_reason(&reason);

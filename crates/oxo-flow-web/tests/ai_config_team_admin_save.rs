@@ -362,7 +362,9 @@ async fn team_admin_blank_key_save_never_leaves_a_keyless_shared_tier() {
         "sk-server-key",
         "the blank user PUT keeps the mirrored server key"
     );
-    let provider = oxo_flow_web::ai_provider::provider_for(ADMIN_ID).await;
+    let provider = oxo_flow_web::ai_provider::provider_for(ADMIN_ID)
+        .await
+        .expect("resolve provider");
     assert_eq!(provider.name(), "deepseek");
     assert_eq!(provider.model().as_deref(), Some("shared-model"));
 

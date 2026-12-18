@@ -69,7 +69,8 @@ async fn stalled_provider_surfaces_an_error_and_keeps_a_failure_archive() {
         Some("sk-test-key".to_string()),
         Some(format!("http://{addr}/v1/chat/completions")),
         Some("gpt-test".to_string()),
-    );
+    )
+    .expect("build mock provider");
     oxo_flow_ai::AI.set_provider(provider);
 
     let request = server::build_router("personal").oneshot(

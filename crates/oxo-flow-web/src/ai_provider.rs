@@ -54,19 +54,23 @@ pub(crate) fn validate_provider_kind(kind: &str) -> Result<(), String> {
 /// A saved row WITHOUT an api key yields a provider carrying an empty key
 /// — the call fails loudly instead of silently borrowing the server's
 /// key (isolation means no shared-secret leakage, in both directions).
-pub async fn provider_for(user_id: &str) -> AiProvider {
+///
+/// Returns a sanitized [`oxo_flow_ai::error::AiError`] when the provider's
+/// timeout-bearing HTTP client cannot be built (issue #1609); handlers turn
+/// that into a structured API error instead of panicking the request task.
+pub async fn provider_for(user_id: &str) -> Result<AiProvider, oxo_flow_ai::error::AiError> {
     // An explicit `OXO_FLOW_AI_PROVIDER=disabled` pin outranks every
     // persisted tier — including a per-user row saved before the pin — so
     // no stored key can spend money behind the operator's back.
     if oxo_flow_ai::provider::provider_pinned_disabled() {
-        return AiProvider::Noop;
+        return Ok(AiProvider::Noop);
     }
     if let Some(cached) = PER_USER_PROVIDERS
         .lock()
         .ok()
         .and_then(|map| map.get(user_id).cloned())
     {
-        return cached;
+        return Ok(cached);
     }
 
     let mut resolved: Option<AiProvider> = None;
@@ -99,10 +103,10 @@ pub async fn provider_for(user_id: &str) -> AiProvider {
                         "stored AI provider '{}' for user is not a known provider — ignoring the row; re-save the AI configuration",
                         row.provider
                     );
-                    return AiProviderRegistry::global().get_provider();
+                    return Ok(AiProviderRegistry::global().get_provider());
                 }
             };
-            resolved = Some(create_provider(kind, Some(key), row.api_url, row.model));
+            resolved = Some(create_provider(kind, Some(key), row.api_url, row.model)?);
         }
     }
 
@@ -116,9 +120,9 @@ pub async fn provider_for(user_id: &str) -> AiProvider {
         if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
             map.insert(user_id.to_string(), provider.clone());
         }
-        return provider;
+        return Ok(provider);
     }
-    AiProviderRegistry::global().get_provider()
+    Ok(AiProviderRegistry::global().get_provider())
 }
 
 /// Compatibility wrapper — delegates to `oxo_flow_ai::AiRegistry`.
@@ -192,7 +196,12 @@ impl AiProviderRegistry {
     }
 
     pub fn init_from_env(&self) {
-        oxo_flow_ai::AI.init(None).ok();
+        if let Err(error) = oxo_flow_ai::AI.init(None) {
+            tracing::warn!(
+                "AI registry initialization failed: {}",
+                error.attribution_reason()
+            );
+        }
     }
 
     pub fn get_provider(&self) -> AiProvider {
@@ -259,7 +268,7 @@ impl AiProviderRegistry {
         // create_provider applies the same env tiers as the CLI factory;
         // an unconfigured provider is surfaced as Err so the fallback
         // chain in `provider_candidates` skips it.
-        let provider = create_provider(ProviderKind::Claude, None, None, None);
+        let provider = create_provider(ProviderKind::Claude, None, None, None)?;
         if !provider.is_usable() {
             return Err(anyhow::anyhow!(
                 "ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY) not set"
@@ -269,7 +278,7 @@ impl AiProviderRegistry {
     }
 
     pub fn create_openai_from_env() -> Result<AiProvider, anyhow::Error> {
-        let provider = create_provider(ProviderKind::OpenAi, None, None, None);
+        let provider = create_provider(ProviderKind::OpenAi, None, None, None)?;
         if !provider.is_usable() {
             return Err(anyhow::anyhow!("OPENAI_API_KEY not set"));
         }
@@ -277,10 +286,11 @@ impl AiProviderRegistry {
     }
 
     pub fn create_ollama_from_env() -> Result<AiProvider, anyhow::Error> {
-        // Ollama stays infallible: it is keyless by design and detection is
-        // gated on OLLAMA_HOST by the caller (`provider_candidates`).
-        // OLLAMA_HOST / OLLAMA_MODEL ride the canonical env snapshot now.
-        Ok(create_provider(ProviderKind::Ollama, None, None, None))
+        // Ollama needs no credential: detection is gated on OLLAMA_HOST by
+        // the caller (`provider_candidates`). OLLAMA_HOST / OLLAMA_MODEL ride
+        // the canonical env snapshot now; only the shared HTTP client build
+        // can fail here (issue #1609).
+        Ok(create_provider(ProviderKind::Ollama, None, None, None)?)
     }
 }
 
@@ -316,7 +326,8 @@ mod tests {
             Some("sk-test".into()),
             Some("http://127.0.0.1:9/v1".into()),
             None,
-        );
+        )
+        .expect("build deepseek test provider");
         assert_eq!(reported_provider_name(&Ok(deepseek)), "deepseek");
     }
 
@@ -330,7 +341,8 @@ mod tests {
             Some("sk-test".into()),
             Some("http://127.0.0.1:9".into()),
             Some("glm-4.6".into()),
-        );
+        )
+        .expect("build claude test provider");
         // An explicit config model always wins.
         assert_eq!(
             reported_model(Some("cli-model".into()), &Ok(claude.clone())),
@@ -352,7 +364,8 @@ mod tests {
         // Env-only OLLAMA_HOST deployment: the config snapshot carries no
         // api_url, but the active backend always resolves one — status must
         // not report "disabled" while chat/test succeed (B7-class).
-        let ollama = create_provider(ProviderKind::Ollama, None, None, None);
+        let ollama = create_provider(ProviderKind::Ollama, None, None, None)
+            .expect("build ollama test provider");
         assert_eq!(ollama.name(), "ollama");
         assert!(ollama.api_url().is_some());
         assert!(reported_configured(true, "ollama", &Ok(ollama)));

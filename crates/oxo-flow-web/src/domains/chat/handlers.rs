@@ -12,6 +12,7 @@ use std::convert::Infallible;
 use super::intent::{ChatMode, classify_message};
 use super::service;
 use super::types::*;
+use crate::domains::ai::handlers::provider_init_error;
 use crate::domains::auth::current_user::{CurrentUser, resolve};
 use crate::domains::workflow::handlers::{ApiError, ai_not_configured_error, err, error_event};
 
@@ -160,7 +161,9 @@ pub async fn chat_send(
     let provider = if empty_message {
         crate::ai_provider::AiProvider::Noop
     } else {
-        crate::ai_provider::provider_for(&user.id).await
+        crate::ai_provider::provider_for(&user.id)
+            .await
+            .map_err(|error| provider_init_error(&error))?
     };
 
     let stream = async_stream::stream! {
@@ -378,7 +381,9 @@ pub async fn chat_send_json(
     // Usability is judged on the RESOLVED provider: the caller's own key
     // counts even when the shared runtime is unconfigured, and a disabled
     // instance still reports AI_NOT_CONFIGURED.
-    let provider = crate::ai_provider::provider_for(&user.id).await;
+    let provider = crate::ai_provider::provider_for(&user.id)
+        .await
+        .map_err(|error| provider_init_error(&error))?;
     if !provider.is_usable() {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,

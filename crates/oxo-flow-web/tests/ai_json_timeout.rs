@@ -91,7 +91,8 @@ async fn slow_provider_json_routes_return_a_structured_timeout() {
         Some("sk-test-key".to_string()),
         Some(format!("http://{addr}/v1/chat/completions")),
         Some("gpt-test".to_string()),
-    );
+    )
+    .expect("build mock provider");
     oxo_flow_ai::AI.set_provider(provider);
 
     // The route-level TOTAL budget reads the knob per request: 1 s.

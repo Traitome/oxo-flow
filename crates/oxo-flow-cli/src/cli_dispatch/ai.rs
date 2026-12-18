@@ -66,7 +66,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
             // document instead of a usage error. (With an explicit action
             // the flag keeps its per-action meaning.)
             if action.is_none() && json && workflow.is_none() && step.is_none() {
-                let provider = oxo_flow_ai::provider::create_provider_from_env();
+                let provider = oxo_flow_ai::provider::create_provider_from_env()?;
                 let name = provider.name();
                 let doc = serde_json::json!({
                     "command": "ai",
