@@ -16,6 +16,11 @@ use crate::format::{Severity, ValidationResult};
 
 // One expansion-domain-aware producer definition for `validate`/`lint` and
 // the W020 pass (audit C2 / round-2 B1).
+pub use environment::environment_backend_findings;
+pub use environment::gpu_selection_diagnostics;
+pub use environment::gpu_selection_findings;
+pub use environment::operator_environment_findings;
+pub use environment::operator_preference_diagnostics;
 pub use paths::expanded_produced_paths;
 
 /// Perform deep validation of a workflow configuration.
@@ -64,6 +69,7 @@ pub fn validate_format(config: &WorkflowConfig) -> ValidationResult {
         environment::check_unqualified_docker_image(rule, &mut diagnostics);
     }
 
+    environment::check_environment_backend_ambiguity(config, &mut diagnostics);
     checkpoint::check_checkpoint_manifest(config, &mut diagnostics);
     checkpoint::check_checkpoint_fanout(config, &mut diagnostics);
     graph::check_rule_references(config, &mut diagnostics);

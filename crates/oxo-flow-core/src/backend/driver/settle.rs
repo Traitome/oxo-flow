@@ -456,6 +456,7 @@ impl RunState<'_, '_> {
                                     )
                                     .await;
                                     let record = JobRecord {
+                                        selected_backend: f.selected_backend.clone(),
                                         resources: None,
                                         signal: None,
                                         rule: f.rule.clone(),
@@ -530,6 +531,7 @@ impl RunState<'_, '_> {
                             acct.clone(),
                         ));
                         JobRecord {
+                            selected_backend: f.selected_backend.clone(),
                             resources: terminal_resources(driver.backend.name(), acct.as_ref()),
                             signal: None,
                             rule: f.rule.clone(),
@@ -600,6 +602,7 @@ impl RunState<'_, '_> {
                         )
                         .await;
                         JobRecord {
+                            selected_backend: f.selected_backend.clone(),
                             resources: terminal_resources(driver.backend.name(), acct.as_ref()),
                             signal: None,
                             rule: f.rule.clone(),
@@ -651,6 +654,7 @@ impl RunState<'_, '_> {
                             acct.clone(),
                         ));
                         JobRecord {
+                            selected_backend: f.selected_backend.clone(),
                             resources: terminal_resources(driver.backend.name(), acct.as_ref()),
                             signal: None,
                             rule: f.rule.clone(),

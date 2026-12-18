@@ -2194,6 +2194,7 @@ mod tests {
     fn pending_rules_includes_failed_dependency_blockees() {
         let mut state = SchedulerState::new(&["a", "b"]);
         state.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "a".to_string(),
@@ -2217,6 +2218,7 @@ mod tests {
         assert!(!state.is_complete());
         // Terminal states leave nothing pending.
         state.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "b".to_string(),
@@ -2285,6 +2287,7 @@ output = ["out/{{sample}}/d.txt"]
 
     fn success_record(rule: String) -> JobRecord {
         JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule,
@@ -2492,6 +2495,7 @@ output = ["out/{sample}/{assembler}.txt"]
         // And once `a` completes, `c` becomes ready despite the absent `p`.
         let mut state = state;
         state.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "a".to_string(),
@@ -2524,6 +2528,7 @@ output = ["out/{sample}/{assembler}.txt"]
         assert_eq!(state.running_count(), 1);
 
         state.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "a".to_string(),
@@ -2614,6 +2619,7 @@ output = ["out/{sample}/{assembler}.txt"]
         // The later terminal verdict clears the same slot idempotently and
         // admits the dependent.
         state.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "a".to_string(),
@@ -2650,6 +2656,7 @@ output = ["out/{sample}/{assembler}.txt"]
         // different (stuck) rule — reset only flips the named rule.
         let mut state = SchedulerState::new(&["a", "b"]);
         state.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "a".to_string(),
@@ -3525,6 +3532,7 @@ mod reentry_tests {
         let dag = two_rule_dag();
         let mut sched = SchedulerState::new(&["a"]);
         sched.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "a".to_string(),
@@ -3563,6 +3571,7 @@ mod reentry_tests {
         );
 
         sched.mark_completed(JobRecord {
+            selected_backend: None,
             resources: None,
             signal: None,
             rule: "b".to_string(),

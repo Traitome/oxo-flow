@@ -255,6 +255,33 @@ environment = { venv = "venv/", venv_requirements = "envs/requirements.txt" }
 # ...
 ```
 
+### Priority and fallback within one rule
+
+Declaring one backend per rule with no `prefer` is the default and selects it
+directly with no fallback; adding `system` to `prefer` is the explicit
+host-shell fallback opt-in. When a workflow really ships two non-equivalent
+backends for the same rule — e.g. a pixi environment with a conda fallback
+for machines where pixi is not installed — list them in an explicit priority
+order (issue #1605):
+
+```toml
+environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["pixi", "conda"] }
+```
+
+The resolver tries the candidates in `prefer` order and uses the first one
+usable on the execution host (Docker also checks the daemon answers); fallback
+is opt-in by the author. Declaring several backends without `prefer` is
+validation error `E026`. Operators can override the order host-wide without
+editing the workflow via `OXO_FLOW_ENV_PREFER=pixi,conda` or `[cluster]
+environment_prefer = [...]` in a cluster profile; the override replaces the
+author's `prefer` and restricts eligibility, failing closed when it excludes
+every declared backend. On cluster paths the generated job script is wrapped
+for the backend selected from the submit host's view (compute-node capability
+is not probed); `run --locked` fails if the host would select a different
+backend than the lock pinned. The backend actually selected is recorded in
+the checkpoint and report, and switching it (including a capability fallback)
+re-runs previously completed rules.
+
 ---
 
 ## Mamba and HPC Modules

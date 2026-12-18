@@ -186,7 +186,23 @@ fn prepare_state(
         .context("failed to expand wildcard rules")?;
     let content_hash = compute_file_checksum(workflow)
         .with_context(|| format!("failed to hash {}", workflow.display()))?;
-    let state = LockState::observe(&config, Some(workflow), &content_hash);
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+    // Issue #1605 review: a lock must never pin an environment the resolver
+    // cannot legally select (E026, modules conflict, operator exclusion), nor
+    // one whose host-effective selection would silently drop `gpus`.
+    crate::commands::env_prefer::validate_environment_selection(
+        &config,
+        operator_prefer.as_deref(),
+    )?;
+    oxo_flow_core::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer.clone())
+        .validate_configuration(&config)?;
+    let state = LockState::observe_with_prefer(
+        &config,
+        Some(workflow),
+        &content_hash,
+        operator_prefer.as_deref(),
+    );
     let plaintext_pinned = state
         .config
         .iter()

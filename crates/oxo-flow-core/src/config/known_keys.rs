@@ -202,6 +202,7 @@ const WEBHOOK_KEYS: &[&str] = &[
 const CLUSTER_KEYS: &[&str] = &[
     "account",
     "backend",
+    "environment_prefer",
     "extra_args",
     "max_array_size",
     "max_submitted",
@@ -396,6 +397,7 @@ const ENVIRONMENT_KEYS: &[&str] = &[
     "mamba_prefix",
     "modules",
     "pixi",
+    "prefer",
     "singularity",
     "venv",
     "venv_requirements",

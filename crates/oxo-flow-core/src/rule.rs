@@ -41,6 +41,77 @@ where
     }
 }
 
+/// Validate an explicit backend-priority list (`prefer` on an environment
+/// spec, `[cluster] environment_prefer`, or the comma-separated
+/// `OXO_FLOW_ENV_PREFER` override): every entry must be a known backend name
+/// ([`EnvironmentSpec::BACKEND_NAMES`]) and no name may repeat.
+pub fn validate_prefer_list(prefer: &[String]) -> crate::error::Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for name in prefer {
+        if !EnvironmentSpec::BACKEND_NAMES.contains(&name.as_str()) {
+            return Err(crate::error::OxoFlowError::Validation {
+                message: format!(
+                    "unknown environment backend {name:?} in prefer list — valid backends are: {}",
+                    EnvironmentSpec::BACKEND_NAMES.join(", ")
+                ),
+                rule: None,
+                suggestion: Some(format!(
+                    "use only backend names from [{}]",
+                    EnvironmentSpec::BACKEND_NAMES.join(", ")
+                )),
+            });
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(crate::error::OxoFlowError::Validation {
+                message: format!("duplicate environment backend {name:?} in prefer list"),
+                rule: None,
+                suggestion: Some(
+                    "list each backend once, in the priority order you want".to_string(),
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the operator backend preference list (issue #1605) from a raw
+/// environment-variable value and the workflow's `[cluster]
+/// environment_prefer` list: the environment variable wins when it parses
+/// to a non-empty list, else the cluster list, else `None`. Both sources are
+/// validated strictly (unknown/duplicate backend names are errors). Pure —
+/// callers pass the environment value so tests never touch process state.
+pub fn resolve_operator_prefer_list(
+    env_value: Option<&str>,
+    cluster_prefer: &[String],
+) -> crate::error::Result<Option<Vec<String>>> {
+    if let Some(raw) = env_value {
+        let list = parse_prefer_list(raw);
+        if !list.is_empty() {
+            validate_prefer_list(&list)?;
+            return Ok(Some(list));
+        }
+    }
+    if cluster_prefer.is_empty() {
+        return Ok(None);
+    }
+    validate_prefer_list(cluster_prefer)?;
+    Ok(Some(cluster_prefer.to_vec()))
+}
+
+/// Parse a comma-separated backend-priority override (the value of
+/// `OXO_FLOW_ENV_PREFER`, or a comma-joined `[cluster] environment_prefer`
+/// rendered by an operator) into trimmed, non-empty entries.
+///
+/// Pure parser — the caller supplies the raw string so tests never touch
+/// process environment.
+pub fn parse_prefer_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 /// Auto-scaling resource value.
 ///
 /// Supports explicit numeric values or `"auto"` for dynamic scaling
@@ -538,9 +609,223 @@ pub struct EnvironmentSpec {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub venv_requirements: Option<String>,
+
+    /// Explicit backend priority order for a spec that declares more than one
+    /// runnable backend (issue #1605).
+    ///
+    /// Entries are backend names from [`EnvironmentSpec::BACKEND_NAMES`]:
+    /// `mamba`, `conda`, `pixi`, `docker`, `singularity`, `venv`, `modules`,
+    /// `system`. When non-empty, only backends named here are eligible and
+    /// they are tried in this order; an entry naming a backend the spec does
+    /// not declare is skipped (declared backends not listed are ineligible).
+    /// A spec declaring more than one backend without `prefer` is a
+    /// validation error (`E026`) because the legacy source-order pick would
+    /// silently drop the others.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prefer: Vec<String>,
 }
 
 impl EnvironmentSpec {
+    /// Every backend name accepted in `prefer` and by the operator override
+    /// (`OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`), in the
+    /// legacy dispatch order. Includes `system`, which is always available
+    /// and runs the command on the host shell.
+    pub const BACKEND_NAMES: &'static [&'static str] = &[
+        "mamba",
+        "conda",
+        "pixi",
+        "docker",
+        "singularity",
+        "venv",
+        "modules",
+        "system",
+    ];
+
+    /// Validate the `prefer` list on its own: every entry must be a known
+    /// backend name and no name may repeat.
+    pub fn validate_prefer(&self) -> crate::error::Result<()> {
+        validate_prefer_list(&self.prefer)
+    }
+
+    /// The backends this spec declares, in the legacy dispatch order
+    /// (`mamba` → `conda` → `pixi` → `docker` → `singularity` → `venv` →
+    /// `modules`), never including the implicit `system` fallback.
+    #[must_use]
+    pub fn declared_backends(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.mamba.is_some() {
+            out.push("mamba");
+        }
+        if self.conda.is_some() {
+            out.push("conda");
+        }
+        if self.pixi.is_some() {
+            out.push("pixi");
+        }
+        if self.docker.is_some() {
+            out.push("docker");
+        }
+        if self.singularity.is_some() {
+            out.push("singularity");
+        }
+        if self.venv.is_some() {
+            out.push("venv");
+        }
+        if !self.modules.is_empty() {
+            out.push("modules");
+        }
+        out
+    }
+
+    /// Candidate backend order for this spec under an optional operator
+    /// override (issue #1605).
+    ///
+    /// - With a non-empty operator override (`OXO_FLOW_ENV_PREFER` or, on
+    ///   cluster runs, `[cluster] environment_prefer`), the override
+    ///   REPLACES the workflow's `prefer` and restricts eligibility: only
+    ///   declared backends named in the override are candidates, in the
+    ///   override's order. A `system` entry is always eligible (it needs no
+    ///   declaration). If the override names no eligible backend at all the
+    ///   list is empty — callers must fail closed.
+    /// - Without an override, a non-empty `prefer` yields the declared
+    ///   backends named in it, in `prefer` order; a `prefer` entry the spec
+    ///   does not declare is skipped, except `system` which is always
+    ///   eligible (an author opt-in to the host-shell fallback).
+    /// - A spec declaring no backend yields `["system"]` (the host shell).
+    /// - A spec declaring exactly one backend without `prefer` yields that
+    ///   backend (single-backend rules never fall back).
+    /// - A spec declaring several backends without `prefer` yields them in
+    ///   the legacy dispatch order; validation (`E026`) rejects that shape
+    ///   at every public entry point, and this deterministic order keeps
+    ///   offline/static callers (reports, lockfiles) coherent.
+    #[must_use]
+    pub fn candidate_backends(&self, operator_override: Option<&[String]>) -> Vec<&'static str> {
+        let declared = self.declared_backends();
+        if let Some(over) = operator_override.filter(|o| !o.is_empty()) {
+            let mut out = Vec::new();
+            for name in over {
+                if (*name == "system" || declared.iter().any(|d| d == name))
+                    && let Some(known) = Self::BACKEND_NAMES.iter().find(|b| **b == name)
+                    && !out.contains(known)
+                {
+                    out.push(*known);
+                }
+            }
+            return out;
+        }
+        if !self.prefer.is_empty() {
+            let mut out = Vec::new();
+            for name in &self.prefer {
+                let known = if name == "system" {
+                    Self::BACKEND_NAMES.iter().find(|b| **b == "system")
+                } else {
+                    Self::BACKEND_NAMES
+                        .iter()
+                        .find(|b| **b == name.as_str() && declared.contains(b))
+                };
+                if let Some(known) = known
+                    && !out.contains(known)
+                {
+                    out.push(*known);
+                }
+            }
+            return out;
+        }
+        if declared.is_empty() {
+            return vec!["system"];
+        }
+        declared
+    }
+
+    /// The single backend a static/offline context should attribute this
+    /// spec to: the first candidate under `candidate_backends` with an
+    /// optional operator override, falling back to the spec's first
+    /// declared backend (or `system`). Offline callers (reports, lockfiles,
+    /// version provenance) use this when no host-availability resolver is
+    /// at hand; it agrees with the resolver's preference order for
+    /// single-backend and `prefer`-ordered specs.
+    #[must_use]
+    pub fn selected_backend_offline(&self, operator_override: Option<&[String]>) -> &'static str {
+        self.candidate_backends(operator_override)
+            .first()
+            .copied()
+            .or_else(|| self.declared_backends().first().copied())
+            .unwrap_or("system")
+    }
+
+    /// Validate that the backend specification is unambiguous: `prefer`
+    /// entries must be known and unique, and a spec declaring more than one
+    /// runnable backend must carry a non-empty `prefer` (issue #1605,
+    /// diagnostic `E026`). Returns the diagnostic message and a suggested
+    /// fix when it fails.
+    pub fn backend_conflict_message(&self) -> Option<(String, String)> {
+        // A modules combination has its own dedicated diagnostic; do not
+        // additionally suggest `prefer` for it.
+        if self.modules_conflict_message().is_some() {
+            return None;
+        }
+        let declared = self.declared_backends();
+        if declared.len() > 1 && self.prefer.is_empty() {
+            let list = declared.join(", ");
+            let suggestion = format!(
+                "add `prefer = [\"{}\"]` naming the backends in priority order, or declare a single backend",
+                declared.join("\", \"")
+            );
+            return Some((
+                format!(
+                    "environment declares multiple backends ({list}) without an explicit `prefer` order — the engine must not silently pick one by source order; {suggestion}"
+                ),
+                suggestion,
+            ));
+        }
+        // Issue #1605: a `prefer` list that names no declared backend (and
+        // not `system`) would select nothing at run time; reject it at
+        // validation time so `validate` and `run` agree.
+        if !self.prefer.is_empty() && self.candidate_backends(None).is_empty() {
+            let declared_list = if declared.is_empty() {
+                "none".to_string()
+            } else {
+                declared.join(", ")
+            };
+            let suggestion = format!(
+                "name a backend the environment declares ({declared_list}) or `system` in `prefer`, or remove `prefer`"
+            );
+            return Some((
+                format!(
+                    "`prefer = [{}]` names no backend this rule declares ({declared_list}) — no backend can be selected; {suggestion}",
+                    self.prefer.join(", ")
+                ),
+                suggestion,
+            ));
+        }
+        None
+    }
+
+    /// Message for a spec that combines HPC `modules` with another backend
+    /// (issue #1605: checked statically by `validate`/plan-time gates and at
+    /// every resolver entry point, independent of `prefer`).
+    #[must_use]
+    pub fn modules_conflict_message(&self) -> Option<String> {
+        if self.modules.is_empty() {
+            return None;
+        }
+        let others: Vec<&str> = self
+            .declared_backends()
+            .into_iter()
+            .filter(|b| *b != "modules")
+            .collect();
+        if others.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "environment.modules is combined with {} — oxo-flow runs one environment backend per \
+             rule and would silently drop the module loads. Split them across rules, or load the \
+             modules inside the rule's own shell.",
+            others.join(" + ")
+        ))
+    }
+
     /// Validates the GPU-passthrough field: `gpus` currently maps only to
     /// docker's `--gpus` (singularity `--nv` is not implemented yet). Any
     /// other backend would silently ignore the flag, so it is a
@@ -555,6 +840,23 @@ impl EnvironmentSpec {
                         .to_string(),
                 ),
             });
+        }
+        // Issue #1605: GPU passthrough is docker-only; a `prefer` order whose
+        // effective static selection is another backend would silently drop
+        // `gpus` (e.g. conda + docker with conda preferred). Fail validation
+        // instead of weakening the request silently.
+        if self.gpus.is_some() && !self.prefer.is_empty() {
+            let selected = self.selected_backend_offline(None);
+            if selected != "docker" {
+                return Err(crate::error::OxoFlowError::Validation {
+                    message: format!(
+                        "environment declares 'gpus' but `prefer` selects backend '{selected}', \
+                         not docker — GPU passthrough currently maps only to docker's --gpus"
+                    ),
+                    rule: None,
+                    suggestion: Some("put `docker` first in `prefer` or remove `gpus`".to_string()),
+                });
+            }
         }
         Ok(())
     }
@@ -640,15 +942,19 @@ impl EnvironmentSpec {
             && self.singularity.is_none()
             && self.venv.is_none()
             && self.modules.is_empty()
+            // Issue #1605: a spec carrying only `prefer` is not an empty
+            // (system) environment — treating it as one silently skipped
+            // setup/preflight and ran the rule on the host shell.
+            && self.prefer.is_empty()
     }
 
-    /// Returns the primary environment kind as a string.
+    /// Returns the legacy first-declared backend name.
     ///
-    /// The chain mirrors the resolver's dispatch order (`mamba` before
-    /// `conda` — [`crate::environment::EnvironmentResolver::wrap_command`]),
-    /// so labels in `env check`, reports, and software-version provenance
-    /// name the backend that would actually wrap the rule when both keys
-    /// are declared.
+    /// This chain is the pre-#1605 source-order view and ignores `prefer`
+    /// and operator preferences. Callers that attribute or shape a rule's
+    /// environment should use
+    /// [`Self::selected_backend_offline`] (static `prefer`-aware selection)
+    /// or the resolver's selection (host capability + operator preference).
     pub fn kind(&self) -> &str {
         if self.mamba.is_some() {
             "mamba"
@@ -676,7 +982,13 @@ impl EnvironmentSpec {
     /// residual); a podman backend is not wired, so it is not included.
     #[must_use]
     pub fn is_container_runtime(&self) -> bool {
-        matches!(self.kind(), "docker" | "singularity")
+        // Issue #1605: follow the spec's `prefer` order, not the legacy
+        // first-declared field. (Operator overrides are host-level and are
+        // applied by the resolver paths that have one.)
+        matches!(
+            self.selected_backend_offline(None),
+            "docker" | "singularity"
+        )
     }
 
     /// Parse a `conda`/`mamba` spec as an inline package list.
@@ -3706,5 +4018,98 @@ mod tests {
         );
         let named: FilePatterns = toml::from_str("reads = \"reads.fq\"").unwrap();
         assert!(matches!(named, FilePatterns::Map(_)));
+    }
+
+    #[test]
+    fn prefer_order_and_operator_override_drive_candidates() {
+        let env: EnvironmentSpec = toml::from_str(
+            "conda = \"envs/a.yaml\"\ndocker = \"ubuntu:22.04\"\nprefer = [\"docker\", \"conda\"]",
+        )
+        .unwrap();
+        assert_eq!(env.declared_backends(), vec!["conda", "docker"]);
+        assert_eq!(env.candidate_backends(None), vec!["docker", "conda"]);
+        assert_eq!(env.selected_backend_offline(None), "docker");
+        // The operator override replaces the author order and restricts
+        // eligibility to the listed backends.
+        let over = vec!["conda".to_string()];
+        assert_eq!(env.candidate_backends(Some(&over)), vec!["conda"]);
+        assert_eq!(env.selected_backend_offline(Some(&over)), "conda");
+        // An override naming no declared backend yields no candidates.
+        let bad = vec!["pixi".to_string()];
+        assert!(env.candidate_backends(Some(&bad)).is_empty());
+        // A single-backend spec never falls back.
+        let single: EnvironmentSpec = toml::from_str("conda = \"envs/a.yaml\"").unwrap();
+        assert_eq!(single.candidate_backends(None), vec!["conda"]);
+        // An empty spec resolves to the host shell.
+        let empty = EnvironmentSpec::default();
+        assert_eq!(empty.candidate_backends(None), vec!["system"]);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn author_prefer_may_name_system_as_explicit_fallback() {
+        let env: EnvironmentSpec =
+            toml::from_str("conda = \"envs/a.yaml\"\nprefer = [\"conda\", \"system\"]").unwrap();
+        assert_eq!(env.candidate_backends(None), vec!["conda", "system"]);
+        assert_eq!(env.selected_backend_offline(None), "conda");
+        // A prefer-only spec is not an empty environment.
+        let prefer_only: EnvironmentSpec = toml::from_str("prefer = [\"system\"]").unwrap();
+        assert!(!prefer_only.is_empty());
+        assert_eq!(prefer_only.candidate_backends(None), vec!["system"]);
+    }
+
+    #[test]
+    fn backend_conflict_and_prefer_validation() {
+        let ambiguous: EnvironmentSpec =
+            toml::from_str("conda = \"a.yaml\"\ndocker = \"img:1\"").unwrap();
+        assert!(ambiguous.backend_conflict_message().is_some());
+        // A prefer list naming no declared backend is a validation error too.
+        let nothing: EnvironmentSpec =
+            toml::from_str("conda = \"a.yaml\"\nprefer = [\"pixi\"]").unwrap();
+        let (msg, _) = nothing
+            .backend_conflict_message()
+            .expect("prefer selects nothing");
+        assert!(msg.contains("names no backend"), "{msg}");
+        let prefer = vec!["bogus".to_string()];
+        assert!(validate_prefer_list(&prefer).is_err());
+        let dup = vec!["conda".to_string(), "conda".to_string()];
+        assert!(validate_prefer_list(&dup).is_err());
+        assert_eq!(
+            parse_prefer_list(" pixi , conda ,, "),
+            vec!["pixi".to_string(), "conda".to_string()]
+        );
+        let ok: EnvironmentSpec =
+            toml::from_str("conda = \"a.yaml\"\ndocker = \"img:1\"\nprefer = [\"conda\"]").unwrap();
+        assert!(ok.backend_conflict_message().is_none());
+
+        // Issue #1605: GPU passthrough is docker-only and must not be
+        // silently dropped by a prefer order that selects another backend.
+        let gpu_bad: EnvironmentSpec = toml::from_str(
+            "conda = \"a.yaml\"\ndocker = \"img:1\"\ngpus = \"all\"\nprefer = [\"conda\", \"docker\"]",
+        )
+        .unwrap();
+        assert!(gpu_bad.validate_gpus().is_err());
+        let gpu_ok: EnvironmentSpec = toml::from_str(
+            "conda = \"a.yaml\"\ndocker = \"img:1\"\ngpus = \"all\"\nprefer = [\"docker\", \"conda\"]",
+        )
+        .unwrap();
+        assert!(gpu_ok.validate_gpus().is_ok());
+    }
+
+    #[test]
+    fn resolve_operator_prefer_list_precedence_and_validation() {
+        let cluster = vec!["pixi".to_string(), "conda".to_string()];
+        assert_eq!(
+            resolve_operator_prefer_list(Some("conda"), &cluster).unwrap(),
+            Some(vec!["conda".to_string()])
+        );
+        assert_eq!(
+            resolve_operator_prefer_list(Some("  "), &cluster).unwrap(),
+            Some(cluster.clone())
+        );
+        assert_eq!(resolve_operator_prefer_list(None, &[]).unwrap(), None);
+        assert!(resolve_operator_prefer_list(Some("bogus"), &cluster).is_err());
+        let dup = vec!["conda".to_string(), "conda".to_string()];
+        assert!(resolve_operator_prefer_list(None, &dup).is_err());
     }
 }

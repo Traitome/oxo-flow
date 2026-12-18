@@ -504,10 +504,20 @@ walltime      = "24h"        # a rule's own time_limit wins
 max_submitted = 50           # jobs in flight at once
 poll_interval = "30s"
 extra_args    = ["--exclusive", "--constraint=haswell"]  # verbatim directives
+# Operator backend preference (issue #1605): replaces each rule's `prefer`
+# and restricts eligibility to these declared backends, in this order.
+environment_prefer = ["pixi", "conda"]
 
 [config]
 reference = "/data/ref/hg38.fa"
 ```
+
+`environment_prefer` is the operator's backend preference list (issue
+#1605; same backend names as a rule's `prefer`, and the comma-separated
+`OXO_FLOW_ENV_PREFER` wins over it): a non-empty list replaces each rule's
+authored `prefer` and restricts eligibility to declared backends in that
+order (`system` stays eligible when listed). A list that excludes every
+backend a rule declares fails closed instead of falling back silently.
 
 Keys the profile omits fall back to the driver defaults: `max_submitted`
 50, `max_array_size` 1001, `poll_interval` 5s — the authoritative

@@ -134,6 +134,11 @@ fn exhaustive_transform_source(transform: TransformConfig) -> Rule {
             conda_prefix: Some(".oxo-flow/envs/conda".to_string()),
             mamba_prefix: Some(".oxo-flow/envs/mamba".to_string()),
             venv_requirements: Some("envs/requirements.txt".to_string()),
+            prefer: vec![
+                "docker".to_string(),
+                "mamba".to_string(),
+                "conda".to_string(),
+            ],
         },
         env_group: Some("aligners".to_string()),
         log: Some("logs/{chr}.log".to_string()),

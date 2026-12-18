@@ -209,8 +209,18 @@ pub(super) fn submit_command(
     // Environment resolver and submit-host SIF cache share the local
     // executor's default cache directory (issue #136 tier-2 audit; #1600).
     let sif_cache_dir = crate::commands::run_cluster::cluster_env_cache_dir(None, &cluster_workdir);
+    // Issue #1605: operator backend preference applies to the generated job
+    // scripts as well, and the same plan-time gates as `run`/`dry-run` apply
+    // — an ambiguous/operator-excluded spec or a host-effective selection that
+    // would silently drop `gpus` must fail before any script is rendered.
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+    crate::commands::env_prefer::validate_environment_selection(
+        &config,
+        operator_prefer.as_deref(),
+    )?;
     let env_resolver =
-        oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(&sif_cache_dir);
+        oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(&sif_cache_dir)
+            .with_operator_prefer(operator_prefer);
 
     // Operator URI→SIF map from the workflow's own optional `[cluster]`
     // block plus repeatable `--singularity-sif URI=PATH` CLI overrides
@@ -473,7 +483,7 @@ pub(super) fn submit_command(
                         &env_path,
                         &sensitive_bindings,
                         &refs,
-                        rule.environment.kind(),
+                        env_resolver.selected_backend_or_offline(&rule.environment),
                     )
                     .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", env_path.display()))?;
                     secret_env_files.push(env_path.clone());
@@ -496,10 +506,20 @@ pub(super) fn submit_command(
             // renders an image-renderable environment exactly like
             // `run --profile` does. The scratch exports ride both
             // forms.
-            container_image: oxo_flow_core::backend::container_image_render(
+            container_image: oxo_flow_core::backend::container_image_render_with_resolver(
                 rule,
                 &unwrapped_with_tmp,
+                &env_resolver,
             ),
+            // Issue #1605: record the backend the resolver selected for the
+            // instance (operator preference + host capability), so the
+            // checkpoint/report attributes the job to the backend that
+            // actually wrapped its command.
+            selected_backend: (!rule.environment.is_empty()).then(|| {
+                env_resolver
+                    .selected_backend_or_offline(&rule.environment)
+                    .to_string()
+            }),
             shell_cmd: wrapped_cmd,
             // Issue #1603: the bare rendered rule shell, used by the
             // shell-safety gate instead of the escaped wrapper.

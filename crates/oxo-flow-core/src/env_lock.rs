@@ -92,7 +92,30 @@ pub fn compute_env_lock_identity(
     config: &crate::config::WorkflowConfig,
     workflow_path: Option<&Path>,
 ) -> BTreeMap<String, String> {
-    compute_env_lock_identity_with(config, workflow_path, &default_container_digest)
+    compute_env_lock_identity_with_prefer(config, workflow_path, None)
+}
+
+/// Operator-preference-aware variant of [`compute_env_lock_identity`] (issue
+/// #1605): the identity is attributed to the backend actually selected for
+/// each rule by
+/// [`crate::rule::EnvironmentSpec::selected_backend_offline`] under
+/// `operator_prefer` (`OXO_FLOW_ENV_PREFER` / `[cluster]
+/// environment_prefer`), and only that backend's spec files / container image
+/// contribute to the lock. Switching the selected backend therefore changes
+/// the environment-lock identity, invalidating any lockfile or checkpoint
+/// that pinned the previous backend.
+#[must_use]
+pub fn compute_env_lock_identity_with_prefer(
+    config: &crate::config::WorkflowConfig,
+    workflow_path: Option<&Path>,
+    operator_prefer: Option<&[String]>,
+) -> BTreeMap<String, String> {
+    compute_env_lock_identity_with(
+        config,
+        workflow_path,
+        &default_container_digest,
+        operator_prefer,
+    )
 }
 
 /// Testable core of [`compute_env_lock_identity`]: the container-digest source
@@ -102,6 +125,7 @@ fn compute_env_lock_identity_with(
     config: &crate::config::WorkflowConfig,
     workflow_path: Option<&Path>,
     container_digest: &dyn Fn(&str, &str) -> String,
+    operator_prefer: Option<&[String]>,
 ) -> BTreeMap<String, String> {
     let base_dir = workflow_path.map(crate::parent_dir);
     let mut out = BTreeMap::new();
@@ -109,38 +133,103 @@ fn compute_env_lock_identity_with(
         let env = config.resolve_environment(rule).unwrap_or_default();
         out.insert(
             rule.name.clone(),
-            rule_env_lock_identity(&env, base_dir, container_digest),
+            rule_env_lock_identity(&env, base_dir, container_digest, operator_prefer, None),
         );
     }
     out
+}
+
+/// Operator-preference- and host-capability-aware identity (issue #1605):
+/// each rule's identity is attributed to the backend the resolver actually
+/// selects on this host under `operator_prefer` (author `prefer` + operator
+/// preference + availability fallback), and only that backend's spec files /
+/// container image contribute. `lock` generation and `run --locked`
+/// verification both derive identity here, so a host that would fall back to
+/// a different backend than the pinned one observes drift and fails closed
+/// instead of silently executing a different environment.
+#[must_use]
+pub fn compute_env_lock_identity_resolved(
+    config: &crate::config::WorkflowConfig,
+    workflow_path: Option<&Path>,
+    operator_prefer: Option<&[String]>,
+) -> BTreeMap<String, String> {
+    let base_dir = workflow_path.map(crate::parent_dir);
+    let resolver = crate::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
+    let mut out = BTreeMap::new();
+    for rule in &config.rules {
+        let env = config.resolve_environment(rule).unwrap_or_default();
+        let selected = resolver.selected_backend_or_offline(&env);
+        out.insert(
+            rule.name.clone(),
+            rule_env_lock_identity(
+                &env,
+                base_dir,
+                &default_container_digest,
+                operator_prefer,
+                Some(selected),
+            ),
+        );
+    }
+    out
+}
+
+/// Whether an `environment_spec_files` label belongs to the spec-file set
+/// of `backend` (issue #1605). Only the SELECTED backend's files contribute
+/// to the lock, so flipping `prefer` (or an operator override) changes the
+/// identity even when several backends are declared.
+fn spec_label_matches_backend(label: &str, backend: &str) -> bool {
+    match backend {
+        "conda" => label.starts_with("environment_file:conda:"),
+        "mamba" => label.starts_with("environment_file:mamba:"),
+        "pixi" => {
+            label.starts_with("environment_file:pixi:")
+                || label.starts_with("environment_file:pixi.lock:")
+        }
+        "venv" => {
+            label.starts_with("environment_file:venv:")
+                || label.starts_with("environment_file:venv_requirements:")
+        }
+        _ => false,
+    }
 }
 
 fn rule_env_lock_identity(
     env: &crate::rule::EnvironmentSpec,
     base_dir: Option<&Path>,
     container_digest: &dyn Fn(&str, &str) -> String,
+    operator_prefer: Option<&[String]>,
+    selected_backend: Option<&'static str>,
 ) -> String {
-    let kind = env.kind();
+    let kind = selected_backend.unwrap_or_else(|| env.selected_backend_offline(operator_prefer));
     let mut pairs: Vec<(String, String)> = Vec::new();
+
+    // A spec declaring no backend at all yet carrying a file-backed spec
+    // (the legacy venv_requirements-only shape) keeps the pre-#1605 hashing;
+    // every declared backend hashes only its own selected spec files.
+    let filter_to_selected = !env.declared_backends().is_empty();
 
     if let Some(base) = base_dir {
         for (label, path) in crate::config_impact::environment_spec_files(env, base) {
+            if filter_to_selected && !spec_label_matches_backend(&label, kind) {
+                continue;
+            }
             let digest = crate::executor::checkpoint::compute_file_checksum(&path)
                 .unwrap_or_else(|_| ENV_LOCK_UNRESOLVED.to_string());
             pairs.push((label, digest));
         }
     }
-    if !env.modules.is_empty() {
+    if kind == "modules" && !env.modules.is_empty() {
         // HPC modules are part of the environment; their declared order is
         // semantic (load order), so it is preserved rather than sorted.
         pairs.push(("modules".to_string(), env.modules.join(",")));
     }
 
-    let container = env
-        .docker
-        .as_deref()
-        .map(|spec| ("docker", spec))
-        .or_else(|| env.singularity.as_deref().map(|spec| ("singularity", spec)));
+    let container = match kind {
+        "docker" => env.docker.as_deref().map(|spec| ("docker", spec)),
+        "singularity" => env.singularity.as_deref().map(|spec| ("singularity", spec)),
+        _ => None,
+    };
 
     // A pure-container rule's identity IS the resolved digest — not a hash of
     // a hash — matching the two-arm comparison the audit calls for.
@@ -386,7 +475,7 @@ mod tests {
 
         let with_digest: &dyn Fn(&str, &str) -> String =
             &|_backend, _spec| "biocontainers/bwa@sha256:deadbeef".to_string();
-        let resolved = compute_env_lock_identity_with(&cfg, None, with_digest);
+        let resolved = compute_env_lock_identity_with(&cfg, None, with_digest, None);
         assert_eq!(
             resolved.get("d1").unwrap(),
             "docker|biocontainers/bwa@sha256:deadbeef"
@@ -398,7 +487,7 @@ mod tests {
         // A resolver that cannot report a digest must yield the explicit
         // sentinel, never a fabricated value.
         let empty: &dyn Fn(&str, &str) -> String = &|_b, _s| String::new();
-        let unresolved = compute_env_lock_identity_with(&cfg, None, empty);
+        let unresolved = compute_env_lock_identity_with(&cfg, None, empty, None);
         assert_eq!(unresolved.get("d1").unwrap(), "docker|unresolved");
         assert!(!env_lock_is_resolved(unresolved.get("d1").unwrap()));
     }
@@ -443,5 +532,81 @@ mod tests {
             value.contains(ENV_LOCK_UNRESOLVED),
             "unreadable/bare spec must degrade to the unresolved sentinel, got {value}"
         );
+    }
+
+    // (issue #1605) flipping `prefer` between two declared backends changes
+    // the identity, and the selected backend's identity equals the matching
+    // single-backend identity byte for byte.
+    #[test]
+    fn prefer_order_selects_backend_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("env.yaml"), "dependencies:\n  - bwa\n").unwrap();
+        std::fs::write(
+            dir.path().join("pixi.toml"),
+            "[dependencies]\nbwa = \"0.7.17\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("pixi.lock"),
+            "[[package]]\nname = \"bwa\"\nversion = \"0.7.17\"\n",
+        )
+        .unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+
+        let single_conda = compute_env_lock_identity(
+            &config_with(
+                "[[rules]]\nname = \"r\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"env.yaml\"\n",
+            ),
+            Some(&wf),
+        );
+        let conda_first = compute_env_lock_identity(
+            &config_with(
+                "[[rules]]\nname = \"r\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"env.yaml\"\npixi = \"pixi.toml\"\nprefer = [\"conda\", \"pixi\"]\n",
+            ),
+            Some(&wf),
+        );
+        let pixi_first = compute_env_lock_identity(
+            &config_with(
+                "[[rules]]\nname = \"r\"\nshell = \"true\"\n\n[rules.environment]\nconda = \"env.yaml\"\npixi = \"pixi.toml\"\nprefer = [\"pixi\", \"conda\"]\n",
+            ),
+            Some(&wf),
+        );
+        assert_eq!(
+            conda_first.get("r").unwrap(),
+            single_conda.get("r").unwrap(),
+            "prefer-selected conda identity must equal the single-backend identity"
+        );
+        assert_ne!(
+            conda_first.get("r").unwrap(),
+            pixi_first.get("r").unwrap(),
+            "switching the selected backend must change the environment-lock identity"
+        );
+    }
+
+    // (issue #1605) an operator override re-attributes the identity; a
+    // singularity-selected rule reports the singularity spec, not docker.
+    #[test]
+    fn operator_override_re_attributes_lock_identity() {
+        let cfg = config_with(
+            "[[rules]]\nname = \"r\"\nshell = \"true\"\n\n[rules.environment]\ndocker = \"docker.io/biocontainers/bwa:0.7.17\"\nsingularity = \"singularity/bwa.sif\"\n",
+        );
+        let seen = std::cell::RefCell::new(Vec::new());
+        let digest: &dyn Fn(&str, &str) -> String = &|backend, spec| {
+            seen.borrow_mut()
+                .push((backend.to_string(), spec.to_string()));
+            format!("{backend}@sha256:abc")
+        };
+        let pixi_less: Vec<String> = vec!["singularity".to_string(), "docker".to_string()];
+        let map = compute_env_lock_identity_with(&cfg, None, digest, Some(&pixi_less));
+        assert_eq!(map.get("r").unwrap(), "singularity|singularity@sha256:abc");
+        assert!(
+            seen.borrow().iter().all(|(b, _)| b == "singularity"),
+            "only the selected backend may be queried: {:?}",
+            seen.borrow()
+        );
+
+        let only_system = vec!["system".to_string()];
+        let map = compute_env_lock_identity_with(&cfg, None, digest, Some(&only_system));
+        assert_eq!(map.get("r").unwrap(), "system|unavailable");
     }
 }

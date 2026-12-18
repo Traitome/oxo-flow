@@ -203,6 +203,29 @@ pub fn generate_submit_script_with_secrets(
     secret_refs: &std::collections::BTreeMap<String, String>,
     cluster_config: &ClusterJobConfig,
 ) -> Result<String> {
+    generate_submit_script_with_secrets_selected(
+        backend,
+        rule,
+        shell_cmd,
+        secret_refs,
+        cluster_config,
+        None,
+    )
+}
+
+/// [`generate_submit_script_with_secrets`] with the resolver-selected
+/// backend for the rule's environment (issue #1605). `None` falls back to the
+/// offline author selection (standalone callers/tests).
+pub fn generate_submit_script_with_secrets_selected(
+    backend: &ClusterBackend,
+    rule: &Rule,
+    shell_cmd: &str,
+    secret_refs: &std::collections::BTreeMap<String, String>,
+    cluster_config: &ClusterJobConfig,
+    selected_backend: Option<&str>,
+) -> Result<String> {
+    let selected_backend =
+        selected_backend.unwrap_or_else(|| rule.environment.selected_backend_offline(None));
     let cloud = matches!(
         backend,
         ClusterBackend::AwsBatch | ClusterBackend::GcpBatch | ClusterBackend::TencentBatch
@@ -214,13 +237,36 @@ pub fn generate_submit_script_with_secrets(
     };
     let shell_cmd = cloud_cmd.as_deref().unwrap_or(shell_cmd);
     match backend {
-        ClusterBackend::Slurm => Ok(generate_slurm_script(rule, shell_cmd, cluster_config)),
-        ClusterBackend::Pbs => Ok(generate_pbs_script(rule, shell_cmd, cluster_config)),
-        ClusterBackend::Sge => Ok(generate_sge_script(rule, shell_cmd, cluster_config)),
-        ClusterBackend::Lsf => Ok(generate_lsf_script(rule, shell_cmd, cluster_config)),
-        ClusterBackend::Kubernetes => {
-            crate::backend::k8s::generate_k8s_job_manifest(rule, shell_cmd, cluster_config)
-        }
+        ClusterBackend::Slurm => Ok(generate_slurm_script(
+            rule,
+            shell_cmd,
+            cluster_config,
+            selected_backend,
+        )),
+        ClusterBackend::Pbs => Ok(generate_pbs_script(
+            rule,
+            shell_cmd,
+            cluster_config,
+            selected_backend,
+        )),
+        ClusterBackend::Sge => Ok(generate_sge_script(
+            rule,
+            shell_cmd,
+            cluster_config,
+            selected_backend,
+        )),
+        ClusterBackend::Lsf => Ok(generate_lsf_script(
+            rule,
+            shell_cmd,
+            cluster_config,
+            selected_backend,
+        )),
+        ClusterBackend::Kubernetes => crate::backend::k8s::generate_k8s_job_manifest_for(
+            rule,
+            shell_cmd,
+            cluster_config,
+            selected_backend,
+        ),
         ClusterBackend::AwsBatch => {
             crate::backend::aws_batch::generate_aws_batch_job_spec(rule, shell_cmd, cluster_config)
         }
@@ -301,6 +347,25 @@ pub fn generate_array_submit_script_with_secrets(
     extras: &ArrayBodyExtras,
     config: &ClusterJobConfig,
 ) -> Result<String> {
+    generate_array_submit_script_with_secrets_selected(
+        backend, rule, cmd_dir, count, extras, config, None,
+    )
+}
+
+/// [`generate_array_submit_script_with_secrets`] with the resolver-selected
+/// backend for the rule's environment (issue #1605).
+#[allow(clippy::too_many_arguments)]
+pub fn generate_array_submit_script_with_secrets_selected(
+    backend: &ClusterBackend,
+    rule: &Rule,
+    cmd_dir: &str,
+    count: usize,
+    extras: &ArrayBodyExtras,
+    config: &ClusterJobConfig,
+    selected_backend: Option<&str>,
+) -> Result<String> {
+    let selected_backend =
+        selected_backend.unwrap_or_else(|| rule.environment.selected_backend_offline(None));
     let cloud_cmd_dir = if matches!(
         backend,
         ClusterBackend::AwsBatch | ClusterBackend::GcpBatch | ClusterBackend::TencentBatch
@@ -312,13 +377,14 @@ pub fn generate_array_submit_script_with_secrets(
     let cmd_dir = cloud_cmd_dir.as_deref().unwrap_or(cmd_dir);
     match backend {
         ClusterBackend::Kubernetes => {
-            return crate::backend::k8s::generate_k8s_array_job_manifest(
+            return crate::backend::k8s::generate_k8s_array_job_manifest_for(
                 rule,
                 cmd_dir,
                 count,
                 extras.sensitive_refs,
                 extras.workdir,
                 config,
+                selected_backend,
             );
         }
         ClusterBackend::AwsBatch => {
@@ -343,7 +409,14 @@ pub fn generate_array_submit_script_with_secrets(
         }
         _ => {}
     }
-    let base = generate_submit_script(backend, rule, "", config)?;
+    let base = generate_submit_script_with_secrets_selected(
+        backend,
+        rule,
+        "",
+        &std::collections::BTreeMap::new(),
+        config,
+        Some(selected_backend),
+    )?;
     let mut lines: Vec<String> = base.lines().map(str::to_string).collect();
 
     let (range_directive, task_var) = match backend {
@@ -383,7 +456,7 @@ pub fn generate_array_submit_script_with_secrets(
     // elements do not inherit the submitting shell's environment either.
     lines.push(isolate_dispatch_line(
         &format!("bash \"{cmd_dir}/cmd.${{INDEX}}.sh\""),
-        rule.environment.is_container_runtime(),
+        selected_is_container_runtime(selected_backend),
     ));
 
     // Per-element logs (issue #142 M5): a shared output/error path would
@@ -737,7 +810,18 @@ fn isolate_dispatch_line(line: &str, container_daemon: bool) -> String {
     format!("{}{line}", env_isolation_prefix(container_daemon))
 }
 
-fn generate_slurm_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) -> String {
+/// Issue #1605: container-daemon env re-admission follows the resolver's
+/// selected backend, not the author's declared order.
+fn selected_is_container_runtime(selected_backend: &str) -> bool {
+    matches!(selected_backend, "docker" | "singularity")
+}
+
+fn generate_slurm_script(
+    rule: &Rule,
+    shell_cmd: &str,
+    config: &ClusterJobConfig,
+    selected_backend: &str,
+) -> String {
     let mut lines = vec!["#!/bin/bash".to_string()];
     lines.push(format!("#SBATCH --job-name={}", rule.name));
     lines.push(format!(
@@ -811,7 +895,7 @@ fn generate_slurm_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig
     push_isolated_command(
         &mut lines,
         shell_cmd,
-        rule.environment.is_container_runtime(),
+        selected_is_container_runtime(selected_backend),
     );
     lines.join("\n")
 }
@@ -850,7 +934,12 @@ fn scheduler_mem_spec(mem: &str, unit: &str) -> String {
     }
 }
 
-fn generate_pbs_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) -> String {
+fn generate_pbs_script(
+    rule: &Rule,
+    shell_cmd: &str,
+    config: &ClusterJobConfig,
+    selected_backend: &str,
+) -> String {
     let mut lines = vec!["#!/bin/bash".to_string()];
     lines.push(format!("#PBS -N {}", rule.name));
 
@@ -922,12 +1011,17 @@ fn generate_pbs_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) 
     push_isolated_command(
         &mut lines,
         shell_cmd,
-        rule.environment.is_container_runtime(),
+        selected_is_container_runtime(selected_backend),
     );
     lines.join("\n")
 }
 
-fn generate_sge_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) -> String {
+fn generate_sge_script(
+    rule: &Rule,
+    shell_cmd: &str,
+    config: &ClusterJobConfig,
+    selected_backend: &str,
+) -> String {
     let mut lines = vec!["#!/bin/bash".to_string()];
     lines.push(format!("#$ -N {}", rule.name));
     lines.push(format!("#$ -pe smp {}", rule.effective_threads()));
@@ -995,12 +1089,17 @@ fn generate_sge_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) 
     push_isolated_command(
         &mut lines,
         shell_cmd,
-        rule.environment.is_container_runtime(),
+        selected_is_container_runtime(selected_backend),
     );
     lines.join("\n")
 }
 
-fn generate_lsf_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) -> String {
+fn generate_lsf_script(
+    rule: &Rule,
+    shell_cmd: &str,
+    config: &ClusterJobConfig,
+    selected_backend: &str,
+) -> String {
     let mut lines = vec!["#!/bin/bash".to_string()];
     lines.push(format!("#BSUB -J {}", rule.name));
     lines.push(format!("#BSUB -n {}", rule.effective_threads()));
@@ -1118,7 +1217,7 @@ fn generate_lsf_script(rule: &Rule, shell_cmd: &str, config: &ClusterJobConfig) 
     push_isolated_command(
         &mut lines,
         shell_cmd,
-        rule.environment.is_container_runtime(),
+        selected_is_container_runtime(selected_backend),
     );
     lines.join("\n")
 }

@@ -494,6 +494,7 @@ fn pre_spawn_failure_replaces_previous_attempt_usage() {
     // The re-execution dies BEFORE spawning (staging/security/placeholder
     // gate): `task.rs` records a terminal FAILED record with no resources.
     let record = crate::executor::JobRecord {
+        selected_backend: None,
         resources: None,
         rule: "align".to_string(),
         status: crate::executor::JobStatus::Failed,
@@ -603,6 +604,7 @@ fn same_invocation_bookkeeping_failure_keeps_measured_usage() {
         ..ResourceUsage::default()
     };
     let success = crate::executor::JobRecord {
+        selected_backend: None,
         resources: Some(measured.clone()),
         rule: "align".to_string(),
         status: crate::executor::JobStatus::Success,
@@ -637,6 +639,7 @@ fn same_invocation_bookkeeping_failure_keeps_measured_usage() {
     // re-entry / output_pattern discovery records a terminal failure with
     // no measurements of its own.
     let failure = crate::executor::JobRecord {
+        selected_backend: None,
         resources: None,
         rule: "align".to_string(),
         status: crate::executor::JobStatus::Failed,

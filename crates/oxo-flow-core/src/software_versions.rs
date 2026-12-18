@@ -143,6 +143,18 @@ pub fn collect_software_versions(
     checkpoint: Option<&CheckpointState>,
     workflow_path: Option<&Path>,
 ) -> SoftwareVersionsDoc {
+    collect_software_versions_with_prefer(config, checkpoint, workflow_path, None)
+}
+
+/// [`collect_software_versions`] with the operator backend preference
+/// (issue #1605): the per-rule `environment` label follows the selected
+/// backend under `operator_prefer`, matching the resolver.
+pub fn collect_software_versions_with_prefer(
+    config: &WorkflowConfig,
+    checkpoint: Option<&CheckpointState>,
+    workflow_path: Option<&Path>,
+    operator_prefer: Option<&[String]>,
+) -> SoftwareVersionsDoc {
     // Env-file specs are relative to the workflow file's directory (same
     // resolution deep_check uses for environment candidates).
     let base_dir: Option<PathBuf> = workflow_path
@@ -213,10 +225,17 @@ pub fn collect_software_versions(
                 );
             }
 
+            // Issue #1605: prefer the backend recorded when the rule ran
+            // (checkpoint `selected_backend`), else the static selection.
+            let recorded_backend = checkpoint
+                .and_then(|ck| ck.rule_runs.get(&rule.name))
+                .and_then(|run| run.selected_backend.as_deref());
             SoftwareVersionEntry {
                 key: format!("{}:{}", config.workflow.name, rule.name),
                 rule: rule.name.clone(),
-                environment: env.kind().to_string(),
+                environment: recorded_backend
+                    .map(str::to_string)
+                    .unwrap_or_else(|| env.selected_backend_offline(operator_prefer).to_string()),
                 specs,
                 modules,
                 notes,
@@ -417,7 +436,12 @@ impl ReportSectionGenerator for SoftwareVersionsGenerator {
         true
     }
     fn generate(&self, ctx: &ReportContext) -> Vec<ReportSection> {
-        let doc = collect_software_versions(ctx.config, ctx.checkpoint, ctx.workflow_path);
+        let doc = collect_software_versions_with_prefer(
+            ctx.config,
+            ctx.checkpoint,
+            ctx.workflow_path,
+            ctx.operator_prefer,
+        );
         if doc.entries.is_empty() {
             return Vec::new();
         }
@@ -738,6 +762,7 @@ mod tests {
             domain: crate::report::WorkflowDomain::detect(&config.rules),
             workflow_path: Some(&path),
             checkpoint_path: None,
+            operator_prefer: None,
         };
         let sections = SoftwareVersionsGenerator.generate(&ctx);
         assert_eq!(sections.len(), 1);

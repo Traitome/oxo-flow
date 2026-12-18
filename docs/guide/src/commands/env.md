@@ -85,9 +85,14 @@ oxo-flow env list pipeline.oxoflow --json
 }
 ```
 
+`backend` reflects the static selection under the workflow's `prefer`
+order and the operator preference (`OXO_FLOW_ENV_PREFER` > `[cluster]
+environment_prefer`, issue #1605); `env check` additionally probes host
+availability and reports the candidate selected on this host.
+
 ### `env check`
 
-Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (`env_group` → rule `environment` → `[defaults] environment`), so a rule that inherits the defaults is validated against the backend that will actually execute.
+Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (`env_group` → rule `environment` → `[defaults] environment`) and selected using the same `prefer` / operator preference rules as `run`, so a rule that inherits the defaults is validated against the backend that will actually execute.
 
 ```bash
 oxo-flow env check [WORKFLOW] [--json]

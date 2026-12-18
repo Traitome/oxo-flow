@@ -123,6 +123,10 @@ impl RunState<'_, '_> {
             if is_blocked {
                 blocked.insert(name.clone());
                 records.push(JobRecord {
+                    selected_backend: plan
+                        .rules
+                        .get(&name)
+                        .and_then(|sr| sr.selected_backend.clone()),
                     resources: None,
                     signal: None,
                     rule: name.clone(),

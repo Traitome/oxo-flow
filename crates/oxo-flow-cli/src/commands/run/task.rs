@@ -679,6 +679,11 @@ pub(crate) async fn execute_rule_task(
             // captures the same diagnostics the report will show
             // (issue #83 WS2).
             let record = oxo_flow_core::executor::JobRecord {
+                selected_backend: (!rule.environment.is_empty()).then(|| {
+                    ctx.executor
+                        .selected_backend_for(&rule.environment)
+                        .to_string()
+                }),
                 resources: None,
                 signal: None,
                 rule: rule_name.clone(),

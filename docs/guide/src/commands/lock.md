@@ -62,7 +62,13 @@ The document is canonical, key-sorted JSON with the format tag
   resolution: the resolved container digest, the key-ordered env lock hash,
   or an explicit sentinel (see below), plus the declared software the
   workflow writes down (image tags, bare env names, env-file paths and
-  content digests, module lists);
+  content digests, module lists). The identity is attributed to the backend
+  the resolver selects on the host running `lock` (author `prefer`, operator
+  preference, and local backend/daemon availability; issue #1605), so the
+  same committed lock can report drift on a host that would fall back to a
+  different backend — generate and check it on a host with the intended
+  backend available, and keep `OXO_FLOW_ENV_PREFER` consistent between the
+  lock and CI;
 - the content digest of each rule's statically resolvable `script` file
   (issue #1486 A1). The declared path alone cannot see an in-place body
   edit, which would otherwise leave the workflow "unchanged" while the

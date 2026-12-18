@@ -949,12 +949,19 @@ async fn run_settle_rule_hook(
         &rendering_values,
         oxo_flow_core::scheduler::detect_system_limits(),
     );
+    // Issue #1605: hook env admission follows the backend the resolver
+    // selected for the settled rule (driver record, else current resolution).
+    let selected_backend = record.selected_backend.clone().or_else(|| {
+        crate::commands::env_prefer::selected_backend_for_rule(args.config, &record.rule)
+    });
+    let container_daemon = matches!(selected_backend.as_deref(), Some("docker" | "singularity"));
     oxo_flow_core::executor::process::run_rule_hook(
         &rendered,
         &rule,
         args.workdir,
         args.config.defaults.shell_prelude.as_deref(),
         args.tmp_dir,
+        container_daemon,
     )
     .await;
 }
@@ -1409,7 +1416,11 @@ pub(crate) async fn run_on_cluster(
     // split across two caches (issue #136 tier-2 audit — `EnvironmentResolver::new()`
     // would silently use the process-global default instead).
     let env_cache_dir = cluster_env_cache_dir(args.cache_dir.as_deref(), args.workdir);
-    let env_resolver = EnvironmentResolver::with_cache_dir(&env_cache_dir);
+    // Issue #1605: operator backend preference applies identically on the
+    // cluster path (submit-host preflight and job-script rendering).
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(args.config)?;
+    let env_resolver =
+        EnvironmentResolver::with_cache_dir(&env_cache_dir).with_operator_prefer(operator_prefer);
     // Flags the cluster path cannot honor are announced at submit time —
     // never silently accepted (issue #136 tier-2 audit).
     if args.skip_env_setup {
@@ -1636,6 +1647,18 @@ pub(crate) async fn run_on_cluster(
             .collect(),
     ));
     let settle_hook_rules = hook_rules.clone();
+    // Backend selected per rule by the resolver (issue #1605), mirrored in
+    // a shared registry like the hooks so the submit-time RUNNING record
+    // and merge-discovered instances carry the same attribution.
+    let selected_backends: std::sync::Arc<std::sync::Mutex<HashMap<String, Option<String>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(
+            plan.rules
+                .iter()
+                .map(|(name, sr)| (name.clone(), sr.selected_backend.clone()))
+                .collect(),
+        ));
+    let submit_selected_backends = selected_backends.clone();
+    let merge_selected_backends = selected_backends.clone();
     // Submit-time checkpoint recording (issue #136 H6): a crashed driver
     // leaves truthful RUNNING entries for accepted jobs, so `resume` /
     // `--resume-failed` re-queue them instead of losing them. The scheduler
@@ -1669,6 +1692,7 @@ pub(crate) async fn run_on_cluster(
         let path = submit_path.clone();
         let backend_name = backend_name.clone();
         let pending_images = submit_pending_images.clone();
+        let selected_backends = submit_selected_backends.clone();
         Box::pin(async move {
             let mut ck = ck.lock().await;
             let drained = {
@@ -1695,8 +1719,16 @@ pub(crate) async fn run_on_cluster(
                     submitted_at: chrono::Utc::now(),
                 },
             );
+            let selected_backend = {
+                let guard = match selected_backends.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                guard.get(&rule).cloned().flatten()
+            };
             ck.record_run(
                 &oxo_flow_core::executor::JobRecord {
+                    selected_backend,
                     resources: None,
                     signal: None,
                     rule: rule.clone(),
@@ -1996,10 +2028,18 @@ pub(crate) async fn run_on_cluster(
                         poisoned.into_inner()
                     }
                 };
+                let mut selected_backends = match merge_selected_backends.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => {
+                        tracing::warn!("selected backend registry lock was poisoned — recovering");
+                        poisoned.into_inner()
+                    }
+                };
                 for name in new_names {
                     if let Some(sr) = plan.rules.get(name) {
                         registry
                             .insert(name.clone(), (sr.rule.clone(), sr.wildcard_values.clone()));
+                        selected_backends.insert(name.clone(), sr.selected_backend.clone());
                     }
                 }
             }
@@ -3701,6 +3741,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         async fn fold_success(&self, provenance: &ClusterProvenance, rule: &str) {
             let now = chrono::Utc::now();
             let record = JobRecord {
+                selected_backend: None,
                 resources: None,
                 rule: rule.to_string(),
                 status: JobStatus::Success,

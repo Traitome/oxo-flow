@@ -418,7 +418,7 @@ pub fn compute_deep_check_with_bases(
         let env = config.resolve_environment(rule);
         let env_kind = env
             .as_ref()
-            .map(|e| e.kind().to_string())
+            .map(|e| e.selected_backend_offline(None).to_string())
             .unwrap_or_else(|| "system".to_string());
 
         // 1. Script files (D001, error).

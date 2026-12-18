@@ -114,6 +114,40 @@ pub async fn validate_command(
             } else {
                 cfg.metadata_contract_report()
             };
+            // Issue #1605: static environment backend selection per rule.
+            // `validate` has no host-capability context, so this reports the
+            // `prefer` / operator-preference-selected backend an operator
+            // can expect before `dry-run`/`run` probe that host.
+            let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&cfg)?;
+            let env_selections: Vec<(String, String, Vec<String>)> = cfg
+                .rules
+                .iter()
+                .filter_map(|rule| {
+                    let env = cfg.resolve_environment(rule)?;
+                    if env.is_empty() {
+                        return None;
+                    }
+                    let backend = env
+                        .selected_backend_offline(operator_prefer.as_deref())
+                        .to_string();
+                    let candidates = env
+                        .candidate_backends(operator_prefer.as_deref())
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect();
+                    Some((rule.name.clone(), backend, candidates))
+                })
+                .collect();
+            let environments_json: Vec<serde_json::Value> = env_selections
+                .iter()
+                .map(|(rule, backend, candidates)| {
+                    serde_json::json!({
+                        "rule": rule,
+                        "backend": backend,
+                        "candidates": candidates,
+                    })
+                })
+                .collect();
             if cfg.rules.is_empty() {
                 if json {
                     let mut output = serde_json::json!({
@@ -173,7 +207,21 @@ pub async fn validate_command(
             }
 
             // Run semantic validation (E001-E008)
-            let validation = oxo_flow_core::format::validate_format(&cfg);
+            let mut validation = oxo_flow_core::format::validate_format(&cfg);
+            // Issue #1605: an operator preference excluding every backend a
+            // rule declares fails validation like any other E026 defect.
+            validation
+                .diagnostics
+                .extend(oxo_flow_core::format::operator_preference_diagnostics(
+                    &cfg,
+                    operator_prefer.as_deref(),
+                ));
+            validation
+                .diagnostics
+                .extend(oxo_flow_core::format::gpu_selection_diagnostics(
+                    &cfg,
+                    operator_prefer.as_deref(),
+                ));
             // W024-class warnings (#973 F6): `lint` already flags wildcards
             // with no declared source, but `validate` — the first gate in the
             // documented validate → dry-run → run path — stayed silent and
@@ -316,7 +364,7 @@ pub async fn validate_command(
             // first rule runs (issue #848) — fail here with the same
             // severity as missing static inputs.
             let missing_manifests = if !as_include {
-                collect_missing_pixi_manifests(&cfg, workflow_dir)
+                collect_missing_pixi_manifests(&cfg, workflow_dir, operator_prefer.as_deref())
             } else {
                 Vec::new()
             };
@@ -404,6 +452,7 @@ pub async fn validate_command(
                                 "missing_inputs": [],
                                 "metadata": metadata_findings_json(&metadata_report.findings),
                                 "metadata_digest": &cfg.metadata_digest,
+                                "environments": environments_json,
                             });
                             // Issue #1400: inserted ONLY when `max_cost` is
                             // declared, so workflows without it keep their
@@ -450,6 +499,7 @@ pub async fn validate_command(
                     "missing_inputs": missing_inputs,
                     "metadata": metadata_findings_json(&metadata_report.findings),
                     "metadata_digest": &cfg.metadata_digest,
+                    "environments": environments_json,
                 });
                 // Issue #1400: inserted ONLY when `max_cost` is declared, so
                 // workflows without it keep their exact prior bytes.
@@ -477,6 +527,31 @@ pub async fn validate_command(
                         workflow.display(),
                         plural(error_count, "validation error", "validation errors")
                     );
+                }
+
+                // Issue #1605: show the backend each rule would select on
+                // the static selection (prefer order / operator preference);
+                // multi-candidate rules print their full priority order.
+                if !env_selections.is_empty() {
+                    let mut counts: std::collections::BTreeMap<&str, usize> =
+                        std::collections::BTreeMap::new();
+                    for (_, backend, _) in &env_selections {
+                        *counts.entry(backend.as_str()).or_default() += 1;
+                    }
+                    let summary = counts
+                        .iter()
+                        .map(|(backend, count)| format!("{backend}={count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    eprintln!("  environments: {summary}");
+                    for (rule, backend, candidates) in &env_selections {
+                        if candidates.len() > 1 {
+                            eprintln!(
+                                "    {rule}: {backend} (candidates: {})",
+                                candidates.join(", ")
+                            );
+                        }
+                    }
                 }
 
                 for d in &warnings {
@@ -1348,6 +1423,7 @@ fn collect_bound_wildcard_missing_inputs(
 fn collect_missing_pixi_manifests(
     cfg: &WorkflowConfig,
     workflow_dir: &std::path::Path,
+    operator_prefer: Option<&[String]>,
 ) -> Vec<(String, String)> {
     let mut missing = Vec::new();
     for rule in &cfg.rules {
@@ -1364,10 +1440,12 @@ fn collect_missing_pixi_manifests(
         if cfg.scatter_fan_out_is_empty(rule) {
             continue;
         }
-        let resolved = rule.environment.resolve_relative_paths(Some(workflow_dir));
-        if let Some(spec) = resolved.pixi
-            && oxo_flow_core::environment::validate_pixi_manifest(&spec).is_err()
-        {
+        if let Some(spec) = crate::commands::run::missing_pixi_manifest_for_rule(
+            cfg,
+            rule,
+            workflow_dir,
+            operator_prefer,
+        ) {
             missing.push((rule.name.clone(), spec));
         }
     }
@@ -1544,17 +1622,17 @@ pixi = "{pixi_spec}"
         };
         // Resolved-and-present → silent.
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml("envs/pixi.toml")).unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, None).is_empty());
         // Absolute spec that exists → silent (spec passes through untouched).
         let absolute = wf_dir.join("envs/pixi.toml");
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml(&absolute.display().to_string()))
                 .unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, None).is_empty());
         // Missing relative to the workflow dir → flagged with the RESOLVED
         // spec (not the raw declaration).
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml("envs/absent.toml")).unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, &wf_dir);
+        let missing = collect_missing_pixi_manifests(&cfg, &wf_dir, None);
         assert_eq!(
             missing,
             vec![(
@@ -1608,12 +1686,12 @@ pixi = "envs/absent.toml"
         // when-gated-off + empty scatter list → both silent.
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml("config.prepare", "[]")).unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, dir.path()).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, dir.path(), None).is_empty());
         // Non-empty scatter → the rule can run → its manifest is required.
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml("config.prepare", r#"["item-a"]"#))
                 .unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, dir.path());
+        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), None);
         assert_eq!(
             missing.len(),
             1,
@@ -1623,7 +1701,7 @@ pixi = "envs/absent.toml"
         // when-gated-on → the gated rule's manifest is required too.
         let toml_on = toml("true", "[]");
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml_on).unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, dir.path());
+        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), None);
         assert!(
             missing.iter().any(|(rule, _)| rule == "gated"),
             "a when-gated-on rule's manifest must be checked: {missing:?}"

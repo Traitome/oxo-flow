@@ -729,6 +729,12 @@ pub struct RuleRunRecord {
     /// failure (issue #498). Absent in legacy checkpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
+    /// The environment backend actually selected for this rule attempt
+    /// (issue #1605): the first declared/preferred candidate that was usable,
+    /// or the offline-resolved candidate recorded before execution. `None`
+    /// when the rule declares no environment backend or in legacy checkpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_backend: Option<String>,
 }
 
 /// AI-repair loop outcome (issue #1164): what the engine did after a rule
@@ -2080,6 +2086,7 @@ impl CheckpointState {
                 status: Some(record.status.to_string()),
                 skip_reason: record.skip_reason.clone(),
                 signal: record.signal,
+                selected_backend: record.selected_backend.clone(),
             },
         );
     }
@@ -2115,6 +2122,7 @@ impl CheckpointState {
             let signal = existing.signal;
             let started_at = existing.started_at;
             let finished_at = existing.finished_at;
+            let selected_backend = existing.selected_backend.clone();
             self.rule_runs.insert(
                 rule.to_string(),
                 RuleRunRecord {
@@ -2132,6 +2140,7 @@ impl CheckpointState {
                     status: Some(crate::executor::JobStatus::Cancelled.to_string()),
                     skip_reason: Some(skip_reason),
                     signal,
+                    selected_backend,
                 },
             );
         }
@@ -4236,6 +4245,7 @@ mod tests {
         let started_at = chrono::Utc::now() - chrono::Duration::seconds(3);
         let finished_at = chrono::Utc::now();
         let record = JobRecord {
+            selected_backend: None,
             resources: None,
             rule: "slow_scan".into(),
             status: crate::executor::JobStatus::Cancelled,
@@ -4277,6 +4287,7 @@ mod tests {
         );
 
         let mut record = JobRecord {
+            selected_backend: None,
             resources: None,
             rule: "fastqc".into(),
             status: crate::executor::JobStatus::Success,
@@ -4342,6 +4353,7 @@ mod tests {
         // An in-flight placeholder (the cluster submit record) must NOT
         // clear the marker: the invocation has not proved execution yet.
         let mut record = JobRecord {
+            selected_backend: None,
             resources: None,
             rule: "kept".into(),
             status: crate::executor::JobStatus::Running,
@@ -4391,6 +4403,7 @@ mod tests {
                     signal: Option<i32>|
          -> JobRecord {
             JobRecord {
+                selected_backend: None,
                 resources: None,
                 rule: "slow_scan".into(),
                 status,

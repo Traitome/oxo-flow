@@ -56,6 +56,8 @@ services:
       # non-empty path (plus a matching volume mount) to opt in — unset
       # keeps envs self-contained inside each workflow tree.
       - OXO_FLOW_ENV_STORE
+      # Operator backend preference (#1605): forwarded to web-spawned runs.
+      - OXO_FLOW_ENV_PREFER
       # PostgreSQL (optional): the published image builds WITHOUT the
       # `postgres` compile feature, so uncommenting this line crash-loops
       # the container at startup (it refuses a postgres:// URL and

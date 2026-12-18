@@ -877,7 +877,10 @@ memory = "32G"
 
 ### Environment specification
 
-Exactly one backend per rule (uncomment the one you need):
+Declare one backend per rule by default (uncomment the one you need). To ship
+an explicit, opt-in priority/fallback chain, declare several backends
+together **with** a `prefer = [...]` order — see
+[Backend priority and fallback](#backend-priority-and-fallback) below.
 
 ```toml
 [[rules]]
@@ -912,6 +915,49 @@ environment = { conda = "envs/tools.yaml" }
 # # Reference a named environment group (defined in [env_groups])
 # env_group = "qc_env"
 ```
+
+#### Backend priority and fallback
+
+A single-backend environment stays the default and the strictest form: it
+never falls back to another backend. A rule may declare several runnable
+backends together **only** with an explicit `prefer = [...]` priority list
+(issue #1605):
+
+```toml
+environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["pixi", "conda"] }
+```
+
+At run time the resolver walks the candidates in `prefer` order and selects
+the first backend usable on the execution host (binary present and runtime
+usable — Docker also checks that the daemon answers); later entries are an
+opt-in fallback, not a silent substitution. `prefer` entries must be known
+backend names (`mamba`, `conda`, `pixi`, `docker`, `singularity`, `venv`,
+`modules`, `system`), unique, and at least one must be eligible; `system` is
+always eligible and is the explicit host-shell opt-in. Declaring multiple
+backends without `prefer`, an invalid `prefer`, a `prefer` that selects
+nothing, `modules` combined with another backend, or an operator preference
+that excludes every declared backend is validation error
+[E026](../reference/glossary.md#diagnostic-codes) — also a plan-time gate
+for `run`/`dry-run`/`cluster submit` and lock paths. `prefer` is accepted on a rule's `environment`,
+`[defaults].environment`, and `[env_groups.*]`.
+
+The operator can override the workflow's selection without editing the
+workflow: `OXO_FLOW_ENV_PREFER` (comma-separated backend names) wins over
+the workflow's `[cluster] environment_prefer` list. An operator override
+replaces the author's `prefer` and restricts eligibility to declared
+backends named in it (plus `system` when listed); if it excludes every
+declared backend the run fails closed with an actionable diagnostic. The
+selected backend is recorded on the checkpoint
+(`rule_runs.<rule>.selected_backend`), named by `report`, and switching it —
+by editing `prefer`, exporting a different operator preference, or losing a
+preferred binary on the host (capability fallback) — invalidates completed
+rules like any other environment change. On cluster paths the job-script
+wrapping is chosen from the submit host's resolver view (compute-node
+availability is not probed; `run` preflight is the local fail-closed gate).
+The workflow lock and checkpoint `env_lock_identity` are attributed to the
+backend the resolver selects on the host that produced them, so `run
+--locked` refuses to silently fall back to a backend different from the
+pinned one.
 
 **`container` is not an environment key (E017).** Several neighboring
 workflow dialects call the image field `container`; `.oxoflow` names the
@@ -955,9 +1001,9 @@ cleared environment (see
 [`[engine]` — Runtime Disk-Pressure Guard](#engine-runtime-disk-pressure-guard)),
 and the local `docker run` / `apptainer exec` wrapper executes inside that
 shell. So that a remote docker daemon, an operator-configured image cache,
-or site bind mounts keep working, a rule whose environment kind is
-`docker` or `singularity` automatically re-admits these ambient variables
-(when set):
+or site bind mounts keep working, a rule whose selected backend is
+`docker` or `singularity` (following the `prefer` order when several are
+declared) automatically re-admits these ambient variables (when set):
 
 - Docker CLI: `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`,
   `DOCKER_TLS_VERIFY`, `DOCKER_BUILDKIT`
@@ -1064,8 +1110,14 @@ passes the host's GPU devices to the container via docker's
 `--gpus <value>` (also `"0"` or `"device=0,1"`). Requires
 nvidia-container-toolkit on the host. Declaring `gpus` without a docker
 image is a validation error — the flag would otherwise be silently
-ignored on system/conda backends. (Singularity `--nv` passthrough is not
-implemented yet; `gpus` with a `singularity` image is rejected for now.)
+ignored on system/conda backends. Effective selection is checked too:
+`validate` rejects (`E002`) a spec whose statically selected backend (author
+`prefer`, operator preference) is not docker, and `run`/`dry-run`/`cluster
+submit` plus lock generation and `run --locked` fail closed when the
+resolver's host-effective selection would land on a non-docker backend
+(e.g. a host-capability fallback), so `gpus` is never silently dropped.
+(Singularity `--nv` passthrough is not implemented yet; `gpus` with a
+`singularity` image is rejected for now.)
 
 #### Named Environment Groups (`[env_groups]`)
 

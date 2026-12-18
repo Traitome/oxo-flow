@@ -1419,6 +1419,10 @@ pub struct ReportContext<'a> {
     pub workflow_path: Option<&'a std::path::Path>,
     /// Path of the checkpoint the report was built from, when present.
     pub checkpoint_path: Option<&'a std::path::Path>,
+    /// Operator backend preference (`OXO_FLOW_ENV_PREFER` > `[cluster]
+    /// environment_prefer`, issue #1605), used for the static attribution
+    /// fallback of rules without a recorded `selected_backend`.
+    pub operator_prefer: Option<&'a [String]>,
 }
 
 /// Trait for pluggable report section generators.
@@ -2304,6 +2308,24 @@ fn format_system_time(t: std::time::SystemTime) -> String {
     dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+/// The backend a rule should be attributed to in a report (issue #1605):
+/// the backend recorded when the rule actually ran (checkpoint
+/// `RuleRunRecord.selected_backend`), else the static `prefer`-aware
+/// selection (`prefer` order, legacy dispatch order, or `system`).
+fn report_rule_backend<'a>(ctx: &'a ReportContext<'_>, rule: &'a crate::rule::Rule) -> &'a str {
+    if let Some(recorded) = ctx
+        .checkpoint
+        .and_then(|c| c.rule_runs.get(&rule.name))
+        .and_then(|r| r.selected_backend.as_deref())
+    {
+        return recorded;
+    }
+    ctx.config
+        .resolve_environment(rule)
+        .unwrap_or_else(|| rule.environment.clone())
+        .selected_backend_offline(ctx.operator_prefer)
+}
+
 struct EnvironmentInfoGenerator;
 impl ReportSectionGenerator for EnvironmentInfoGenerator {
     fn name(&self) -> &str {
@@ -2322,7 +2344,9 @@ impl ReportSectionGenerator for EnvironmentInfoGenerator {
         let mut env_counts: std::collections::BTreeMap<&str, usize> =
             std::collections::BTreeMap::new();
         for rule in &ctx.config.rules {
-            *env_counts.entry(rule.environment.kind()).or_default() += 1;
+            *env_counts
+                .entry(report_rule_backend(ctx, rule))
+                .or_default() += 1;
         }
         let declared = if env_counts.is_empty() {
             "(no rules)".to_string()
@@ -3231,6 +3255,16 @@ impl ReportSectionGenerator for ProvenanceGenerator {
                 pairs.push((format!("Env lock {rule}"), value.clone()));
             }
         }
+        // Actually selected environment backend per rule (issue #1605): the
+        // backend the resolver selected at run time (author `prefer` /
+        // operator override + host capability). Only recorded rules appear.
+        if let Some(checkpoint) = ctx.checkpoint {
+            for (rule, run) in &checkpoint.rule_runs {
+                if let Some(backend) = run.selected_backend.as_deref() {
+                    pairs.push((format!("Selected backend {rule}"), backend.to_string()));
+                }
+            }
+        }
         vec![ReportSection {
             title: "Provenance".into(),
             id: "provenance".into(),
@@ -3254,11 +3288,12 @@ impl ReportSectionGenerator for TaskSummaryGenerator {
         true
     }
     fn generate(&self, ctx: &ReportContext) -> Vec<ReportSection> {
-        vec![task_summary_section(&ctx.config.rules)]
+        vec![task_summary_section(ctx)]
     }
 }
 
-fn task_summary_section(rules: &[crate::rule::Rule]) -> ReportSection {
+fn task_summary_section(ctx: &ReportContext) -> ReportSection {
+    let rules = &ctx.config.rules;
     let headers: Vec<String> = vec![
         "Task",
         "Type",
@@ -3282,7 +3317,7 @@ fn task_summary_section(rules: &[crate::rule::Rule]) -> ReportSection {
             } else {
                 "other"
             };
-            let env = r.environment.kind();
+            let env = report_rule_backend(ctx, r);
             let resources = format!(
                 "t={} m={}",
                 r.resources.threads,
@@ -3792,6 +3827,7 @@ mod tests {
             domain: WorkflowDomain::detect(&config.rules),
             workflow_path,
             checkpoint_path: None,
+            operator_prefer: None,
         }
     }
 
@@ -5435,6 +5471,7 @@ mod dashboard_status_tests {
             domain: WorkflowDomain::Generic,
             workflow_path: None,
             checkpoint_path: None,
+            operator_prefer: None,
         };
         let sections = SectionRegistry::with_defaults().generate(&ctx, None);
         let dashboard = sections.iter().find(|s| s.id == "dashboard").unwrap();

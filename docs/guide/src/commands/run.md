@@ -616,15 +616,33 @@ for per-backend checks.
 
 The remediation depends on **why** the spec failed:
 
-- **Manifest file not found** (pixi declared by relative path): the spec
-  is resolved against the workflow directory (the same base the executor
-  uses), and the hint says to create the manifest at the
-  resolved path or correct the rule's `pixi` path — installing the backend
-  would not help when the file itself is absent. Other backends keep the
-  install advice (a missing conda YAML surfaces only at task execution).
+- **Spec file not found** (pixi manifest or conda/mamba YAML): the spec is
+  resolved against the workflow directory (the same base the executor uses),
+  and the hint says to create the file at the resolved path or correct the
+  rule's path — installing the backend would not help when the file itself
+  is absent.
+  Static spec-file checks apply to eligible candidates only (an excluded
+  `prefer`/operator backend cannot fail the run through unselected files).
 - **Backend binary missing** (the manifest exists, or the backend cannot be
   located for another reason): the hint is the per-backend install advice
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).
+
+With `environment.prefer = [...]` (issue #1605) the preflight walks the
+rule's candidates in priority order and fails only when **no** allowed
+backend is usable, listing every candidate tried and why; the failure entry
+names `candidates = [...]`. `OXO_FLOW_ENV_PREFER` > `[cluster]
+environment_prefer` replaces the author's order and restricts eligibility
+(the run fails closed when it excludes every declared backend). Static spec
+file checks (missing conda YAML, missing pixi manifest) apply to the eligible
+candidates only — an excluded backend cannot fail the run through its
+unselected files. A
+multi-backend spec without an explicit `prefer` order is rejected at plan
+time as [E026](../reference/glossary.md#diagnostic-codes) before any backend
+probe. The backend that actually wrapped the rule is recorded on its
+checkpoint row (`rule_runs.<rule>.selected_backend`), named by `report`
+(`Selected backend <rule>`), and switching it (author `prefer` change or
+operator override) invalidates completed rules through the rule
+fingerprint, like any other environment change.
 
 This is the run-time safety net. `validate` and `plan`/dry-run preflight
 pixi manifests up front (error

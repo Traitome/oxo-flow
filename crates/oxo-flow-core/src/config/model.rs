@@ -795,6 +795,13 @@ pub struct ClusterProfile {
     /// Applied at submit time instead of pulling on compute nodes.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub singularity_sifs: std::collections::BTreeMap<String, String>,
+    /// Operator backend preference list for this cluster profile (issue #1605):
+    /// an ordered subset of environment backends. When non-empty, only rule
+    /// backends named here (or `system`) are candidates, tried in this order
+    /// instead of the workflow author's `prefer` list. Lets an operator pin
+    /// or reorder backends for a host without editing workflow repos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environment_prefer: Vec<String>,
 }
 
 /// A shared volume a Kubernetes pod mounts so multi-node clusters can see
@@ -1066,6 +1073,11 @@ impl ClusterProfile {
         // `deep_merge_value` treats arrays elsewhere in the profile merge.
         if !other.extra_args.is_empty() && (override_mode || self.extra_args.is_empty()) {
             self.extra_args = other.extra_args.clone();
+        }
+        if !other.environment_prefer.is_empty()
+            && (override_mode || self.environment_prefer.is_empty())
+        {
+            self.environment_prefer = other.environment_prefer.clone();
         }
         // Maps mirror the scalar rule: override replaces the whole map when
         // the profile sets entries; fill adds only keys absent from the

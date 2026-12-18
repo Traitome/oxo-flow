@@ -57,7 +57,9 @@ ends with a **Done when** condition — do not proceed without it.
 - Choose tools via the knowledge bases (see Link Index); containers must be
   fully qualified (`quay.io/...`) — there is no implicit registry fallback.
 - Decide sample dimensions (`sample_pattern`, `[[pairs]]`, `[[sample_groups]]`),
-  one of the 8 environment backends, and explicit `depends_on` between rules.
+  one of the 8 environment backends (one per rule by default; several only
+  with an explicit `prefer = [...]` order, E026 otherwise), and explicit
+  `depends_on` between rules.
 - Done when: rule sketch + tool list + chosen base approved by PI.
 
 ### 2. Author the .oxoflow Project

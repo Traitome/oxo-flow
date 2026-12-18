@@ -606,10 +606,12 @@ pub async fn handle_report(args: ReportArgs) -> Result<()> {
             Some(p) => load_checkpoint(p, strict, false)?,
             None => resolved.checkpoint,
         };
-        let doc = oxo_flow_core::software_versions::collect_software_versions(
+        let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer_lenient(&config);
+        let doc = oxo_flow_core::software_versions::collect_software_versions_with_prefer(
             &config,
             checkpoint.as_ref(),
             Some(&workflow_file),
+            operator_prefer.as_deref(),
         );
         let yaml = doc.to_yaml();
         if path == Path::new("-") {
@@ -1046,12 +1048,14 @@ pub fn build_report(
     use oxo_flow_core::report::{ReportBuilder, ReportContext, SectionRegistry, WorkflowDomain};
 
     let domain = WorkflowDomain::detect(&config.rules);
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer_lenient(config);
     let ctx = ReportContext {
         config,
         checkpoint,
         domain,
         workflow_path: Some(workflow_path),
         checkpoint_path,
+        operator_prefer: operator_prefer.as_deref(),
     };
 
     // Resolve section filter from [report].sections config (if present).

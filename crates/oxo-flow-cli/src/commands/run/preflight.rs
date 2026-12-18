@@ -47,6 +47,18 @@ pub(crate) fn build_dag_and_targets(
         );
     }
 
+    // E026 (issue #1605): an environment declaring more than one backend
+    // without an explicit `prefer` order — or a malformed `prefer` list or
+    // operator-excluded backend — must fail at plan time exactly as
+    // `validate` reports it, never silently pick a backend by source order.
+    // The same helper gates `cluster submit` and lock paths, including the
+    // host-effective GPU passthrough check.
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
+    crate::commands::env_prefer::validate_environment_selection(
+        config,
+        operator_prefer.as_deref(),
+    )?;
+
     // E024 (issue #1463 F1): an engine-reserved placeholder that can never
     // be bound on its surface is a guaranteed execution-time failure. Catch
     // it at plan time like E005 so `run` and `dry-run` cannot disagree with
@@ -153,14 +165,52 @@ impl std::fmt::Display for BackendPreflightFailure {
 /// advise creating/correcting the declared file; a missing backend BINARY
 /// is an environment defect — advise installing the tool.
 pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'static str {
-    if failure.kind == "pixi" && failure.message.contains("not found") {
-        return "create the manifest or correct the rule's `pixi` path (resolved relative to the workflow directory)";
+    if failure.message.contains("not found") {
+        return match failure.kind.as_str() {
+            "pixi" => {
+                "create the manifest or correct the rule's `pixi` path (resolved relative to the workflow directory)"
+            }
+            "conda" | "mamba" => {
+                "create the environment file or correct the rule's conda/mamba path (resolved relative to the workflow directory)"
+            }
+            _ => "",
+        };
     }
     // A spec defect (e.g. a conda YAML with an empty `dependencies:` list)
     // is a workflow error, not a missing tool — installing the backend
     // cannot fix it, and the message already names the remedy
     // (journey-power P4).
     if failure.message.contains("declares no dependencies") {
+        return "";
+    }
+    // Issue #1605: selection-level failures name the remedy themselves —
+    // no install hint applies to a preference that excludes every declared
+    // backend, and a multi-candidate miss needs "install one of these".
+    if failure.message.starts_with("operator backend preference") {
+        return "adjust OXO_FLOW_ENV_PREFER / [cluster] environment_prefer, or declare a backend the preference allows";
+    }
+    if failure.message.starts_with("`prefer = [") {
+        return "add a backend named in `prefer` to the rule's environment, or correct `prefer`";
+    }
+    if failure
+        .message
+        .starts_with("no usable environment backend among [")
+    {
+        return "install at least one of the listed candidate backends or make one available on PATH";
+    }
+    if failure
+        .message
+        .starts_with("environment.modules is combined")
+    {
+        return "";
+    }
+    if failure
+        .message
+        .starts_with("environment declares multiple backends")
+    {
+        return "add `prefer = [\"…\"]` naming the backends in priority order, or declare a single backend";
+    }
+    if failure.message.contains("in prefer list") {
         return "";
     }
     match failure.kind.as_str() {
@@ -175,7 +225,32 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
 }
 
 /// Primary spec string for an environment, for the failure message.
-pub(crate) fn primary_env_spec(env: &oxo_flow_core::rule::EnvironmentSpec) -> String {
+pub(crate) fn primary_env_spec(
+    env: &oxo_flow_core::rule::EnvironmentSpec,
+    operator_prefer: Option<&[String]>,
+) -> String {
+    // Issue #1605: a priority/fallback spec is identified by its effective
+    // candidate order under the operator preference, not by the legacy
+    // first-declared backend.
+    let candidates = env.candidate_backends(operator_prefer);
+    if candidates.len() > 1 {
+        return format!("candidates = [{}]", candidates.join(", "));
+    }
+    // A single selected candidate names ITS declared spec — never another
+    // declared-but-excluded backend's field.
+    if let Some(backend) = candidates.first() {
+        return match *backend {
+            "mamba" => env.mamba.clone().unwrap_or_default(),
+            "conda" => env.conda.clone().unwrap_or_default(),
+            "pixi" => env.pixi.clone().unwrap_or_default(),
+            "docker" => env.docker.clone().unwrap_or_default(),
+            "singularity" => env.singularity.clone().unwrap_or_default(),
+            "venv" => env.venv.clone().unwrap_or_default(),
+            "modules" => env.modules.join(","),
+            "system" => "system".to_string(),
+            other => other.to_string(),
+        };
+    }
     env.mamba
         .as_deref()
         .or(env.conda.as_deref())
@@ -185,6 +260,32 @@ pub(crate) fn primary_env_spec(env: &oxo_flow_core::rule::EnvironmentSpec) -> St
         .or(env.venv.as_deref())
         .map(str::to_string)
         .unwrap_or_else(|| env.modules.join(","))
+}
+
+/// Resolved pixi manifest path for `rule` when — and only when — pixi is an
+/// ELIGIBLE candidate under the effective environment and operator preference
+/// (issue #1605): an env_group/defaults env takes precedence, and an excluded
+/// pixi fallback (e.g. `prefer = ["system"]` or an operator override) must not
+/// fail validate/dry-run through a manifest the run will never use. Returns
+/// `Some(spec)` only when the manifest is missing.
+pub(crate) fn missing_pixi_manifest_for_rule(
+    config: &WorkflowConfig,
+    rule: &oxo_flow_core::rule::Rule,
+    workflow_dir: &Path,
+    operator_prefer: Option<&[String]>,
+) -> Option<String> {
+    let env = config.resolve_environment(rule)?;
+    if env.is_empty() {
+        return None;
+    }
+    if !env.candidate_backends(operator_prefer).contains(&"pixi") {
+        return None;
+    }
+    let resolved = env.resolve_relative_paths(Some(workflow_dir));
+    let spec = resolved.pixi?;
+    oxo_flow_core::environment::validate_pixi_manifest(&spec)
+        .err()
+        .map(|_| spec)
 }
 
 /// Validate each unique environment spec among the pending rules once
@@ -206,7 +307,11 @@ pub(crate) fn backend_preflight_failures(
         std::collections::HashMap::new();
     let mut out: Vec<BackendPreflightFailure> = Vec::new();
     for (rule_name, env) in pending {
-        let key = resolver.cache_key(env);
+        // Issue #1605 review: dedup by the FULL spec (all declared backends,
+        // prefer, resolved paths), never the materialized backend cache key —
+        // two system-selected specs with different eligible conda/pixi
+        // fallbacks must be validated independently.
+        let key = toml::to_string(env).unwrap_or_else(|_| format!("{env:?}"));
         match spec_slot.get(&key) {
             Some(Some(slot)) => {
                 out[*slot].count += 1;
@@ -232,7 +337,7 @@ pub(crate) fn backend_preflight_failures(
                         kind: kind.clone(),
                         message: message.clone(),
                         example_rule: rule_name.clone(),
-                        spec: primary_env_spec(env),
+                        spec: primary_env_spec(env, resolver.operator_prefer()),
                         count: 1,
                     });
                     msg_slot.insert((kind, message), out.len() - 1);
@@ -258,11 +363,13 @@ pub(crate) fn pending_rule_environments(
     plan.iter()
         .filter(|entry| !entry.status.is_skip())
         .filter_map(|entry| {
-            config.get_rule(&entry.name).map(|rule| {
-                (
-                    entry.name.clone(),
-                    rule.environment.resolve_relative_paths(Some(workflow_dir)),
-                )
+            config.get_rule(&entry.name).and_then(|rule| {
+                // Issue #1210/#1605: env_group / defaults.environment take
+                // the same precedence here as on the run path.
+                config
+                    .resolve_environment(rule)
+                    .map(|env| env.resolve_relative_paths(Some(workflow_dir)))
+                    .map(|env| (entry.name.clone(), env))
             })
         })
         .filter(|(_, env)| !env.is_empty())

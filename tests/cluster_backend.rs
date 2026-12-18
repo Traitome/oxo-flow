@@ -751,6 +751,7 @@ async fn kubernetes_executor_renders_manifest_and_parses_status() {
         shell_cmd: "echo k8s".into(),
         unwrapped_shell_cmd: "echo k8s".into(),
         container_image: None,
+        selected_backend: None,
         workdir: dir.path().to_path_buf(),
         dependencies: Vec::new(),
         wildcard_values: HashMap::new(),
@@ -766,7 +767,7 @@ async fn kubernetes_executor_renders_manifest_and_parses_status() {
     );
 
     let array_manifest = exec
-        .render_array_script(&rule, "runs/cmd", 3, &[], None)
+        .render_array_script(&rule, "runs/cmd", 3, &[], None, None)
         .unwrap();
     let arr_val: serde_json::Value = serde_json::from_str(&array_manifest).unwrap();
     assert_eq!(arr_val["spec"]["completions"], 3);
@@ -812,6 +813,7 @@ async fn aws_batch_executor_renders_spec_and_parses_status() {
         shell_cmd: "echo aws".into(),
         unwrapped_shell_cmd: "echo aws".into(),
         container_image: None,
+        selected_backend: None,
         workdir: dir.path().to_path_buf(),
         dependencies: Vec::new(),
         wildcard_values: HashMap::new(),
@@ -830,7 +832,7 @@ async fn aws_batch_executor_renders_spec_and_parses_status() {
     // command directory maps onto its mount root instead of the submit host.
     let cmd_dir = dir.path().join("runs/cmd").display().to_string();
     let array_spec = exec
-        .render_array_script(&rule, &cmd_dir, 4, &[], None)
+        .render_array_script(&rule, &cmd_dir, 4, &[], None, None)
         .unwrap();
     let arr_val: serde_json::Value = serde_json::from_str(&array_spec).unwrap();
     assert_eq!(arr_val["arrayProperties"]["size"], 4);
@@ -879,6 +881,7 @@ async fn gcp_batch_executor_renders_spec_and_parses_status() {
         shell_cmd: "echo gcp".into(),
         unwrapped_shell_cmd: "echo gcp".into(),
         container_image: None,
+        selected_backend: None,
         workdir: dir.path().to_path_buf(),
         dependencies: Vec::new(),
         wildcard_values: HashMap::new(),
@@ -893,7 +896,7 @@ async fn gcp_batch_executor_renders_spec_and_parses_status() {
 
     let cmd_dir = dir.path().join("runs/cmd").display().to_string();
     let array_spec = exec
-        .render_array_script(&rule, &cmd_dir, 6, &[], None)
+        .render_array_script(&rule, &cmd_dir, 6, &[], None, None)
         .unwrap();
     let arr_val: serde_json::Value = serde_json::from_str(&array_spec).unwrap();
     assert_eq!(arr_val["taskGroups"][0]["taskCount"], 6);

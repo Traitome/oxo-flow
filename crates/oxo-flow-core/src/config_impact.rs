@@ -372,6 +372,41 @@ fn rule_fingerprint_no_input(
     )
 }
 
+/// Fold the operator backend preference (issue #1605) into a rule
+/// fingerprint: switching `OXO_FLOW_ENV_PREFER` / `[cluster]
+/// environment_prefer` changes the selected backend and candidate order for
+/// every rule that declares an environment, so completed work is invalidated
+/// like any other environment change. A rule without an environment is
+/// unaffected.
+fn with_operator_env_preference(
+    fingerprint: String,
+    rule: &Rule,
+    operator_prefer: Option<&[String]>,
+) -> String {
+    let Some(prefer) = operator_prefer.filter(|p| !p.is_empty()) else {
+        return fingerprint;
+    };
+    if rule.environment.is_empty() {
+        return fingerprint;
+    }
+    let selected = rule.environment.selected_backend_offline(Some(prefer));
+    // A preference that resolves to the author's own offline pick changes
+    // nothing statically — never invalidate on a redundant override. Real
+    // host-capability switches are caught by the recorded-selected-backend
+    // comparison below.
+    if selected == rule.environment.selected_backend_offline(None) {
+        return fingerprint;
+    }
+    let candidates = rule.environment.candidate_backends(Some(prefer));
+    let material = format!(
+        "{fingerprint}\u{1}selected_backend={selected}\u{1}candidates={}",
+        candidates.join(","),
+    );
+    format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(material.as_bytes()))
+    )
+}
 /// File-content tags, memoized across the rules of one analysis pass.
 ///
 /// A cohort's rule instances share a handful of environment specs and script
@@ -657,6 +692,37 @@ pub fn reference_fingerprint(
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
+/// [`reference_fingerprint`] with the backend the resolver selected for the
+/// reference's environment on this host (issue #1605): a fallback or operator
+/// selection different from the author's offline pick changes the build
+/// environment, so the stored fingerprint changes and the artifact rebuilds.
+/// When the selection matches the offline author pick the result is
+/// byte-identical to [`reference_fingerprint`], so existing checkpoints keep
+/// their fingerprints.
+pub fn reference_fingerprint_with_selected(
+    def: &crate::config::ReferenceDef,
+    config: &HashMap<String, toml::Value>,
+    resolved_source: Option<&Path>,
+    selected_backend: Option<&str>,
+) -> String {
+    let fingerprint = reference_fingerprint(def, config, resolved_source);
+    let Some(environment) = def.environment.as_ref() else {
+        return fingerprint;
+    };
+    let Some(selected) = selected_backend else {
+        return fingerprint;
+    };
+    if environment.selected_backend_offline(None) == selected {
+        return fingerprint;
+    }
+    format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(
+            format!("{fingerprint}\u{1}selected_backend={selected}").as_bytes()
+        ))
+    )
+}
+
 /// Outcome of comparing the checkpoint against the current workflow + config.
 #[derive(Debug, Clone, Default)]
 pub struct ConfigChangeReport {
@@ -679,6 +745,11 @@ pub struct ConfigChangeReport {
     pub removed_keys: Vec<String>,
     /// Rules whose stored structural fingerprint differs from the current one.
     pub fingerprint_mismatches: Vec<String>,
+    /// Rules whose recorded selected environment backend differs from the
+    /// backend the resolver selects on this host under the current operator
+    /// preference (issue #1605): host-capability fallback or an operator
+    /// override changed the executing backend, so the rule must re-run.
+    pub environment_backend_changes: Vec<String>,
     /// Completed rules whose fingerprint differed ONLY in the sample-derived
     /// input list (`expand_inputs` over an engine-injected key, issue #142
     /// M1): NOT invalidated — toggling `--samples` must not re-run gather
@@ -762,6 +833,40 @@ pub fn detect_config_changes_with_replay(
     workdir: Option<&Path>,
     config: Option<&crate::config::WorkflowConfig>,
 ) -> ConfigChangeReport {
+    detect_config_changes_with_replay_and_prefer(
+        checkpoint,
+        rules,
+        dag,
+        current,
+        sensitive_keys,
+        interpreter_map,
+        shell_prelude,
+        base_dir,
+        workdir,
+        config,
+        None,
+    )
+}
+
+/// [`detect_config_changes_with_replay`] with an explicit operator backend
+/// preference list (`OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`,
+/// issue #1605): a change to the preference re-fingerprints every rule that
+/// declares an environment, invalidating completed work exactly like any
+/// other environment change.
+#[allow(clippy::too_many_arguments)]
+pub fn detect_config_changes_with_replay_and_prefer(
+    checkpoint: &mut CheckpointState,
+    rules: &[Rule],
+    dag: &WorkflowDag,
+    current: &HashMap<String, toml::Value>,
+    sensitive_keys: &HashSet<String>,
+    interpreter_map: &HashMap<String, String>,
+    shell_prelude: Option<&str>,
+    base_dir: Option<&Path>,
+    workdir: Option<&Path>,
+    config: Option<&crate::config::WorkflowConfig>,
+    operator_prefer: Option<&[String]>,
+) -> ConfigChangeReport {
     // A checkpoint with neither snapshot nor fingerprints predates config
     // tracking: bootstrap only (no invalidation) — documented one-time window.
     let is_legacy =
@@ -836,15 +941,31 @@ pub fn detect_config_changes_with_replay(
         } else {
             base_dir
         };
-        let fingerprint = rule_fingerprint_impl(
+        let fingerprint = with_operator_env_preference(
+            rule_fingerprint_impl(
+                rule,
+                interpreter_map,
+                shell_prelude,
+                base_dir,
+                Some(&config_vars),
+                script_base,
+                &mut env_tag_cache,
+                true,
+            ),
             rule,
-            interpreter_map,
-            shell_prelude,
-            base_dir,
-            Some(&config_vars),
-            script_base,
-            &mut env_tag_cache,
-            true,
+            operator_prefer,
+        );
+        let no_input_fingerprint = with_operator_env_preference(
+            rule_fingerprint_no_input(
+                rule,
+                interpreter_map,
+                shell_prelude,
+                base_dir,
+                Some(&config_vars),
+                script_base,
+            ),
+            rule,
+            operator_prefer,
         );
         if let Some(stored) = checkpoint.rule_fingerprints.get(&rule.name)
             && *stored != fingerprint
@@ -860,14 +981,7 @@ pub fn detect_config_changes_with_replay(
             // input-excluded fingerprints — those keep invalidating.
             let selection_only = expand_inputs_refs_engine_injected(rule, config)
                 && checkpoint.rule_fingerprints_no_input.get(&rule.name)
-                    == Some(&rule_fingerprint_no_input(
-                        rule,
-                        interpreter_map,
-                        shell_prelude,
-                        base_dir,
-                        Some(&config_vars),
-                        script_base,
-                    ));
+                    == Some(&no_input_fingerprint);
             if selection_only {
                 sample_selection_exempt.push(rule.name.clone());
             } else {
@@ -875,17 +989,7 @@ pub fn detect_config_changes_with_replay(
             }
         }
         current_fingerprints.insert(rule.name.clone(), fingerprint);
-        current_no_input_fingerprints.insert(
-            rule.name.clone(),
-            rule_fingerprint_no_input(
-                rule,
-                interpreter_map,
-                shell_prelude,
-                base_dir,
-                Some(&config_vars),
-                script_base,
-            ),
-        );
+        current_no_input_fingerprints.insert(rule.name.clone(), no_input_fingerprint);
     }
     fingerprint_mismatches.sort();
     sample_selection_exempt.sort();
@@ -940,12 +1044,51 @@ pub fn detect_config_changes_with_replay(
         };
     }
 
+    // ── 4b. Environment backend selection drift (issue #1605) ─────────────
+    // A recorded per-rule selected backend that differs from the backend the
+    // resolver selects on THIS host under the current operator preference
+    // (host-capability fallback, e.g. pixi -> system when pixi is missing, or
+    // an operator override) is an environment change: re-run the rule and its
+    // downstream closure. Only rules with a recorded backend are checked, so
+    // legacy checkpoints and fresh runs do no probing here.
+    let mut environment_backend_changes: Vec<String> = Vec::new();
+    let has_recorded_backends = rules.iter().any(|rule| {
+        !rule.environment.is_empty()
+            && checkpoint
+                .rule_runs
+                .get(&rule.name)
+                .and_then(|r| r.selected_backend.as_deref())
+                .is_some()
+    });
+    if has_recorded_backends {
+        let resolver = crate::environment::EnvironmentResolver::new()
+            .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
+        for rule in rules {
+            if rule.environment.is_empty() {
+                continue;
+            }
+            let Some(recorded) = checkpoint
+                .rule_runs
+                .get(&rule.name)
+                .and_then(|r| r.selected_backend.as_deref())
+            else {
+                continue;
+            };
+            let current = resolver.selected_backend_or_offline(&rule.environment);
+            if recorded != current {
+                environment_backend_changes.push(rule.name.clone());
+            }
+        }
+        environment_backend_changes.sort();
+    }
+
     // ── 5. Affected rules + DAG downstream closure ───────────────────────
     // Interpolation is the conservative channel: a changed value baked into
     // shell/IO/params changes what runs.
     let mut directly_affected: HashSet<String> =
         graph.interpolating_rules_referencing(all_diff_keys.iter().map(String::as_str));
     directly_affected.extend(fingerprint_mismatches.iter().cloned());
+    directly_affected.extend(environment_backend_changes.iter().cloned());
 
     // A rule gated off in BOTH the stored and the current verdict is
     // skipped this run no matter what changed — listing it as
@@ -1050,6 +1193,7 @@ pub fn detect_config_changes_with_replay(
         added_keys,
         removed_keys,
         fingerprint_mismatches,
+        environment_backend_changes,
         sample_selection_exempt,
         directly_affected,
         when_gate_exempt,
@@ -3222,6 +3366,40 @@ mod script_content_tests {
         assert_ne!(
             before, after,
             "the selection-only exemption must not mask a script edit"
+        );
+    }
+
+    #[test]
+    fn reference_fingerprint_reflects_resolver_selected_backend() {
+        let def = ReferenceDef {
+            name: "ref".to_string(),
+            source: Some("genome.fa".to_string()),
+            output: "genome.idx".to_string(),
+            build: "bwa index {input}".to_string(),
+            threads: None,
+            memory: None,
+            environment: Some(crate::rule::EnvironmentSpec {
+                conda: Some("envs/ref.yaml".to_string()),
+                prefer: vec!["conda".to_string()],
+                ..Default::default()
+            }),
+            description: None,
+        };
+        let config = HashMap::new();
+        let base = reference_fingerprint(&def, &config, None);
+        // Selection matching the author's offline pick keeps the legacy
+        // fingerprint byte-identical (no mass rebuild on upgrade).
+        assert_eq!(
+            base,
+            reference_fingerprint_with_selected(&def, &config, None, Some("conda"))
+        );
+        // A host/operator fallback to another backend changes the build
+        // environment and must rebuild the reference.
+        let system = reference_fingerprint_with_selected(&def, &config, None, Some("system"));
+        assert_ne!(base, system);
+        assert_eq!(
+            system,
+            reference_fingerprint_with_selected(&def, &config, None, Some("system"))
         );
     }
 }

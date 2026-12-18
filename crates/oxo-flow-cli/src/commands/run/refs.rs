@@ -361,6 +361,22 @@ struct RefEvaluation {
     decision: RefDecision,
 }
 
+/// The backend the resolver selects for a reference's environment on this
+/// host (issue #1605): author `prefer` + operator preference + capability.
+fn reference_selected_backend(
+    config: &WorkflowConfig,
+    ref_def: &oxo_flow_core::config::ReferenceDef,
+) -> Option<String> {
+    let env = ref_def.environment.as_ref()?;
+    if env.is_empty() {
+        return None;
+    }
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer_lenient(config);
+    let resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer);
+    Some(resolver.selected_backend_or_offline(env).to_string())
+}
+
 /// Decide whether one `[[references]]` entry needs a (re)build. Pure/read-only:
 /// performs no filesystem writes. Both `auto_build_references` (which then
 /// acts on the decision) and `references_needing_build` call this, so the
@@ -387,10 +403,12 @@ fn evaluate_reference_freshness(
         .source
         .as_deref()
         .map(|source| resolve_reference_source(source, workflow_dir, wildcard_values));
-    let current_fp = oxo_flow_core::config_impact::reference_fingerprint(
+    let selected_backend = reference_selected_backend(config, ref_def);
+    let current_fp = oxo_flow_core::config_impact::reference_fingerprint_with_selected(
         ref_def,
         &config.config,
         resolved_source.as_deref(),
+        selected_backend.as_deref(),
     );
     let stored: Option<RefRecord> = ref_state.get(&ref_def.name).cloned();
     // Content signature of the CURRENT source (size + full content hash for
@@ -435,10 +453,11 @@ fn evaluate_reference_freshness(
             };
             let old_resolved =
                 resolve_reference_source(old_path_str, workflow_dir, wildcard_values);
-            let fp_at_old_path = oxo_flow_core::config_impact::reference_fingerprint(
+            let fp_at_old_path = oxo_flow_core::config_impact::reference_fingerprint_with_selected(
                 &old_def,
                 &config.config,
                 Some(&old_resolved),
+                selected_backend.as_deref(),
             );
             if fp_at_old_path != rec.fingerprint {
                 return None; // definition or config really changed
@@ -542,6 +561,9 @@ pub(crate) async fn auto_build_references(
     if skip_ref_build || config.references.is_empty() {
         return Ok(());
     }
+    // Issue #1605: reference-build environments obey the operator backend
+    // preference list exactly like rule environments.
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
     let ref_workdir = workdir;
 
     let ref_checkpoint = reference_checkpoint_path(checkpoint_path);
@@ -671,7 +693,8 @@ pub(crate) async fn auto_build_references(
                 && !env.is_empty()
             {
                 let resolver =
-                    oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(env_cache_dir);
+                    oxo_flow_core::environment::EnvironmentResolver::with_cache_dir(env_cache_dir)
+                        .with_operator_prefer(operator_prefer.clone());
                 // Issue #427: file-backed env specs (`conda = "envs/x.yaml"`)
                 // resolve against the workflow directory — the build shell's
                 // cwd is the ref workdir, so a workflow-relative spec would
@@ -736,10 +759,13 @@ pub(crate) async fn auto_build_references(
             // it is not undone here.
             let mut ref_envs = HashMap::new();
             oxo_flow_core::executor::insert_tmpdir_vars(&mut ref_envs, tmp_dir);
-            let container_daemon = ref_def
-                .environment
-                .as_ref()
-                .is_some_and(|e| e.is_container_runtime());
+            // Issue #1605: derive the daemon-env decision from the backend
+            // the resolver selects (operator preference + host capability),
+            // matching the wrapper built for this reference build.
+            let container_daemon = matches!(
+                reference_selected_backend(config, ref_def).as_deref(),
+                Some("docker" | "singularity")
+            );
             async fn run_ref_shell(
                 shell: &str,
                 cmd: &str,
@@ -775,10 +801,11 @@ pub(crate) async fn auto_build_references(
                     // state DURING the build — storing the pre-build
                     // state would mismatch on every subsequent run and
                     // rebuild forever.
-                    let post_fp = oxo_flow_core::config_impact::reference_fingerprint(
+                    let post_fp = oxo_flow_core::config_impact::reference_fingerprint_with_selected(
                         ref_def,
                         &config.config,
                         resolved_source.as_deref(),
+                        reference_selected_backend(config, ref_def).as_deref(),
                     );
                     ref_state.insert(
                         ref_def.name.clone(),
