@@ -983,15 +983,19 @@ mod linux {
             };
             // SAFETY: plain query/no-op syscalls and an open/close pair;
             // resolving the symbols before fork keeps the child free of
-            // lazy dynamic-linker work.
+            // lazy dynamic-linker work. Only re-apply `setrlimit` after a
+            // successful `getrlimit`: `limits` starts zeroed, and a failed
+            // query must never lower this multithreaded test process's
+            // descriptor limit to zero.
             unsafe {
-                let _ = nix::libc::getrlimit(nix::libc::RLIMIT_NOFILE, &mut limits);
-                let _ = nix::libc::setrlimit(nix::libc::RLIMIT_NOFILE, &limits);
+                if nix::libc::getrlimit(nix::libc::RLIMIT_NOFILE, &mut limits) == 0 {
+                    let _ = nix::libc::setrlimit(nix::libc::RLIMIT_NOFILE, &limits);
+                }
                 let _ = nix::libc::syscall(nix::libc::SYS_getpid);
                 let _ =
                     nix::libc::prctl(nix::libc::PR_GET_DUMPABLE, 0usize, 0usize, 0usize, 0usize);
                 let fd = nix::libc::open(
-                    b"/dev/null\0".as_ptr().cast::<nix::libc::c_char>(),
+                    c"/dev/null".as_ptr(),
                     nix::libc::O_RDONLY | nix::libc::O_CLOEXEC,
                 );
                 if fd >= 0 {
@@ -1183,13 +1187,19 @@ mod linux {
             }
         }
 
-        /// Regression for #1608: `enforce` closes each O_PATH fd right after
-        /// `landlock_add_rule` instead of collecting them in a `Vec` (a
-        /// post-fork heap allocation that can deadlock on the allocator
-        /// lock, and that kept every fd open until the end). With
-        /// `RLIMIT_NOFILE` capped at 16 in a forked child, 64 per-path
-        /// descriptors cannot coexist; immediate closing lets all 64 grants
-        /// succeed and leaves the lowest descriptor (3) free. Linux-only.
+        /// Regresses the pre-#1608 fd-collection behavior: `enforce` used to
+        /// collect every O_PATH fd in a `Vec` and close them only after
+        /// `landlock_restrict_self`. With `RLIMIT_NOFILE` capped at 16 in a
+        /// forked child, 64 per-path descriptors cannot coexist, so the old
+        /// implementation fails with EMFILE; closing each fd immediately
+        /// after `landlock_add_rule` lets all 64 grants succeed and leaves
+        /// the lowest descriptor range free.
+        ///
+        /// Allocation-freedom of the `pre_exec` path is maintained by
+        /// construction (raw syscalls plus stack/pre-fork data only) and is
+        /// not measured directly by this test: the `Vec` allocation is gone
+        /// by construction, while this test pins the observable immediate
+        /// close. Linux-only.
         #[test]
         fn enforce_grants_many_paths_within_a_tight_fd_limit() {
             let dir = tempfile::tempdir().expect("temp dir");
@@ -1224,7 +1234,9 @@ mod linux {
         }
 
         /// A failed grant still aborts `enforce` (fail-closed) and closes
-        /// the ruleset fd plus any O_PATH fd opened so far. Linux-only.
+        /// the ruleset fd plus any O_PATH fd opened so far. This pins the
+        /// error-path descriptor cleanup (the pre-fix `Vec` cleanup also
+        /// satisfied it); it does not measure allocation. Linux-only.
         #[test]
         fn enforce_missing_path_error_closes_descriptors() {
             let dir = tempfile::tempdir().expect("temp dir");
@@ -1260,7 +1272,9 @@ mod linux {
 
         /// A failed `landlock_add_rule` (directory-only bits on a regular
         /// file → EINVAL) must close the already-opened O_PATH fd and the
-        /// ruleset fd. Linux-only.
+        /// ruleset fd. Pins cleanup of the descriptor opened before the
+        /// failed rule (the pre-fix cleanup also satisfied it); it does not
+        /// measure allocation. Linux-only.
         #[test]
         fn enforce_add_rule_error_closes_open_descriptors() {
             let dir = tempfile::tempdir().expect("temp dir");
