@@ -1059,12 +1059,18 @@ pub(crate) fn dir_glob_input_pattern(pattern: &str) -> bool {
 /// (a container has no module system, and conda/mamba/pixi ignore module
 /// environment), so fail loudly instead.
 fn ensure_no_backend_conflict(env_spec: &EnvironmentSpec) -> Result<()> {
-    // Issue #1605: an invalid/duplicate `prefer` list or a spec declaring
-    // more than one runnable backend without an explicit `prefer` order must
-    // fail at every resolver entry point. `validate` reports these as E026;
-    // the resolver failing closed here means a caller that skips `validate`
-    // (run, dry-run, cluster submit, web admission) can never silently pick
-    // one backend by source order.
+    // Issue #1605: an invalid/duplicate `prefer` list, a modules combination,
+    // or a spec declaring more than one runnable backend without an explicit
+    // `prefer` order must fail at every resolver entry point. `validate`
+    // reports these as E026; the resolver failing closed here means a caller
+    // that skips `validate` (run, dry-run, cluster submit, web admission) can
+    // never silently pick one backend by source order.
+    if let Some(message) = env_spec.modules_conflict_message() {
+        return Err(OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message,
+        });
+    }
     let kind = env_spec.selected_backend_offline(None);
     if let Err(err) = env_spec.validate_prefer() {
         return Err(OxoFlowError::Environment {
@@ -1078,34 +1084,7 @@ fn ensure_no_backend_conflict(env_spec: &EnvironmentSpec) -> Result<()> {
             message,
         });
     }
-    if env_spec.modules.is_empty() {
-        return Ok(());
-    }
-    let others: &[(&str, bool)] = &[
-        ("mamba", env_spec.mamba.is_some()),
-        ("conda", env_spec.conda.is_some()),
-        ("pixi", env_spec.pixi.is_some()),
-        ("docker", env_spec.docker.is_some()),
-        ("singularity", env_spec.singularity.is_some()),
-        ("venv", env_spec.venv.is_some()),
-    ];
-    let combined: Vec<&str> = others
-        .iter()
-        .filter(|(_, set)| *set)
-        .map(|(kind, _)| *kind)
-        .collect();
-    if combined.is_empty() {
-        return Ok(());
-    }
-    Err(OxoFlowError::Environment {
-        kind: "modules".to_string(),
-        message: format!(
-            "environment.modules is combined with {} — oxo-flow runs one environment backend per \
-             rule and would silently drop the module loads. Split them across rules, or load the \
-             modules inside the rule's own shell.",
-            combined.join(" + ")
-        ),
-    })
+    Ok(())
 }
 
 /// Mamba / micromamba environment backend.
@@ -1479,10 +1458,20 @@ impl EnvironmentBackend for DockerBackend {
     }
 
     fn is_available(&self) -> bool {
-        std::process::Command::new("docker")
+        // Issue #1605: a usable container runtime needs both the CLI and a
+        // reachable daemon — `docker --version` succeeds with the daemon down
+        // or inaccessible, which made selection pick docker and fail at setup
+        // instead of following an explicit fallback.
+        let cli = std::process::Command::new("docker")
             .arg("--version")
             .output()
-            .is_ok_and(|o| o.status.success())
+            .is_ok_and(|o| o.status.success());
+        cli && std::process::Command::new("docker")
+            .args(["info", "--format", "{{.ServerVersion}}"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     fn wrap_command(
@@ -2895,7 +2884,9 @@ impl EnvironmentResolver {
             "mamba" => "neither mamba nor micromamba is installed or in PATH".to_string(),
             "conda" => "conda is not installed or not in PATH".to_string(),
             "pixi" => "pixi is not installed or not in PATH".to_string(),
-            "docker" => "docker is not installed or not in PATH".to_string(),
+            "docker" => {
+                "docker is not installed or not in PATH, or its daemon is not reachable".to_string()
+            }
             "singularity" => "singularity/apptainer is not installed or not in PATH".to_string(),
             "venv" => {
                 "python3 venv support is missing (install python3-venv / ensurepip)".to_string()
@@ -2926,8 +2917,9 @@ impl EnvironmentResolver {
     /// override that names several backends allows trying the next one. Fails
     /// closed when no candidate is usable, listing every candidate tried and
     /// why it was rejected.
-    pub fn select_backend(&self, env_spec: &EnvironmentSpec) -> Result<&'static str> {
-        ensure_no_backend_conflict(env_spec)?;
+    /// Candidate backends under the configured author/operator preference;
+    /// fails closed when none is eligible (issue #1605).
+    fn candidates_or_error(&self, env_spec: &EnvironmentSpec) -> Result<Vec<&'static str>> {
         let candidates = env_spec.candidate_backends(self.operator_prefer.as_deref());
         if candidates.is_empty() {
             let declared = env_spec.declared_backends();
@@ -2955,6 +2947,15 @@ impl EnvironmentResolver {
                 message,
             });
         }
+        Ok(candidates)
+    }
+
+    pub fn select_backend(&self, env_spec: &EnvironmentSpec) -> Result<&'static str> {
+        if env_spec.is_empty() {
+            return Ok("system");
+        }
+        ensure_no_backend_conflict(env_spec)?;
+        let candidates = self.candidates_or_error(env_spec)?;
         let mut rejected: Vec<String> = Vec::new();
         for candidate in &candidates {
             if self.backend_available(candidate) {
@@ -2973,6 +2974,31 @@ impl EnvironmentResolver {
                 rejected.join("; ")
             ),
         })
+    }
+
+    /// Resolve the backend for command shaping and static labels under the
+    /// configured priority (issue #1605): configuration errors (ambiguous
+    /// spec, modules conflict, invalid/empty-selection `prefer`, operator
+    /// preference excluding every declared backend) fail closed, while a host
+    /// with none of the candidates installed falls back to the first eligible
+    /// candidate — cluster job scripts execute on compute nodes whose
+    /// capability may differ from the submit host, and local `run` preflight
+    /// is the host-capability fail-closed gate.
+    pub fn configured_backend_or_offline(
+        &self,
+        env_spec: &EnvironmentSpec,
+    ) -> Result<&'static str> {
+        if env_spec.is_empty() {
+            return Ok("system");
+        }
+        ensure_no_backend_conflict(env_spec)?;
+        let candidates = self.candidates_or_error(env_spec)?;
+        for candidate in &candidates {
+            if self.backend_available(candidate) {
+                return Ok(candidate);
+            }
+        }
+        Ok(candidates[0])
     }
 
     /// The singularity binary this resolver would invoke (`apptainer` when
@@ -3074,8 +3100,7 @@ impl EnvironmentResolver {
         workdir: &std::path::Path,
         external_mounts: Option<&[ExternalBindMount]>,
     ) -> Result<String> {
-        ensure_no_backend_conflict(env_spec)?;
-        let backend = self.selected_backend_or_offline(env_spec);
+        let backend = self.configured_backend_or_offline(env_spec)?;
         match backend {
             "mamba" => {
                 if let Some(ref mamba) = env_spec.mamba {
@@ -3200,16 +3225,19 @@ impl EnvironmentResolver {
     /// executor runs conda in the workflow dir, and the standard invocation
     /// runs from there too).
     pub fn setup_command(&self, env_spec: &EnvironmentSpec) -> Result<String> {
-        ensure_no_backend_conflict(env_spec)?;
+        let backend = self.configured_backend_or_offline(env_spec)?;
         // Defense in depth for callers that skip preflight (journey-power
         // P4): refuse an empty dependency set before any solve is spawned.
-        if let Some(ref conda) = env_spec.conda {
+        if backend == "conda"
+            && let Some(ref conda) = env_spec.conda
+        {
             ensure_conda_dependencies_nonempty("conda", conda)?;
         }
-        if let Some(ref mamba) = env_spec.mamba {
+        if backend == "mamba"
+            && let Some(ref mamba) = env_spec.mamba
+        {
             ensure_conda_dependencies_nonempty("mamba", mamba)?;
         }
-        let backend = self.selected_backend_or_offline(env_spec);
         // Announce the bootstrap and start its timer: this is the single
         // choke point right before the executor runs the setup command, and
         // `cache_mark_ready` reports the duration from here. Backends with
@@ -3305,7 +3333,7 @@ impl EnvironmentResolver {
     /// would always fail and drive the executor into the teardown path that
     /// deletes the user's own pre-existing prefix env (issue #136).
     pub fn verify_command(&self, env_spec: &EnvironmentSpec) -> Result<Option<String>> {
-        let backend = self.selected_backend_or_offline(env_spec);
+        let backend = self.configured_backend_or_offline(env_spec)?;
         match backend {
             "mamba" => {
                 if let Some(ref mamba) = env_spec.mamba {
@@ -3457,44 +3485,31 @@ impl EnvironmentResolver {
     /// candidate is usable, preserving the exact per-backend diagnosis for a
     /// single candidate and listing every candidate tried for several.
     pub fn validate_spec(&self, env_spec: &EnvironmentSpec) -> Result<()> {
+        if env_spec.is_empty() {
+            return Ok(());
+        }
         ensure_no_backend_conflict(env_spec)?;
-        if let Some(ref conda) = env_spec.conda {
+        let candidates = self.candidates_or_error(env_spec)?;
+        // Static spec-file checks apply to the ELIGIBLE candidates only: an
+        // excluded backend (author `prefer` / operator override) is never
+        // selected, so its manifest/dependency-set defects must not fail the
+        // run. Every eligible fallback candidate is still checked statically.
+        if candidates.contains(&"conda")
+            && let Some(ref conda) = env_spec.conda
+        {
             ensure_conda_dependencies_nonempty("conda", conda)?;
             validate_conda_spec_file("conda", conda)?;
         }
-        if let Some(ref mamba) = env_spec.mamba {
+        if candidates.contains(&"mamba")
+            && let Some(ref mamba) = env_spec.mamba
+        {
             ensure_conda_dependencies_nonempty("mamba", mamba)?;
             validate_conda_spec_file("mamba", mamba)?;
         }
-        if let Some(ref pixi_spec) = env_spec.pixi {
+        if candidates.contains(&"pixi")
+            && let Some(ref pixi_spec) = env_spec.pixi
+        {
             validate_pixi_manifest(pixi_spec)?;
-        }
-        let candidates = env_spec.candidate_backends(self.operator_prefer.as_deref());
-        if candidates.is_empty() {
-            let declared = env_spec.declared_backends();
-            let declared_list = if declared.is_empty() {
-                "none (system)".to_string()
-            } else {
-                declared.join(", ")
-            };
-            let message = match self.operator_prefer.as_deref() {
-                Some(over) => format!(
-                    "operator backend preference [{}] excludes every backend this rule declares \
-                     ({declared_list}) — no backend was selected",
-                    over.join(", ")
-                ),
-                None => format!(
-                    "`prefer = [{}]` names no backend this rule declares ({declared_list}) — no \
-                     backend was selected",
-                    env_spec.prefer.join(", ")
-                ),
-            };
-            return Err(OxoFlowError::Environment {
-                kind: env_spec
-                    .selected_backend_offline(self.operator_prefer.as_deref())
-                    .to_string(),
-                message,
-            });
         }
         let mut rejected: Vec<String> = Vec::new();
         for candidate in &candidates {
@@ -7213,6 +7228,14 @@ environment = {{ conda = "{spec}" }}
         let err = restricted.select_backend(&env).unwrap_err().to_string();
         assert!(err.contains("operator backend preference"), "{err}");
         assert!(restricted.validate_spec(&env).is_err());
+        // Command-shaping entry points fail closed on the same configuration
+        // error (cluster/web paths never silently wrap an excluded spec).
+        assert!(
+            restricted
+                .wrap_command("echo hi", &env, None, std::path::Path::new("."))
+                .is_err()
+        );
+        assert!(restricted.setup_command(&env).is_err());
 
         // `system` is always eligible under an operator override.
         let sys_override =

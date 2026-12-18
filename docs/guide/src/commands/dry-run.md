@@ -394,7 +394,12 @@ capability (issue #1605) — never the legacy first-declared field. When the
 spec allows more than one candidate, the plan entry (and the corresponding
 `rules` array entry) also carries `environment_candidates` with the full
 priority order, and the human listing renders
-`env=<selected> (candidates: …)`. The human stderr output is otherwise
+`env=<selected> (candidates: …)`. When no candidate is usable on the preview
+host the entry also carries `"environment_unavailable": true` (the human line
+says `unavailable on this host`) — the preview still renders for offline
+inspection, and `run` is the fail-closed gate. An operator preference that
+excludes every declared backend fails the plan gate before any listing (E026).
+The human stderr output is otherwise
 unchanged by `--json`. `inputs`/`outputs` carry the declared patterns as written;
 `inputs_expanded`/`outputs_expanded` are the exact per-instance paths
 the engine will touch — `{config.x}` values **and** the instance's own

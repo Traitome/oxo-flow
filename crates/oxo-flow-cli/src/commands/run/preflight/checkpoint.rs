@@ -224,7 +224,7 @@ pub(crate) async fn reconcile_checkpoint(
             Some(verified) => verified.env_identity.clone(),
             None => {
                 let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
-                oxo_flow_core::env_lock::compute_env_lock_identity_with_prefer(
+                oxo_flow_core::env_lock::compute_env_lock_identity_resolved(
                     config,
                     Some(workflow_abs),
                     operator_prefer.as_deref(),

@@ -83,10 +83,10 @@ a local container runtime folded into the command:
 |---|---|---|
 | `docker = "<image>"` | Image mode: pod `image:` = `<image>`; the rule command runs directly in it | Nothing — no docker CLI, no daemon socket |
 | `singularity = "docker://<image>"` | Image mode: pod `image:` = the underlying `<image>` | Nothing |
-| `singularity = "/shared/x.sif"` (or any non-`docker://` URI) | Wrapper fallback: the folded `singularity exec …` runs in the pod | None available: the base is `ubuntu:latest` (no singularity), and adding `docker` wins `kind()` → image mode; bake the SIF into an image |
-| `conda` / `mamba` / `pixi` | Wrapper fallback: the folded wrapper runs in the pod | Declare `docker = "<image with the runtime>"` too — these rank above `docker`, so the wrapper stays and the image supplies the runtime; without it `ubuntu:latest` has no conda |
-| `venv` | Wrapper fallback: `source …/activate` runs in the pod | None available: `docker` outranks `venv`, so adding an image flips to image mode; bake the venv into an image or run locally |
-| `modules` | Wrapper fallback: `module load` runs in the pod shell | None available: `modules` + `docker` is rejected by validation and `ubuntu:latest` has no module system; run on HPC |
+| `singularity = "/shared/x.sif"` (or any non-`docker://` URI) | Wrapper fallback: the folded `singularity exec …` runs in the pod | None available: the base is `ubuntu:latest` (no singularity); pair with `docker` and `prefer = ["docker", "singularity"]` to run image mode, or bake the SIF into an image |
+| `conda` / `mamba` / `pixi` | Wrapper fallback: the folded wrapper runs in the pod | Declare `docker = "<image with the runtime>"` too with `prefer = ["conda", "docker"]` (or your wrapper first): the wrapper stays and the docker image supplies the runtime; without it `ubuntu:latest` has no conda |
+| `venv` | Wrapper fallback: `source …/activate` runs in the pod | None available: pair with `docker` and `prefer = ["venv", "docker"]` for a base image; or bake the venv into an image and declare `docker` with `docker` first |
+| `modules` | Wrapper fallback: `module load` runs in the pod shell | None available: `modules` + `docker` is rejected by validation (E026) and `ubuntu:latest` has no module system; run on HPC |
 | no environment (`system`) | No wrapper exists: the command runs in `ubuntu:latest`; annotated `system` | — |
 
 **Shell contract.** Image mode preserves the shell contract of the local
@@ -128,14 +128,18 @@ rendering on; an unrecognized value warns and stays on.
 
 **Fallback reality check.** The fallback pod's base image is `ubuntu:latest`
 unless the rule ALSO declares `docker`, which the fallback then uses as the pod
-base image. Whether that stays a fallback depends on `EnvironmentSpec::kind()`
-precedence: `mamba` / `conda` / `pixi` rank ABOVE `docker`, so
-`environment = { conda = "envs/qc.yaml", docker = "<image with conda>" }` keeps
-the conda wrapper and supplies a runtime-bearing base image (runnable). A local
-SIF and `venv` rank BELOW `docker` — adding an image flips them to image mode
-and the SIF/venv is ignored; `modules` + `docker` is rejected by validation.
-Those three cannot acquire a compatible base image today: bake the environment
-into an image and declare `docker = "<image>"`, or run the rule on a local/HPC
+base image. Whether a rule renders as an image or stays a fallback follows the
+resolver-selected backend (issue #1605): a single declared backend is
+unambiguous, and a multi-backend rule must list an explicit `prefer = [...]`
+order (without it validation fails with E026). For example
+`environment = { conda = "envs/qc.yaml", docker = "<image with conda>", prefer = ["conda", "docker"] }`
+keeps the conda wrapper and supplies a runtime-bearing base image (runnable);
+`prefer = ["docker", "conda"]` selects docker and renders image mode. The
+manifest's `image`/`docker` decisions are derived from that same selected
+backend (including an operator override). `modules` + `docker` is rejected by
+validation. A local SIF or `venv` that needs a runtime-bearing base image
+should put its wrapper first with `prefer`; otherwise bake the environment into
+an image and declare `docker = "<image>"`, or run the rule on a local/HPC
 backend. The fallback remains functional for conda-family rules with a
 runtime-bearing base image, for a docker rule that opts out (above), and for a
 `system` rule that invokes docker itself.

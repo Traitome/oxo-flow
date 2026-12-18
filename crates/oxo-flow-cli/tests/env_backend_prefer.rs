@@ -64,6 +64,52 @@ output = ["out.txt"]
 shell = "echo ok > out.txt"
 "#;
 
+/// A workflow whose author `prefer` selects pixi when usable and falls back
+/// to the always-available host shell otherwise.
+const PIXI_FALLBACK_WF: &str = r#"
+[workflow]
+name = "prefer-pixi"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { pixi = "envs/pixi.toml", prefer = ["pixi", "system"] }
+output = ["out.txt"]
+shell = "echo pixi > out.txt"
+"#;
+
+/// Create an executable `pixi` shim in `bin_dir` that answers `--version` /
+/// `install`, and executes the wrapped `pixi run ... bash -c <cmd>` command.
+#[cfg(unix)]
+fn write_fake_pixi(bin_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin_dir.join("pixi");
+    fs::write(
+        &path,
+        "#!/bin/sh\n\
+case \"$1\" in\n\
+  --version) echo \"pixi 0.0-fake\"; exit 0 ;;\n\
+  install) exit 0 ;;\n\
+  run)\n\
+    shift\n\
+    while [ $# -gt 0 ]; do\n\
+      case \"$1\" in\n\
+        --as-is) shift ;;\n\
+        --manifest-path) shift 2 ;;\n\
+        *) break ;;\n\
+      esac\n\
+    done\n\
+    exec \"$@\"\n\
+    ;;\n\
+  *) exit 0 ;;\n\
+esac\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+}
+
 #[test]
 fn validate_reports_selected_backend_and_candidates() {
     let dir = tempfile::tempdir().unwrap();
@@ -146,12 +192,64 @@ fn ambiguous_multi_backend_without_prefer_fails_validate_dry_run_and_run() {
 }
 
 #[test]
+#[cfg(unix)]
 fn dry_run_shows_resolver_selected_backend_and_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake_bin = tempfile::tempdir().unwrap();
+    write_fake_pixi(fake_bin.path());
+    fs::create_dir_all(dir.path().join("envs")).unwrap();
+    write(dir.path(), "envs/pixi.toml", "[project]\nname = \"live\"\n");
+    write(dir.path(), "w.oxoflow", PIXI_FALLBACK_WF);
+    let path_with = format!("{}:/usr/bin:/bin", fake_bin.path().display());
+    let path_without = "/usr/bin:/bin";
+
+    // With a usable pixi on PATH the resolver selects pixi.
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .env("PATH", &path_with)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["plan"][0]["environment"], "pixi", "{v}");
+    assert_eq!(
+        v["plan"][0]["environment_candidates"],
+        serde_json::json!(["pixi", "system"]),
+        "{v}"
+    );
+    assert!(v["plan"][0].get("environment_unavailable").is_none(), "{v}");
+    assert_eq!(v["rules"][0]["environment"], "pixi", "{v}");
+
+    // Without pixi the resolver falls back to the next usable candidate.
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .env("PATH", path_without)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["plan"][0]["environment"], "system", "{v}");
+    assert!(v["plan"][0].get("environment_unavailable").is_none(), "{v}");
+
+    // Human listing names the selected backend and candidate order.
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow"])
+        .env("PATH", &path_with)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("env=pixi (candidates: pixi, system)"), "{err}");
+}
+
+#[test]
+fn dry_run_marks_unavailable_when_no_candidate_is_usable() {
     let dir = tempfile::tempdir().unwrap();
     let empty = tempfile::tempdir().unwrap();
     write(dir.path(), "w.oxoflow", PREFER_WF);
-    // Empty PATH: no host backend binary is discoverable, so the resolver
-    // falls back to the declared priority order deterministically.
     let out = oxo()
         .args(["dry-run", "w.oxoflow", "--json"])
         .env("PATH", empty.path())
@@ -160,32 +258,131 @@ fn dry_run_shows_resolver_selected_backend_and_candidates() {
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
-    assert_eq!(v["plan"][0]["environment"], "docker", "{v}");
-    assert_eq!(
-        v["plan"][0]["environment_candidates"],
-        serde_json::json!(["docker", "conda"]),
-        "{v}"
-    );
-    assert_eq!(v["rules"][0]["environment"], "docker", "{v}");
-    assert_eq!(
-        v["rules"][0]["environment_candidates"],
-        serde_json::json!(["docker", "conda"]),
+    assert_eq!(v["plan"][0]["environment_unavailable"], true, "{v}");
+    assert_eq!(v["rules"][0]["environment_unavailable"], true, "{v}");
+}
+
+#[test]
+fn operator_exclusion_fails_validate_dry_run_and_run() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "w.oxoflow", PREFER_WF);
+
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .env("OXO_FLOW_ENV_PREFER", "venv")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "validate must fail on exclusion");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], false, "{v}");
+    assert!(
+        v["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "E026"
+                && e["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("operator backend preference")),
         "{v}"
     );
 
-    // Human listing names the selected backend and candidate order.
+    for cmd in ["dry-run", "run"] {
+        let out = oxo()
+            .args([cmd, "w.oxoflow"])
+            .env("OXO_FLOW_ENV_PREFER", "venv")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{cmd} must fail on exclusion");
+        assert!(
+            stderr(&out).contains("operator backend preference"),
+            "{cmd}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn modules_combined_with_prefer_still_fails_every_surface() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "mods"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { modules = ["gcc/11.2"], conda = "bioconda::samtools=1.21", prefer = ["conda"] }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
     let out = oxo()
-        .args(["dry-run", "w.oxoflow"])
-        .env("PATH", empty.path())
+        .args(["validate", "--json", "w.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "modules+conda must fail validate");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], false, "{v}");
+    assert!(
+        v["errors"].as_array().unwrap().iter().any(|e| {
+            e["code"] == "E026"
+                && e["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("environment.modules is combined")
+        }),
+        "{v}"
+    );
+    for cmd in ["dry-run", "run"] {
+        let out = oxo()
+            .args([cmd, "w.oxoflow"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{cmd} must fail modules+conda");
+        assert!(
+            stderr(&out).contains("environment.modules is combined"),
+            "{cmd}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn env_check_accepts_environmentless_rule_under_operator_preference() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "plain"
+version = "1.0"
+
+[[rules]]
+name = "r"
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
+    );
+    let out = oxo()
+        .args(["env", "check", "w.oxoflow", "--json"])
+        .env("OXO_FLOW_ENV_PREFER", "pixi")
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
-    let err = stderr(&out);
-    assert!(
-        err.contains("env=docker (candidates: docker, conda)"),
-        "{err}"
-    );
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["all_ok"], true, "{v}");
+    assert_eq!(v["rules"][0]["backend"], "system", "{v}");
 }
 
 #[test]
@@ -297,22 +494,33 @@ fn run_records_selected_backend_in_checkpoint_and_report() {
 }
 
 #[test]
-fn switching_operator_prefer_invalidates_completed_rule() {
+#[cfg(unix)]
+fn host_capability_backend_switch_invalidates_completed_rule() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "w.oxoflow", SYSTEM_FALLBACK_WF);
+    let fake_bin = tempfile::tempdir().unwrap();
+    write_fake_pixi(fake_bin.path());
+    fs::create_dir_all(dir.path().join("envs")).unwrap();
+    write(dir.path(), "envs/pixi.toml", "[project]\nname = \"live\"\n");
+    write(dir.path(), "w.oxoflow", PIXI_FALLBACK_WF);
+    let path_with = format!("{}:/usr/bin:/bin", fake_bin.path().display());
+    let path_without = "/usr/bin:/bin";
 
     let out = oxo()
         .args(["run", "w.oxoflow"])
-        .env("OXO_FLOW_ENV_PREFER", "system")
+        .env("PATH", &path_with)
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
+    let ck_path = dir.path().join(".oxo-flow/checkpoint.json");
+    let ck: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&ck_path).unwrap()).unwrap();
+    assert_eq!(ck["rule_runs"]["r"]["selected_backend"], "pixi", "{ck}");
 
-    let dry = |prefer: &str| -> serde_json::Value {
+    let dry = |path: &str| -> serde_json::Value {
         let out = oxo()
             .args(["dry-run", "w.oxoflow", "--json"])
-            .env("OXO_FLOW_ENV_PREFER", prefer)
+            .env("PATH", path)
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -320,15 +528,80 @@ fn switching_operator_prefer_invalidates_completed_rule() {
         serde_json::from_str(&stdout(&out)).unwrap()
     };
 
-    // Same preference: the completed rule is reused.
-    let same = dry("system");
+    // Same host capability: the completed rule is reused.
+    let same = dry(&path_with);
     assert_eq!(same["plan"][0]["status"], "skip", "{same}");
+    assert_eq!(same["plan"][0]["environment"], "pixi", "{same}");
 
-    // Different operator preference changes the resolved backend selection,
-    // so the rule is invalidated like any other environment change.
-    let changed = dry("system,conda");
+    // pixi disappears from PATH: the resolver selects `system` instead, so
+    // the completed rule is invalidated like any other environment change.
+    let changed = dry(path_without);
+    assert_eq!(changed["plan"][0]["environment"], "system", "{changed}");
     assert!(
         changed["plan"][0]["status"] != "skip",
-        "backend switch must invalidate the completed rule: {changed}"
+        "host backend switch must invalidate the completed rule: {changed}"
     );
+
+    // Executing under the new backend updates the recorded selection.
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .env("PATH", path_without)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let ck: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&ck_path).unwrap()).unwrap();
+    assert_eq!(ck["rule_runs"]["r"]["selected_backend"], "system", "{ck}");
+}
+
+#[test]
+#[cfg(unix)]
+fn lock_identity_tracks_selected_backend_and_run_locked_fails_on_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake_bin = tempfile::tempdir().unwrap();
+    write_fake_pixi(fake_bin.path());
+    fs::create_dir_all(dir.path().join("envs")).unwrap();
+    write(dir.path(), "envs/pixi.toml", "[project]\nname = \"live\"\n");
+    write(dir.path(), "envs/pixi.lock", "version: 6\n");
+    write(dir.path(), "w.oxoflow", PIXI_FALLBACK_WF);
+    let path_with = format!("{}:/usr/bin:/bin", fake_bin.path().display());
+    let path_without = "/usr/bin:/bin";
+
+    // Lock generated with pixi usable pins a pixi-attributed identity.
+    let out = oxo()
+        .args(["lock", "w.oxoflow"])
+        .env("PATH", &path_with)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let lock = fs::read_to_string(dir.path().join("oxo-flow.lock")).unwrap();
+    assert!(
+        lock.contains("pixi|sha256:"),
+        "lock must pin a resolved pixi identity: {lock}"
+    );
+    assert!(!lock.contains("system|unavailable"), "{lock}");
+
+    // Same host capability: lock --check passes.
+    let out = oxo()
+        .args(["lock", "--check", "w.oxoflow"])
+        .env("PATH", &path_with)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    // A host where pixi is missing would fall back to system: run --locked
+    // must fail closed instead of silently executing a different backend.
+    let out = oxo()
+        .args(["run", "--locked", "w.oxoflow"])
+        .env("PATH", path_without)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "fallback under --locked must fail");
+    let err = stderr(&out);
+    assert!(err.contains("LOCK-"), "{err}");
+    assert!(!dir.path().join("out.txt").exists());
 }

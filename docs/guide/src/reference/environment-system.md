@@ -220,10 +220,13 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 
 Every run records a per-rule **environment identity** in its checkpoint
 (`env_lock_identity`), computed entirely offline by the same resolver the
-workflow lock uses — attributed to the backend selected under the workflow's
-`prefer` order and the operator preference (`OXO_FLOW_ENV_PREFER` >
-`[cluster] environment_prefer`), so switching the selected backend changes
-the environment identity too:
+workflow lock uses — attributed to the backend the resolver actually selects
+on this host under the workflow's `prefer` order, the operator preference
+(`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`), and host
+capability, so switching the selected backend (including a capability
+fallback) changes the environment identity too. `run --locked` compares the
+current host's selection against the pinned identity and fails closed when
+the host would execute a different backend than the lock pinned:
 
 - **container** (`docker`/`singularity`): the resolved image digest
   (`repo@sha256:…`) when the local runtime can report one; otherwise the

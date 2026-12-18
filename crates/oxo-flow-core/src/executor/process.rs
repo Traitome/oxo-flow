@@ -832,6 +832,15 @@ impl Drop for ActivePidGuard {
 }
 
 impl LocalExecutor {
+    /// Backend this executor's resolver selects for `env` on this host under
+    /// the configured operator preference (issue #1605). Used by CLI
+    /// synthetic failure records so they match the executed-attempt
+    /// attribution.
+    #[must_use]
+    pub fn selected_backend_for(&self, env: &crate::rule::EnvironmentSpec) -> &'static str {
+        self.env_resolver.selected_backend_or_offline(env)
+    }
+
     pub fn new(config: ExecutorConfig) -> Self {
         let semaphore = Arc::new(Semaphore::new(config.max_jobs));
         let env_resolver = {
@@ -2750,6 +2759,14 @@ impl LocalExecutor {
         // scratch volume. Applied to rule.envvars before spawn, which covers
         // reference builds too — they execute as ordinary DAG rules.
         insert_tmpdir_vars(&mut rule_envs, self.config.tmp_dir.as_deref());
+        // Issue #1605: container-daemon env re-admission follows the
+        // resolver-selected backend (operator preference + host capability),
+        // never the legacy author-order predicate.
+        let container_runtime = matches!(
+            self.env_resolver
+                .selected_backend_or_offline(&rule.environment),
+            "docker" | "singularity"
+        );
 
         // Optional rules skip (no error) when their declared inputs are
         // absent — e.g. analysis steps that only apply to some samples
@@ -3363,12 +3380,7 @@ impl LocalExecutor {
             // itself (issue #907): a hook that stages temp files must land
             // on the configured volume, not the system default.
             insert_tmpdir_vars(&mut pre_envs, self.config.tmp_dir.as_deref());
-            let pre_child = spawn_rule_shell(
-                &rendered_pre,
-                rule_cwd,
-                &pre_envs,
-                rule.environment.is_container_runtime(),
-            );
+            let pre_child = spawn_rule_shell(&rendered_pre, rule_cwd, &pre_envs, container_runtime);
             let pre_result = match pre_child {
                 Ok(child) => {
                     // Count only after the hook process actually spawned: a
@@ -3468,12 +3480,8 @@ impl LocalExecutor {
                 // orphaned. Timeout enforcement kills the rule's subtree instead
                 // (see timeout::kill_process_tree), so per-rule semantics are
                 // unchanged.
-                let mut child = match spawn_rule_shell(
-                    cmd,
-                    rule_cwd,
-                    &rule_envs,
-                    rule.environment.is_container_runtime(),
-                ) {
+                let mut child = match spawn_rule_shell(cmd, rule_cwd, &rule_envs, container_runtime)
+                {
                     Ok(child) => {
                         // Count only after spawn succeeded — a failed `exec`
                         // did not execute work on this host.

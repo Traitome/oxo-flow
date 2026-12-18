@@ -2022,6 +2022,7 @@ impl ExecutorBackend for MockBackend {
         count: usize,
         _sensitive_refs: &[String],
         _workdir: Option<&str>,
+        _selected_backend: Option<&str>,
     ) -> Result<String> {
         self.inner.lock().unwrap().array_sizes.push(count);
         Ok("exit 0".to_string())
@@ -2093,7 +2094,7 @@ impl ExecutorBackend for MockBackend {
     fn polls_elements_directly(&self) -> bool {
         self.direct
     }
-    fn renders_container_image(&self, _rule: &crate::rule::Rule) -> bool {
+    fn renders_container_image(&self, _rule: &crate::backend::ScheduledRule) -> bool {
         self.image_rendering
     }
 }

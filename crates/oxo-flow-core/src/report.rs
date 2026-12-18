@@ -1419,6 +1419,10 @@ pub struct ReportContext<'a> {
     pub workflow_path: Option<&'a std::path::Path>,
     /// Path of the checkpoint the report was built from, when present.
     pub checkpoint_path: Option<&'a std::path::Path>,
+    /// Operator backend preference (`OXO_FLOW_ENV_PREFER` > `[cluster]
+    /// environment_prefer`, issue #1605), used for the static attribution
+    /// fallback of rules without a recorded `selected_backend`.
+    pub operator_prefer: Option<&'a [String]>,
 }
 
 /// Trait for pluggable report section generators.
@@ -2316,7 +2320,8 @@ fn report_rule_backend<'a>(ctx: &'a ReportContext<'_>, rule: &'a crate::rule::Ru
     {
         return recorded;
     }
-    rule.environment.selected_backend_offline(None)
+    rule.environment
+        .selected_backend_offline(ctx.operator_prefer)
 }
 
 struct EnvironmentInfoGenerator;
@@ -3820,6 +3825,7 @@ mod tests {
             domain: WorkflowDomain::detect(&config.rules),
             workflow_path,
             checkpoint_path: None,
+            operator_prefer: None,
         }
     }
 
@@ -5463,6 +5469,7 @@ mod dashboard_status_tests {
             domain: WorkflowDomain::Generic,
             workflow_path: None,
             checkpoint_path: None,
+            operator_prefer: None,
         };
         let sections = SectionRegistry::with_defaults().generate(&ctx, None);
         let dashboard = sections.iter().find(|s| s.id == "dashboard").unwrap();

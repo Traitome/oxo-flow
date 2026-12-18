@@ -658,17 +658,30 @@ async fn dry_run_command_inner(
         eprintln!("     threads={}", threads);
 
         if !rule.environment.is_empty() {
-            // Issue #1605: show the backend the resolver would select.
+            // Issue #1605: show the backend the resolver would select, and
+            // flag when no candidate is usable on this host (the preview
+            // still renders; `run` is the fail-closed gate).
             let selected = env_resolver.selected_backend_or_offline(&rule.environment);
             let candidates = rule
                 .environment
                 .candidate_backends(operator_prefer.as_deref());
+            let unavailable = env_resolver.select_backend(&rule.environment).is_err();
             if candidates.len() > 1 {
-                eprintln!(
-                    "     env={} (candidates: {})",
-                    selected,
-                    candidates.join(", ")
-                );
+                if unavailable {
+                    eprintln!(
+                        "     env={} (candidates: {}; unavailable on this host)",
+                        selected,
+                        candidates.join(", ")
+                    );
+                } else {
+                    eprintln!(
+                        "     env={} (candidates: {})",
+                        selected,
+                        candidates.join(", ")
+                    );
+                }
+            } else if unavailable {
+                eprintln!("     env={} (unavailable on this host)", selected);
             } else {
                 eprintln!("     env={}", selected);
             }
@@ -898,9 +911,14 @@ async fn dry_run_command_inner(
                     "checkpoint": r.checkpoint,
                 });
                 // Additive (issue #1605): the full priority order, present
-                // only when the spec allows more than one candidate.
+                // only when the spec allows more than one candidate; and the
+                // preview-host availability marker when nothing is usable.
                 if candidates.len() > 1 {
                     entry["environment_candidates"] = serde_json::json!(candidates);
+                }
+                if !r.environment.is_empty() && env_resolver.select_backend(&r.environment).is_err()
+                {
+                    entry["environment_unavailable"] = serde_json::json!(true);
                 }
                 entry
             })
@@ -1025,9 +1043,15 @@ async fn dry_run_command_inner(
                     "outputs_expanded": outputs_expanded,
                 });
                 // Additive (issue #1605): the full priority order, present
-                // only when the spec allows more than one candidate.
+                // only when the spec allows more than one candidate; and the
+                // preview-host availability marker when nothing is usable.
                 if env_candidates.len() > 1 {
                     entry["environment_candidates"] = serde_json::json!(env_candidates);
+                }
+                if !rule.environment.is_empty()
+                    && env_resolver.select_backend(&rule.environment).is_err()
+                {
+                    entry["environment_unavailable"] = serde_json::json!(true);
                 }
                 Some(entry)
             })

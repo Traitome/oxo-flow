@@ -390,10 +390,16 @@ fn with_operator_env_preference(
         return fingerprint;
     }
     let selected = rule.environment.selected_backend_offline(Some(prefer));
+    // A preference that resolves to the author's own offline pick changes
+    // nothing statically — never invalidate on a redundant override. Real
+    // host-capability switches are caught by the recorded-selected-backend
+    // comparison below.
+    if selected == rule.environment.selected_backend_offline(None) {
+        return fingerprint;
+    }
     let candidates = rule.environment.candidate_backends(Some(prefer));
     let material = format!(
-        "{fingerprint}\u{1}operator_prefer={}\u{1}selected_backend={selected}\u{1}candidates={}",
-        prefer.join(","),
+        "{fingerprint}\u{1}selected_backend={selected}\u{1}candidates={}",
         candidates.join(","),
     );
     format!(
@@ -401,7 +407,6 @@ fn with_operator_env_preference(
         hex::encode(Sha256::digest(material.as_bytes()))
     )
 }
-
 /// File-content tags, memoized across the rules of one analysis pass.
 ///
 /// A cohort's rule instances share a handful of environment specs and script
@@ -687,6 +692,37 @@ pub fn reference_fingerprint(
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
+/// [`reference_fingerprint`] with the backend the resolver selected for the
+/// reference's environment on this host (issue #1605): a fallback or operator
+/// selection different from the author's offline pick changes the build
+/// environment, so the stored fingerprint changes and the artifact rebuilds.
+/// When the selection matches the offline author pick the result is
+/// byte-identical to [`reference_fingerprint`], so existing checkpoints keep
+/// their fingerprints.
+pub fn reference_fingerprint_with_selected(
+    def: &crate::config::ReferenceDef,
+    config: &HashMap<String, toml::Value>,
+    resolved_source: Option<&Path>,
+    selected_backend: Option<&str>,
+) -> String {
+    let fingerprint = reference_fingerprint(def, config, resolved_source);
+    let Some(environment) = def.environment.as_ref() else {
+        return fingerprint;
+    };
+    let Some(selected) = selected_backend else {
+        return fingerprint;
+    };
+    if environment.selected_backend_offline(None) == selected {
+        return fingerprint;
+    }
+    format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(
+            format!("{fingerprint}\u{1}selected_backend={selected}").as_bytes()
+        ))
+    )
+}
+
 /// Outcome of comparing the checkpoint against the current workflow + config.
 #[derive(Debug, Clone, Default)]
 pub struct ConfigChangeReport {
@@ -709,6 +745,11 @@ pub struct ConfigChangeReport {
     pub removed_keys: Vec<String>,
     /// Rules whose stored structural fingerprint differs from the current one.
     pub fingerprint_mismatches: Vec<String>,
+    /// Rules whose recorded selected environment backend differs from the
+    /// backend the resolver selects on this host under the current operator
+    /// preference (issue #1605): host-capability fallback or an operator
+    /// override changed the executing backend, so the rule must re-run.
+    pub environment_backend_changes: Vec<String>,
     /// Completed rules whose fingerprint differed ONLY in the sample-derived
     /// input list (`expand_inputs` over an engine-injected key, issue #142
     /// M1): NOT invalidated — toggling `--samples` must not re-run gather
@@ -1003,12 +1044,51 @@ pub fn detect_config_changes_with_replay_and_prefer(
         };
     }
 
+    // ── 4b. Environment backend selection drift (issue #1605) ─────────────
+    // A recorded per-rule selected backend that differs from the backend the
+    // resolver selects on THIS host under the current operator preference
+    // (host-capability fallback, e.g. pixi -> system when pixi is missing, or
+    // an operator override) is an environment change: re-run the rule and its
+    // downstream closure. Only rules with a recorded backend are checked, so
+    // legacy checkpoints and fresh runs do no probing here.
+    let mut environment_backend_changes: Vec<String> = Vec::new();
+    let has_recorded_backends = rules.iter().any(|rule| {
+        !rule.environment.is_empty()
+            && checkpoint
+                .rule_runs
+                .get(&rule.name)
+                .and_then(|r| r.selected_backend.as_deref())
+                .is_some()
+    });
+    if has_recorded_backends {
+        let resolver = crate::environment::EnvironmentResolver::new()
+            .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
+        for rule in rules {
+            if rule.environment.is_empty() {
+                continue;
+            }
+            let Some(recorded) = checkpoint
+                .rule_runs
+                .get(&rule.name)
+                .and_then(|r| r.selected_backend.as_deref())
+            else {
+                continue;
+            };
+            let current = resolver.selected_backend_or_offline(&rule.environment);
+            if recorded != current {
+                environment_backend_changes.push(rule.name.clone());
+            }
+        }
+        environment_backend_changes.sort();
+    }
+
     // ── 5. Affected rules + DAG downstream closure ───────────────────────
     // Interpolation is the conservative channel: a changed value baked into
     // shell/IO/params changes what runs.
     let mut directly_affected: HashSet<String> =
         graph.interpolating_rules_referencing(all_diff_keys.iter().map(String::as_str));
     directly_affected.extend(fingerprint_mismatches.iter().cloned());
+    directly_affected.extend(environment_backend_changes.iter().cloned());
 
     // A rule gated off in BOTH the stored and the current verdict is
     // skipped this run no matter what changed — listing it as
@@ -1113,6 +1193,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         added_keys,
         removed_keys,
         fingerprint_mismatches,
+        environment_backend_changes,
         sample_selection_exempt,
         directly_affected,
         when_gate_exempt,

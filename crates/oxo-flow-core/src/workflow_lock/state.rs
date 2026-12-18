@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::config::WorkflowConfig;
-use crate::env_lock::compute_env_lock_identity_with_prefer;
+use crate::env_lock::compute_env_lock_identity_resolved;
 use crate::executor::checkpoint::compute_workflow_resolved_hash;
 
 use super::document::{LockedInclude, LockedRule, LockedScript};
@@ -87,9 +87,13 @@ impl LockState {
             })
             .collect();
         let env_identity =
-            compute_env_lock_identity_with_prefer(config, workflow_path, operator_prefer);
-        let software =
-            crate::software_versions::collect_software_versions(config, None, workflow_path);
+            compute_env_lock_identity_resolved(config, workflow_path, operator_prefer);
+        let software = crate::software_versions::collect_software_versions_with_prefer(
+            config,
+            None,
+            workflow_path,
+            operator_prefer,
+        );
         // Declared software per rule, shaped for canonical comparison. The
         // environment map is the authoritative rule set (it is built from
         // the same config), so the two halves can never disagree about

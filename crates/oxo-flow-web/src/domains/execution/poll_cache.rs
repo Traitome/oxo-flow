@@ -430,14 +430,9 @@ fn build_dag_state(wf: oxo_flow_core::config::WorkflowConfig) -> std::sync::Arc<
     let mut defaulted = wf.clone();
     defaulted.apply_defaults();
     // Issue #1605: the label names the backend selection the resolver
-    // would choose (`prefer` order + the operator's cluster preference),
-    // not the legacy first-declared field.
-    let cluster_prefer: &[String] = defaulted
-        .cluster
-        .as_ref()
-        .map(|c| c.environment_prefer.as_slice())
-        .unwrap_or(&[]);
-    let operator_prefer = (!cluster_prefer.is_empty()).then_some(cluster_prefer);
+    // would choose (`prefer` order + operator preference), not the legacy
+    // first-declared field.
+    let operator_prefer = crate::domains::workflow::service::web_operator_prefer(&defaulted);
     let env_by_rule = std::sync::Arc::new(
         defaulted
             .rules
@@ -446,7 +441,7 @@ fn build_dag_state(wf: oxo_flow_core::config::WorkflowConfig) -> std::sync::Arc<
                 (
                     rule.name.clone(),
                     rule.environment
-                        .selected_backend_offline(operator_prefer)
+                        .selected_backend_offline(operator_prefer.as_deref())
                         .to_string(),
                 )
             })

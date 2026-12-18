@@ -133,7 +133,42 @@ fn compute_env_lock_identity_with(
         let env = config.resolve_environment(rule).unwrap_or_default();
         out.insert(
             rule.name.clone(),
-            rule_env_lock_identity(&env, base_dir, container_digest, operator_prefer),
+            rule_env_lock_identity(&env, base_dir, container_digest, operator_prefer, None),
+        );
+    }
+    out
+}
+
+/// Operator-preference- and host-capability-aware identity (issue #1605):
+/// each rule's identity is attributed to the backend the resolver actually
+/// selects on this host under `operator_prefer` (author `prefer` + operator
+/// preference + availability fallback), and only that backend's spec files /
+/// container image contribute. `lock` generation and `run --locked`
+/// verification both derive identity here, so a host that would fall back to
+/// a different backend than the pinned one observes drift and fails closed
+/// instead of silently executing a different environment.
+#[must_use]
+pub fn compute_env_lock_identity_resolved(
+    config: &crate::config::WorkflowConfig,
+    workflow_path: Option<&Path>,
+    operator_prefer: Option<&[String]>,
+) -> BTreeMap<String, String> {
+    let base_dir = workflow_path.map(crate::parent_dir);
+    let resolver = crate::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
+    let mut out = BTreeMap::new();
+    for rule in &config.rules {
+        let env = config.resolve_environment(rule).unwrap_or_default();
+        let selected = resolver.selected_backend_or_offline(&env);
+        out.insert(
+            rule.name.clone(),
+            rule_env_lock_identity(
+                &env,
+                base_dir,
+                &default_container_digest,
+                operator_prefer,
+                Some(selected),
+            ),
         );
     }
     out
@@ -164,8 +199,9 @@ fn rule_env_lock_identity(
     base_dir: Option<&Path>,
     container_digest: &dyn Fn(&str, &str) -> String,
     operator_prefer: Option<&[String]>,
+    selected_backend: Option<&'static str>,
 ) -> String {
-    let kind = env.selected_backend_offline(operator_prefer);
+    let kind = selected_backend.unwrap_or_else(|| env.selected_backend_offline(operator_prefer));
     let mut pairs: Vec<(String, String)> = Vec::new();
 
     // A spec declaring no backend at all yet carrying a file-backed spec

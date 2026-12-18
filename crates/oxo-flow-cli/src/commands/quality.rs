@@ -207,7 +207,15 @@ pub async fn validate_command(
             }
 
             // Run semantic validation (E001-E008)
-            let validation = oxo_flow_core::format::validate_format(&cfg);
+            let mut validation = oxo_flow_core::format::validate_format(&cfg);
+            // Issue #1605: an operator preference excluding every backend a
+            // rule declares fails validation like any other E026 defect.
+            validation
+                .diagnostics
+                .extend(oxo_flow_core::format::operator_preference_diagnostics(
+                    &cfg,
+                    operator_prefer.as_deref(),
+                ));
             // W024-class warnings (#973 F6): `lint` already flags wildcards
             // with no declared source, but `validate` — the first gate in the
             // documented validate → dry-run → run path — stayed silent and

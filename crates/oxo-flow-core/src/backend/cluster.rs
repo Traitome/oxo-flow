@@ -7,8 +7,9 @@
 
 use super::{BackendJobStatus, ScheduledRule, TerminalRecord};
 use crate::cluster::{
-    ArrayBodyExtras, ClusterBackend, ClusterJobConfig, generate_array_submit_script_with_secrets,
-    generate_submit_script_with_secrets,
+    ArrayBodyExtras, ClusterBackend, ClusterJobConfig,
+    generate_array_submit_script_with_secrets_selected,
+    generate_submit_script_with_secrets_selected,
 };
 use crate::error::{OxoFlowError, Result};
 use crate::resource_ledger::{ResourceSource, ResourceUsage};
@@ -1386,7 +1387,7 @@ impl super::ExecutorBackend for ClusterExecutor {
             &rule.wildcard_values,
         );
         Ok(finish_script(
-            &generate_submit_script_with_secrets(
+            &generate_submit_script_with_secrets_selected(
                 &self.backend,
                 &rule.rule,
                 // Issue #1388: Kubernetes renders a renderable container
@@ -1396,6 +1397,9 @@ impl super::ExecutorBackend for ClusterExecutor {
                 &command,
                 &self.secret_refs,
                 &self.cluster,
+                // Issue #1605: the plan's resolver-selected backend drives
+                // Kubernetes image rendering and container-daemon isolation.
+                Some(rule.selected_backend_or_offline()),
             )?,
             &self.backend,
             &rule.workdir,
@@ -1408,10 +1412,14 @@ impl super::ExecutorBackend for ClusterExecutor {
     /// command. `OXO_FLOW_K8S_IMAGE_RENDER=0` forces the pre-#1388 wrapper
     /// fallback on the box. Every other backend keeps executing the local
     /// environment wrapper inside its job.
-    fn renders_container_image(&self, rule: &crate::rule::Rule) -> bool {
+    fn renders_container_image(&self, rule: &ScheduledRule) -> bool {
+        // Issue #1605: `ScheduledRule::container_image` is the resolver
+        // selection (operator preference + capability) — an operator
+        // override to a non-container backend leaves it `None` even when the
+        // author declared docker/singularity.
         self.backend == ClusterBackend::Kubernetes
             && crate::backend::k8s::image_rendering_enabled()
-            && crate::environment::renderable_container_image(&rule.environment).is_some()
+            && rule.container_image.is_some()
     }
 
     fn render_array_script(
@@ -1421,9 +1429,10 @@ impl super::ExecutorBackend for ClusterExecutor {
         count: usize,
         sensitive_refs: &[String],
         workdir: Option<&str>,
+        selected_backend: Option<&str>,
     ) -> Result<String> {
         Ok(finish_script(
-            &generate_array_submit_script_with_secrets(
+            &generate_array_submit_script_with_secrets_selected(
                 &self.backend,
                 rule,
                 cmd_dir,
@@ -1439,6 +1448,7 @@ impl super::ExecutorBackend for ClusterExecutor {
                         .as_deref(),
                 },
                 &self.cluster,
+                selected_backend,
             )?,
             &self.backend,
             &self.workdir,
@@ -2978,6 +2988,47 @@ mod tests {
     }
 
     #[test]
+    fn kubernetes_operator_override_to_conda_renders_wrapper_fallback() {
+        // Issue #1605: an operator preference that forces conda for a rule
+        // whose author preferred docker must suppress image rendering and
+        // stay consistent between the plan, submitted command and manifest
+        // annotations (no debug_assert panic, no docker pod image mode).
+        let conda_first =
+            EnvironmentResolver::new().with_operator_prefer(Some(vec!["conda".to_string()]));
+        let plan = environment_plan_with(
+            "conda = \"envs/align.yaml\", docker = \"ubuntu:22.04\", \
+             prefer = [\"docker\", \"conda\"]",
+            &conda_first,
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Kubernetes, cluster_config());
+        let scheduled = &plan.rules["align"];
+        assert_eq!(scheduled.selected_backend.as_deref(), Some("conda"));
+        assert!(
+            scheduled.container_image.is_none(),
+            "operator override to conda must suppress image rendering"
+        );
+        assert!(!exec.renders_container_image(scheduled));
+        assert_eq!(exec.submitted_cmd(scheduled), scheduled.shell_cmd);
+        assert!(
+            scheduled.shell_cmd.contains("conda run"),
+            "precondition: the conda wrapper is folded in: {}",
+            scheduled.shell_cmd
+        );
+        let manifest: Value =
+            serde_json::from_str(&exec.render_script(scheduled).unwrap()).unwrap();
+        let annotations = &manifest["metadata"]["annotations"];
+        assert_eq!(
+            annotations["oxoflow.io/environment-render"],
+            "wrapper-fallback"
+        );
+        assert_eq!(annotations["oxoflow.io/environment-kind"], "conda");
+        let container = &manifest["spec"]["template"]["spec"]["containers"][0];
+        let args = executed_rule_text(container);
+        assert!(args.contains("conda run"), "{args}");
+        assert!(!args.contains("docker run"), "{args}");
+    }
+
+    #[test]
     fn render_parity_with_cluster_rs() {
         let plan = single_rule_plan();
         let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config());
@@ -2985,12 +3036,13 @@ mod tests {
         // The executor is a thin render layer over the directive generator,
         // plus the working-directory pin and the duplicate-line cleanup.
         let direct = finish_script(
-            &generate_submit_script_with_secrets(
+            &generate_submit_script_with_secrets_selected(
                 &ClusterBackend::Slurm,
                 &plan.rules["align"].rule,
                 &plan.rules["align"].shell_cmd,
                 &std::collections::BTreeMap::new(),
                 &cluster_config(),
+                None,
             )
             .expect("script generation must succeed"),
             &ClusterBackend::Slurm,
@@ -3004,6 +3056,13 @@ mod tests {
     /// wrapper-free command comes from the real builder, not a hand-written
     /// stand-in.
     fn environment_plan(environment: &str) -> crate::backend::ScheduledPlan {
+        environment_plan_with(environment, &EnvironmentResolver::new())
+    }
+
+    fn environment_plan_with(
+        environment: &str,
+        resolver: &EnvironmentResolver,
+    ) -> crate::backend::ScheduledPlan {
         let dir = tempfile::tempdir().unwrap();
         let toml = format!(
             "[workflow]\nname = \"env\"\n[[rules]]\nname = \"align\"\n\
@@ -3020,7 +3079,7 @@ mod tests {
             &config,
             &dag,
             std::path::Path::new("/abs/run"),
-            &EnvironmentResolver::new(),
+            resolver,
             &HashMap::new(),
         )
         .unwrap()
@@ -3062,7 +3121,7 @@ mod tests {
             "precondition: the wrapper is present in the folded command: {}",
             scheduled.shell_cmd
         );
-        assert!(exec.renders_container_image(&scheduled.rule));
+        assert!(exec.renders_container_image(scheduled));
         assert_eq!(exec.submitted_cmd(scheduled), render.command);
 
         let manifest: Value =
@@ -3147,7 +3206,7 @@ mod tests {
                 scheduled.container_image.is_none(),
                 "{environment}: no image can be rendered"
             );
-            assert!(!exec.renders_container_image(&scheduled.rule));
+            assert!(!exec.renders_container_image(scheduled));
             assert_eq!(exec.submitted_cmd(scheduled), scheduled.shell_cmd);
             assert!(
                 scheduled.shell_cmd.contains(wrapper_fragment)
@@ -3205,7 +3264,7 @@ mod tests {
             ClusterBackend::Lsf,
         ] {
             let exec = ClusterExecutor::new(backend, cluster_config());
-            assert!(!exec.renders_container_image(&scheduled.rule));
+            assert!(!exec.renders_container_image(scheduled));
             assert_eq!(
                 exec.submitted_cmd(scheduled),
                 scheduled.shell_cmd,
@@ -4848,7 +4907,7 @@ mod tests {
             ..crate::rule::Rule::default()
         };
         let script = exec
-            .render_array_script(&rule, "/run/jobs/align/chunk-1", 2, &[], None)
+            .render_array_script(&rule, "/run/jobs/align/chunk-1", 2, &[], None, None)
             .unwrap();
         assert_eq!(
             script.matches("set -e").count(),

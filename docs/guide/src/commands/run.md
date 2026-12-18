@@ -631,7 +631,10 @@ rule's candidates in priority order and fails only when **no** allowed
 backend is usable, listing every candidate tried and why; the failure entry
 names `candidates = [...]`. `OXO_FLOW_ENV_PREFER` > `[cluster]
 environment_prefer` replaces the author's order and restricts eligibility
-(the run fails closed when it excludes every declared backend). A
+(the run fails closed when it excludes every declared backend). Static spec
+file checks (missing conda YAML, missing pixi manifest) apply to the eligible
+candidates only — an excluded backend cannot fail the run through its
+unselected files. A
 multi-backend spec without an explicit `prefer` order is rejected at plan
 time as [E026](../reference/glossary.md#diagnostic-codes) before any backend
 probe. The backend that actually wrapped the rule is recorded on its

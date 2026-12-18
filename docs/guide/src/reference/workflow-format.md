@@ -928,13 +928,15 @@ environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["p
 ```
 
 At run time the resolver walks the candidates in `prefer` order and selects
-the first backend usable on the execution host (binary present / runtime
-usable); later entries are an opt-in fallback, not a silent substitution.
-`prefer` entries must be known backend names (`mamba`, `conda`, `pixi`,
-`docker`, `singularity`, `venv`, `modules`, `system`), unique, and at least
-one must be eligible; `system` is always eligible and is the explicit
-host-shell opt-in. Declaring multiple backends without `prefer`, an invalid
-`prefer`, or a `prefer` that selects nothing is validation error
+the first backend usable on the execution host (binary present and runtime
+usable — Docker also checks that the daemon answers); later entries are an
+opt-in fallback, not a silent substitution. `prefer` entries must be known
+backend names (`mamba`, `conda`, `pixi`, `docker`, `singularity`, `venv`,
+`modules`, `system`), unique, and at least one must be eligible; `system` is
+always eligible and is the explicit host-shell opt-in. Declaring multiple
+backends without `prefer`, an invalid `prefer`, a `prefer` that selects
+nothing, `modules` combined with another backend, or an operator preference
+that excludes every declared backend is validation error
 [E026](../reference/glossary.md#diagnostic-codes) — also a plan-time gate
 for `run`/`dry-run`. `prefer` is accepted on a rule's `environment`,
 `[defaults].environment`, and `[env_groups.*]`.
@@ -946,8 +948,16 @@ replaces the author's `prefer` and restricts eligibility to declared
 backends named in it (plus `system` when listed); if it excludes every
 declared backend the run fails closed with an actionable diagnostic. The
 selected backend is recorded on the checkpoint
-(`rule_runs.<rule>.selected_backend`), named by `report`, and switching it
-invalidates completed rules like any other environment change.
+(`rule_runs.<rule>.selected_backend`), named by `report`, and switching it —
+by editing `prefer`, exporting a different operator preference, or losing a
+preferred binary on the host (capability fallback) — invalidates completed
+rules like any other environment change. On cluster paths the job-script
+wrapping is chosen from the submit host's resolver view (compute-node
+availability is not probed; `run` preflight is the local fail-closed gate).
+The workflow lock and checkpoint `env_lock_identity` are attributed to the
+backend the resolver selects on the host that produced them, so `run
+--locked` refuses to silently fall back to a backend different from the
+pinned one.
 
 **`container` is not an environment key (E017).** Several neighboring
 workflow dialects call the image field `container`; `.oxoflow` names the

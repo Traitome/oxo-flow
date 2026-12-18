@@ -298,6 +298,7 @@ impl RunState<'_, '_> {
                             chunk.len(),
                             &sensitive_refs,
                             Some(&chunk_workdir),
+                            Some(chunk[0].1.selected_backend_or_offline()),
                         ));
                         let script_path = job_dir.join("job.sh");
                         cancel_on_error!(write_private(&script_path, script.as_bytes()).map_err(

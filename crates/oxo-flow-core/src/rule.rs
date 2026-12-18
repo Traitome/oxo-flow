@@ -760,6 +760,11 @@ impl EnvironmentSpec {
     /// diagnostic `E026`). Returns the diagnostic message and a suggested
     /// fix when it fails.
     pub fn backend_conflict_message(&self) -> Option<(String, String)> {
+        // A modules combination has its own dedicated diagnostic; do not
+        // additionally suggest `prefer` for it.
+        if self.modules_conflict_message().is_some() {
+            return None;
+        }
         let declared = self.declared_backends();
         if declared.len() > 1 && self.prefer.is_empty() {
             let list = declared.join(", ");
@@ -797,6 +802,30 @@ impl EnvironmentSpec {
         None
     }
 
+    /// Message for a spec that combines HPC `modules` with another backend
+    /// (issue #1605: checked statically by `validate`/plan-time gates and at
+    /// every resolver entry point, independent of `prefer`).
+    #[must_use]
+    pub fn modules_conflict_message(&self) -> Option<String> {
+        if self.modules.is_empty() {
+            return None;
+        }
+        let others: Vec<&str> = self
+            .declared_backends()
+            .into_iter()
+            .filter(|b| *b != "modules")
+            .collect();
+        if others.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "environment.modules is combined with {} — oxo-flow runs one environment backend per \
+             rule and would silently drop the module loads. Split them across rules, or load the \
+             modules inside the rule's own shell.",
+            others.join(" + ")
+        ))
+    }
+
     /// Validates the GPU-passthrough field: `gpus` currently maps only to
     /// docker's `--gpus` (singularity `--nv` is not implemented yet). Any
     /// other backend would silently ignore the flag, so it is a
@@ -811,6 +840,23 @@ impl EnvironmentSpec {
                         .to_string(),
                 ),
             });
+        }
+        // Issue #1605: GPU passthrough is docker-only; a `prefer` order whose
+        // effective static selection is another backend would silently drop
+        // `gpus` (e.g. conda + docker with conda preferred). Fail validation
+        // instead of weakening the request silently.
+        if self.gpus.is_some() && !self.prefer.is_empty() {
+            let selected = self.selected_backend_offline(None);
+            if selected != "docker" {
+                return Err(crate::error::OxoFlowError::Validation {
+                    message: format!(
+                        "environment declares 'gpus' but `prefer` selects backend '{selected}', \
+                         not docker — GPU passthrough currently maps only to docker's --gpus"
+                    ),
+                    rule: None,
+                    suggestion: Some("put `docker` first in `prefer` or remove `gpus`".to_string()),
+                });
+            }
         }
         Ok(())
     }
@@ -902,13 +948,13 @@ impl EnvironmentSpec {
             && self.prefer.is_empty()
     }
 
-    /// Returns the primary environment kind as a string.
+    /// Returns the legacy first-declared backend name.
     ///
-    /// The chain mirrors the resolver's dispatch order (`mamba` before
-    /// `conda` — [`crate::environment::EnvironmentResolver::wrap_command`]),
-    /// so labels in `env check`, reports, and software-version provenance
-    /// name the backend that would actually wrap the rule when both keys
-    /// are declared.
+    /// This chain is the pre-#1605 source-order view and ignores `prefer`
+    /// and operator preferences. Callers that attribute or shape a rule's
+    /// environment should use
+    /// [`Self::selected_backend_offline`] (static `prefer`-aware selection)
+    /// or the resolver's selection (host capability + operator preference).
     pub fn kind(&self) -> &str {
         if self.mamba.is_some() {
             "mamba"
@@ -4035,6 +4081,19 @@ mod tests {
         let ok: EnvironmentSpec =
             toml::from_str("conda = \"a.yaml\"\ndocker = \"img:1\"\nprefer = [\"conda\"]").unwrap();
         assert!(ok.backend_conflict_message().is_none());
+
+        // Issue #1605: GPU passthrough is docker-only and must not be
+        // silently dropped by a prefer order that selects another backend.
+        let gpu_bad: EnvironmentSpec = toml::from_str(
+            "conda = \"a.yaml\"\ndocker = \"img:1\"\ngpus = \"all\"\nprefer = [\"conda\", \"docker\"]",
+        )
+        .unwrap();
+        assert!(gpu_bad.validate_gpus().is_err());
+        let gpu_ok: EnvironmentSpec = toml::from_str(
+            "conda = \"a.yaml\"\ndocker = \"img:1\"\ngpus = \"all\"\nprefer = [\"docker\", \"conda\"]",
+        )
+        .unwrap();
+        assert!(gpu_ok.validate_gpus().is_ok());
     }
 
     #[test]

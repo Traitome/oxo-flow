@@ -540,6 +540,7 @@ pub(crate) fn print_config_change_summary(
         && report.added_keys.is_empty()
         && report.removed_keys.is_empty()
         && report.fingerprint_mismatches.is_empty()
+        && report.environment_backend_changes.is_empty()
         && report.when_flip_invalidated.is_empty()
     {
         return;
@@ -572,6 +573,12 @@ pub(crate) fn print_config_change_summary(
         ));
     }
 
+    if !report.environment_backend_changes.is_empty() {
+        lines.push(print_truncated_list(
+            "environment backend changed:",
+            &report.environment_backend_changes,
+        ));
+    }
     if !report.when_flip_invalidated.is_empty() {
         // Truncate like fingerprint lists — flips can cascade across many
         // expanded instances.

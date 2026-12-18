@@ -33,6 +33,8 @@ pub use shell::shell_blocking_pattern;
 pub use stats::{WorkflowStats, workflow_stats};
 pub use validate::environment_backend_findings;
 pub use validate::expanded_produced_paths;
+pub use validate::operator_environment_findings;
+pub use validate::operator_preference_diagnostics;
 pub use validate::validate_format;
 
 use serde::{Deserialize, Serialize};

@@ -310,9 +310,12 @@ fn image_rendering_enabled_with(raw: Option<&str>) -> bool {
 /// decision is made. Registry mirrors are applied here, at render time only;
 /// the rule's declared spec keeps one identity across mirrored and direct
 /// boxes.
-fn pod_environment(rule: &Rule) -> (String, Option<crate::environment::ContainerImageSpec>) {
+fn pod_environment(
+    rule: &Rule,
+    selected_backend: &str,
+) -> (String, Option<crate::environment::ContainerImageSpec>) {
     let renderable = if image_rendering_enabled() {
-        crate::environment::renderable_container_image(&rule.environment)
+        crate::environment::renderable_container_image_for(&rule.environment, selected_backend)
     } else {
         None
     };
@@ -341,8 +344,9 @@ fn pod_environment(rule: &Rule) -> (String, Option<crate::environment::Container
 /// the workflow-declared spec (the identity), not the mirrored ref the
 /// `image:` field carries.
 fn environment_annotations(
-    rule: &Rule,
+    _rule: &Rule,
     renderable: Option<&crate::environment::ContainerImageSpec>,
+    selected_backend: &str,
 ) -> serde_json::Value {
     match renderable {
         Some(image) => json!({
@@ -350,14 +354,14 @@ fn environment_annotations(
             "oxoflow.io/environment-kind": image.kind,
             "oxoflow.io/environment-image": image.spec,
         }),
-        None if rule.environment.selected_backend_offline(None) == "system" => json!({
+        None if selected_backend == "system" => json!({
             "oxoflow.io/environment-render": crate::executor::checkpoint::ClusterImageRecord::SYSTEM,
             "oxoflow.io/environment-kind": "system",
         }),
         None => json!({
             "oxoflow.io/environment-render":
                 crate::executor::checkpoint::ClusterImageRecord::WRAPPER_FALLBACK,
-            "oxoflow.io/environment-kind": rule.environment.selected_backend_offline(None),
+            "oxoflow.io/environment-kind": selected_backend,
         }),
     }
 }
@@ -366,15 +370,16 @@ fn environment_annotations(
 /// pod image: the folded wrapper needs that runtime inside the pod. A
 /// `system` rule declares no environment, so its fallback is the documented
 /// deployment mode, not a degradation — no warning for it.
-fn warn_wrapper_fallback(rule: &Rule) {
-    let kind = rule.environment.selected_backend_offline(None);
+fn warn_wrapper_fallback(rule: &Rule, selected_backend: &str) {
+    let kind = selected_backend;
     if kind == "system" {
         return;
     }
     // The operator's explicit opt-out is not an impossibility: say which one
     // happened (review M3).
     if !image_rendering_enabled()
-        && crate::environment::renderable_container_image(&rule.environment).is_some()
+        && crate::environment::renderable_container_image_for(&rule.environment, selected_backend)
+            .is_some()
     {
         tracing::warn!(
             rule = %rule.name,
@@ -399,6 +404,25 @@ pub fn generate_k8s_job_manifest(
     shell_cmd: &str,
     cluster_config: &ClusterJobConfig,
 ) -> Result<String> {
+    generate_k8s_job_manifest_for(
+        rule,
+        shell_cmd,
+        cluster_config,
+        rule.environment.selected_backend_offline(None),
+    )
+}
+
+/// [`generate_k8s_job_manifest`] with the resolver-selected backend (issue
+/// #1605): Kubernetes rendering follows the same selection as the wrapper
+/// command/plan (`ScheduledRule::selected_backend`), so an operator override
+/// or host-capability fallback can never render a container image for a rule
+/// whose command is wrapped by another backend.
+pub fn generate_k8s_job_manifest_for(
+    rule: &Rule,
+    shell_cmd: &str,
+    cluster_config: &ClusterJobConfig,
+    selected_backend: &str,
+) -> Result<String> {
     // A run/submission scope (the run directory or `cluster submit` output
     // directory) is folded into the name so two runs of the same workflow do
     // not collide on AlreadyExists (issue #1158 live campaign: the second
@@ -421,9 +445,9 @@ pub fn generate_k8s_job_manifest(
     // wrapper-free command (the caller selected it through
     // `ExecutorBackend::submitted_cmd`). Otherwise the historical shape
     // applies — the folded local wrapper runs in the declared image.
-    let (container_image, renderable) = pod_environment(rule);
+    let (container_image, renderable) = pod_environment(rule, selected_backend);
     if renderable.is_none() {
-        warn_wrapper_fallback(rule);
+        warn_wrapper_fallback(rule, selected_backend);
     }
 
     // Shell contract (issue #1388): the local docker/singularity wrapper ran
@@ -528,7 +552,7 @@ pub fn generate_k8s_job_manifest(
                 "oxoflow.io/managed-by": "oxo-flow",
                 "oxoflow.io/rule": sanitize_k8s_name(&rule.name),
             },
-            "annotations": environment_annotations(rule, renderable.as_ref()),
+            "annotations": environment_annotations(rule, renderable.as_ref(), selected_backend),
         },
         "spec": {
             "backoffLimit": 0,
@@ -567,6 +591,29 @@ pub fn generate_k8s_array_job_manifest(
     workdir: Option<&str>,
     _cluster_config: &ClusterJobConfig,
 ) -> Result<String> {
+    generate_k8s_array_job_manifest_for(
+        rule,
+        cmd_dir,
+        count,
+        sensitive_refs,
+        workdir,
+        _cluster_config,
+        rule.environment.selected_backend_offline(None),
+    )
+}
+
+/// [`generate_k8s_array_job_manifest`] with the resolver-selected backend
+/// (issue #1605); see [`generate_k8s_job_manifest_for`].
+#[allow(clippy::too_many_arguments)]
+pub fn generate_k8s_array_job_manifest_for(
+    rule: &Rule,
+    cmd_dir: &str,
+    count: usize,
+    sensitive_refs: &[String],
+    workdir: Option<&str>,
+    _cluster_config: &ClusterJobConfig,
+    selected_backend: &str,
+) -> Result<String> {
     // The job name carries a deterministic per-chunk suffix so sibling
     // chunks of one template (and repeat runs) get distinct names and do not
     // collide on `kubectl create` (issue #1226). The rule name is budgeted so
@@ -578,9 +625,9 @@ pub fn generate_k8s_array_job_manifest(
         array_name_suffix(cmd_dir)
     );
 
-    let (container_image, renderable) = pod_environment(rule);
+    let (container_image, renderable) = pod_environment(rule, selected_backend);
     if renderable.is_none() {
-        warn_wrapper_fallback(rule);
+        warn_wrapper_fallback(rule, selected_backend);
     }
 
     // Shell contract (issue #1388): an image-rendered pod starts the
@@ -682,7 +729,7 @@ pub fn generate_k8s_array_job_manifest(
                 "oxoflow.io/managed-by": "oxo-flow",
                 "oxoflow.io/rule": sanitize_k8s_name(&rule.name),
             },
-            "annotations": environment_annotations(rule, renderable.as_ref()),
+            "annotations": environment_annotations(rule, renderable.as_ref(), selected_backend),
         },
         "spec": {
             "completions": count,

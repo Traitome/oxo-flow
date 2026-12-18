@@ -460,7 +460,7 @@ pub trait ExecutorBackend: Send + Sync {
     /// [`ScheduledRule::container_image`]; a backend that returns `true` must
     /// also render the image into its job artifact. Default: `false` — every
     /// existing backend keeps the wrapper.
-    fn renders_container_image(&self, _rule: &Rule) -> bool {
+    fn renders_container_image(&self, _rule: &ScheduledRule) -> bool {
         false
     }
 
@@ -480,12 +480,12 @@ pub trait ExecutorBackend: Send + Sync {
         // production constructor pairs them; fail loudly in debug/test builds
         // rather than emit a manifest that cannot start.
         debug_assert!(
-            !self.renders_container_image(&rule.rule) || rule.container_image.is_some(),
+            !self.renders_container_image(rule) || rule.container_image.is_some(),
             "image-rendering backend received rule '{}' without a wrapper-free command",
             rule.rule.name
         );
         match &rule.container_image {
-            Some(render) if self.renders_container_image(&rule.rule) => &render.command,
+            Some(render) if self.renders_container_image(rule) => &render.command,
             _ => &rule.shell_cmd,
         }
     }
@@ -514,6 +514,7 @@ pub trait ExecutorBackend: Send + Sync {
         _count: usize,
         _sensitive_refs: &[String],
         _workdir: Option<&str>,
+        _selected_backend: Option<&str>,
     ) -> Result<String> {
         Err(OxoFlowError::Config {
             message: format!("backend '{}' does not support job arrays", self.name()),

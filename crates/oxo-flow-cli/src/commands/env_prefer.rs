@@ -31,6 +31,25 @@ pub(crate) fn resolve_operator_prefer_lenient(config: &WorkflowConfig) -> Option
     resolve_operator_prefer(config).ok().flatten()
 }
 
+/// The backend the resolver selects for `rule_name`'s effective environment
+/// on this host under the operator preference (issue #1605), or `None` for an
+/// environment-less rule. Used by synthetic failure/interrupt records so they
+/// carry the same attribution as completed attempts.
+pub(crate) fn selected_backend_for_rule(
+    config: &WorkflowConfig,
+    rule_name: &str,
+) -> Option<String> {
+    let rule = config.get_rule(rule_name)?;
+    let env = config.resolve_environment(rule)?;
+    if env.is_empty() {
+        return None;
+    }
+    let operator_prefer = resolve_operator_prefer_lenient(config);
+    let resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer);
+    Some(resolver.selected_backend_or_offline(&env).to_string())
+}
+
 /// The pure decision behind [`resolve_operator_prefer`], with the
 /// environment value injected (the test crate forbids `unsafe`, which rules
 /// out `set_var`).

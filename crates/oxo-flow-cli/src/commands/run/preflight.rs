@@ -51,10 +51,15 @@ pub(crate) fn build_dag_and_targets(
     // without an explicit `prefer` order — or a malformed `prefer` list —
     // must fail at plan time exactly as `validate` reports it, never
     // silently pick a backend by source order.
-    let backend_findings = oxo_flow_core::format::environment_backend_findings(config);
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
+    let mut backend_findings = oxo_flow_core::format::environment_backend_findings(config);
+    backend_findings.extend(oxo_flow_core::format::operator_environment_findings(
+        config,
+        operator_prefer.as_deref(),
+    ));
     if !backend_findings.is_empty() {
         anyhow::bail!(
-            "workflow has an ambiguous environment backend specification — fix before running:\n  {}",
+            "workflow has an invalid or ambiguous environment backend specification — fix before running:\n  {}",
             backend_findings.join("\n  ")
         );
     }
@@ -192,6 +197,12 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
     }
     if failure
         .message
+        .starts_with("environment.modules is combined")
+    {
+        return "";
+    }
+    if failure
+        .message
         .starts_with("environment declares multiple backends")
     {
         return "add `prefer = [\"…\"]` naming the backends in priority order, or declare a single backend";
@@ -211,10 +222,14 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
 }
 
 /// Primary spec string for an environment, for the failure message.
-pub(crate) fn primary_env_spec(env: &oxo_flow_core::rule::EnvironmentSpec) -> String {
-    // Issue #1605: a priority/fallback spec is identified by its candidate
-    // order, not by the legacy first-declared backend.
-    let candidates = env.candidate_backends(None);
+pub(crate) fn primary_env_spec(
+    env: &oxo_flow_core::rule::EnvironmentSpec,
+    operator_prefer: Option<&[String]>,
+) -> String {
+    // Issue #1605: a priority/fallback spec is identified by its effective
+    // candidate order under the operator preference, not by the legacy
+    // first-declared backend.
+    let candidates = env.candidate_backends(operator_prefer);
     if candidates.len() > 1 {
         return format!("candidates = [{}]", candidates.join(", "));
     }
@@ -274,7 +289,7 @@ pub(crate) fn backend_preflight_failures(
                         kind: kind.clone(),
                         message: message.clone(),
                         example_rule: rule_name.clone(),
-                        spec: primary_env_spec(env),
+                        spec: primary_env_spec(env, resolver.operator_prefer()),
                         count: 1,
                     });
                     msg_slot.insert((kind, message), out.len() - 1);
