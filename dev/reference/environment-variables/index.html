@@ -4311,6 +4311,18 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td>Sub-path the app is mounted under (same as <code>--base-path</code>)</td>
 </tr>
 <tr>
+<td><code>OXO_FLOW_OPEN_BROWSER</code></td>
+<td>No</td>
+<td>unset (off)</td>
+<td>Environment-variable form of <code>oxo-flow serve --open</code>: spawns a background task that waits 800 ms and opens <code>http://&lt;host&gt;:&lt;port&gt;&lt;base-path&gt;</code> in the default browser (<code>open</code> on macOS, <code>xdg-open</code> on Linux, <code>cmd /c start</code> on Windows), best-effort — a missing opener prints a note with the URL and never fails <code>serve</code>. Accepted values are exactly lowercase <code>true</code> and <code>false</code> (clap's bool parser rejects <code>1</code>, <code>yes</code>, <code>on</code>, uppercase, and empty values with exit 2); a command-line <code>--open</code> bypasses the variable. Used by desktop launchers that invoke <code>oxo-flow serve --open</code>; the standalone <code>oxo-flow-web</code> binary has no equivalent flag and does not read it. See <a href="../../commands/serve/"><code>serve</code></a></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CONFIG</code></td>
+<td>No</td>
+<td>unset (falls back to <code>./oxo-flow.web.toml</code>, then <code>~/.config/oxo-flow/web.toml</code>)</td>
+<td>Path to the platform config TOML file. Candidate lookup order: this variable, then <code>oxo-flow.web.toml</code> in the process working directory, then <code>~/.config/oxo-flow/web.toml</code> (<code>$HOME</code>); candidates are tried in order, unreadable paths are skipped, and a parse error in the first readable file warns and leaves the platform config unloaded (no fall-through to later candidates). Supplies the lowest-precedence layer for <code>oxo-flow serve</code> and <code>oxo-flow-web</code> server settings (<code>[server]</code>: <code>mode</code>, <code>host</code>, <code>port</code>, <code>base_path</code>; CLI flag &gt; env var where an env binding exists &gt; file &gt; built-in default — the standalone <code>oxo-flow-web</code> binary binds no env var to <code>--base-path</code>, while <code>oxo-flow serve</code> reads <code>OXO_FLOW_BASE_PATH</code>), <code>[ai]</code> defaults (env registry init &gt; DB settings &gt; file; secrets stay in env vars via <code>api_key_env</code>), and <code>[[clusters]]</code> SSH definitions imported idempotently into the DB at startup (existing DB rows win). Unknown fields are rejected loudly. See <a href="../../how-to/deploy-modes/#platform-configuration">Platform Configuration</a></td>
+</tr>
+<tr>
 <td><code>OXO_FLOW_ALLOWED_ORIGINS</code></td>
 <td>No</td>
 <td>localhost origins</td>
@@ -4429,6 +4441,12 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td>No</td>
 <td>—</td>
 <td>Path to built frontend dist directory. The web server also honors a bare <code>FRONTEND_DIR</code> as a legacy fallback (checked only when this variable is unset)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_LICENSE</code></td>
+<td>No</td>
+<td>unset (first existing of platform config dir, legacy <code>~/.config/oxo-flow/license.oxo.json</code>; else embedded academic license)</td>
+<td>Path to a signed license JSON file (<code>oxo-flow-license-v1</code>), verified offline with Ed25519 against the embedded Traitome public key. Discovery for <code>oxo_license</code> / <code>check_license()</code>: when this variable is set, its trimmed path is the only external candidate read, even if it is missing or invalid (no fall-through to the default locations); when it is unset, the first EXISTING candidate is chosen from the platform config dir (<code>~/Library/Application Support/io.traitome.oxo-flow/license.oxo.json</code> on macOS; <code>$XDG_CONFIG_HOME/oxo-flow</code> or <code>~/.config/oxo-flow</code> on Linux), then legacy <code>~/.config/oxo-flow/license.oxo.json</code>. Only the chosen file is verified — a read, parse, schema, or signature failure does NOT try the next location; <code>check_license()</code> falls back to the embedded academic license. Read by <code>oxo-flow license</code> when no path argument is given (an explicit <code>oxo-flow license &lt;path&gt;</code> verifies that file directly and ignores the variable); the web server's startup banner, <code>X-OxoFlow-License</code> header, and <code>GET /api/license</code> are static academic text that do not consult it. Informational only — no DRM, feature locks, or runtime enforcement. See <a href="../license/">License Model</a></td>
 </tr>
 <tr>
 <td><code>NO_COLOR</code></td>
@@ -4567,6 +4585,18 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td>No</td>
 <td><code>2</code></td>
 <td>Grace park rounds under Hold before the run aborts (#843); the abort message lists the exact count. Invalid or <code>0</code> values fall back to the default so a typo can never disable the abort</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code></td>
+<td>No</td>
+<td><code>600</code></td>
+<td>Threshold in seconds after which the local run scheduler checks a rule still marked <em>Running</em> with no live child process (issue #685). The watchdog ticks every 30 s (fixed). A positive integer; unparseable or <code>0</code> values fall back to the default silently — a typo can never disable the watchdog. A rule waiting in the resource pool is reported as a benign WARN; an unqueued rule logs an ERROR with state <code>dispatched-not-forked</code> on fires below the requeue threshold and state <code>requeued</code> on the escalation fire. Both queued WARN ticks and unqueued ERROR fires increment the same per-rule fire counter; the rule is requeued on the first unqueued tick where the shared count is at or above <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code> (queued ticks never escalate while the rule is queued, so a rule that accumulated queued ticks can requeue on its first ERROR fire). Local execution only (cluster-profile runs use the cluster drivers); the local web spawn allowlist forwards this variable so web-spawned CLI runs use the same threshold. See the Spawn watchdog note in <a href="../workflow-format/">Workflow Format</a></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code></td>
+<td>No</td>
+<td><code>6</code></td>
+<td>Shared per-rule fire count at which the local scheduler requeues an unqueued rule to Pending instead of leaving its lane wedged (issue #872). A positive integer; unparseable or <code>0</code> values fall back to the default — a typo can never disable the requeue. The counter increments on every tick past the threshold with no live child, whether the tick is a benign queued-pool WARN or an unqueued ERROR; a queued rule never escalates while queued, and requeues on the first unqueued tick where the count is at or above this value (N−1 queued WARN ticks past the threshold followed by one ERROR fire requeues immediately). At the defaults the first fire lands at 600 s and later fires every 30 s, so 6 fires is about 13 minutes; the counter resets when a live child is seen or the rule is requeued (no cumulative requeue cap). Requeueing kills any stuck process tree, aborts the never-forked spawn task, releases the pool reservation, clears the checkpoint running-set entry, and re-dispatches when the rule is ready again. Local execution only; the web spawn environment allowlist does not directly forward this variable and forwards it only when it is named in <code>OXO_FLOW_ENV_PASSTHROUGH</code> (otherwise web-spawned runs use the default). See the Spawn watchdog note in <a href="../workflow-format/">Workflow Format</a></td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_WEB_RLIMIT_CPU_SECS</code></td>

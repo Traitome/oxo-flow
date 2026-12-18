@@ -10744,20 +10744,26 @@ acquired its threads/memory yet — the report is a WARN pointing at
 the scheduler's own 60-second blockage lines, because a queued wait
 is benign and self-resolving. A rule that is <em>not</em> queued (has
 acquired resources, or is parked in environment setup) and still has
-no child process gets the <code>tracing::error!</code> report with the explicit
-dispatch state <code>dispatched-not-forked</code> — that is the genuine
-lost-wakeup signature. Both reports land in the run log
-as well as stderr. The watchdog re-arms: once a rule is past the
-threshold it is re-reported on every 30s tick, and each report carries
-a consecutive fire count. After <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code>
-consecutive ERROR fires (default 6 — about 13 minutes at the defaults:
-the first fire lands at the 600s threshold, subsequent fires land on
-every 30s tick), the stuck rule is requeued to <em>Pending</em> instead of
-wedging its lane forever: the engine kills any stuck process tree,
-aborts the never-forked spawn task, releases any pool reservation it
-holds, clears the checkpoint running-set entry, and re-dispatches the
-rule when it next becomes ready. If the wedge repeats,
-the engine keeps requeueing — the fire count restarts on each
+no child process gets the <code>tracing::error!</code> report — the genuine
+lost-wakeup signature — with the explicit dispatch state
+<code>dispatched-not-forked</code> on fires below the requeue threshold, and
+<code>state = "requeued"</code> on the escalation fire. Both reports land in the
+run log as well as stderr. The watchdog re-arms: once a rule is past
+the threshold it is re-reported on every 30s tick, and each report
+carries the per-rule fire count (reset when a live child is seen or
+the rule is requeued). The counter is shared: queued WARN ticks and
+unqueued ERROR fires both increment it, so a rule that waited in the
+pool for several ticks past the threshold can requeue on its first
+ERROR fire. Queued ticks never escalate while the rule remains queued;
+on the first unqueued tick where the shared count reaches or exceeds
+<code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code> (default 6 — about 13 minutes
+at the defaults: the first fire lands at the 600s threshold,
+subsequent fires land on every 30s tick), the stuck rule is requeued
+to <em>Pending</em> instead of wedging its lane forever: the engine kills any
+stuck process tree, aborts the never-forked spawn task, releases any
+pool reservation it holds, clears the checkpoint running-set entry,
+and re-dispatches the rule when it next becomes ready. If the wedge
+repeats, the engine keeps requeueing — the fire count resets on each
 requeue, so a permanently wedged rule cycles between Running and
 Pending rather than failing the run; there is currently no cumulative
 requeue cap. If the requeue itself cannot find the rule's spawn task

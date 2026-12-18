@@ -4527,6 +4527,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#deep-check-findings-d001d006" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deep check findings (D001–D006)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#scientific-preflight-advisories-sci-" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5606,6 +5617,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#deep-check-findings-d001d006" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deep check findings (D001–D006)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#scientific-preflight-advisories-sci-" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6411,6 +6433,52 @@ it reaches users only through the lint pass.</p>
 have their errors fed back to the model for correction
 (<a href="../../commands/ai/">AI CLI</a>); deterministic repairs for purely mechanical
 classes run first, before any model round is spent.</p>
+<h3 id="deep-check-findings-d001d006">Deep check findings (<code>D001</code>–<code>D006</code>)<a class="headerlink" href="#deep-check-findings-d001d006" title="Permanent link">#</a></h3>
+<p>Emitted by <code>oxo-flow test --deep</code> (not by <code>validate</code> or <code>lint</code>). Each code's
+check and rationale are documented in the
+<a href="../../commands/test/#check-categories">test command reference</a>; <code>D001</code> is
+the only error-severity deep check, the rest are warnings.</p>
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Severity</th>
+<th>Check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D001</code></a></td>
+<td>error</td>
+<td>Script file exists (<code>script =</code> first token, plain interpreter invocations like <code>Rscript scripts/x.R</code>, explicit-path commands)</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D002</code></a></td>
+<td>warning</td>
+<td>Environment definition exists (conda/mamba YAML, venv directory, <code>venv_requirements</code>, <code>pixi.toml</code>)</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D003</code></a></td>
+<td>warning</td>
+<td>System-backend binaries are in <code>PATH</code></td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D004</code></a></td>
+<td>warning</td>
+<td>Reference data exists (path-like <code>[config]</code> values used in commands, <code>reference_dir</code>-derived tool indexes, <code>[[references]]</code> outputs)</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D005</code></a></td>
+<td>warning</td>
+<td>Biological header contract matches <code>[rules.types]</code> annotations</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D006</code></a></td>
+<td>warning</td>
+<td>A <code>[[reference_db]]</code> entry's declared <code>checksum</code> matches the reference file on disk</td>
+</tr>
+</tbody>
+</table>
 <h3 id="scientific-preflight-advisories-sci-">Scientific preflight advisories (<code>SCI-*</code>)<a class="headerlink" href="#scientific-preflight-advisories-sci-" title="Permanent link">#</a></h3>
 <p>The <code>SCI-*</code> scientific-preflight catalog is enumerated by
 <code>oxo-flow diagnostics list scientific</code>. Its advisory subset
