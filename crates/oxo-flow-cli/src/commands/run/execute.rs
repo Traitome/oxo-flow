@@ -53,6 +53,16 @@ pub(crate) async fn dispatch_cluster_if_routed(
         return Ok(false);
     };
 
+    // Issue #1631: resolve a relative --workdir once on the submit host so
+    // the plan's `cd` guard, the scheduler's working-directory directive,
+    // the run directory and the checkpoint record all name the same
+    // absolute path. The scheduler interprets its directive on the execute
+    // node, where a relative path would mean somewhere else entirely. Same
+    // helper as the plan builder: canonical when the directory exists (so a
+    // symlinked workdir resolves to the real path), lexical otherwise (the
+    // cluster run directory creation happens later and must not fail here).
+    let cluster_workdir = oxo_flow_core::backend::cluster::absolute_workdir(workdir_actual);
+
     // The remote wrapper accepts a fixed flag surface; warn ONLY for the
     // flags the user actually passed (a blanket banner on every cluster
     // run was noise). ClusterRunArgs deliberately does not carry these —
@@ -99,7 +109,7 @@ pub(crate) async fn dispatch_cluster_if_routed(
             order,
             checkpoint,
             checkpoint_path,
-            workdir: workdir_actual,
+            workdir: &cluster_workdir,
             workflow_dir,
             skip_ref_build,
             wildcard_values,

@@ -1000,15 +1000,31 @@ pub fn status_report(
 
 /// Absolute form of `path`, best effort. The scheduler resolves the
 /// working-directory directive on the EXEC node, where a relative path
-/// would mean somewhere else entirely.
-fn absolute_workdir(path: &Path) -> PathBuf {
+/// would mean somewhere else entirely; the plan builder uses the same
+/// helper for the folded `cd '<workdir>'` guard (issue #1631) so the two
+/// always agree. A non-existent workdir falls back lexically instead of
+/// failing (the run directory may be created after the plan is built).
+pub fn absolute_workdir(path: &Path) -> PathBuf {
     if let Ok(resolved) = std::fs::canonicalize(path) {
         return resolved;
     }
-    if path.is_absolute() {
+    let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
+    };
+    // Drop `.` segments from a lexical fallback (`./run` or `.`) without
+    // collapsing `..` (which must keep the shell's symlink-aware meaning).
+    let mut cleaned = PathBuf::with_capacity(absolute.as_os_str().len());
+    for component in absolute.components() {
+        if !matches!(component, std::path::Component::CurDir) {
+            cleaned.push(component);
+        }
+    }
+    if cleaned.as_os_str().is_empty() {
+        absolute
+    } else {
+        cleaned
     }
 }
 

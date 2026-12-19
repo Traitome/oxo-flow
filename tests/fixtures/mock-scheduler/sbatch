@@ -14,11 +14,33 @@ while [ $# -gt 0 ]; do
     *) script="$1"; shift;;
   esac
 done
+# sbatch reads the script relative to the submitter's cwd; resolve it before
+# honoring --chdir inside the job.
+case "$script" in
+  /*) ;;
+  *) script="$(pwd)/$script" ;;
+esac
 id=$(find "$dir/jobs" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
 id=$((id + 1))
 mkdir -p "$dir/jobs/$id"
 echo "PENDING" > "$dir/jobs/$id/state"
 cp "$script" "$dir/jobs/$id/job.sh"
+# Real SLURM enters the directory pinned by `#SBATCH --chdir='...'` before
+# running the script body (issue #1631). Mirror that here so a relative `cd`
+# guard inside the job body cannot succeed only because the mock happened to
+# run in the submitter's cwd. The directive single-quote escape is `'\''`.
+chdir_dir=$(sed -n "s/^#SBATCH --chdir='\(.*\)'$/\1/p" "$script" 2>/dev/null | head -n 1)
+chdir_dir=${chdir_dir//\'\\\'\'/\'}
+run_job_script() {
+  # $1 = script path, $2 = stdout log, $3 = stderr log
+  if [ -n "$chdir_dir" ]; then
+    cd "$chdir_dir" || {
+      echo "mock sbatch: cannot chdir to '$chdir_dir'" > "$3"
+      return 1
+    }
+  fi
+  bash "$1" > "$2" 2> "$3"
+}
 # Array support (issue #74 phase 3): a script carrying
 # `#SBATCH --array=1-N` (or #PBS -J / #$ -t) fans out into element dirs
 # `<id>_<i>`; each element runs the script with its task-index variable.
@@ -35,7 +57,8 @@ if [ -n "$array" ]; then
       set +e
       echo "RUNNING" > "$dir/jobs/${id}_${i}/state"
       echo $$ > "$dir/jobs/${id}_${i}/pid"
-      SLURM_ARRAY_TASK_ID=$i SGE_TASK_ID=$i PBS_ARRAY_INDEX=$i LSB_JOBINDEX=$i         bash "$script" > "$dir/jobs/${id}_${i}/stdout.log" 2> "$dir/jobs/${id}_${i}/stderr.log"
+      export SLURM_ARRAY_TASK_ID="$i" SGE_TASK_ID="$i" PBS_ARRAY_INDEX="$i" LSB_JOBINDEX="$i"
+      run_job_script "$script" "$dir/jobs/${id}_${i}/stdout.log" "$dir/jobs/${id}_${i}/stderr.log"
       code=$?
       # A cancel issued while the job runs is authoritative (scancel writes
       # CANCELLED): a late process exit must not overwrite it, or a driver
@@ -68,7 +91,7 @@ fi
   set +e
   echo "RUNNING" > "$dir/jobs/$id/state"
   echo $$ > "$dir/jobs/$id/pid"
-  bash "$script" > "$dir/jobs/$id/stdout.log" 2> "$dir/jobs/$id/stderr.log"
+  run_job_script "$script" "$dir/jobs/$id/stdout.log" "$dir/jobs/$id/stderr.log"
   code=$?
   # See the array branch above: a CANCELLED verdict is final.
   if [ "$(cat "$dir/jobs/$id/state" 2>/dev/null)" != "CANCELLED" ]; then
