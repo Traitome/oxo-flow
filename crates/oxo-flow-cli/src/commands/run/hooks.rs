@@ -171,6 +171,11 @@ pub(crate) struct RunJsonSummary {
     /// gate fired. Left unset on every other run so those `--json` documents
     /// stay byte-identical to a run without `[resource_budget] max_cost`.
     cost_budget: Option<serde_json::Value>,
+    /// Expansion warnings (issue #1625: plan-time and runtime
+    /// `output_pattern` W047) — emitted as the additive `plan_warnings` key
+    /// only when non-empty, so an unaffected run keeps its exact prior JSON
+    /// bytes.
+    plan_warnings: Vec<oxo_flow_core::config::PlanWarning>,
     emitted: bool,
 }
 
@@ -184,8 +189,17 @@ impl RunJsonSummary {
             workflow: workflow.unwrap_or_else(|| Path::new("")).to_path_buf(),
             repair: None,
             cost_budget: None,
+            plan_warnings: Vec::new(),
             emitted: false,
         }
+    }
+
+    /// Replace the expansion warnings (issue #1625). Called after
+    /// `expand_wildcards`, after checkpoint re-entry replay and runtime
+    /// `output_pattern` discovery (both can add W047), and before terminal
+    /// emission; an empty list removes the JSON key.
+    pub(crate) fn set_plan_warnings(&mut self, warnings: Vec<oxo_flow_core::config::PlanWarning>) {
+        self.plan_warnings = warnings;
     }
 
     /// Point the summary at the resolved workflow file.
@@ -241,6 +255,14 @@ impl RunJsonSummary {
             && let Some(obj) = output.as_object_mut()
         {
             obj.insert("cost_budget".to_string(), detail);
+        }
+        // Issue #1625: plan-time `when` warnings (W047), additive and
+        // present only when non-empty so unaffected runs stay byte-identical.
+        if !self.plan_warnings.is_empty()
+            && let Ok(value) = serde_json::to_value(&self.plan_warnings)
+            && let Some(obj) = output.as_object_mut()
+        {
+            obj.insert("plan_warnings".to_string(), value);
         }
         match serde_json::to_string_pretty(&output) {
             Ok(json) => println!("{}", json),

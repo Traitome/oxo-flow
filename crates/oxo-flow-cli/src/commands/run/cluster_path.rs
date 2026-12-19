@@ -62,7 +62,18 @@ pub(crate) async fn dispatch_cluster_run(
         args.tmp_dir,
     )
     .await?;
-    let summary = run_on_cluster(cluster_profile, args).await?;
+    // Issue #1625: runtime `output_pattern` discovery mutates the shared
+    // config and can add W047 warnings; keep the Arc so the terminal
+    // `--json` summary reflects them after the driver returns (including on
+    // an error path).
+    let shared_config = args.shared_config.clone();
+    let cluster_result = run_on_cluster(cluster_profile, args).await;
+    let plan_warnings = match shared_config.lock() {
+        Ok(guard) => guard.plan_warnings.clone(),
+        Err(poisoned) => poisoned.into_inner().plan_warnings.clone(),
+    };
+    json_summary.set_plan_warnings(plan_warnings);
+    let summary = cluster_result?;
     // #1400: a run the cluster cost gate HALTED reports its own observable
     // outcome (`cost_budget_exceeded`) with the structured detail, instead of
     // folding into the generic `failed` status. Review F2/F3: a run that

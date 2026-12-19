@@ -67,6 +67,16 @@ fn effective_rule_environment(
 /// Environment variable that overrides the execution-time placeholder gate.
 pub const STRICT_PLACEHOLDERS_ENV: &str = "OXO_FLOW_STRICT_PLACEHOLDERS";
 
+/// One concrete instance output path plus the template rule that declares
+/// it (issue #1625 review). Pending-output detection and W047 producer
+/// attribution use these concrete paths — never unexpanded templates whose
+/// wildcard placeholders would match non-instantiated names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConcreteOutput {
+    pub(crate) rule: String,
+    pub(crate) path: String,
+}
+
 /// Which fan-out branch `expand_wildcards` takes for a rule (issue #1078
 /// F1). Shared with lint W041 so the binding model cannot drift from the
 /// engine.
@@ -1218,29 +1228,75 @@ impl WorkflowConfig {
                     .or_insert_with(|| toml::Value::String(v.clone()));
             }
         }
-        // Every rule output of this run is pending at plan time: an existing
-        // file at one of those paths is a previous run's leftover that the
-        // producer will overwrite, so its stale value must not decide the
-        // gate here (issue #282 review). The verdict is deferred (true) and
-        // re-checked at execution time.
-        let pending_outputs: Vec<String> = self
-            .rules
-            .iter()
-            .flat_map(|r| {
-                let mut outs = r.output.to_vec();
-                if let Some(p) = &r.output_pattern {
-                    outs.push(p.clone());
-                }
-                outs
-            })
-            .collect();
+        // Pending outputs only affect runtime READERS (issue #282 review);
+        // a condition with none evaluates identically without building the
+        // pending set (issue #1625 review performance).
+        let empty_wildcards = std::collections::HashMap::new();
+        if !crate::executor::process::condition_has_runtime_reader_atom(condition) {
+            return !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+                condition,
+                &config_values,
+                &empty_wildcards,
+                self.base_dir(),
+            );
+        }
+        // Concrete instantiated outputs of this run are pending at plan
+        // time: an existing file at one of them is a previous run's stale
+        // leftover the producer will overwrite, so its value must not decide
+        // the gate here (issue #282 review). Raw wildcard templates are
+        // deliberately not included (issue #1625 review). The verdict is
+        // deferred (true) and re-checked at execution time.
+        let pending_outputs = self.pending_when_outputs();
         !crate::executor::process::evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
             condition,
             &config_values,
-            &std::collections::HashMap::new(),
+            &empty_wildcards,
             self.base_dir(),
             &pending_outputs,
         )
+    }
+
+    /// Concrete declared outputs of the CURRENT rule vector (instantiated
+    /// rules after expansion; raw rules before expansion) with config vars
+    /// resolved. Paths still carrying an unexpanded placeholder are omitted:
+    /// they were never instantiated, and feeding them to the pattern matcher
+    /// as templates would falsely match unrelated names (issue #1625 review).
+    pub(crate) fn concrete_rule_outputs(&self) -> Vec<ConcreteOutput> {
+        let mut outputs = Vec::new();
+        for rule in &self.rules {
+            for output in rule.output.to_vec() {
+                let expanded = expand_config_vars_in_path(&output, &self.config);
+                if expanded.contains('{') {
+                    continue;
+                }
+                outputs.push(ConcreteOutput {
+                    rule: rule.name.clone(),
+                    path: expanded,
+                });
+            }
+            if let Some(pattern) = &rule.output_pattern {
+                let expanded = expand_config_vars_in_path(pattern, &self.config);
+                if !expanded.contains('{') {
+                    outputs.push(ConcreteOutput {
+                        rule: rule.name.clone(),
+                        path: expanded,
+                    });
+                }
+            }
+        }
+        outputs
+    }
+
+    /// Concrete pending output paths for the rule-level `when` gate
+    /// (`when_condition_false`): stale files at these paths are previous-run
+    /// leftovers the current instantiated rule will overwrite. Wildcard
+    /// templates from `rule_templates` are deliberately NOT included — they
+    /// would match non-instantiated names (issue #1625 review).
+    pub(crate) fn pending_when_outputs(&self) -> Vec<String> {
+        self.concrete_rule_outputs()
+            .into_iter()
+            .map(|output| output.path)
+            .collect()
     }
 
     /// Whether the rule's `scatter` fans out over zero values (issue #616):

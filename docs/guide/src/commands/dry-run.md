@@ -274,6 +274,50 @@ and the actual run stay identical. See
 [`run`](run.md#temporary-rules-temporary-true) for the execution-side
 semantics.
 
+### Plan-time `when` warnings (`plan_warnings`, W047)
+
+Per-instance `when` conditions (`wildcard.<key>` / `{meta.<column>}`) are
+decided at plan time. When such an instance is dropped because its condition
+depends on a runtime file atom that is not available yet — most commonly
+`file_exists('results/reference/.long_contig.flag')` for a flag a producer
+rule writes during the run — dry-run prints a **W047** warning naming the
+rule, the `wildcard.*` and `{meta.*}` context/values, authored condition,
+expanded concrete missing path(s), and the rule declaring a matching output
+when one exists:
+
+```console
+WARN [W047] when dropped wildcard-gated instance of rule 'gatk_long' at plan time
+(wildcard.input_type="bam"): runtime file path(s) not yet available:
+'results/reference/.long_contig.flag' (declared output of rule(s):
+resolve_long_contig_mode); condition: `wildcard.input_type == 'bam' &&
+file_exists('results/reference/.long_contig.flag')`. …
+```
+
+The warning is additive and appears under the top-level `"plan_warnings"`
+array in `--json` (omitted when empty). The instance is still not in the
+plan — pre-create an ordinary positive missing path before planning, arrange
+inputs so it exists, or replace the runtime file atom with plan-time values
+(`config.*`, `wildcard.*`, `{meta.*}`). Only positively-polarity,
+non-pending missing targets are offered for pre-creation; a missing target
+under `!file_exists(...)` is already satisfied and omitted. Runtime-reader
+paths are expanded (`counts/S1.txt`, not `counts/{sample}.txt`) and matched
+for `produced_by` against concrete instantiated instance outputs, never raw
+templates (so `out/summary.txt` is not pending for producer
+`out/{sample}.txt` with only `S1`). Stale pending outputs — including under
+a negated runtime reader such as `!(wc_lines('counts.txt') > 100)` — warn
+with pending-output wording ("pending output path(s) not yet regenerated")
+and do not offer pre-create/`touch` remediation because a producer
+regenerates them. Rule-level pending detection uses concrete outputs too.
+Ordinary plan-time pruning (non-matching wildcard, config flag, a present
+`file_exists` target, or a non-instantiated name matching a template) stays
+silent. The tracing W047 line may also be printed once by other commands
+that expand wildcards (`validate`, `lint`, `touch`, `dry-run --samples`),
+deduplicated per process and capped at 100 distinct warnings per expansion;
+a non-wildcard rule-level `when` is not filtered at plan time and never
+emits W047. Runtime `output_pattern` consumer warnings are runtime-phase and
+appear in `run --json`. See
+[Conditional rules](../how-to/conditional-rules.md).
+
 ### Orphaned `sample_pattern` completions
 
 A [`sample_pattern`](../reference/workflow-format.md) discovery domain is

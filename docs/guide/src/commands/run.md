@@ -139,6 +139,29 @@ is the normal `"completed"` — the rerun finished the workflow with zero
 failures — with the counters describing the final state (failed `0`, blocked
 `0`); `repair` is what distinguishes a verified-repair run from a clean pass.
 
+Per-instance `when` warnings (currently **W047**: a `wildcard.<key>` /
+`{meta.<column>}` gated instance dropped because a runtime file atom is not
+available when the gate is evaluated) are additive under the `plan_warnings`
+array — present only when non-empty, so an unaffected run keeps byte-identical
+JSON. The same warning is printed on stderr with the rule, `wildcard.*` and
+`{meta.*}` context/values, condition, expanded concrete missing path(s),
+producer attribution, and the workaround. Only positively-polarity,
+non-pending missing targets are offered for pre-creation (a missing target
+under `!file_exists(...)` is already satisfied and omitted). Pending outputs
+and `produced_by` use concrete instantiated instance outputs, not raw
+templates; stale pending outputs — including under a negated runtime reader
+such as `!(wc_lines('counts.txt') > 100)` — emit pending-output wording and
+no pre-create/`touch` remediation. A runtime `output_pattern` consumer
+dropped during mid-run instantiation records the same warning with
+runtime-phase wording (`during runtime output_pattern instantiation`) and is
+included in the terminal `run --json` document; repeated expansions dedupe
+identical warnings and each expansion keeps at most 100 distinct warnings.
+Other commands that expand wildcards (`validate`, `lint`, `touch`,
+`dry-run --samples`) may print the tracing W047 line once per process. A
+non-wildcard rule-level `when` is evaluated at execution time, not filtered
+from the plan, and never emits W047. See
+[Conditional rules](../how-to/conditional-rules.md).
+
 ### Quick reference
 
 Common flags at a glance — every flag is documented in the

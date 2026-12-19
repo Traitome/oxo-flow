@@ -1063,6 +1063,12 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
         );
     }
 
+    // Issue #1625: runtime output_pattern instantiation can add W047
+    // plan_warnings after the last scheduler-loop refresh; make the terminal
+    // document reflect the final config on completion and failure alike.
+    ctx.json_summary
+        .set_plan_warnings(ctx.config.plan_warnings.clone());
+
     // JSON output mode (issue #142 H6): the summary is emitted on EVERY
     // path — completed, failed, and aborted — so `--json` consumers can
     // rely on the document regardless of how the run ended.
