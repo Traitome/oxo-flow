@@ -139,6 +139,15 @@ is the normal `"completed"` — the rerun finished the workflow with zero
 failures — with the counters describing the final state (failed `0`, blocked
 `0`); `repair` is what distinguishes a verified-repair run from a clean pass.
 
+Plan-time per-instance `when` warnings (currently **W047**: a
+`wildcard.<key>` / `{meta.<column>}` gated instance dropped because a runtime
+`file_exists` flag is not available at plan time) are additive under the
+`plan_warnings` array — present only when non-empty, so an unaffected run
+keeps byte-identical JSON. The same warning is printed on stderr with the
+rule, wildcard context, condition, missing path(s), and the pre-create /
+arrange-inputs workaround. See
+[Conditional rules](../how-to/conditional-rules.md).
+
 ### Quick reference
 
 Common flags at a glance — every flag is documented in the

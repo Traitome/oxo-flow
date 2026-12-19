@@ -2659,6 +2659,43 @@ pub struct ResourceGroupConfig {
     pub wait: WaitPolicy,
 }
 
+/// A plan-time warning recorded while expanding per-instance `when` gates
+/// (issue #1625).
+///
+/// Currently only `W047`: a `wildcard.<key>` / `{meta.<column>}` gated
+/// instance was dropped at plan time because its condition references a
+/// runtime file atom (`file_exists(...)`, or a data-reading function whose
+/// stale previous-run output is being regenerated) that cannot be decided
+/// until the run executes. The instance never enters the DAG, so a producer
+/// writing the flag later cannot schedule it — the warning makes the
+/// silent drop visible in `dry-run`/`run` (stderr via `tracing::warn!` plus
+/// the additive `plan_warnings` JSON key).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanWarning {
+    /// Stable diagnostic code (`W047`).
+    pub code: String,
+    /// Rule name the dropped instance came from (template name for a
+    /// fanned-out rule).
+    pub rule: String,
+    /// Per-instance `wildcard.<key>` bindings referenced by the condition
+    /// (`<unbound>` for a key with no binding in this combo).
+    pub wildcard_context: BTreeMap<String, String>,
+    /// The authored `when` condition.
+    pub condition: String,
+    /// Runtime file path(s) that could not be decided at plan time.
+    pub missing_paths: Vec<String>,
+    /// Rules declaring a matching output for the missing path(s), sorted;
+    /// empty when no rule declares the file as an output (a dynamic
+    /// side-effect flag).
+    pub produced_by: Vec<String>,
+    /// Human-readable warning message (also emitted via `tracing::warn!`),
+    /// naming the rule, wildcard context, condition, missing path(s), and
+    /// the pre-create/arrange-inputs workaround.
+    pub message: String,
+    /// Concrete remediation.
+    pub suggestion: String,
+}
+
 /// Complete workflow configuration parsed from an `.oxoflow` file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowConfig {
@@ -2945,6 +2982,18 @@ pub struct WorkflowConfig {
     /// Never serialized — user TOML cannot set it.
     #[serde(skip)]
     pub when_skipped_outputs: std::collections::HashSet<String>,
+
+    /// Plan-time warnings from per-instance `when` expansion (issue #1625).
+    ///
+    /// Populated by [`WorkflowConfig::expand_wildcards`] (and the runtime
+    /// `output_pattern` consumer projection) when a wildcard/meta-gated
+    /// instance is dropped because a runtime file atom could not decide at
+    /// plan time — currently `W047`, recorded as [`PlanWarning`] and
+    /// surfaced by `dry-run`/`run` (stderr and the additive
+    /// `plan_warnings` JSON key). Cleared and rebuilt on every expansion.
+    /// Never serialized into TOML.
+    #[serde(skip)]
+    pub plan_warnings: Vec<PlanWarning>,
 
     /// Instance → template rule name for every fan-out expansion (issue #74
     /// phase 3): the cluster driver groups instances into job arrays by

@@ -376,6 +376,10 @@ async fn run_command_inner(
         &samples_filter,
         cli_args,
     )?;
+    // Issue #1625: expansion warnings (W047) are part of the `--json`
+    // summary from the first expansion onward, so an abort before execution
+    // still carries them.
+    json_summary.set_plan_warnings(config.plan_warnings.clone());
 
     let (lock_enforcement_active, mut verified_lock) =
         verify_lock_gate(&workflow, &config, locked, &mut json_summary)?;
@@ -547,6 +551,11 @@ async fn run_command_inner(
         &mut force_rules,
     )
     .await?;
+
+    // Re-entry replay (and output_pattern consumer instantiation) can
+    // re-expand the config and rebuild the per-instance `when` warnings
+    // (issue #1625); refresh the summary with the final set.
+    json_summary.set_plan_warnings(config.plan_warnings.clone());
 
     let RunProgress {
         progress,

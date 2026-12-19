@@ -1188,6 +1188,14 @@ async fn dry_run_command_inner(
                     .collect(),
             );
         }
+        // Issue #1625: plan-time `when` warnings from wildcard expansion
+        // (W047 — a per-instance gate dropped because a runtime file atom
+        // such as `file_exists` cannot be decided until the run).
+        // Additive and present only when non-empty, so an unaffected
+        // workflow keeps its exact prior bytes.
+        if !config.plan_warnings.is_empty() {
+            output["plan_warnings"] = serde_json::to_value(&config.plan_warnings)?;
+        }
         println!("{}", serde_json::to_string_pretty(&output)?);
         *json_written = true;
     }

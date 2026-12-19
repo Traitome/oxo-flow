@@ -1910,6 +1910,95 @@ fn runtime_when_defers_on_pending_outputs_even_if_file_exists() {
 }
 
 #[test]
+fn plan_time_runtime_dependencies_explain_missing_flag_drops() {
+    // Issue #1625: the warning probe reports the runtime file path only
+    // when the plan-time drop actually depended on an undecidable runtime
+    // atom. Baked per-instance conditions stand in for expansion output.
+    use super::process::plan_time_runtime_file_dependencies;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = HashMap::new();
+    let empty = HashMap::new();
+
+    // Missing `file_exists` target: decided false at plan time, undecided
+    // when the target is treated as a future producer output.
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "'bam' == 'bam' && file_exists('results/reference/.long_contig.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        Some(vec!["results/reference/.long_contig.flag".to_string()])
+    );
+    // A non-matching wildcard already closes the gate — the missing file
+    // is not the cause, so no warning.
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "'fastq' == 'bam' && file_exists('results/reference/.long_contig.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        None
+    );
+    // A plan-time true condition never dropped the instance.
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "!file_exists('results/reference/.long_contig.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        None
+    );
+    // Pre-creating the flag makes the gate decided (kept instance).
+    let flag = dir.path().join("results/reference/.long_contig.flag");
+    std::fs::create_dir_all(flag.parent().unwrap()).unwrap();
+    std::fs::write(&flag, b"").unwrap();
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "'bam' == 'bam' && file_exists('results/reference/.long_contig.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        None
+    );
+
+    // Stale previous-run output read by a runtime reader: pending match
+    // defers and is reported; the same file with no pending match stays an
+    // ordinary decided drop.
+    let count_file = dir.path().join("counts.txt");
+    std::fs::write(&count_file, "a\nb\n").unwrap();
+    let abs = count_file.display().to_string();
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            &format!("'bam' == 'bam' && wc_lines('{abs}') == 99"),
+            &config,
+            &empty,
+            None,
+            std::slice::from_ref(&abs),
+        ),
+        Some(vec![abs.clone()])
+    );
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            &format!("'bam' == 'bam' && wc_lines('{abs}') == 99"),
+            &config,
+            &empty,
+            None,
+            &[],
+        ),
+        None
+    );
+}
+
+#[test]
 fn evaluate_condition_literal_comparisons_compare_for_real() {
     use super::process::evaluate_condition_with_wildcards;
 

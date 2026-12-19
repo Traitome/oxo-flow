@@ -33,6 +33,30 @@ pub(crate) enum SplitNResolution {
     },
 }
 
+/// Outcome of the per-instance `when` gate for one expansion combo
+/// (issue #1625). A `Drop` with non-empty `runtime_paths` means the gate
+/// closed only because a runtime file atom was undecidable at plan time —
+/// the caller records `W047` alongside the skipped outputs.
+enum InstanceWhenDecision {
+    /// Instance survives; `baked` is the per-instance `when` for the kept
+    /// rule (only when the authored condition carried `wildcard.` /
+    /// `{meta.`), ready to hand to the execution-time re-check.
+    Keep { baked: Option<String> },
+    /// Instance is dropped at plan time.
+    Drop { runtime_paths: Vec<String> },
+}
+
+/// Record a plan warning once (deduped by content) and emit its human
+/// `tracing::warn!` line. Free function so expansion loops can pass
+/// `&mut self.plan_warnings` while iterating `&self.rules`.
+fn emit_plan_warning(warnings: &mut Vec<PlanWarning>, warning: PlanWarning) {
+    if warnings.contains(&warning) {
+        return;
+    }
+    tracing::warn!("{}", warning.message);
+    warnings.push(warning);
+}
+
 impl WorkflowConfig {
     /// Expand rules that contain pair or group wildcards into concrete instances.
     ///
@@ -261,21 +285,171 @@ impl WorkflowConfig {
         combo: &crate::wildcard::WildcardValues,
         config_values: &HashMap<String, toml::Value>,
     ) -> bool {
+        matches!(
+            self.instance_when_decision(rule, combo, config_values, &[]),
+            InstanceWhenDecision::Keep { .. }
+        )
+    }
+
+    /// Per-instance `when` decision for one expansion combo (issue #1625).
+    ///
+    /// `Drop` carries `runtime_paths`: when the plan-time verdict is
+    /// decided false only because a runtime file atom cannot be evaluated
+    /// yet (a missing `file_exists` target, or a stale pending output read
+    /// by a runtime reader), the probe returns those paths so the caller
+    /// can emit `W047`. An ordinary plan-time prune (wildcard/config
+    /// mismatch, or a present `file_exists` target) yields an empty list.
+    fn instance_when_decision(
+        &self,
+        rule: &Rule,
+        combo: &crate::wildcard::WildcardValues,
+        config_values: &HashMap<String, toml::Value>,
+        pending_outputs: &[String],
+    ) -> InstanceWhenDecision {
         let Some(when) = rule.when.as_deref() else {
-            return true;
+            return InstanceWhenDecision::Keep { baked: None };
         };
         if !(when.contains("wildcard.") || when.contains("{meta.")) {
-            return true;
+            return InstanceWhenDecision::Keep { baked: None };
         }
         let combo_values = Self::expansion_when_context(combo);
         let baked = Self::bake_wildcard_when(when, combo);
         let baked = Self::bake_meta_when(&baked, &self.metadata, combo);
-        crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+        if crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
             &baked,
             config_values,
             &combo_values,
             self.base_dir.as_deref(),
+        ) {
+            return InstanceWhenDecision::Keep { baked: Some(baked) };
+        }
+        let runtime_paths = crate::executor::process::plan_time_runtime_file_dependencies(
+            &baked,
+            config_values,
+            &combo_values,
+            self.base_dir.as_deref(),
+            pending_outputs,
         )
+        .unwrap_or_default();
+        InstanceWhenDecision::Drop { runtime_paths }
+    }
+
+    /// Rules that declare a matching output for `path` (config-expanded
+    /// output / `output_pattern` templates). Used by the `W047` message to
+    /// name the producer when one exists; empty for a dynamic side-effect
+    /// flag no rule declares.
+    fn when_path_producers(&self, path: &str) -> Vec<String> {
+        let source: &[Rule] = if self.rule_templates.is_empty() {
+            &self.rules
+        } else {
+            &self.rule_templates
+        };
+        let mut producers: Vec<String> = Vec::new();
+        for rule in source {
+            let mut candidates = rule.output.to_vec();
+            if let Some(pattern) = &rule.output_pattern {
+                candidates.push(pattern.clone());
+            }
+            for pattern in candidates {
+                let expanded = expand_config_vars_in_path(&pattern, &self.config);
+                if crate::executor::process::path_matches_output(path, &expanded)
+                    && !producers.contains(&rule.name)
+                {
+                    producers.push(rule.name.clone());
+                }
+            }
+        }
+        producers.sort();
+        producers
+    }
+
+    /// Build the `W047` [`PlanWarning`] for a dropped per-instance `when`
+    /// (issue #1625). `runtime_paths` are the runtime file atoms the probe
+    /// reported as unavailable at plan time.
+    fn build_instance_when_warning(
+        &self,
+        rule: &Rule,
+        combo: &crate::wildcard::WildcardValues,
+        runtime_paths: &[String],
+    ) -> PlanWarning {
+        let condition = rule.when.clone().unwrap_or_default();
+        let mut wildcard_context = std::collections::BTreeMap::new();
+        for cap in WHEN_WILDCARD_REF_RE.captures_iter(&condition) {
+            let Some(key) = cap.get(1).map(|m| m.as_str().to_string()) else {
+                continue;
+            };
+            if wildcard_context.contains_key(&key) {
+                continue;
+            }
+            let value = combo
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| "<unbound>".to_string());
+            wildcard_context.insert(key, value);
+        }
+        let context_display = if wildcard_context.is_empty() {
+            "no wildcard binding".to_string()
+        } else {
+            wildcard_context
+                .iter()
+                .map(|(key, value)| format!("wildcard.{key}={value:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut produced_by: Vec<String> = runtime_paths
+            .iter()
+            .flat_map(|path| self.when_path_producers(path))
+            .collect();
+        produced_by.sort();
+        produced_by.dedup();
+        let paths_display = runtime_paths
+            .iter()
+            .map(|path| format!("'{path}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let producer_note = if produced_by.is_empty() {
+            "no rule declares it as an output (a dynamic runtime flag)".to_string()
+        } else {
+            format!("declared output of rule(s): {}", produced_by.join(", "))
+        };
+        let first_path = runtime_paths
+            .first()
+            .map(String::as_str)
+            .unwrap_or("the flag file");
+        let message = format!(
+            "[W047] when dropped wildcard-gated instance of rule '{}' at plan time ({}): \
+             runtime file path(s) not yet available: {} ({}); condition: `{}`. The instance \
+             is not in the plan, so a producer writing the file later cannot re-admit it — \
+             pre-create '{}' before planning, arrange inputs so it exists at plan time, or \
+             replace the runtime file atom with a plan-time predicate (config.*, wildcard.*, \
+             {{meta.*}})",
+            rule.name, context_display, paths_display, producer_note, condition, first_path
+        );
+        let suggestion = format!(
+            "pre-create {} before planning/run (e.g. `touch {first_path}`), arrange the \
+             workflow/inputs so the file exists when the plan is built, or replace the runtime \
+             `file_exists(...)` term with plan-time values (`config.*`, `wildcard.*`, \
+             `{{meta.*}}`). A `file_exists` atom inside a per-instance (`wildcard.*`/`{{meta.*}}`) \
+             `when` is decided at plan time (issue #241/#1625); a flag produced during the run \
+             cannot re-admit a dropped instance",
+            paths_display
+        );
+        PlanWarning {
+            code: "W047".to_string(),
+            rule: rule.name.clone(),
+            wildcard_context,
+            condition,
+            missing_paths: runtime_paths.to_vec(),
+            produced_by,
+            message,
+            suggestion,
+        }
+    }
+
+    /// Record a plan warning once (deduped by content) and emit its human
+    /// `tracing::warn!` line.
+    fn emit_plan_warning(&mut self, warning: PlanWarning) {
+        emit_plan_warning(&mut self.plan_warnings, warning);
     }
 
     /// The wildcard names bound on EVERY instance this rule materializes
@@ -396,6 +570,8 @@ impl WorkflowConfig {
         self.expansion_pairs.clear();
         self.expansion_instance_combos.clear();
         self.when_skipped_outputs.clear();
+        // Issue #1625: plan warnings are rebuilt with the expansion.
+        self.plan_warnings.clear();
 
         // Environment field-level validation (the CLI run path does not
         // call per-rule `validate`): `gpus` requires a container backend.
@@ -542,6 +718,12 @@ impl WorkflowConfig {
         // gate rejects with advice ("declare a value source") that does
         // not fit the actual cause.
         let mut pair_orphan_rules: Vec<String> = Vec::new();
+
+        // Issue #1625: declared outputs/patterns of every rule, used by the
+        // per-instance `when` probe to recognize a previous run's stale
+        // output that this run's producer will overwrite (same pending set
+        // `when_condition_false` builds for the rule-level gate).
+        let when_pending_outputs = self.pending_when_outputs();
 
         for rule in &self.rules {
             if !rule.input_groups.is_empty() {
@@ -804,12 +986,24 @@ impl WorkflowConfig {
                         // the execution-time flow. The predicate is shared
                         // with the static binding model, so the two cannot
                         // disagree on which instances exist.
-                        if !self.instance_when_survives(rule, &combo, &config_values) {
+                        if let InstanceWhenDecision::Drop { runtime_paths } = self
+                            .instance_when_decision(
+                                rule,
+                                &combo,
+                                &config_values,
+                                &when_pending_outputs,
+                            )
+                        {
                             // The instance never enters the DAG (#882):
                             // record its would-be outputs so a consumer's
                             // `expand_inputs` does not bake dead literals.
                             let skipped = expand_rule_patterns(&rule.output, &combo);
                             self.when_skipped_outputs.extend(skipped.to_vec());
+                            if !runtime_paths.is_empty() {
+                                let warning =
+                                    self.build_instance_when_warning(rule, &combo, &runtime_paths);
+                                emit_plan_warning(&mut self.plan_warnings, warning);
+                            }
                             continue;
                         }
 
@@ -922,7 +1116,14 @@ impl WorkflowConfig {
                         // predicate bakes both namespaces before evaluation
                         // so the plan-time instance set matches the
                         // execution-time verdict.
-                        if !self.instance_when_survives(rule, &merged, &config_values) {
+                        if let InstanceWhenDecision::Drop { runtime_paths } = self
+                            .instance_when_decision(
+                                rule,
+                                &merged,
+                                &config_values,
+                                &when_pending_outputs,
+                            )
+                        {
                             // Instance skipped (#882) — record its
                             // would-be outputs for expand_inputs
                             // filtering (mirrors the pair branch, via
@@ -935,6 +1136,11 @@ impl WorkflowConfig {
                                 crate::rule::FilePatterns::Dir { path, .. } => vec![path],
                             };
                             self.when_skipped_outputs.extend(skipped);
+                            if !runtime_paths.is_empty() {
+                                let warning =
+                                    self.build_instance_when_warning(rule, &merged, &runtime_paths);
+                                emit_plan_warning(&mut self.plan_warnings, warning);
+                            }
                             continue;
                         }
 
@@ -1041,12 +1247,19 @@ impl WorkflowConfig {
                     // predicate bakes both namespaces before evaluation, so
                     // a raw `{meta.<col>}` token cannot leave phantom
                     // instances behind (plan/execution mismatch).
-                    if !self.instance_when_survives(rule, combo, &config_values) {
+                    if let InstanceWhenDecision::Drop { runtime_paths } = self
+                        .instance_when_decision(rule, combo, &config_values, &when_pending_outputs)
+                    {
                         // Instance skipped (#882) — record its would-be
                         // outputs for expand_inputs filtering (mirrors
                         // the pair branch).
                         let skipped = expand_rule_patterns(&rule.output, combo);
                         self.when_skipped_outputs.extend(skipped.to_vec());
+                        if !runtime_paths.is_empty() {
+                            let warning =
+                                self.build_instance_when_warning(rule, combo, &runtime_paths);
+                            emit_plan_warning(&mut self.plan_warnings, warning);
+                        }
                         continue;
                     }
 
@@ -3081,6 +3294,10 @@ impl WorkflowConfig {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        // Issue #1625: the same declared-output pending set the plan-time
+        // expansion branches use, so a deferred consumer's per-instance
+        // `when` gate emits W047 under identical rules.
+        let when_pending_outputs = self.pending_when_outputs();
         while let Some((consumer, producer)) = queue.pop_front() {
             let Some(producer) = producer else {
                 // Not attached to any producer (defensive): keep pending.
@@ -3181,18 +3398,13 @@ impl WorkflowConfig {
                     // combos never become instances; survivors carry the
                     // baked verdict for the execution-time re-check.
                     let mut baked_when = consumer.when.clone();
-                    if let Some(ref when) = consumer.when
-                        && (when.contains("wildcard.") || when.contains("{meta."))
-                    {
-                        let combo_values = Self::expansion_when_context(&merged);
-                        let baked = Self::bake_wildcard_when(when, &merged);
-                        let baked = Self::bake_meta_when(&baked, &self.metadata, &merged);
-                        if !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                            &baked,
-                            &config_values,
-                            &combo_values,
-                            self.base_dir.as_deref(),
-                        ) {
+                    match self.instance_when_decision(
+                        &consumer,
+                        &merged,
+                        &config_values,
+                        &when_pending_outputs,
+                    ) {
+                        InstanceWhenDecision::Drop { runtime_paths } => {
                             // Runtime veto records its would-be outputs
                             // (plan-time parity): the deferred consumer's
                             // expand_inputs drop filter reads this set, so a
@@ -3201,9 +3413,21 @@ impl WorkflowConfig {
                             // in the filter itself (issue #931).
                             let skipped = expand_rule_patterns(&consumer.output, &merged);
                             self.when_skipped_outputs.extend(skipped.to_vec());
+                            if !runtime_paths.is_empty() {
+                                let warning = self.build_instance_when_warning(
+                                    &consumer,
+                                    &merged,
+                                    &runtime_paths,
+                                );
+                                self.emit_plan_warning(warning);
+                            }
                             continue;
                         }
-                        baked_when = Some(baked);
+                        InstanceWhenDecision::Keep { baked } => {
+                            if let Some(baked) = baked {
+                                baked_when = Some(baked);
+                            }
+                        }
                     }
                     // Naming suffix from the EFFECTIVE bindings: a table
                     // carried by the producer combo names the instance with

@@ -141,6 +141,25 @@ Notes:
 - `{key}` placeholders inside `when` are not substituted — use the
   `wildcard.<key>` form.
 
+**Runtime file probes in per-instance conditions (`W047`).** A per-instance
+condition that mixes a `wildcard.<key>` (or `{meta.<column>}`) predicate with
+a runtime file probe such as `file_exists('results/reference/.long_contig.flag')`
+is still decided at DAG build time (the `wildcard.`/`{meta.}` rule). On a
+fresh workdir the flag a producer rule writes during the run does not exist
+yet, so the plan-time verdict is false and that instance never enters the
+plan. A later producer cannot re-admit a dropped instance — the
+complementary `!file_exists(...)` twin may be planned and then skip at
+runtime once the flag exists, leaving no output. `dry-run` and `run` therefore
+emit **W047** naming the rule, wildcard context/value, condition, missing
+path(s), and any producing rule; the same structured warning appears under
+`plan_warnings` in `--json`. Workarounds: pre-create the flag before
+planning (e.g. `touch results/reference/.long_contig.flag`), arrange inputs
+so it exists when the plan is built, or replace the runtime file term with a
+plan-time predicate (`config.*`, `wildcard.*`, `{meta.*}`). Ordinary
+plan-time pruning for a non-matching wildcard or config flag stays silent —
+W047 fires only when an undecidable runtime file atom actually caused the
+drop.
+
 ```toml
 [workflow]
 # samplesheet.csv: one row with Normal fastqs, one without

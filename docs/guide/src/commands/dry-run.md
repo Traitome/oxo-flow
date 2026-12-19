@@ -274,6 +274,32 @@ and the actual run stay identical. See
 [`run`](run.md#temporary-rules-temporary-true) for the execution-side
 semantics.
 
+### Plan-time `when` warnings (`plan_warnings`, W047)
+
+Per-instance `when` conditions (`wildcard.<key>` / `{meta.<column>}`) are
+decided at plan time. When such an instance is dropped because its condition
+depends on a runtime file atom that is not available yet — most commonly
+`file_exists('results/reference/.long_contig.flag')` for a flag a producer
+rule writes during the run — dry-run prints a **W047** warning naming the
+rule, wildcard context/value, authored condition, and missing path(s),
+including the rule declaring a matching output when one exists:
+
+```console
+WARN [W047] when dropped wildcard-gated instance of rule 'gatk_long' at plan time
+(wildcard.input_type="bam"): runtime file path(s) not yet available:
+'results/reference/.long_contig.flag' (declared output of rule(s):
+resolve_long_contig_mode); condition: `wildcard.input_type == 'bam' &&
+file_exists('results/reference/.long_contig.flag')`. …
+```
+
+The warning is additive and appears under the top-level `"plan_warnings"`
+array in `--json` (omitted when empty). The instance is still not in the
+plan — pre-create the flag before planning, arrange inputs so it exists,
+or replace the runtime file atom with plan-time values (`config.*`,
+`wildcard.*`, `{meta.*}`). Ordinary plan-time pruning (non-matching
+wildcard, config flag, or a present `file_exists` target) stays silent.
+See [Conditional rules](../how-to/conditional-rules.md).
+
 ### Orphaned `sample_pattern` completions
 
 A [`sample_pattern`](../reference/workflow-format.md) discovery domain is

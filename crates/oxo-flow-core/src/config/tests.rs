@@ -8127,6 +8127,183 @@ fn when_wildcard_baked_into_kept_instance() {
     ));
 }
 
+/// Issue #1625 fixture: a runtime flag producer followed by complementary
+/// wildcard-gated twins. On a fresh workdir the flag is absent at plan time,
+/// so the long twin's `file_exists(...)` term decides false and drops it
+/// from the plan — the short twin survives plan time but skips at runtime
+/// once the producer writes the flag.
+const RUNTIME_FLAG_WILDCARD_WORKFLOW: &str = r#"
+[workflow]
+name = "runtime-flag"
+version = "1.0"
+
+[[sample_groups]]
+name = "bam_cohort"
+samples = ["S1"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[sample_groups]]
+name = "fastq_cohort"
+samples = ["F1"]
+[sample_groups.metadata]
+input_type = "fastq"
+
+[[rules]]
+name = "resolve_long_contig_mode"
+input = []
+output = ["results/reference/.long_contig.flag"]
+shell = "mkdir -p results/reference && touch {output[0]}"
+
+[[rules]]
+name = "gatk_long"
+depends_on = ["resolve_long_contig_mode"]
+input = []
+output = ["results/gatk/{sample}.vcf"]
+when = "wildcard.input_type == 'bam' && file_exists('results/reference/.long_contig.flag')"
+shell = "mkdir -p results/gatk && touch {output[0]}"
+
+[[rules]]
+name = "gatk_short"
+depends_on = ["resolve_long_contig_mode"]
+input = []
+output = ["results/gatk/{sample}.vcf"]
+when = "wildcard.input_type == 'bam' && !file_exists('results/reference/.long_contig.flag')"
+shell = "mkdir -p results/gatk && touch {output[0]}"
+"#;
+
+#[test]
+fn wildcard_when_runtime_flag_drop_records_w047() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(&wf, RUNTIME_FLAG_WILDCARD_WORKFLOW).unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+
+    let names: Vec<&str> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    assert!(names.contains(&"resolve_long_contig_mode"), "{names:?}");
+    assert!(names.contains(&"gatk_short_bam_cohort_S1"), "{names:?}");
+    assert!(
+        !names.contains(&"gatk_long_bam_cohort_S1"),
+        "missing flag must still drop the plan-time long twin: {names:?}"
+    );
+
+    assert_eq!(
+        config.plan_warnings.len(),
+        1,
+        "exactly the runtime-dependent drop warns: {:#?}",
+        config.plan_warnings
+    );
+    let warning = &config.plan_warnings[0];
+    assert_eq!(warning.code, "W047");
+    assert_eq!(warning.rule, "gatk_long");
+    assert_eq!(
+        warning
+            .wildcard_context
+            .get("input_type")
+            .map(String::as_str),
+        Some("bam")
+    );
+    assert_eq!(
+        warning.condition,
+        "wildcard.input_type == 'bam' && file_exists('results/reference/.long_contig.flag')"
+    );
+    assert_eq!(
+        warning.missing_paths,
+        vec!["results/reference/.long_contig.flag".to_string()]
+    );
+    assert_eq!(
+        warning.produced_by,
+        vec!["resolve_long_contig_mode".to_string()]
+    );
+    assert!(warning.message.contains("gatk_long"), "{}", warning.message);
+    assert!(
+        warning.message.contains("wildcard.input_type=\"bam\""),
+        "{}",
+        warning.message
+    );
+    assert!(
+        warning
+            .message
+            .contains("results/reference/.long_contig.flag"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        warning.message.contains("pre-create"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
+fn wildcard_when_runtime_flag_preexisting_schedules_without_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(&wf, RUNTIME_FLAG_WILDCARD_WORKFLOW).unwrap();
+    std::fs::create_dir_all(dir.path().join("results/reference")).unwrap();
+    std::fs::write(dir.path().join("results/reference/.long_contig.flag"), b"").unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+
+    let names: Vec<&str> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    assert!(names.contains(&"gatk_long_bam_cohort_S1"), "{names:?}");
+    assert!(
+        !names.contains(&"gatk_short_bam_cohort_S1"),
+        "the present flag closes the short twin at plan time: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.ends_with("_fastq_cohort_F1")),
+        "the non-bam cohort stays pruned by the wildcard gate: {names:?}"
+    );
+    assert!(
+        config.plan_warnings.is_empty(),
+        "a pre-existing flag is an ordinary plan-time decision: {:#?}",
+        config.plan_warnings
+    );
+}
+
+#[test]
+fn wildcard_when_ordinary_plan_time_pruning_stays_silent() {
+    // A wildcard-gated rule dropped for a non-matching wildcard stays
+    // silent even when the condition also mentions a missing `file_exists`
+    // target — the runtime atom is not what closed the gate.
+    let toml = r#"
+        [workflow]
+        name = "t"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1"]
+        [sample_groups.metadata]
+        input_type = "bam"
+
+        [[rules]]
+        name = "only_srr"
+        input = ["raw/{sample}.fq"]
+        output = ["out/{sample}.fq"]
+        when = "wildcard.input_type == 'srr'"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "srr_with_flag"
+        input = ["raw/{sample}.fq"]
+        output = ["flag/{sample}.fq"]
+        when = "wildcard.input_type == 'srr' && file_exists('missing.flag')"
+        shell = "touch {output[0]}"
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.expand_wildcards().unwrap();
+    assert!(config.rules.is_empty(), "both rules must be pruned");
+    assert!(
+        config.plan_warnings.is_empty(),
+        "ordinary wildcard pruning must not warn: {:#?}",
+        config.plan_warnings
+    );
+}
+
 #[test]
 fn bake_wildcard_when_resolves_bindings_by_position() {
     let mut combo = crate::wildcard::WildcardValues::new();

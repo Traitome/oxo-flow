@@ -1223,17 +1223,7 @@ impl WorkflowConfig {
         // producer will overwrite, so its stale value must not decide the
         // gate here (issue #282 review). The verdict is deferred (true) and
         // re-checked at execution time.
-        let pending_outputs: Vec<String> = self
-            .rules
-            .iter()
-            .flat_map(|r| {
-                let mut outs = r.output.to_vec();
-                if let Some(p) = &r.output_pattern {
-                    outs.push(p.clone());
-                }
-                outs
-            })
-            .collect();
+        let pending_outputs = self.pending_when_outputs();
         !crate::executor::process::evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
             condition,
             &config_values,
@@ -1241,6 +1231,27 @@ impl WorkflowConfig {
             self.base_dir(),
             &pending_outputs,
         )
+    }
+
+    /// Every output path or `output_pattern` declared by the workflow's
+    /// rules (pre-expansion templates when present, plus the current rule
+    /// vector) — the pending-output set shared by the rule-level `when`
+    /// gate and the per-instance `W047` plan probe (issue #1625).
+    pub(crate) fn pending_when_outputs(&self) -> Vec<String> {
+        let mut outputs = Vec::new();
+        for rule in &self.rule_templates {
+            outputs.extend(rule.output.to_vec());
+            if let Some(pattern) = &rule.output_pattern {
+                outputs.push(pattern.clone());
+            }
+        }
+        for rule in &self.rules {
+            outputs.extend(rule.output.to_vec());
+            if let Some(pattern) = &rule.output_pattern {
+                outputs.push(pattern.clone());
+            }
+        }
+        outputs
     }
 
     /// Whether the rule's `scatter` fans out over zero values (issue #616):
