@@ -192,22 +192,9 @@ pub(crate) async fn reconcile_checkpoint(
     // pruned the same way) are terminal skips in this configuration: their
     // stale interrupted markers must not outlive the skip (issue #1630
     // review — static when-false rules never reach the executor's skip path).
-    let (when_false_direct, when_blocked): (HashSet<String>, HashSet<String>) = {
+    let (when_false_direct, when_blocked) = {
         let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
-        let direct: HashSet<String> =
-            crate::commands::run_preview::when_false_rules(config, &wildcard_values);
-        let mut blocked = direct.clone();
-        let mut frontier: Vec<String> = blocked.iter().cloned().collect();
-        while let Some(name) = frontier.pop() {
-            if let Ok(dependents) = dag.dependents(&name) {
-                for dependent in dependents {
-                    if blocked.insert(dependent.clone()) {
-                        frontier.push(dependent);
-                    }
-                }
-            }
-        }
-        (direct, blocked)
+        crate::commands::run_preview::when_blocked_rules(config, dag, &wildcard_values)
     };
     let interrupted_invalidated = {
         let mut ck = checkpoint.lock().await;

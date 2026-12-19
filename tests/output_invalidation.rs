@@ -893,3 +893,123 @@ fn removed_readded_interrupted_rule_reruns_partial_output() {
         "terminal execution clears the rerun requirement: {after_readded}"
     );
 }
+
+/// Issue #1630 re-review preview/status vs run parity: a when-blocked
+/// `rerun_required` rule must not make preview/status claim its preserved
+/// completed downstream will cascade — actual reconcile preserves b, so
+/// dry-run/status must agree.
+#[test]
+fn when_blocked_rerun_required_preview_and_status_match_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"gate-parity\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"a\"\nwhen = \"file_exists('gate.txt')\"\n\
+         output = [\"a.txt\"]\nshell = \"echo A > {output}\"\n\n\
+         [[rules]]\nname = \"b\"\ninput = [\"a.txt\"]\n\
+         output = [\"b.txt\"]\nshell = \"cp {input[0]} {output}\"\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+    let baseline = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        baseline.status.success(),
+        "baseline run failed: {}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    // Killed --rerun shape: completed credit kept + running marker on a;
+    // then the gate closes.
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    let mut ck = read_json(&cp_path);
+    ck["running"] = serde_json::json!(["a"]);
+    write_json(&cp_path, &ck);
+    fs::remove_file(dir.path().join("gate.txt")).unwrap();
+
+    // Actual run: both rules stay completed; only the durable veto remains.
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "gate-closed run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let after_run = read_json(&cp_path);
+    let completed: Vec<&str> = after_run["completed_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        completed.contains(&"a") && completed.contains(&"b"),
+        "reconcile must preserve completed a/b: {after_run}"
+    );
+    assert_eq!(
+        after_run["rerun_required"],
+        serde_json::json!(["a"]),
+        "only the when-blocked rule keeps the rerun veto: {after_run}"
+    );
+
+    // Dry-run: a is direct when-false; b (if listed) must not be reported
+    // as cascading from a.
+    let dry = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        dry.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let dry_doc: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    let plan = dry_doc["checkpoint_preview"]["plan"].as_array().unwrap();
+    let status_for = |name: &str| -> Option<String> {
+        plan.iter()
+            .find(|entry| entry["name"] == name)
+            .and_then(|entry| entry["status"].as_str())
+            .map(str::to_string)
+    };
+    assert_eq!(
+        status_for("a").as_deref(),
+        Some("skip-when-condition"),
+        "direct when-false rule stays SkippedByWhen: {dry_doc}"
+    );
+    if let Some(b_status) = status_for("b") {
+        assert_eq!(
+            b_status, "skip",
+            "when-pruned downstream must keep skip status, never run-cascaded: {dry_doc}"
+        );
+    }
+
+    // Status: no phantom running and no staleness cascade for b.
+    let status = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "status must not show rerun_required as phantom running: {doc}"
+    );
+    assert!(
+        doc.get("staleness").is_none(),
+        "preserved completed downstream must not be reported as cascading: {doc}"
+    );
+}

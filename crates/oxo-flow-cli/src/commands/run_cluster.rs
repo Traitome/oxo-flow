@@ -2835,6 +2835,82 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         assert_eq!(plan.skipped_fresh, vec!["emit".to_string()]);
     }
 
+    /// Issue #1630 re-review: cluster `plan_submissions` shares the preview,
+    /// so a when-blocked `rerun_required` rule must not submit its preserved
+    /// completed downstream (matching reconcile + the local run plan).
+    #[tokio::test]
+    async fn when_blocked_rerun_required_rule_is_not_submitted_downstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+        std::fs::write(
+            &wf,
+            "[workflow]\nname = \"cluster-gate\"\n\
+             [[rules]]\nname = \"a\"\nwhen = \"file_exists('gate.txt')\"\n\
+             output = [\"a.txt\"]\nshell = \"echo a > {output}\"\n\
+             [[rules]]\nname = \"b\"\ninput = [\"a.txt\"]\n\
+             output = [\"b.txt\"]\nshell = \"cp {input[0]} {output}\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "a\n").unwrap();
+        let mut config = WorkflowConfig::from_file(&wf).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let values = config.config_placeholder_values();
+        let checkpoint_path = dir.path().join("checkpoint.json");
+        let mut ck = CheckpointState::new();
+        ck.mark_completed_quiet("a");
+        ck.mark_completed_quiet("b");
+        ck.rerun_required.insert("a".into());
+
+        let plan = plan_submissions(
+            &ck,
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            &values,
+            &std::collections::HashSet::new(),
+            &config.workflow.interpreter_map,
+            &checkpoint_path,
+            false,
+            false,
+            &std::collections::HashSet::new(),
+            false,
+        )
+        .await;
+        assert!(
+            !plan.to_run.contains("a") && !plan.to_run.contains("b"),
+            "when-closed rerun_required must not submit itself or downstream: {:?}",
+            plan.to_run
+        );
+
+        std::fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+        let plan = plan_submissions(
+            &ck,
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            &values,
+            &std::collections::HashSet::new(),
+            &config.workflow.interpreter_map,
+            &checkpoint_path,
+            false,
+            false,
+            &std::collections::HashSet::new(),
+            false,
+        )
+        .await;
+        assert!(
+            plan.to_run.contains("a") && plan.to_run.contains("b"),
+            "gate-open rerun_required must submit the rule and cascaded downstream: {:?}",
+            plan.to_run
+        );
+    }
+
     /// Issue #1426: a rule the preview would skip is submitted when strict
     /// resume's recorded output manifest does not verify — existence/mtime
     /// evidence alone is not enough. A completed DEPENDENT of the damaged

@@ -34,7 +34,11 @@ partial outputs can never pass the freshness gate. A checkpoint whose only
 execution state is such a stale `running`/interrupted entry — or a durable
 `rerun_required` veto left by a when-skip/prune — is resumed; `resume` reports
 `nothing_to_resume` only when no rule completed or failed **and** no
-stale-running/interrupted/rerun-required work remains.
+stale-running/interrupted/rerun-required work remains. A durable
+`rerun_required` veto for a rule permanently removed from the workflow is
+retained (not counted as running) so re-adding the rule still re-executes its
+partial outputs; `resume` keeps noting it until it is re-executed,
+invalidated, or the checkpoint is cleaned.
 
 The checkpoint also records the **working directory** the original run
 executed in, so `resume` re-runs from the same place even when invoked from

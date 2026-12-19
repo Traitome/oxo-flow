@@ -295,15 +295,25 @@ pub fn preview_run_plan(
     }
 
     // 0. Interrupted rules (issue #1630): a rule in the persisted spawn-time
-    //    `running` set, the durable `interrupted_rules` marker, or a
-    //    non-terminal `rule_runs` record (issue #1083) may have left partial
-    //    outputs on disk. It is untrusted: never skipped as fresh, and its
-    //    completed DAG downstream is invalidated with it — the same cascade
-    //    `run` applies when reconciling the checkpoint. Runs before config /
-    //    manifest detection so those analyses observe the same
-    //    post-invalidation completion set `run` does.
-    let interrupted_seeds: HashSet<String> =
-        ck.stale_interrupted_rule_names().into_iter().collect();
+    //    `running` set, the durable `interrupted_rules`/`rerun_required`
+    //    evidence, or a non-terminal `rule_runs` record (issue #1083) may have
+    //    left partial outputs on disk. It is untrusted: never skipped as
+    //    fresh, and its completed DAG downstream is invalidated with it — the
+    //    same cascade `run` applies when reconciling the checkpoint. Runs
+    //    before config / manifest detection so those analyses observe the
+    //    same post-invalidation completion set `run` does.
+    //
+    //    when-false rules and their pruned dependents are excluded: reconcile
+    //    resolves their transient markers into the durable rerun veto without
+    //    seeding downstream invalidation (they will not run in this config),
+    //    so preview must NOT cascade them into preserved completed downstream
+    //    (issue #1630 re-review parity with reconcile).
+    let (_, when_blocked) = when_blocked_rules(config, dag, wildcard_values);
+    let interrupted_seeds: HashSet<String> = ck
+        .stale_interrupted_rule_names()
+        .into_iter()
+        .filter(|name| !when_blocked.contains(name))
+        .collect();
     let mut interrupted_invalidated: HashSet<String> = HashSet::new();
     if !interrupted_seeds.is_empty() {
         interrupted_invalidated = invalidate_with_downstream(&mut clone, dag, &interrupted_seeds)
@@ -434,7 +444,9 @@ pub fn preview_run_plan(
             // string wildcard values); a false condition dominates every
             // other consideration — even forced re-runs.
             RuleStatus::SkippedByWhen
-        } else if ck.was_interrupted(name) || interrupted_seeds.contains(name) {
+        } else if !when_blocked.contains(name)
+            && (ck.was_interrupted(name) || interrupted_seeds.contains(name))
+        {
             // Issue #1083/#1630: a `running`/`pending` execution record, a
             // persisted spawn-time `running` marker, or its durable
             // `interrupted_rules` form means the rule's fate is unknown. A
@@ -1135,6 +1147,31 @@ pub(crate) fn when_false_rules(
         .filter(|rule| when_condition_false(rule, config, wildcard_values))
         .map(|rule| rule.name.clone())
         .collect()
+}
+
+/// `(direct, blocked)`: rules whose own `when` gate evaluates false under
+/// `config`, and that set closed over transitive DAG dependents — the
+/// when-aware pruned set `run` skips without cascading interrupted-rerun
+/// invalidation into preserved downstream (shared by reconcile and preview
+/// so their plans cannot drift; issue #1630 re-review).
+pub(crate) fn when_blocked_rules(
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    wildcard_values: &HashMap<String, String>,
+) -> (HashSet<String>, HashSet<String>) {
+    let direct = when_false_rules(config, wildcard_values);
+    let mut blocked = direct.clone();
+    let mut frontier: Vec<String> = blocked.iter().cloned().collect();
+    while let Some(name) = frontier.pop() {
+        if let Ok(dependents) = dag.dependents(&name) {
+            for dependent in dependents {
+                if blocked.insert(dependent.clone()) {
+                    frontier.push(dependent);
+                }
+            }
+        }
+    }
+    (direct, blocked)
 }
 
 /// The profile names available in `<workflow-dir>/profiles/` — `<NAME>`
@@ -1910,6 +1947,75 @@ version = "1.0"
             status_of(&preview, "align_cohort_S2"),
             &RuleStatus::Cascaded {
                 from: "trim_cohort_S1".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn when_blocked_rerun_required_rule_does_not_cascade_downstream() {
+        // Issue #1630 re-review parity: a rerun_required rule whose `when`
+        // gate is false (and its when-pruned downstream) must NOT cascade
+        // invalidation into preserved completed downstream — reconcile
+        // excludes when_blocked seeds, so preview/status must agree.
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+        std::fs::write(
+            &wf,
+            r#"
+[workflow]
+name = "gate-parity"
+version = "1.0"
+
+[[rules]]
+name = "a"
+when = "file_exists('gate.txt')"
+output = ["a.txt"]
+shell = "echo a > {output}"
+
+[[rules]]
+name = "b"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "cp {input[0]} {output}"
+"#,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "a\n").unwrap();
+        let mut config = WorkflowConfig::from_file(&wf).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
+
+        let mut ck = CheckpointState::new();
+        ck.mark_completed_quiet("a");
+        ck.mark_completed_quiet("b");
+        ck.rerun_required.insert("a".into());
+
+        // Gate closed: a is SkippedByWhen; b's completion stays intact (not
+        // cascaded/interrupted) — matching reconcile + actual run.
+        let preview = run_preview(&ck, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(
+            status_of(&preview, "a"),
+            &RuleStatus::SkippedByWhen,
+            "direct when-false stays SkippedByWhen"
+        );
+        assert_eq!(
+            status_of(&preview, "b"),
+            &RuleStatus::Skipped,
+            "when-pruned downstream must keep its completion, not cascade"
+        );
+
+        // Gate open: the rerun_required seed is active and cascades as usual.
+        std::fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+        let preview = run_preview(&ck, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(status_of(&preview, "a"), &RuleStatus::Interrupted);
+        assert_eq!(
+            status_of(&preview, "b"),
+            &RuleStatus::Cascaded {
+                from: "a".to_string()
             }
         );
     }

@@ -148,7 +148,10 @@ so they are not shown as phantom running; the untrusted-output veto is moved
 to the durable `rerun_required` set, which is **not** displayed under
 `Running` but makes a later eligible run (when gate re-enabled, rule re-added)
 invalidate and re-execute the rule instead of trusting partial outputs.
-Terminal execution and explicit invalidation clear the veto. Every terminal
+Terminal execution and explicit invalidation clear the veto; a veto for a rule
+that remains permanently removed from the workflow is retained indefinitely so
+re-adding it still re-executes partial outputs (`resume` keeps noting it until
+it is re-executed, invalidated, or the checkpoint is cleaned). Every terminal
 verdict — success, failure, cancellation, or any skip (when-false, optional
 inputs missing, no shell/script) — clears transient markers; when a
 skipped/pruned rule has a non-terminal `rule_runs` record, that record is
