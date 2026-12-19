@@ -9,6 +9,7 @@ use super::{RunState, append_error_context, emit, sanitize, write_status_full};
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
 use chrono::Utc;
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 impl RunState<'_, '_> {
@@ -31,6 +32,7 @@ impl RunState<'_, '_> {
             opts,
             cost_stop,
             deadline,
+            required_failure,
             ..
         } = self;
 
@@ -99,6 +101,34 @@ impl RunState<'_, '_> {
             && submitted_this_round == 0
             && settled_this_round == 0
         {
+            // Issue #1634: a latched fail-fast halt is the primary
+            // diagnosis — report the original required failure (with its
+            // scheduler exit code when known) and the rules that will not
+            // run, never a generic stall. Cancellation attribution comes
+            // from the driver's backend-confirmed cancellations, never from
+            // every `Cancelled` job in `done` (a scheduler-side preemption is
+            // not the failure's cancellation) and never from an unconfirmed
+            // cancel attempt.
+            if let Some(halt) = required_failure.as_ref() {
+                let mut pending: Vec<String> = plan
+                    .order
+                    .iter()
+                    .filter(|n| to_run_set.contains(*n) && !done.contains_key(*n))
+                    .cloned()
+                    .collect();
+                pending.sort();
+                return Err(OxoFlowError::RequiredFailureHalt {
+                    rule: halt.rule.clone(),
+                    message: failure_terminal_message(
+                        "required rule failed",
+                        halt.exit_code,
+                        halt.cancelled_jobs.len(),
+                        &halt.unconfirmed_targets,
+                        &pending,
+                    ),
+                    records: std::mem::take(records),
+                });
+            }
             let mut failed: Vec<String> = done
                 .iter()
                 .filter(|(_, s)| **s == JobStatus::Failed)
@@ -113,14 +143,25 @@ impl RunState<'_, '_> {
                     .cloned()
                     .collect();
                 pending.sort();
-                let message = format!(
-                    "required rule failed and cancelled its remaining in-flight jobs; {} rule(s) remain unable to run: [{}]",
-                    pending.len(),
-                    pending.join(", ")
-                );
+                let failed_rule = failed[0].clone();
+                // This is the non-latched fallback: it can fire on a
+                // `required = false` failure (plus a scheduler-cancelled
+                // sibling leaving its dependent stranded). Do not label that
+                // as a required-rule failure, and do not attribute any
+                // scheduler-side cancellation to the driver. The error stays
+                // a non-halt `Execution` so the cluster path fails closed
+                // instead of grading the run by `non_required_failed`.
+                let failure = match plan
+                    .rules
+                    .get(&failed_rule)
+                    .is_none_or(|sr| sr.rule.required)
+                {
+                    true => "required rule failed",
+                    false => "rule failed (required = false)",
+                };
                 return Err(OxoFlowError::Execution {
-                    rule: failed[0].clone(),
-                    message,
+                    rule: failed_rule,
+                    message: failure_terminal_message(failure, None, 0, &BTreeSet::new(), &pending),
                 });
             }
             return Err(OxoFlowError::Config {
@@ -299,4 +340,47 @@ impl RunState<'_, '_> {
 
         Ok(false)
     }
+}
+
+/// Terminal message for a fail-fast halt or a failed-rule stall: name the
+/// triggering failure (with its scheduler exit code only when accounting
+/// reported one), how many in-flight jobs the driver actually confirmed
+/// cancelled for it, any unconfirmed cancel attempts (with unresolved
+/// scheduler ids), and the rules that never ran. The categories stay separate
+/// — a failure with no confirmed cancellation must not claim it cancelled
+/// jobs, and ready-but-withheld rules are not described as unable to run.
+fn failure_terminal_message(
+    failure: &str,
+    exit_code: Option<i32>,
+    cancelled_in_flight: usize,
+    unconfirmed_targets: &BTreeSet<String>,
+    pending: &[String],
+) -> String {
+    let exit_code = exit_code
+        .map(|code| format!(" with exit code {code}"))
+        .unwrap_or_default();
+    let cancelled = if cancelled_in_flight > 0 {
+        format!("cancelled {cancelled_in_flight} in-flight job(s); ")
+    } else {
+        String::new()
+    };
+    let unconfirmed = if unconfirmed_targets.is_empty() {
+        String::new()
+    } else {
+        let named = unconfirmed_targets
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "cancel attempt failed for {} scheduler job(s): [{}]; ",
+            unconfirmed_targets.len(),
+            named
+        )
+    };
+    format!(
+        "{failure}{exit_code}; {cancelled}{unconfirmed}dispatch halted with {} rule(s) not run: [{}]",
+        pending.len(),
+        pending.join(", ")
+    )
 }

@@ -2211,6 +2211,22 @@ pub(crate) async fn run_on_cluster(
             from_interrupt = true;
             interrupted
         }
+        Err(oxo_flow_core::error::OxoFlowError::RequiredFailureHalt {
+            rule,
+            message,
+            records,
+        }) => {
+            // Issue #1634 review: the required-failure fail-fast halt is a
+            // terminal RUN failure, not an infrastructure error. Its records
+            // carry the settled truth (failed rule, cancelled siblings,
+            // blocked dependents), so route them through the same post-run
+            // counting/terminal-hook path as a normal failure — the `--json`
+            // summary and `workflow_failed` webhook still fire with real
+            // counts instead of the zeroed Drop fallback. The failed rule
+            // enters the "Failed rules:" block with the driver's diagnosis.
+            summary.failures.push((rule, message));
+            records
+        }
         Err(e) => {
             // #1400: the cost gate fired and ended the run with a structured
             // `Config` error. In-flight jobs already settled through the

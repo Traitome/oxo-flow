@@ -1305,6 +1305,435 @@ fn cancelled_sibling_reaches_terminal_state_and_names_the_failed_rule() {
     std::fs::write(dir.path().join("RELEASE"), "").unwrap();
 }
 
+// ── Fail-fast halt on queued independent rules (issue #1634) ──────────
+
+/// `a` is required and fails with exit 7, `b` depends on `a`, and `c` is
+/// independent. `max_submitted = 1` keeps `c` queued for the next wave —
+/// exactly the shape that used to dispatch `c` after the required failure.
+/// Optional `webhook_url` subscribes the workflow to `workflow_failed`.
+fn fail_fast_halt_workflow(webhook_url: Option<&str>) -> String {
+    let webhook = webhook_url
+        .map(|url| {
+            format!(
+                "\n[webhook]\nurl = \"{url}\"\nevents = [\"workflow_failed\"]\ntimeout_secs = 5\nmax_retries = 0\n"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"[workflow]
+name = "cluster-fail-fast-halt"
+{webhook}
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "exit 7"
+
+[[rules]]
+name = "b"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "echo b > b.txt"
+
+[[rules]]
+name = "c"
+output = ["c.txt"]
+shell = "echo c > c.txt"
+"#
+    )
+}
+
+const FAIL_FAST_HALT_PROFILE: &str = r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 1
+poll_interval = "200ms"
+"#;
+
+const TWO_IN_FLIGHT_PROFILE: &str = r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "100ms"
+"#;
+
+/// Issue #1634: with default fail-fast (no `-k`), the queued independent
+/// `c` must not be dispatched after `a` fails; `b` is blocked and the run
+/// exits with the original failure (exit code 7 preserved).
+#[test]
+fn required_failure_does_not_dispatch_queued_independent_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
+    std::fs::write(dir.path().join("wf.oxoflow"), fail_fast_halt_workflow(None)).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{stderr}"
+    );
+    assert!(
+        stderr.contains('a'),
+        "the original failed rule must be named:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("exit code 7"),
+        "the original failure exit code must survive:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("driver stall"),
+        "the original failure must not surface as a stall:\n{stderr}"
+    );
+
+    assert_eq!(
+        submitted_rules(dir.path()),
+        vec!["a".to_string()],
+        "the queued independent rule `c` must not be dispatched after the required failure"
+    );
+    assert!(!dir.path().join("c.txt").exists());
+    assert!(!dir.path().join("b.txt").exists());
+
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "SUBMITTED", "a"), "{events}");
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(
+        has_event(&events, "SKIPPED", "b"),
+        "the dependent must be recorded blocked:\n{events}"
+    );
+    assert!(
+        !events.lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v["rule"] == "c")
+        }),
+        "`c` must have no event at all:\n{events}"
+    );
+    let status = std::fs::read_to_string(run_dir.join("jobs/a/status.json")).unwrap();
+    assert!(status.contains(r#""exit_code":7"#), "{status}");
+    let checkpoint = dir.path().join(".oxo-flow/checkpoint.json");
+    assert_eq!(
+        rule_run_status(&checkpoint, "a").as_deref(),
+        Some("failed"),
+        "the original failure must be recorded in the checkpoint"
+    );
+    assert_eq!(
+        rule_run_status(&checkpoint, "c"),
+        None,
+        "the undispatched independent rule must have no checkpoint run record"
+    );
+}
+
+/// Issue #1634 `-k` control: keep-going still dispatches the queued
+/// independent rule while the required failure still fails the run.
+#[test]
+fn keep_going_dispatches_queued_independent_after_required_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
+    std::fs::write(dir.path().join("wf.oxoflow"), fail_fast_halt_workflow(None)).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "-k"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must still fail the run under -k:\n{stderr}"
+    );
+    assert_eq!(
+        submitted_rules(dir.path()),
+        vec!["a".to_string(), "c".to_string()],
+        "-k must keep dispatching the queued independent rule"
+    );
+    assert!(dir.path().join("c.txt").exists(), "`c` must run under -k");
+    assert!(!dir.path().join("b.txt").exists());
+
+    let events =
+        std::fs::read_to_string(dir.path().join(".oxo-flow/runs/latest/events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(has_event(&events, "SKIPPED", "b"), "{events}");
+    assert!(has_event(&events, "SUBMITTED", "c"), "{events}");
+    assert!(has_event(&events, "COMPLETED", "c"), "{events}");
+    assert!(
+        !stderr.contains("driver stall"),
+        "the original failure must not surface as a stall:\n{stderr}"
+    );
+}
+
+/// Bind a one-shot local HTTP receiver for a webhook payload: returns the
+/// port to configure and a channel carrying the first request body.
+fn webhook_capture() -> (u16, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let header_end = loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(pos);
+                }
+            };
+            let Some(header_end) = header_end else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&buf[..header_end]).to_ascii_lowercase();
+            let content_length: usize = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            let body_start = header_end + 4;
+            while buf.len() < body_start + content_length {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let body = buf.get(body_start..).unwrap_or(&[]);
+            let _ = tx.send(String::from_utf8_lossy(body).to_string());
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            break;
+        }
+    });
+    (port, rx)
+}
+
+/// Issue #1634 review: the fail-fast halt must still honor the cluster
+/// terminal contract — `--json` reports the settled counts (never the
+/// zeroed Drop fallback) and the `workflow_failed` webhook fires with the
+/// same counts.
+#[test]
+fn required_failure_halt_reports_json_counts_and_webhook() {
+    let (port, webhook_rx) = webhook_capture();
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
+    let workflow = fail_fast_halt_workflow(Some(&format!("http://127.0.0.1:{port}/hook")));
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json must emit a summary document");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(doc["results"]["succeeded"], 0, "{doc}");
+    assert_eq!(
+        doc["results"]["failed"], 1,
+        "the failed required rule must be counted, not zeroed by Drop: {doc}"
+    );
+    assert_eq!(
+        doc["results"]["skipped"], 1,
+        "the blocked dependent must still be counted skipped: {doc}"
+    );
+    assert_eq!(doc["results"]["non_required_failed"], 0, "{doc}");
+
+    // Events: the failed rule, the blocked dependent, and no withheld rule.
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(has_event(&events, "SKIPPED", "b"), "{events}");
+    assert!(
+        !events.lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v["rule"] == "c")
+        }),
+        "the withheld independent rule must have no event:\n{events}"
+    );
+
+    // Webhook: `workflow_failed` fired with the settled counts.
+    let body = webhook_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the halt path must send the workflow_failed webhook");
+    let payload: serde_json::Value = serde_json::from_str(&body).expect("webhook body is JSON");
+    assert_eq!(payload["event"], "workflow_failed", "{payload}");
+    assert_eq!(payload["data"]["failed"], 1, "{payload}");
+    assert_eq!(payload["data"]["succeeded"], 0, "{payload}");
+    assert_eq!(payload["data"]["skipped"], 1, "{payload}");
+}
+
+/// Issue #1634 re-review regression: the non-latched fallback must not be
+/// graded as a successful run when a `required = false` failure strands a
+/// dependent behind a scheduler-cancelled sibling. `n` fails optionally,
+/// `x` is scheduler-preempted, and `y` depends on `x`; before the fix the
+/// fallback became an Ok summary and `is_success()` ignored
+/// `non_required_failed`, exiting 0 with `status: "completed"`.
+#[test]
+fn non_required_failure_with_preempted_sibling_fails_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(TWO_IN_FLIGHT_PROFILE));
+    let sched = dir.path().join("sched");
+    // x's shell scans the scheduler job dirs for the unique marker in its
+    // own copied job.sh and writes CANCELLED, simulating scheduler-side
+    // preemption without any driver scancel.
+    let workflow = format!(
+        r#"[workflow]
+name = "cluster-fallback-preemption"
+
+[[rules]]
+name = "n"
+required = false
+output = ["n.txt"]
+shell = "exit 1"
+
+[[rules]]
+name = "x"
+output = ["x.txt"]
+shell = "for d in '{sched}'/jobs/*/; do if grep -q PREEMPT_MARKER \"$d/job.sh\" 2>/dev/null; then echo CANCELLED > \"$d/state\"; fi; done; sleep 0.1; exit 0"
+
+[[rules]]
+name = "y"
+input = ["x.txt"]
+output = ["y.txt"]
+shell = "echo y > y.txt"
+"#,
+        sched = sched.display()
+    );
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a stranded dependent after an optional failure must fail the run:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json must emit a summary document");
+    assert_eq!(
+        doc["status"], "failed",
+        "the fallback must not be reported as completed: {doc}"
+    );
+    assert!(
+        stderr.contains("rule failed (required = false)"),
+        "the optional failure must not be labeled a required-rule failure:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("required rule failed"),
+        "a required=false failure must not claim the required-rule label:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("cancelled 1 in-flight job(s)"),
+        "the scheduler-preempted sibling must not be attributed to the failure:\n{stderr}"
+    );
+
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(
+        has_event(&events, "CANCELLED", "x"),
+        "the mock scheduler must report x cancelled:\n{events}"
+    );
+    assert!(
+        !has_event(&events, "SUBMITTED", "y"),
+        "the dependent of the cancelled sibling must never run:\n{events}"
+    );
+    assert!(!dir.path().join("y.txt").exists());
+}
+
+/// Issue #1634 re-review: when `scancel` exits non-zero, the halt message
+/// must not claim the surviving sibling was cancelled. It reports the failed
+/// cancel attempt with the unresolved scheduler id, while the settled
+/// counts/events stay consistent: `slow` completes and the queued `c` never
+/// dispatches.
+#[test]
+fn failed_scancel_is_reported_as_attempt_and_counts_stay_consistent() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(TWO_IN_FLIGHT_PROFILE));
+    let bad_bin = dir.path().join("bad-bin");
+    std::fs::create_dir_all(&bad_bin).unwrap();
+    let bad_scancel = bad_bin.join("scancel");
+    std::fs::write(&bad_scancel, "#!/bin/sh\nexit 1\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bad_scancel, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}:{}",
+        bad_bin.display(),
+        fixtures_dir().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "cluster-failing-scancel"
+
+[[rules]]
+name = "a"
+priority = 30
+output = ["a.txt"]
+shell = "exit 7"
+
+[[rules]]
+name = "slow"
+priority = 20
+output = ["slow.txt"]
+shell = "sleep 1 && echo done > slow.txt"
+
+[[rules]]
+name = "c"
+priority = 0
+output = ["c.txt"]
+shell = "echo c > c.txt"
+"#,
+    )
+    .unwrap();
+
+    let out = run_with_env(
+        dir.path(),
+        &["--profile", "slurm", "--json"],
+        &[("PATH", path.as_str())],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json must emit a summary document");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(doc["results"]["failed"], 1, "{doc}");
+    assert_eq!(
+        doc["results"]["succeeded"], 1,
+        "slow completed after the failed scancel: {doc}"
+    );
+    assert_eq!(doc["results"]["skipped"], 0, "{doc}");
+
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(
+        has_event(&events, "COMPLETED", "slow"),
+        "slow must settle completed after scancel failed:\n{events}"
+    );
+    let slow_job = events
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|v| v["t"] == "SUBMITTED" && v["rule"] == "slow")
+        .and_then(|v| v["job"].as_str().map(str::to_string))
+        .expect("slow SUBMITTED event must carry its scheduler job id");
+    assert!(
+        stderr.contains("cancel attempt failed for 1 scheduler job(s)"),
+        "the failed scancel must be reported as an attempt:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&slow_job),
+        "the unresolved scheduler id must be named:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("cancelled 1 in-flight job(s)"),
+        "a failed scancel must never report the job as cancelled:\n{stderr}"
+    );
+    assert!(!has_event(&events, "SUBMITTED", "c"), "{events}");
+    assert!(!dir.path().join("c.txt").exists());
+}
+
 // ── Interrupt exit contract (issue #1093 follow-up) ────────────────────
 
 /// One rule that stays in flight until the signal, plus a dependent that

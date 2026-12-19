@@ -16,9 +16,7 @@ use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
 use crate::resource_ledger::{ResourceSource, ResourceUsage};
 use chrono::{DateTime, Utc};
-use std::collections::{
-    BTreeMap, {HashMap, HashSet},
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -69,7 +67,15 @@ pub struct DriverConfig {
     /// until the queue drains, and leaves dependents of the failed rule
     /// blocked — the caller still fails the run because a required rule
     /// failed. `false` keeps the local executor's
-    /// abort-on-first-required-failure default.
+    /// abort-on-first-required-failure default: the first required failure
+    /// cancels every in-flight job and suppresses any further submission
+    /// wave (issue #1634), so queued independent rules and dependents are
+    /// never dispatched. If rules remain unrun when the queue empties, the
+    /// driver returns [`OxoFlowError::RequiredFailureHalt`] naming the
+    /// original failed rule (and its scheduler exit code when accounting
+    /// reported one); if every rule already reached a terminal state, the
+    /// driver returns its records and the caller grades the run by their
+    /// counts.
     ///
     /// This gates ONLY the required-failure decision: interrupts
     /// ([`Self::cancel`]) and driver-internal errors always cancel every
@@ -333,42 +339,44 @@ impl BackendDriver {
         targets
     }
 
+    /// Attempt every unique cancel target in `jobs`, returning the scheduler
+    /// targets the backend confirmed cancelled and the unresolved ones (with
+    /// the scheduler-reported error text), both in first-seen order.
+    /// Unconfirmed targets may still be running and must never be reported as
+    /// cancelled (issue #1156, ledger CL-01).
+    async fn cancel_inflight_outcomes(
+        &self,
+        jobs: &[(String, String, Option<String>)],
+    ) -> (Vec<String>, Vec<(String, String)>) {
+        let mut confirmed = Vec::new();
+        let mut unresolved: Vec<(String, String)> = Vec::new();
+        for id in Self::cancel_targets(jobs) {
+            match self.backend.cancel(&id).await {
+                Ok(()) => confirmed.push(id),
+                Err(error) => {
+                    tracing::warn!(
+                        job = %id,
+                        error = %error,
+                        "scheduler cancel failed — the job may still be running"
+                    );
+                    unresolved.push((id, error.to_string()));
+                }
+            }
+        }
+        (confirmed, unresolved)
+    }
+
     /// Cancel every job in `jobs` (`(job_id, rule_name, array_base)` triples),
     /// attempting every target even when an earlier one fails. Returns an
     /// error naming exactly the jobs the scheduler did NOT confirm cancelled:
     /// those may still be running, and a caller must never report them as
     /// cancelled (issue #1156, ledger CL-01).
     pub async fn cancel_inflight(&self, jobs: &[(String, String, Option<String>)]) -> Result<()> {
-        // (id, scheduler-reported error) — the first error rides in the
-        // returned message so the operator sees WHY the cancel failed, not
-        // only which job is unresolved.
-        let mut unresolved: Vec<(String, String)> = Vec::new();
-        for id in Self::cancel_targets(jobs) {
-            if let Err(error) = self.backend.cancel(&id).await {
-                tracing::warn!(
-                    job = %id,
-                    error = %error,
-                    "scheduler cancel failed — the job may still be running"
-                );
-                unresolved.push((id, error.to_string()));
-            }
-        }
+        let (_, unresolved) = self.cancel_inflight_outcomes(jobs).await;
         if unresolved.is_empty() {
             Ok(())
         } else {
-            let named = unresolved
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            Err(OxoFlowError::Config {
-                message: format!(
-                    "failed to cancel {} scheduler job(s) — they may still be running: {} (scheduler error: {})",
-                    unresolved.len(),
-                    named,
-                    unresolved[0].1
-                ),
-            })
+            Err(cancel_unresolved_error(&unresolved))
         }
     }
 
@@ -432,6 +440,35 @@ impl BackendDriver {
     }
 }
 
+/// Fail-fast halt state (issue #1634): latched when a `required = true` rule
+/// fails while [`DriverConfig::keep_going`] is false. Once set, the driver
+/// dispatches no further submission wave; any jobs still in flight were
+/// targeted for cancellation at failure time and drain to terminal. If rules
+/// remain unrun when the queue empties, the run ends with
+/// [`OxoFlowError::RequiredFailureHalt`] naming this original failed rule
+/// (with its scheduler exit code when the accounting store reported one)
+/// rather than continuing with independent ready rules. When every rule
+/// already reached a terminal state (for example the failed rule had only
+/// blocked dependents), the driver returns its records and the caller grades
+/// the run by their counts instead.
+#[derive(Debug, Clone)]
+struct RequiredFailure {
+    /// The required rule whose failure triggered the halt.
+    rule: String,
+    /// The scheduler-reported exit code for that failure, when known.
+    exit_code: Option<i32>,
+    /// Live in-flight job/element ids the backend confirmed cancelled,
+    /// deduplicated across rounds. An array-base cancel contributes every
+    /// live element it covers, so the terminal message counts jobs, not
+    /// scheduler targets. Scheduler-side cancellations (for example
+    /// preemption) never enter this set.
+    cancelled_jobs: BTreeSet<String>,
+    /// Scheduler targets whose cancel attempt was not confirmed — they may
+    /// still be running. Named as failed attempts in the terminal message,
+    /// never counted as cancelled.
+    unconfirmed_targets: BTreeSet<String>,
+}
+
 /// Mutable state of one driver run, threaded through the round phases (see
 /// `BackendDriver::run`). The phases borrow only the fields they touch, so
 /// each one names exactly the state it mutates.
@@ -488,8 +525,34 @@ struct RunState<'d, 'o> {
     /// gate fires so a later, partially-costed total can never un-stop a
     /// run the operator already budget-capped.
     cost_stop: Option<String>,
+    /// Fail-fast halt (issue #1634): latched on the first required-rule
+    /// failure while `keep_going` is false. Suppresses every subsequent
+    /// submission wave; the run ends with this original failure.
+    required_failure: Option<RequiredFailure>,
     /// Absolute wall-clock deadline derived from `DriverConfig::poll_timeout`.
     deadline: Option<Instant>,
+}
+
+/// Format the terminal error for scheduler targets whose cancellation was
+/// not confirmed. The unresolved ids are named verbatim and never reported as
+/// cancelled (issue #1156, ledger CL-01).
+fn cancel_unresolved_error(unresolved: &[(String, String)]) -> OxoFlowError {
+    let named = unresolved
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let first_error = unresolved
+        .first()
+        .map_or("unknown", |(_, error)| error.as_str());
+    OxoFlowError::Config {
+        message: format!(
+            "failed to cancel {} scheduler job(s) — they may still be running: {} (scheduler error: {})",
+            unresolved.len(),
+            named,
+            first_error
+        ),
+    }
 }
 
 /// Append `context` to an error's message, preserving the original failure

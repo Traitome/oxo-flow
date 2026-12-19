@@ -9,15 +9,15 @@
 //! already knows what finished.
 
 use super::{
-    InFlight, PENDING_HEARTBEAT_ROUNDS, RunState, UNKNOWN_SETTLE_ROUNDS, emit, record_t,
-    return_record_failure, sanitize, terminal_resources, withheld_array_resources, write_status,
-    write_status_full,
+    InFlight, PENDING_HEARTBEAT_ROUNDS, RequiredFailure, RunState, UNKNOWN_SETTLE_ROUNDS, emit,
+    record_t, return_record_failure, sanitize, terminal_resources, withheld_array_resources,
+    write_status, write_status_full,
 };
 use crate::backend::{BackendJobStatus, TerminalRecord};
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
 use chrono::Utc;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 impl RunState<'_, '_> {
     /// Phase 3 of a round: poll and settle terminal jobs. Returns how many
@@ -35,6 +35,7 @@ impl RunState<'_, '_> {
             inflight,
             pending_rounds,
             unknown_rounds,
+            required_failure,
             ..
         } = self;
 
@@ -236,7 +237,7 @@ impl RunState<'_, '_> {
                     .collect(),
                 cancelled_this_round: Vec::new(),
             };
-            let settled: Vec<(String, InFlight, BackendJobStatus)> = inflight
+            let mut settled: Vec<(String, InFlight, BackendJobStatus)> = inflight
                 .iter()
                 .filter_map(|(id, f)| statuses.get(id).map(|s| (id.clone(), f.clone(), *s)))
                 .filter(|(_, _, s)| {
@@ -245,6 +246,13 @@ impl RunState<'_, '_> {
                         && *s != BackendJobStatus::Unknown
                 })
                 .collect();
+            // `inflight` is a HashMap, so without an explicit order two
+            // required rules failing in the same round would latch whichever
+            // hash order produced first and alternate the reported rule and
+            // exit code between runs (issue #1634 review). Sort by rule then
+            // job id so the settlement records, events, and latched failure
+            // are deterministic.
+            settled.sort_by(|a, b| a.1.rule.cmp(&b.1.rule).then_with(|| a.0.cmp(&b.0)));
             settled_this_round = settled.len();
             // Jobs the live poller settled have no accounting yet: the
             // poller reports the state, the store reports what the job
@@ -452,7 +460,9 @@ impl RunState<'_, '_> {
                                         &f.rule,
                                         &job_id,
                                         f.array_base.as_deref(),
+                                        Some(1),
                                         &mut round_cancel,
+                                        required_failure,
                                     )
                                     .await;
                                     let record = JobRecord {
@@ -598,7 +608,9 @@ impl RunState<'_, '_> {
                             &f.rule,
                             &job_id,
                             f.array_base.as_deref(),
+                            acct.as_ref().and_then(|a| a.exit_code),
                             &mut round_cancel,
+                            required_failure,
                         )
                         .await;
                         JobRecord {
@@ -717,16 +729,19 @@ impl RunState<'_, '_> {
 /// Apply required-rule failure semantics shared by every failed settle path
 /// (backend Failed verdict, and an `output_pattern` discovery hook error —
 /// issue #1581 review): a required rule failing without `--keep-going`
-/// cancels the remaining in-flight siblings (fail-fast, mirroring the local
-/// executor's abort-on-first-failure default); with `--keep-going` it warns
-/// and lets independent jobs continue. Non-required rules only record the
-/// failure. The caller still records the failed verdict, so a cleanup error
-/// is logged but never replaces that verdict (issue #1156).
+/// latches the fail-fast halt state (issue #1634 — no further submission
+/// waves may dispatch) and cancels the remaining in-flight siblings
+/// (fail-fast, mirroring the local executor's abort-on-first-failure
+/// default); with `--keep-going` it warns and lets independent jobs
+/// continue. Non-required rules only record the failure. The caller still
+/// records the failed verdict, so a cleanup error is logged but never
+/// replaces that verdict (issue #1156).
 struct RoundCancelContext {
     blind_array_bases: Vec<String>,
     cancelled_this_round: Vec<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_required_rule_failure(
     driver: &super::BackendDriver,
     plan: &crate::backend::ScheduledPlan,
@@ -734,12 +749,26 @@ async fn handle_required_rule_failure(
     rule: &str,
     job_id: &str,
     array_base: Option<&str>,
+    exit_code: Option<i32>,
     round_cancel: &mut RoundCancelContext,
+    required_failure: &mut Option<RequiredFailure>,
 ) {
     if !plan.rules[rule].rule.required {
         return;
     }
     if !driver.config.keep_going {
+        // Latch the first triggering failure: even if another required rule
+        // settles as Failed in the same or a later round, the run reports
+        // this original failure and its exit code. Same-round failures are
+        // ordered deterministically by `settled` (rule, then job id).
+        if required_failure.is_none() {
+            *required_failure = Some(RequiredFailure {
+                rule: rule.to_string(),
+                exit_code,
+                cancelled_jobs: BTreeSet::new(),
+                unconfirmed_targets: BTreeSet::new(),
+            });
+        }
         let mut siblings: Vec<(String, String, Option<String>)> = inflight
             .iter()
             .map(|(id, f)| (id.clone(), f.rule.clone(), f.array_base.clone()))
@@ -788,7 +817,26 @@ async fn handle_required_rule_failure(
                 "required rule failed — cancelling remaining in-flight jobs"
             );
             round_cancel.cancelled_this_round.extend(new_targets);
-            if let Err(cancel_error) = driver.cancel_inflight(&jobs).await {
+            let (confirmed, unresolved) = driver.cancel_inflight_outcomes(&jobs).await;
+            if let Some(halt) = required_failure.as_mut() {
+                for target in &confirmed {
+                    halt.unconfirmed_targets.remove(target);
+                    // Count live rule instances/elements covered by this
+                    // confirmed target, never the injected own failed job
+                    // id (not in `inflight`) and never one per array base.
+                    for (id, _, base) in &jobs {
+                        let target_key = base.as_deref().unwrap_or(id.as_str());
+                        if inflight.contains_key(id) && target_key == target.as_str() {
+                            halt.cancelled_jobs.insert(id.clone());
+                        }
+                    }
+                }
+                for (target, _) in &unresolved {
+                    halt.unconfirmed_targets.insert(target.clone());
+                }
+            }
+            if !unresolved.is_empty() {
+                let cancel_error = super::cancel_unresolved_error(&unresolved);
                 tracing::error!(
                     rule = %rule,
                     error = %cancel_error,

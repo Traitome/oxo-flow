@@ -64,6 +64,7 @@ impl BackendDriver {
             unknown_rounds: HashMap::new(),
             sensitive_bindings,
             cost_stop: None,
+            required_failure: None,
             deadline,
         }
         .run_rounds()
