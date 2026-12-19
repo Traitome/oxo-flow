@@ -60,8 +60,8 @@ pub(crate) async fn dispatch_cluster_if_routed(
     // the authored symlink spelling keeps `[cluster.volume]` roots,
     // Kubernetes hostPath mounts, and container bind checks comparable to
     // the configured paths (issue #1637 review); the workdir may not exist
-    // yet (the cluster run dir creation happens later), so this must never
-    // fail on a canonicalize miss.
+    // yet (the cluster run dir creation happens later), so resolving it must
+    // never fail.
     let cluster_workdir = oxo_flow_core::backend::cluster::lexical_absolute_workdir(workdir_actual);
 
     // The remote wrapper accepts a fixed flag surface; warn ONLY for the

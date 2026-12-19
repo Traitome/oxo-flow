@@ -244,9 +244,11 @@ fn shared_volume_entry(volume: &ClusterVolume, name: &str) -> serde_json::Value 
 /// Rewrite the submit-host workdir paths in a rendered command to the
 /// in-pod mount root: the folded `cd '<workdir>'` prefix and every
 /// workdir-anchored absolute path (docker `-v` binds, output redirections
-/// use relative paths) must point INSIDE the mounted volume. Replacing the
-/// exact workdir string is deterministic — it is one distinct absolute path
-/// — and `mount_root`/…`/` substitution happens before the manifest renders
+/// use relative paths) must point INSIDE the mounted volume. Both the
+/// authored lexical spelling and its canonical target (when resolvable)
+/// are rewritten with component boundaries, so a command that mixes the
+/// symlink guard with canonical body paths maps completely (issue #1637
+/// re-review). Substitution happens before the manifest renders
 /// (expand-before-derive: the checkpoint keeps the submit-host path; only
 /// the RENDERED command is mapped).
 pub(crate) fn rewrite_workdir_to_mount_root(
@@ -254,9 +256,95 @@ pub(crate) fn rewrite_workdir_to_mount_root(
     workdir: &str,
     mount_root: &str,
 ) -> String {
-    shell_cmd
-        .replace(&format!("{workdir}/"), &format!("{mount_root}/"))
-        .replace(&format!("cd '{workdir}'"), &format!("cd '{mount_root}'"))
+    let mount_root = mount_root.trim_end_matches('/');
+    let mount_root = if mount_root.is_empty() {
+        "/"
+    } else {
+        mount_root
+    };
+    let mut spellings: Vec<String> = Vec::new();
+    let authored = workdir.trim_end_matches('/');
+    if !authored.is_empty() {
+        spellings.push(authored.to_string());
+    }
+    if let Ok(canonical) = std::fs::canonicalize(workdir) {
+        let canonical = canonical.to_string_lossy();
+        let canonical = canonical.trim_end_matches('/');
+        if !canonical.is_empty() && !spellings.iter().any(|s| s == canonical) {
+            spellings.push(canonical.to_string());
+        }
+    }
+    // Longest first so a nested spelling cannot consume a shorter one.
+    spellings.sort_by_key(|spelling| std::cmp::Reverse(spelling.len()));
+    let mut rendered = shell_cmd.to_string();
+    for spelling in &spellings {
+        if spelling != mount_root {
+            rendered = replace_path_spelling(&rendered, spelling, mount_root);
+        }
+    }
+    rendered
+}
+
+/// Characters that delimit a path token before/after a spelling match.
+fn is_path_boundary_before(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '\'' | '"'
+                | '`'
+                | '='
+                | ':'
+                | ','
+                | ';'
+                | '&'
+                | '|'
+                | '('
+                | ')'
+                | '<'
+                | '>'
+                | '{'
+                | '}'
+                | '['
+                | ']'
+        )
+}
+
+/// A following `/` starts another path component (the rewritten prefix
+/// keeps it); any other boundary character ends the path token.
+fn is_path_boundary_after(ch: char) -> bool {
+    ch == '/' || is_path_boundary_before(ch)
+}
+
+/// Replace every component-bounded occurrence of `from` with `to` in
+/// `text`. A match inside a longer path component (`proj2`, `proj.bak`) or
+/// preceded by path characters is left untouched.
+fn replace_path_spelling(text: &str, from: &str, to: &str) -> String {
+    if from.is_empty() || from == to {
+        return text.to_string();
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(relative) = text[search..].find(from) {
+        let start = search + relative;
+        let end = start + from.len();
+        let before_ok = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(is_path_boundary_before);
+        let after_ok = text[end..]
+            .chars()
+            .next()
+            .is_none_or(is_path_boundary_after);
+        if before_ok && after_ok {
+            output.push_str(&text[copied..start]);
+            output.push_str(to);
+            copied = end;
+        }
+        search = end;
+    }
+    output.push_str(&text[copied..]);
+    output
 }
 
 /// Whether Kubernetes renders a renderable container environment as the pod's
@@ -1675,6 +1763,31 @@ mod tests {
             container["args"][0]
         );
 
+        // A command may mix the lexical guard with canonical body paths;
+        // the rewrite must map both spellings onto the mount and respect
+        // component boundaries (a sibling `proj2` stays untouched).
+        config.volume.as_mut().unwrap().volume_root = Some(link.display().to_string());
+        let mixed_cmd = format!(
+            "cd '{link_workdir}' && cat {canonical_workdir}/data.fa > {canonical_workdir}/out.txt \
+             && cat {canonical_workdir}2/other.txt"
+        );
+        let val: Value =
+            serde_json::from_str(&generate_k8s_job_manifest(&rule, &mixed_cmd, &config).unwrap())
+                .unwrap();
+        let rendered = val["spec"]["template"]["spec"]["containers"][0]["args"][0]
+            .as_str()
+            .unwrap();
+        assert!(
+            rendered.contains(
+                "cd '/oxoflow/proj' && cat /oxoflow/proj/data.fa > /oxoflow/proj/out.txt"
+            ),
+            "mixed-spelling paths must all map onto the mount: {rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("{canonical_workdir}2/other.txt")),
+            "a sibling component must not be rewritten as a workdir prefix: {rendered}"
+        );
+
         // Without [cluster.volume] the hostPath mount keeps the authored
         // lexical symlink spelling (nodes may expose only that path).
         let val: Value = serde_json::from_str(
@@ -1686,6 +1799,30 @@ mod tests {
         assert_eq!(
             val["spec"]["template"]["spec"]["volumes"][0]["hostPath"]["path"],
             link_workdir
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewrite_workdir_to_mount_root_rewrites_both_spellings_with_boundaries() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        let proj = real.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let lexical = link.join("proj").display().to_string();
+        let canonical = std::fs::canonicalize(&proj).unwrap().display().to_string();
+        let command = format!(
+            "cd '{lexical}' && cat {canonical}/data.fa > {canonical}/out.txt \
+             && cat {canonical}2/keep.txt"
+        );
+        assert_eq!(
+            rewrite_workdir_to_mount_root(&command, &lexical, "/oxoflow/proj"),
+            format!(
+                "cd '/oxoflow/proj' && cat /oxoflow/proj/data.fa > /oxoflow/proj/out.txt \
+                 && cat {canonical}2/keep.txt"
+            )
         );
     }
 

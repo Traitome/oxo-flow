@@ -1001,10 +1001,11 @@ pub fn status_report(
 /// Absolute lexical form of `path`, preserving the authored symlink
 /// spelling and dropping `.` segments without collapsing `..` (which must
 /// keep the shell's symlink-aware meaning). Used by the plan's folded `cd`
-/// guard, the CLI's cluster run directory/checkpoint record, and every
-/// path-consumer mapping (`[cluster.volume]`, Kubernetes hostPath, container
-/// bind checks) so a symlinked workdir stays comparable to the authored
-/// volume root and host paths (issue #1631 / #1637 review).
+/// guard, the scheduler working-directory directive / log pre-creation, the
+/// CLI's cluster run directory/checkpoint record, and every path-consumer
+/// mapping (`[cluster.volume]`, Kubernetes hostPath, container bind checks)
+/// so a symlinked workdir has one spelling across the guard, directive and
+/// authored path consumers (issue #1631 / #1637 re-review).
 pub fn lexical_absolute_workdir(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -1022,17 +1023,6 @@ pub fn lexical_absolute_workdir(path: &Path) -> PathBuf {
     } else {
         cleaned
     }
-}
-
-/// Absolute form of `path` for scheduler working-directory directives and
-/// log-directory pre-creation, best effort: canonicalized when resolvable
-/// (so a symlinked workdir's real target is pinned on the exec node), else
-/// the lexical fallback. The plan keeps the authored lexical spelling via
-/// [`lexical_absolute_workdir`], so for a symlink the scheduler directive
-/// may name the target while the folded `cd` guard names the authored
-/// path; both resolve to the same directory on the submit host.
-fn absolute_workdir(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| lexical_absolute_workdir(path))
 }
 
 /// Log paths a rendered script directs its scheduler to open, in directive
@@ -1141,7 +1131,7 @@ pub fn elementwise_aftercorr(upstream_script: &str, downstream_script: &str) -> 
 /// working directory — the same resolution the scheduler does for
 /// `--chdir`/`-d`/`-wd`/`-cwd` — and create its parent.
 fn ensure_log_dirs(script: &str, workdir: &Path) {
-    let base = absolute_workdir(workdir);
+    let base = lexical_absolute_workdir(workdir);
     for path in script_log_paths(script) {
         let full = if path.is_absolute() {
             path
@@ -1175,8 +1165,12 @@ fn finish_script(script: &str, backend: &ClusterBackend, workdir: &Path) -> Stri
     // #534: scheduler directive paths must survive spaces (and quotes) —
     // SLURM/SGE/LSB parse the directive value as one token only when
     // quoted; PBS's shell `cd` needs shell quoting.
+    // One spelling for the scheduler directive and the folded `cd` guard
+    // (issue #1637 re-review): keep the authored lexical path rather than
+    // canonicalizing here, or a symlinked workdir runs in the canonical
+    // directory while the job body `cd`s to the lexical spelling.
     let dir = crate::environment::escape_for_sh_single_quote(
-        &absolute_workdir(workdir).display().to_string(),
+        &lexical_absolute_workdir(workdir).display().to_string(),
     );
     let directive = match backend {
         ClusterBackend::Slurm => format!("#SBATCH --chdir='{dir}'"),
@@ -2913,7 +2907,7 @@ mod tests {
     use serde_json::Value;
     use std::collections::HashMap;
 
-    fn single_rule_plan() -> crate::backend::ScheduledPlan {
+    fn plan_with_workdir(workdir: &std::path::Path) -> crate::backend::ScheduledPlan {
         let dir = tempfile::tempdir().unwrap();
         let toml = r#"
             [workflow]
@@ -2932,11 +2926,15 @@ mod tests {
         crate::backend::ScheduledPlan::build(
             &config,
             &dag,
-            std::path::Path::new("."),
+            workdir,
             &EnvironmentResolver::new(),
             &HashMap::new(),
         )
         .unwrap()
+    }
+
+    fn single_rule_plan() -> crate::backend::ScheduledPlan {
+        plan_with_workdir(std::path::Path::new("."))
     }
 
     fn cluster_config() -> ClusterJobConfig {
@@ -4914,9 +4912,95 @@ mod tests {
         );
         let expected = format!(
             "#!/bin/bash\n#SBATCH --chdir='{}'\ntrue\n",
-            nested.canonicalize().unwrap().display()
+            nested.display()
         );
         assert_eq!(script, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hpc_scripts_keep_one_symlinked_workdir_spelling() {
+        // Issue #1637 re-review: the scheduler directive and the folded `cd`
+        // guard must name the workdir with the same spelling; otherwise a
+        // symlinked workdir runs in the canonical directory while the job
+        // body cds to the authored symlink path.
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        let proj = real.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let authored = link.join("proj");
+        let canonical = std::fs::canonicalize(&proj).unwrap();
+
+        let plan = plan_with_workdir(&authored);
+        let rule = &plan.rules["align"];
+        let quoted =
+            crate::environment::escape_for_sh_single_quote(&authored.display().to_string());
+        assert!(
+            rule.shell_cmd.starts_with(&format!("cd '{quoted}' && ")),
+            "plan guard must use the authored spelling: {}",
+            rule.shell_cmd
+        );
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            let script = ClusterExecutor::new(backend, cluster_config())
+                .render_script(rule)
+                .unwrap();
+            assert!(
+                script.contains(&format!("'{quoted}'")),
+                "{backend} script must pin the authored spelling: {script}"
+            );
+            assert!(
+                !script.contains(&canonical.display().to_string()),
+                "{backend} script must not mix in the canonical spelling: {script}"
+            );
+        }
+    }
+
+    #[test]
+    fn hpc_scripts_keep_a_relative_dotdot_workdir_spelling() {
+        // The authored relative path with `..` resolves lexically once and
+        // the same spelling reaches both the directive and the cd guard.
+        let cwd = std::env::current_dir().unwrap();
+        let base = tempfile::Builder::new()
+            .prefix("oxo-cluster-rel-")
+            .tempdir_in(&cwd)
+            .unwrap();
+        let sub = base.path().join("sub");
+        let proj = base.path().join("proj");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+        let base_name = base.path().file_name().unwrap().to_string_lossy();
+        let relative = std::path::PathBuf::from(format!("{base_name}/sub/../proj"));
+        let expected = lexical_absolute_workdir(&relative);
+        assert!(expected.to_string_lossy().ends_with("sub/../proj"));
+
+        let plan = plan_with_workdir(&relative);
+        let rule = &plan.rules["align"];
+        assert_eq!(rule.workdir, expected);
+        let quoted =
+            crate::environment::escape_for_sh_single_quote(&expected.display().to_string());
+        assert!(
+            rule.shell_cmd.starts_with(&format!("cd '{quoted}' && ")),
+            "relative guard must keep the resolved lexical spelling: {}",
+            rule.shell_cmd
+        );
+        let script = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .render_script(rule)
+            .unwrap();
+        assert!(
+            script.contains(&format!("#SBATCH --chdir='{quoted}'")),
+            "directive must match the guard spelling: {script}"
+        );
+        assert!(
+            script.contains(&format!("'{quoted}'")),
+            "guard must keep the same spelling: {script}"
+        );
     }
 
     #[test]

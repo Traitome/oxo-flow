@@ -379,16 +379,24 @@ poll_interval = "1s"
 
     let rel_canon = std::fs::canonicalize(&rel_dir).unwrap();
     let abs_canon = std::fs::canonicalize(&abs_dir).unwrap();
-    assert_eq!(slurm_chdir(&rel_script), rel_canon.display().to_string());
-    assert_eq!(slurm_chdir(&abs_script), abs_canon.display().to_string());
     for (label, script, canonical) in [
         ("relative", rel_script.as_str(), &rel_canon),
         ("absolute", abs_script.as_str(), &abs_canon),
     ] {
+        let chdir = slurm_chdir(script);
         let guard = cd_guard(script);
+        assert_eq!(
+            chdir, guard,
+            "{label}: scheduler --chdir and cd guard must use one spelling"
+        );
         assert!(
             Path::new(&guard).is_absolute(),
             "{label}: cd guard must be absolute, not re-interpreted after --chdir: {guard}"
+        );
+        assert_eq!(
+            std::fs::canonicalize(Path::new(&chdir)).unwrap(),
+            *canonical,
+            "{label}: --chdir must point at the workdir"
         );
         assert_eq!(
             std::fs::canonicalize(Path::new(&guard)).unwrap(),

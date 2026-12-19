@@ -2724,6 +2724,18 @@ mod tests {
             cloud_job_command(&lexical_cmd, &config).unwrap(),
             "cd '/mnt/oxo/proj' && echo hi"
         );
+
+        // A lexical guard with canonical body paths must rewrite both.
+        config.volume.as_mut().unwrap().volume_root = Some(link.display().to_string());
+        let mixed_cmd = format!(
+            "cd '{}' && echo hi > {}/out.txt",
+            lexical_proj.display(),
+            canonical_proj.display()
+        );
+        assert_eq!(
+            cloud_job_command(&mixed_cmd, &config).unwrap(),
+            "cd '/mnt/oxo/proj' && echo hi > /mnt/oxo/proj/out.txt"
+        );
     }
 
     #[test]

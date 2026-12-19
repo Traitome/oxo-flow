@@ -786,13 +786,20 @@ const SHELL_WORD_BREAKS: &[char] = &[
 
 /// Whether a host path may be bind-mounted read-only into a container.
 ///
-/// Refuses the workdir itself (already mounted read-write), the protected
+/// Refuses the path literally under the workdir that is actually mounted
+/// read-write (component-aware lexical comparison), the protected
 /// toolchain prefixes, paths that do not exist on the host — docker
 /// silently creates a directory for a missing `-v` source, which would
 /// paper over a typo as an empty mount — and root-normalized paths (`/`,
 /// `//`, `///`): a token like the `//` produced by `sed 's/^prefix //'`
 /// is shell syntax residue, not a real host path, and mounting it fails
 /// with "destination can't be '/'".
+///
+/// A path spelling the workdir through a symlink (canonical vs authored) is
+/// deliberately NOT skipped: docker only mounts the workdir under the
+/// lexical path the wrapper passes, so the alternate spelling must still
+/// receive its own read-only bind or the command inside the container cannot
+/// reach it (issue #1637 re-review).
 fn is_bindable_host_path(path: &std::path::Path, workdir: &str) -> bool {
     let is_only_root = path.is_absolute()
         && path
@@ -802,18 +809,9 @@ fn is_bindable_host_path(path: &std::path::Path, workdir: &str) -> bool {
         return false;
     }
     let workdir = std::path::Path::new(workdir);
+    // `Path::starts_with` compares whole components (`/wf2/x` is not under
+    // `/wf`), matching the lexical path the wrapper mounts.
     if path == workdir || path.starts_with(workdir) {
-        return false;
-    }
-    // The workdir keeps its authored lexical spelling while a command path
-    // may reach the same directory through a symlink (or vice versa):
-    // compare canonical forms too so an already-mounted workdir is never
-    // re-mounted read-only under another spelling (issue #1637 review).
-    if path.exists()
-        && let (Ok(path_real), Ok(workdir_real)) =
-            (std::fs::canonicalize(path), std::fs::canonicalize(workdir))
-        && path_real.starts_with(&workdir_real)
-    {
         return false;
     }
     if PROTECTED_BIND_PREFIXES
@@ -4327,10 +4325,11 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn docker_wrap_does_not_remount_workdir_through_symlink_spelling() {
-        // Issue #1637 review: the workdir keeps its authored spelling while
-        // a command may reference the same directory canonically (or vice
-        // versa); the read-write workdir mount already covers both.
+    fn docker_wrap_mounts_alternate_symlink_spelling_paths() {
+        // Issue #1637 re-review: the wrapper mounts the workdir at its
+        // authored lexical path, so a command path naming the same directory
+        // through the canonical spelling must get its own read-only bind or
+        // it is unreachable inside the container (and vice versa).
         let dir = mountable_scratch_dir();
         let real = dir.path().join("real");
         std::fs::create_dir_all(&real).unwrap();
@@ -4338,6 +4337,7 @@ mod tests {
         std::fs::write(&inner, b"ACGT").unwrap();
         let link = dir.path().join("link");
         std::os::unix::fs::symlink("real", &link).unwrap();
+        let link_inner = link.join("reads.fq");
 
         let canonical_wrapped = DockerBackend
             .wrap_command(
@@ -4348,20 +4348,50 @@ mod tests {
             )
             .unwrap();
         assert!(
-            !canonical_wrapped.contains(":ro"),
-            "canonical input inside a lexically symlinked workdir must not be remounted: {canonical_wrapped}"
+            canonical_wrapped.contains(&format!("-v '{}':'{}'", link.display(), link.display())),
+            "workdir must mount at its lexical path: {canonical_wrapped}"
         );
+        assert!(
+            canonical_wrapped.contains(&format!(
+                " -v '{}':'{}':ro ",
+                inner.display(),
+                inner.display()
+            )),
+            "canonical-spelling input must be bind-mounted read-only: {canonical_wrapped}"
+        );
+
+        let lexical_in_link_wrapped = DockerBackend
+            .wrap_command(
+                &format!("cat {}", link_inner.display()),
+                "ubuntu:24.04",
+                None,
+                &link,
+            )
+            .unwrap();
+        assert!(
+            !lexical_in_link_wrapped.contains(":ro"),
+            "literal path under the mounted lexical workdir is already visible: {lexical_in_link_wrapped}"
+        );
+
         let lexical_wrapped = DockerBackend
             .wrap_command(
-                &format!("cat {}", link.join("reads.fq").display()),
+                &format!("cat {}", link_inner.display()),
                 "ubuntu:24.04",
                 None,
                 &real,
             )
             .unwrap();
         assert!(
-            !lexical_wrapped.contains(":ro"),
-            "lexical input inside a canonical workdir must not be remounted: {lexical_wrapped}"
+            lexical_wrapped.contains(&format!("-v '{}':'{}'", real.display(), real.display())),
+            "workdir must mount at its canonical path: {lexical_wrapped}"
+        );
+        assert!(
+            lexical_wrapped.contains(&format!(
+                " -v '{}':'{}':ro ",
+                link_inner.display(),
+                link_inner.display()
+            )),
+            "lexical-spelling input must be bind-mounted read-only: {lexical_wrapped}"
         );
     }
 
