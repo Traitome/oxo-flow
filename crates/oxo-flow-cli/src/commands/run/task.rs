@@ -491,11 +491,13 @@ pub(crate) async fn execute_rule_task(
                     // review I4) without overwriting its last real
                     // rule_runs record: the resource ledger must not count
                     // stale work as this run's.
-                    ck.record_skipped_attempt(
-                        &rule_name,
-                        record.skip_reason.as_deref().unwrap_or("skipped"),
-                    );
-                    ck.clear_running(&rule_name);
+                    let skip_reason = record.skip_reason.as_deref().unwrap_or("skipped");
+                    ck.record_skipped_attempt(&rule_name, skip_reason);
+                    // Issue #1630 review: a terminal skip (when-false,
+                    // optional inputs missing, no shell/script) must resolve
+                    // both the in-flight/interrupted markers and any stale
+                    // nonterminal rule_runs record, not only `running`.
+                    ck.resolve_unsettled_skip(&rule_name, skip_reason);
                     ck.mark_dirty();
                 }
                 if record.skip_reason.as_deref() == Some("optional inputs missing") {

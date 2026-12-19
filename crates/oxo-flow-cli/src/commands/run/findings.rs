@@ -117,13 +117,18 @@ pub(crate) fn gate_checkpoint_format(
 }
 
 /// The checkpoint-load phase `run` and `dry-run` share: load from `path`,
-/// adopt for `workflow` (audit B8), and clear stale `running` entries
+/// adopt for `workflow` (audit B8), and reconcile stale `running` entries
 /// (issue #685 — the previous run died between spawn and any terminal
-/// state, so no task is executing those rules now). Returns the state and
-/// the names cleared so the caller can narrate them. Under [`CheckpointLoadMode::Execute`]
-/// the corruption check fails loudly and the cleanup is persisted; under
-/// [`CheckpointLoadMode::ReadOnlyPreview`] nothing is written. `run_log`
-/// receives the adoption notes only in Execute mode.
+/// state, so no task is executing those rules now). The stale marks are
+/// moved into the durable `interrupted_rules` set (issue #1630) instead of
+/// only being forgotten: `running` stays honest while preview/executor
+/// freshness still sees that the rule was interrupted and must re-run (its
+/// partial outputs must never be skipped as up-to-date). Returns the state
+/// and the names cleared so the caller can narrate them. Under
+/// [`CheckpointLoadMode::Execute`] the corruption check fails loudly and the
+/// cleanup is persisted; under [`CheckpointLoadMode::ReadOnlyPreview`]
+/// nothing is written. `run_log` receives the adoption notes only in
+/// Execute mode.
 pub(crate) fn load_checkpoint_for_command(
     checkpoint_path: &Path,
     workflow: &Path,
@@ -174,17 +179,13 @@ pub(crate) fn load_checkpoint_for_command(
             adopt_checkpoint_for_workflow(&mut state, workflow, None);
         }
     }
-    let stale_running: Vec<String> = state.running_rules().iter().cloned().collect();
-    if !stale_running.is_empty() {
-        for rule in &stale_running {
-            state.clear_running(rule);
-        }
-        if matches!(mode, CheckpointLoadMode::Execute) {
-            // Persist the cleanup so reuse and resume accounting stay
-            // honest even if this invocation dies right after.
-            if let Err(e) = state.save_to_file(checkpoint_path) {
-                tracing::warn!("Failed to persist cleaned checkpoint: {e}");
-            }
+    let stale_running = state.take_stale_running_markers();
+    if !stale_running.is_empty() && matches!(mode, CheckpointLoadMode::Execute) {
+        // Persist the cleanup (and the durable interrupted markers it
+        // recorded) so reuse, preview, and resume accounting stay honest
+        // even if this invocation dies right after.
+        if let Err(e) = state.save_to_file(checkpoint_path) {
+            tracing::warn!("Failed to persist cleaned checkpoint: {e}");
         }
     }
     Ok((state, stale_running))
@@ -1002,9 +1003,11 @@ samples_list = "new"
 
     #[test]
     fn stale_running_entries_are_cleared_once_per_mode() {
-        // issue #685: persisted `running` entries mean the previous run
-        // died between spawn and any terminal state. Execute persists the
-        // cleanup; the read-only preview clears only its in-memory copy.
+        // issue #685/#1630: persisted `running` entries mean the previous run
+        // died between spawn and any terminal state. Loading clears the
+        // in-flight set but preserves the interruption as a durable marker so
+        // preview/executor never trust partial outputs; Execute persists the
+        // reconciliation, the read-only preview keeps the file untouched.
         for mode in [
             CheckpointLoadMode::Execute,
             CheckpointLoadMode::ReadOnlyPreview,
@@ -1022,11 +1025,16 @@ samples_list = "new"
                     .unwrap();
             assert_eq!(stale, vec!["gen".to_string()]);
             assert!(state.running_rules().is_empty());
+            assert!(
+                state.was_interrupted("gen"),
+                "the cleared running mark must survive as interruption evidence"
+            );
 
             let on_disk = CheckpointState::load_from_file(&path).unwrap();
             match mode {
                 CheckpointLoadMode::Execute => {
                     assert!(on_disk.running_rules().is_empty());
+                    assert!(on_disk.was_interrupted("gen"));
                 }
                 CheckpointLoadMode::ReadOnlyPreview => {
                     assert!(on_disk.running_rules().contains("gen"));

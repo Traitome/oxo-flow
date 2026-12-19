@@ -47,11 +47,11 @@ pub enum RuleStatus {
     /// from a run whose checkpoint was never written after a crash or a
     /// failed exit).
     SkippedFresh,
-    /// Submitted to a scheduler but never settled: the checkpoint carries
-    /// a `running`/`pending` execution record from a driver that died
-    /// before polling the result (issue #1083). Nothing proves the rule
-    /// finished — its declared outputs may be partially written — so the
-    /// freshness gate must not skip it.
+    /// Interrupted mid-flight: the checkpoint carries a `running`/`pending`
+    /// execution record (issue #1083), a persisted spawn-time `running`
+    /// marker, or its durable `interrupted_rules` form (issue #1630).
+    /// Nothing proves the rule finished — its declared outputs may be
+    /// partially written — so the freshness gate must not skip it.
     Interrupted,
 }
 
@@ -141,7 +141,7 @@ impl RuleStatus {
             RuleStatus::Interrupted => (
                 "run",
                 "run-interrupted",
-                "submitted but never settled — outputs may be partial".to_string(),
+                "interrupted mid-run — outputs may be partial".to_string(),
                 None,
             ),
         }
@@ -294,6 +294,35 @@ pub fn preview_run_plan(
         };
     }
 
+    // 0. Interrupted rules (issue #1630): a rule in the persisted spawn-time
+    //    `running` set, the durable `interrupted_rules`/`rerun_required`
+    //    evidence, or a non-terminal `rule_runs` record (issue #1083) may have
+    //    left partial outputs on disk. It is untrusted: never skipped as
+    //    fresh, and its completed DAG downstream is invalidated with it — the
+    //    same cascade `run` applies when reconciling the checkpoint. Runs
+    //    before config / manifest detection so those analyses observe the
+    //    same post-invalidation completion set `run` does.
+    //
+    //    Direct when-false rules and the dependents the source-aware plan
+    //    actually prunes are excluded: reconcile resolves their transient
+    //    markers into the durable rerun veto without seeding downstream
+    //    invalidation (they will not run in this config). Dependents that
+    //    remain in the order (pre-built input file exists) are NOT excluded —
+    //    they stay seeds and cascade into completed downstream (issue #1630
+    //    re-review parity with reconcile).
+    let (_, when_skipped) = when_skipped_rules(config, dag, wildcard_values, workdir);
+    let interrupted_seeds: HashSet<String> = ck
+        .stale_interrupted_rule_names()
+        .into_iter()
+        .filter(|name| !when_skipped.contains(name))
+        .collect();
+    let mut interrupted_invalidated: HashSet<String> = HashSet::new();
+    if !interrupted_seeds.is_empty() {
+        interrupted_invalidated = invalidate_with_downstream(&mut clone, dag, &interrupted_seeds)
+            .into_iter()
+            .collect();
+    }
+
     // 1. Config-impact invalidation (issue #62) — on the clone only.
     // `file_exists(...)` in `when` resolves against the workflow root
     // (issue #241) — same root as run and plan-time expansion.
@@ -400,10 +429,11 @@ pub fn preview_run_plan(
     upstream_set.extend(cascade_up_tombstoned(&mut clone, dag, &will_run_seeds));
 
     // 4. Classify every rule in the execution set.
-    let seeds_for_cascade: HashSet<String> = config_invalidated
+    let mut seeds_for_cascade: HashSet<String> = config_invalidated
         .union(&manifest_invalidated)
         .cloned()
         .collect();
+    seeds_for_cascade.extend(interrupted_seeds.iter().cloned());
     let order_set: HashSet<&str> = order.iter().map(String::as_str).collect();
     let mut plan = Vec::with_capacity(order.len());
     let mut will_skip = 0usize;
@@ -416,18 +446,28 @@ pub fn preview_run_plan(
             // string wildcard values); a false condition dominates every
             // other consideration — even forced re-runs.
             RuleStatus::SkippedByWhen
+        } else if !when_skipped.contains(name)
+            && (ck.was_interrupted(name) || interrupted_seeds.contains(name))
+        {
+            // Issue #1083/#1630: a `running`/`pending` execution record, a
+            // persisted spawn-time `running` marker, or its durable
+            // `interrupted_rules` form means the rule's fate is unknown. A
+            // partially written output must never be read as completion, so
+            // the freshness gate is bypassed — whether or not an older
+            // completion record survived from an earlier run.
+            RuleStatus::Interrupted
         } else if !completed_original.contains(name) {
             // A rule absent from the checkpoint can still be config-
             // invalidated — `run` puts it in force_rules, which bypasses
             // the executor freshness gate, so config invalidation wins here.
             if config_invalidated.contains(name) {
                 RuleStatus::ConfigInvalidated
-            } else if ck.was_interrupted(name) {
-                // Issue #1083: a `running`/`pending` execution record with
-                // no terminal verdict means the submitted job's fate is
-                // unknown. A partially written output must never be read
-                // as completion, so the freshness gate is bypassed.
-                RuleStatus::Interrupted
+            } else if interrupted_invalidated.contains(name) {
+                // Downstream of an interrupted rule that will re-run: never
+                // skip it on a fresh-looking output derived from stale data.
+                RuleStatus::Cascaded {
+                    from: nearest_seed(name, dag, &seeds_for_cascade),
+                }
             } else if config.get_rule(name).is_some_and(|rule| {
                 rule_outputs_exist_fresh(rule, workdir, wildcard_values, Some(&ck.checksums))
             }) {
@@ -442,7 +482,10 @@ pub fn preview_run_plan(
             RuleStatus::ConfigInvalidated
         } else if manifest_invalidated.contains(name) {
             RuleStatus::InputInvalidated
-        } else if tombstone_keep.contains(name) && !upstream_set.contains(name) {
+        } else if tombstone_keep.contains(name)
+            && !upstream_set.contains(name)
+            && !interrupted_invalidated.contains(name)
+        {
             // Outputs were deleted by design; nothing downstream needs them.
             RuleStatus::Skipped
         } else if upstream_set.contains(name) {
@@ -1106,6 +1149,37 @@ pub(crate) fn when_false_rules(
         .filter(|rule| when_condition_false(rule, config, wildcard_values))
         .map(|rule| rule.name.clone())
         .collect()
+}
+
+/// `(direct, when_skipped)`: rules whose own `when` gate evaluates false
+/// under `config`, plus the dependents the SOURCE-AWARE execution-order
+/// predicate actually prunes (absent from the plan). Unlike a pure DAG
+/// closure, a dependent whose hard input file already exists in `workdir`
+/// is NOT pruned and stays in the order — so it must remain an interrupted
+/// rerun seed and cascade into its completed downstream (issue #1630
+/// re-review). Shared by reconcile and preview so plans cannot drift.
+pub(crate) fn when_skipped_rules(
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    wildcard_values: &HashMap<String, String>,
+    workdir: &Path,
+) -> (HashSet<String>, HashSet<String>) {
+    let direct = when_false_rules(config, wildcard_values);
+    // The DAG-level full-order predicate is the same source-aware one
+    // `run`/`dry-run` use (`run_workdir_check`); its second element is the
+    // set of newly-pruned dependents (the direct seeds stay in order).
+    let newly_pruned: HashSet<String> = dag
+        .execution_order_for_targets_skipping_with_source_check(&[], &direct, &|path| {
+            crate::commands::run::run_workdir_check(Some(workdir), path)
+        })
+        .map(|(_, pruned)| pruned.into_iter().collect())
+        // Fail safe on an unexpected DAG error: only direct seeds are
+        // skipped; dependents stay active seeds rather than trusting stale
+        // outputs.
+        .unwrap_or_default();
+    let mut skipped = direct.clone();
+    skipped.extend(newly_pruned);
+    (direct, skipped)
 }
 
 /// The profile names available in `<workflow-dir>/profiles/` — `<NAME>`
@@ -1783,6 +1857,175 @@ version = "1.0"
         assert_eq!(
             status_of(&preview, "trim_cohort_S1"),
             &RuleStatus::SkippedFresh
+        );
+    }
+
+    #[test]
+    fn running_set_only_interrupts_rule_and_cascades_downstream() {
+        // Issue #1630: the local scheduler persists only the spawn-time
+        // `running` set — the real SIGKILL checkpoint has NO `rule_runs`
+        // entry. The interrupted rule must classify as Interrupted (never
+        // SkippedFresh from its partially written output) and its downstream
+        // must not be skipped on fresh-looking outputs either.
+        let dir = tempfile::tempdir().unwrap();
+        let (config, dag, order, wildcard_values) = fixture(dir.path());
+        age_fixture_tiers(dir.path());
+        assert!(dir.path().join("trimmed/S1.fq").exists());
+
+        let mut ck = CheckpointState::new();
+        ck.mark_running("trim_cohort_S1");
+        assert!(ck.rule_runs.is_empty(), "real local crash has no rule_runs");
+
+        let preview = run_preview(&ck, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(
+            status_of(&preview, "trim_cohort_S1"),
+            &RuleStatus::Interrupted,
+            "running-only rule must not be skipped as fresh"
+        );
+        assert_eq!(
+            status_of(&preview, "align_cohort_S1"),
+            &RuleStatus::Cascaded {
+                from: "trim_cohort_S1".to_string()
+            },
+            "downstream of an interrupted rule must re-run, not skip fresh"
+        );
+        // The other sample's trim instance is untouched by the cascade.
+        // (align_cohort_S2 still cascades because the fixture's template
+        // `depends_on = ["trim"]` expands to every trim instance.)
+        assert_eq!(
+            status_of(&preview, "trim_cohort_S2"),
+            &RuleStatus::SkippedFresh
+        );
+        assert_eq!(
+            status_of(&preview, "align_cohort_S2"),
+            &RuleStatus::Cascaded {
+                from: "trim_cohort_S1".to_string()
+            }
+        );
+        assert!(!RuleStatus::Interrupted.is_skip());
+
+        // Loading clears `running` into the durable marker; the same
+        // classification must hold on the loaded state.
+        let mut loaded = ck;
+        assert_eq!(
+            loaded.take_stale_running_markers(),
+            vec!["trim_cohort_S1".to_string()]
+        );
+        let preview = run_preview(&loaded, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(
+            status_of(&preview, "trim_cohort_S1"),
+            &RuleStatus::Interrupted
+        );
+        assert_eq!(
+            status_of(&preview, "align_cohort_S1"),
+            &RuleStatus::Cascaded {
+                from: "trim_cohort_S1".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn completed_rule_marked_running_is_interrupted_and_cascades() {
+        // Issue #1630: an interrupted re-run can leave an older completion
+        // record behind (e.g. `--rerun` killed mid-rule). The completion
+        // credit must not survive: the rule is Interrupted and its completed
+        // downstream cascades.
+        let dir = tempfile::tempdir().unwrap();
+        let (config, dag, order, wildcard_values) = fixture(dir.path());
+        age_fixture_tiers(dir.path());
+        let mut ck = completed_checkpoint(&config, &order, dir.path(), &wildcard_values);
+        ck.mark_running("trim_cohort_S1");
+
+        let preview = run_preview(&ck, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(
+            status_of(&preview, "trim_cohort_S1"),
+            &RuleStatus::Interrupted
+        );
+        assert_eq!(
+            status_of(&preview, "align_cohort_S1"),
+            &RuleStatus::Cascaded {
+                from: "trim_cohort_S1".to_string()
+            }
+        );
+        // The other sample's trim instance stays completed and skipped;
+        // align_cohort_S2 cascades because the fixture's template
+        // `depends_on = ["trim"]` expands to every trim instance.
+        assert_eq!(status_of(&preview, "trim_cohort_S2"), &RuleStatus::Skipped);
+        assert_eq!(
+            status_of(&preview, "align_cohort_S2"),
+            &RuleStatus::Cascaded {
+                from: "trim_cohort_S1".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn when_blocked_rerun_required_rule_does_not_cascade_downstream() {
+        // Issue #1630 re-review parity: a rerun_required rule whose `when`
+        // gate is false (and the dependents the source-aware plan actually
+        // prunes) must NOT cascade invalidation into preserved completed
+        // downstream — reconcile excludes the same when_skipped set, so
+        // preview/status must agree.
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+        std::fs::write(
+            &wf,
+            r#"
+[workflow]
+name = "gate-parity"
+version = "1.0"
+
+[[rules]]
+name = "a"
+when = "file_exists('gate.txt')"
+output = ["a.txt"]
+shell = "echo a > {output}"
+
+[[rules]]
+name = "b"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "cp {input[0]} {output}"
+"#,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "a\n").unwrap();
+        let mut config = WorkflowConfig::from_file(&wf).unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
+
+        let mut ck = CheckpointState::new();
+        ck.mark_completed_quiet("a");
+        ck.mark_completed_quiet("b");
+        ck.rerun_required.insert("a".into());
+
+        // Gate closed: a is SkippedByWhen; b's completion stays intact (not
+        // cascaded/interrupted) — matching reconcile + actual run.
+        let preview = run_preview(&ck, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(
+            status_of(&preview, "a"),
+            &RuleStatus::SkippedByWhen,
+            "direct when-false stays SkippedByWhen"
+        );
+        assert_eq!(
+            status_of(&preview, "b"),
+            &RuleStatus::Skipped,
+            "when-pruned downstream must keep its completion, not cascade"
+        );
+
+        // Gate open: the rerun_required seed is active and cascades as usual.
+        std::fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+        let preview = run_preview(&ck, &config, &dag, &order, dir.path(), &wildcard_values);
+        assert_eq!(status_of(&preview, "a"), &RuleStatus::Interrupted);
+        assert_eq!(
+            status_of(&preview, "b"),
+            &RuleStatus::Cascaded {
+                from: "a".to_string()
+            }
         );
     }
 

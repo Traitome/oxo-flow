@@ -2608,7 +2608,7 @@ impl LocalExecutor {
                     let mut ck = ck.lock().await;
                     ck.when_verdicts.insert(rule.name.clone(), false);
                     ck.failed_rules.remove(&rule.name);
-                    ck.clear_running(&rule.name);
+                    ck.resolve_unsettled_skip(&rule.name, "condition evaluated to false");
                 }
                 return Ok(record);
             }
@@ -2721,6 +2721,16 @@ impl LocalExecutor {
                 record.status = JobStatus::Skipped;
                 record.finished_at = Some(Utc::now());
                 record.skip_reason = Some("no shell or script defined".to_string());
+                // Terminal skip verdict: clear any in-flight/interrupted
+                // markers so a skipped rule cannot remain "running" forever
+                // (issue #1630 review). Dry runs stay read-only.
+                if !self.config.dry_run
+                    && let Some(ck) = &self.config.checkpoint
+                {
+                    ck.lock()
+                        .await
+                        .resolve_unsettled_skip(&rule.name, "no shell or script defined");
+                }
                 return Ok(record);
             }
             Err(e) => {
@@ -2779,6 +2789,16 @@ impl LocalExecutor {
             record.status = JobStatus::Skipped;
             record.skip_reason = Some("optional inputs missing".to_string());
             record.finished_at = Some(Utc::now());
+            // Terminal skip verdict: resolve any interrupted marker so the
+            // rule does not stay reported as running/interrupted forever
+            // (issue #1630 review).
+            if !self.config.dry_run
+                && let Some(ck) = &self.config.checkpoint
+            {
+                ck.lock()
+                    .await
+                    .resolve_unsettled_skip(&rule.name, "optional inputs missing");
+            }
             return Ok(record);
         }
 

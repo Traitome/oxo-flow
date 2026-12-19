@@ -468,6 +468,7 @@ async fn run_command_inner(
         &checkpoint_path,
         &workflow_abs,
         &dag,
+        &order,
         sample_discovery.as_ref(),
         workdir.as_ref().unwrap_or(&workdir_default),
         &run_log,
@@ -477,10 +478,13 @@ async fn run_command_inner(
     let CheckpointReconciliation {
         sensitive_keys,
         run_workdir,
+        interrupted_invalidated,
     } = reconcile_checkpoint(
         &checkpoint,
         &checkpoint_path,
         &from_closure,
+        &dag,
+        &samples_filter,
         &config,
         &workflow_abs,
         &workflow_git_sha,
@@ -510,6 +514,9 @@ async fn run_command_inner(
         &run_log,
     )
     .await;
+    // Issue #1630: interrupted rules and their completed downstream closure
+    // bypass the executor freshness gate even when their outputs exist.
+    force_rules.extend(interrupted_invalidated);
 
     let PlanInputs {
         wildcard_values,

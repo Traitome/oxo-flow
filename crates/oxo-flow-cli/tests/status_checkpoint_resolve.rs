@@ -128,3 +128,69 @@ fn status_explicit_checkpoint_path_still_wins_untouched() {
         "no auto-resolve note for an explicit checkpoint:\n{stderr}"
     );
 }
+
+#[test]
+fn status_reports_running_and_interrupted_rules() {
+    // Issue #1630: a SIGKILL checkpoint (`running` set only) must surface
+    // its stale in-flight rule instead of showing only Completed: 0.
+    let dir = tempfile::tempdir().unwrap();
+
+    // Raw SIGKILL shape: only the persisted spawn-time running set.
+    let running_only = dir.path().join("running.json");
+    std::fs::write(
+        &running_only,
+        r#"{"completed_rules": [], "failed_rules": [], "benchmarks": {}, "running": ["slow"]}"#,
+    )
+    .unwrap();
+
+    let (ok, stdout, stderr) = run_cli(dir.path(), "status", &["running.json", "--json"]);
+    assert!(
+        ok,
+        "status --json must load a running-only checkpoint:\n{stderr}"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("status stdout is not JSON ({e}):\n{stdout}"));
+    assert_eq!(doc["running"], serde_json::json!(["slow"]));
+    assert_eq!(doc["completed"], serde_json::json!([]));
+
+    let (ok, stdout, stderr) = run_cli(dir.path(), "status", &["running.json"]);
+    assert!(ok, "status must load a running-only checkpoint:\n{stderr}");
+    assert!(stdout.is_empty(), "stdout stays empty without --json");
+    assert!(
+        stderr.contains("Running:   1"),
+        "the Running count must be printed:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Running rules:") && stderr.contains("slow"),
+        "the stale running rule must be listed:\n{stderr}"
+    );
+
+    // Reconciled shape: a restart moved the stale mark into the durable
+    // interrupted set; status still surfaces it (and the checkpoint is not
+    // misread as an empty no-run file).
+    let interrupted_only = dir.path().join("interrupted.json");
+    std::fs::write(
+        &interrupted_only,
+        r#"{"completed_rules": [], "failed_rules": [], "benchmarks": {}, "interrupted_rules": ["slow"]}"#,
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_cli(dir.path(), "status", &["interrupted.json", "--json"]);
+    assert!(
+        ok,
+        "status --json must load an interrupted-only checkpoint:\n{stderr}"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["running"], serde_json::json!(["slow"]));
+
+    // A normal checkpoint keeps its exact prior JSON surface (no `running`
+    // key when nothing is unsettled).
+    let clean = dir.path().join("clean.json");
+    std::fs::write(&clean, MINIMAL_CHECKPOINT).unwrap();
+    let (ok, stdout, stderr) = run_cli(dir.path(), "status", &["clean.json", "--json"]);
+    assert!(ok, "clean checkpoint must load:\n{stderr}");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "unsettled key must be absent: {doc}"
+    );
+}

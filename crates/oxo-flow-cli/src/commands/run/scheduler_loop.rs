@@ -308,11 +308,12 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     {
         let ck = checkpoint.lock().await;
         for rule_name in order.iter() {
-            // A rule still marked running (issue #685) is never "already
+            // A rule still marked running (issue #685) or otherwise
+            // recorded as interrupted (issue #1083/#1630) is never "already
             // completed": the previous run died with it mid-flight, its
             // outputs may be half-written, and treating it as done would
             // silently skip real work.
-            if ck.is_running(rule_name) {
+            if ck.is_running(rule_name) || ck.was_interrupted(rule_name) {
                 continue;
             }
             // `order` is a DAG topological walk (unique entries) and

@@ -87,6 +87,62 @@ fn resume_json_nothing_to_resume_emits_document() {
     );
 }
 
+/// Issue #1630: a checkpoint whose ONLY execution state is a stale
+/// `running` entry (the local SIGKILL shape — completed=failed=0 and no
+/// `rule_runs` record) must NOT short-circuit as `nothing_to_resume`: the
+/// rule re-runs past its fresh-looking partial output, its downstream runs,
+/// and `--json` reports the resume outcome.
+#[test]
+fn resume_json_running_only_checkpoint_reruns_not_nothing_to_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("w.oxoflow");
+    std::fs::write(&wf, TWO_STEP).unwrap();
+    // The killed producer's partially written output sits fresh on disk.
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/greeting.txt"), "partial\n").unwrap();
+    let cp = dir.path().join("cp.json");
+    let checkpoint = serde_json::json!({
+        "completed_rules": [],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["generate_data"],
+    });
+    std::fs::write(&cp, serde_json::to_string(&checkpoint).unwrap()).unwrap();
+
+    let (ok, stdout, stderr) = run_cli(dir.path(), &["resume", "cp.json", "--json"]);
+    assert!(ok, "running-only resume must succeed; stderr:\n{stderr}");
+    let doc: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}):\n{stdout}"));
+    assert_ne!(
+        doc["status"], "nothing_to_resume",
+        "stale running work must not short-circuit resume: {doc}"
+    );
+    assert_eq!(doc["status"], "completed");
+    assert_eq!(doc["completed"], 0);
+    assert_eq!(doc["failed"], 0);
+    assert_eq!(doc["remaining"], 2);
+    assert_eq!(doc["running"], 1, "the stale running rule is reported");
+    assert!(
+        stderr.contains("still running when the previous run died"),
+        "resume banner must narrate the stale rule:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("died with it and will re-run"),
+        "run load must narrate the stale rule:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("data/greeting.txt")).unwrap(),
+        "hello\n",
+        "the interrupted producer must re-run instead of reusing partial output"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("results/uppercase.txt")).unwrap(),
+        "HELLO\n",
+        "the downstream rule must consume the rebuilt producer output"
+    );
+}
+
 /// Work to resume: the document reports the checkpoint's own counts and the
 /// delegate run's outcome; exit code is today's (0 on success).
 #[test]

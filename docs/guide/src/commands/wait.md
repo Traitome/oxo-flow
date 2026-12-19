@@ -83,9 +83,10 @@ present) is `"running"`, `"succeeded"`, `"failed"`, or `"unknown"`.
   so a pre-planted FIFO cannot hang the poll loop; an over-cap file surfaces
   as a `CHECKPOINT` error like any other unreadable checkpoint.
 - For legacy runs without a status file, the checkpoint supplies the
-  rule-level reconciliation: a checkpoint whose `running` set is non-empty
-  means the run died before completing those rules; a `failed_rules` entry
-  whose `when` verdict is `false` is a skip, not a failure.
+  rule-level reconciliation: a checkpoint whose `running` set, durable
+  interrupted markers, or non-terminal execution records are non-empty means
+  the run died before completing those rules; a `failed_rules` entry whose
+  `when` verdict is `false` is a skip, not a failure.
 
 Because the pid file is written by the launcher before it exits, the
 sequence below is race-free:

@@ -414,12 +414,13 @@ pub(crate) fn compute_staleness_reasons(
                 ),
             ),
             RuleStatus::Forced => ("forced".to_string(), "--rerun was requested".to_string()),
-            // Not reachable for a completed rule (mark_completed overwrites
-            // the running record), but the match must stay exhaustive: an
-            // interrupted rule has no completion credit to explain.
+            // Issue #1630: a completed rule whose latest execution was
+            // interrupted (e.g. a killed `--rerun`) keeps its old completion
+            // record until the next run invalidates it — explain why it
+            // re-runs instead of treating it as up to date.
             RuleStatus::Interrupted => (
                 "interrupted".to_string(),
-                "submitted but never settled — outputs may be partial".to_string(),
+                "interrupted mid-run — outputs may be partial and the rule will re-run".to_string(),
             ),
         };
         reasons.insert(entry.name.clone(), (reason, detail));
@@ -628,6 +629,13 @@ async fn handle_status_inner(
     // sorted (failed_rules is a BTreeSet, so iteration is deterministic).
     let (failed, when_gated_off) =
         reconcile_failed_rules(&state.failed_rules, &state.when_verdicts);
+    // Issue #1630: surface the checkpoint's in-flight / interrupted state.
+    // A dead run leaves its rule in `running` (SIGKILL) or, once a restart
+    // reconciled the checkpoint, in `interrupted_rules`; a cluster submit
+    // also records a non-terminal `rule_runs` entry. `status` previously
+    // showed only completed/failed, hiding exactly the state that explains
+    // why the next run re-executes a rule.
+    let running: Vec<String> = state.transient_unsettled_rule_names().into_iter().collect();
 
     // ── Per-rule staleness reasons (issue #432(c)) ────────────────────────
     // Reuse the dry-run preview's exact classification so "why will this
@@ -705,6 +713,12 @@ async fn handle_status_inner(
         if let Some(orphaned) = orphaned_json {
             output["orphaned_completions"] = orphaned;
         }
+        // Issue #1630: rules recorded as in-flight, interrupted, or with a
+        // non-terminal execution record. Additive and present only when
+        // non-empty, so an unchanged checkpoint keeps its exact prior bytes.
+        if !running.is_empty() {
+            output["running"] = serde_json::json!(running.clone());
+        }
         if timing {
             let (timings, total) = rule_timings(&state);
             // serde_json::Map is a BTreeMap: keys stay deterministically sorted
@@ -760,6 +774,9 @@ async fn handle_status_inner(
     }
     eprintln!("  Completed: {}", completed.len());
     eprintln!("  Failed:    {}", failed.len());
+    if !running.is_empty() {
+        eprintln!("  Running:   {}", running.len());
+    }
     if !when_gated_off.is_empty() {
         eprintln!("  Skipped (when-gated off): {}", when_gated_off.len());
     }
@@ -838,6 +855,17 @@ async fn handle_status_inner(
                     "condition evaluated to false".dimmed()
                 );
             }
+        }
+    }
+
+    if !running.is_empty() {
+        eprintln!("\n{}", "Running rules:".bold().cyan());
+        eprintln!(
+            "  {}",
+            "recorded as running or interrupted — live, or stale from a run that died; resolved on the next run".dimmed()
+        );
+        for rule in &running {
+            eprintln!("  {} {}", "▶".cyan(), rule);
         }
     }
 
