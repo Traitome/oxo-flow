@@ -295,7 +295,7 @@ pub(crate) fn narrate_failure_summary(
             blocked,
             module_rules,
             run_log,
-            ("⊘", &|dep: &str| format!("depends on '{dep}'")),
+            ("⊘", &blocked_detail_display),
         );
     }
 }
@@ -335,30 +335,17 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
             ctx.run_log,
         );
     }
-    if ctx.non_required_fail_count > 0 {
-        progress_narrate(
-            format_args!(
-                "\n{} {} succeeded, {} skipped, {} failed, {} non-required failed",
-                "Done:".bold(),
-                ctx.success_count,
-                ctx.skipped_count,
-                ctx.fail_count,
-                ctx.non_required_fail_count
-            ),
-            ctx.run_log,
-        );
-    } else {
-        progress_narrate(
-            format_args!(
-                "\n{} {} succeeded, {} skipped, {} failed",
-                "Done:".bold(),
-                ctx.success_count,
-                ctx.skipped_count,
-                ctx.fail_count
-            ),
-            ctx.run_log,
-        );
-    }
+    let counts = RunCounts {
+        succeeded: ctx.success_count,
+        skipped: ctx.skipped_count,
+        failed: ctx.fail_count,
+        non_required_failed: ctx.non_required_fail_count,
+        blocked: ctx.blocked.len(),
+    };
+    progress_narrate(
+        format_args!("\n{} {}", "Done:".bold(), human_counts_body(&counts)),
+        ctx.run_log,
+    );
 
     // Automatic report snapshot (issue #83 P1-14): capture the final
     // checkpoint as a JSON report plus an index.json entry. One call site

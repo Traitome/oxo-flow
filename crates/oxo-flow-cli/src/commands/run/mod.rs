@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 
 pub(crate) mod cluster_path;
 mod completion;
+pub(crate) mod counts;
 pub mod debug;
 pub mod dry_run;
 mod env_knobs;
@@ -47,6 +48,7 @@ pub mod status;
 mod task;
 
 pub(crate) use completion::*;
+pub(crate) use counts::*;
 pub use debug::debug_command;
 pub use dry_run::dry_run_command;
 pub(crate) use env_knobs::*;

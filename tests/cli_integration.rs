@@ -11352,10 +11352,19 @@ fn cli_optional_skip_blocks_nonoptional_dependents() {
         !stderr.contains("Running: consumer"),
         "blocked dependent must not run its shell: {stderr}"
     );
+    assert!(
+        stderr.contains("Failed rules:")
+            && stderr.contains("Blocked rules (did not run):")
+            && stderr.contains("depends on 'optional_step'"),
+        "summary must list the blocked required rule and its skipped upstream: {stderr}"
+    );
     assert!(!dir.path().join("cons.txt").exists());
 
     // JSON contract: non-success status, required failure and blocked rule
-    // counts, with the blocked run still exiting non-zero.
+    // counts, with the blocked run still exiting non-zero. Issue #1655: the
+    // skipped optional producer counts in `skipped` (alongside `baseline`,
+    // preserved from the first invocation and pre-skipped on this rerun), the
+    // required blocked dependent in `failed` + `blocked` (never double-counted).
     let json_run = oxo_flow_cmd()
         .args(["run", wf.to_str().unwrap(), "--json"])
         .current_dir(dir.path())
@@ -11365,7 +11374,9 @@ fn cli_optional_skip_blocks_nonoptional_dependents() {
     let parsed: serde_json::Value =
         serde_json::from_slice(&json_run.stdout).expect("valid JSON output");
     assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["results"]["skipped"], 2);
     assert_eq!(parsed["results"]["failed"], 1);
+    assert_eq!(parsed["results"]["non_required_failed"], 0);
     assert_eq!(parsed["results"]["blocked"], 1);
 }
 

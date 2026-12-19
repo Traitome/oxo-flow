@@ -6348,6 +6348,37 @@ pub(crate) fn validate_instance_bindings(
 /// report/checkpoint consumers, so the literal lives in one place.
 pub const SKIP_REASON_CONDITION_FALSE: &str = "condition evaluated to false";
 
+/// Skip reason for a rule blocked because an upstream dependency failed
+/// (issue #1624). Shared by the local executor's blocked-record builder and
+/// the cluster driver's dependency propagation (issue #1655), and matched by
+/// the shared run-result counting contract.
+pub const SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM: &str = "blocked by failed upstream dependency";
+
+/// Skip reason for a rule blocked because an optional upstream rule skipped
+/// for missing inputs (issue #1624). Shared by the local blocked-record
+/// builder and the shared counting contract (issue #1655).
+pub const SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM: &str = "blocked by skipped upstream dependency";
+
+/// Skip reason for an in-flight sibling cancelled by the cluster driver's
+/// fail-fast abort after a required rule failed (issues #498/#1634/#1655).
+/// The rule is incomplete, not failed: it is excluded from failure/blocked
+/// counters, the failure listing, and `failed_rules`.
+pub const SKIP_REASON_CANCELLED_BY_FAIL_FAST: &str =
+    "cancelled after a required rule failed — incomplete, not failed";
+
+/// Canonical skip reason for a rule interrupted by a termination signal
+/// (SIGINT/SIGTERM/SIGHUP). Shared by local teardown and the cluster driver
+/// so the wording cannot drift (issue #1655 review).
+pub fn interrupted_skip_reason(signal_name: &str) -> String {
+    format!("interrupted by {signal_name}")
+}
+
+/// Whether a rule record is a fail-fast collateral cancellation — incomplete,
+/// never a failure (issues #498/#1655).
+pub fn is_fail_fast_collateral_cancel(status: &JobStatus, skip_reason: Option<&str>) -> bool {
+    *status == JobStatus::Cancelled && skip_reason == Some(SKIP_REASON_CANCELLED_BY_FAIL_FAST)
+}
+
 /// Execution-time `when` gate for ONE rule instance (issues #282, #1627).
 ///
 /// Merges typed `[config]` values (which win, preserving int/float/bool for

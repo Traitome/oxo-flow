@@ -653,6 +653,15 @@ impl RunState<'_, '_> {
                         // cancelled sibling kept its submit-time PENDING
                         // file and the operator saw a bogus "driver
                         // stall" instead of the required-rule failure.
+                        //
+                        // #1655 review: distinguish a collateral sibling
+                        // cancelled by our own fail-fast abort from a
+                        // scheduler-side cancellation — the former is
+                        // incomplete, not failed (#498), and must not count
+                        // or list as a failure.
+                        let fail_fast_cancelled = required_failure
+                            .as_ref()
+                            .is_some_and(|rf| rf.cancelled_jobs.contains(&job_id));
                         let masked_cmd = crate::executor::process::mask_sensitive(
                             driver.backend.submitted_cmd(&plan.rules[&f.rule]),
                             opts.sensitive_values,
@@ -679,11 +688,14 @@ impl RunState<'_, '_> {
                             stderr: None,
                             command: Some(masked_cmd),
                             retries: 0,
-                            skip_reason: Some(
+                            skip_reason: Some(if fail_fast_cancelled {
+                                crate::executor::process::SKIP_REASON_CANCELLED_BY_FAIL_FAST
+                                    .to_string()
+                            } else {
                                 base_only_array
                                     .clone()
-                                    .unwrap_or_else(|| "cancelled".into()),
-                            ),
+                                    .unwrap_or_else(|| "cancelled".into())
+                            }),
                             max_rss_mb: acct.as_ref().and_then(|a| a.max_rss_mb),
                             cpu_seconds: acct
                                 .as_ref()

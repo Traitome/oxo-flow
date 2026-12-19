@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+/// `skipped_attempts` marker written by
+/// [`CheckpointState::begin_execution_pass`] for work preserved from an
+/// earlier invocation. A terminal record (success, failure, or a current
+/// skip) replaces or clears it, which is how interrupt teardown tells settled
+/// work from an in-flight rule (issue #1655).
+pub const PRESERVED_ATTEMPT_REASON: &str =
+    "preserved from an earlier invocation — not executed in this run";
+
 /// `checkpoint.json` → `checkpoint.json.<seq>.<pid>.tmp`: a sibling staged
 /// name no other concurrent save can collide with. Delegates to the shared
 /// staged-write discipline ([`crate::atomic_file::staged_tmp_path`]) so the
@@ -2088,17 +2096,18 @@ impl CheckpointState {
     /// Call at run start on both execution paths, before any scheduling
     /// decision, and persist the result.
     pub fn begin_execution_pass(&mut self) {
-        const REASON: &str = "preserved from an earlier invocation — not executed in this run";
         let names: BTreeSet<String> = self
             .benchmarks
             .keys()
             .chain(self.completed_rules.iter())
             .chain(self.failed_rules.iter())
             .chain(self.rule_runs.keys())
+            .chain(self.skipped_attempts.keys())
             .cloned()
             .collect();
         for name in names {
-            self.skipped_attempts.insert(name, REASON.to_string());
+            self.skipped_attempts
+                .insert(name, PRESERVED_ATTEMPT_REASON.to_string());
         }
     }
 

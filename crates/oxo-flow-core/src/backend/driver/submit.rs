@@ -135,7 +135,7 @@ impl RunState<'_, '_> {
                         // executor's skip. The rule has no plan entry to read
                         // a declared caption from, so the record's caption is
                         // always None here.
-                        records.push(JobRecord {
+                        let record = JobRecord {
                             selected_backend: None,
                             resources: None,
                             signal: None,
@@ -153,8 +153,22 @@ impl RunState<'_, '_> {
                             max_rss_mb: None,
                             cpu_seconds: None,
                             caption: None,
-                        });
+                        };
+                        records.push(record.clone());
                         done.insert(candidate.clone(), JobStatus::Skipped);
+                        // Issue #1655 review: deliver no-shell skips to the
+                        // settle hook too, like every other terminal record
+                        // (before the event so observers waiting on the event
+                        // see the settled state).
+                        if let Some(ref mut hook) = opts.on_settle
+                            && let Err(e) = hook(record).await
+                        {
+                            tracing::warn!(
+                                rule = %candidate,
+                                error = %e,
+                                "checkpoint settle hook failed for no-shell skip"
+                            );
+                        }
                         emit(
                             &mut *events,
                             "SKIPPED",

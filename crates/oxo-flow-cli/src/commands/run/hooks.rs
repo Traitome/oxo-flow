@@ -1,4 +1,4 @@
-//! Terminal hooks and --json run summary: run_terminal_hook, notify_webhook, RunCounts/RunJsonSummary + Drop emission (#948 P2-5).
+//! Terminal hooks and --json run summary: run_terminal_hook, notify_webhook, RunJsonSummary + Drop emission (#948 P2-5). Counters live in `counts.rs` (shared contract, issue #1655).
 
 use super::*;
 
@@ -131,18 +131,6 @@ pub(crate) async fn notify_webhook_rule(
     if let Err(e) = client.send(&payload).await {
         tracing::warn!(error = %e, event = %event, "webhook notification failed (run continues)");
     }
-}
-
-/// Terminal run counters shared by the `--json` summary and the workflow
-/// terminal hooks. Grouped so the summary emitter stays under clippy's
-/// argument-count lint.
-#[derive(Default)]
-pub(crate) struct RunCounts {
-    pub(crate) succeeded: usize,
-    pub(crate) skipped: usize,
-    pub(crate) failed: usize,
-    pub(crate) non_required_failed: usize,
-    pub(crate) blocked: usize,
 }
 
 /// AI-repair loop outcome for the `--json` summary (issue #1164): set when

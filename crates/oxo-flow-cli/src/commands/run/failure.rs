@@ -41,18 +41,24 @@ impl BlockedDependency {
 
     pub(crate) fn skip_reason(&self) -> &'static str {
         match self {
-            Self::Skipped { .. } => "blocked by skipped upstream dependency",
-            Self::Failed { .. } => "blocked by failed upstream dependency",
+            Self::Skipped { .. } => {
+                oxo_flow_core::executor::process::SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM
+            }
+            Self::Failed { .. } => {
+                oxo_flow_core::executor::process::SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM
+            }
         }
     }
 
     pub(crate) fn detail(&self) -> String {
         match self {
             Self::Skipped { dep, root } => format!(
-                "blocked by skipped upstream dependency '{dep}' (optional rule '{root}' \
-                 skipped: optional inputs missing)"
+                "{} '{dep}' (optional rule '{root}' skipped: optional inputs missing)",
+                oxo_flow_core::executor::process::SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM
             ),
-            Self::Failed { .. } => "blocked by failed upstream dependency".to_string(),
+            Self::Failed { .. } => {
+                oxo_flow_core::executor::process::SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM.to_string()
+            }
         }
     }
 }
@@ -635,38 +641,38 @@ pub(crate) async fn handle_run_failure_abort(
     let failures = ctx.failures.lock().await.clone();
     let blocked = ctx.blocked.lock().await.clone();
     narrate_failure_summary(&failures, &blocked, &ctx.config.module_rules, ctx.run_log);
-    let ck = ctx.checkpoint.lock().await;
-    ctx.json_summary.emit(
-        "failed",
-        &RunCounts {
-            succeeded: ctx.success_count.load(std::sync::atomic::Ordering::Relaxed),
-            skipped: ctx.skipped_count.load(std::sync::atomic::Ordering::Relaxed),
-            failed: ctx.fail_count.load(std::sync::atomic::Ordering::Relaxed),
-            non_required_failed: ctx
-                .non_required_fail_count
-                .load(std::sync::atomic::Ordering::Relaxed),
-            blocked: ctx.blocked.lock().await.len(),
-        },
-        rule_resource_rows(&ck),
+    let counts = RunCounts {
+        succeeded: ctx.success_count.load(std::sync::atomic::Ordering::Relaxed),
+        skipped: ctx.skipped_count.load(std::sync::atomic::Ordering::Relaxed),
+        failed: ctx.fail_count.load(std::sync::atomic::Ordering::Relaxed),
+        non_required_failed: ctx
+            .non_required_fail_count
+            .load(std::sync::atomic::Ordering::Relaxed),
+        blocked: blocked.len(),
+    };
+    // Issue #1655: the fail-fast abort prints the same counter line as the
+    // completion and cluster paths so summaries stay comparable.
+    progress_narrate(
+        format_args!("\n{} {}", "Done:".bold(), human_counts_body(&counts)),
+        ctx.run_log,
     );
+    let ck = ctx.checkpoint.lock().await;
+    ctx.json_summary
+        .emit("failed", &counts, rule_resource_rows(&ck));
     // on_error fires on the plain-failure abort too (issue #227).
     run_terminal_hook(
         ctx.config,
         ctx.workdir_actual,
         ctx.tmp_dir_resolved,
-        ctx.success_count.load(std::sync::atomic::Ordering::Relaxed),
-        ctx.fail_count.load(std::sync::atomic::Ordering::Relaxed),
-        ctx.skipped_count.load(std::sync::atomic::Ordering::Relaxed),
+        counts.succeeded,
+        counts.failed,
+        counts.skipped,
     )
     .await;
     notify_webhook(
         ctx.config,
         oxo_flow_core::webhook::WebhookEvent::WorkflowFailed,
-        Some((
-            ctx.success_count.load(std::sync::atomic::Ordering::Relaxed),
-            ctx.fail_count.load(std::sync::atomic::Ordering::Relaxed),
-            ctx.skipped_count.load(std::sync::atomic::Ordering::Relaxed),
-        )),
+        Some((counts.succeeded, counts.failed, counts.skipped)),
     )
     .await;
     Err(anyhow::anyhow!("workflow execution failed"))
@@ -785,11 +791,15 @@ pub(crate) async fn propagate_transitive_failures(
         let Some(blocked) = blocked else {
             continue;
         };
-        let rule_is_optional = ctx
-            .config
-            .get_rule(&name)
-            .is_some_and(|r| r.optional.is_optional());
-        let rule_required = ctx.config.get_rule(&name).is_none_or(|r| r.required);
+        let rule_is_optional = rule_optional(ctx.config, &name);
+        let outcome = blocked_outcome(
+            blocked_rule_counts_as_required(ctx.config, &name),
+            if blocked.skipped_root().is_some() {
+                BlockedCause::SkippedOptional
+            } else {
+                BlockedCause::FailedUpstream
+            },
+        );
         if rule_is_optional && blocked.skipped_root().is_some() && failed_dep.is_none() {
             // Optional dependents evaluate their own inputs when their
             // blocking chain is skip-only (matching dispatch). A mixed
@@ -806,7 +816,7 @@ pub(crate) async fn propagate_transitive_failures(
                     .lock()
                     .await
                     .insert(name.clone(), root.clone());
-                if rule_required && !rule_is_optional {
+                if outcome.bucket == OutcomeBucket::Failed {
                     ctx.fail_count
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     ctx.failures
