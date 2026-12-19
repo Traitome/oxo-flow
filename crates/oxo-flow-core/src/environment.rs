@@ -1307,6 +1307,37 @@ fn clamp_cpus(declared: u32, limit: u32) -> u32 {
     if declared > limit { limit } else { declared }
 }
 
+/// Whether a completed `docker info --format "{{.ServerVersion}}"` probe
+/// proves a reachable daemon (issue #1632).
+///
+/// Exit status alone is not enough: Docker 26.1.3 exits 0 with empty stdout
+/// when the daemon socket is unreachable or permission-denied. A reachable
+/// daemon reports a non-empty server version; empty/whitespace-only output
+/// (or non-UTF-8 garbage) is treated as unreachable, so an explicit fallback
+/// is selected instead of failing later at `docker run`.
+fn docker_daemon_probe_reachable(success: bool, stdout: &[u8]) -> bool {
+    success && std::str::from_utf8(stdout).is_ok_and(|version| !version.trim().is_empty())
+}
+
+/// Probe a docker CLI binary for both CLI availability (`--version`) and a
+/// reachable daemon (`info --format "{{.ServerVersion}}"`, whose trimmed
+/// stdout must be non-empty).
+///
+/// `binary` is the executable to run — `docker` on the production path; tests
+/// pass a fake script path so the full subprocess behavior is covered without
+/// mutating `PATH` (`std::env::set_var` is unsafe in edition 2024 and this
+/// crate forbids unsafe code).
+fn docker_backend_available_from(binary: &std::path::Path) -> bool {
+    let cli = std::process::Command::new(binary)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    cli && std::process::Command::new(binary)
+        .args(["info", "--format", "{{.ServerVersion}}"])
+        .output()
+        .is_ok_and(|o| docker_daemon_probe_reachable(o.status.success(), &o.stdout))
+}
+
 /// CPUs the docker daemon reports (`docker info`), cached per process.
 /// `None` when the daemon is unreachable or its output is unparseable.
 fn docker_daemon_cpus() -> Option<u32> {
@@ -1462,16 +1493,10 @@ impl EnvironmentBackend for DockerBackend {
         // reachable daemon — `docker --version` succeeds with the daemon down
         // or inaccessible, which made selection pick docker and fail at setup
         // instead of following an explicit fallback.
-        let cli = std::process::Command::new("docker")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success());
-        cli && std::process::Command::new("docker")
-            .args(["info", "--format", "{{.ServerVersion}}"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+        // Issue #1632: `docker info --format "{{.ServerVersion}}"` can also
+        // exit 0 with empty stdout on a permission-denied socket, so the
+        // daemon probe additionally requires a non-empty trimmed version.
+        docker_backend_available_from(std::path::Path::new("docker"))
     }
 
     fn wrap_command(
@@ -4427,6 +4452,79 @@ mod tests {
             backend.cache_key("biocontainers/bwa:0.7.17"),
             "docker:biocontainers/bwa:0.7.17"
         );
+    }
+
+    #[test]
+    fn docker_daemon_probe_requires_nonempty_server_version() {
+        // Issue #1632: Docker 26.1.3 exits 0 with empty stdout when the
+        // daemon socket is permission-denied; exit status alone is not proof
+        // of a reachable daemon.
+        assert!(docker_daemon_probe_reachable(true, b"26.1.3\n"));
+        assert!(docker_daemon_probe_reachable(true, b" 26.1.3 "));
+        assert!(!docker_daemon_probe_reachable(true, b""));
+        assert!(!docker_daemon_probe_reachable(true, b"\n"));
+        assert!(!docker_daemon_probe_reachable(true, b" \t\r\n"));
+        assert!(!docker_daemon_probe_reachable(false, b"26.1.3\n"));
+        assert!(!docker_daemon_probe_reachable(true, &[0xff, 0xfe]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn docker_availability_requires_cli_and_nonempty_daemon_version() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake_docker = |name: &str, script: &str| {
+            let sub = dir.path().join(name);
+            std::fs::create_dir_all(&sub).unwrap();
+            let path = sub.join("docker");
+            std::fs::write(&path, script).unwrap();
+            let mut perms = std::fs::metadata(&path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&path, perms).unwrap();
+            path
+        };
+
+        // rc=0 + non-empty ServerVersion → available.
+        let reachable = fake_docker(
+            "reachable",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'Docker version 26.1.3' ;;\n  info) echo '26.1.3' ;;\nesac\nexit 0\n",
+        );
+        assert!(docker_backend_available_from(&reachable));
+
+        // rc=0 + empty stdout (Docker 26.1.3 permission-denied socket) →
+        // unavailable.
+        let empty = fake_docker(
+            "empty",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'Docker version 26.1.3' ;;\n  info) : ;;\nesac\nexit 0\n",
+        );
+        assert!(!docker_backend_available_from(&empty));
+
+        // rc=0 + whitespace-only stdout → unavailable.
+        let whitespace = fake_docker(
+            "whitespace",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'Docker version 26.1.3' ;;\n  info) printf '  \\n\\t\\n' ;;\nesac\nexit 0\n",
+        );
+        assert!(!docker_backend_available_from(&whitespace));
+
+        // rc!=0 even with a version on stdout → unavailable.
+        let failed = fake_docker(
+            "failed",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'Docker version 26.1.3' ;;\n  info) echo '26.1.3'; exit 1 ;;\nesac\nexit 0\n",
+        );
+        assert!(!docker_backend_available_from(&failed));
+
+        // A failing CLI probe is unavailable regardless of the daemon probe.
+        let cli_missing = fake_docker(
+            "cli-missing",
+            "#!/bin/sh\nif [ \"$1\" = \"info\" ]; then echo '26.1.3'; exit 0; fi\nexit 1\n",
+        );
+        assert!(!docker_backend_available_from(&cli_missing));
+
+        // Missing binary → unavailable.
+        assert!(!docker_backend_available_from(
+            &dir.path().join("does-not-exist")
+        ));
     }
 
     // ── SingularityBackend ─────────────────────────────────────────

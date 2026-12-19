@@ -127,6 +127,27 @@ fn write_fake_docker_without_daemon(bin_dir: &Path) {
     fs::set_permissions(&path, perms).unwrap();
 }
 
+/// A `docker` shim reproducing Docker 26.1.3 with a permission-denied socket
+/// (issue #1632): `--version` succeeds and `docker info --format
+/// "{{.ServerVersion}}"` exits 0 with an empty line, while every other
+/// subcommand fails.
+#[cfg(unix)]
+fn write_fake_docker_with_empty_info(bin_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin_dir.join("docker");
+    fs::write(
+        &path,
+        "#!/bin/sh\n\
+if [ \"$1\" = \"--version\" ]; then echo \"Docker version 26.1.3\"; exit 0; fi\n\
+if [ \"$1\" = \"info\" ]; then printf '\\n'; exit 0; fi\n\
+exit 1\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+}
+
 /// A `conda` shim that answers `conda --version`: makes conda the only
 /// usable backend on a minimal test PATH.
 #[cfg(unix)]
@@ -642,13 +663,18 @@ fn lock_identity_tracks_selected_backend_and_run_locked_fails_on_fallback() {
 #[test]
 #[cfg(unix)]
 fn docker_daemon_unreachable_falls_back_to_declared_candidate() {
-    let dir = tempfile::tempdir().unwrap();
-    let fake_bin = tempfile::tempdir().unwrap();
-    write_fake_docker_without_daemon(fake_bin.path());
-    write(
-        dir.path(),
-        "w.oxoflow",
-        r#"
+    let shims: [(&str, fn(&Path)); 2] = [
+        ("non-zero info", write_fake_docker_without_daemon),
+        ("empty info stdout", write_fake_docker_with_empty_info),
+    ];
+    for (label, write_shim) in shims {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_bin = tempfile::tempdir().unwrap();
+        write_shim(fake_bin.path());
+        write(
+            dir.path(),
+            "w.oxoflow",
+            r#"
 [workflow]
 name = "docker-down"
 version = "1.0"
@@ -659,8 +685,73 @@ environment = { docker = "ubuntu:22.04", prefer = ["docker", "system"] }
 output = ["out.txt"]
 shell = "echo hi > out.txt"
 "#,
+        );
+        let path = format!("{}:/usr/bin:/bin", fake_bin.path().display());
+        let out = oxo()
+            .args(["dry-run", "w.oxoflow", "--json"])
+            .env("PATH", &path)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{label}: {}", stderr(&out));
+        let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+        assert_eq!(
+            v["plan"][0]["environment"], "system",
+            "{label}: a docker CLI without a reachable daemon must not be selected as usable: {v}"
+        );
+        assert!(
+            v["plan"][0].get("environment_unavailable").is_none(),
+            "{label}: {v}"
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn docker_empty_server_version_marks_environment_unavailable() {
+    // Issue #1632: `docker info --format "{{.ServerVersion}}"` can exit 0
+    // with empty stdout on a permission-denied socket. env list/check and
+    // dry-run must agree that docker is unavailable and run must fail before
+    // executing `docker run`.
+    let dir = tempfile::tempdir().unwrap();
+    let fake_bin = tempfile::tempdir().unwrap();
+    write_fake_docker_with_empty_info(fake_bin.path());
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "docker-empty-info"
+version = "1.0"
+
+[[rules]]
+name = "r"
+environment = { docker = "ubuntu:22.04" }
+output = ["out.txt"]
+shell = "echo hi > out.txt"
+"#,
     );
     let path = format!("{}:/usr/bin:/bin", fake_bin.path().display());
+
+    // Global `env list` must not advertise docker as available.
+    let out = oxo()
+        .args(["env", "list", "--json"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert!(
+        !v["backends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["name"] == "docker"),
+        "docker with an empty ServerVersion must not be listed available: {v}"
+    );
+
+    // dry-run marks the docker-only rule unavailable.
     let out = oxo()
         .args(["dry-run", "w.oxoflow", "--json"])
         .env("PATH", &path)
@@ -669,11 +760,45 @@ shell = "echo hi > out.txt"
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
-    assert_eq!(
-        v["plan"][0]["environment"], "system",
-        "a docker CLI without a reachable daemon must not be selected as usable: {v}"
+    assert_eq!(v["plan"][0]["environment_unavailable"], true, "{v}");
+    assert_eq!(v["rules"][0]["environment_unavailable"], true, "{v}");
+
+    // env check fails with the daemon-unreachable diagnosis.
+    let out = oxo()
+        .args(["env", "check", "w.oxoflow", "--json"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "env check must fail");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["all_ok"], false, "{v}");
+    assert_eq!(v["rules"][0]["ok"], false, "{v}");
+    assert!(
+        v["rules"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("daemon is not reachable"),
+        "{v}"
     );
-    assert!(v["plan"][0].get("environment_unavailable").is_none(), "{v}");
+
+    // run preflight fails closed before spawning `docker run`.
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "run must fail before executing rules"
+    );
+    assert!(
+        stderr(&out).contains("daemon is not reachable"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!dir.path().join("out.txt").exists());
 }
 
 #[test]
