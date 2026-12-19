@@ -861,7 +861,7 @@ memory = "32G"
 | `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Three pattern forms are honored: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
 | `tags` | Array | No | Categorization tags (e.g., `["qc", "alignment"]`) |
 | `ancient` | Array | No | Inputs excluded from freshness tracking and input manifests — they never trigger re-execution (reference files; an engine wildcard in a declaration matches the expanded input structurally) |
-| `localrule` | Boolean | No | Pin the rule to local execution: cluster paths (`run --profile` with a `[cluster]` block, `oxo-flow cluster submit`) refuse to submit such rules — they fail before any submission, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use `localrule` on the local path (`oxo-flow run`); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see [Resource Tuning](../how-to/resource-tuning.md)) |
+| `localrule` | Boolean | No | Pin the rule to local execution: cluster paths (`run --profile` with a `[cluster]` block, `oxo-flow cluster submit` real/`--dry-run`, and cluster-routed `dry-run --profile`, which marks the plan non-runnable/non-zero) refuse such rules — they fail before any submission/script write, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use `localrule` on the local path (`oxo-flow run`); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see [Resource Tuning](../how-to/resource-tuning.md)) |
 | `format_hint` | Array | No | Parsed and validated but **not yet used** by the engine (planned for I/O optimization); `oxo-flow lint` flags every use with **W038** |
 | `pipe` | Boolean | No | Selects `staging_mode = "stream_fifo"` by default for **remote** inputs: each remote input is downloaded and streamed into a named FIFO while the rule runs (local inputs are unaffected — they are read in place); an explicit `staging_mode` on the same rule wins. Equivalent to `staging_mode = "stream_fifo"` |
 | `staging_mode` | String | No | Remote input staging mode for this rule: `"eager"` (default — download the full object to local scratch before the rule runs), `"stream_fifo"`/`"stream"` (stream on demand through a FIFO without buffering to disk), or `"passthrough"` (alias `pass_through` — leave the raw remote URI untouched for tools with native cloud I/O). Overrides the `[defaults]` / `[engine]` staging_mode for this rule — see [Remote staging and upload](cloud-storage.md#remote-staging-and-upload) |
@@ -4261,6 +4261,11 @@ Semantics:
 - `dry-run` previews replay recorded re-entries (the preview shows the same
   static plan a run would execute) and mark checkpoint rules as possible
   re-entry points; `--json` includes a `reentry` section.
+- Checkpoint re-entry is local-executor-only: the cluster-routed surfaces
+  (`run --profile`, `cluster submit` real/`--dry-run`, and `dry-run
+  --profile` when the profile routes to a cluster) refuse a plan whose
+  runnable rules declare `checkpoint = true` with the shared actionable
+  message (issue #1659).
 
 ## Runtime-Discovered Outputs (`output_pattern`)
 
@@ -4654,12 +4659,18 @@ disk. The required size comes from the rule's `resources.disk` value
 (1 GiB when unset). If no tier qualifies, the scratch directory falls back
 to `<workdir>/.oxo-flow/scratch/` as before; without any tier configured
 the ladder is inert. Outputs are moved back to their declared paths after
-the rule completes. The scratch machinery is local-executor-only: the
-cluster path (`oxo-flow cluster submit` / `oxo-flow run --cluster` **rejects
-workflows whose runnable rules declare `scratch = true`** at plan time,
-naming each offender, instead of silently running the job in the shared
-workdir where fixed-filename outputs collide across concurrent instances.
-Remove the directive or run those rules on the local path).
+the rule completes. The scratch machinery is local-executor-only: every
+cluster-routed surface (`run --profile`, `cluster submit` including
+`--dry-run`, and cluster-routed `dry-run --profile`) **rejects workflows
+whose runnable rules declare `scratch = true`** at plan time with the shared
+message, naming each offender in sorted order (expanded/defaulted instances
+included; `cluster submit` and cluster-routed `dry-run --profile` also
+inspect deferred `output_pattern` consumer templates reachable from a
+planned producer by template name, and `run --profile` re-checks
+runtime-discovered instances before submission),
+instead of silently running the job in the shared workdir where
+fixed-filename outputs collide across concurrent instances. Remove the
+directive or run those rules on the local path (issue #1659).
 
 ---
 

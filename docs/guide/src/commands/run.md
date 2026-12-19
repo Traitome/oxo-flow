@@ -945,8 +945,13 @@ registry access. Failures abort before submission (fail closed). See
 
 The full story — the `[cluster]` TOML reference and driver-default fallbacks,
 profile lookup rules, `[cluster.singularity_sifs]` for submit-host SIF
-resolution, `TMPDIR` exports on job scripts, the `scratch = true`
-plan-time rejection, job arrays, the run directory layout, what `status.json`
+resolution, `TMPDIR` exports on job scripts, the shared `checkpoint = true` /
+`localrule = true` / `scratch = true` plan-time rejection (also enforced by
+`cluster submit` and cluster-routed `dry-run --profile`, issue #1659, with
+`when`-false rules pruned consistently and deferred `output_pattern`
+consumer templates inspected by template on the preview/submit surfaces and
+as discovered instances on `run --profile`), job arrays, the run directory
+layout, what `status.json`
 records, and interrupt/re-attach semantics — lives in
 [Cluster submission](cluster.md#cluster-submission-run-profile) on the
 [`cluster`](cluster.md) page. `run` flags that are parsed but dropped on that
@@ -1972,7 +1977,16 @@ once per run; it is not gated on the file changing.
   when-gated-off rules, zero-fan-out scatter rules, or `optional` rules.
   `dry-run` applies the same gate read-only and refuses the same plan with
   the same wording (exit non-zero, `runnable: false`, a `MISSING_SOURCE`
-  entry in `blocked`, and no suggested run command; issue #1646).
+  entry in `blocked`, and no suggested run command; issue #1646). Its
+  suggested `To execute:` command mirrors the active invocation — including
+  `--profile <name>`, `-d <workdir>`, selection flags, and non-sensitive
+  config overrides (`--arg` before trailing positionals to keep the
+  `--arg`-wins precedence; sensitive overrides omitted) — and a
+  cluster-routed profile suggests `oxo-flow run --profile <name>` without
+  the local `-j` counter (issue #1659). Deferred `output_pattern` consumer
+  templates are inspected by cluster-routed `dry-run --profile` and
+  `cluster submit` by template name; `run --profile` re-checks each
+  runtime-discovered instance before submission.
 
 ```console
 # a new file appears in data/ after the last run

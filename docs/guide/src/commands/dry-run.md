@@ -260,6 +260,23 @@ exiting 0 and recommending execution (issue #1646):
   the DAG that is absent on disk, reported with `run`'s exact
   `workflow is missing N required source input(s) — no rule produces …`
   message and per-rule lines.
+- **Cluster-only directives on a cluster-routed `--profile`** (issue #1659) —
+  when `--profile` routes to a cluster (`[cluster]` in effect), rules that
+  would execute (`scratch = true`, `localrule = true`, `checkpoint = true`)
+  are refused with the SAME actionable message `run --profile` and `cluster
+  submit` (including `cluster submit --dry-run`) raise, naming every
+  offender in sorted order — expanded/defaulted `sample_pattern` instances,
+  re-entry-replayed instances, and deferred `output_pattern` consumer
+  templates whose producer would execute (reported by template name, since
+  their instances are only known after the producer runs) included.
+  Persisted `checkpoint.output_pattern_domains` are replayed read-only from
+  the post-invalidation checkpoint (config/input invalidation already
+  applied — the same snapshot `run --profile` replays), so replayed consumer
+  instances appear in the plan and a non-skip replayed consumer is gated
+  exactly like `run --profile` even when its producer is a completed skip; a
+  stale domain whose producer is now invalidated is not replayed. `when`-false
+  and otherwise skipped rules outside the execution set are not offenders.
+  Local plans and non-cluster profiles keep honoring these directives.
 
 When blocked, the plan still renders (so the broken rule and its command are
 visible), but `dry-run` exits non-zero **after** printing its (human or
@@ -289,6 +306,14 @@ the rest of the plan stays runnable.
     "rule": "consume",
     "input": "data/raw.txt",
     "message": "rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"
+  },
+  {
+    "code": "CLUSTER_SCRATCH",
+    "kind": "cluster_plan_gate",
+    "directive": "scratch = true",
+    "rule": "sort_bam",
+    "rules": ["sort_bam"],
+    "message": "`scratch = true` cannot be honored on the cluster path — 1 rule would run directly in the shared workdir, where fixed-filename outputs collide across concurrent instances; remove `scratch = true` or run the workflow on the local path (`oxo-flow run`) instead:\n  sort_bam"
   }
 ],
 "optional_skipped": [{"rule": "optional_step", "missing": ["data/absent.txt"]}]
@@ -301,9 +326,14 @@ entries use `code: "E011"` / `kind: "shell_safety"` for shell-safety blocks,
 `code: "COMMAND_PREP"` / `kind: "command_preparation"` when a rule command
 cannot be prepared (run fails the rule before spawn), `code:
 "WILDCARD_INJECTION"` / `kind: "wildcard_validation"` for rejected wildcard
-values/instance bindings, and `code: "MISSING_SOURCE"` /
-`kind: "missing_source"` for absent required sources; `blocked` is empty on
-an executable plan. `optional_skipped` is
+values/instance bindings, `code: "MISSING_SOURCE"` /
+`kind: "missing_source"` for absent required sources, and the cluster plan
+gates (`kind: "cluster_plan_gate"`) with
+`code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` /
+`"CLUSTER_SCRATCH"`, `directive`, `rules` (sorted
+offenders; `rule` is also present when exactly one rule declares it), and
+the shared actionable `message`; `blocked` is empty on an executable plan.
+`optional_skipped` is
 shared with `validate --json` when both judge the same effective config and
 workdir (`validate` always resolves against the workflow file's directory;
 `dry-run --workdir`, `--profile`, `--samples`, and config overrides can
@@ -674,11 +704,24 @@ error is wrapped in the envelope). A `--json` placed after trailing
 override tokens is still recognized as the global flag for the envelope;
 the misplaced flag itself is reported with guidance. A failure detected
 **after** the plan document is printed (E011 shell-safety blocks, missing
-required source inputs, metadata contract errors, or declared pixi manifests
-that do not exist) keeps the single-document contract: the plan is printed
-once with `runnable: false` (and `blocked` findings for the first two) and
-the command exits non-zero — no second document is emitted. The suggested
-`To execute:` run command is printed only for executable plans.
+required source inputs, cluster-only directives on a cluster-routed
+`--profile`, metadata contract errors, or declared pixi manifests that do
+not exist) keeps the single-document contract: the plan is printed once with
+`runnable: false` (and `blocked` findings for the first three) and the
+command exits non-zero — no second document is emitted. The suggested
+`To execute:` run command is printed only for executable plans, and is
+derived from the active invocation (issue #1659): it carries the actual
+`--profile <name>`, an explicit `-d <workdir>`, selection flags (`-t`,
+`--module`, `--samples`), the applied run context (`--rerun`,
+`--resume-failed`, `--verify-outputs`, `--skip-ref-build`, `--cache-dir`),
+and non-sensitive config overrides. `--arg KEY=VALUE` entries are emitted as
+flags before the trailing positional overrides (`KEY=VALUE` / `--KEY=VALUE`
+/ `--KEY VALUE`), preserving the positional-then-`--arg` precedence (a
+duplicate key keeps the `--arg` value). Sensitive overrides
+(`[config] key = { sensitive = true }`) are omitted from the suggestion so
+their values never echo into terminal output. A cluster-routed profile
+suggests `oxo-flow run <workflow> --profile <name>` without the local-only
+`-j` counter; a local plan keeps `-j <n>`.
 
 Pre-plan failures include the two shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined

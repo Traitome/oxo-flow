@@ -297,9 +297,9 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             verify_outputs,
         } => {
             // Same merge rule as `run`: trailing KEY=VALUE positionals first,
-            // --arg entries after (later entries win on duplicate keys).
-            let mut merged_args = config_overrides;
-            merged_args.extend(args);
+            // --arg entries after (later entries win on duplicate keys). Keep
+            // the two lists separate so the suggested command can preserve
+            // each form and precedence (issue #1659 review).
             dry_run_command(
                 workflow,
                 target,
@@ -313,7 +313,8 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                 profile,
                 skip_ref_build,
                 cache_dir,
-                merged_args,
+                config_overrides,
+                args,
                 rerun,
                 resume_failed,
                 false,

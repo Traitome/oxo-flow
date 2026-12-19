@@ -159,6 +159,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                     false,
                     None,
                     vec![],
+                    vec![],
                     false,
                     false,
                     deep,

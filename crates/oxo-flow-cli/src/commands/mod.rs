@@ -443,6 +443,7 @@ pub mod bundle;
 pub mod bundle_signing;
 pub mod clean;
 pub mod cluster;
+pub(crate) mod cluster_plan_gates;
 pub mod completions;
 pub mod config_comments;
 pub mod diagnostics;

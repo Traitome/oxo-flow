@@ -24,7 +24,8 @@ pub async fn dry_run_command(
     profile: Option<String>,
     skip_ref_build: bool,
     cache_dir: Option<PathBuf>,
-    cli_args: Vec<String>,
+    config_overrides: Vec<String>,
+    arg_overrides: Vec<String>,
     rerun: bool,
     resume_failed: bool,
     skip_env_spec_existence: bool,
@@ -50,7 +51,8 @@ pub async fn dry_run_command(
         profile,
         skip_ref_build,
         cache_dir,
-        cli_args,
+        config_overrides,
+        arg_overrides,
         rerun,
         resume_failed,
         skip_env_spec_existence,
@@ -89,8 +91,9 @@ async fn dry_run_command_inner(
     workdir: Option<PathBuf>,
     profile: Option<String>,
     skip_ref_build: bool,
-    _cache_dir: Option<PathBuf>,
-    cli_args: Vec<String>,
+    cache_dir: Option<PathBuf>,
+    config_overrides: Vec<String>,
+    arg_overrides: Vec<String>,
     rerun: bool,
     resume_failed: bool,
     skip_env_spec_existence: bool,
@@ -100,6 +103,9 @@ async fn dry_run_command_inner(
     print_banner();
     let workflow = resolve_workflow(workflow)?;
     let workflow_dir = oxo_flow_core::parent_dir(&workflow).to_path_buf();
+    // Explicit selection as the user invoked it — kept for the suggested run
+    // command so the hint mirrors the active invocation (issue #1659).
+    let requested_target = target.clone();
     // A#2 (persona campaign): auto-discovery silently picked a file when no
     // path was given — name the pick so `oxo-flow dry-run` in a multi-file
     // directory never operates on a surprise file.
@@ -165,8 +171,16 @@ async fn dry_run_command_inner(
     // ── CLI config overrides (the shared phase, overrides.rs) ─────
     // Applied in run's exact order: overrides first, then
     // the --samples subset filter — so the preview config is structurally
-    // identical to what `run` would execute.
-    apply_cli_override_phase(&mut config, &workflow, cli_args, "dry-run")?;
+    // identical to what `run` would execute. `config_overrides` are the
+    // trailing positional forms and `arg_overrides` the `--arg` values; both
+    // are merged positional-then-arg exactly as `run`'s dispatch does, and
+    // kept separate for the suggested command (issue #1659 review).
+    let merged_override_args: Vec<String> = config_overrides
+        .iter()
+        .cloned()
+        .chain(arg_overrides.iter().cloned())
+        .collect();
+    apply_cli_override_phase(&mut config, &workflow, merged_override_args, "dry-run")?;
 
     // ── Filter to a sample subset (--samples first:N / names / ready) ──
     // `ready` resolves against a scratch expanded clone; the report covers
@@ -545,6 +559,7 @@ async fn dry_run_command_inner(
     // The round-0 preview determines which checkpoint rules are up-to-date
     // (Skipped); their recorded re-entries replay and the preview recomputes
     // on the re-expanded plan — the same static plan a run would execute.
+    let mut plan_replayed = false;
     if !checkpoint_state.reentries.is_empty() {
         use crate::commands::run_preview::RuleStatus;
         let valid: std::collections::HashSet<String> = preview
@@ -569,22 +584,54 @@ async fn dry_run_command_inner(
             "dry-run",
             true,
         )?;
-        if replayed > 0 {
-            preview = crate::commands::run_preview::preview_run_plan_with(
-                &checkpoint_state,
-                &config,
-                &dag,
-                &order,
-                base_dir,
-                &wildcard_values,
-                &sensitive_keys,
-                &interpreter_map,
-                &checkpoint_path,
-                rerun,
-                resume_failed,
-                preview_options,
-            );
-        }
+        plan_replayed |= replayed > 0;
+    }
+
+    // ── Persisted output_pattern domain replay (issue #1659 review) ──────
+    // `run` / `run --profile` apply config/input invalidation before
+    // replaying `checkpoint.output_pattern_domains` (run/mod.rs
+    // detect_config_changes/prepare_plan_inputs → preflight replay), so an
+    // invalidated producer is no longer "all instances complete" and its
+    // stale domain must NOT replay. Feed the post-invalidation snapshot
+    // (`pre_strict_checkpoint`, captured from the initial preview after the
+    // same invalidation phases) to both the replay and the post-replay
+    // preview recomputation — otherwise a stale domain credits consumers the
+    // producer is about to regenerate. When the replay succeeds it lists the
+    // same consumer instances `run --profile` will see and the cluster gates
+    // judge their non-skip status identically.
+    if !pre_strict_checkpoint.output_pattern_domains.is_empty() && !rerun {
+        let replayed = replay_output_pattern_domains(
+            &mut ReplayPlan {
+                config: &mut config,
+                dag: &mut dag,
+                order: &mut order,
+                target: &target,
+                when_false_rules: &when_false_rules,
+                workdir: base_dir,
+                run_log: None,
+            },
+            &pre_strict_checkpoint,
+            rerun,
+            ReplayPlanOrdering::ParallelDisplay,
+        )?;
+        plan_replayed |= replayed > 0;
+    }
+
+    if plan_replayed {
+        preview = crate::commands::run_preview::preview_run_plan_with(
+            &pre_strict_checkpoint,
+            &config,
+            &dag,
+            &order,
+            base_dir,
+            &wildcard_values,
+            &sensitive_keys,
+            &interpreter_map,
+            &checkpoint_path,
+            rerun,
+            resume_failed,
+            preview_options,
+        );
     }
 
     // ── Strict output verification preview (issue #1426/#1646) ──────────
@@ -667,6 +714,38 @@ async fn dry_run_command_inner(
             );
         }
     }
+
+    // ── Cluster-only plan gates (issue #1659) ─────────────────────────────
+    // A cluster-routed `--profile` plan must refuse the same local-only
+    // directives `run --profile` and `cluster submit` reject, with the SAME
+    // actionable message: judge every rule that would execute from this
+    // preview (expanded/defaulted and re-entry-replayed instances included,
+    // skips excluded — mirroring the cluster submission set) through the
+    // shared predicates. Deferred `output_pattern` consumers are not in the
+    // preview plan until runtime discovery; inspect their templates
+    // conservatively when their producer is planned (issue #1659 review).
+    // Local plans keep honoring scratch/localrule/checkpoint.
+    let cluster_plan_blockers = if cluster_routed {
+        let planned_names: Vec<&str> = preview
+            .plan
+            .iter()
+            .filter(|entry| !entry.status.is_skip())
+            .map(|entry| entry.name.as_str())
+            .collect();
+        let mut planned: Vec<(&str, &oxo_flow_core::rule::Rule)> = planned_names
+            .iter()
+            .filter_map(|name| config.get_rule(name).map(|rule| (*name, rule)))
+            .collect();
+        planned.extend(
+            crate::commands::cluster_plan_gates::deferred_output_pattern_consumer_candidates(
+                &config,
+                &planned_names,
+            ),
+        );
+        crate::commands::cluster_plan_gates::findings(planned)
+    } else {
+        Vec::new()
+    };
 
     // ── Protected-tree drift (issue #935 P1) — read-only ──────────────────
     // Same detection `run` applies, on the in-memory checkpoint copy: the
@@ -1188,7 +1267,9 @@ async fn dry_run_command_inner(
     // Plan-time refusal blockers (issue #1646): E011 shell-safety and command
     // preparation findings render here; missing-source findings are printed
     // once by the bail error below (same wording as `run`, no duplicate text).
-    if !shell_safety_findings.is_empty() {
+    // Cluster-only plan gates (issue #1659) join the same non-runnable block
+    // with their shared actionable messages.
+    if !shell_safety_findings.is_empty() || !cluster_plan_blockers.is_empty() {
         eprintln!("\n  {} plan is not runnable:", "✗".red().bold());
         for finding in &shell_safety_findings {
             eprintln!(
@@ -1199,8 +1280,28 @@ async fn dry_run_command_inner(
                 eprintln!("      {} {}", "hint:".yellow().bold(), hint);
             }
         }
+        for blocker in &cluster_plan_blockers {
+            // Concise summary here; the actionable shared refusal is printed
+            // once by the final bail below (issue #1659 review NIT: no
+            // duplicated refusal text).
+            match blocker.offenders.as_slice() {
+                [only] => eprintln!(
+                    "    [{}] rule '{only}' declares `{}`",
+                    blocker.code(),
+                    blocker.directive.directive()
+                ),
+                many => eprintln!(
+                    "    [{}] {} declare `{}`: {}",
+                    blocker.code(),
+                    oxo_flow_core::plural(many.len(), "rule", "rules"),
+                    blocker.directive.directive(),
+                    many.join(", ")
+                ),
+            }
+        }
     }
     let runnable = shell_safety_findings.is_empty()
+        && cluster_plan_blockers.is_empty()
         && missing_sources.is_empty()
         && !metadata_report.has_errors()
         && env_manifest_issues.is_empty();
@@ -1291,13 +1392,35 @@ async fn dry_run_command_inner(
     let groups = dag.parallel_groups().unwrap_or_default();
     let suggested_jobs = suggest_jobs_for_preview(&config, &groups, system_threads).to_string();
     // Only an executable plan gets the suggested run command (issue #1646).
+    // Derived from the active invocation (issue #1659): carry the actual
+    // profile/workdir/selection flags, and for a cluster-routed profile emit
+    // `run --profile <name>` without the local-only `-j` counter.
     if runnable {
-        eprintln!(
-            "\n{}  oxo-flow run {} -j {}",
-            "To execute:".bold().cyan(),
-            workflow.display(),
-            suggested_jobs
-        );
+        // Overrides must be echoed (they change what the run executes), but
+        // sensitive values are omitted so the hint never leaks them (issue
+        // #1659 review).
+        let filtered_positional_overrides =
+            hint_positional_overrides(&config_overrides, &sensitive_keys, &sensitive_values);
+        let filtered_arg_overrides =
+            hint_arg_overrides(&arg_overrides, &sensitive_keys, &sensitive_values);
+        let command = suggested_run_command(&RunCommandContext {
+            workflow: &workflow,
+            profile: profile.as_deref(),
+            workdir: workdir.as_deref(),
+            target: &requested_target,
+            module: &module,
+            samples_filter: &samples_filter,
+            skip_ref_build,
+            cache_dir: cache_dir.as_deref(),
+            rerun,
+            resume_failed,
+            verify_outputs,
+            suggested_jobs: &suggested_jobs,
+            positional_overrides: &filtered_positional_overrides,
+            arg_overrides: &filtered_arg_overrides,
+            cluster_routed,
+        });
+        eprintln!("\n{}  {}", "To execute:".bold().cyan(), command);
     } else {
         eprintln!(
             "\n{} plan is not runnable — resolve the reported blockers before running",
@@ -1490,6 +1613,11 @@ async fn dry_run_command_inner(
                     "message": finding.describe(),
                 })
             }))
+            .chain(
+                cluster_plan_blockers
+                    .iter()
+                    .map(crate::commands::cluster_plan_gates::ClusterPlanGateFinding::to_json),
+            )
             .collect();
         let optional_skipped_json = optional_skipped_json(&optional_skipped);
 
@@ -1673,8 +1801,13 @@ async fn dry_run_command_inner(
         );
     }
     // Issue #1646: refuse the same plans `run` rejects before scheduling,
-    // with the same diagnostics and remediation wording.
-    if !shell_safety_findings.is_empty() || !missing_sources.is_empty() {
+    // with the same diagnostics and remediation wording. Issue #1659: a
+    // cluster-routed profile's local-only directives are a plan-time refusal
+    // too, using the exact message `run --profile` / `cluster submit` raise.
+    if !shell_safety_findings.is_empty()
+        || !missing_sources.is_empty()
+        || !cluster_plan_blockers.is_empty()
+    {
         let mut parts: Vec<String> = Vec::new();
         if !shell_safety_findings.is_empty() {
             let mut lines = Vec::new();
@@ -1693,6 +1826,13 @@ async fn dry_run_command_inner(
                 lines.join("\n  ")
             ));
         }
+        if !cluster_plan_blockers.is_empty() {
+            let messages: Vec<String> = cluster_plan_blockers
+                .iter()
+                .map(crate::commands::cluster_plan_gates::ClusterPlanGateFinding::message)
+                .collect();
+            parts.push(messages.join("\n\n"));
+        }
         if !missing_sources.is_empty() {
             parts.push(missing_source_error(&missing_sources).to_string());
         }
@@ -1700,6 +1840,184 @@ async fn dry_run_command_inner(
     }
 
     Ok(())
+}
+
+/// Active-invocation context for the suggested `run` command printed under
+/// `To execute:` (issue #1659). Kept as a struct so the builder stays a pure
+/// function and every preview flag can be mirrored without retyping the
+/// cluster hint.
+struct RunCommandContext<'a> {
+    workflow: &'a std::path::Path,
+    profile: Option<&'a str>,
+    workdir: Option<&'a std::path::Path>,
+    target: &'a [String],
+    module: &'a [String],
+    samples_filter: &'a [String],
+    skip_ref_build: bool,
+    cache_dir: Option<&'a std::path::Path>,
+    rerun: bool,
+    resume_failed: bool,
+    verify_outputs: bool,
+    suggested_jobs: &'a str,
+    /// Trailing positional override tokens (KEY=VALUE / --KEY=VALUE /
+    /// --KEY VALUE), already filtered of sensitive entries.
+    positional_overrides: &'a [String],
+    /// `--arg` override values (KEY=VALUE), already filtered of sensitive
+    /// entries. Emitted before positional tokens because clap's trailing
+    /// positional stops flag parsing; `run` merges positionals first and
+    /// `--arg` after, so the arg value keeps winning on duplicate keys.
+    arg_overrides: &'a [String],
+    cluster_routed: bool,
+}
+
+/// Whether one override token (or its space-form value) names a sensitive
+/// config key or embeds a sensitive value — such entries are omitted from
+/// the suggested command so secrets never echo (issue #1659 review).
+fn override_token_is_sensitive(
+    token: &str,
+    sensitive_keys: &std::collections::HashSet<String>,
+    sensitive_values: &[String],
+) -> bool {
+    let (raw_key, value) = match token.split_once('=') {
+        Some((key, value)) => (key, value),
+        None => (token, token),
+    };
+    let key = raw_key.trim_start_matches('-');
+    if !key.is_empty()
+        && (sensitive_keys.contains(key)
+            || oxo_flow_core::config::canonicalize_override_key(key, sensitive_keys).is_some())
+    {
+        return true;
+    }
+    // Only an EXACT sensitive value match counts (never substring: a
+    // sensitive value `1` must not drop an unrelated `x=10` override).
+    sensitive_values
+        .iter()
+        .any(|sensitive| !sensitive.is_empty() && value == sensitive)
+}
+
+/// Filter positional override tokens for the hint, preserving `--KEY VALUE`
+/// pairs as a unit (a sensitive key drops its value token too).
+fn hint_positional_overrides(
+    tokens: &[String],
+    sensitive_keys: &std::collections::HashSet<String>,
+    sensitive_values: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut iter = tokens.iter();
+    while let Some(token) = iter.next() {
+        if token.starts_with("--") && !token.contains('=') {
+            let value = iter.next();
+            if override_token_is_sensitive(token, sensitive_keys, sensitive_values)
+                || value.is_some_and(|value| {
+                    override_token_is_sensitive(value, sensitive_keys, sensitive_values)
+                })
+            {
+                continue;
+            }
+            out.push(token.clone());
+            if let Some(value) = value {
+                out.push(value.clone());
+            }
+        } else if !override_token_is_sensitive(token, sensitive_keys, sensitive_values) {
+            out.push(token.clone());
+        }
+    }
+    out
+}
+
+/// Filter `--arg KEY=VALUE` values for the hint, dropping sensitive keys.
+fn hint_arg_overrides(
+    values: &[String],
+    sensitive_keys: &std::collections::HashSet<String>,
+    sensitive_values: &[String],
+) -> Vec<String> {
+    values
+        .iter()
+        .filter(|value| !override_token_is_sensitive(value, sensitive_keys, sensitive_values))
+        .cloned()
+        .collect()
+}
+
+/// Shell-quote one token only when needed, so ordinary paths keep the
+/// historical unquoted `To execute:` spelling while spaces/metacharacters
+/// remain copy-pasteable.
+fn shell_token(value: &str) -> String {
+    let safe = !value.is_empty()
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '-' | '.' | '/' | ':' | '@' | ',' | '=' | '+' | '%')
+        });
+    if safe {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+/// Build the `oxo-flow run …` suggestion from what the user actually asked
+/// this preview to evaluate (issue #1659): the workflow, the active
+/// `--profile`, an explicit `-d/--workdir`, selection filters, and run-flag
+/// context. A cluster-routed profile drops the local-only `-j` counter and
+/// leads with `--profile <name>` so the suggested command follows the
+/// cluster path instead of the hardcoded local hint.
+fn suggested_run_command(ctx: &RunCommandContext<'_>) -> String {
+    let mut cmd = format!(
+        "oxo-flow run {}",
+        shell_token(&ctx.workflow.display().to_string())
+    );
+    if let Some(profile) = ctx.profile {
+        cmd.push_str(&format!(" --profile {}", shell_token(profile)));
+    }
+    if let Some(workdir) = ctx.workdir {
+        cmd.push_str(&format!(
+            " -d {}",
+            shell_token(&workdir.display().to_string())
+        ));
+    }
+    for target in ctx.target {
+        cmd.push_str(&format!(" -t {}", shell_token(target)));
+    }
+    for module in ctx.module {
+        cmd.push_str(&format!(" --module {}", shell_token(module)));
+    }
+    for samples in ctx.samples_filter {
+        cmd.push_str(&format!(" --samples {}", shell_token(samples)));
+    }
+    if ctx.skip_ref_build {
+        cmd.push_str(" --skip-ref-build");
+    }
+    if let Some(cache_dir) = ctx.cache_dir {
+        cmd.push_str(&format!(
+            " --cache-dir {}",
+            shell_token(&cache_dir.display().to_string())
+        ));
+    }
+    if ctx.rerun {
+        cmd.push_str(" --rerun");
+    }
+    if ctx.resume_failed {
+        cmd.push_str(" --resume-failed");
+    }
+    if ctx.verify_outputs {
+        cmd.push_str(" --verify-outputs");
+    }
+    if !ctx.cluster_routed {
+        cmd.push_str(&format!(" -j {}", ctx.suggested_jobs));
+    }
+    // All flags precede the trailing positional overrides (clap stops flag
+    // parsing at the first positional). `--arg` entries go first so they stay
+    // flags; `run` still merges positional first then `--arg` internally, so
+    // the `--arg` value wins on duplicate keys exactly as it did here.
+    for value in ctx.arg_overrides {
+        cmd.push_str(" --arg ");
+        cmd.push_str(&shell_token(value));
+    }
+    for token in ctx.positional_overrides {
+        cmd.push(' ');
+        cmd.push_str(&shell_token(token));
+    }
+    cmd
 }
 
 /// The machine-readable sample-readiness block (`samples` in the dry-run
@@ -1908,6 +2226,154 @@ shell = "touch out.txt"
         assert!(
             !stderr.contains("rules would execute"),
             "the old misleading headline must be gone, got: {stderr}"
+        );
+    }
+
+    #[test]
+    fn suggested_command_reflects_profile_workdir_and_cluster_route() {
+        use super::{RunCommandContext, suggested_run_command};
+        use std::path::Path;
+        let target = vec!["step".to_string()];
+        let module = vec!["mod_a".to_string()];
+        let samples = vec!["first:2".to_string()];
+        let ctx = RunCommandContext {
+            workflow: Path::new("wf.oxoflow"),
+            profile: Some("slurm"),
+            workdir: Some(Path::new("work")),
+            target: &target,
+            module: &module,
+            samples_filter: &samples,
+            skip_ref_build: true,
+            cache_dir: Some(Path::new("cache")),
+            rerun: true,
+            resume_failed: false,
+            verify_outputs: true,
+            suggested_jobs: "4",
+            positional_overrides: &[],
+            arg_overrides: &[],
+            cluster_routed: true,
+        };
+        let cmd = suggested_run_command(&ctx);
+        assert_eq!(
+            cmd,
+            "oxo-flow run wf.oxoflow --profile slurm -d work -t step --module mod_a \
+             --samples first:2 --skip-ref-build --cache-dir cache --rerun --verify-outputs"
+        );
+        assert!(!cmd.contains(" -j "), "cluster hint omits -j: {cmd}");
+
+        let local = RunCommandContext {
+            cluster_routed: false,
+            profile: Some("batch"),
+            ..ctx
+        };
+        let local_cmd = suggested_run_command(&local);
+        assert!(
+            local_cmd.ends_with(
+                " --profile batch -d work -t step --module mod_a \
+             --samples first:2 --skip-ref-build --cache-dir cache --rerun --verify-outputs -j 4"
+            ),
+            "{local_cmd}"
+        );
+    }
+
+    #[test]
+    fn suggested_command_quotes_paths_with_spaces() {
+        use super::{RunCommandContext, suggested_run_command};
+        use std::path::Path;
+        let ctx = RunCommandContext {
+            workflow: Path::new("my workflow.oxoflow"),
+            profile: None,
+            workdir: None,
+            target: &[],
+            module: &[],
+            samples_filter: &[],
+            skip_ref_build: false,
+            cache_dir: None,
+            rerun: false,
+            resume_failed: false,
+            verify_outputs: false,
+            suggested_jobs: "1",
+            positional_overrides: &[],
+            arg_overrides: &[],
+            cluster_routed: false,
+        };
+        assert_eq!(
+            suggested_run_command(&ctx),
+            "oxo-flow run 'my workflow.oxoflow' -j 1"
+        );
+    }
+
+    #[test]
+    fn suggested_command_emits_arg_then_positional_overrides_and_omits_sensitive() {
+        use super::{
+            RunCommandContext, hint_arg_overrides, hint_positional_overrides, suggested_run_command,
+        };
+        use std::collections::HashSet;
+        use std::path::Path;
+        let sensitive_keys: HashSet<String> = ["api_token".to_string()].into_iter().collect();
+        let sensitive_values = vec!["TOPSECRET".to_string()];
+        let positional = vec![
+            "api_token=TOPSECRET".to_string(),
+            "x=a b".to_string(),
+            "--x".to_string(),
+            "c".to_string(),
+        ];
+        let args = vec!["api_token=TOPSECRET".to_string(), "x=b".to_string()];
+        let filtered_positional =
+            hint_positional_overrides(&positional, &sensitive_keys, &sensitive_values);
+        let filtered_args = hint_arg_overrides(&args, &sensitive_keys, &sensitive_values);
+        assert_eq!(filtered_positional, vec!["x=a b", "--x", "c"]);
+        assert_eq!(filtered_args, vec!["x=b"]);
+        let ctx = RunCommandContext {
+            workflow: Path::new("wf.oxoflow"),
+            profile: Some("slurm"),
+            workdir: None,
+            target: &[],
+            module: &[],
+            samples_filter: &[],
+            skip_ref_build: false,
+            cache_dir: None,
+            rerun: false,
+            resume_failed: false,
+            verify_outputs: false,
+            suggested_jobs: "1",
+            positional_overrides: &filtered_positional,
+            arg_overrides: &filtered_args,
+            cluster_routed: true,
+        };
+        let cmd = suggested_run_command(&ctx);
+        assert_eq!(
+            cmd,
+            "oxo-flow run wf.oxoflow --profile slurm --arg x=b 'x=a b' --x c"
+        );
+        assert!(
+            !cmd.contains("TOPSECRET") && !cmd.contains("api_token"),
+            "{cmd}"
+        );
+    }
+
+    #[test]
+    fn suggested_command_does_not_drop_non_sensitive_overrides_containing_secret_substring() {
+        use super::{hint_arg_overrides, hint_positional_overrides};
+        use std::collections::HashSet;
+        let sensitive_keys: HashSet<String> = ["api_token".to_string()].into_iter().collect();
+        let sensitive_values = vec!["1".to_string()];
+        let positional = vec![
+            "api_token=1".to_string(),
+            "x=10".to_string(),
+            "--y".to_string(),
+            "10".to_string(),
+            "--z".to_string(),
+            "1".to_string(),
+        ];
+        let args = vec!["api_token=1".to_string(), "x=10".to_string()];
+        assert_eq!(
+            hint_positional_overrides(&positional, &sensitive_keys, &sensitive_values),
+            vec!["x=10", "--y", "10"]
+        );
+        assert_eq!(
+            hint_arg_overrides(&args, &sensitive_keys, &sensitive_values),
+            vec!["x=10"]
         );
     }
 }

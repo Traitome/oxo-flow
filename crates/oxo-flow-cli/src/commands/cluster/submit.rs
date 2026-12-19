@@ -224,19 +224,15 @@ pub(super) fn submit_command(
     }
 
     // Targeted cluster runs close over the INSTANTIATED DAG
-    // (issue #247): when-gated instances never enter the set.
-    let when_false_rules: std::collections::HashSet<String> = if target.is_empty() {
-        std::collections::HashSet::new()
-    } else {
-        config
-            .rules
-            .iter()
-            .filter(|rule| {
-                crate::commands::run_preview::when_condition_false(rule, &config, &wildcard_values)
-            })
-            .map(|rule| rule.name.clone())
-            .collect()
-    };
+    // (issue #247): when-gated instances never enter the set. Compute the
+    // false-`when` seed set for BOTH full and targeted runs (issue #1659
+    // review): a full-run order keeps the direct seeds so a live executor
+    // can count their skip once, but standalone `cluster submit` has no
+    // executor — it must prune them exactly as `run --profile` / `dry-run`
+    // do, or a `when = "false"` rule carrying `scratch`/`localrule`/
+    // `checkpoint` would be rejected while the runnable surfaces accept it.
+    let when_false_rules =
+        crate::commands::run_preview::when_false_rules(&config, &wildcard_values);
     let order = if target.is_empty() {
         // When-aware closure (#882/#883), same as the `run` command:
         // raw `execution_order` would send consumers of when-gated
@@ -261,6 +257,24 @@ pub(super) fn submit_command(
         for rule_name in &pruned {
             eprintln!(
                 "{} rule '{rule_name}' is unreachable — its upstream is when-gated false; removed from the full-run execution set",
+                "Note:".yellow()
+            );
+        }
+        let mut when_skipped = Vec::new();
+        let filtered: Vec<String> = filtered
+            .into_iter()
+            .filter(|name| {
+                if when_false_rules.contains(name) {
+                    when_skipped.push(name.clone());
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect();
+        for rule_name in when_skipped {
+            eprintln!(
+                "{} rule '{rule_name}' is when-gated false — it never runs; removed from the full-run execution set",
                 "Note:".yellow()
             );
         }
@@ -292,6 +306,29 @@ pub(super) fn submit_command(
         }
         filtered
     };
+
+    // Issue #1659: the cluster-only plan gates apply to `cluster submit`
+    // (both a real submit and `--dry-run`) exactly as they do to `run
+    // --profile` — refuse `checkpoint = true`, `localrule = true`, and
+    // `scratch = true` with the shared actionable message BEFORE creating
+    // the output directory or rendering any job script / wrapper. `order`
+    // already holds the wildcard-expanded instance names, so defaulted and
+    // discovered sample instances are named individually. Deferred
+    // `output_pattern` consumer templates whose producer is in the plan are
+    // inspected conservatively too (their runtime instance names are not
+    // known yet; the template name is reported).
+    let order_refs: Vec<&str> = order.iter().map(String::as_str).collect();
+    let mut plan_gate_rules: Vec<(&str, &oxo_flow_core::rule::Rule)> = order_refs
+        .iter()
+        .filter_map(|name| config.get_rule(name).map(|rule| (*name, rule)))
+        .collect();
+    plan_gate_rules.extend(
+        crate::commands::cluster_plan_gates::deferred_output_pattern_consumer_candidates(
+            &config,
+            &order_refs,
+        ),
+    );
+    crate::commands::cluster_plan_gates::reject_all(plan_gate_rules)?;
 
     let cluster_config = oxo_flow_core::cluster::ClusterJobConfig {
         backend: cluster_backend,
@@ -458,18 +495,9 @@ pub(super) fn submit_command(
         let rendering_values =
             crate::commands::run::rule_placeholder_values(&config, rule_name, &wildcard_values);
 
-        // `localrule = true` promises the rule never leaves this
-        // machine. A generated cluster script breaks that promise the
-        // moment it is submitted — refuse to render one, naming the
-        // rule, instead of letting the promise fail silently (issue
-        // #1013 E2).
-        if rule.localrule {
-            return Err(anyhow::anyhow!(
-                "`localrule = true` cannot be honored by `cluster submit` — rule '{rule_name}' \
-                 would leave this machine the moment its script is submitted; remove \
-                 `localrule = true` or run the workflow on the local path (`oxo-flow run`) instead"
-            ));
-        }
+        // Cluster-only directives (`localrule`, `scratch`, `checkpoint`) are
+        // refused up front by the shared plan gates (issue #1659) before any
+        // output directory or script is written.
 
         // `pre_exec` is rendered into the job script itself (issue
         // #1599) via `build_execution_command_with_pre_exec` below, so

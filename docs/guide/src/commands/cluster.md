@@ -189,7 +189,15 @@ it on the real run) — and only offers the flat command as
 `Manual submit (ignores dependencies):`. On cloud backends it instead
 recommends `run --profile` for dependency-ordered execution and notes that
 the generated `submit.sh` does not wire job dependencies. Flat plans print
-the plain submission line unchanged.
+the plain submission line unchanged. Both a real submit and `--dry-run`
+refuse the cluster-only directives (`checkpoint = true`, `localrule = true`,
+`scratch = true`) at plan time with the shared gate message, before creating
+the output directory (or `logs/`) or writing any script (issue #1659); see
+[Cluster submission](#cluster-submission-run-profile). Static `when`-false
+rules are pruned from the rendered set (like `run --profile` and `dry-run
+--profile` skip them), and deferred `output_pattern` consumer templates
+whose producer is in the submission set are checked conservatively by
+template name.
 
 ### Check job status
 
@@ -621,7 +629,31 @@ Like `localrule = true` and `checkpoint = true`, the `scratch = true`
 directive is local-executor-only: workflows whose runnable rules declare it
 are **rejected at plan time** on the cluster path (naming every offender)
 instead of silently running those jobs in the shared workdir, where tools
-writing fixed filenames collide across concurrent instances. See
+writing fixed filenames collide across concurrent instances. The SAME shared
+plan gates (issue #1659) refuse all three directives on every cluster-routed
+surface with the same actionable message: `run --profile`, `cluster submit`
+(both a real submit and `--dry-run` — refused before the output directory or
+any script/wrapper is written), and `dry-run --profile` when the profile
+routes to a cluster (marked non-runnable/non-zero, `kind: "cluster_plan_gate"`
+entries in JSON `blocked`, no `To execute:` hint).
+Offenders are listed in sorted order and include expanded/defaulted
+`sample_pattern` instances and re-entry-replayed instances; deferred
+`output_pattern` consumer templates are inspected conservatively by
+`cluster submit` and cluster-routed `dry-run --profile` (reported by
+template name, since their instances are instantiated only after the
+producer runs), while `run --profile` re-checks each runtime-discovered
+instance before submission. Cluster-routed dry-run also replays persisted
+`checkpoint.output_pattern_domains` read-only from the post-invalidation
+checkpoint (config/input invalidation applied — the same snapshot
+`run --profile` replays), so replayed consumer instances appear in its plan
+and non-skip ones are gated identically even when their producer is a
+completed skip, while a stale domain of an invalidated producer is not
+replayed. Static `when`-false rules are treated as
+non-runnable everywhere (`cluster submit` prunes them and their unreachable
+dependents from the rendered set before the gates judge it, matching
+`run --profile`/`dry-run --profile`). Cloud backends (`kubernetes`,
+`aws-batch`, `gcp-batch`, `tencent-batch`) apply the same gates. Local plans
+and non-cluster profiles keep honoring the directives. See
 [Scratch tier ladder](../reference/workflow-format.md#scratch-tier-ladder).
 
 **Lifecycle hooks: supported by `run --profile`, partly by `cluster submit`.**
