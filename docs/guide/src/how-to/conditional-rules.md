@@ -141,24 +141,53 @@ Notes:
 - `{key}` placeholders inside `when` are not substituted — use the
   `wildcard.<key>` form.
 
-**Runtime file probes in per-instance conditions (`W047`).** A per-instance
+**Runtime file probes and runtime readers in per-instance conditions (`W047`).** A per-instance
 condition that mixes a `wildcard.<key>` (or `{meta.<column>}`) predicate with
-a runtime file probe such as `file_exists('results/reference/.long_contig.flag')`
+a runtime file atom such as `file_exists('results/reference/.long_contig.flag')`
+or a runtime reader (`wc_lines`, `reads_count`, `file_size`, `regex_extract`)
 is still decided at DAG build time (the `wildcard.`/`{meta.}` rule). On a
 fresh workdir the flag a producer rule writes during the run does not exist
 yet, so the plan-time verdict is false and that instance never enters the
 plan. A later producer cannot re-admit a dropped instance — the
 complementary `!file_exists(...)` twin may be planned and then skip at
 runtime once the flag exists, leaving no output. `dry-run` and `run` therefore
-emit **W047** naming the rule, wildcard context/value, condition, missing
-path(s), and any producing rule; the same structured warning appears under
-`plan_warnings` in `--json`. Workarounds: pre-create the flag before
-planning (e.g. `touch results/reference/.long_contig.flag`), arrange inputs
-so it exists when the plan is built, or replace the runtime file term with a
-plan-time predicate (`config.*`, `wildcard.*`, `{meta.*}`). Ordinary
-plan-time pruning for a non-matching wildcard or config flag stays silent —
-W047 fires only when an undecidable runtime file atom actually caused the
-drop.
+emit **W047** naming the rule, the referenced `wildcard.<key>` /
+`{meta.<column>}` context and values (`wildcard_context` / `meta_context`
+in the structured record), the authored condition, the expanded concrete
+missing path(s), and any producing rule; the same structured warning appears
+under `plan_warnings` in `--json`. Workarounds: ensure the positive
+missing path exists before planning (e.g. `touch results/reference/.long_contig.flag`),
+arrange inputs so it exists when the plan is built, or replace the runtime
+file term with a plan-time predicate (`config.*`, `wildcard.*`, `{meta.*}`).
+Ordinary plan-time pruning for a non-matching wildcard or config flag stays
+silent — W047 fires only when an undecidable runtime file atom actually
+caused the drop.
+
+Polarity and attribution shape the remediation: only positively-polarity
+missing targets contribute to `missing_paths` and the pre-create suggestion.
+A missing target under `!file_exists(...)` is already satisfied by its
+absence and is never reported or offered for pre-creation (pre-creating it
+would close the gate); a drop depending on both `!file_exists('a.flag')` and
+`file_exists('b.flag')` names only `b.flag`. Runtime-reader paths are
+recorded after wildcard expansion (`counts/S1.txt`, never
+`counts/{sample}.txt`), matched against declared `output`/`output_pattern`
+templates (including pending stale outputs of wildcarded producer outputs)
+for `produced_by`, and appear expanded in the suggestion. A runtime
+`output_pattern` consumer instantiated mid-run uses the same warning with
+runtime-phase wording (`during runtime output_pattern instantiation`), and
+`run --json` carries it even though it was recorded after planning.
+
+**Scope and emission notes.** W047 is produced only while a per-instance
+`when` is evaluated during wildcard or runtime `output_pattern` expansion.
+A non-wildcard rule-level `when` is not filtered from the plan (it has no
+per-instance expansion), so it is evaluated at execution time, is never
+dropped from the plan, and does not emit W047. The core emits the warning
+with `tracing::warn!`, so any command that expands wildcards (`validate`,
+`lint`, `touch`, `dry-run --samples`, ...) may print the W047 line once per
+process; repeated expansions of the same warning are deduplicated, and the
+structured `plan_warnings` JSON key is surfaced by `dry-run --json` and
+`run --json`. Each expansion keeps at most 100 distinct warnings and
+suppresses exact duplicates.
 
 ```toml
 [workflow]

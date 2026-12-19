@@ -171,9 +171,10 @@ pub(crate) struct RunJsonSummary {
     /// gate fired. Left unset on every other run so those `--json` documents
     /// stay byte-identical to a run without `[resource_budget] max_cost`.
     cost_budget: Option<serde_json::Value>,
-    /// Plan-time expansion warnings (issue #1625) — emitted as the additive
-    /// `plan_warnings` key only when non-empty, so an unaffected run keeps
-    /// its exact prior JSON bytes.
+    /// Expansion warnings (issue #1625: plan-time and runtime
+    /// `output_pattern` W047) — emitted as the additive `plan_warnings` key
+    /// only when non-empty, so an unaffected run keeps its exact prior JSON
+    /// bytes.
     plan_warnings: Vec<oxo_flow_core::config::PlanWarning>,
     emitted: bool,
 }
@@ -193,9 +194,10 @@ impl RunJsonSummary {
         }
     }
 
-    /// Replace the plan-time expansion warnings (issue #1625). Called after
-    /// `expand_wildcards` and again after checkpoint re-entry replay (which
-    /// re-expands); an empty list removes the JSON key.
+    /// Replace the expansion warnings (issue #1625). Called after
+    /// `expand_wildcards`, after checkpoint re-entry replay and runtime
+    /// `output_pattern` discovery (both can add W047), and before terminal
+    /// emission; an empty list removes the JSON key.
     pub(crate) fn set_plan_warnings(&mut self, warnings: Vec<oxo_flow_core::config::PlanWarning>) {
         self.plan_warnings = warnings;
     }

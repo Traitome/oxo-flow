@@ -1239,16 +1239,16 @@ impl WorkflowConfig {
     /// gate and the per-instance `W047` plan probe (issue #1625).
     pub(crate) fn pending_when_outputs(&self) -> Vec<String> {
         let mut outputs = Vec::new();
-        for rule in &self.rule_templates {
-            outputs.extend(rule.output.to_vec());
-            if let Some(pattern) = &rule.output_pattern {
-                outputs.push(pattern.clone());
+        for rule in self.rule_templates.iter().chain(self.rules.iter()) {
+            // Config vars expand first so a pending pattern like
+            // `{config.out_dir}/counts/{sample}.txt` matches the concrete
+            // runtime-reader path; wildcard placeholders stay for
+            // `path_matches_output`.
+            for output in rule.output.to_vec() {
+                outputs.push(expand_config_vars_in_path(&output, &self.config));
             }
-        }
-        for rule in &self.rules {
-            outputs.extend(rule.output.to_vec());
             if let Some(pattern) = &rule.output_pattern {
-                outputs.push(pattern.clone());
+                outputs.push(expand_config_vars_in_path(pattern, &self.config));
             }
         }
         outputs

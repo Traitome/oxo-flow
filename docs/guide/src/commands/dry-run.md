@@ -281,8 +281,9 @@ decided at plan time. When such an instance is dropped because its condition
 depends on a runtime file atom that is not available yet — most commonly
 `file_exists('results/reference/.long_contig.flag')` for a flag a producer
 rule writes during the run — dry-run prints a **W047** warning naming the
-rule, wildcard context/value, authored condition, and missing path(s),
-including the rule declaring a matching output when one exists:
+rule, the `wildcard.*` and `{meta.*}` context/values, authored condition,
+expanded concrete missing path(s), and the rule declaring a matching output
+when one exists:
 
 ```console
 WARN [W047] when dropped wildcard-gated instance of rule 'gatk_long' at plan time
@@ -294,11 +295,21 @@ file_exists('results/reference/.long_contig.flag')`. …
 
 The warning is additive and appears under the top-level `"plan_warnings"`
 array in `--json` (omitted when empty). The instance is still not in the
-plan — pre-create the flag before planning, arrange inputs so it exists,
-or replace the runtime file atom with plan-time values (`config.*`,
-`wildcard.*`, `{meta.*}`). Ordinary plan-time pruning (non-matching
-wildcard, config flag, or a present `file_exists` target) stays silent.
-See [Conditional rules](../how-to/conditional-rules.md).
+plan — pre-create the positive missing path before planning, arrange inputs
+so it exists, or replace the runtime file atom with plan-time values
+(`config.*`, `wildcard.*`, `{meta.*}`). Only positively-polarity missing
+targets are reported and offered for pre-creation; a missing target under
+`!file_exists(...)` is already satisfied and omitted. Runtime-reader paths
+are expanded (`counts/S1.txt`, not `counts/{sample}.txt`) and attributed to
+producers via `produced_by`; stale pending outputs from wildcarded producer
+outputs defer and warn. Ordinary plan-time pruning (non-matching wildcard,
+config flag, or a present `file_exists` target) stays silent. The tracing
+W047 line may also be printed once by other commands that expand wildcards
+(`validate`, `lint`, `touch`, `dry-run --samples`), deduplicated per process
+and capped at 100 distinct warnings per expansion; a non-wildcard rule-level
+`when` is not filtered at plan time and never emits W047. Runtime
+`output_pattern` consumer warnings are runtime-phase and appear in
+`run --json`. See [Conditional rules](../how-to/conditional-rules.md).
 
 ### Orphaned `sample_pattern` completions
 

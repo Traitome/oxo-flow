@@ -1999,6 +1999,57 @@ fn plan_time_runtime_dependencies_explain_missing_flag_drops() {
 }
 
 #[test]
+fn plan_time_dependency_probe_tracks_negation_polarity() {
+    use super::process::plan_time_runtime_file_dependencies;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("flags")).unwrap();
+    let config = HashMap::new();
+    let empty = HashMap::new();
+
+    // Missing negated target a is true (not reported); missing positive
+    // target b is the only path whose pre-creation fixes the gate.
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "'bam' == 'bam' && !file_exists('flags/a.flag') && file_exists('flags/b.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        Some(vec!["flags/b.flag".to_string()])
+    );
+    // Pre-creating a closes the negated gate, so the drop no longer depends
+    // on b at all — no warning even though b is still missing.
+    std::fs::write(dir.path().join("flags/a.flag"), b"").unwrap();
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "'bam' == 'bam' && !file_exists('flags/a.flag') && file_exists('flags/b.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        None
+    );
+    // Positive target missing and negated target existing: the positive
+    // path is still the only remediation.
+    std::fs::remove_file(dir.path().join("flags/a.flag")).unwrap();
+    std::fs::write(dir.path().join("flags/b.flag"), b"").unwrap();
+    assert_eq!(
+        plan_time_runtime_file_dependencies(
+            "'bam' == 'bam' && file_exists('flags/b.flag') && !file_exists('flags/a.flag')",
+            &config,
+            &empty,
+            Some(dir.path()),
+            &[],
+        ),
+        None,
+        "a missing negated target makes !file_exists(a) true; expression is true"
+    );
+}
+
+#[test]
 fn evaluate_condition_literal_comparisons_compare_for_real() {
     use super::process::evaluate_condition_with_wildcards;
 

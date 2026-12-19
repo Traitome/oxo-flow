@@ -2659,18 +2659,24 @@ pub struct ResourceGroupConfig {
     pub wait: WaitPolicy,
 }
 
-/// A plan-time warning recorded while expanding per-instance `when` gates
+/// Maximum distinct [`PlanWarning`] entries retained (and logged) at once
+/// (issue #1625 review). Large fan-out cohorts can otherwise emit one W047
+/// per dropped instance; further distinct drops beyond this cap are not
+/// enumerated.
+pub const MAX_PLAN_WARNINGS: usize = 100;
+
+/// A warning recorded while expanding per-instance `when` gates
 /// (issue #1625).
 ///
 /// Currently only `W047`: a `wildcard.<key>` / `{meta.<column>}` gated
-/// instance was dropped at plan time because its condition references a
-/// runtime file atom (`file_exists(...)`, or a data-reading function whose
-/// stale previous-run output is being regenerated) that cannot be decided
-/// until the run executes. The instance never enters the DAG, so a producer
-/// writing the flag later cannot schedule it — the warning makes the
-/// silent drop visible in `dry-run`/`run` (stderr via `tracing::warn!` plus
-/// the additive `plan_warnings` JSON key).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// instance was dropped because its condition references a runtime file
+/// atom (`file_exists(...)`, or a data-reading function whose stale
+/// previous-run output is being regenerated) that cannot be decided at that
+/// point. Drops happen during plan-time wildcard expansion, and also during
+/// runtime `output_pattern` consumer instantiation (the message says which
+/// phase). The warning makes the silent drop visible in `dry-run`/`run`
+/// (stderr via `tracing::warn!` plus the additive `plan_warnings` JSON key).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PlanWarning {
     /// Stable diagnostic code (`W047`).
     pub code: String,
@@ -2680,17 +2686,26 @@ pub struct PlanWarning {
     /// Per-instance `wildcard.<key>` bindings referenced by the condition
     /// (`<unbound>` for a key with no binding in this combo).
     pub wildcard_context: BTreeMap<String, String>,
+    /// Per-instance `{meta.<column>}` metadata values referenced by the
+    /// condition (`<unbound>` when no metadata row defines the column).
+    /// Kept separate from `wildcard_context` so distinct meta-selected drops
+    /// do not collapse under warning deduplication.
+    pub meta_context: BTreeMap<String, String>,
     /// The authored `when` condition.
     pub condition: String,
-    /// Runtime file path(s) that could not be decided at plan time.
+    /// Runtime file path(s) that could not be decided at that point —
+    /// expanded concrete paths (e.g. `counts/S1.txt`, not the template
+    /// `counts/{sample}.txt`), and only positively-polarity targets whose
+    /// absence contributed to the drop (negated missing targets are omitted:
+    /// pre-creating them would close a `!file_exists(...)` gate).
     pub missing_paths: Vec<String>,
     /// Rules declaring a matching output for the missing path(s), sorted;
     /// empty when no rule declares the file as an output (a dynamic
     /// side-effect flag).
     pub produced_by: Vec<String>,
     /// Human-readable warning message (also emitted via `tracing::warn!`),
-    /// naming the rule, wildcard context, condition, missing path(s), and
-    /// the pre-create/arrange-inputs workaround.
+    /// naming the rule, wildcard/meta context, condition, missing path(s),
+    /// phase (plan time or runtime instantiation), and the workaround.
     pub message: String,
     /// Concrete remediation.
     pub suggestion: String,
@@ -2983,17 +2998,27 @@ pub struct WorkflowConfig {
     #[serde(skip)]
     pub when_skipped_outputs: std::collections::HashSet<String>,
 
-    /// Plan-time warnings from per-instance `when` expansion (issue #1625).
+    /// Warnings from per-instance `when` expansion (issue #1625).
     ///
     /// Populated by [`WorkflowConfig::expand_wildcards`] (and the runtime
     /// `output_pattern` consumer projection) when a wildcard/meta-gated
     /// instance is dropped because a runtime file atom could not decide at
-    /// plan time — currently `W047`, recorded as [`PlanWarning`] and
+    /// that point — currently `W047`, recorded as [`PlanWarning`] and
     /// surfaced by `dry-run`/`run` (stderr and the additive
-    /// `plan_warnings` JSON key). Cleared and rebuilt on every expansion.
-    /// Never serialized into TOML.
+    /// `plan_warnings` JSON key). Cleared and rebuilt by
+    /// [`WorkflowConfig::expand_wildcards`]; runtime `output_pattern`
+    /// consumer instantiation appends (deduplicated) to the current set.
+    /// Capped at [`MAX_PLAN_WARNINGS`] distinct entries. Never serialized
+    /// into TOML.
     #[serde(skip)]
     pub plan_warnings: Vec<PlanWarning>,
+
+    /// Dedupe index for [`Self::plan_warnings`] (issue #1625 review):
+    /// O(1) duplicate suppression during expansion. Cleared with
+    /// `plan_warnings` in `expand_wildcards`; retained across runtime
+    /// `output_pattern` instantiation. Never serialized.
+    #[serde(skip)]
+    pub(crate) plan_warning_seen: std::collections::HashSet<PlanWarning>,
 
     /// Instance → template rule name for every fan-out expansion (issue #74
     /// phase 3): the cluster driver groups instances into job arrays by

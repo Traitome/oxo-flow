@@ -46,14 +46,97 @@ enum InstanceWhenDecision {
     Drop { runtime_paths: Vec<String> },
 }
 
-/// Record a plan warning once (deduped by content) and emit its human
-/// `tracing::warn!` line. Free function so expansion loops can pass
-/// `&mut self.plan_warnings` while iterating `&self.rules`.
-fn emit_plan_warning(warnings: &mut Vec<PlanWarning>, warning: PlanWarning) {
-    if warnings.contains(&warning) {
+/// Phase in which a per-instance `when` gate was evaluated and dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WarningPhase {
+    /// `WorkflowConfig::expand_wildcards` plan-time instance filtering.
+    Plan,
+    /// Runtime `output_pattern` consumer instantiation.
+    Runtime,
+}
+
+/// One compiled WILDCARD producer output pattern for W047 attribution
+/// (built once per expansion pass — avoids recompiling regexes per dropped
+/// instance).
+struct ProducerPattern {
+    rule: String,
+    pattern: String,
+    regex: Option<regex::Regex>,
+}
+
+impl ProducerPattern {
+    fn matches(&self, path: &str) -> bool {
+        self.pattern == path || self.regex.as_ref().is_some_and(|re| re.is_match(path))
+    }
+}
+
+/// Indexed producer attribution for W047 (issue #1625 review): literal
+/// outputs resolve in O(1), wildcard patterns compile once per expansion,
+/// and the per-path match result is cached so a missing global flag shared
+/// by a large fan-out does not rescan every rule output per dropped
+/// instance.
+struct ProducerIndex {
+    literals: HashMap<String, Vec<String>>,
+    patterns: Vec<ProducerPattern>,
+    cache: std::cell::RefCell<HashMap<String, Vec<String>>>,
+}
+
+impl ProducerIndex {
+    fn new() -> Self {
+        Self {
+            literals: HashMap::new(),
+            patterns: Vec::new(),
+            cache: std::cell::RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn producers_for(&self, path: &str) -> Vec<String> {
+        if let Some(hit) = self.cache.borrow().get(path) {
+            return hit.clone();
+        }
+        let mut producers = self.literals.get(path).cloned().unwrap_or_default();
+        for pattern in &self.patterns {
+            if pattern.matches(path) {
+                producers.push(pattern.rule.clone());
+            }
+        }
+        producers.sort();
+        producers.dedup();
+        self.cache
+            .borrow_mut()
+            .insert(path.to_string(), producers.clone());
+        producers
+    }
+}
+
+/// Record a warning once (O(1) via `seen`), cap the per-expansion list at
+/// [`MAX_PLAN_WARNINGS`], and emit its human `tracing::warn!` line at most
+/// once per process (scratch readiness clones, validation clones, and
+/// re-expansions otherwise repeat the same line). Free function so
+/// expansion loops can pass disjoint `&mut self.plan_warnings` /
+/// `&mut self.plan_warning_seen` fields while iterating `&self.rules`.
+fn emit_plan_warning(
+    warnings: &mut Vec<PlanWarning>,
+    seen: &mut std::collections::HashSet<PlanWarning>,
+    warning: PlanWarning,
+) {
+    if warnings.len() >= MAX_PLAN_WARNINGS {
         return;
     }
-    tracing::warn!("{}", warning.message);
+    if !seen.insert(warning.clone()) {
+        return;
+    }
+    static EMITTED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    let should_log = {
+        let mut emitted = EMITTED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        emitted.insert(warning.message.clone())
+    };
+    if should_log {
+        tracing::warn!("{}", warning.message);
+    }
     warnings.push(warning);
 }
 
@@ -334,43 +417,55 @@ impl WorkflowConfig {
         InstanceWhenDecision::Drop { runtime_paths }
     }
 
-    /// Rules that declare a matching output for `path` (config-expanded
-    /// output / `output_pattern` templates). Used by the `W047` message to
-    /// name the producer when one exists; empty for a dynamic side-effect
-    /// flag no rule declares.
-    fn when_path_producers(&self, path: &str) -> Vec<String> {
+    /// Indexed producer outputs (config-expanded `output` and
+    /// `output_pattern` templates), built once per expansion pass so `W047`
+    /// attribution does not recompile regexes or rescan literals for every
+    /// dropped instance.
+    fn when_producer_index(&self) -> ProducerIndex {
         let source: &[Rule] = if self.rule_templates.is_empty() {
             &self.rules
         } else {
             &self.rule_templates
         };
-        let mut producers: Vec<String> = Vec::new();
+        let mut index = ProducerIndex::new();
         for rule in source {
-            let mut candidates = rule.output.to_vec();
-            if let Some(pattern) = &rule.output_pattern {
-                candidates.push(pattern.clone());
-            }
+            let candidates = rule
+                .output
+                .to_vec()
+                .into_iter()
+                .chain(rule.output_pattern.iter().cloned());
             for pattern in candidates {
                 let expanded = expand_config_vars_in_path(&pattern, &self.config);
-                if crate::executor::process::path_matches_output(path, &expanded)
-                    && !producers.contains(&rule.name)
-                {
-                    producers.push(rule.name.clone());
+                if expanded.contains('{') {
+                    let regex = crate::wildcard::pattern_to_regex(&expanded).ok();
+                    index.patterns.push(ProducerPattern {
+                        rule: rule.name.clone(),
+                        pattern: expanded,
+                        regex,
+                    });
+                } else {
+                    index
+                        .literals
+                        .entry(expanded)
+                        .or_default()
+                        .push(rule.name.clone());
                 }
             }
         }
-        producers.sort();
-        producers
+        index
     }
 
     /// Build the `W047` [`PlanWarning`] for a dropped per-instance `when`
-    /// (issue #1625). `runtime_paths` are the runtime file atoms the probe
-    /// reported as unavailable at plan time.
+    /// (issue #1625). `runtime_paths` are the expanded, positively-polarity
+    /// runtime file atoms the probe reported as unavailable when the gate
+    /// was evaluated in `phase`.
     fn build_instance_when_warning(
         &self,
         rule: &Rule,
         combo: &crate::wildcard::WildcardValues,
         runtime_paths: &[String],
+        phase: WarningPhase,
+        producer_index: &ProducerIndex,
     ) -> PlanWarning {
         let condition = rule.when.clone().unwrap_or_default();
         let mut wildcard_context = std::collections::BTreeMap::new();
@@ -387,18 +482,38 @@ impl WorkflowConfig {
                 .unwrap_or_else(|| "<unbound>".to_string());
             wildcard_context.insert(key, value);
         }
-        let context_display = if wildcard_context.is_empty() {
-            "no wildcard binding".to_string()
-        } else {
-            wildcard_context
+        let metadata_row = crate::wildcard::metadata_row_for(combo, &self.metadata);
+        let mut meta_context = std::collections::BTreeMap::new();
+        for cap in crate::config::META_NS_RE.captures_iter(&condition) {
+            let Some(column) = cap.get(1).map(|m| m.as_str().to_string()) else {
+                continue;
+            };
+            if meta_context.contains_key(&column) {
+                continue;
+            }
+            let value = metadata_row
+                .and_then(|row| row.get(&column))
+                .cloned()
+                .unwrap_or_else(|| "<unbound>".to_string());
+            meta_context.insert(column, value);
+        }
+        let mut context_parts: Vec<String> = wildcard_context
+            .iter()
+            .map(|(key, value)| format!("wildcard.{key}={value:?}"))
+            .collect();
+        context_parts.extend(
+            meta_context
                 .iter()
-                .map(|(key, value)| format!("wildcard.{key}={value:?}"))
-                .collect::<Vec<_>>()
-                .join(", ")
+                .map(|(column, value)| format!("meta.{column}={value:?}")),
+        );
+        let context_display = if context_parts.is_empty() {
+            "no wildcard/meta binding".to_string()
+        } else {
+            context_parts.join(", ")
         };
         let mut produced_by: Vec<String> = runtime_paths
             .iter()
-            .flat_map(|path| self.when_path_producers(path))
+            .flat_map(|path| producer_index.producers_for(path))
             .collect();
         produced_by.sort();
         produced_by.dedup();
@@ -416,28 +531,55 @@ impl WorkflowConfig {
             .first()
             .map(String::as_str)
             .unwrap_or("the flag file");
+        let (phase_display, remediation) = match phase {
+            WarningPhase::Plan => (
+                "at plan time",
+                format!(
+                    "pre-create '{first_path}' before planning/run, arrange inputs so it \
+                     exists at plan time"
+                ),
+            ),
+            WarningPhase::Runtime => (
+                "during runtime output_pattern instantiation",
+                format!(
+                    "ensure '{first_path}' exists when the consumer is instantiated, arrange \
+                     inputs so it is available at that point"
+                ),
+            ),
+        };
         let message = format!(
-            "[W047] when dropped wildcard-gated instance of rule '{}' at plan time ({}): \
+            "[W047] when dropped wildcard-gated instance of rule '{}' {phase_display} ({}): \
              runtime file path(s) not yet available: {} ({}); condition: `{}`. The instance \
              is not in the plan, so a producer writing the file later cannot re-admit it — \
-             pre-create '{}' before planning, arrange inputs so it exists at plan time, or \
-             replace the runtime file atom with a plan-time predicate (config.*, wildcard.*, \
-             {{meta.*}})",
-            rule.name, context_display, paths_display, producer_note, condition, first_path
+             {remediation}, or replace the runtime file atom with a plan-time predicate \
+             (config.*, wildcard.*, {{meta.*}})",
+            rule.name, context_display, paths_display, producer_note, condition
         );
-        let suggestion = format!(
-            "pre-create {} before planning/run (e.g. `touch {first_path}`), arrange the \
-             workflow/inputs so the file exists when the plan is built, or replace the runtime \
-             `file_exists(...)` term with plan-time values (`config.*`, `wildcard.*`, \
-             `{{meta.*}}`). A `file_exists` atom inside a per-instance (`wildcard.*`/`{{meta.*}}`) \
-             `when` is decided at plan time (issue #241/#1625); a flag produced during the run \
-             cannot re-admit a dropped instance",
-            paths_display
-        );
+        let suggestion = match phase {
+            WarningPhase::Plan => format!(
+                "pre-create {} before planning/run (e.g. `touch {first_path}`), arrange the \
+                 workflow/inputs so the file exists when the plan is built, or replace the runtime \
+                 `file_exists(...)` term with plan-time values (`config.*`, `wildcard.*`, \
+                 `{{meta.*}}`). A `file_exists` atom inside a per-instance (`wildcard.*`/`{{meta.*}}`) \
+                 `when` is decided at plan time (issue #241/#1625); a flag produced during the run \
+                 cannot re-admit a dropped instance",
+                paths_display
+            ),
+            WarningPhase::Runtime => format!(
+                "ensure {} exists when the runtime `output_pattern` consumer is instantiated \
+                 (e.g. `touch {first_path}`), arrange the workflow/inputs so the runtime value is \
+                 available then, or replace the runtime file atom with plan-time values \
+                 (`config.*`, `wildcard.*`, `{{meta.*}}`). The per-instance `when` gate is \
+                 evaluated per output_pattern instance (issue #1625); a missing runtime value \
+                 drops that instance from the instantiated plan",
+                paths_display
+            ),
+        };
         PlanWarning {
             code: "W047".to_string(),
             rule: rule.name.clone(),
             wildcard_context,
+            meta_context,
             condition,
             missing_paths: runtime_paths.to_vec(),
             produced_by,
@@ -446,10 +588,14 @@ impl WorkflowConfig {
         }
     }
 
-    /// Record a plan warning once (deduped by content) and emit its human
-    /// `tracing::warn!` line.
+    /// Record a plan warning once (deduped by O(1) content hash) and emit
+    /// its human `tracing::warn!` line (once per process).
     fn emit_plan_warning(&mut self, warning: PlanWarning) {
-        emit_plan_warning(&mut self.plan_warnings, warning);
+        emit_plan_warning(
+            &mut self.plan_warnings,
+            &mut self.plan_warning_seen,
+            warning,
+        );
     }
 
     /// The wildcard names bound on EVERY instance this rule materializes
@@ -572,6 +718,7 @@ impl WorkflowConfig {
         self.when_skipped_outputs.clear();
         // Issue #1625: plan warnings are rebuilt with the expansion.
         self.plan_warnings.clear();
+        self.plan_warning_seen.clear();
 
         // Environment field-level validation (the CLI run path does not
         // call per-rule `validate`): `gpus` requires a container backend.
@@ -724,6 +871,7 @@ impl WorkflowConfig {
         // output that this run's producer will overwrite (same pending set
         // `when_condition_false` builds for the rule-level gate).
         let when_pending_outputs = self.pending_when_outputs();
+        let producer_index = self.when_producer_index();
 
         for rule in &self.rules {
             if !rule.input_groups.is_empty() {
@@ -999,10 +1147,21 @@ impl WorkflowConfig {
                             // `expand_inputs` does not bake dead literals.
                             let skipped = expand_rule_patterns(&rule.output, &combo);
                             self.when_skipped_outputs.extend(skipped.to_vec());
-                            if !runtime_paths.is_empty() {
-                                let warning =
-                                    self.build_instance_when_warning(rule, &combo, &runtime_paths);
-                                emit_plan_warning(&mut self.plan_warnings, warning);
+                            if !runtime_paths.is_empty()
+                                && self.plan_warnings.len() < MAX_PLAN_WARNINGS
+                            {
+                                let warning = self.build_instance_when_warning(
+                                    rule,
+                                    &combo,
+                                    &runtime_paths,
+                                    WarningPhase::Plan,
+                                    &producer_index,
+                                );
+                                emit_plan_warning(
+                                    &mut self.plan_warnings,
+                                    &mut self.plan_warning_seen,
+                                    warning,
+                                );
                             }
                             continue;
                         }
@@ -1136,10 +1295,21 @@ impl WorkflowConfig {
                                 crate::rule::FilePatterns::Dir { path, .. } => vec![path],
                             };
                             self.when_skipped_outputs.extend(skipped);
-                            if !runtime_paths.is_empty() {
-                                let warning =
-                                    self.build_instance_when_warning(rule, &merged, &runtime_paths);
-                                emit_plan_warning(&mut self.plan_warnings, warning);
+                            if !runtime_paths.is_empty()
+                                && self.plan_warnings.len() < MAX_PLAN_WARNINGS
+                            {
+                                let warning = self.build_instance_when_warning(
+                                    rule,
+                                    &merged,
+                                    &runtime_paths,
+                                    WarningPhase::Plan,
+                                    &producer_index,
+                                );
+                                emit_plan_warning(
+                                    &mut self.plan_warnings,
+                                    &mut self.plan_warning_seen,
+                                    warning,
+                                );
                             }
                             continue;
                         }
@@ -1255,10 +1425,20 @@ impl WorkflowConfig {
                         // the pair branch).
                         let skipped = expand_rule_patterns(&rule.output, combo);
                         self.when_skipped_outputs.extend(skipped.to_vec());
-                        if !runtime_paths.is_empty() {
-                            let warning =
-                                self.build_instance_when_warning(rule, combo, &runtime_paths);
-                            emit_plan_warning(&mut self.plan_warnings, warning);
+                        if !runtime_paths.is_empty() && self.plan_warnings.len() < MAX_PLAN_WARNINGS
+                        {
+                            let warning = self.build_instance_when_warning(
+                                rule,
+                                combo,
+                                &runtime_paths,
+                                WarningPhase::Plan,
+                                &producer_index,
+                            );
+                            emit_plan_warning(
+                                &mut self.plan_warnings,
+                                &mut self.plan_warning_seen,
+                                warning,
+                            );
                         }
                         continue;
                     }
@@ -3298,6 +3478,7 @@ impl WorkflowConfig {
         // expansion branches use, so a deferred consumer's per-instance
         // `when` gate emits W047 under identical rules.
         let when_pending_outputs = self.pending_when_outputs();
+        let producer_index = self.when_producer_index();
         while let Some((consumer, producer)) = queue.pop_front() {
             let Some(producer) = producer else {
                 // Not attached to any producer (defensive): keep pending.
@@ -3413,11 +3594,15 @@ impl WorkflowConfig {
                             // in the filter itself (issue #931).
                             let skipped = expand_rule_patterns(&consumer.output, &merged);
                             self.when_skipped_outputs.extend(skipped.to_vec());
-                            if !runtime_paths.is_empty() {
+                            if !runtime_paths.is_empty()
+                                && self.plan_warnings.len() < MAX_PLAN_WARNINGS
+                            {
                                 let warning = self.build_instance_when_warning(
                                     &consumer,
                                     &merged,
                                     &runtime_paths,
+                                    WarningPhase::Runtime,
+                                    &producer_index,
                                 );
                                 self.emit_plan_warning(warning);
                             }

@@ -1587,6 +1587,16 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             // (settle.rs re-entry arm) it does not drive the fail-fast abort
             // gate, so `status` stays untouched here.
         }
+        // Issue #1625: checkpoint re-entry can re-expand the workflow and
+        // record runtime W047 warnings (including on the error path above);
+        // refresh the summary before any later terminal emit.
+        if status == oxo_flow_core::executor::JobStatus::Success
+            && config
+                .get_rule(&completed_rule)
+                .is_some_and(|r| r.checkpoint)
+        {
+            json_summary.set_plan_warnings(config.plan_warnings.clone());
+        }
 
         // ── Runtime-discovered output_pattern processing (issue #227 item 5) ─
         // A producer instance succeeded: scan its output_pattern domain,
@@ -1633,6 +1643,15 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             // too (settle hook emits a synthetic FAILED record and runs the
             // required-failure cancel/keep-going contract); mirror it here.
             status = oxo_flow_core::executor::JobStatus::Failed;
+        }
+        // Issue #1625: runtime output_pattern consumer instantiation can
+        // record W047 warnings (including on the failure path above); refresh
+        // the summary so a later abort/completion (`--json`) carries them.
+        if config
+            .get_rule(&completed_rule)
+            .is_some_and(|r| r.output_pattern.is_some())
+        {
+            json_summary.set_plan_warnings(config.plan_warnings.clone());
         }
 
         // Failure attribution for output_pattern producers (issue #227

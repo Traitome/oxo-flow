@@ -261,3 +261,93 @@ shell = "touch {output[0]}"
     );
     assert!(!stderr.contains("W047"), "{stderr}");
 }
+
+#[test]
+fn runtime_output_pattern_consumer_warns_in_run_json_with_runtime_phase() {
+    // Issue #1625 review: a runtime-instantiated `output_pattern` consumer
+    // whose per-instance `when` drops an instance records W047 mid-run; the
+    // terminal `run --json` document must carry it and the wording must name
+    // the runtime phase, not claim plan time. A plan-only command cannot
+    // know the runtime domain and must stay silent.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "runtime-pattern-when"
+version = "1.0"
+
+[[rules]]
+name = "split"
+input = []
+output_pattern = "results/chunks/{part}.txt"
+shell = "mkdir -p results/chunks && echo one > results/chunks/1.txt && echo two > results/chunks/2.txt"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{part}.txt"]
+output = ["out/{part}.txt"]
+when = "wildcard.part == '2' || file_exists('runtime/ready.flag')"
+shell = "mkdir -p out && cp {input[0]} {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    // Dry run: the consumer is deferred until the producer runs, so no
+    // runtime-domain warning can exist yet.
+    let (out, doc) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert!(
+        doc.get("plan_warnings").is_none(),
+        "deferred consumer cannot warn before instantiation: {doc}"
+    );
+    assert!(!stderr.contains("W047"), "{stderr}");
+
+    // Run: the producer succeeds, the consumer is instantiated per part,
+    // and part '1' is dropped by its runtime phase's file_exists gate.
+    let (out, doc) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(doc["status"], "completed", "{doc}");
+
+    let warnings = doc["plan_warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("runtime plan_warnings missing from run --json: {doc}"));
+    assert_eq!(warnings.len(), 1, "{doc}");
+    let warning = &warnings[0];
+    assert_eq!(warning["code"], "W047");
+    assert_eq!(warning["rule"], "collect");
+    assert_eq!(warning["wildcard_context"]["part"], "1");
+    assert_eq!(
+        warning["missing_paths"],
+        serde_json::json!(["runtime/ready.flag"])
+    );
+    let message = warning["message"].as_str().unwrap();
+    assert!(
+        message.contains("during runtime output_pattern instantiation"),
+        "runtime phase must be named: {message}"
+    );
+    assert!(
+        !message.contains("at plan time"),
+        "mid-run warning must not claim plan time: {message}"
+    );
+    assert!(
+        message.contains("when the consumer is instantiated"),
+        "runtime remediation must be phase-appropriate: {message}"
+    );
+    assert!(stderr.contains("W047"), "{stderr}");
+    assert!(
+        stderr.contains("during runtime output_pattern instantiation"),
+        "{stderr}"
+    );
+
+    // Part 2 is admitted by its wildcard term (no warning); part 1 is the
+    // runtime-gated drop only.
+    assert!(dir.path().join("out/2.txt").exists(), "part 2 must run");
+    assert!(
+        !dir.path().join("out/1.txt").exists(),
+        "part 1 instance was dropped by its runtime gate"
+    );
+    assert_eq!(doc["results"]["succeeded"], 2, "{doc}");
+}

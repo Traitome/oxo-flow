@@ -6196,7 +6196,7 @@ pub fn evaluate_condition_with_wildcards_and_base_dir(
     base_dir: Option<&std::path::Path>,
 ) -> bool {
     let mut eval = ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false);
-    evaluate_condition_inner(condition.trim(), &mut eval).into_bool()
+    evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
 /// Plan-time **decided-false** probe (issue #1070): returns `true` only
@@ -6212,7 +6212,7 @@ pub fn evaluate_condition_decided_false(
     base_dir: Option<&std::path::Path>,
 ) -> bool {
     let mut eval = ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false);
-    evaluate_condition_inner(condition.trim(), &mut eval) == ConditionVerdict::No
+    evaluate_condition_inner(condition.trim(), &mut eval, false) == ConditionVerdict::No
 }
 
 /// Context-independent plan-time gate probe (issues #1070, #1471).
@@ -6257,7 +6257,7 @@ pub fn evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
         Some(pending_outputs),
         false,
     );
-    evaluate_condition_inner(condition.trim(), &mut eval).into_bool()
+    evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
 /// Condition evaluation in the **execution-time phase** (issue #282):
@@ -6287,7 +6287,7 @@ pub fn evaluate_condition_with_workdir_and_base_dir(
         None,
         false,
     );
-    evaluate_condition_inner(condition.trim(), &mut eval).into_bool()
+    evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
 /// Plan-time probe for a per-instance (`wildcard.<key>` / `{meta.<col>}`)
@@ -6334,7 +6334,7 @@ pub fn plan_time_runtime_file_dependencies(
     // Only a decided-false plan-time verdict was dropped.
     let mut normal =
         ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false);
-    if evaluate_condition_inner(condition, &mut normal) != ConditionVerdict::No {
+    if evaluate_condition_inner(condition, &mut normal, false) != ConditionVerdict::No {
         return None;
     }
     // Optimistic probe: missing runtime files (and stale pending outputs)
@@ -6348,7 +6348,7 @@ pub fn plan_time_runtime_file_dependencies(
         Some(pending_outputs),
         true,
     );
-    if evaluate_condition_inner(condition, &mut probe) == ConditionVerdict::No {
+    if evaluate_condition_inner(condition, &mut probe, false) == ConditionVerdict::No {
         return None;
     }
     if probe.deferred_paths.is_empty() {
@@ -6445,7 +6445,11 @@ impl ConditionVerdict {
     }
 }
 
-fn evaluate_condition_inner(s: &str, eval: &mut ConditionEval<'_>) -> ConditionVerdict {
+fn evaluate_condition_inner(
+    s: &str,
+    eval: &mut ConditionEval<'_>,
+    negated: bool,
+) -> ConditionVerdict {
     let s = s.trim();
     // An unterminated quote means the expression cannot be tokenized: the
     // quote-aware scanners cannot distinguish grouping or operators inside
@@ -6461,36 +6465,36 @@ fn evaluate_condition_inner(s: &str, eval: &mut ConditionEval<'_>) -> ConditionV
         return ConditionVerdict::No;
     }
     if s.starts_with('(') && s.ends_with(')') && balanced_parens(s) {
-        return evaluate_condition_inner(&s[1..s.len() - 1], eval);
+        return evaluate_condition_inner(&s[1..s.len() - 1], eval, negated);
     }
     if let Some(idx) = find_top_level_op(s, "||") {
-        let lhs = evaluate_condition_inner(&s[..idx], eval);
+        let lhs = evaluate_condition_inner(&s[..idx], eval, negated);
         // Kleene OR: a decided Yes short-circuits; otherwise a Deferred on
         // either side defers the whole disjunction.
         if lhs == ConditionVerdict::Yes {
             return ConditionVerdict::Yes;
         }
-        return match evaluate_condition_inner(&s[idx + 2..], eval) {
+        return match evaluate_condition_inner(&s[idx + 2..], eval, negated) {
             ConditionVerdict::Yes => ConditionVerdict::Yes,
             ConditionVerdict::Deferred => ConditionVerdict::Deferred,
             ConditionVerdict::No => lhs,
         };
     }
     if let Some(idx) = find_top_level_op(s, "&&") {
-        let lhs = evaluate_condition_inner(&s[..idx], eval);
+        let lhs = evaluate_condition_inner(&s[..idx], eval, negated);
         // Kleene AND: a decided No short-circuits; otherwise a Deferred on
         // either side defers the whole conjunction.
         if lhs == ConditionVerdict::No {
             return ConditionVerdict::No;
         }
-        return match evaluate_condition_inner(&s[idx + 2..], eval) {
+        return match evaluate_condition_inner(&s[idx + 2..], eval, negated) {
             ConditionVerdict::No => ConditionVerdict::No,
             ConditionVerdict::Deferred => ConditionVerdict::Deferred,
             ConditionVerdict::Yes => lhs,
         };
     }
     if let Some(rest) = s.strip_prefix('!') {
-        return match evaluate_condition_inner(rest.trim(), eval) {
+        return match evaluate_condition_inner(rest.trim(), eval, !negated) {
             ConditionVerdict::Yes => ConditionVerdict::No,
             ConditionVerdict::No => ConditionVerdict::Yes,
             ConditionVerdict::Deferred => ConditionVerdict::Deferred,
@@ -6559,12 +6563,16 @@ fn evaluate_condition_inner(s: &str, eval: &mut ConditionEval<'_>) -> ConditionV
             Some(root) if !Path::new(path).is_absolute() => root.join(path).exists(),
             _ => Path::new(path).exists(),
         };
-        // W047 probe only: a missing target is unknown at plan time, not a
-        // decided false — the warning path records it and keeps the gate
-        // undecided so the caller can tell a runtime-dependent drop from an
-        // ordinary plan-time prune. Existing targets stay decided (a
-        // pre-created flag schedules the instance as before).
-        if !exists && eval.defer_missing_file_exists {
+        // W047 probe only: a missing target in positive polarity is unknown
+        // at plan time, not a decided false — the warning path records it
+        // and keeps the gate undecided so the caller can tell a
+        // runtime-dependent drop from an ordinary plan-time prune. A missing
+        // target under `!` stays decided false (the negation is already
+        // satisfied by its absence): deferring or reporting it would name a
+        // path whose pre-creation closes the negated gate. Existing targets
+        // stay decided (a pre-created flag schedules the instance as
+        // before).
+        if !exists && eval.defer_missing_file_exists && !negated {
             eval.record_deferred_path(path);
             return ConditionVerdict::Deferred;
         }
@@ -6627,9 +6635,12 @@ fn evaluate_condition_inner(s: &str, eval: &mut ConditionEval<'_>) -> ConditionV
             eval.pending_outputs,
         ) {
             Ok(candidate) => candidate,
-            Err(verdict) => {
-                if verdict == ConditionVerdict::Deferred {
-                    eval.record_deferred_path(raw_path);
+            Err((verdict, expanded)) => {
+                if verdict == ConditionVerdict::Deferred
+                    && eval.defer_missing_file_exists
+                    && !negated
+                {
+                    eval.record_deferred_path(&expanded);
                 }
                 return verdict;
             }
@@ -6681,9 +6692,12 @@ fn evaluate_condition_inner(s: &str, eval: &mut ConditionEval<'_>) -> ConditionV
             eval.pending_outputs,
         ) {
             Ok(candidate) => candidate,
-            Err(verdict) => {
-                if verdict == ConditionVerdict::Deferred {
-                    eval.record_deferred_path(raw_path);
+            Err((verdict, expanded)) => {
+                if verdict == ConditionVerdict::Deferred
+                    && eval.defer_missing_file_exists
+                    && !negated
+                {
+                    eval.record_deferred_path(&expanded);
                 }
                 return verdict;
             }
@@ -7010,7 +7024,7 @@ fn resolve_runtime_path(
     wildcard_values: &HashMap<String, String>,
     workdir: Option<&std::path::Path>,
     pending_outputs: Option<&[String]>,
-) -> std::result::Result<PathBuf, ConditionVerdict> {
+) -> std::result::Result<PathBuf, (ConditionVerdict, String)> {
     let expanded = crate::wildcard::expand_pattern(raw_path, wildcard_values)
         .unwrap_or_else(|_| raw_path.to_string());
     let candidate = if Path::new(&expanded).is_absolute() {
@@ -7020,14 +7034,18 @@ fn resolve_runtime_path(
     };
     // Plan-time deferral: the referenced output cannot exist yet, or it
     // exists only as a previous run's leftover that this run's producer
-    // will overwrite (`pending_outputs`).
+    // will overwrite (`pending_outputs`). Pending outputs are patterns
+    // (e.g. `counts/{sample}.txt` from a template rule) and the concrete
+    // target is `expanded` — match in `(path, pattern)` order. The expanded
+    // path travels with the Deferred verdict so W047 names the concrete
+    // target and can attribute its producer.
     let exists = candidate.exists();
     if workdir.is_none()
         && (!exists
             || pending_outputs
-                .is_some_and(|pending| pending.iter().any(|p| path_matches_output(p, &expanded))))
+                .is_some_and(|pending| pending.iter().any(|p| path_matches_output(&expanded, p))))
     {
-        return Err(ConditionVerdict::Deferred);
+        return Err((ConditionVerdict::Deferred, expanded));
     }
     Ok(candidate)
 }

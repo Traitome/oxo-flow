@@ -8305,6 +8305,356 @@ fn wildcard_when_ordinary_plan_time_pruning_stays_silent() {
 }
 
 #[test]
+fn wildcard_when_mixed_negation_reports_only_positive_missing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+        [workflow]
+        name = "mixed-negation"
+
+        [[sample_groups]]
+        name = "bam_cohort"
+        samples = ["S1"]
+        [sample_groups.metadata]
+        input_type = "bam"
+
+        [[rules]]
+        name = "producer_a"
+        input = []
+        output = ["flags/a.flag"]
+        shell = "mkdir -p flags && touch {output[0]}"
+
+        [[rules]]
+        name = "producer_b"
+        input = []
+        output = ["flags/b.flag"]
+        shell = "mkdir -p flags && touch {output[0]}"
+
+        [[rules]]
+        name = "gated"
+        input = ["flags/a.flag", "flags/b.flag"]
+        output = ["out/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && !file_exists('flags/a.flag') && file_exists('flags/b.flag')"
+        shell = "mkdir -p out && touch {output[0]}"
+        "#,
+    )
+    .unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(
+        config.plan_warnings.len(),
+        1,
+        "only the positively-caused missing path warns: {:#?}",
+        config.plan_warnings
+    );
+    let warning = &config.plan_warnings[0];
+    assert_eq!(warning.rule, "gated");
+    assert_eq!(
+        warning.missing_paths,
+        vec!["flags/b.flag".to_string()],
+        "missing negated target must not be reported as missing"
+    );
+    assert_eq!(warning.produced_by, vec!["producer_b".to_string()]);
+    assert!(
+        warning.suggestion.contains("flags/b.flag"),
+        "{}",
+        warning.suggestion
+    );
+    assert!(
+        !warning.suggestion.contains("flags/a.flag"),
+        "remediation must not ask to pre-create a negated target: {}",
+        warning.suggestion
+    );
+    assert!(
+        warning.message.contains("pre-create 'flags/b.flag'"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        !warning.message.contains("pre-create 'flags/a.flag'"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        config.rules.iter().all(|r| r.name != "gated_bam_cohort_S1"),
+        "the instance is still dropped from the plan"
+    );
+
+    // Pre-creating the negated target closes the gate: ordinary plan-time
+    // pruning, silent, and no misleading remediation.
+    std::fs::create_dir_all(dir.path().join("flags")).unwrap();
+    std::fs::write(dir.path().join("flags/a.flag"), b"").unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    assert!(
+        config.plan_warnings.is_empty(),
+        "a decided drop is silent: {:#?}",
+        config.plan_warnings
+    );
+    assert!(config.rules.iter().all(|r| r.name != "gated_bam_cohort_S1"));
+
+    // Instead pre-creating the positive target opens the gate; the negated
+    // target being absent is the intended state and is never reported.
+    std::fs::remove_file(dir.path().join("flags/a.flag")).unwrap();
+    std::fs::write(dir.path().join("flags/b.flag"), b"").unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    assert!(
+        config.plan_warnings.is_empty(),
+        "a kept instance never warns: {:#?}",
+        config.plan_warnings
+    );
+    assert!(
+        config.rules.iter().any(|r| r.name == "gated_bam_cohort_S1"),
+        "positive target present admits the instance"
+    );
+}
+
+#[test]
+fn wildcard_when_runtime_reader_reports_expanded_path_and_producer() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+        [workflow]
+        name = "expanded-reader"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1"]
+
+        [[rules]]
+        name = "counts_producer"
+        input = []
+        output = ["issue1625_counts/S1.txt"]
+        shell = "mkdir -p issue1625_counts && printf 'a\\nb\\n' > {output[0]}"
+
+        [[rules]]
+        name = "counts_consumer"
+        input = ["issue1625_counts/S1.txt"]
+        output = ["selected/{sample}.txt"]
+        when = "wildcard.sample == 'S1' && file_exists('gate.flag') && wc_lines('issue1625_counts/{sample}.txt') > 100"
+        shell = "mkdir -p selected && touch {output[0]}"
+        "#,
+    )
+    .unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(config.plan_warnings.len(), 1, "{:#?}", config.plan_warnings);
+    let warning = &config.plan_warnings[0];
+    assert_eq!(warning.rule, "counts_consumer");
+    assert_eq!(
+        warning.missing_paths,
+        vec![
+            "gate.flag".to_string(),
+            "issue1625_counts/S1.txt".to_string()
+        ],
+        "runtime reader path must be expanded to the concrete instance"
+    );
+    assert_eq!(
+        warning.produced_by,
+        vec!["counts_producer".to_string()],
+        "producer attribution must match the concrete expanded path"
+    );
+    assert_eq!(
+        warning.wildcard_context.get("sample").map(String::as_str),
+        Some("S1"),
+        "{:#?}",
+        warning.wildcard_context
+    );
+    assert!(
+        warning.suggestion.contains("issue1625_counts/S1.txt")
+            && !warning.suggestion.contains("{sample}"),
+        "suggestion must name the concrete path: {}",
+        warning.suggestion
+    );
+}
+
+#[test]
+fn wildcard_when_pending_wildcard_output_defers_and_warns() {
+    // A stale previous-run file at a concrete path matching this run's
+    // WILDCARDED producer output (`counts/{sample}.txt`) is pending, so the
+    // runtime reader defers (W047) instead of trusting the stale value.
+    let dir = tempfile::tempdir().unwrap();
+    let counts_dir = dir.path().join("counts");
+    std::fs::create_dir_all(&counts_dir).unwrap();
+    let stale = counts_dir.join("S1.txt");
+    std::fs::write(&stale, "old\n").unwrap();
+    let counts_dir_str = counts_dir.display().to_string();
+    let concrete_pattern = counts_dir.join("{sample}.txt").display().to_string();
+    let out_pattern = dir
+        .path()
+        .join("selected")
+        .join("{sample}.txt")
+        .display()
+        .to_string();
+    let tompl = r#"
+        [workflow]
+        name = "pending-wildcard"
+
+        [config]
+        counts_dir = "__COUNTS_DIR__"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1"]
+
+        [[rules]]
+        name = "counts_producer"
+        input = []
+        output = ["{config.counts_dir}/{sample}.txt"]
+        shell = "echo x > {output[0]}"
+
+        [[rules]]
+        name = "counts_consumer"
+        input = ["{config.counts_dir}/{sample}.txt"]
+        output = ["__OUT__"]
+        when = "wildcard.sample == 'S1' && wc_lines('__PATTERN__') > 100"
+        shell = "echo y > {output[0]}"
+    "#;
+    let toml = tompl
+        .replace("__COUNTS_DIR__", &counts_dir_str)
+        .replace("__PATTERN__", &concrete_pattern)
+        .replace("__OUT__", &out_pattern);
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(&wf, toml).unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(config.plan_warnings.len(), 1, "{:#?}", config.plan_warnings);
+    let warning = &config.plan_warnings[0];
+    assert_eq!(warning.rule, "counts_consumer");
+    assert_eq!(
+        warning.missing_paths,
+        vec![stale.display().to_string()],
+        "pending wildcarded output must match the concrete stale path"
+    );
+    assert_eq!(warning.produced_by, vec!["counts_producer".to_string()]);
+}
+
+#[test]
+fn wildcard_when_meta_context_distinguishes_drops() {
+    let (_dir, workflow_path) = metadata_workflow(
+        "sample\tinput_type\nS1\tbam\nS2\trna\n",
+        r#"
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1", "S2"]
+        "#,
+        r#"
+        [[rules]]
+        name = "meta_gated"
+        input = ["raw/{sample}.fq"]
+        output = ["out/{sample}.fq"]
+        when = "file_exists('missing.flag') && ({meta.input_type} == 'bam' || {meta.input_type} == 'rna')"
+        shell = "touch {output[0]}"
+        "#,
+    );
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(
+        config.plan_warnings.len(),
+        2,
+        "distinct meta-selected drops must not collapse: {:#?}",
+        config.plan_warnings
+    );
+    let values: Vec<&str> = config
+        .plan_warnings
+        .iter()
+        .filter_map(|w| w.meta_context.get("input_type").map(String::as_str))
+        .collect();
+    assert!(
+        values.contains(&"bam") && values.contains(&"rna"),
+        "{values:?}"
+    );
+    for warning in &config.plan_warnings {
+        assert_eq!(warning.rule, "meta_gated");
+        assert!(
+            warning.wildcard_context.is_empty(),
+            "no wildcard.* reference in the condition: {:#?}",
+            warning.wildcard_context
+        );
+        assert_eq!(warning.missing_paths, vec!["missing.flag".to_string()]);
+        let value = warning.meta_context.get("input_type").unwrap();
+        assert!(
+            warning
+                .message
+                .contains(&format!("meta.input_type={value:?}")),
+            "{}",
+            warning.message
+        );
+        assert!(
+            warning.suggestion.contains("missing.flag"),
+            "{}",
+            warning.suggestion
+        );
+    }
+}
+
+#[test]
+fn wildcard_when_plan_warnings_dedupe_and_cap() {
+    // Identical warnings (same condition/paths/context) collapse to one.
+    let dedupe_toml = r#"
+        [workflow]
+        name = "dedupe"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1", "S2"]
+
+        [[rules]]
+        name = "gated"
+        input = ["raw/{sample}.fq"]
+        output = ["out/{sample}.fq"]
+        when = "wildcard.group != '' && file_exists('missing.flag')"
+        shell = "touch {output[0]}"
+    "#;
+    let mut config = WorkflowConfig::parse(dedupe_toml).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(
+        config.plan_warnings.len(),
+        1,
+        "identical drops dedupe by full content: {:#?}",
+        config.plan_warnings
+    );
+
+    // Distinct per-instance warnings are capped at MAX_PLAN_WARNINGS.
+    let samples = (0..105)
+        .map(|i| format!("\"S{i}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cap_toml = format!(
+        r#"
+        [workflow]
+        name = "cap"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = [{samples}]
+
+        [[rules]]
+        name = "gated"
+        input = ["raw/{{sample}}.fq"]
+        output = ["out/{{sample}}.fq"]
+        when = "wildcard.sample != '' && file_exists('missing.flag')"
+        shell = "touch {{output[0]}}"
+    "#
+    );
+    let mut config = WorkflowConfig::parse(&cap_toml).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(
+        config.plan_warnings.len(),
+        MAX_PLAN_WARNINGS,
+        "warning list must be capped"
+    );
+}
+
+#[test]
 fn bake_wildcard_when_resolves_bindings_by_position() {
     let mut combo = crate::wildcard::WildcardValues::new();
     combo.insert("input_type".to_string(), "srr".to_string());
