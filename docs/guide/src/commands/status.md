@@ -1,8 +1,8 @@
 # `oxo-flow status`
 
 Show execution status from a checkpoint file. Displays which rules completed
-successfully, which failed, and — with `--timing` — per-rule wall-clock times
-and total runtime.
+successfully, which failed, which are still running or were interrupted, and —
+with `--timing` — per-rule wall-clock times and total runtime.
 
 For scripted supervision that must *block* until a run finishes, use
 [`oxo-flow wait`](wait.md) instead: it polls the same checkpoint plus the
@@ -113,6 +113,36 @@ Skipped (when condition false):
   ⊘ filter_cohort_S2
   ⊘ filter_cohort_S1
 ```
+
+### Running and interrupted rules
+
+`status` surfaces the checkpoint's unsettled execution state instead of
+hiding it. A killed run can leave a rule marked `running` (SIGKILL, no
+graceful flush) or, once a later invocation reconciled the checkpoint, in the
+engine's durable interrupted-marker set; a cluster run can also record a
+non-terminal `running`/`pending` execution record. All three are reported
+together under `Running`:
+
+```
+  Running:   1
+
+Running rules:
+  recorded as running or interrupted — in flight now, or the previous run died mid-rule; they will re-run
+  ▶ align
+```
+
+The `--json` document carries the same names, sorted, under an additive
+`running` key (present only when the list is non-empty, so an unchanged
+checkpoint keeps its exact prior bytes):
+
+```json
+"running": ["align"]
+```
+
+The next `run` or `resume` re-executes these rules — their partial outputs
+never pass the freshness gate — and invalidates their completed downstream.
+A completed rule whose latest attempt was interrupted also appears under
+[Staleness reasons](#staleness-reasons) with reason `interrupted`.
 
 ### Snapshot freshness
 
@@ -307,6 +337,9 @@ least one completed rule would re-run (see
 [Staleness reasons](#staleness-reasons)). `orphaned_completions` appears
 only when a previously discovered sample is gone from the
 `sample_pattern` domain (see [Orphaned completions](#orphaned-completions)).
+`running` appears only when the checkpoint records rules as in flight,
+interrupted, or with a non-terminal execution record (see
+[Running and interrupted rules](#running-and-interrupted-rules)).
 `skipped_by_when` appears only
 when at least one `failed_rules` entry is actually when-gated-off; the
 verdicts themselves live in the checkpoint file's `when_verdicts` map and
@@ -458,6 +491,12 @@ again (then it regenerates via cascade-up). `reentries` records checkpoint
 re-entry contributions (round, checkpoint rule, group, samples, pairs) so resumes
 replay them deterministically and revoke them when the rule is invalidated
 (see [Checkpoint re-entry](../reference/workflow-format.md#checkpoint-re-entry)).
+`running` is the spawn-time in-flight set (written before a rule's child
+starts, removed at every terminal transition); `interrupted_rules` is the
+durable interrupted-marker set a restart moves stale `running` entries into,
+so the rule's partial outputs can never pass the freshness gate until the
+rule settles. Both are omitted when empty; see
+[Running and interrupted rules](#running-and-interrupted-rules).
 
 `rule_runs` records, per rule instance, what the last execution attempt
 actually did: exit code, expanded command, terminal `status`,

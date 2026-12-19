@@ -914,6 +914,16 @@ pub struct CheckpointState {
     #[serde(default)]
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub running: BTreeSet<String>,
+    /// Rules whose execution was interrupted by a previous invocation that
+    /// died without a terminal verdict (issue #1630). Populated when the
+    /// persisted spawn-time `running` set is cleared on load: clearing the
+    /// in-flight mark keeps `running` honest (no process is alive), while
+    /// this durable marker remembers that the rule's outputs may be partial
+    /// until it reaches a terminal verdict or is explicitly invalidated.
+    /// Legacy checkpoints load with an empty set; empty stays out of JSON.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub interrupted_rules: BTreeSet<String>,
     /// Benchmark records keyed by rule name.
     pub benchmarks: BTreeMap<String, BenchmarkRecord>,
     /// Path to the workflow file that generated this checkpoint.
@@ -1385,6 +1395,7 @@ impl CheckpointState {
             completed_rules: BTreeSet::new(),
             failed_rules: BTreeSet::new(),
             running: BTreeSet::new(),
+            interrupted_rules: BTreeSet::new(),
             benchmarks: BTreeMap::new(),
             workflow_path: None,
             workflow_git_sha: None,
@@ -1643,6 +1654,8 @@ impl CheckpointState {
         // A foreign checkpoint's running entries describe processes from a
         // different workflow's run — meaningless here (issue #685).
         self.running.clear();
+        // Interrupted markers are reuse evidence from the same foreign run.
+        self.interrupted_rules.clear();
         self.benchmarks.clear();
         self.checksums.clear();
         self.output_manifests.clear();
@@ -1692,6 +1705,7 @@ impl CheckpointState {
             self.completed_rules.remove(rule);
             self.failed_rules.remove(rule);
             self.running.remove(rule);
+            self.interrupted_rules.remove(rule);
             self.benchmarks.remove(rule);
             self.checksums.remove(rule);
             self.output_manifests.remove(rule);
@@ -1892,9 +1906,53 @@ impl CheckpointState {
     /// Remove a rule from the running set without a terminal verdict
     /// (issue #685). Used on resume to clear stale entries left by an
     /// interrupted run — those processes died with the run, so carrying
-    /// them forward would be a lie.
+    /// them forward would be a lie. This deliberately leaves the durable
+    /// `interrupted_rules` evidence untouched (issue #1630).
     pub fn clear_running(&mut self, rule: &str) {
         self.running.remove(rule);
+    }
+
+    /// Record that a rule was interrupted by a previous invocation that
+    /// died without a terminal verdict (issue #1630). Durable evidence that
+    /// its outputs may be partial; cleared by terminal transitions and
+    /// explicit invalidation.
+    pub fn mark_interrupted(&mut self, rule: &str) {
+        self.interrupted_rules.insert(rule.to_string());
+    }
+
+    /// Remove a rule's durable interrupted marker (it settled or was
+    /// explicitly invalidated).
+    pub fn clear_interrupted(&mut self, rule: &str) {
+        self.interrupted_rules.remove(rule);
+    }
+
+    /// Every rule with evidence of an unsettled execution (issue #1630):
+    /// the persisted in-flight `running` set, durable `interrupted_rules`
+    /// markers, and `rule_runs` records still reading `running`/`pending`.
+    /// Sorted (`BTreeSet`) for deterministic JSON and narration.
+    pub fn interrupted_rule_names(&self) -> BTreeSet<String> {
+        let mut names = self.running.clone();
+        names.extend(self.interrupted_rules.iter().cloned());
+        for (rule, record) in &self.rule_runs {
+            if matches!(record.status.as_deref(), Some("running") | Some("pending")) {
+                names.insert(rule.clone());
+            }
+        }
+        names
+    }
+
+    /// Move every stale persisted `running` entry into the durable
+    /// interrupted marker set and clear the in-flight set (issue #1630).
+    /// Returns the names moved, sorted. A caller that persists the state
+    /// (Execute) keeps the crash evidence across restarts while `running`
+    /// stays an honest "a process is alive now" view for `status`/Web.
+    pub fn take_stale_running_markers(&mut self) -> Vec<String> {
+        let stale: Vec<String> = self.running.iter().cloned().collect();
+        for rule in &stale {
+            self.running.remove(rule);
+            self.interrupted_rules.insert(rule.clone());
+        }
+        stale
     }
 
     /// Mark a rule as successfully completed and store its benchmark.
@@ -1902,6 +1960,7 @@ impl CheckpointState {
         self.completed_rules.insert(rule.to_string());
         self.failed_rules.remove(rule);
         self.running.remove(rule);
+        self.interrupted_rules.remove(rule);
         self.benchmarks.insert(rule.to_string(), benchmark);
     }
 
@@ -1953,6 +2012,7 @@ impl CheckpointState {
         self.completed_rules.insert(rule.to_string());
         self.failed_rules.remove(rule);
         self.running.remove(rule);
+        self.interrupted_rules.remove(rule);
     }
 
     /// Mark a rule as failed.
@@ -1960,6 +2020,7 @@ impl CheckpointState {
         self.failed_rules.insert(rule.to_string());
         self.completed_rules.remove(rule);
         self.running.remove(rule);
+        self.interrupted_rules.remove(rule);
     }
 
     /// Persist execution detail for reporting (issue #83 WS2): the exit
@@ -2153,21 +2214,24 @@ impl CheckpointState {
     }
 
     /// Whether the rule's last recorded execution attempt ended without a
-    /// terminal verdict — the scheduler-backed paths persist a `running`
-    /// record at submit time, so a record still reading `running` (or
-    /// `pending`) means the driver died before the job settled (issue
-    /// #1083).
+    /// terminal verdict: either the scheduler-backed paths persisted a
+    /// `running`/`pending` record at submit time (issue #1083), or the rule
+    /// is still in the persisted spawn-time `running` set (issue #685), or
+    /// its `running` mark was cleared on load into the durable
+    /// `interrupted_rules` marker (issue #1630).
     ///
     /// A rule in this state may have written part of its declared outputs
-    /// before the scheduler killed it. Completion must therefore never be
-    /// inferred from output existence: the restart has to re-queue it.
-    /// Terminal failures stay out — `failed` is an answer, just not a
-    /// successful one, and `--resume-failed` governs those.
+    /// before the process died. Completion must therefore never be inferred
+    /// from output existence: the restart has to re-queue it (and invalidate
+    /// its completed downstream). Terminal failures stay out — `failed` is an
+    /// answer, just not a successful one, and `--resume-failed` governs those.
     pub fn was_interrupted(&self, rule: &str) -> bool {
-        matches!(
-            self.rule_runs.get(rule).and_then(|r| r.status.as_deref()),
-            Some("running") | Some("pending")
-        )
+        self.running.contains(rule)
+            || self.interrupted_rules.contains(rule)
+            || matches!(
+                self.rule_runs.get(rule).and_then(|r| r.status.as_deref()),
+                Some("running") | Some("pending")
+            )
     }
 
     /// Returns `true` if the rule should be skipped (i.e., it already completed).
@@ -5722,6 +5786,76 @@ mod tests {
         assert!(!ck.was_interrupted("cleanup_all_X"));
         assert!(!ck.was_interrupted("legacy"));
         assert!(!ck.was_interrupted("never_recorded"));
+
+        // Issue #1630: the local scheduler persists only the spawn-time
+        // `running` set (no `rule_runs` record). A rule still in that set
+        // is interrupted evidence and must never be treated as completed.
+        let mut local = CheckpointState::new();
+        local.mark_running("local_crash");
+        assert!(local.was_interrupted("local_crash"));
+        assert!(local.interrupted_rule_names().contains("local_crash"));
+
+        // Loading moves stale `running` marks into the durable interrupted
+        // marker set: `running` stays honest (no live process), and the
+        // interruption evidence survives for preview/executor/gates.
+        assert_eq!(
+            local.take_stale_running_markers(),
+            vec!["local_crash".to_string()]
+        );
+        assert!(!local.is_running("local_crash"));
+        assert!(local.was_interrupted("local_crash"));
+        assert_eq!(
+            local.interrupted_rule_names(),
+            BTreeSet::from(["local_crash".to_string()])
+        );
+
+        // Terminal transitions clear the durable marker.
+        local.mark_completed_quiet("local_crash");
+        assert!(!local.was_interrupted("local_crash"));
+
+        local.mark_interrupted("failed_later");
+        local.mark_failed("failed_later");
+        assert!(!local.was_interrupted("failed_later"));
+
+        local.mark_interrupted("done_later");
+        local.mark_completed(
+            "done_later",
+            BenchmarkRecord {
+                rule: "done_later".into(),
+                wall_time_secs: 1.0,
+                max_memory_mb: None,
+                memory_limit_mb: None,
+                cpu_seconds: None,
+                retries: 0,
+                recorded_as: None,
+            },
+        );
+        assert!(!local.was_interrupted("done_later"));
+        assert!(local.interrupted_rules.is_empty());
+    }
+
+    #[test]
+    fn interrupted_rules_serialize_only_when_present_and_clear_on_invalidation() {
+        // Issue #1630: the durable interrupted marker is schema-additive —
+        // empty states keep their exact prior JSON bytes, and invalidation
+        // paths drop it alongside the other reuse records.
+        let mut state = CheckpointState::new();
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("interrupted_rules"));
+
+        state.mark_interrupted("a");
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains("\"interrupted_rules\""));
+        let loaded: CheckpointState = serde_json::from_str(&json).unwrap();
+        assert!(loaded.was_interrupted("a"));
+
+        state.invalidate_closure(&["a".to_string()]);
+        assert!(!state.was_interrupted("a"));
+
+        state.mark_interrupted("b");
+        state.invalidate_reuse_records();
+        assert!(!state.was_interrupted("b"));
+        assert!(state.interrupted_rules.is_empty());
     }
 
     #[test]

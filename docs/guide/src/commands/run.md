@@ -1306,13 +1306,18 @@ oxo-flow automatically persists execution state to a **checkpoint file** after e
 1.  **Resuming failed runs**: If a job fails or is interrupted, simply run `oxo-flow run` again. The engine will skip all rules already marked as `completed` and resume from the first pending task.
 2.  **State Inspection**: Use the [`oxo-flow status`](./status.md) command to view the progress of a run from its checkpoint file.
 
-A rule whose latest execution record is a non-terminal **`running`** state
-(a crash or `kill` while the rule was in flight) never passes the freshness
-gate: on restart the engine re-runs it instead of trusting the
-partially-written outputs, so a killed job's half-finished outputs are not
-mistaken for finished work. Rules with no checkpoint entry at
-all keep their historical freshness semantics — output existence alone
-decides, as before.
+A rule whose latest execution state is non-terminal — a `rule_runs` record
+reading **`running`**/`pending`, or the persisted spawn-time **`running`**
+set a local `SIGKILL` leaves behind (no execution record at all) — never
+passes the freshness gate: on restart the engine re-runs it instead of
+trusting the partially-written outputs, so a killed job's half-finished
+outputs are not mistaken for finished work. Loading clears the stale
+`running` mark into a durable interrupted marker; the interrupted rule and
+its completed downstream closure are invalidated and forced to re-execute,
+and the marker is cleared when the rule reaches a terminal verdict. Rules
+with no checkpoint entry at all keep their historical freshness semantics —
+output existence alone decides, as before. `status` reports the running or
+interrupted rules (see [status](status.md#running-and-interrupted-rules)).
 
 Every successful rule also records a declared-output manifest, and `resume`
 verifies it by default — a completed rule whose artifact was truncated or
@@ -1350,7 +1355,9 @@ mutex, so rule bookkeeping never queues behind another save's disk I/O
 The crash contract that follows (this is the documented kill-window
 behavior): a `kill` between a rule's terminal transition and the write that
 persists it leaves the checkpoint showing the rule `running`, so the next
-run re-executes it — and never trusts its outputs. The same write covers
+run re-executes it — and never trusts its outputs (the load phase turns the
+stale `running` mark into a durable interrupted marker, and the interrupted
+rule plus its completed downstream are invalidated and re-run). The same write covers
 the producer's terminal record and the dependent's in-flight mark *before*
 the dependent's child starts, so a dependent can never be dispatched on a
 checkpoint that does not already prove its producer finished; if that write

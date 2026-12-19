@@ -25,9 +25,15 @@ marks, per issue #1520 OPT-03 — see
 [run: Checkpoint write protocol](run.md#checkpoint-write-protocol-debounced-saves)).
 For resume this means a `kill` between a rule's completion and the write
 that persists it is visible as a stale `running` entry: the rule re-runs,
-its dependents are invalidated by the freshness gate, and a dependent is
-never dispatched on a checkpoint that does not already prove its producer
-finished.
+its completed dependents are invalidated with it, and a dependent is never
+dispatched on a checkpoint that does not already prove its producer
+finished. The same holds for a `SIGKILL` checkpoint that carries only the
+spawn-time `running` set (no `running`/`pending` execution record): loading
+converts the stale mark into a durable interrupted marker so the rule's
+partial outputs can never pass the freshness gate. A checkpoint whose only
+execution state is such a stale `running`/interrupted entry is resumed —
+`resume` reports `nothing_to_resume` only when no rule completed or failed
+**and** no stale-running/interrupted work remains.
 
 The checkpoint also records the **working directory** the original run
 executed in, so `resume` re-runs from the same place even when invoked from
@@ -325,17 +331,19 @@ family ([`run`](run.md#json-output)).
 | `command` | Always `"resume"` |
 | `workflow` | The workflow path recorded in (and re-checked against) the checkpoint |
 | `checkpoint` | The checkpoint file that was loaded |
-| `status` | `nothing_to_resume` (nothing executed yet; exit 0, nothing re-run), `completed`, or `failed` |
+| `status` | `nothing_to_resume` (nothing executed yet and no stale-running/interrupted rules; exit 0, nothing re-run), `completed`, or `failed` |
 | `completed` | Rules already complete in the checkpoint (the "already-complete" half) |
 | `failed` | Rules recorded as failed and retried by this resume |
 | `remaining` | Rules this resume expects to execute (workflow rule count minus `completed`; wildcards expand later). Under strict output verification a completed rule may additionally re-run when its manifest fails or is missing, so the executed count can exceed this value |
 | `skipped_by_when` | Present when rules were skipped by a `when` gate; re-judged on this resume |
-| `running` | Present when the checkpoint recorded rules still running (the prior run died mid-flight); they re-run |
+| `running` | Present when the checkpoint recorded rules still running or interrupted (the prior run died mid-flight); they re-run |
 | `adopted` | Present when a cluster reconciliation ran: how many recorded scheduler jobs were adopted as completed (their declared outputs were verified first) |
 | `cancelled_jobs` | Present when a cluster reconciliation ran: how many recorded scheduler jobs `--abandon-jobs` cancelled before re-running |
 
 For a **local** checkpoint the non-`--json` path is unchanged: exit codes and
-output are byte-identical to prior releases. A cluster checkpoint that records
+output are byte-identical to prior releases, except that a checkpoint whose
+only state is a stale `running`/interrupted entry now resumes its rules
+instead of reporting `nothing_to_resume`. A cluster checkpoint that records
 scheduler jobs additionally narrates the re-attach (one line per reconciled
 job) and may wait for live jobs before the run loop starts — that narration is
 new, and a fail-closed reconciliation exits non-zero. A
@@ -379,9 +387,10 @@ oxo-flow resume .oxo-flow/checkpoint.json --json
   failed, in the resume banner — their stale failure entries
   from older checkpoints don't count toward the failed total, and the gate
   is re-judged on this resume anyway.
-- A rule recorded as still **`running`** in the checkpoint (its process was
-  killed mid-execution) is always re-run on resume — its partial outputs
-  never pass the freshness gate. On a **cluster** checkpoint
+- A rule recorded as still **`running`** or **interrupted** in the
+  checkpoint (its process was killed mid-execution) is always re-run on
+  resume — its partial outputs never pass the freshness gate, and its
+  completed downstream is invalidated with it. On a **cluster** checkpoint
   this holds only for rules whose scheduler job the re-attach could not
   reconcile; a job confirmed completed is adopted instead (see
   [Cluster runs: re-attach or abandon](#cluster-runs-re-attach-or-abandon)).

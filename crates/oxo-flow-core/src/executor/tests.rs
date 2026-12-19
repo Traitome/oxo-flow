@@ -3292,6 +3292,77 @@ async fn force_rules_bypasses_freshness_skip() {
     let _ = tokio::fs::remove_dir_all(&workdir).await;
 }
 
+#[tokio::test]
+async fn running_only_checkpoint_bypasses_freshness_skip() {
+    // Issue #1630: the local scheduler persists only the spawn-time `running`
+    // set — a SIGKILL checkpoint has NO `rule_runs` entry. The partial output
+    // it left behind must never pass the freshness gate as completion.
+    let dir = tempfile::tempdir().unwrap();
+    tokio::fs::write(dir.path().join("in.txt"), b"input")
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    tokio::fs::write(dir.path().join("out.txt"), b"partial")
+        .await
+        .unwrap();
+
+    let mut rule = make_rule("crashed", "echo complete > {output}");
+    rule.input = FilePatterns::List(vec!["in.txt".to_string()]);
+    rule.output = FilePatterns::List(vec!["out.txt".to_string()]);
+
+    // Control: no interruption evidence — historical crash-leftover skip.
+    let control = LocalExecutor::new(ExecutorConfig {
+        workdir: dir.path().to_path_buf(),
+        ..Default::default()
+    });
+    let record = control.execute_rule(&rule, &HashMap::new()).await.unwrap();
+    assert_eq!(record.status, JobStatus::Skipped);
+    assert_eq!(record.skip_reason.as_deref(), Some("outputs up-to-date"));
+
+    // Running-only checkpoint (no rule_runs): the rule re-executes.
+    let mut crashed = CheckpointState::new();
+    crashed.mark_running("crashed");
+    assert!(crashed.rule_runs.is_empty());
+    let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(crashed));
+    let executor = LocalExecutor::new(ExecutorConfig {
+        workdir: dir.path().to_path_buf(),
+        checkpoint: Some(checkpoint.clone()),
+        ..Default::default()
+    });
+    let record = executor.execute_rule(&rule, &HashMap::new()).await.unwrap();
+    assert_eq!(record.status, JobStatus::Success);
+    assert_eq!(
+        tokio::fs::read_to_string(dir.path().join("out.txt"))
+            .await
+            .unwrap()
+            .trim(),
+        "complete"
+    );
+
+    // The durable interrupted marker left by checkpoint load behaves the
+    // same after `running` has been cleared.
+    let mut loaded = CheckpointState::new();
+    loaded.mark_interrupted("crashed");
+    let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(loaded));
+    let executor = LocalExecutor::new(ExecutorConfig {
+        workdir: dir.path().to_path_buf(),
+        checkpoint: Some(checkpoint),
+        ..Default::default()
+    });
+    tokio::fs::write(dir.path().join("out.txt"), b"partial-again")
+        .await
+        .unwrap();
+    let record = executor.execute_rule(&rule, &HashMap::new()).await.unwrap();
+    assert_eq!(record.status, JobStatus::Success);
+    assert_eq!(
+        tokio::fs::read_to_string(dir.path().join("out.txt"))
+            .await
+            .unwrap()
+            .trim(),
+        "complete"
+    );
+}
+
 // ── {log} placeholder (W004 was unwired: `2> {log}` created a literal
 //    "{log}" file) ────────────────────────────────────────────────────────
 

@@ -232,11 +232,14 @@ async fn resume_command_inner(
         reconcile_failed_rules(&state.failed_rules, &state.when_verdicts);
     let failed = failed.len();
     let skipped_count = skipped_when_false.len();
-    // Issue #685: entries persisting in the running set mean the prior run
-    // died mid-flight; run_command clears them (with a warning) on start.
-    // Cluster jobs the re-attach just reconciled are already out of this
-    // set, so what remains describes a local (or unreconcilable) process.
-    let running_count = state.running_rules().len();
+    // Issue #685/#1630: entries in the persisted `running` set, durable
+    // `interrupted_rules` markers, or non-terminal `rule_runs` records mean
+    // the prior run died mid-flight; the delegated run_command reconciles
+    // them (moving stale running marks to interrupted evidence and
+    // re-running the rules). Cluster jobs the re-attach just reconciled are
+    // already out of this set, so what remains describes a local (or
+    // unreconcilable) process.
+    let running_count = state.interrupted_rule_names().len();
 
     // Remaining = the rules this resume will actually execute: everything
     // the checkpoint has not completed (failed rules are retried). The
@@ -279,7 +282,7 @@ async fn resume_command_inner(
         );
     }
 
-    if completed == 0 && failed == 0 {
+    if completed == 0 && failed == 0 && running_count == 0 {
         eprintln!(
             "  {} No rules have been executed yet. Use 'oxo-flow run' instead.",
             "Note:".yellow()

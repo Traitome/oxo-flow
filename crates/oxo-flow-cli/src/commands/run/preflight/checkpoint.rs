@@ -8,8 +8,9 @@
 
 use super::super::*;
 
-/// Load the run checkpoint (failing loudly on corruption), clear stale
-/// `running` entries, and report orphaned sample_pattern completions.
+/// Load the run checkpoint (failing loudly on corruption), reconcile stale
+/// `running` entries into durable interrupted markers, and report orphaned
+/// sample_pattern completions.
 pub(crate) async fn load_run_checkpoint(
     checkpoint_path: &Path,
     workflow_abs: &Path,
@@ -102,15 +103,21 @@ pub(crate) async fn load_run_checkpoint(
 pub(crate) struct CheckpointReconciliation {
     pub sensitive_keys: HashSet<String>,
     pub run_workdir: PathBuf,
+    /// Interrupted rules plus their transitive downstream closure (issue
+    /// #1630): every name here must bypass the executor freshness gate even
+    /// when its outputs look fresh.
+    pub interrupted_invalidated: Vec<String>,
 }
 
-/// Invalidate the `--from-rule` closure, draw the invocation boundary, warn
-/// on snapshot drift, and record the run's identities in the checkpoint.
+/// Invalidate the `--from-rule` closure, interrupted-rule downstream
+/// closure, draw the invocation boundary, warn on snapshot drift, and record
+/// the run's identities in the checkpoint.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reconcile_checkpoint(
     checkpoint: &Arc<Mutex<CheckpointState>>,
     checkpoint_path: &Path,
     from_closure: &[String],
+    dag: &WorkflowDag,
     config: &WorkflowConfig,
     workflow_abs: &Path,
     workflow_git_sha: &Option<String>,
@@ -152,6 +159,51 @@ pub(crate) async fn reconcile_checkpoint(
             Some(run_log),
         );
     }
+
+    // ── Issue #1630: interrupted rules invalidate their downstream ───────
+    // A rule whose previous invocation died while it was in flight (the
+    // persisted spawn-time `running` set / durable interrupted marker, or a
+    // non-terminal `rule_runs` record) may have left partial outputs. It
+    // must re-execute — never be skipped as up-to-date — and every completed
+    // downstream built from that stale output must re-execute with it.
+    // `force_rules` carries this closure past the executor freshness gate;
+    // removing the completion records keeps the scheduler pre-skip and the
+    // downstream cascade honest. The execution-pass save below persists it.
+    let interrupted_invalidated = {
+        let mut ck = checkpoint.lock().await;
+        let interrupted: std::collections::BTreeSet<String> = ck.interrupted_rule_names();
+        if interrupted.is_empty() {
+            Vec::new()
+        } else {
+            let completed_before = ck.completed_rules.clone();
+            let seeds: HashSet<String> = interrupted.iter().cloned().collect();
+            let invalidated =
+                crate::commands::run_preview::invalidate_with_downstream(&mut ck, dag, &seeds);
+            let completed_removed: Vec<String> = invalidated
+                .iter()
+                .filter(|name| completed_before.contains(*name))
+                .cloned()
+                .collect();
+            drop(ck);
+            if !completed_removed.is_empty() {
+                diagnostic_narrate(
+                    format_args!(
+                        "  {} interrupted {} invalidated {}: {} — they will re-execute",
+                        "↻".yellow(),
+                        oxo_flow_core::plural(interrupted.len(), "rule", "rules"),
+                        oxo_flow_core::plural(
+                            completed_removed.len(),
+                            "completed rule record",
+                            "completed rule records"
+                        ),
+                        completed_removed.join(", ")
+                    ),
+                    Some(run_log),
+                );
+            }
+            invalidated
+        }
+    };
 
     // Issue #1371 review N1: a checkpoint is shared across invocations.
     // Mark preserved work as NOT executed in this invocation so a subset
@@ -246,6 +298,7 @@ pub(crate) async fn reconcile_checkpoint(
     Ok(CheckpointReconciliation {
         sensitive_keys,
         run_workdir,
+        interrupted_invalidated,
     })
 }
 

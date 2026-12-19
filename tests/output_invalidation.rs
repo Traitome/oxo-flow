@@ -126,3 +126,206 @@ fn failed_rule_moves_aside_modified_preexisting_output() {
         "the failed content must be preserved for recovery"
     );
 }
+
+// ── Issue #1630: stale `running`-set checkpoints (SIGKILL shape) ─────────
+
+const STALE_RUNNING_CHAIN: &str = r#"[workflow]
+name = "stale-running"
+version = "1.0.0"
+
+[[rules]]
+name = "producer"
+input = ["in.txt"]
+output = ["a.txt"]
+shell = "echo producer >> exec.log; cat in.txt > {output}"
+
+[[rules]]
+name = "consumer"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "echo consumer >> exec.log; cat {input[0]} > {output}"
+"#;
+
+fn write_stale_running_chain(dir: &std::path::Path) -> std::path::PathBuf {
+    let wf = dir.join("wf.oxoflow");
+    fs::write(&wf, STALE_RUNNING_CHAIN).unwrap();
+    fs::write(dir.join("in.txt"), "v1\n").unwrap();
+    wf
+}
+
+fn run_chain(dir: &std::path::Path, wf: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let mut cmd = oxo_flow_cmd();
+    cmd.args(["run", wf.to_str().unwrap()]).args(args);
+    cmd.current_dir(dir).output().unwrap()
+}
+
+fn read_json(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn write_json(path: &std::path::Path, value: &serde_json::Value) {
+    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
+}
+
+/// The real local SIGKILL shape: `running` set only — no `completed_rules`
+/// entry and NO `rule_runs` record for the killed rule. The partially
+/// written output (`a.txt`) sits fresh on disk. A restarted `run` must
+/// re-execute the producer and its downstream consumer instead of skipping
+/// the producer as "outputs up-to-date" and feeding partial data downstream.
+#[test]
+fn running_only_checkpoint_reruns_producer_and_downstream() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_stale_running_chain(dir.path());
+    let first = run_chain(dir.path(), &wf, &[]);
+    assert!(
+        first.status.success(),
+        "baseline run failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // Simulate a crash mid-producer on a fresh run: clear every terminal
+    // record (including rule_runs — the local scheduler never writes one)
+    // and leave only the spawn-time running marker.
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    let mut ck = read_json(&cp_path);
+    ck["completed_rules"] = serde_json::json!([]);
+    ck["failed_rules"] = serde_json::json!([]);
+    ck["benchmarks"] = serde_json::json!({});
+    ck["rule_runs"] = serde_json::json!({});
+    for map in [
+        "input_manifests",
+        "output_manifests",
+        "skipped_attempts",
+        "resource_usage",
+        "when_verdicts",
+    ] {
+        if ck.get(map).is_some() {
+            ck[map] = serde_json::json!({});
+        }
+    }
+    ck["running"] = serde_json::json!(["producer"]);
+    write_json(&cp_path, &ck);
+
+    // Reset side effects: fresh partial output for the producer, a stale
+    // consumer output older than that partial, and an empty exec log.
+    fs::write(dir.path().join("exec.log"), "").unwrap();
+    fs::write(dir.path().join("b.txt"), "old\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fs::write(dir.path().join("a.txt"), "partial\n").unwrap();
+
+    // Preview: producer is Interrupted (not fresh-skip); consumer cascades.
+    let dry = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        dry.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    let rule_status = |name: &str| -> String {
+        plan["checkpoint_preview"]["plan"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing from preview plan"))["status"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        rule_status("producer"),
+        "run-interrupted",
+        "a running-only rule must never preview as fresh-skip: {plan}"
+    );
+    assert_eq!(rule_status("consumer"), "run-cascaded");
+
+    // Execute: both rules re-run, consumer reads the rebuilt producer output.
+    let second = run_chain(dir.path(), &wf, &[]);
+    assert!(
+        second.status.success(),
+        "restart failed: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("exec.log")).unwrap(),
+        "producer\nconsumer\n",
+        "producer and downstream must both re-execute"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "v1\n",
+        "producer must rebuild its partial output"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+        "v1\n",
+        "consumer must not run on the partial producer output"
+    );
+
+    // The interrupted marker and stale running mark are both resolved.
+    let after = read_json(&cp_path);
+    assert!(
+        after
+            .get("running")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "running set must be cleared after re-execution: {after}"
+    );
+    assert!(
+        after
+            .get("interrupted_rules")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "interrupted marker must clear on terminal completion: {after}"
+    );
+}
+
+/// A killed `--rerun` (or any interrupted re-execution) can leave an older
+/// completion record behind alongside the `running` marker. The next plain
+/// `run` must invalidate the interrupted rule AND its completed downstream,
+/// not pre-skip them as already complete.
+#[test]
+fn running_marker_on_completed_rules_invalidates_completed_downstream() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_stale_running_chain(dir.path());
+    let first = run_chain(dir.path(), &wf, &[]);
+    assert!(
+        first.status.success(),
+        "baseline run failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // Keep the completed records and add the in-flight marker: the shape a
+    // `run --rerun` leaves when SIGKILLed mid-producer.
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    let mut ck = read_json(&cp_path);
+    ck["running"] = serde_json::json!(["producer"]);
+    write_json(&cp_path, &ck);
+    fs::write(dir.path().join("exec.log"), "").unwrap();
+    fs::write(dir.path().join("b.txt"), "old\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fs::write(dir.path().join("a.txt"), "partial\n").unwrap();
+
+    let second = run_chain(dir.path(), &wf, &[]);
+    assert!(
+        second.status.success(),
+        "restart failed: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        stderr.contains("interrupted") && stderr.contains("consumer"),
+        "restart must narrate the invalidated downstream closure:\n{stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("exec.log")).unwrap(),
+        "producer\nconsumer\n",
+        "completed downstream must be invalidated and re-run with the producer"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+        "v1\n"
+    );
+}
