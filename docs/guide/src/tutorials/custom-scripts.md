@@ -174,17 +174,29 @@ version-suffixed interpreter names (`/usr/bin/python3`, `python3.11`): the
 fingerprint, the lock, and the existence check all follow the script
 argument, not the interpreter token. At execution the interpreter-led form
 runs the declared interpreter (or the explicit `interpreter` override, which
-replaces the declared interpreter token) with the script path anchored to the
-workflow directory; the interpreter token and arguments are never treated as
-the script path. A form with no identifiable script file (`python -m module`,
-inline `bash -c 'inline'`) runs as a shell command as written.
-For these static checks, a shell-expanded token (`$PWD/…`, `~/…`, quotes)
-and a form with no identifiable script file (`python -m module`) are left to
-the shell — no existence error, no content tag, no lock pin. Wildcards and `{config.*}`
-are expanded per instance before a run fingerprints the rule, so each
-expanded script file is content-checked; only the as-authored declaration
-seen by `validate`/`lint` and the workflow lock cannot resolve a wildcard
-statically.
+replaces the declared interpreter token even when no script file is
+identifiable — `python -m module`, a dynamic path, inline code) with the
+script path anchored to the workflow directory; the interpreter token and
+arguments are never treated as the script path. A form with no identifiable
+script file (`python -m module`, inline `bash -c 'inline'`) runs as a shell
+command as written.
+For these static checks, separate-value interpreter flags (`python -X utf8`,
+`bash -o pipefail`, `perl -I lib`, `Rscript --encoding UTF-8`,
+`bash --rcfile file`, `env -u NAME`) are consumed, inline-code and module
+forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) have no
+script file, and a path-qualified first token sharing an interpreter basename
+(`scripts/R`, `scripts/env`) is treated as a bare script path unless its path
+looks like an interpreter location (a `bin`/`shims` component or an `/opt`
+path). A shell-expanded token (`$PWD/…`, `~/…`, `$VAR`, backticks, an
+unquoted wildcard) and a form with no identifiable script file
+(`python -m module`) are left to the shell — no existence error, no content
+tag, no lock pin; a shell-quoted or escaped literal path (including spaces and
+parentheses) is resolved as one word and checked/pinned like any static path
+(`$`, backticks, and `{...}` placeholders stay dynamic even inside quotes).
+Wildcards and `{config.*}` are expanded per instance before a run fingerprints
+the rule, so each expanded script file is content-checked; only the
+as-authored declaration seen by `validate`/`lint` and the workflow lock cannot
+resolve a wildcard statically.
 
 ## Passing Files to Scripts
 

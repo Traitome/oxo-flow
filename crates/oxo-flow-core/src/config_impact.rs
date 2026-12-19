@@ -3317,6 +3317,24 @@ mod script_content_tests {
     }
 
     #[test]
+    fn quoted_script_path_body_edit_changes_fingerprint() {
+        // Secondary review #1623: quoted literal paths now resolve statically,
+        // so their body edits invalidate the rule like any other script path.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("scripts")).unwrap();
+        std::fs::write(base.join("scripts/my gen.py"), "print('V1')\n").unwrap();
+        let rule = script_rule("\"scripts/my gen.py\" --out out.txt");
+        let before = fingerprint_with(&rule, Some(base));
+        std::fs::write(base.join("scripts/my gen.py"), "print('V2')\n").unwrap();
+        let after = fingerprint_with(&rule, Some(base));
+        assert_ne!(
+            before, after,
+            "a quoted script body edit must invalidate the fingerprint"
+        );
+    }
+
+    #[test]
     fn dynamic_script_path_contributes_nothing() {
         // Review finding: `$PWD`/`~` tokens execute through the shell but
         // must never be resolved literally (no content tag, no hard error).

@@ -107,9 +107,6 @@ const INTERPRETERS: &[&str] = &[
     "miniwdl",
 ];
 
-/// Interpreter flags whose following argument is inline code, not a path.
-const CODE_FLAGS: &[&str] = &["-e", "-c", "--eval", "--execute", "--expression"];
-
 /// Subcommands that sit between an interpreter and its script path.
 const SUBCOMMANDS: &[&str] = &["render", "nbconvert", "run"];
 
@@ -132,10 +129,6 @@ const SCRIPT_EXTENSIONS: &[&str] = &[
     ".nextflow",
     ".wdl",
 ];
-
-/// Characters that disqualify a token from being a plain script path
-/// (quotes, parens, substitutions — the token is an expression, not a path).
-const GUARD_CHARS: &[char] = &['(', ')', '\'', '"', '=', '$', '?', ';', '`'];
 
 /// Shell builtins and coreutils that are never worth probing in PATH.
 const SHELL_BUILTINS: &[&str] = &[
@@ -174,20 +167,64 @@ pub(crate) struct ScriptTarget {
     /// The interpreter token for an interpreter-led declaration (`python`,
     /// `bash`, `Rscript`, …); `None` for a bare script path.
     pub interpreter: Option<String>,
-    /// The script-file token as declared (no interpreter, no arguments).
+    /// The script-file token as declared (unquoted shell word, no
+    /// interpreter, no arguments).
     pub path: String,
+    /// Whether the path token was shell-quoted or backslash-escaped (a
+    /// literal shell word).
+    pub quoted: bool,
 }
 
 impl ScriptTarget {
-    /// Whether the script file can be resolved without shell expansion: no
-    /// engine placeholder/wildcard, no `$`/backtick/quote/`~` expansion, and
-    /// no shell operator. A dynamic token is left alone by every consumer
-    /// (no content digest, no lock pin, no existence error) — the shell
-    /// resolves it at execution, so a static probe would be guessing.
+    /// Whether the script file can be resolved without shell expansion.
+    ///
+    /// A shell-quoted/escaped literal path (including spaces, parentheses,
+    /// or other punctuation that would need quoting) is static; `$VAR`,
+    /// backticks, engine `{...}` placeholders, and unquoted wildcards/shell
+    /// operators are dynamic and left alone by every consumer (no content
+    /// digest, no lock pin, no existence error) — the shell resolves them at
+    /// execution.
     #[must_use]
     pub fn is_static(&self) -> bool {
-        is_static_script_token(&self.path)
+        !script_path_is_dynamic(&self.path, self.quoted)
     }
+}
+
+/// True when a script-path token is shell-expanded/dynamic rather than a
+/// concrete file. `$`/backtick/`{}` are dynamic even inside quotes because
+/// double quotes still expand command substitution and `{...}` is engine
+/// placeholder syntax; unquoted tokens keep the conservative guard set.
+pub(crate) fn script_path_is_dynamic(value: &str, quoted: bool) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    if value.contains('$') || value.contains('`') || value.contains('{') || value.contains('}') {
+        return true;
+    }
+    if quoted {
+        return false;
+    }
+    value.starts_with('~')
+        || value.chars().any(|c| {
+            matches!(
+                c,
+                '~' | '*'
+                    | '?'
+                    | '['
+                    | ']'
+                    | '\\'
+                    | '\''
+                    | '"'
+                    | ';'
+                    | '&'
+                    | '|'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '='
+            )
+        })
 }
 
 /// Resolve the script file a `script =` declaration runs (issue #1486).
@@ -201,38 +238,49 @@ impl ScriptTarget {
 /// - a form with no identifiable script argument (`python -m module`,
 ///   `bash -c 'inline'`) → `None` (unsupported; never hard-failed)
 ///
+/// A path-qualified first token that shares a known interpreter's basename
+/// (`scripts/R`, `scripts/env`, `scripts/bash`) is treated as a bare script
+/// path unless its path looks like an interpreter location (a `bin`/`shims`
+/// component or a path under `/opt`), so workflows can ship executable
+/// scripts with those names without misreading their path-like arguments as
+/// script files.
+///
 /// `/usr/bin/tool input` is NOT interpreter-led (the basename is not a known
 /// interpreter): the tool path itself is the script file.
 #[must_use]
 pub(crate) fn script_target(declared: &str) -> Option<ScriptTarget> {
-    let tokens = script_tokens(declared, false);
+    let tokens = script_tokens(declared);
     let first = tokens.first()?;
-    let first_word = first.raw(declared);
-    if first_word.is_empty() {
+    if first.value.is_empty() {
         return None;
     }
-    if is_interpreter_token(first_word) || is_env_wrapper(first_word) {
-        let candidate = interpreter_script_candidates_with_spans(&tokens, declared, false)
-            .into_iter()
-            .next()?;
-        let interpreter = if is_env_wrapper(first_word) {
-            declared
-                .split_whitespace()
-                .skip(1)
-                .find(|token| is_interpreter_token(token))
-                .map(str::to_string)
-        } else {
-            Some(first_word.to_string())
-        };
-        return Some(ScriptTarget {
-            interpreter,
-            path: candidate.path,
-        });
+    let first_is_env = is_env_wrapper(&first.value);
+    if is_interpreter_token(&first.value) || first_is_env {
+        if first.value.contains('/') && !looks_like_interpreter_path(&first.value) {
+            return Some(bare_target(first));
+        }
+        if let Some(scan) = scan_interpreter_invocations(&tokens).into_iter().next() {
+            if let Some(script) = scan.script {
+                return Some(ScriptTarget {
+                    interpreter: Some(scan.interpreter),
+                    path: script.path,
+                    quoted: script.quoted,
+                });
+            }
+            return None;
+        }
+        return None;
     }
-    Some(ScriptTarget {
+    Some(bare_target(first))
+}
+
+/// A declaration whose first token is the script file itself.
+fn bare_target(token: &ScriptToken) -> ScriptTarget {
+    ScriptTarget {
         interpreter: None,
-        path: first_word.to_string(),
-    })
+        path: token.value.clone(),
+        quoted: token.quoted,
+    }
 }
 
 /// True when `token` names a known interpreter: an exact `INTERPRETERS` name,
@@ -263,83 +311,39 @@ fn is_env_wrapper(token: &str) -> bool {
     token.rsplit('/').next().unwrap_or(token) == "env"
 }
 
-/// A token that names a concrete file without shell expansion (issue
-/// #1486): no engine placeholder, glob, `$VAR`/backtick/quote/`~` expansion,
-/// or shell operator. Anything else is dynamic — resolved by the shell at
-/// execution, so the engine must not statically check, fingerprint, or pin
-/// it (a working `$PWD/…` workflow must not be blocked or fail closed).
-fn is_static_script_token(token: &str) -> bool {
-    !token.is_empty()
-        && !token.chars().any(|c| {
-            matches!(
-                c,
-                '{' | '}'
-                    | '*'
-                    | '?'
-                    | '['
-                    | ']'
-                    | '$'
-                    | '`'
-                    | '\''
-                    | '"'
-                    | '~'
-                    | '\\'
-                    | ';'
-                    | '&'
-                    | '|'
-                    | '<'
-                    | '>'
-                    | '('
-                    | ')'
-                    | '='
-            )
-        })
+/// Whether a path-qualified interpreter-like token actually names an
+/// interpreter binary rather than a workflow-shipped script whose basename
+/// happens to match one (`scripts/R`, `scripts/env`, `scripts/bash`).
+///
+/// Real path-qualified interpreters live in a `bin`/`shims` component
+/// (`/usr/bin/python3`, `.venv/bin/python`, `bin/Rscript`,
+/// `/Users/me/.pyenv/shims/python`) or under `/opt` (`/opt/tools/bash`);
+/// other paths are treated as scripts.
+fn looks_like_interpreter_path(token: &str) -> bool {
+    token
+        .split('/')
+        .any(|component| matches!(component, "bin" | "shims"))
+        || token.starts_with("/opt/")
 }
 
 /// One word of a `script =` declaration with its byte span.
 struct ScriptToken {
     span: Range<usize>,
-    /// Unquoted word value (equal to the raw slice outside shell-quote mode).
+    /// Unquoted word value (quotes removed, backslash escapes resolved).
     value: String,
     quoted: bool,
 }
 
-impl ScriptToken {
-    fn raw<'a>(&self, text: &'a str) -> &'a str {
-        text.get(self.span.clone()).unwrap_or("")
-    }
-}
-
-/// Split a declaration into words.
-///
-/// `shell_quotes = false` keeps the historical whitespace model used by the
-/// static consumers (quotes stay part of the token, so a quoted path is
-/// correctly treated as dynamic). `shell_quotes = true` follows the shell's
-/// word splitting: whitespace inside `'…'` / `"…"` stays in one word, the
-/// quote characters are stripped, and basic backslash escapes are resolved —
-/// the executor needs the shell's view to anchor the right token.
-fn script_tokens(text: &str, shell_quotes: bool) -> Vec<ScriptToken> {
-    if !shell_quotes {
-        let mut tokens = Vec::new();
-        let mut cursor = 0;
-        for word in text.split_whitespace() {
-            let start = text[cursor..].find(word).map_or(cursor, |o| cursor + o);
-            let end = start + word.len();
-            cursor = end;
-            tokens.push(ScriptToken {
-                span: start..end,
-                value: word.to_string(),
-                quoted: false,
-            });
-        }
-        return tokens;
-    }
+/// Split a declaration into shell words (used by both static resolution and
+/// the executor's command builder, so quoted literal paths resolve, validate,
+/// fingerprint, lock, and anchor consistently).
+fn script_tokens(text: &str) -> Vec<ScriptToken> {
     shell_word_tokens(text)
 }
 
-/// Shell-aware word splitter for the executor's rendered declaration:
-/// whitespace separates words only outside quotes, quotes are removed from
-/// `value`, and `\\` escapes the next character outside single quotes.
+/// Shell-aware word splitter for a rendered declaration: whitespace
+/// separates words only outside quotes, quotes are removed from `value`, and
+/// `\\` escapes the next character outside single quotes.
 fn shell_word_tokens(text: &str) -> Vec<ScriptToken> {
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -434,116 +438,348 @@ fn shell_word_tokens(text: &str) -> Vec<ScriptToken> {
     tokens
 }
 
-/// One interpreter-led script candidate located in a token list.
-struct InterpreterScriptCandidate {
-    interpreter: String,
-    interpreter_span: Range<usize>,
-    path: String,
-    path_span: Range<usize>,
-    path_quoted: bool,
+/// Interpreter family used to consume flags that take separate values or
+/// introduce inline code / modules (must-fix review #1623).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InterpreterKind {
+    Python,
+    Perl,
+    Shell,
+    R,
+    Ruby,
+    Julia,
+    Other,
 }
 
-/// Locate every interpreter-led script candidate in `tokens` (the shared
-/// scanning model behind D001, E025/W045, the lock, the fingerprint, and the
-/// executor's command builder). `shell_quotes` selects the static
-/// whitespace/quoted-token view or the shell-aware runtime view.
-fn interpreter_script_candidates_with_spans(
-    tokens: &[ScriptToken],
-    text: &str,
-    shell_quotes: bool,
-) -> Vec<InterpreterScriptCandidate> {
-    let view = |token: &ScriptToken| {
-        if shell_quotes {
-            token.value.clone()
-        } else {
-            token.raw(text).to_string()
+impl InterpreterKind {
+    fn from_token(token: &str) -> Self {
+        let basename = token.rsplit('/').next().unwrap_or(token);
+        let stem = match basename.find(|c: char| c.is_ascii_digit()) {
+            Some(index) if index > 0 => &basename[..index],
+            _ => basename,
+        };
+        match stem {
+            "python" => Self::Python,
+            "perl" => Self::Perl,
+            "bash" | "sh" | "zsh" => Self::Shell,
+            "R" | "Rscript" => Self::R,
+            "ruby" => Self::Ruby,
+            "julia" => Self::Julia,
+            _ => Self::Other,
         }
-    };
-    let mut candidates = Vec::new();
+    }
+
+    /// Short options that consume an argument as inline code. Shell `-c`
+    /// behaves differently (it is a flag; options may follow and the code is
+    /// the first positional token), handled below.
+    fn short_code_chars(self) -> &'static [char] {
+        match self {
+            Self::Python | Self::Shell => &['c'],
+            Self::Perl => &['e', 'E'],
+            Self::R | Self::Ruby | Self::Julia => &['e'],
+            Self::Other => &[],
+        }
+    }
+
+    /// Short options whose value may be attached or the next token.
+    fn short_value_chars(self) -> &'static [char] {
+        match self {
+            Self::Python => &['W', 'X'],
+            Self::Perl => &['I', 'M', 'm'],
+            Self::Shell => &['o', 'O'],
+            Self::Ruby => &['I', 'r', 'C', 'E'],
+            Self::R | Self::Julia | Self::Other => &[],
+        }
+    }
+
+    /// Short options that run a module instead of a script file (`python -m`).
+    fn short_module_chars(self) -> &'static [char] {
+        match self {
+            Self::Python => &['m'],
+            _ => &[],
+        }
+    }
+
+    /// Long options that consume an argument as inline code.
+    fn long_code_flags(self) -> &'static [&'static str] {
+        match self {
+            Self::R | Self::Ruby | Self::Julia | Self::Other => &["--eval", "--expression"],
+            Self::Python | Self::Perl | Self::Shell => &[],
+        }
+    }
+
+    /// Long options whose value may be attached (`--flag=value`) or the next
+    /// token (`--flag value`).
+    fn long_value_flags(self) -> &'static [&'static str] {
+        match self {
+            Self::Python => &["--check-hash-based-pycs"],
+            Self::Shell => &["--rcfile", "--init-file"],
+            Self::R => &["--encoding", "--default-packages", "--debugger", "--gui"],
+            Self::Ruby => &["--encoding"],
+            Self::Perl | Self::Julia | Self::Other => &[],
+        }
+    }
+}
+
+/// One interpreter invocation found in a token list. `script` is `None` for
+/// inline code, `python -m MODULE`, flags with no script, or a dynamic token.
+struct InterpreterScan {
+    interpreter: String,
+    interpreter_span: Range<usize>,
+    script: Option<ScriptPathCandidate>,
+    /// First token after this interpreter invocation's flags/script argument,
+    /// so a shell command can continue scanning (`... && python other.py`).
+    next_index: usize,
+}
+
+/// One script-path candidate token located in a token list.
+struct ScriptPathCandidate {
+    path: String,
+    span: Range<usize>,
+    quoted: bool,
+}
+
+fn split_long_flag(word: &str) -> (&str, bool) {
+    match word.split_once('=') {
+        Some((name, _)) => (name, true),
+        None => (word, false),
+    }
+}
+
+/// Locate every interpreter invocation in `tokens` (the shared scanning model
+/// behind D001, E025/W045, the lock, the fingerprint, and the executor's
+/// command builder).
+fn scan_interpreter_invocations(tokens: &[ScriptToken]) -> Vec<InterpreterScan> {
+    let mut scans = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
-        let word = view(&tokens[i]);
-        if !is_interpreter_token(&word) {
+        if is_env_wrapper(&tokens[i].value) {
+            if let Some(command_idx) = env_command_index(tokens, i) {
+                if is_interpreter_token(&tokens[command_idx].value) {
+                    i = command_idx;
+                    continue;
+                }
+                i = command_idx.max(i + 1);
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if !is_interpreter_token(&tokens[i].value) {
             i += 1;
             continue;
         }
-        let interpreter_span = tokens[i].span.clone();
-        i += 1;
-        let mut saw_code_flag = false;
-        while i < tokens.len() {
-            let next = view(&tokens[i]);
-            if CODE_FLAGS.contains(&next.as_str()) {
-                if is_inline_code_flag(&word, &next) {
-                    saw_code_flag = true;
-                }
-                i += 1;
-            } else if SUBCOMMANDS.contains(&next.as_str()) || next.starts_with('-') {
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if i < tokens.len() {
-            let token = &tokens[i];
-            let candidate_word = view(token);
-            let accepted = if shell_quotes {
-                // After `-c`/`-e`, a quoted argument is inline code, never a
-                // script path — even when it looks like `scripts/x.py`.
-                !(saw_code_flag && token.quoted) && is_script_candidate_value(&candidate_word)
-            } else {
-                is_script_candidate(&candidate_word)
-            };
-            if accepted {
-                candidates.push(InterpreterScriptCandidate {
-                    interpreter: word.clone(),
-                    interpreter_span: interpreter_span.clone(),
-                    path: if shell_quotes {
-                        token.value.clone()
-                    } else {
-                        candidate_word
-                    },
-                    path_span: token.span.clone(),
-                    path_quoted: token.quoted,
-                });
-            }
-        }
-        i += 1;
+        let scan = scan_interpreter_invocation(tokens, i);
+        let next = scan.next_index.max(i + 1);
+        scans.push(scan);
+        i = next;
     }
-    candidates
+    scans
 }
 
-/// True when an unquoted token can be an interpreter's script-path argument
-/// at runtime: the same conservative shape as [`is_script_candidate`], but
-/// evaluated after the shell has removed quoting.
-fn is_script_candidate_value(token: &str) -> bool {
-    if token.is_empty() || token.contains('{') || token.contains('*') {
-        return false;
+/// Index of the command word after `env` options and `NAME=VALUE` assignments.
+fn env_command_index(tokens: &[ScriptToken], env_idx: usize) -> Option<usize> {
+    let mut j = env_idx + 1;
+    while j < tokens.len() {
+        let word = tokens[j].value.as_str();
+        if word == "--" {
+            return (j + 1 < tokens.len()).then_some(j + 1);
+        }
+        if word.starts_with("--") && word.len() > 2 {
+            let (name, attached) = split_long_flag(word);
+            match name {
+                "--unset" | "--chdir" | "--argv0" => {
+                    j += if attached { 1 } else { 2 };
+                }
+                "--split-string" => {
+                    if !attached
+                        && j + 1 < tokens.len()
+                        && is_interpreter_token(&tokens[j + 1].value)
+                    {
+                        return Some(j + 1);
+                    }
+                    j += if attached { 1 } else { 2 };
+                }
+                _ => j += 1,
+            }
+            continue;
+        }
+        if word.starts_with('-') && word.len() > 1 && word != "-" {
+            let chars: Vec<char> = word[1..].chars().collect();
+            let mut skip_next = false;
+            let mut idx = 0;
+            while idx < chars.len() {
+                let ch = chars[idx];
+                if matches!(ch, 'u' | 'C' | 'a') {
+                    skip_next = idx + 1 == chars.len();
+                    break;
+                }
+                if ch == 'S' {
+                    if idx + 1 == chars.len() {
+                        if j + 1 < tokens.len() && is_interpreter_token(&tokens[j + 1].value) {
+                            return Some(j + 1);
+                        }
+                        skip_next = true;
+                    }
+                    break;
+                }
+                idx += 1;
+            }
+            j += if skip_next { 2 } else { 1 };
+            continue;
+        }
+        if is_env_assignment(word) {
+            j += 1;
+            continue;
+        }
+        return Some(j);
     }
-    if GUARD_CHARS.iter().any(|c| token.contains(*c)) {
+    None
+}
+
+/// Parse one interpreter invocation starting at `interp_idx`, consuming
+/// flags and their values until a script candidate or an inline-code/module
+/// form. The shell's `-c` cluster is the one case where options may continue
+/// after the flag and the code string is the first positional token.
+fn scan_interpreter_invocation(tokens: &[ScriptToken], interp_idx: usize) -> InterpreterScan {
+    let interpreter = tokens[interp_idx].value.clone();
+    let interpreter_span = tokens[interp_idx].span.clone();
+    let kind = InterpreterKind::from_token(&interpreter);
+    let mut j = interp_idx + 1;
+    let mut shell_code_mode = false;
+    let mut end_options = false;
+    while j < tokens.len() {
+        let word = tokens[j].value.as_str();
+        if !end_options {
+            if word == "--" {
+                end_options = true;
+                j += 1;
+                continue;
+            }
+            if word.starts_with("--") && word.len() > 2 {
+                let (name, attached) = split_long_flag(word);
+                if kind.long_code_flags().contains(&name) {
+                    let consumed = if attached { 1 } else { 2 };
+                    return InterpreterScan {
+                        interpreter,
+                        interpreter_span,
+                        script: None,
+                        next_index: j + consumed,
+                    };
+                }
+                if kind.long_value_flags().contains(&name) {
+                    j += if attached { 1 } else { 2 };
+                    continue;
+                }
+                j += 1;
+                continue;
+            }
+            if word.starts_with('-') && word.len() > 1 && word != "-" {
+                let chars: Vec<char> = word[1..].chars().collect();
+                let mut skip_next = false;
+                let mut code_consumed_in_token = false;
+                let mut idx = 0;
+                while idx < chars.len() {
+                    let ch = chars[idx];
+                    if kind.short_code_chars().contains(&ch) {
+                        if kind == InterpreterKind::Shell {
+                            // `bash -c` is a mode flag: keep consuming options;
+                            // the first positional token is the code string.
+                            shell_code_mode = true;
+                            idx += 1;
+                            continue;
+                        }
+                        if idx + 1 == chars.len() {
+                            skip_next = true;
+                        }
+                        code_consumed_in_token = true;
+                        break;
+                    }
+                    if kind.short_module_chars().contains(&ch) {
+                        if idx + 1 == chars.len() {
+                            skip_next = true;
+                        }
+                        code_consumed_in_token = true;
+                        break;
+                    }
+                    if kind.short_value_chars().contains(&ch) {
+                        if idx + 1 == chars.len() {
+                            skip_next = true;
+                        }
+                        break;
+                    }
+                    idx += 1;
+                }
+                j += if skip_next { 2 } else { 1 };
+                if code_consumed_in_token {
+                    return InterpreterScan {
+                        interpreter,
+                        interpreter_span,
+                        script: None,
+                        next_index: j,
+                    };
+                }
+                continue;
+            }
+            if SUBCOMMANDS.contains(&word) {
+                j += 1;
+                continue;
+            }
+        }
+        if shell_code_mode {
+            // The command string and positional arguments follow; none is a
+            // script file.
+            return InterpreterScan {
+                interpreter,
+                interpreter_span,
+                script: None,
+                next_index: j + 1,
+            };
+        }
+        let token = &tokens[j];
+        let script = if is_script_candidate_value(&token.value, token.quoted) {
+            Some(ScriptPathCandidate {
+                path: token.value.clone(),
+                span: token.span.clone(),
+                quoted: token.quoted,
+            })
+        } else {
+            None
+        };
+        return InterpreterScan {
+            interpreter,
+            interpreter_span,
+            script,
+            next_index: j + 1,
+        };
+    }
+    InterpreterScan {
+        interpreter,
+        interpreter_span,
+        script: None,
+        next_index: j,
+    }
+}
+
+/// True when a token can be an interpreter's script-path argument: a shell
+/// word naming a path/script extension and not a dynamic shell expression
+/// (quoted literal punctuation and spaces are allowed).
+fn is_script_candidate_value(token: &str, quoted: bool) -> bool {
+    if script_path_is_dynamic(token, quoted) {
         return false;
     }
     token.contains('/') || SCRIPT_EXTENSIONS.iter().any(|ext| token.ends_with(ext))
 }
 
-/// True when `flag` takes inline code for `interpreter` (rather than being a
-/// shell option such as `bash -e` errexit). Keeps the runtime parser from
-/// mistaking a quoted script path after `bash -e` for inline code while still
-/// rejecting `bash -c 'scripts/x.py'` and `perl -e 'scripts/x.pl'`.
-fn is_inline_code_flag(interpreter: &str, flag: &str) -> bool {
-    let basename = interpreter.rsplit('/').next().unwrap_or(interpreter);
-    if matches!(basename, "bash" | "sh" | "zsh") {
-        flag == "-c"
-    } else {
-        CODE_FLAGS.contains(&flag)
-    }
-}
-
 /// The runtime view of a rendered `script =` declaration (issue #1623).
 ///
-/// Mirrors [`ScriptTarget`] for the executor, but uses shell-aware word spans
-/// so only the script-path token is anchored to the workflow root while the
-/// interpreter prefix (including `/usr/bin/env`), flags, and arguments stay
-/// byte-identical.
+/// Mirrors [`ScriptTarget`] for the executor, but carries shell-aware word
+/// spans so only the script-path token is anchored to the workflow root while
+/// the interpreter prefix (including `/usr/bin/env`), flags, and arguments
+/// stay byte-identical. `path`/`path_span` are `None` for interpreter-led
+/// forms with no identifiable script file (`python -m`, inline `bash -c`, a
+/// dynamic path) — the interpreter fields are still populated so an explicit
+/// `interpreter =` override applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScriptInvocation {
     /// Interpreter token that invokes the script: the first token for a direct
@@ -551,54 +787,64 @@ pub(crate) struct ScriptInvocation {
     pub interpreter: Option<String>,
     /// Byte span of that interpreter token for an explicit override.
     pub interpreter_span: Option<Range<usize>>,
-    /// Unquoted script-path token (the file the declaration executes).
-    pub path: String,
+    /// Unquoted script-path token, when a script file is identifiable.
+    pub path: Option<String>,
     /// Byte span of the script-path token in the declaration.
-    pub path_span: Range<usize>,
+    pub path_span: Option<Range<usize>>,
     /// Whether the script-path token carried shell quotes.
     pub quoted: bool,
 }
 
 /// Parse a rendered `script =` declaration the way the shell will split it.
 ///
-/// Returns `None` for a declaration with no identifiable script file
-/// (`python -m module`, inline `bash -c '…'`) or an empty declaration; the
-/// executor then leaves the command exactly as written for the shell.
+/// Returns `None` only for an empty declaration or a bare `env` wrapper with
+/// no command; an interpreter-led form with no identifiable script file is
+/// returned with `path: None` so an explicit `interpreter =` override still
+/// replaces the declared interpreter token.
 #[must_use]
 pub(crate) fn script_invocation(declared: &str) -> Option<ScriptInvocation> {
-    let tokens = script_tokens(declared, true);
+    let tokens = script_tokens(declared);
     let first = tokens.first()?;
     if first.value.is_empty() {
         return None;
     }
-    if is_interpreter_token(&first.value) || is_env_wrapper(&first.value) {
-        let candidate = interpreter_script_candidates_with_spans(&tokens, declared, true)
-            .into_iter()
-            .next()?;
-        let env_wrapped = is_env_wrapper(&first.value);
-        return Some(ScriptInvocation {
-            interpreter: Some(if env_wrapped {
-                candidate.interpreter
-            } else {
-                first.value.clone()
-            }),
-            interpreter_span: Some(if env_wrapped {
-                candidate.interpreter_span
-            } else {
-                first.span.clone()
-            }),
-            path: candidate.path,
-            path_span: candidate.path_span,
-            quoted: candidate.path_quoted,
-        });
+    let first_is_env = is_env_wrapper(&first.value);
+    if is_interpreter_token(&first.value) || first_is_env {
+        if first.value.contains('/') && !looks_like_interpreter_path(&first.value) {
+            return Some(bare_invocation(first));
+        }
+        if let Some(scan) = scan_interpreter_invocations(&tokens).into_iter().next() {
+            if let Some(script) = scan.script {
+                return Some(ScriptInvocation {
+                    interpreter: Some(scan.interpreter),
+                    interpreter_span: Some(scan.interpreter_span),
+                    path: Some(script.path),
+                    path_span: Some(script.span),
+                    quoted: script.quoted,
+                });
+            }
+            return Some(ScriptInvocation {
+                interpreter: Some(scan.interpreter),
+                interpreter_span: Some(scan.interpreter_span),
+                path: None,
+                path_span: None,
+                quoted: false,
+            });
+        }
+        return None;
     }
-    Some(ScriptInvocation {
+    Some(bare_invocation(first))
+}
+
+/// A declaration whose first token is the script file itself.
+fn bare_invocation(token: &ScriptToken) -> ScriptInvocation {
+    ScriptInvocation {
         interpreter: None,
         interpreter_span: None,
-        path: first.value.clone(),
-        path_span: first.span.clone(),
-        quoted: first.quoted,
-    })
+        path: Some(token.value.clone()),
+        path_span: Some(token.span.clone()),
+        quoted: token.quoted,
+    }
 }
 
 /// The declared script file of `rule` that does not exist under `base_dir`
@@ -1204,20 +1450,12 @@ pub fn rendered_shell_text(rule: &Rule, config: &WorkflowConfig) -> String {
 /// accept a version suffix (`is_interpreter_token`); inline-code arguments
 /// (`-e "...")` and flags are skipped.
 pub fn interpreter_script_candidates(cmd: &str) -> Vec<String> {
-    let tokens = script_tokens(cmd, false);
-    interpreter_script_candidates_with_spans(&tokens, cmd, false)
+    let tokens = script_tokens(cmd);
+    scan_interpreter_invocations(&tokens)
         .into_iter()
-        .map(|candidate| candidate.path)
+        .filter_map(|scan| scan.script)
+        .map(|script| script.path)
         .collect()
-}
-
-/// True when a token can be a plain script path: a directory component or a
-/// script extension, and none of the expression-marker guard characters.
-fn is_script_candidate(token: &str) -> bool {
-    if !is_resolvable_path(token) || GUARD_CHARS.iter().any(|c| token.contains(*c)) {
-        return false;
-    }
-    token.contains('/') || SCRIPT_EXTENSIONS.iter().any(|ext| token.ends_with(ext))
 }
 
 /// True for a shell variable-assignment token (`KEY=VALUE`), which names no
@@ -1433,10 +1671,146 @@ mod tests {
         assert_eq!(node.interpreter.as_deref(), None);
         assert_eq!(node.path, "node20");
 
-        // No identifiable script argument: never guessed at.
+        // No identifiable script argument: never guessed at — including a
+        // path-qualified interpreter in module/inline/no-argument form.
         assert!(script_target("python -m missing_module").is_none());
         assert!(script_target("bash -c 'echo hi'").is_none());
+        assert!(script_target("/usr/bin/python3 -m missing_module").is_none());
+        assert!(script_target("/usr/bin/python3 -c 'print(1)'").is_none());
+        assert!(script_target("/usr/bin/python3 $DIR/gen.py").is_none());
+        assert!(script_target("/usr/bin/python3").is_none());
         assert!(script_target("   ").is_none());
+    }
+
+    #[test]
+    fn script_target_consumes_interpreter_flag_values() {
+        // Must-fix review #1623: flags taking a separate value must not let
+        // the value be misread as the script path (or hide the real script).
+        let cases = [
+            (
+                "python3 -X utf8 scripts/gen.py",
+                "python3",
+                "scripts/gen.py",
+            ),
+            ("python3 -Xutf8 scripts/gen.py", "python3", "scripts/gen.py"),
+            ("python -W ignore scripts/x.py", "python", "scripts/x.py"),
+            (
+                "python -X /opt/utf8 scripts/gen.py",
+                "python",
+                "scripts/gen.py",
+            ),
+            ("perl -I lib scripts/x.pl", "perl", "scripts/x.pl"),
+            ("perl -Ilib scripts/x.pl", "perl", "scripts/x.pl"),
+            ("bash -o pipefail scripts/x.sh", "bash", "scripts/x.sh"),
+            ("bash -euo pipefail scripts/x.sh", "bash", "scripts/x.sh"),
+            ("bash -O extglob scripts/x.sh", "bash", "scripts/x.sh"),
+            ("bash --rcfile rc.sh scripts/x.sh", "bash", "scripts/x.sh"),
+            (
+                "bash --init-file rc.sh scripts/x.sh",
+                "bash",
+                "scripts/x.sh",
+            ),
+            (
+                "Rscript --encoding UTF-8 scripts/x.R",
+                "Rscript",
+                "scripts/x.R",
+            ),
+            (
+                "Rscript --encoding=UTF-8 scripts/x.R",
+                "Rscript",
+                "scripts/x.R",
+            ),
+            ("ruby -I lib scripts/x.rb", "ruby", "scripts/x.rb"),
+            (
+                "/usr/bin/env -u FOO python scripts/x.py",
+                "python",
+                "scripts/x.py",
+            ),
+            (
+                "/usr/bin/env -S python3 -u scripts/x.py",
+                "python3",
+                "scripts/x.py",
+            ),
+        ];
+        for (declared, interpreter, path) in cases {
+            let target = script_target(declared).unwrap_or_else(|| panic!("{declared} resolves"));
+            assert_eq!(
+                target.interpreter.as_deref(),
+                Some(interpreter),
+                "{declared}"
+            );
+            assert_eq!(target.path, path, "{declared}");
+            assert!(target.is_static(), "{declared}");
+        }
+    }
+
+    #[test]
+    fn script_target_ignores_inline_code_and_modules() {
+        // Must-fix review #1623: bundled inline-code flags and their
+        // arguments (quoted or path-like) are never script files.
+        for declared in [
+            "bash -c 'echo hi'",
+            "bash -lc 'echo scripts/x.sh && echo OK > a.txt'",
+            "bash -c scripts/x.py",
+            "bash -ec scripts/x.py",
+            "python -c scripts/x.py",
+            "python -Bc scripts/x.py",
+            "python -c 'scripts/x.py'",
+            "perl -e 'print 1'",
+            "perl -ne 'print 1'",
+            "perl -ne scripts/x.pl",
+            "python -m missing_module",
+            "python -m scripts/x.py",
+        ] {
+            assert!(
+                script_target(declared).is_none(),
+                "{declared:?} must have no script file"
+            );
+        }
+        // `bash -e` is errexit, not inline code: the script after it remains
+        // the executed file.
+        let errexit = script_target("bash -e 'scripts/x.sh'").expect("errexit script");
+        assert_eq!(errexit.path, "scripts/x.sh");
+        assert!(errexit.is_static());
+    }
+
+    #[test]
+    fn script_target_treats_path_qualified_interpreter_names_as_scripts() {
+        // Must-fix review #1623: a workflow-shipped script whose basename
+        // matches an interpreter (`scripts/R`, `scripts/env`, ...) is a bare
+        // script path when no script argument follows its flags.
+        for declared in [
+            "scripts/R",
+            "scripts/R --out out.txt",
+            "scripts/env",
+            "scripts/env --flag",
+            "scripts/bash",
+            "scripts/Rscript",
+        ] {
+            let target = script_target(declared).unwrap_or_else(|| panic!("{declared} resolves"));
+            assert_eq!(target.interpreter.as_deref(), None, "{declared}");
+            assert!(
+                target.path.starts_with("scripts/"),
+                "{declared}: path was {}",
+                target.path
+            );
+            assert!(target.is_static(), "{declared}");
+        }
+        // Path-like arguments (including nested paths) must not turn a
+        // path-qualified script name into an interpreter invocation.
+        let nested =
+            script_target("scripts/R --in data/input.txt").expect("nested R argument resolves");
+        assert_eq!(nested.interpreter.as_deref(), None);
+        assert_eq!(nested.path, "scripts/R");
+
+        // An absolute workflow path under a home directory is a script, not
+        // an interpreter location (only bin/shims components and /opt paths
+        // look like interpreters).
+        let home_abs = script_target("/Users/me/wf/scripts/R --in /Users/me/data/input.txt")
+            .expect("absolute home script resolves");
+        assert_eq!(home_abs.interpreter.as_deref(), None);
+        assert_eq!(home_abs.path, "/Users/me/wf/scripts/R");
+        assert!(home_abs.is_static());
     }
 
     #[test]
@@ -1448,6 +1822,22 @@ mod tests {
         assert_eq!(
             interpreter_script_candidates("python3.11 scripts/x.py"),
             vec!["scripts/x.py".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("bash -o pipefail scripts/x.sh"),
+            vec!["scripts/x.sh".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("Rscript -e \"rmarkdown::render('a.Rmd')\""),
+            Vec::<String>::new()
+        );
+        assert!(
+            interpreter_script_candidates("bash -lc 'echo scripts/x.sh'").is_empty(),
+            "inline code is not a script argument"
+        );
+        assert!(
+            interpreter_script_candidates("perl -ne 'print 1'").is_empty(),
+            "bundled inline-code flag is not a script argument"
         );
         assert!(
             interpreter_script_candidates("/usr/bin/tool input.txt").is_empty(),
@@ -1462,7 +1852,8 @@ mod tests {
             "~/scripts/gen.sh",
             "scripts/{sample}.py",
             "scripts/gen*.sh",
-            "\"scripts/gen.sh\"",
+            "scripts/a(1).py",
+            "scripts/a=b.py",
         ] {
             let target = script_target(declared).expect("a bare path token");
             assert!(
@@ -1473,20 +1864,36 @@ mod tests {
         // An interpreter-led dynamic token has no static script argument at
         // all — the same "do not guess" outcome.
         assert!(script_target("python $PWD/x.py").is_none());
+        assert!(script_target("python \"$PWD/x.py\"").is_none());
+
+        // Quoted literal paths are one shell word: punctuation and spaces are
+        // literal, static, and resolved by every consumer (secondary #1623).
+        for (declared, path) in [
+            ("\"scripts/gen.sh\"", "scripts/gen.sh"),
+            ("\"scripts/a(1).py\"", "scripts/a(1).py"),
+            ("\"scripts/a=b.py\"", "scripts/a=b.py"),
+            ("\"scripts/my script.py\"", "scripts/my script.py"),
+            ("'scripts/my script.py'", "scripts/my script.py"),
+            ("scripts/my\\ file.py", "scripts/my file.py"),
+        ] {
+            let target = script_target(declared).unwrap_or_else(|| panic!("{declared} resolves"));
+            assert_eq!(target.path, path, "{declared}");
+            assert!(target.quoted, "{declared}");
+            assert!(target.is_static(), "{declared}");
+        }
     }
 
     #[test]
     fn script_invocation_spans_match_shell_words_for_runtime_anchoring() {
         // Issue #1623: the executor anchors only the script-file token, so
-        // the shared runtime parser must report exact byte spans (including
-        // quoted paths with spaces) while static `script_target` keeps its
-        // historical quote-is-dynamic semantics.
+        // the shared parser must report exact byte spans (including quoted
+        // paths with spaces) and agree with static `script_target`.
         let declared = "/usr/bin/env python -u 'scripts/my script.py' --out x";
         let invocation = script_invocation(declared).expect("env-wrapped invocation");
         assert_eq!(invocation.interpreter.as_deref(), Some("python"));
-        assert_eq!(invocation.path, "scripts/my script.py");
+        assert_eq!(invocation.path.as_deref(), Some("scripts/my script.py"));
         assert_eq!(
-            &declared[invocation.path_span.clone()],
+            &declared[invocation.path_span.clone().expect("path span")],
             "'scripts/my script.py'"
         );
         assert!(invocation.quoted);
@@ -1501,28 +1908,50 @@ mod tests {
         let bare_text = "scripts/x.py --arg";
         let bare = script_invocation(bare_text).expect("bare path invocation");
         assert_eq!(bare.interpreter, None);
-        assert_eq!(bare.path, "scripts/x.py");
-        assert_eq!(&bare_text[bare.path_span], "scripts/x.py");
+        assert_eq!(bare.path.as_deref(), Some("scripts/x.py"));
+        assert_eq!(
+            &bare_text[bare.path_span.clone().expect("path span")],
+            "scripts/x.py"
+        );
 
-        // `-c`/`-e` inline code (quoted, even if it names a .py path) and
-        // `-m module` have no script file to resolve.
+        // Interpreter-led forms without a script file still carry the
+        // interpreter span so an explicit `interpreter =` override applies.
         for no_script in [
             "python -m module",
+            "/usr/bin/python3 -m module",
+            "/usr/bin/python3 $DIR/gen.py",
+            "/usr/bin/python3",
             "bash -c 'echo hi'",
+            "/bin/bash -c 'echo hi'",
             "bash -c 'scripts/x.py'",
+            "bash -lc 'echo scripts/x.sh && echo OK > a.txt'",
             "python -c \"scripts/x.py\"",
-            "   ",
+            "python -Bc scripts/x.py",
+            "perl -ne 'print 1'",
         ] {
+            let invocation =
+                script_invocation(no_script).unwrap_or_else(|| panic!("{no_script} parses"));
             assert!(
-                script_invocation(no_script).is_none(),
+                invocation.interpreter.is_some() && invocation.interpreter_span.is_some(),
+                "{no_script:?} must keep interpreter info for overrides"
+            );
+            assert!(
+                invocation.path.is_none() && invocation.path_span.is_none(),
                 "{no_script:?} must have no executable script file"
             );
         }
+        assert!(script_invocation("   ").is_none());
         // `bash -e` is errexit, not inline code: a quoted script after it is
         // still the executed file.
         let errexit = script_invocation("bash -e 'scripts/x.sh'").expect("errexit script");
         assert_eq!(errexit.interpreter.as_deref(), Some("bash"));
-        assert_eq!(errexit.path, "scripts/x.sh");
+        assert_eq!(errexit.path.as_deref(), Some("scripts/x.sh"));
+
+        // Path-qualified scripts named like interpreters fall back to a bare
+        // script invocation (`scripts/R`), not an interpreter with no script.
+        let bare_r = script_invocation("scripts/R --out out.txt").expect("bare R script");
+        assert_eq!(bare_r.interpreter, None);
+        assert_eq!(bare_r.path.as_deref(), Some("scripts/R"));
     }
 
     #[test]
@@ -1552,6 +1981,41 @@ script = "scripts/{sample}.sh"
         assert!(
             missing_script_files(&config, dir.path()).is_empty(),
             "dynamic/unsupported declarations must not hard-fail"
+        );
+    }
+
+    #[test]
+    fn missing_script_files_handles_quoted_literal_paths() {
+        // Secondary review #1623: static resolution now uses the same
+        // shell-aware tokenizer as the executor, so quoted literal paths
+        // (spaces, parentheses) are checked/pinned by the executed path.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+        std::fs::write(dir.path().join("scripts/my task.sh"), "echo ok\n").unwrap();
+        std::fs::write(dir.path().join("scripts/a(1).py"), "print('ok')\n").unwrap();
+        let toml = wf(r#"[[rules]]
+name = "quoted_missing"
+output = ["a.txt"]
+script = "\"scripts/missing task.sh\" --arg"
+
+[[rules]]
+name = "quoted_present"
+output = ["b.txt"]
+script = "\"scripts/my task.sh\" --arg"
+
+[[rules]]
+name = "quoted_paren"
+output = ["c.txt"]
+script = "python3 -X utf8 \"scripts/a(1).py\" --arg"
+"#);
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        let missing = missing_script_files(&config, dir.path());
+        assert_eq!(
+            missing,
+            vec![(
+                "quoted_missing".to_string(),
+                "scripts/missing task.sh".to_string()
+            )]
         );
     }
 

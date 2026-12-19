@@ -1209,29 +1209,45 @@ the remaining tokens (and the interpreter itself) are the command
 prefix/arguments. The file is part of the rule's identity: the
 engine fingerprints its **content** as well as its path, so an in-place
 edit re-executes the rule on the next run, and the workflow lock pins the
-same digest (`LOCK-008` on drift). For these static checks, a token carrying
-shell syntax (`$PWD/…`, `~/…`, quotes, wildcards) or a form with no
-identifiable script file (`python -m module`) is dynamic: it gets no content
-tag, no lock pin, and no existence error. Wildcard/config expansion runs before a run
+same digest (`LOCK-008` on drift). For these static checks, shell-expanded
+tokens (`$PWD/…`, `~/…`, `$VAR`, backticks, unquoted wildcards/operators),
+engine placeholders still present, and forms with no identifiable script file
+(`python -m module`, inline code) are dynamic: they get no content tag, no
+lock pin, and no existence error. A shell-quoted or backslash-escaped literal
+path (spaces, parentheses, and other punctuation inside one shell word) is
+static and is checked/pinned like any other path — the same token the executor
+anchors. (`$`, backticks, and engine `{...}` placeholders are conservatively
+dynamic even inside quotes.) Wildcard/config expansion runs before a run
 fingerprints the rule, so expanded per-instance script files are
-content-checked; the as-authored wildcard declaration seen by
-`validate`/`lint` and the lock is not statically resolvable. A static path
-that does not exist is a plan-time error (`validate` E025, lint W045).
+content-checked; the as-authored
+wildcard declaration seen by `validate`/`lint` and the lock is not statically
+resolvable. A static path that does not exist is a plan-time error (`validate`
+E025, lint W045).
 
 At execution an interpreter-led declaration runs as written: the declared
 interpreter prefix — or the explicit `interpreter` override, which replaces
-the declared interpreter token — invokes the script file, only the script-path
-token is anchored to the workflow directory when `--workdir` differs (a
-shell-quoted script path is anchored as one shell word), and every
-remaining token is passed through as arguments. The interpreter token and arguments are never
-treated as the script path or prefixed with the workflow root. A bare script
-path keeps the detection order below and prepends the resolved interpreter. A
-form with no identifiable script file (`python -m module`, inline
-`bash -c 'inline'`) runs as the declared shell command without script
-anchoring; no existence error, content tag, or lock pin applies to it.
-A relative glob in a bare script path is prefixed so the shell expands it
-under the workflow root; shell-expanded tokens (`$PWD/…`, `~/…`, `$VAR`) stay
-for the shell to resolve and are not anchored.
+the declared interpreter token even when no script file is identifiable
+(`python -m module`, a dynamic path, inline code) — invokes the script file,
+only the script-path token is anchored to the workflow directory when
+`--workdir` differs (a shell-quoted script path is anchored as one shell
+word), and every remaining token is passed through as arguments. The
+interpreter token and arguments are never treated as the script path or
+prefixed with the workflow root. Flags that take a separate value
+(`python -X utf8`, `python -W ignore`, `bash -o pipefail`, `perl -I lib`,
+`Rscript --encoding UTF-8`, `bash --rcfile file`, `env -u NAME`) are consumed
+with their values and never mistaken for the script path; inline code or
+module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) are
+never treated as script files. A path-qualified first token that shares an
+interpreter basename (`scripts/R`, `scripts/env`, `scripts/bash`) is a bare
+script path unless its path looks like an interpreter location (a `bin`/`shims`
+component or an `/opt` path), so its path-like arguments are not
+mistaken for script files. A bare script path keeps the detection
+order below and prepends the resolved interpreter. A form with no identifiable
+script file runs as the declared shell command without script anchoring; no
+existence error, content tag, or lock pin applies to it. A relative glob in a
+bare script path is prefixed so the shell expands it under the workflow root;
+shell-expanded tokens (`$PWD/…`, `~/…`, `$VAR`) stay for the shell to resolve
+and are not anchored.
 
 **Interpreter Detection Order:**
 

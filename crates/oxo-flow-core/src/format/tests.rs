@@ -4054,14 +4054,14 @@ fn lint_w045_requires_a_base_dir_and_skips_placeholders() {
 
 #[test]
 fn lint_w045_skips_dynamic_and_scratch_declarations() {
-    // Review findings: a shell-expanded token ($PWD/…, ~/…, quotes) is
-    // resolved by the shell, and a scratch rule's script anchors to the
-    // run workdir — neither may be hard-checked from the workflow dir.
+    // Review findings: a shell-expanded token ($PWD/…, ~/…) is resolved
+    // by the shell, and a scratch rule's script anchors to the run workdir
+    // — neither may be hard-checked from the workflow dir. (A quoted literal
+    // path is static and is checked like any other path.)
     let dir = tempfile::tempdir().unwrap();
     for script in [
         "$PWD/scripts/gen.sh",
         "~/scripts/gen.sh",
-        "\"scripts/gen.sh\"",
         "python $PWD/scripts/gen.py",
         "python -m missing_module",
     ] {
@@ -4076,6 +4076,23 @@ fn lint_w045_skips_dynamic_and_scratch_declarations() {
             "dynamic/unsupported script '{script}' must not raise W045"
         );
     }
+
+    let quoted = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "gen"
+        output = ["out.txt"]
+        script = '"scripts/missing gen.sh"'
+    "#;
+    let config = WorkflowConfig::parse(quoted).unwrap();
+    let quoted_diagnostics = lint_format(&config, Some(dir.path()));
+    let w045 = quoted_diagnostics
+        .iter()
+        .find(|d| d.code == "W045")
+        .expect("quoted literal script path must be checked");
+    assert!(w045.message.contains("scripts/missing gen.sh"), "{w045:?}");
 
     let scratch = r#"
         [workflow]

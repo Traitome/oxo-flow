@@ -556,6 +556,16 @@ fn interpreter_led_script_runs_with_a_custom_workdir() {
         "#!/bin/sh\necho \"bash ran $1\" > \"$1\"\n",
     )
     .unwrap();
+    fs::write(
+        repo.join("scripts/a(1).py"),
+        "#!/bin/sh\necho \"quoted ran $1\" > \"$1\"\n",
+    )
+    .unwrap();
+    let bare_r = repo.join("scripts/R");
+    fs::write(&bare_r, "#!/bin/sh\necho \"native ran $1\" > \"$1\"\n").unwrap();
+    let mut r_mode = fs::metadata(&bare_r).unwrap().permissions();
+    r_mode.set_mode(0o755);
+    fs::set_permissions(&bare_r, r_mode).unwrap();
     let fake_python = repo.join("bin/python");
     fs::write(&fake_python, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
     let mut mode = fs::metadata(&fake_python).unwrap().permissions();
@@ -579,6 +589,16 @@ script = "python scripts/gen.py filter {output[0]} > {log} 2>&1"
 name = "helper"
 output = ["helper.txt"]
 script = "bash scripts/helper.sh {output[0]}"
+
+[[rules]]
+name = "quoted"
+output = ["quoted.txt"]
+script = "python \"scripts/a(1).py\" {output[0]}"
+
+[[rules]]
+name = "native"
+output = ["native/out.txt"]
+script = "scripts/R {output[0]}"
 "#,
     )
     .unwrap();
@@ -631,6 +651,18 @@ script = "bash scripts/helper.sh {output[0]}"
         fs::read_to_string(work.join("helper.txt")).unwrap(),
         "bash ran helper.txt\n",
         "a real shell interpreter-led declaration must run too: {}",
+        stderr(&run1)
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("quoted.txt")).unwrap(),
+        "quoted ran quoted.txt\n",
+        "quoted literal script paths must anchor as one shell word: {}",
+        stderr(&run1)
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("native/out.txt")).unwrap(),
+        "native ran native/out.txt\n",
+        "a bare script named like an interpreter must anchor as a script path: {}",
         stderr(&run1)
     );
 }
