@@ -212,6 +212,22 @@ pub fn exclusive_outputs_by_producer(
 /// The executor spawns shells with that working directory, so readiness must
 /// judge existence from the same place or it predicts execution wrong.
 pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) -> ReadinessReport {
+    compute_readiness_with_probe(config, base_dir, |input| base_dir.join(input).exists())
+}
+
+/// Compute per-sample readiness with a caller-supplied existence probe for
+/// concrete external input paths.
+///
+/// [`compute_readiness`] is the plain `base_dir` view. Surfaces whose run
+/// uses a richer source view — for example a `--workdir` run whose source
+/// linking pass materializes workflow-repo files into the workdir (issue
+/// #1644) — pass a probe that answers for that whole view. `base_dir` stays
+/// the execution directory used to evaluate `when` conditions.
+pub fn compute_readiness_with_probe(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+    input_exists: impl Fn(&str) -> bool,
+) -> ReadinessReport {
     // Sample universe: group samples in workflow order, then pair
     // experiment/control names, deduplicated. Pairs without a control side
     // contribute only the experiment name.
@@ -314,7 +330,7 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             {
                 continue;
             }
-            if base_dir.join(&input).exists() {
+            if input_exists(input.as_str()) {
                 continue;
             }
             if let Some(name) = longest_matching_sample(&input, scoped) {
@@ -1123,5 +1139,57 @@ mod tests {
         "#;
         let report = readiness_for(shared, dir.path());
         assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
+    }
+    #[test]
+    fn source_view_probe_counts_inputs_outside_the_workdir() {
+        // Issue #1644: readiness judges external inputs through the caller's
+        // source-view probe. Inputs present only in the workflow repo (which
+        // a run's source-linking pass will materialize into the workdir) make
+        // a sample ready; a genuinely missing input keeps it waiting.
+        let repo = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let data = repo.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("S1_R1.fastq.gz"), b"x").unwrap();
+        std::fs::write(data.join("S1_R2.fastq.gz"), b"x").unwrap();
+        std::fs::write(data.join("S2_R1.fastq.gz"), b"x").unwrap();
+
+        let toml = r#"
+            [workflow]
+            name = "t"
+            version = "1.0.0"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1", "S2"]
+
+            [[rules]]
+            name = "qc"
+            input = ["data/{sample}_R1.fastq.gz", "data/{sample}_R2.fastq.gz"]
+            output = ["results/{sample}.qc.txt"]
+            shell = "cat {input} > {output}"
+        "#;
+        let mut config = WorkflowConfig::parse(toml).expect("parse workflow");
+        config.apply_defaults();
+        config.expand_wildcards().expect("expand wildcards");
+
+        // Plain workdir view: nothing is on disk there yet.
+        let plain = compute_readiness(&config, work.path());
+        assert!(plain.ready.is_empty(), "{plain:#?}");
+        assert_eq!(plain.waiting.len(), 2);
+
+        // Run source view: workdir plus the workflow repo it will link from.
+        let source_view = compute_readiness_with_probe(&config, work.path(), |input| {
+            work.path().join(input).exists() || repo.path().join(input).is_file()
+        });
+        assert_eq!(source_view.total, 2);
+        assert_eq!(source_view.ready.len(), 1, "{source_view:#?}");
+        assert_eq!(source_view.ready[0].name, "S1");
+        assert_eq!(source_view.waiting.len(), 1);
+        assert_eq!(source_view.waiting[0].name, "S2");
+        assert_eq!(
+            source_view.waiting[0].missing,
+            vec!["data/S2_R2.fastq.gz".to_string()]
+        );
     }
 }

@@ -93,6 +93,77 @@ const SIDECAR_SUFFIXES: &[&str] = &[
     ".sa", ".mmi",
 ];
 
+/// Whether the #837 workdir source-linking pass applies to a
+/// workflow-directory / workdir pair.
+enum SourceLinkingMode {
+    Active,
+    SingleDirectory,
+    WorkdirInsideRepo,
+}
+
+fn source_linking_mode(workflow_dir: &Path, workdir: &Path) -> SourceLinkingMode {
+    // Canonicalize so e.g. `/link/to/repo` vs `/real/repo` still compare equal.
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if canon(workflow_dir) == canon(workdir) {
+        return SourceLinkingMode::SingleDirectory;
+    }
+    // A workdir NESTED inside the repo (example directories, docs) would
+    // sprout symlinks inside the git tree — leave those runs alone.
+    if workdir.starts_with(workflow_dir) {
+        return SourceLinkingMode::WorkdirInsideRepo;
+    }
+    SourceLinkingMode::Active
+}
+
+/// The workflow directory whose repository files a run will materialize into
+/// `workdir` as symlinks, or `None` when relative paths already resolve
+/// directly (single-directory mode) or linking is skipped because `workdir`
+/// lives inside the workflow repository (#837).
+///
+/// Shared by sample readiness (issue #1644) and [`link_workflow_sources`] so
+/// `--samples ready` judges external inputs against the same source view the
+/// run will execute with.
+pub(crate) fn linked_source_dir<'a>(workflow_dir: &'a Path, workdir: &Path) -> Option<&'a Path> {
+    match source_linking_mode(workflow_dir, workdir) {
+        SourceLinkingMode::Active => Some(workflow_dir),
+        SourceLinkingMode::SingleDirectory | SourceLinkingMode::WorkdirInsideRepo => None,
+    }
+}
+
+/// Whether a concrete, config-expanded rule `input` is available to a run
+/// executing in `workdir`: it already exists there, or it is a workflow-repo
+/// file the #837 source-linking pass will materialize into the workdir as a
+/// symlink.
+///
+/// `linked_source_dir` is the result of [`linked_source_dir`] — `None` when
+/// the run resolves paths directly or skips linking. Readiness (issue #1644)
+/// uses this shared source view so `--samples ready` agrees with the run: the
+/// workdir copy always wins, a repo file counts only when linking is active,
+/// and a workdir symlink `link_one` would leave alone (dangling or aimed
+/// elsewhere) does not make an otherwise missing input present.
+pub(crate) fn input_available(
+    input: &str,
+    workdir: &Path,
+    linked_source_dir: Option<&Path>,
+) -> bool {
+    let workdir_path = workdir.join(input);
+    if workdir_path.exists() {
+        return true;
+    }
+    let Some(source_dir) = linked_source_dir else {
+        return false;
+    };
+    // Same repo-side resolution the linking pass uses to collect candidates
+    // (`source_link_candidates`): a plain path must be a regular file, and a
+    // glob resolves to its existing matches.
+    if resolve_pattern_files(input, source_dir).is_empty() {
+        return false;
+    }
+    // `link_one` leaves a workdir symlink alone when it does not resolve to
+    // the repo file: operator state is never silently replaced.
+    !std::fs::symlink_metadata(&workdir_path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
 /// Link every workflow-repo file that rules in `order` reference (declared
 /// inputs without a producer + interpreter script paths + tool-convention
 /// index sidecars) into `workdir` as symlinks. Returns an empty report for
@@ -107,19 +178,18 @@ pub(crate) fn link_workflow_sources(
     wildcard_values: &HashMap<String, String>,
 ) -> SourceLinkReport {
     let mut report = SourceLinkReport::default();
-    // Canonicalize so e.g. `/link/to/repo` vs `/real/repo` still compare equal.
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    if canon(workflow_dir) == canon(workdir) {
-        return report; // single-directory mode: paths already resolve to the repo
-    }
-    // A workdir NESTED inside the repo (example directories, docs) would
-    // sprout symlinks inside the git tree — leave those runs alone.
-    if workdir.starts_with(workflow_dir) {
-        report.skipped_note = Some(format!(
-            "workdir {} is inside the workflow repo; source linking skipped",
-            workdir.display()
-        ));
-        return report;
+    match source_linking_mode(workflow_dir, workdir) {
+        SourceLinkingMode::SingleDirectory => {
+            return report; // single-directory mode: paths already resolve to the repo
+        }
+        SourceLinkingMode::WorkdirInsideRepo => {
+            report.skipped_note = Some(format!(
+                "workdir {} is inside the workflow repo; source linking skipped",
+                workdir.display()
+            ));
+            return report;
+        }
+        SourceLinkingMode::Active => {}
     }
 
     // Outputs the [[references]] machinery creates during the run — not
@@ -702,5 +772,54 @@ shell = "true"
         assert!(!is_path_like_token("KEY=value"));
         assert!(!is_path_like_token(".oxo-flow/state.json"));
         assert!(!is_path_like_token("python"));
+    }
+
+    #[test]
+    fn linked_source_dir_matches_the_linking_gate() {
+        let repo = tempfile::tempdir().unwrap();
+        let wd = tempfile::tempdir().unwrap();
+        assert_eq!(linked_source_dir(repo.path(), wd.path()), Some(repo.path()));
+        // Single-directory mode and a workdir inside the repo skip linking.
+        assert_eq!(linked_source_dir(repo.path(), repo.path()), None);
+        let nested = repo.path().join("scratch");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(linked_source_dir(repo.path(), &nested), None);
+    }
+
+    #[test]
+    fn input_available_models_the_run_source_view() {
+        let repo = tempfile::tempdir().unwrap();
+        let wd = tempfile::tempdir().unwrap();
+        write(&repo.path().join("data/S1.fq"), "reads\n");
+        let linked = linked_source_dir(repo.path(), wd.path());
+
+        // Present in the workflow repo and linking is active: available.
+        assert!(input_available("data/S1.fq", wd.path(), linked));
+        // No fallback when linking is inactive (single-directory / nested).
+        assert!(!input_available("data/S1.fq", wd.path(), None));
+        // Absent from both views: genuinely unavailable.
+        assert!(!input_available("data/S2.fq", wd.path(), linked));
+
+        // Workdir copy always wins, even with linking inactive.
+        write(&wd.path().join("data/S1.fq"), "local\n");
+        assert!(input_available("data/S1.fq", wd.path(), None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn input_available_ignores_dangling_workdir_symlink_like_link_one() {
+        let repo = tempfile::tempdir().unwrap();
+        let wd = tempfile::tempdir().unwrap();
+        write(&repo.path().join("data/S1.fq"), "reads\n");
+        std::fs::create_dir_all(wd.path().join("data")).unwrap();
+        // link_one leaves a dangling workdir symlink alone, so the run still
+        // cannot read the repo file through it — readiness must not either.
+        std::os::unix::fs::symlink(
+            wd.path().join("data/missing-target"),
+            wd.path().join("data/S1.fq"),
+        )
+        .unwrap();
+        let linked = linked_source_dir(repo.path(), wd.path());
+        assert!(!input_available("data/S1.fq", wd.path(), linked));
     }
 }

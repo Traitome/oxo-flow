@@ -7,17 +7,36 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::config::{SampleGroup, WorkflowConfig};
 use oxo_flow_core::readiness::ReadinessReport;
+use std::path::Path;
+
+/// Compute sample readiness over the source view a run uses (issue #1644):
+/// the run workdir plus, when the #837 workdir source-linking pass applies,
+/// workflow-repo files the run will materialize into it. Shared by `run` and
+/// `dry-run` so their readiness (and `--samples ready`) never disagree.
+pub(crate) fn compute_run_readiness(
+    config: &WorkflowConfig,
+    workdir: &Path,
+    linked_source_dir: Option<&Path>,
+) -> ReadinessReport {
+    oxo_flow_core::readiness::compute_readiness_with_probe(config, workdir, |input| {
+        crate::commands::workdir_sources::input_available(input, workdir, linked_source_dir)
+    })
+}
 
 /// Replace a `ready` spec (issue #63) with the names of samples whose entry
 /// inputs are complete.
 ///
 /// Readiness is computed on a scratch clone (expanded) so the real config
-/// stays pre-expansion for `filter_samples`. Returns the resolved specs and,
-/// when `ready` was requested, the full cohort readiness report.
+/// stays pre-expansion for `filter_samples`, against the run's source view:
+/// `base_dir` plus `linked_source_dir` when workdir source linking (#837)
+/// will materialize workflow-repo files there (issue #1644). Returns the
+/// resolved specs and, when `ready` was requested, the full cohort readiness
+/// report.
 pub(crate) fn resolve_ready_spec(
     config: &WorkflowConfig,
     specs: &[String],
-    base_dir: &std::path::Path,
+    base_dir: &Path,
+    linked_source_dir: Option<&Path>,
 ) -> Result<(Vec<String>, Option<ReadinessReport>)> {
     let mut resolved: Vec<String> = Vec::new();
     let mut report: Option<ReadinessReport> = None;
@@ -34,9 +53,7 @@ pub(crate) fn resolve_ready_spec(
                     scratch
                         .expand_wildcards()
                         .context("failed to expand wildcard rules")?;
-                    report = Some(oxo_flow_core::readiness::compute_readiness(
-                        &scratch, base_dir,
-                    ));
+                    report = Some(compute_run_readiness(&scratch, base_dir, linked_source_dir));
                 }
                 let ready_names: Vec<String> = report
                     .as_ref()
@@ -61,12 +78,15 @@ pub(crate) fn resolve_ready_spec(
 /// `bail_on_empty` distinguishes `run` (an empty selection must abort) from
 /// `dry-run` with `ready` (an empty selection is a reportable fact — the
 /// readiness section explains why nothing is runnable). Static specs always
-/// bail on empty selection, preserving #60 behavior.
+/// bail on empty selection, preserving #60 behavior. `linked_source_dir`
+/// extends the readiness source view as described on [`resolve_ready_spec`]
+/// (issue #1644); `base_dir` remains the workdir and sheet-resolution base.
 pub(crate) fn apply_samples_filter(
     config: &mut WorkflowConfig,
     specs: &[String],
     bail_on_empty: bool,
-    base_dir: &std::path::Path,
+    base_dir: &Path,
+    linked_source_dir: Option<&Path>,
 ) -> Result<Option<ReadinessReport>> {
     // Split specs, applying sheet operations IN ORDER (a later `@path`
     // resets earlier `+@path` appends):
@@ -186,7 +206,8 @@ pub(crate) fn apply_samples_filter(
         filter_specs = pure_filter_specs;
     }
 
-    let (resolved, report) = resolve_ready_spec(config, &filter_specs, base_dir)?;
+    let (resolved, report) =
+        resolve_ready_spec(config, &filter_specs, base_dir, linked_source_dir)?;
     let pairs_before = config.pairs.len();
     let (kept, unknown) = config.filter_samples(&resolved)?;
     let pairs_dropped = pairs_before - config.pairs.len();
@@ -312,7 +333,8 @@ mod tests {
 
         let mut config = config_with_inline_samples();
         let spec = format!("@{}", path.display());
-        let result = apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."));
+        let result =
+            apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."), None);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_ok(), "override should succeed: {result:?}");
         assert_eq!(config.sample_groups.len(), 1);
@@ -330,7 +352,8 @@ mod tests {
 
         let mut config = config_with_inline_samples();
         let spec = format!("+@{}", path.display());
-        let result = apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."));
+        let result =
+            apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."), None);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_ok(), "append should succeed: {result:?}");
         // S1 from the workflow, S2 deduped, S3 appended.
@@ -349,7 +372,8 @@ mod tests {
 
         let mut config = config_with_inline_samples();
         let spec = format!("@{}", path.display());
-        let result = apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."));
+        let result =
+            apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."), None);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err(), "empty sheet must fail");
         assert!(format!("{result:?}").contains("no sample rows"));
@@ -364,7 +388,8 @@ mod tests {
 
         let mut config = config_with_inline_samples();
         let spec = format!("@{}", path.display());
-        let result = apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."));
+        let result =
+            apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."), None);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err(), "empty rows must fail");
         assert!(format!("{result:?}").contains("produced no samples"));
@@ -393,7 +418,8 @@ mod tests {
         )
         .unwrap();
         let spec = format!("+@{}", path.display());
-        let result = apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."));
+        let result =
+            apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."), None);
         let _ = std::fs::remove_file(&path);
         assert!(
             result.is_err(),
@@ -421,7 +447,8 @@ mod tests {
         )
         .unwrap();
         let spec = format!("+@{}", path.display());
-        let result = apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."));
+        let result =
+            apply_samples_filter(&mut config, &[spec], true, std::path::Path::new("."), None);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_ok(), "non-empty append must succeed: {result:?}");
     }
@@ -448,6 +475,7 @@ mod tests {
             &["SRR1,SRR2".to_string()],
             true,
             std::path::Path::new("."),
+            None,
         );
         assert!(result.is_ok(), "name declaration: {result:?}");
         assert_eq!(config.sample_groups.len(), 1);
@@ -467,6 +495,7 @@ mod tests {
             &["S1".to_string()],
             true,
             std::path::Path::new("."),
+            None,
         );
         assert!(result.is_ok(), "known name filter: {result:?}");
         assert_eq!(config.sample_groups[0].samples, vec!["S1".to_string()]);
@@ -478,6 +507,7 @@ mod tests {
             &["S99".to_string()],
             true,
             std::path::Path::new("."),
+            None,
         );
         assert!(result.is_err(), "unknown name must fail: {result:?}");
     }
@@ -493,12 +523,59 @@ mod tests {
         std::fs::write(base.join("sheet.tsv"), "name\tsamples\ncohort\tSRR1\n").unwrap();
 
         let mut config = config_with_inline_samples();
-        let result = apply_samples_filter(&mut config, &["@sheet.tsv".to_string()], true, &base);
+        let result =
+            apply_samples_filter(&mut config, &["@sheet.tsv".to_string()], true, &base, None);
         let _ = std::fs::remove_dir_all(&base);
         assert!(
             result.is_ok(),
             "sheet must resolve under base_dir, not the CWD: {result:?}"
         );
         assert_eq!(config.sample_groups[0].samples, vec!["SRR1".to_string()]);
+    }
+
+    #[test]
+    fn ready_spec_uses_the_run_source_view_for_linked_repo_inputs() {
+        // Issue #1644: in two-directory mode a fresh workdir has no inputs yet,
+        // but the run's #837 source-linking pass will materialize the workflow
+        // repo's files there. `ready` must judge against that source view.
+        let repo = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join("raw")).unwrap();
+        std::fs::write(repo.path().join("raw/S1.fq"), "reads\n").unwrap();
+        let mut config = WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "ready-view"
+            version = "1.0.0"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1", "S2"]
+
+            [[rules]]
+            name = "analyze"
+            input = ["raw/{sample}.fq"]
+            output = ["out/{sample}.txt"]
+            shell = "cat {input} > {output}"
+            "#,
+        )
+        .unwrap();
+        let linked = crate::commands::workdir_sources::linked_source_dir(repo.path(), work.path());
+        let report = apply_samples_filter(
+            &mut config,
+            &["ready".to_string()],
+            true,
+            work.path(),
+            linked,
+        )
+        .expect("ready filter")
+        .expect("readiness report");
+        assert_eq!(report.total, 2);
+        assert_eq!(report.ready.len(), 1);
+        assert_eq!(report.ready[0].name, "S1");
+        assert_eq!(report.waiting.len(), 1);
+        assert_eq!(report.waiting[0].name, "S2");
+        assert_eq!(report.waiting[0].missing, vec!["raw/S2.fq".to_string()]);
+        assert_eq!(config.sample_groups[0].samples, vec!["S1".to_string()]);
     }
 }

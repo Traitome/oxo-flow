@@ -357,7 +357,10 @@ files so they stay valid from the execution cwd:
   (with a notice); a copy that *differs* is kept for the run and warned
   about (it may be a deliberate override). Repo paths a shell command
   mentions but no rule declares are reported as a note — declaring such a
-  path as a rule input links it automatically.
+  path as a rule input links it automatically. Sample readiness
+  (`--samples ready` and dry-run's readiness report) judges external inputs
+  against this same source view — the workdir plus repo files that will be
+  linked — so a fresh `--workdir` works without a separate hand-sync step.
 - **Tool index sidecars** (zero duplication): companion index files that
   tools auto-derive from a linked file's path by convention —
   `samtools faidx`/picard/GATK (`ref.fa.fai`, `ref.fa.dict`), bwa
@@ -1221,7 +1224,11 @@ read them during the run). Intermediate products are never
 checked (producing them is the DAG's job), and `optional = true` rules do
 not block readiness (the executor skips them when their inputs are absent).
 Relative paths resolve against the workflow file's directory (or
-`--workdir`) — the same place rules actually run from.
+`--workdir`) — the same place rules actually run from. When `--workdir`
+differs from the workflow directory, an input the run's
+[workdir source linking](#custom-working-directory) will materialize from
+the workflow repository counts as present, so `--samples ready` agrees with
+a plain `run` in that workdir (issue #1644).
 
 Semantics:
 

@@ -9505,6 +9505,204 @@ fn cli_run_samples_ready_zero_ready_errors() {
     );
 }
 
+/// Shared fixture for issue #1644: a workflow repo with per-sample inputs
+/// (`data/{sample}_R1/_R2.fastq.gz`) and a FRESH workdir elsewhere. S1 has
+/// both reads; S2 is missing R2 (genuinely waiting in the repo too).
+fn write_samples_ready_repo(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("data")).unwrap();
+    fs::write(repo.join("data/S1_R1.fastq.gz"), b"S1R1").unwrap();
+    fs::write(repo.join("data/S1_R2.fastq.gz"), b"S1R2").unwrap();
+    fs::write(repo.join("data/S2_R1.fastq.gz"), b"S2R1").unwrap();
+    // data/S2_R2.fastq.gz deliberately absent — S2 stays waiting.
+    let wf = repo.join("ready.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"ready-workdir\"\nversion = \"1.0.0\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\", \"S2\"]\n\n\
+         [[rules]]\nname = \"qc\"\n\
+         input = [\"data/{sample}_R1.fastq.gz\", \"data/{sample}_R2.fastq.gz\"]\n\
+         output = [\"results/{sample}.qc.txt\"]\n\
+         shell = \"cat {input} > {output}\"\n",
+    )
+    .unwrap();
+    let workdir = dir.join("fresh-work");
+    fs::create_dir(&workdir).unwrap();
+    (wf, workdir)
+}
+
+/// Issue #1644: `run --samples ready --workdir <fresh-dir>` must judge
+/// readiness against the run's source view — the workdir plus workflow-repo
+/// files the #837 source-linking pass will materialize there — instead of
+/// reporting every sample unready before linking runs.
+#[test]
+fn cli_run_samples_ready_fresh_workdir_counts_linked_repo_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let (wf, workdir) = write_samples_ready_repo(dir.path());
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "run must succeed for the ready sample:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("Sample readiness: 1/2 complete, 1 waiting"),
+        "readiness must use the linked source view, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("S2 (missing: data/S2_R2.fastq.gz)"),
+        "genuinely missing input must still be reported waiting, got:\n{stderr}"
+    );
+    assert!(
+        workdir.join("results/S1.qc.txt").is_file(),
+        "S1 must have executed in the fresh workdir"
+    );
+    assert!(
+        !workdir.join("results/S2.qc.txt").exists(),
+        "waiting S2 must not execute"
+    );
+    // The inputs were linked into the workdir — the source view readiness
+    // just predicted — and the rule read them through those links.
+    for linked in ["data/S1_R1.fastq.gz", "data/S1_R2.fastq.gz"] {
+        let meta = fs::symlink_metadata(workdir.join(linked))
+            .unwrap_or_else(|e| panic!("{linked} not materialized: {e}"));
+        assert!(meta.file_type().is_symlink(), "{linked} must be a symlink");
+    }
+    let produced = fs::read_to_string(workdir.join("results/S1.qc.txt")).unwrap();
+    assert!(
+        produced.contains("S1R1") && produced.contains("S1R2"),
+        "rule must read linked repo inputs, got {produced:?}"
+    );
+}
+
+/// Issue #1644: a genuinely missing input stays missing even with the
+/// workflow-repo source view — a fresh workdir must still abort with zero
+/// ready samples and must not link or execute anything.
+#[test]
+fn cli_run_samples_ready_fresh_workdir_missing_source_still_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(repo.join("data")).unwrap();
+    fs::write(repo.join("data/S1_R1.fastq.gz"), b"S1R1").unwrap();
+    // S1_R2 is absent from the repo as well — S1 is genuinely not ready.
+    let wf = repo.join("missing.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"ready-missing\"\nversion = \"1.0.0\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\n\
+         [[rules]]\nname = \"qc\"\n\
+         input = [\"data/{sample}_R1.fastq.gz\", \"data/{sample}_R2.fastq.gz\"]\n\
+         output = [\"results/{sample}.qc.txt\"]\n\
+         shell = \"cat {input} > {output}\"\n",
+    )
+    .unwrap();
+    let workdir = dir.path().join("fresh-work");
+    fs::create_dir(&workdir).unwrap();
+
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!run.status.success(), "zero ready samples must abort");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("0 of 1 samples have complete inputs"),
+        "expected actionable error, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("waiting: S1"),
+        "error must name the waiting sample, got:\n{stderr}"
+    );
+    assert!(
+        !workdir.join("data/S1_R1.fastq.gz").exists(),
+        "an unready cohort must not link sources"
+    );
+    assert!(
+        !workdir.join("results/S1.qc.txt").exists(),
+        "an unready cohort must not execute"
+    );
+}
+
+/// Issue #1644: dry-run's readiness (with and without `--samples ready`)
+/// uses the same source view as run, so previewing a fresh workdir agrees
+/// with the run that follows it — and stays read-only (no links, no outputs).
+#[test]
+fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let (wf, workdir) = write_samples_ready_repo(dir.path());
+
+    let ready = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ready.status.success(),
+        "dry-run --samples ready:\n{}",
+        String::from_utf8_lossy(&ready.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&ready.stdout).expect("dry-run stdout must be pure JSON");
+    assert_eq!(parsed["samples"]["total"], 2);
+    assert_eq!(parsed["samples"]["ready"], 1, "{parsed}");
+    assert_eq!(parsed["samples"]["ready_names"], serde_json::json!(["S1"]));
+    assert_eq!(parsed["samples"]["waiting"][0]["name"], "S2");
+    assert_eq!(
+        parsed["samples"]["waiting"][0]["missing"],
+        serde_json::json!(["data/S2_R2.fastq.gz"])
+    );
+
+    // Plain dry-run (no --samples) prints the same source-view readiness.
+    let plain = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        plain.status.success(),
+        "plain dry-run:\n{}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&plain.stdout).expect("dry-run stdout must be pure JSON");
+    assert_eq!(parsed["samples"]["ready"], 1, "{parsed}");
+    assert_eq!(parsed["samples"]["ready_names"], serde_json::json!(["S1"]));
+
+    // dry-run never mutates the fresh workdir.
+    assert!(!workdir.join("data/S1_R1.fastq.gz").exists());
+    assert!(!workdir.join("results/S1.qc.txt").exists());
+}
+
 // ─── Deep checks (test --deep, issue #64) ────────────────────────────────
 
 /// E-clean workflow skeleton: valid name/version, described rules, concrete

@@ -219,12 +219,21 @@ pub(crate) fn prepare_config(
     // ── Filter to a sample subset (--samples @path / first:N / names / ready) ────
     // Runs after CLI overrides so `ready` resolution sees the final config
     // values in `{config.x}` paths (issue #63).
+    // Readiness must judge external inputs against the run's source view
+    // (issue #1644): the workdir plus the workflow-repo files the #837
+    // source-linking pass will materialize there later in the run. Share the
+    // linking pass's activation gate instead of reordering linking ahead of
+    // planning (which needs the filtered, expanded DAG).
+    let readiness_base_dir = workdir.unwrap_or(workdir_default);
+    let readiness_linked_source_dir =
+        crate::commands::workdir_sources::linked_source_dir(workflow_dir, readiness_base_dir);
     if !samples_filter.is_empty()
         && let Some(readiness) = samples::apply_samples_filter(
             config,
             samples_filter,
             true,
-            workdir.unwrap_or(workdir_default),
+            readiness_base_dir,
+            readiness_linked_source_dir,
         )?
     {
         samples::print_readiness_section(&readiness);

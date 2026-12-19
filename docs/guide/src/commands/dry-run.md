@@ -153,9 +153,13 @@ Rules are judged per sample:
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
 - Missing files that belong to no specific sample (shared references) are
   reported as workflow-level inputs that block every sample.
-- Relative paths resolve against the workflow file's directory — the same
-  place rules run from — so the report is accurate even when you invoke
-  `dry-run` from another directory.
+- Relative paths resolve against the workflow file's directory, or
+  `--workdir` when given — the same place rules run from — so the report is
+  accurate even when you invoke `dry-run` from another directory. When
+  `--workdir` differs from the workflow directory, workflow-repo inputs the
+  run will materialize there through [workdir source
+  linking](run.md#custom-working-directory) count as present, so preview
+  and run agree on readiness (issue #1644).
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command

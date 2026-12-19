@@ -109,6 +109,20 @@ async fn dry_run_command_inner(
     // directory — the same base the executor uses for run (issue #68).
     let base_dir = workdir.as_deref().unwrap_or(&workflow_dir);
 
+    // Issue #1644: readiness (and `--samples ready`) must judge external
+    // inputs against the same source view a `run` in this workdir uses.
+    // Normalize the workflow directory exactly as `resolve_run_setup` does
+    // and pass the same raw-or-default workdir form `link_workflow_sources`
+    // receives, so the #837 activation gate (workdir source linking) agrees;
+    // it is `None` in single-directory mode or when the workdir sits inside
+    // the workflow repo, where a run would not link.
+    let readiness_workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(&workflow))?);
+    let readiness_workdir = workdir.as_deref().unwrap_or(&readiness_workflow_dir);
+    let linked_source_dir = crate::commands::workdir_sources::linked_source_dir(
+        &readiness_workflow_dir,
+        readiness_workdir,
+    );
+
     // Issue #751: same discovery fallback as run — bundle extractions live
     // under the temp dir, and --workdir may hold the data. The fallback is
     // a no-op unless the two roots differ.
@@ -147,7 +161,13 @@ async fn dry_run_command_inner(
     // the full cohort so the readiness section stays informative even when
     // the listing is filtered (issue #63).
     let ready_report = if !samples_filter.is_empty() {
-        samples::apply_samples_filter(&mut config, &samples_filter, false, base_dir)?
+        samples::apply_samples_filter(
+            &mut config,
+            &samples_filter,
+            false,
+            base_dir,
+            linked_source_dir,
+        )?
     } else {
         None
     };
@@ -627,8 +647,10 @@ async fn dry_run_command_inner(
     // (possibly filtered) expanded config.
     let readiness_report = match ready_report {
         Some(report) => Some(report),
-        None => Some(oxo_flow_core::readiness::compute_readiness(
-            &config, base_dir,
+        None => Some(samples::compute_run_readiness(
+            &config,
+            base_dir,
+            linked_source_dir,
         )),
     };
     if let Some(report) = &readiness_report {
