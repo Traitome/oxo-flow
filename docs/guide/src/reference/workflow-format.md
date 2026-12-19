@@ -2089,6 +2089,31 @@ When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
 executing a doomed shell command on missing files.
 
+A skipped optional rule is **not** a failure when nothing required depends on
+it: the run succeeds and counts the rule as skipped. However, if a **required**
+(`required = true`, the default) non-optional dependent is blocked because an
+optional upstream rule was skipped for missing inputs — directly or
+transitively through an intermediate blocked rule, including one marked
+`required = false` — the run fails instead of reporting `completed` with the
+dependent's declared output missing. The exit code is non-zero, `--json`
+reports `status: "failed"` with each blocked required rule in `results.failed`
+(and `results.blocked`), and the failure summary names the blocked rule
+together with the skipped optional upstream and its skip reason. The blocked
+rules are persisted as failed in the checkpoint so `status` and `resume` see
+the incomplete state; a later run proceeds normally once an input satisfies
+the optional producer. To keep a dependent best-effort, declare
+`required = false` on it (the block is reported but the run exits 0 — note
+that a required rule downstream of that best-effort rule is still blocked and
+fails); make the dependent optional (or gate it with a `when` condition) so it
+evaluates its own inputs or is pruned; give an `optional = "any"` rule an
+unconditional fallback input so it still produces its output; or consume the
+optional output only when present.
+
+This skipped-optional skip/blocked accounting and required-failure verdict are
+a **local-executor** contract: `run --profile` (the cluster driver) does not
+run the local `optional_inputs_missing` gate, so cluster jobs follow the
+cluster scheduler's own status semantics instead.
+
 ### Logging and Benchmarking
 
 | Field | Type | Description |

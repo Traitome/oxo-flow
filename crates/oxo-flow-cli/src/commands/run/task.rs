@@ -36,7 +36,13 @@ pub(crate) struct TaskContext {
     pub sensitive_values: Vec<String>,
     pub failures: Arc<Mutex<Vec<(String, String)>>>,
     pub failed_rules_set: Arc<Mutex<HashSet<String>>>,
-    pub skipped_no_output: Arc<Mutex<HashSet<String>>>,
+    /// Rules skipped for absent optional inputs (or transitively blocked by
+    /// one) mapped to the start of the skip chain — the optional producer
+    /// whose missing inputs caused the rule to produce nothing. The value is
+    /// the rule's own name for a producer skipped with reason
+    /// `"optional inputs missing"`, and the originating optional producer
+    /// for a blocked dependent.
+    pub skipped_no_output: Arc<Mutex<HashMap<String, String>>>,
     pub success_count: Arc<AtomicUsize>,
     pub fail_count: Arc<AtomicUsize>,
     pub non_required_fail_count: Arc<AtomicUsize>,
@@ -495,9 +501,11 @@ pub(crate) async fn execute_rule_task(
                 if record.skip_reason.as_deref() == Some("optional inputs missing") {
                     // No outputs will exist — block non-optional
                     // dependents instead of letting them run into
-                    // a missing-file shell error (issue #200).
+                    // a missing-file shell error (issue #200). The map
+                    // value names the root optional producer so a blocked
+                    // required dependent's failure can say why (#1624).
                     let mut sno = ctx.skipped_no_output.lock().await;
-                    sno.insert(rule_name.clone());
+                    sno.insert(rule_name.clone(), rule_name.clone());
                 }
                 if record.skip_reason.as_deref() == Some("outputs up-to-date") {
                     // Up-to-date outputs are valid completions
