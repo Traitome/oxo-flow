@@ -1829,9 +1829,11 @@ that directory). The same directory matching governs the missing-source,
 readiness, validate, and lint checks: a directory input (`qc/`, an
 extensionless path, or a declared `{ path = ..., pattern = ... }` input)
 is satisfied when any rule declares an output under it, even before the
-directory exists in a fresh workdir. Wildcard-bearing inputs that name
-their placeholders differently from the producer still connect when the
-templates are identical apart from the wildcard names at the same positions
+directory exists in a fresh workdir. A directory input is satisfied by any
+upstream rule declaring an output under it; the consuming rule's own
+write-back outputs under its input directory do not satisfy it. Wildcard-bearing
+inputs that name their placeholders differently from the producer still
+connect when the templates are identical apart from the wildcard names at the same positions
 (`bqsr/{experiment}/{experiment}.bam` matches
 `bqsr/{sample}/{sample}.bam`) — every `{...}` placeholder is
 canonicalized to `{}` before the final comparison.

@@ -195,8 +195,11 @@ fn source_link_candidates(
     }
 
     for rule in &rules {
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         for pattern in rendered_input_patterns(rule, wildcard_values) {
-            if dag.producer_of(&pattern).is_some() || reference_outputs.contains(&pattern) {
+            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str()))
+                || reference_outputs.contains(&pattern)
+            {
                 continue; // generated intermediate, owned by the DAG
             }
             for file in resolve_pattern_files(&pattern, workflow_dir) {
@@ -209,7 +212,12 @@ fn source_link_candidates(
         // read-by-contract and already vetted by the D001 deep check.
         let shell = rendered_shell_text(rule, config);
         for token in interpreter_script_candidates(&shell) {
-            if dag.producer_of(&token).is_some() || reference_outputs.contains(&token) {
+            if dag.input_has_producer(
+                &token,
+                oxo_flow_core::dag::InputPathKind::Plain,
+                Some(rule.name.as_str()),
+            ) || reference_outputs.contains(&token)
+            {
                 continue;
             }
             for file in resolve_pattern_files(&token, workflow_dir) {
@@ -233,7 +241,11 @@ fn source_link_candidates(
             let candidate = format!("{rel}{suffix}");
             if linkable.contains(&candidate)
                 || sidecars.contains(&candidate)
-                || dag.producer_of(&candidate).is_some()
+                || dag.input_has_producer(
+                    &candidate,
+                    oxo_flow_core::dag::InputPathKind::Plain,
+                    None,
+                )
                 || reference_outputs.contains(&candidate)
             {
                 continue;
@@ -262,7 +274,11 @@ fn source_link_candidates(
             }
             if linkable.contains(token)
                 || reference_outputs.contains(token)
-                || dag.producer_of(token).is_some()
+                || dag.input_has_producer(
+                    token,
+                    oxo_flow_core::dag::InputPathKind::Plain,
+                    Some(rule.name.as_str()),
+                )
             {
                 continue;
             }
@@ -532,6 +548,49 @@ shell = "printf idx > notes/source.txt.fai"
         );
         assert_eq!(report.linked, vec!["notes/source.txt"], "{report:?}");
         assert!(report.sidecars.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn directory_input_produced_upstream_is_not_linked_as_repo_source() {
+        // Issue #1633 review: shared directory-aware producer lookup applies
+        // to source linking too. A directory input (`qc`) produced upstream
+        // is a generated intermediate, not a repo source file to link even
+        // when the repo happens to contain a file with that exact name.
+        let repo = tempfile::tempdir().unwrap();
+        write(&repo.path().join("qc"), "collision\n");
+        let wf = r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "prep"
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && touch qc/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc"]
+output = ["out.txt"]
+shell = "true"
+"#;
+        let config = parse(wf);
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let (linkable, sidecars, undeclared) = source_link_candidates(
+            &config,
+            &dag,
+            &order,
+            repo.path(),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(
+            !linkable.contains("qc"),
+            "directory input produced upstream must not be linked as a source: {linkable:?}"
+        );
+        assert!(sidecars.is_empty(), "{sidecars:?}");
+        assert!(undeclared.is_empty(), "{undeclared:?}");
     }
 
     #[test]

@@ -484,3 +484,87 @@ shell = "true"
 
     assert_missing_parity(dir.path(), "wf.oxoflow", &["missing_dir_1633/"], &[]);
 }
+
+#[test]
+fn declared_dir_input_filter_parity() {
+    // Issue #1633 review: declared `FilePatterns::Dir` inputs must agree
+    // across validate/dry-run/lint (W020)/run for matching, mismatched, and
+    // absent directories.
+    let dir = tempfile::tempdir().unwrap();
+    let matching = r#"
+[workflow]
+name = "declared-dir-matching"
+version = "0.1.0"
+
+[[rules]]
+name = "prep"
+output = ["data_declared_1633/a.txt"]
+shell = "mkdir -p data_declared_1633 && printf 'ok\n' > data_declared_1633/a.txt"
+
+[[rules]]
+name = "analyze"
+input = { path = "data_declared_1633", pattern = "*.txt" }
+output = ["summary.txt"]
+shell = "cat data_declared_1633/a.txt > summary.txt"
+"#;
+    std::fs::write(dir.path().join("match.oxoflow"), matching).unwrap();
+    let validate = json_stdout(dir.path(), &["validate", "--json", "match.oxoflow"]);
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "match.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "match.oxoflow"]);
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        Vec::<String>::new(),
+        "matching declared Dir filter must pass validate"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        Vec::<String>::new(),
+        "matching declared Dir filter must pass dry-run"
+    );
+    assert!(
+        w020_messages(&lint).is_empty(),
+        "matching declared Dir filter must not warn: {:?}",
+        w020_messages(&lint)
+    );
+
+    let mismatched = matching
+        .replace("declared-dir-matching", "declared-dir-mismatch")
+        .replace(r#"pattern = "*.txt""#, r#"pattern = "*.bam""#)
+        + r#"
+[[rules]]
+name = "absent"
+input = { path = "data_absent_1633", pattern = "*.txt" }
+output = ["absent.txt"]
+shell = "true"
+"#;
+    std::fs::write(dir.path().join("mismatch.oxoflow"), mismatched).unwrap();
+    assert_missing_parity(
+        dir.path(),
+        "mismatch.oxoflow",
+        &["data_absent_1633", "data_declared_1633"],
+        &[],
+    );
+}
+
+#[test]
+fn self_write_back_directory_input_is_missing_everywhere() {
+    // Issue #1633 review: a rule writing into its own input directory must
+    // not satisfy itself on any preview surface or in the run preflight.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "self-write-back"
+version = "0.1.0"
+
+[[rules]]
+name = "summary"
+input = ["qc_self_1633/"]
+output = ["qc_self_1633/report.txt"]
+shell = "mkdir -p qc_self_1633 && printf report > qc_self_1633/report.txt"
+"#,
+    )
+    .unwrap();
+    assert_missing_parity(dir.path(), "wf.oxoflow", &["qc_self_1633/"], &[]);
+}

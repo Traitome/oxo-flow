@@ -178,17 +178,17 @@ pub fn validate_pipeline(
         .iter()
         .map(|r| r.depends_on.len())
         .sum::<usize>();
-    // `{config.*}` resolves before matching (issue #467): a concrete input
-    // whose producer declares the same path through a config-routed output
-    // template must not surface as missing, and a config-routed input is
-    // existence-checked against its real path. Engine wildcards keep the
-    // skip. Same semantics as the CLI validate pass (quality.rs).
-    let produced: std::collections::HashSet<String> = config
-        .rules
-        .iter()
-        .flat_map(|r| r.output.iter())
-        .map(|p| oxo_flow_core::config::expand_config_vars_in_path(p, &config.config))
-        .collect();
+    // Expansion-domain-aware producer sets: the SAME machinery the CLI
+    // validate/readiness passes use (`expand_wildcards` +
+    // `readiness::produced_paths_by_template`). A concrete input produced by
+    // a fan-out or config-routed output template must not surface as missing;
+    // per-template sets also exclude the rule's own write-back outputs from
+    // directory satisfaction.
+    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(&config);
+    let produced: std::collections::HashSet<String> = produced_by_template
+        .as_ref()
+        .map(|by_template| by_template.values().flatten().cloned().collect())
+        .unwrap_or_default();
     let mut missing_inputs: Vec<String> = Vec::new();
     for rule in &config.rules {
         // A `when`-gated-off rule can never run in this configuration —
@@ -205,10 +205,18 @@ pub fn validate_pipeline(
             continue;
         }
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let own_outputs = produced_by_template
+            .as_ref()
+            .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = oxo_flow_core::config::expand_config_vars_in_path(input, &config.config);
             if expanded.contains('{')
-                || oxo_flow_core::dag::input_is_produced(&produced, &expanded, input_kind)
+                || oxo_flow_core::dag::input_is_produced_excluding(
+                    &produced,
+                    &expanded,
+                    input_kind,
+                    own_outputs,
+                )
             {
                 continue;
             }
@@ -942,6 +950,106 @@ shell = "cat qc_dir_web_1633/a.txt > summary.txt"
             resp.missing_inputs,
             vec!["qc_absent_web_1633/".to_string()],
             "a truly unproduced directory must still be reported"
+        );
+
+        // Self write-back outputs under the input directory do not satisfy it.
+        let self_write = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "summary"
+input = ["qc_self_web_1633/"]
+output = ["qc_self_web_1633/report.txt"]
+shell = "true"
+"#;
+        let resp = validate_pipeline(self_write, Some(dir.path())).unwrap();
+        assert_eq!(
+            resp.missing_inputs,
+            vec!["qc_self_web_1633/".to_string()],
+            "self write-back directory input must stay missing"
+        );
+
+        // Declared Dir filter mismatch follows the same missing path.
+        let declared_dir = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "prep"
+output = ["data_web_1633/a.txt"]
+shell = "true"
+
+[[rules]]
+name = "analyze"
+input = { path = "data_web_1633", pattern = "*.bam" }
+output = ["out.txt"]
+shell = "true"
+"#;
+        let resp = validate_pipeline(declared_dir, Some(dir.path())).unwrap();
+        assert_eq!(
+            resp.missing_inputs,
+            vec!["data_web_1633".to_string()],
+            "declared Dir filter mismatch must be reported"
+        );
+    }
+
+    /// Issue #1633 review minor: Web validate uses the same expansion-domain
+    /// producer set as the CLI, so a fan-out template output satisfies a
+    /// concrete input, and a template whose domain binds zero instances does
+    /// not silently satisfy a directory input.
+    #[test]
+    fn validate_pipeline_uses_expanded_producer_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1"]
+
+[[rules]]
+name = "producer"
+output = ["out_web_1633/{sample}.txt"]
+shell = "mkdir -p out_web_1633 && touch out_web_1633/S1.txt"
+
+[[rules]]
+name = "consumer"
+input = ["out_web_1633/S1.txt"]
+output = ["summary.txt"]
+shell = "true"
+"#;
+        let resp = validate_pipeline(toml, Some(dir.path())).unwrap();
+        assert!(
+            resp.missing_inputs.is_empty(),
+            "expanded template output must satisfy the concrete input: {:?}",
+            resp.missing_inputs
+        );
+
+        let zero_bind = r#"
+[workflow]
+name = "t"
+sample_pattern = "data_web_zero_1633/{sample}.txt"
+
+[[rules]]
+name = "producer"
+output = ["out_web_zero_1633/{sample}.txt"]
+shell = "true"
+
+[[rules]]
+name = "consumer"
+input = ["out_web_zero_1633/"]
+output = ["summary.txt"]
+shell = "true"
+"#;
+        let resp = validate_pipeline(zero_bind, Some(dir.path())).unwrap();
+        assert!(
+            resp.missing_inputs
+                .iter()
+                .any(|path| path == "out_web_zero_1633/"),
+            "a template binding zero instances must not satisfy the directory input: {:?}",
+            resp.missing_inputs
         );
     }
 

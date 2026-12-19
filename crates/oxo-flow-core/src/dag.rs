@@ -1938,13 +1938,24 @@ impl WorkflowDag {
     /// sorted and deduplicated.
     ///
     /// Matching is the shared producer lookup used by the missing-source,
-    /// readiness, and validate checks: exact output matches count, and a
-    /// directory input (a declared [`FilePatterns::Dir`] input, or a plain
-    /// path `looks_like_directory` recognizes) is also satisfied by every
-    /// producer writing under the directory — the same semantics DAG edge
-    /// inference applies.
+    /// readiness, validate, and reconciliation checks: exact output matches
+    /// count, and a directory input (a declared [`FilePatterns::Dir`] input,
+    /// or a plain path `looks_like_directory` recognizes) is also satisfied
+    /// by every producer writing under the directory — the same semantics DAG
+    /// edge inference applies.
+    ///
+    /// Pass `consumer = Some(&rule.name)` to exclude the consuming rule's own
+    /// outputs from directory matches: a rule that reads `qc/` and writes
+    /// `qc/report.txt` must not satisfy its own directory input. Exact output
+    /// matches retain the historical membership semantics (a rule declaring
+    /// the same exact path is still reported).
     #[must_use]
-    pub fn producers_for_input(&self, input: &str, kind: InputPathKind<'_>) -> Vec<&str> {
+    pub fn producers_for_input(
+        &self,
+        input: &str,
+        kind: InputPathKind<'_>,
+        consumer: Option<&str>,
+    ) -> Vec<&str> {
         let mut producers: BTreeSet<&str> = BTreeSet::new();
         if let Some(nodes) = self.output_to_node.get(input) {
             for &node in nodes {
@@ -1955,7 +1966,10 @@ impl WorkflowDag {
             for (output, nodes) in &self.output_to_node {
                 if matcher.matches(output) {
                     for &node in nodes {
-                        producers.insert(self.graph[node].name.as_str());
+                        let name = self.graph[node].name.as_str();
+                        if consumer != Some(name) {
+                            producers.insert(name);
+                        }
                     }
                 }
             }
@@ -1965,16 +1979,25 @@ impl WorkflowDag {
 
     /// Whether any rule declares an output satisfying `input` under the
     /// shared directory-aware producer semantics (see
-    /// [`Self::producers_for_input`]).
+    /// [`Self::producers_for_input`]). `consumer = Some(&rule.name)` excludes
+    /// that rule's own outputs from directory matches (self write-back guard).
     #[must_use]
-    pub fn input_has_producer(&self, input: &str, kind: InputPathKind<'_>) -> bool {
+    pub fn input_has_producer(
+        &self,
+        input: &str,
+        kind: InputPathKind<'_>,
+        consumer: Option<&str>,
+    ) -> bool {
         if self.output_to_node.contains_key(input) {
             return true;
         }
         directory_matcher_for(input, kind).is_some_and(|matcher| {
-            self.output_to_node
-                .keys()
-                .any(|output| matcher.matches(output))
+            self.output_to_node.iter().any(|(output, nodes)| {
+                matcher.matches(output)
+                    && nodes
+                        .iter()
+                        .any(|&node| consumer != Some(self.graph[node].name.as_str()))
+            })
         })
     }
 
@@ -2211,11 +2234,33 @@ fn directory_matcher_for(input: &str, kind: InputPathKind<'_>) -> Option<Directo
 /// a truly unproduced one still is.
 #[must_use]
 pub fn input_is_produced(produced: &HashSet<String>, input: &str, kind: InputPathKind<'_>) -> bool {
+    input_is_produced_excluding(produced, input, kind, None)
+}
+
+/// [`input_is_produced`] with the consuming rule's own produced paths
+/// excluded from directory matches.
+///
+/// Exact path membership keeps the historical semantics (self-output exact
+/// matches still count), while a directory input is not satisfied by the
+/// consumer's own outputs under it: a write-back rule reading `qc/` and
+/// writing `qc/report.txt` must not look like it is produced by an upstream
+/// rule. Pass `None` when no rule context exists.
+#[must_use]
+pub fn input_is_produced_excluding(
+    produced: &HashSet<String>,
+    input: &str,
+    kind: InputPathKind<'_>,
+    excluded_outputs: Option<&HashSet<String>>,
+) -> bool {
     if produced.contains(input) {
         return true;
     }
-    directory_matcher_for(input, kind)
-        .is_some_and(|matcher| produced.iter().any(|output| matcher.matches(output)))
+    directory_matcher_for(input, kind).is_some_and(|matcher| {
+        produced.iter().any(|output| {
+            !excluded_outputs.is_some_and(|excluded| excluded.contains(output))
+                && matcher.matches(output)
+        })
+    })
 }
 
 /// Sanitize a stage name into a safe nf-metro/Mermaid identifier (line ID or
@@ -4179,24 +4224,56 @@ mod tests {
         let dag = WorkflowDag::from_rules(&[p1, p2]).unwrap();
 
         assert_eq!(
-            dag.producers_for_input("qc/", InputPathKind::Plain),
+            dag.producers_for_input("qc/", InputPathKind::Plain, None),
             vec!["qc_a", "qc_b"]
         );
         assert_eq!(
-            dag.producers_for_input("qc", InputPathKind::Plain),
+            dag.producers_for_input("qc", InputPathKind::Plain, None),
             vec!["qc_a", "qc_b"]
         );
-        assert!(dag.input_has_producer("qc/", InputPathKind::Plain));
-        assert!(dag.input_has_producer("qc/sub/", InputPathKind::Plain));
-        assert!(dag.input_has_producer("qc/a.txt", InputPathKind::Plain));
-        assert!(!dag.input_has_producer("missing/", InputPathKind::Plain));
+        assert!(dag.input_has_producer("qc/", InputPathKind::Plain, None));
+        assert!(dag.input_has_producer("qc/sub/", InputPathKind::Plain, None));
+        assert!(dag.input_has_producer("qc/a.txt", InputPathKind::Plain, None));
+        assert!(!dag.input_has_producer("missing/", InputPathKind::Plain, None));
         // A known-extension input is a file, never a directory: an output
         // merely starting with the same string does not satisfy it, while
         // the explicit trailing-slash directory form does.
         let p3 = make_rule("odd", vec![], vec!["qc/a.txt/child.txt"]);
         let dag = WorkflowDag::from_rules(&[p3]).unwrap();
-        assert!(!dag.input_has_producer("qc/a.txt", InputPathKind::Plain));
-        assert!(dag.input_has_producer("qc/a.txt/", InputPathKind::Plain));
+        assert!(!dag.input_has_producer("qc/a.txt", InputPathKind::Plain, None));
+        assert!(dag.input_has_producer("qc/a.txt/", InputPathKind::Plain, None));
+    }
+
+    #[test]
+    fn directory_producer_lookup_excludes_consumer_self_write_back() {
+        // Issue #1633 review: a rule reading `qc/` and writing `qc/report.txt`
+        // must not satisfy its own directory input as if an upstream rule
+        // produced it. Exact self-output membership stays unchanged.
+        let self_write = make_rule("summary", vec!["qc/"], vec!["qc/report.txt"]);
+        let dag = WorkflowDag::from_rules(&[self_write]).unwrap();
+        assert_eq!(
+            dag.producers_for_input("qc/", InputPathKind::Plain, None),
+            vec!["summary"]
+        );
+        assert!(
+            dag.producers_for_input("qc/", InputPathKind::Plain, Some("summary"))
+                .is_empty()
+        );
+        assert!(dag.input_has_producer("qc/", InputPathKind::Plain, None));
+        assert!(!dag.input_has_producer("qc/", InputPathKind::Plain, Some("summary")));
+
+        let exact_self = make_rule("rewrite", vec!["x.txt"], vec!["x.txt"]);
+        let dag = WorkflowDag::from_rules(&[exact_self]).unwrap();
+        assert!(dag.input_has_producer("x.txt", InputPathKind::Plain, Some("rewrite")));
+
+        let upstream = make_rule("prep", vec![], vec!["qc/a.txt"]);
+        let consumer = make_rule("summary", vec!["qc/"], vec!["qc/report.txt"]);
+        let dag = WorkflowDag::from_rules(&[upstream, consumer]).unwrap();
+        assert_eq!(
+            dag.producers_for_input("qc/", InputPathKind::Plain, Some("summary")),
+            vec!["prep"]
+        );
+        assert!(dag.input_has_producer("qc/", InputPathKind::Plain, Some("summary")));
     }
 
     #[test]
@@ -4211,7 +4288,8 @@ mod tests {
                 "data",
                 InputPathKind::Dir {
                     filter: Some("*.txt")
-                }
+                },
+                None
             ),
             vec!["prep_txt"]
         );
@@ -4219,13 +4297,15 @@ mod tests {
             "data",
             InputPathKind::Dir {
                 filter: Some("*.txt")
-            }
+            },
+            None
         ));
         assert!(!dag.input_has_producer(
             "data",
             InputPathKind::Dir {
                 filter: Some("*.csv")
-            }
+            },
+            None
         ));
         // `InputPathKind::of` reads the declared filter from the rule.
         let mut consumer = make_rule("consume", vec![], vec!["out.txt"]);
@@ -4234,7 +4314,7 @@ mod tests {
             pattern: Some("*.bam".to_string()),
         };
         assert_eq!(
-            dag.producers_for_input("data", InputPathKind::of(&consumer)),
+            dag.producers_for_input("data", InputPathKind::of(&consumer), Some("consume")),
             vec!["prep_bam"]
         );
     }
@@ -4288,6 +4368,30 @@ mod tests {
             &produced,
             "qc/other.txt",
             InputPathKind::Plain
+        ));
+        // Excluding the consumer's own outputs removes directory satisfaction
+        // from own write-back artifacts, while exact matches stay historical.
+        let self_only: HashSet<String> =
+            ["qc/report.txt"].into_iter().map(str::to_string).collect();
+        let own: HashSet<String> = ["qc/report.txt"].into_iter().map(str::to_string).collect();
+        assert!(input_is_produced(&self_only, "qc/", InputPathKind::Plain));
+        assert!(!input_is_produced_excluding(
+            &self_only,
+            "qc/",
+            InputPathKind::Plain,
+            Some(&own)
+        ));
+        assert!(input_is_produced_excluding(
+            &produced,
+            "qc/",
+            InputPathKind::Plain,
+            Some(&own)
+        ));
+        assert!(input_is_produced_excluding(
+            &self_only,
+            "qc/report.txt",
+            InputPathKind::Plain,
+            Some(&own)
         ));
     }
 

@@ -22,6 +22,7 @@ pub use environment::gpu_selection_findings;
 pub use environment::operator_environment_findings;
 pub use environment::operator_preference_diagnostics;
 pub use paths::expanded_produced_paths;
+pub use paths::expanded_produced_paths_by_template;
 
 /// Perform deep validation of a workflow configuration.
 ///

@@ -789,6 +789,10 @@ pub(crate) fn missing_source_findings(
             oxo_flow_core::executor::checkpoint::expand_config_in_path(recorded, wildcard_values)
         })
         .collect();
+    // Each rule's own outputs, so a write-back rule (`input = ["qc/"]`,
+    // `output = ["qc/report.txt"]`) is not satisfied by its own directory
+    // artifacts when checking whether an upstream producer exists.
+    let produced_by_rule = oxo_flow_core::readiness::produced_paths_by_rule(config);
     let mut findings = Vec::new();
     for name in order {
         let Some(rule) = config.get_rule(name) else {
@@ -813,9 +817,11 @@ pub(crate) fn missing_source_findings(
             wildcard_values,
         );
         // Directory inputs (`qc/`, extensionless paths, or declared
-        // `FilePatterns::Dir`) are satisfied by any producer writing under
-        // the directory — the same shared matcher DAG edge inference uses.
+        // `FilePatterns::Dir`) are satisfied by any upstream producer writing
+        // under the directory — the same shared matcher DAG edge inference
+        // uses, excluding this rule's own write-back outputs.
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let own_outputs = produced_by_rule.get(&rule.name);
         for pattern in missing {
             if reference_outputs.contains(&pattern) {
                 // Built by the [[references]] machinery later in this run.
@@ -823,7 +829,7 @@ pub(crate) fn missing_source_findings(
             }
             // Only external sources gate here — a missing pattern WITH a
             // producer belongs to the manifest/cascade path below.
-            if dag.input_has_producer(&pattern, input_kind) {
+            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str())) {
                 continue;
             }
             // Issue #915: a fan-out instance vetoed by its `when` never
@@ -832,8 +838,14 @@ pub(crate) fn missing_source_findings(
             // matching one of those recorded patterns belongs to a rule
             // that will never run in this cohort, not to a dead source.
             // The same directory matching applies to a directory input whose
-            // vetoed producer would have written under it.
-            if oxo_flow_core::dag::input_is_produced(&when_skipped, &pattern, input_kind) {
+            // vetoed producer would have written under it (own outputs
+            // excluded, like the DAG-backed check above).
+            if oxo_flow_core::dag::input_is_produced_excluding(
+                &when_skipped,
+                &pattern,
+                input_kind,
+                own_outputs,
+            ) {
                 continue;
             }
             // A bare relative input may resolve inside the sample_pattern
@@ -1515,6 +1527,74 @@ shell = "true"
                     .to_string(),
             ],
             "produced directories pass; absent directories and unproduced files still gate"
+        );
+    }
+
+    #[test]
+    fn missing_source_gate_excludes_self_write_back_directory_outputs() {
+        // Issue #1633 review: a rule reading `qc/` and writing
+        // `qc/report.txt` must not pass the preflight gate via its own
+        // output; an upstream producer under `qc/` still satisfies it.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "self-write"
+
+[[rules]]
+name = "summary"
+input = ["qc/"]
+output = ["qc/report.txt"]
+shell = "mkdir -p qc && echo report > qc/report.txt"
+"#;
+        let config = config_with_rules(toml);
+        let wildcard_values = config_placeholder_values(&config.config);
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        let order = dag.execution_order().unwrap();
+        let findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        assert_eq!(
+            findings,
+            vec!["rule 'summary': input 'qc/' does not exist and no rule produces it".to_string()],
+            "self write-back must not satisfy the directory input"
+        );
+
+        let with_upstream = r#"
+[workflow]
+name = "self-write-upstream"
+
+[[rules]]
+name = "qc"
+input = []
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && touch qc/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc/"]
+output = ["qc/report.txt"]
+shell = "cat qc/a.txt > qc/report.txt"
+"#;
+        let config = config_with_rules(with_upstream);
+        let wildcard_values = config_placeholder_values(&config.config);
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        let order = dag.execution_order().unwrap();
+        let findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        assert!(
+            findings.is_empty(),
+            "an upstream producer still satisfies the directory: {findings:?}"
         );
     }
 

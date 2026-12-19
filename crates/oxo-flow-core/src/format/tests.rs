@@ -5664,6 +5664,88 @@ shell = "cat qc_file_1633/a.txt > summary.txt"
 }
 
 #[test]
+fn validate_declared_dir_inputs_reach_w020() {
+    // Issue #1633 review: declared `FilePatterns::Dir` inputs must take the
+    // same W020 existence check as trailing-slash list inputs.
+    let toml = r#"
+[workflow]
+name = "test"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["data_declared_1633/a.txt"]
+shell = "mkdir -p data_declared_1633 && touch data_declared_1633/a.txt"
+
+[[rules]]
+name = "mismatch"
+input = { path = "data_declared_1633", pattern = "*.bam" }
+output = ["out_mismatch.txt"]
+shell = "true"
+
+[[rules]]
+name = "matching"
+input = { path = "data_declared_1633", pattern = "*.txt" }
+output = ["out_matching.txt"]
+shell = "true"
+
+[[rules]]
+name = "absent"
+input = { path = "data_absent_1633", pattern = "*.txt" }
+output = ["out_absent.txt"]
+shell = "true"
+"#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let result = validate_format(&config);
+    let w020: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "W020")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        w020.iter().any(|m| m.contains("data_declared_1633")),
+        "a declared Dir input whose filter matches no producer output must warn: {result:?}"
+    );
+    assert!(
+        w020.iter().any(|m| m.contains("data_absent_1633")),
+        "an absent declared Dir input with no producer must warn: {result:?}"
+    );
+    assert_eq!(
+        w020.iter()
+            .filter(|m| m.contains("data_declared_1633") || m.contains("data_absent_1633"))
+            .count(),
+        2,
+        "mismatch and absent warn once each; the matching filter stays silent: {result:?}"
+    );
+}
+
+#[test]
+fn validate_self_write_back_directory_input_is_flagged() {
+    // Issue #1633 review: a rule writing `qc/report.txt` while reading `qc/`
+    // is not satisfied by its own output.
+    let toml = r#"
+[workflow]
+name = "test"
+
+[[rules]]
+name = "summary"
+input = ["qc_self_1633/"]
+output = ["qc_self_1633/report.txt"]
+shell = "mkdir -p qc_self_1633 && echo report > qc_self_1633/report.txt"
+"#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let result = validate_format(&config);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "W020" && d.message.contains("qc_self_1633/")),
+        "self write-back directory input must be reported missing: {result:?}"
+    );
+}
+
+#[test]
 fn validate_checks_existence_of_config_routed_input() {
     // Issue #467: a pure `{config.reference}` input was never
     // existence-checked (`is_concrete` keyed on the RAW template).

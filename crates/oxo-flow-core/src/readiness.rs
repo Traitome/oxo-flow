@@ -61,57 +61,117 @@ pub struct ReadinessReport {
 /// and `validate`/`lint`'s producer check, so the surfaces cannot disagree
 /// about whether a concrete input has a producer (audit C2 / round-2 B1).
 /// Callers must test input satisfaction with
-/// [`crate::dag::input_is_produced`], not raw `contains`: a directory input
-/// is satisfied by any produced path under it.
+/// [`crate::dag::input_is_produced_excluding`] (passing the consuming rule's
+/// own outputs) or [`crate::dag::input_is_produced`], not raw `contains`: a
+/// directory input is satisfied by any produced path under it.
+///
+/// `produced_paths_by_rule` / `produced_paths_by_template` expose the same
+/// per-rule output sets so a rule's own write-back outputs can be excluded
+/// from directory satisfaction.
 pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<String> {
     let wildcard_values = config_vars(config);
     let mut produced: std::collections::HashSet<String> = std::collections::HashSet::new();
     for rule in &config.rules {
-        for output in rule.output.iter() {
-            produced.insert(crate::executor::checkpoint::expand_config_in_path(
-                output,
-                &wildcard_values,
-            ));
-        }
-        // `protected_output` side effects are workflow-produced too
-        // (issue #865): a rule may declare expensive secondary artifacts
-        // only in `protected_output` (deliberately absent from `output`),
-        // and downstream `expand_inputs` consumers legitimately read them.
-        // Fan-out expansion bakes `input`/`output` but never touches
-        // `protected_output`, so per-instance declarations stay raw
-        // `{wildcard}` templates — concretize them with the same
-        // per-instance bindings the `expand_inputs` pass resolves
-        // (`expansion_values` winning over `expansion_pairs`, the
-        // `expand_pattern_variables` order), then resolve `{config.*}`.
-        // Report-only: this set never feeds the executor DAG. Shell-glob
-        // declarations (`results/*.bam`, issue #473) are left out — a glob
-        // has no finite path set here, and glob-shaped *inputs* are skipped
-        // in the readiness loop anyway.
-        let mut bindings = std::collections::HashMap::new();
-        for source in [
-            config.expansion_values.get(&rule.name),
-            config.expansion_pairs.get(&rule.name),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            for (name, value) in source {
-                bindings
-                    .entry(name.clone())
-                    .or_insert_with(|| value.clone());
-            }
-        }
-        for pattern in rule.protected_output.iter() {
-            let concrete = crate::config::expand_rule_shell(pattern, &bindings);
-            let concrete =
-                crate::executor::checkpoint::expand_config_in_path(&concrete, &wildcard_values);
-            if concrete.is_empty() || concrete.contains('{') || concrete.contains('*') {
-                continue;
-            }
-            produced.insert(concrete);
-        }
+        produced.extend(rule_produced_paths(config, rule, &wildcard_values));
     }
     produced
+}
+
+/// Concrete outputs one rule declares (config-expanded), including
+/// `protected_output` side effects.
+fn rule_produced_paths(
+    config: &WorkflowConfig,
+    rule: &crate::rule::Rule,
+    wildcard_values: &std::collections::HashMap<String, String>,
+) -> std::collections::HashSet<String> {
+    let mut produced = std::collections::HashSet::new();
+    for output in rule.output.iter() {
+        produced.insert(crate::executor::checkpoint::expand_config_in_path(
+            output,
+            wildcard_values,
+        ));
+    }
+    // `protected_output` side effects are workflow-produced too
+    // (issue #865): a rule may declare expensive secondary artifacts
+    // only in `protected_output` (deliberately absent from `output`),
+    // and downstream `expand_inputs` consumers legitimately read them.
+    // Fan-out expansion bakes `input`/`output` but never touches
+    // `protected_output`, so per-instance declarations stay raw
+    // `{wildcard}` templates — concretize them with the same
+    // per-instance bindings the `expand_inputs` pass resolves
+    // (`expansion_values` winning over `expansion_pairs`, the
+    // `expand_pattern_variables` order), then resolve `{config.*}`.
+    // Report-only: this set never feeds the executor DAG. Shell-glob
+    // declarations (`results/*.bam`, issue #473) are left out — a glob
+    // has no finite path set here, and glob-shaped *inputs* are skipped
+    // in the readiness loop anyway.
+    let mut bindings = std::collections::HashMap::new();
+    for source in [
+        config.expansion_values.get(&rule.name),
+        config.expansion_pairs.get(&rule.name),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for (name, value) in source {
+            bindings
+                .entry(name.clone())
+                .or_insert_with(|| value.clone());
+        }
+    }
+    for pattern in rule.protected_output.iter() {
+        let concrete = crate::config::expand_rule_shell(pattern, &bindings);
+        let concrete =
+            crate::executor::checkpoint::expand_config_in_path(&concrete, wildcard_values);
+        if concrete.is_empty() || concrete.contains('{') || concrete.contains('*') {
+            continue;
+        }
+        produced.insert(concrete);
+    }
+    produced
+}
+
+/// Produced paths grouped by the expanded rule's own name (fan-out instances
+/// keep their instance names). Used by readiness to exclude each rule's own
+/// write-back artifacts from directory satisfaction.
+pub fn produced_paths_by_rule(
+    config: &WorkflowConfig,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let wildcard_values = config_vars(config);
+    config
+        .rules
+        .iter()
+        .map(|rule| {
+            (
+                rule.name.clone(),
+                rule_produced_paths(config, rule, &wildcard_values),
+            )
+        })
+        .collect()
+}
+
+/// Produced paths grouped by authored template name: fan-out instances fold
+/// back onto their source rule via `expansion_templates`, unexpanded rules
+/// keep their own name. Used by `validate`/`lint`/Web validation, which walk
+/// the authored rules, and by findings' `when_skipped_outputs` write-back
+/// guard.
+pub fn produced_paths_by_template(
+    config: &WorkflowConfig,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let wildcard_values = config_vars(config);
+    let mut by_template: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    for rule in &config.rules {
+        let template = config
+            .template_of(&rule.name)
+            .unwrap_or(rule.name.as_str())
+            .to_string();
+        by_template
+            .entry(template)
+            .or_default()
+            .extend(rule_produced_paths(config, rule, &wildcard_values));
+    }
+    by_template
 }
 
 /// Compute per-sample readiness on an expanded workflow config.
@@ -160,8 +220,11 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
         .collect();
 
     // Inputs produced by the workflow itself are not readiness gatekeepers —
-    // producing them is the DAG's job.
-    let produced = produced_paths(config);
+    // producing them is the DAG's job. Keep per-rule sets so a rule's own
+    // write-back outputs under its input directory never satisfy itself.
+    let produced_by_rule = produced_paths_by_rule(config);
+    let produced: std::collections::HashSet<String> =
+        produced_by_rule.values().flatten().cloned().collect();
 
     let mut missing_by_sample: std::collections::HashMap<&str, Vec<String>> =
         std::collections::HashMap::new();
@@ -197,9 +260,11 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         // Directory inputs (declared `FilePatterns::Dir` or a path the DAG
-        // treats as a directory) are satisfied by any producer writing under
-        // them — the same shared matcher DAG edge inference uses.
+        // treats as a directory) are satisfied by any upstream producer
+        // writing under them — the same shared matcher DAG edge inference
+        // uses, excluding this rule's own write-back outputs.
         let input_kind = crate::dag::InputPathKind::of(rule);
+        let own_outputs = produced_by_rule.get(&rule.name);
         for input in rule.input.iter() {
             let input = crate::executor::checkpoint::expand_config_in_path(input, &wildcard_values);
             // Skip what cannot be resolved yet (unknown config vars or globs)
@@ -207,7 +272,12 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             if input.is_empty()
                 || input.contains('{')
                 || input.contains('*')
-                || crate::dag::input_is_produced(&produced, &input, input_kind)
+                || crate::dag::input_is_produced_excluding(
+                    &produced,
+                    &input,
+                    input_kind,
+                    own_outputs,
+                )
             {
                 continue;
             }
@@ -955,5 +1025,47 @@ mod tests {
         let non_matching = matching.replace("data/a.txt", "data/a.bam");
         let report = readiness_for(&non_matching, dir.path());
         assert_eq!(report.missing_global, vec!["data"], "{report:#?}");
+    }
+
+    #[test]
+    fn self_write_back_directory_input_stays_missing() {
+        // Issue #1633 review: a rule reading `qc/` and writing
+        // `qc/report.txt` must not satisfy its own directory input.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [workflow]
+            name = "self-write"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "summary"
+            input = ["qc/"]
+            output = ["qc/report.txt"]
+            shell = "mkdir -p qc && echo report > qc/report.txt"
+        "#;
+        let report = readiness_for(toml, dir.path());
+        assert_eq!(report.missing_global, vec!["qc/"], "{report:#?}");
+
+        // An upstream producer under the directory still satisfies it even
+        // when the consumer also writes into that directory.
+        let with_upstream = r#"
+            [workflow]
+            name = "self-write-upstream"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "qc"
+            input = []
+            output = ["qc/a.txt"]
+            shell = "mkdir -p qc && touch qc/a.txt"
+
+            [[rules]]
+            name = "summary"
+            input = ["qc/"]
+            output = ["qc/report.txt"]
+            shell = "cat qc/a.txt > qc/report.txt"
+        "#;
+        let report = readiness_for(with_upstream, dir.path());
+        assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
     }
 }
