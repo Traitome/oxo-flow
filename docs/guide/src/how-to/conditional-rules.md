@@ -103,7 +103,9 @@ not written yet, the two phases behave differently:
   dependents blocked; an interrupted evaluation is recorded `Cancelled` and
   counts as a failed rule for the run outcome. A required failure or
   cancellation follows the fail-fast contract (dispatch halts and in-flight
-  jobs are cancelled unless `--keep-going`). Plan-time
+  jobs are cancelled unless `--keep-going`), ending through the same
+  required-failure halt error a settled required failure produces when rules
+  remain unrun. Plan-time
   pruning still applies first, so a rule whose gate is already false at
   planning is never dispatched. Declare the producer as an upstream dependency
   (an input/output edge or `depends_on`) so the re-check runs after it

@@ -566,8 +566,10 @@ dependents still run. An evaluator fault (a panicked condition task) is recorded
 blocked; an interrupted evaluation is recorded `Cancelled` — neither is ever
 treated as a false-condition skip. A required gate failure or cancellation
 follows the normal required-failure fail-fast contract (`--keep-going` opts
-out): dispatch halts, in-flight jobs are cancelled, and the run reports a
-failure; a cancelled rule counts as failed rather than skipped. The re-check
+out): dispatch halts, in-flight jobs are cancelled, and the run ends through
+the same required-failure halt/reporting path a settled required failure uses
+(when rules remain unrun, the terminal error names the failed rule). A
+cancelled rule counts as failed rather than skipped. The re-check
 reads the run workdir on the submit host, so produced files consulted by a gate
 must be visible there (the shared filesystem the compute nodes write to).
 

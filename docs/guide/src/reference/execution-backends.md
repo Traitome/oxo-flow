@@ -146,7 +146,10 @@ execution-time evaluator the local executor uses — typed `[config]` values plu
 the merged wildcard scope, the run workdir, and the workflow root — and records
 a gate that is false at dispatch as `Skipped` without submitting a scheduler
 job. A panicked evaluator is a `Failed` rule (exit `-1`, no `when` verdict,
-dependents blocked); an interrupted evaluation is `Cancelled`. Dependents are
+dependents blocked); an interrupted evaluation is `Cancelled`. A required gate
+failure or cancellation follows the same fail-fast halt contract as a settled
+required failure (in-flight jobs cancelled, no further waves dispatched, the
+required-failure halt error when rules remain unrun). Dependents are
 released as on the local path, and plan-time-false rules
 stay pruned. The check runs when the rule becomes ready, so a gate may read only
 files produced by declared upstream dependencies; a file written by an unrelated

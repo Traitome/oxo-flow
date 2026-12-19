@@ -8,8 +8,9 @@
 
 use super::settle::{RoundCancelContext, handle_required_rule_failure};
 use super::{
-    BackendDriver, DriverOptions, InFlight, RunState, SettleHook, WhenGateDecision, array_key,
-    deps_ok, emit, record_t, same_dependencies, sanitize, write_status,
+    BackendDriver, DriverOptions, InFlight, RequiredFailure, RunState, SettleHook,
+    WhenGateDecision, array_key, deps_ok, emit, record_t, same_dependencies, sanitize,
+    write_status,
 };
 use crate::backend::{
     SENSITIVE_ENV_FILE_NAME, ScheduledPlan, ScheduledRule, source_sensitive_env_file,
@@ -52,7 +53,7 @@ impl RunState<'_, '_> {
             index_path,
             sensitive_bindings,
             cost_stop,
-            fail_fast_abort,
+            required_failure,
             deadline,
             ..
         } = self;
@@ -77,8 +78,7 @@ impl RunState<'_, '_> {
         {
             *cost_stop = Some(message);
         }
-        if cost_stop.is_none() && !*fail_fast_abort && inflight.len() < driver.config.max_submitted
-        {
+        if cost_stop.is_none() && inflight.len() < driver.config.max_submitted {
             let ready_now: Vec<String> = plan
                 .order
                 .iter()
@@ -180,7 +180,7 @@ impl RunState<'_, '_> {
                         &mut *done,
                         &mut *blocked,
                         &mut *events,
-                        &mut *fail_fast_abort,
+                        &mut *required_failure,
                     )
                     .await
                     {
@@ -246,7 +246,7 @@ impl RunState<'_, '_> {
                             &mut *done,
                             &mut *blocked,
                             &mut *events,
-                            &mut *fail_fast_abort,
+                            &mut *required_failure,
                         )
                         .await
                         {
@@ -661,11 +661,12 @@ enum GateOutcome {
 /// folding and dependents behave identically to the local executor.
 ///
 /// A required `Failed`/`Cancelled` decision with `keep_going = false` mirrors
-/// the settled required-failure path: in-flight jobs are cancelled BEFORE the
+/// the settled required-failure path (issue #1634): in-flight jobs are
+/// cancelled and attributed through `handle_required_rule_failure` BEFORE the
 /// settle hook runs (so checkpoint/user-hook latency cannot delay
-/// cancellation), the fail-fast latch stops all further dispatch, and the
-/// caller halts the current wave/batch (an array sibling failure never
-/// submits the array).
+/// cancellation), the shared `RequiredFailure` latch stops all further
+/// dispatch, and the caller halts the current wave/batch (an array sibling
+/// failure never submits the array).
 #[allow(clippy::too_many_arguments)]
 async fn consult_when_gate(
     name: &str,
@@ -679,7 +680,7 @@ async fn consult_when_gate(
     done: &mut HashMap<String, JobStatus>,
     blocked: &mut HashSet<String>,
     events: &mut std::fs::File,
-    fail_fast_abort: &mut bool,
+    required_failure: &mut Option<RequiredFailure>,
 ) -> GateOutcome {
     let decision = match opts.when_gate.as_mut() {
         Some(gate) => gate(sr).await,
@@ -706,11 +707,21 @@ async fn consult_when_gate(
         WhenGateDecision::Failed { exit_code, stderr } => {
             let halt = sr.rule.required && !driver.config.keep_going;
             if halt {
-                *fail_fast_abort = true;
-                // Cancel the in-flight wave before the settle hook (mirrors
-                // the backend Failed settle arm).
-                handle_required_rule_failure(driver, plan, inflight, name, "-", None, round_cancel)
-                    .await;
+                // Latch #1634's RequiredFailure and cancel the in-flight wave
+                // with confirmed-cancel attribution BEFORE the settle hook
+                // (mirrors the backend Failed settle arm).
+                handle_required_rule_failure(
+                    driver,
+                    plan,
+                    inflight,
+                    name,
+                    "-",
+                    None,
+                    exit_code,
+                    round_cancel,
+                    required_failure,
+                )
+                .await;
             }
             record_terminal_gate_record(
                 name,
@@ -734,11 +745,21 @@ async fn consult_when_gate(
         WhenGateDecision::Cancelled(reason) => {
             let halt = sr.rule.required && !driver.config.keep_going;
             if halt {
-                *fail_fast_abort = true;
-                // Required cancellation is fail-fast (local semantics): cancel
-                // the in-flight wave before the settle hook.
-                handle_required_rule_failure(driver, plan, inflight, name, "-", None, round_cancel)
-                    .await;
+                // Required cancellation is fail-fast (local semantics):
+                // latch RequiredFailure and cancel the in-flight wave before
+                // the settle hook; a cancelled gate has no exit code.
+                handle_required_rule_failure(
+                    driver,
+                    plan,
+                    inflight,
+                    name,
+                    "-",
+                    None,
+                    None,
+                    round_cancel,
+                    required_failure,
+                )
+                .await;
             }
             // A cancelled rule never releases its dependents (`deps_ok` admits
             // only Success/Skipped); marking it blocked makes the propagation

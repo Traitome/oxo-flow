@@ -899,6 +899,7 @@ fn required_failure_halts_queued_independent_dispatch_without_keep_going() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1014,6 +1015,7 @@ fn required_failure_cancels_inflight_and_halts_queued_independent() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1117,6 +1119,7 @@ fn same_round_required_failures_report_deterministic_rule_and_exit_code() {
                     on_submit: None,
                     on_settle: None,
                     cost_gate: None,
+                    when_gate: None,
                 },
             ))
             .unwrap_err();
@@ -1194,6 +1197,7 @@ fn required_failure_halt_counts_only_driver_cancelled_jobs() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1264,6 +1268,7 @@ fn required_failure_halt_counts_cancelled_array_elements() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1336,6 +1341,7 @@ fn optional_failure_with_scheduler_cancelled_sibling_falls_back_to_execution() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1417,6 +1423,7 @@ fn keep_going_required_failure_keeps_dispatching_queued_independent() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .expect("--keep-going drains the remaining independent rule");
@@ -1480,6 +1487,7 @@ fn non_required_failure_does_not_halt_independent_dispatch() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .expect("a non-required failure must not halt the run");
@@ -5884,6 +5892,102 @@ fn when_gate_required_failure_cancels_inflight_before_settle_hook() {
     assert_eq!(backend.state().lock().unwrap().cancelled, vec!["job-1"]);
 }
 
+/// Regression (issue #1627 / #1634 integration): a required gate failure
+/// latches #1634's `RequiredFailure` and reports the confirmed in-flight
+/// cancellation count plus the queued rules in its terminal halt message.
+#[test]
+fn when_gate_required_failure_halt_reports_confirmed_cancellations() {
+    let fx = setup();
+    let mut plan = priority_plan(
+        fx.workdir.path(),
+        &[("slow", 10), ("bad", 0), ("queued", 0)],
+    );
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = format!("echo {name}");
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Cancelled));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let fail = sr.rule.name == "bad";
+                    Box::pin(async move {
+                        if fail {
+                            WhenGateDecision::Failed {
+                                exit_code: Some(-1),
+                                stderr: "when-condition evaluation task panicked: injected"
+                                    .to_string(),
+                            }
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::RequiredFailureHalt {
+        rule,
+        message,
+        records,
+    } = &err
+    else {
+        panic!("expected RequiredFailureHalt, got: {err}");
+    };
+    assert_eq!(rule, "bad");
+    assert!(
+        message.contains("with exit code -1"),
+        "the gate failure exit code must be attributed: {message}"
+    );
+    assert!(
+        message.contains("cancelled 1 in-flight job(s)"),
+        "confirmed cancellation must be counted: {message}"
+    );
+    assert!(
+        message.contains("queued"),
+        "the stranded independent rule must be named: {message}"
+    );
+    assert_eq!(backend.state().lock().unwrap().cancelled, vec!["job-1"]);
+    let statuses: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(statuses.get("slow"), Some(&JobStatus::Cancelled));
+    assert_eq!(statuses.get("bad"), Some(&JobStatus::Failed));
+    assert!(!statuses.contains_key("queued"));
+    let ev = events(&fx);
+    assert!(
+        !ev.iter()
+            .any(|e| e["t"] == "SUBMITTED" && e["rule"] == "queued"),
+        "the queued rule must never be submitted: {ev:?}"
+    );
+}
+
 /// Regression (issue #1627 review MUST-FIX 2): a required gate failure with
 /// `keep_going = false` halts the wave before independent ready rules are
 /// gated or submitted, and ends with the same fail-fast error a settled
@@ -5946,8 +6050,8 @@ fn when_gate_required_failure_halts_wave_before_independent_rules() {
             },
         ))
         .unwrap_err();
-    let OxoFlowError::Execution { rule, message } = &err else {
-        panic!("expected the required-failure error, got: {err}");
+    let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+        panic!("expected the required-failure halt error, got: {err}");
     };
     assert_eq!(rule, "a");
     assert!(
@@ -6037,8 +6141,8 @@ fn when_gate_required_sibling_failure_stops_array_submission() {
             },
         ))
         .unwrap_err();
-    let OxoFlowError::Execution { rule, .. } = &err else {
-        panic!("expected the required-failure error, got: {err}");
+    let OxoFlowError::RequiredFailureHalt { rule, .. } = &err else {
+        panic!("expected the required-failure halt error, got: {err}");
     };
     assert_eq!(rule, &fail_name);
     let st = backend.state();
@@ -6110,8 +6214,8 @@ fn when_gate_required_cancellation_halts_and_names_the_rule() {
             },
         ))
         .unwrap_err();
-    let OxoFlowError::Execution { rule, message } = &err else {
-        panic!("expected the required-failure error, got: {err}");
+    let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+        panic!("expected the required-failure halt error, got: {err}");
     };
     assert_eq!(rule, "a");
     assert!(
