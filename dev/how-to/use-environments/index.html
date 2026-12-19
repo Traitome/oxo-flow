@@ -5162,6 +5162,20 @@ rule's shell command. Both have dedicated walkthroughs in the
 <a href="../../tutorials/environment-management/#mamba">Environment Management tutorial</a>
 — see its <a href="../../tutorials/environment-management/#hpc-modules">HPC Modules</a>
 section for <code>modules = ["gcc/11.2.0", …]</code> recipes.</p>
+<p>The <code>modules</code> backend is host-verified under the rule shell's environment
+policy (<code>PATH</code>, <code>HOME</code>, <code>LANG</code>, <code>LC_*</code>, <code>OXO_FLOW_ENV_PASSTHROUGH</code>, and the
+rule's declared <code>envvars</code>): <code>env check</code> and the <code>run</code> preflight/bootstrap
+load every declared module sequentially through the host module system (using
+the same init chain as the rule wrapper) before reporting the environment
+ready. A typo or missing module fails closed with the module name and reason
+in the error; failure diagnostics printed even on exit 0 are caught, and a
+broken <code>modulecmd</code>/<code>module</code> wrapper is reported as found-but-broken rather
+than not installed. Ambient <code>MODULEPATH</code> is hidden from rule shells, so declare
+it in <code>rules.envvars</code> or pass it through <code>OXO_FLOW_ENV_PASSTHROUGH</code>. Probes are
+cached per rule environment + module list and bounded by
+<code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code> (default 30 s). Static
+<code>validate</code> checks remain offline and host-independent, and hosts without a
+module system keep the existing unavailable-backend diagnosis.</p>
 <hr />
 <h2 id="checking-availability">Checking Availability<a class="headerlink" href="#checking-availability" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># List all backends available on this system</span>
@@ -5170,6 +5184,9 @@ section for <code>modules = ["gcc/11.2.0", …]</code> recipes.</p>
 </span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Check all environments in a specific workflow</span>
 </span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
 </span></code></pre></div>
+<p><code>env check</code> also resolves declared HPC module names through the host module
+system, so a missing module on the target host is reported before a run rather
+than inside the first rule shell.</p>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">#</a></h2>
 <table>

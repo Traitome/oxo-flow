@@ -5602,7 +5602,7 @@ from the plan, and never emits W047. See
 </table>
 <hr />
 <h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>oxo-flow v0.36.1 — Rust-native bioinformatics pipeline engine
+<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>DAG: 5 rules in dependency order
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>  1. fastqc
 </span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>  2. trim_reads
@@ -5688,11 +5688,11 @@ unchanged, so tooling that parses run logs keeps working.</p>
 </span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Pinned to a git tag or branch (@ref selects a git ref — unlike `pull`,</span>
 </span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1"># where @tag means a GitHub Release bundle)</span>
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>owner/pipeline@v0.36.1
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>owner/pipeline@v0.37.0
 </span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>
 </span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="c1"># The explicit forms work the same way (gh: can always be kept)</span>
 </span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>gh:owner/pipeline
-</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>gh:owner/pipeline@v0.36.1
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>gh:owner/pipeline@v0.37.0
 </span><span id="__span-7-11"><a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>
 </span><span id="__span-7-12"><a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="c1"># Any git URL or local repository directory</span>
 </span><span id="__span-7-13"><a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>https://example.com/team/pipeline.git
@@ -5979,8 +5979,9 @@ registries, modules come from the cluster).</p>
 unique environment spec among the pending rules — once per spec (rule
 templates fan out one spec across N samples, so the spec set is tiny even
 for large cohorts). When a required backend binary is missing
-(<code>conda</code>/<code>mamba</code>/<code>pixi</code>/<code>docker</code>/<code>singularity</code>/<code>modules</code>), the run aborts
-before anything executes:</p>
+(<code>conda</code>/<code>mamba</code>/<code>pixi</code>/<code>docker</code>/<code>singularity</code>/<code>modules</code>) or a declared HPC
+module cannot be resolved on this host, the run aborts before anything
+executes:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>2 environment backends required by pending rules are unavailable; no rules were run:
 </span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>  - conda: conda is not installed or not in PATH — required by 3 pending rules, e.g. `bwa_align` (environment: envs/alignment.yaml); install conda and ensure it is on PATH
 </span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>  - pixi: pixi is not installed or not in PATH — required by 1 pending rule, e.g. `report` (environment: pixi.toml); install pixi (https://pixi.sh) and ensure it is on PATH
@@ -6007,6 +6008,35 @@ for per-backend checks.</p>
 <li><strong>Backend binary missing</strong> (the manifest exists, or the backend cannot be
   located for another reason): the hint is the per-backend install advice
   (<code>install pixi (https://pixi.sh) and ensure it is on PATH</code>, and so on).</li>
+<li><strong>HPC module unresolved</strong> (issue #1656): for a <code>modules</code> environment the
+  preflight loads every declared module sequentially in declared order through
+  the host module system under the rule shell's environment policy
+  (<code>PATH</code>/<code>HOME</code>/<code>LANG</code>/<code>LC_*</code>, <code>OXO_FLOW_ENV_PASSTHROUGH</code>, declared
+  <code>envvars</code>) and names every unresolvable module with its reason in the failure
+  entry; the hint says to correct the declared module name(s), <code>MODULEPATH</code>,
+  or rule <code>envvars</code>. Both exit status and captured failure diagnostics are
+  checked (catching legacy zero-exit errors such as <code>ERROR:150</code> conflicts,
+  prerequisite failures, and canonical wrapper diagnostics like
+  <code>command not found</code>, <code>not found</code>, <code>no such</code>, <code>bad shell</code>, <code>bad option</code>,
+  <code>not loaded</code>, <code>missing</code>, or <code>unavailable</code>); on exit 0 only explicit/error-
+  shaped diagnostics fail, so benign banners such as <code>requires glibc/2.28</code>, a
+  success-marked <code>depends on glibc/2.28</code> with no failure context, <code>no error</code>,
+  <code>conflict resolved</code>/<code>conflicts have been resolved</code>, <code>fail-safe</code>, or zero
+  counts on either side pass, while bare <code>conflicts with</code>/<code>depends on</code>
+  diagnostics fail. Probes are cached per rule
+  environment + module list and bound by
+  <code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code> (default 30 s, capped at 86400 s); the
+  version probe requires a version-shaped response (<code>Modules Release</code>,
+  <code>VERSION=</code>, Lmod/Lua, or a version keyword paired with digits such as
+  <code>Modules 5.0</code>; bare numbers are rejected), rejects bare error words, and
+  detects direct-only <code>modulecmd</code> wrappers from the shell-first probe's exit
+  status. Bootstrap re-verifies on the blocking pool before it can log the
+  environment ready. A found-but-broken module wrapper is reported distinctly
+  from a missing module system (with a fix-the-wrapper hint naming the module
+  command and <code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code> for timeouts); hosts
+  without a module system keep the existing diagnosis, and legacy Environment
+  Modules 3.x version responses (exit 1 with a valid <code>VERSION=...</code> body) are
+  accepted.</li>
 </ul>
 <p>With <code>environment.prefer = [...]</code> (issue #1605) the preflight walks the
 rule's candidates in priority order and fails when the selected candidate
@@ -7778,7 +7808,7 @@ and <a href="../test/#exit-codes"><code>test</code></a>.</p>
 <li>Resource constraints (<code>threads</code>, <code>memory</code>) in rules are checked against available resources before execution</li>
 <li><strong>Pre-flight budget check:</strong> When <code>--max-threads</code>/<code>--max-memory</code> is explicitly set — or the workflow declares <code>[resource_budget] max_threads</code>/<code>max_memory</code> — the engine checks all rules <em>before</em> execution starts. Any rule whose requirements exceed the effective cap is reported immediately (fast-fail), preventing mid-pipeline failures. The workflow budget is a hard, versioned cap: it clamps a larger CLI request, a tighter CLI request still wins, and a silent CLI inherits it.</li>
 <li><strong>Cost budget (<code>[resource_budget] max_cost</code>):</strong> a workflow may declare a spend cap as <code>max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001 }</code>. Unlike the pre-flight caps above, this is a <strong>run-time</strong> gate: cost accrues from the resource ledger as rules complete, and once accrued cost reaches <code>amount</code> — or accrual is unknown under the default <code>on_unknown = "refuse"</code> — the scheduler dispatches no new ready rules. In-flight rules settle honestly: they run to completion and are not killed or rolled back. When nothing remains in flight and rules are still pending, the run aborts with the structured status <code>cost_budget_exceeded</code> (checkpoint saved, message naming the method, the accrued amount or "unknown", the cap, and any unknown residual, non-zero exit); a latched stop outranks the DAG deadlock diagnosis, so a capped run whose remaining rules are blocked on a failed upstream is never mis-reported as "Deadlock detected". If the breach lands on the run's last settle (nothing left undispatched), the run ends by its own counts and the summary still carries the <code>cost_budget</code> detail — the breach is visible on both the local and the cluster path, and the cluster path never re-labels a later deadline/stall failure as a budget stop. Accrual depends on per-rule CPU-seconds and GB-seconds; a metric no rule reported makes the accrual <code>null</code>, never <code>0</code>. <code>on_unknown = "report"</code> keeps the run going and records the unbounded residual instead. A currency mismatch is always fail-closed. A workflow with no <code>max_cost</code> is unchanged. See <a href="../../how-to/resource-tuning/#resource-budgets">Resource budgets</a>.</li>
-<li><strong>Backend preflight:</strong> before any rule executes, every unique environment spec of the pending rules is validated once — a missing backend (<code>conda</code>, <code>mamba</code>, <code>pixi</code>, <code>docker</code>, <code>singularity</code>, <code>modules</code>) aborts the run with one collapsed entry per root cause and "no rules were run" (see <a href="#backend-preflight-fail-fast-on-a-missing-environment-backend">Backend preflight</a>).</li>
+<li><strong>Backend preflight:</strong> before any rule executes, every unique environment spec of the pending rules is validated once — a missing backend (<code>conda</code>, <code>mamba</code>, <code>pixi</code>, <code>docker</code>, <code>singularity</code>, <code>modules</code>) or an unresolvable HPC module (named in the failure) aborts the run with one collapsed entry per root cause and "no rules were run" (see <a href="#backend-preflight-fail-fast-on-a-missing-environment-backend">Backend preflight</a>).</li>
 <li><strong>Auto-detected capacity is soft:</strong> Rules whose declared requests exceed the machine's detected threads/memory are not rejected — the declared request is the tool's upper bound (often an upstream HPC label), not a scheduling requirement. The engine warns and clamps the pool reservation, so an over-capacity rule runs alone (serialized) instead of blocking the workflow.</li>
 <li><strong>CPU-oversubscription warning:</strong> the engine compares each scheduled parallel wave's worst-case demand (<code>min(-j, wave width) × heaviest rule threads</code>, both clamped to the effective pool ceiling) with the detected CPUs and warns at ≥ 80 % — the analogue of the memory clamp warning. The estimate covers only the rules the run will execute (<code>-t</code>/<code>--module</code> filtering included). A ceiling that leaves headroom silences it; a cap at or above the host still warns. See <a href="../../how-to/resource-tuning/#cpu-oversubscription-warning">CPU Oversubscription Warning</a>.</li>
 <li><strong>Deadlock detection:</strong> If pending rules remain while nothing is running and none can become ready (typically an upstream failure), the engine reports <code>Deadlock detected: N rules stuck</code> with the stuck rule names. Resource waits cannot deadlock: over-capacity requests are clamped, and explicit budget violations fail fast before any rule runs.</li>

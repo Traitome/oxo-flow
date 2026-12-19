@@ -4981,6 +4981,18 @@ suggestion carries the actual <code>--profile &lt;name&gt;</code>, <code>-d</cod
 non-sensitive config overrides (sensitive ones omitted) instead of the local
 <code>-j</code> hint.</p>
 <p><strong>Environment wrapping is applied automatically</strong> — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies <strong>one</strong> backend: a single declared backend is used directly, while several declared backends require an explicit <code>prefer = [...]</code> priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without <code>prefer</code> fails with <code>E026</code>). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use <code>OXO_FLOW_ENV_PREFER</code> / <code>[cluster] environment_prefer</code> to pin the order for a site. Declaring e.g. both <code>singularity</code> and <code>modules</code> fails loudly instead of silently dropping the module loads.</p>
+<p>For the <code>modules</code> backend, local <code>env check</code> and <code>run</code> preflight/bootstrap
+load the declared modules sequentially through the execution host's module
+system under the rule shell's environment policy (rule <code>envvars</code>,
+<code>OXO_FLOW_ENV_PASSTHROUGH</code>; ambient <code>MODULEPATH</code> is hidden), catching both
+nonzero exits and failure diagnostics printed even on exit 0, before reporting
+the environment ready; each probe is bounded by
+<code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code> (default 30 s). See
+<a href="#environment-wrapping">Environment Wrapping</a> and
+<a href="../../commands/env/#env-check"><code>env check</code></a>. <code>cluster submit</code> renders
+<code>module load</code> into the job script without probing compute-node modules; run
+<code>oxo-flow env check</code> on a node with the cluster module path (or rely on the job
+script's <code>module load</code> failure) to validate site module names beforehand.</p>
 <hr />
 <h2 id="supported-schedulers">Supported Schedulers<a class="headerlink" href="#supported-schedulers" title="Permanent link">#</a></h2>
 <table>
@@ -5533,7 +5545,7 @@ wrapping forms — other pages link here instead of restating them:</p>
 </tr>
 <tr>
 <td>Modules</td>
-<td>module-init block, then <code>module load &lt;mod1&gt; &lt;mod2&gt; &amp;&amp; &lt;command&gt;</code></td>
+<td>module-init block, then <code>module load &lt;mod1&gt; &lt;mod2&gt; &amp;&amp; &lt;command&gt;</code> (declared names are verified on the local host by <code>env check</code>/run preflight/bootstrap; job scripts load them on compute nodes)</td>
 </tr>
 </tbody>
 </table>
@@ -5647,7 +5659,7 @@ setups.</p>
 </span></code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">Pre-build environments on cluster nodes</p>
-<p>Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use <code>--skip-env-setup</code> when environments are pre-built. On the cluster path, rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless <code>--skip-env-setup</code> is set. <code>--skip-env-setup</code> disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via <code>[cluster.singularity_sifs]</code>, or submission fails before any job is submitted. Reference-build environments declared on <code>[[references]]</code> are still prepared on the submit host under both paths.</p>
+<p>Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use <code>--skip-env-setup</code> when environments are pre-built. On the cluster path, rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless <code>--skip-env-setup</code> is set. <code>--skip-env-setup</code> disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via <code>[cluster.singularity_sifs]</code>, or submission fails before any job is submitted. Reference-build environments declared on <code>[[references]]</code> are still prepared on the submit host under both paths. Declared HPC module names are resolved by <code>env check</code> and local <code>run</code> preflight/bootstrap on the host running them; <code>cluster submit</code> does not query compute-node module paths, so verify site module names with <code>oxo-flow env check</code> on a representative node.</p>
 </div>
 <hr />
 <h2 id="resource-enforcement">Resource Enforcement<a class="headerlink" href="#resource-enforcement" title="Permanent link">#</a></h2>

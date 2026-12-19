@@ -4463,7 +4463,7 @@ cannot disagree — including a rule that declares both an <code>env_group</code
 conflicting inline <code>environment</code>: the group wins on both surfaces. A rule
 that resolves to no environment is reported as <code>system</code>.</p>
 <p><strong>Output:</strong></p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>oxo-flow v0.36.1 — Rust-native bioinformatics pipeline engine
+<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>https://github.com/Traitome/oxo-flow
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>Available environment backends:
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>  ✓ conda
@@ -4531,6 +4531,39 @@ listing rows are per rule. Parse errors and invalid operator preference lists
 use the same envelope (<code>PARSE</code> / <code>ERROR</code>) under <code>--json</code>.</p>
 <h3 id="env-check"><code>env check</code><a class="headerlink" href="#env-check" title="Permanent link">#</a></h3>
 <p>Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (<code>env_group</code> → rule <code>environment</code> → <code>[defaults] environment</code>) and selected using the same <code>prefer</code> / operator preference rules as <code>run</code>, so a rule that inherits the defaults is validated against the backend that will actually execute.</p>
+<p>For the <code>modules</code> backend the check is host-aware and runs under the same rule
+shell environment policy as execution (<code>env_clear</code> + <code>PATH</code>/<code>HOME</code>/<code>LANG</code>/
+<code>LC_*</code>, <code>OXO_FLOW_ENV_PASSTHROUGH</code>, and the rule's declared <code>envvars</code>). Every
+declared module is loaded sequentially in declared order through the host
+module system (sourcing the same init chain as the rule wrapper; preferring
+the sourced <code>module</code> function, then <code>$LMOD_CMD</code>, then <code>modulecmd</code>), checking
+both exit status and captured failure diagnostics (legacy wrappers can exit 0
+while printing <code>Unable to locate a modulefile ...</code>, <code>ERROR:150</code> conflicts,
+<code>ERROR:102</code> Tcl failures, prerequisite errors, a broken-module-system
+message, or canonical wrapper diagnostics such as <code>command not found</code>,
+<code>not found</code>, <code>no such</code>, <code>bad shell</code>, <code>bad option</code>, <code>not loaded</code>, <code>missing</code>,
+or <code>unavailable</code>). A module the host cannot resolve fails closed, naming the module
+and reason in the rule's <code>error</code>. Probes are cached per rule environment +
+init selection + module list and bounded by
+<code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code> (default 30 s, capped at 86400 s). A
+found-but-broken module wrapper (nonzero exit with an invalid version body,
+empty output, or error words in place of a version banner) is reported as
+such — the version probe requires a version-shaped response
+(<code>Modules Release</code>, <code>VERSION=</code>, Lmod/Lua, or a version keyword paired with
+digits such as <code>Modules 5.0</code>; bare numbers are rejected), rejects bare error
+words, and detects a direct-only <code>modulecmd</code> from the shell-first probe's exit
+status. Legacy Environment Modules 3.x, whose <code>module --version</code> exits 1 while
+still printing a valid <code>VERSION=...</code> body, is accepted. Benign load banners
+(such as <code>requires glibc/2.28</code>, <code>depends on glibc/2.28</code> with a success
+marker and no failure context, <code>no error</code>, <code>conflict resolved</code>,
+<code>conflicts have been resolved</code>, <code>fail-safe</code>, or zero counts on either side
+such as <code>0 errors</code>/<code>errors: 0</code> and <code>0 failures</code>/<code>failures: 0</code>) are not
+treated as failures, while <code>ERROR:</code> codes, bare conflict/prerequisite wording
+(for example <code>conflicts with</code> or <code>depends on</code>), and broken-module-system
+messages fail even on exit 0. Hosts without a module
+system keep the existing unavailable-backend diagnosis. Without a workflow,
+global backend availability requires a meaningful version probe and ambient
+<code>MODULEPATH</code> is not read unless passed through the rule-shell policy.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span><span class="o">[</span>WORKFLOW<span class="o">]</span><span class="w"> </span><span class="o">[</span>--json<span class="o">]</span>
 </span></code></pre></div>
 <table>
@@ -4586,11 +4619,28 @@ failing check still exits <code>1</code>, so <code>all_ok</code> and the process
 <p>Without a workflow, <code>--json</code> reports backend availability instead
 (<code>backends[]</code> filled, <code>rules</code> empty) and <code>all_ok</code> stays <code>true</code> — availability
 is informational, matching the text path's exit <code>0</code>.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>--json
+<p>A failing <code>modules</code> rule reports the unresolvable module name in <code>error</code>, and
+its <code>ok</code>/<code>all_ok</code>/exit-code verdict matches the text path:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="p">{</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"env check"</span><span class="p">,</span>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="nt">"workflow"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pipeline.oxoflow"</span><span class="p">,</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">"all_ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span><span class="nt">"backends"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="w">      </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span>
+</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="w">      </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"modules"</span><span class="p">,</span>
+</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="w">      </span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="w">      </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="s2">"environment error (modules): unresolvable module(s) for the host module system: 'samtools/9.9' (module load exited with status 1) — check the declared module name(s), MODULEPATH, and rule envvars"</span>
+</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="p">}</span>
+</span></code></pre></div>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>--json
 </span></code></pre></div>
 <h3 id="env-create"><code>env create</code><a class="headerlink" href="#env-create" title="Permanent link">#</a></h3>
 <p>Create a new environment from a specification file.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>&lt;SPEC&gt;
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span><span class="w"> </span>&lt;SPEC&gt;
 </span></code></pre></div>
 <table>
 <thead>
@@ -4633,8 +4683,8 @@ is informational, matching the text path's exit <code>0</code>.</p>
 </tbody>
 </table>
 <p><strong>Output (missing backend):</strong></p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>  ✓ align (conda)
-</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>  ✗ call_variants — environment error (docker): docker is not installed or not in PATH
+<div class="language-text highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>  ✓ align (conda)
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>  ✗ call_variants — environment error (docker): docker is not installed or not in PATH
 </span></code></pre></div>
 <h3 id="env-gc"><code>env gc</code><a class="headerlink" href="#env-gc" title="Permanent link">#</a></h3>
 <p>Inspect and clean up the <strong>opt-in</strong> shared environment store.</p>
@@ -4652,7 +4702,7 @@ environment instead of re-downloading and re-building it per tree. A broken
 link (e.g. the store dir was deleted) is detected automatically on the next
 run: the cached entry is invalidated, the dangling in-tree symlink is
 detached, and the environment is rebuilt, no manual intervention needed.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>gc<span class="w"> </span><span class="o">[</span>--min-age-days<span class="w"> </span>N<span class="o">]</span><span class="w"> </span><span class="o">[</span>--dry-run<span class="o">]</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>gc<span class="w"> </span><span class="o">[</span>--min-age-days<span class="w"> </span>N<span class="o">]</span><span class="w"> </span><span class="o">[</span>--dry-run<span class="o">]</span>
 </span></code></pre></div>
 <table>
 <thead>
@@ -4691,16 +4741,16 @@ and exits — there is nothing to collect.</p>
 <li>Young dirs are kept even when torn/incomplete: a fresh torn dir may be a concurrent run mid-setup, so the age gate protects those too</li>
 <li>Deleting a still-needed env is recoverable: the next run detects the broken link and rebuilds</li>
 </ul>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># Preview</span>
-</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="nv">OXO_FLOW_ENV_STORE</span><span class="o">=</span>~/.cache/oxo-flow/envs<span class="w"> </span>oxo-flow<span class="w"> </span>env<span class="w"> </span>gc<span class="w"> </span>--dry-run
-</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>
-</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>Shared<span class="w"> </span>environment<span class="w"> </span>store:<span class="w"> </span>/home/user/.cache/oxo-flow/envs<span class="w"> </span><span class="o">(</span><span class="m">3</span><span class="w"> </span>env<span class="w"> </span><span class="nb">dirs</span><span class="o">)</span>
-</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">  </span>pixi-3f2a91b0c4d5e6f7<span class="w"> </span><span class="o">[</span>pixi<span class="o">]</span><span class="w"> </span>referenced<span class="w"> </span>by<span class="w"> </span>a<span class="w"> </span>checkpoint<span class="w"> </span>—<span class="w"> </span>kept
-</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">      </span><span class="m">1</span>.2<span class="w"> </span>GiB<span class="w"> </span>/home/user/.cache/oxo-flow/envs/pixi-3f2a91b0c4d5e6f7
-</span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="w">  </span>venv-8b7c6d5e4f3a2b1c<span class="w"> </span><span class="o">[</span>venv<span class="o">]</span><span class="w"> </span>unreferenced<span class="w"> </span>and<span class="w"> </span>old<span class="w"> </span>enough<span class="w"> </span>—<span class="w"> </span>eligible
-</span><span id="__span-17-8"><a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="w">      </span><span class="m">310</span>.4<span class="w"> </span>MiB<span class="w"> </span>/home/user/.cache/oxo-flow/envs/venv-8b7c6d5e4f3a2b1c
-</span><span id="__span-17-9"><a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>
-</span><span id="__span-17-10"><a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a>Summary:<span class="w"> </span><span class="m">1</span><span class="w"> </span>store<span class="w"> </span>dir<span class="o">(</span>s<span class="o">)</span><span class="w"> </span>would<span class="w"> </span>be<span class="w"> </span>deleted,<span class="w"> </span>freeing<span class="w"> </span>~310.4<span class="w"> </span>MiB<span class="w"> </span><span class="o">(</span>dry<span class="w"> </span>run<span class="w"> </span>—<span class="w"> </span>nothing<span class="w"> </span>touched<span class="o">)</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># Preview</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="nv">OXO_FLOW_ENV_STORE</span><span class="o">=</span>~/.cache/oxo-flow/envs<span class="w"> </span>oxo-flow<span class="w"> </span>env<span class="w"> </span>gc<span class="w"> </span>--dry-run
+</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
+</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>Shared<span class="w"> </span>environment<span class="w"> </span>store:<span class="w"> </span>/home/user/.cache/oxo-flow/envs<span class="w"> </span><span class="o">(</span><span class="m">3</span><span class="w"> </span>env<span class="w"> </span><span class="nb">dirs</span><span class="o">)</span>
+</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="w">  </span>pixi-3f2a91b0c4d5e6f7<span class="w"> </span><span class="o">[</span>pixi<span class="o">]</span><span class="w"> </span>referenced<span class="w"> </span>by<span class="w"> </span>a<span class="w"> </span>checkpoint<span class="w"> </span>—<span class="w"> </span>kept
+</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="w">      </span><span class="m">1</span>.2<span class="w"> </span>GiB<span class="w"> </span>/home/user/.cache/oxo-flow/envs/pixi-3f2a91b0c4d5e6f7
+</span><span id="__span-18-7"><a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="w">  </span>venv-8b7c6d5e4f3a2b1c<span class="w"> </span><span class="o">[</span>venv<span class="o">]</span><span class="w"> </span>unreferenced<span class="w"> </span>and<span class="w"> </span>old<span class="w"> </span>enough<span class="w"> </span>—<span class="w"> </span>eligible
+</span><span id="__span-18-8"><a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a><span class="w">      </span><span class="m">310</span>.4<span class="w"> </span>MiB<span class="w"> </span>/home/user/.cache/oxo-flow/envs/venv-8b7c6d5e4f3a2b1c
+</span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>
+</span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>Summary:<span class="w"> </span><span class="m">1</span><span class="w"> </span>store<span class="w"> </span>dir<span class="o">(</span>s<span class="o">)</span><span class="w"> </span>would<span class="w"> </span>be<span class="w"> </span>deleted,<span class="w"> </span>freeing<span class="w"> </span>~310.4<span class="w"> </span>MiB<span class="w"> </span><span class="o">(</span>dry<span class="w"> </span>run<span class="w"> </span>—<span class="w"> </span>nothing<span class="w"> </span>touched<span class="o">)</span>
 </span></code></pre></div>
 <p><strong>Notes:</strong></p>
 <ul>
@@ -4733,19 +4783,19 @@ and exits — there is nothing to collect.</p>
 </table>
 <hr />
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># List available backends</span>
-</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>list
-</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
-</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="c1"># Check a specific workflow</span>
-</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
-</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>
-</span><span id="__span-18-7"><a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="c1"># Machine-readable</span>
-</span><span id="__span-18-8"><a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>list<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--json
-</span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--json
-</span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>
-</span><span id="__span-18-11"><a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a><span class="c1"># Opt into the shared env store for this shell session, then preview GC</span>
-</span><span id="__span-18-12"><a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_ENV_STORE</span><span class="o">=</span>~/.cache/oxo-flow/envs
-</span><span id="__span-18-13"><a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>gc<span class="w"> </span>--dry-run
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># List available backends</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>list
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="c1"># Check a specific workflow</span>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>
+</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="c1"># Machine-readable</span>
+</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>list<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--json
+</span><span id="__span-19-9"><a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--json
+</span><span id="__span-19-10"><a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a>
+</span><span id="__span-19-11"><a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="c1"># Opt into the shared env store for this shell session, then preview GC</span>
+</span><span id="__span-19-12"><a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_ENV_STORE</span><span class="o">=</span>~/.cache/oxo-flow/envs
+</span><span id="__span-19-13"><a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>gc<span class="w"> </span>--dry-run
 </span></code></pre></div>
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>

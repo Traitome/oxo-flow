@@ -4963,7 +4963,7 @@
 </tr>
 <tr>
 <td>Modules</td>
-<td>None (no setup — modules are loaded at execution time)</td>
+<td>None (no setup — declared modules are resolved/verified through the host module system before the environment is reported ready; modules are loaded at execution time)</td>
 </tr>
 <tr>
 <td>System</td>
@@ -5075,16 +5075,69 @@ ships it, and falls back to <code>sh</code> when it does not.</p>
 </ul>
 <h3 id="hpc-modules">HPC Modules<a class="headerlink" href="#hpc-modules" title="Permanent link">#</a></h3>
 <ul>
-<li><strong>Detection</strong>: Checks for <code>modulecmd</code> or <code>module</code> on <code>$PATH</code></li>
-<li><strong>Resolution</strong>: Parses the module list (comma-separated) from <code>environment.modules</code></li>
-<li><strong>Activation</strong>: Initializes the module system (sources <code>/etc/profile.d/modules.sh</code> or common Lmod/Modules init scripts), then runs <code>module load &lt;modules&gt;</code> before the command. Fails with a clear error if the <code>module</code> command is unavailable.</li>
-<li><strong>Usage</strong>: Set <code>environment.modules = ["gcc/11.2", "cuda/11.7"]</code> in the rule. Modules are used only when <code>environment.modules</code> is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads.</li>
+<li><strong>Detection</strong>: Sources every matching module init script in order — the
+  rule wrapper's default chain is <code>/etc/profile.d/modules.sh</code>,
+  <code>/etc/profile.d/lmod.sh</code>, <code>/etc/profile.d/z00_lmod.sh</code> (Lmod last so it wins
+  when both systems are installed), then <code>$MODULESHOME/init/bash</code> and the
+  common <code>/usr/share/modules</code>, <code>/usr/share/Modules</code>, <code>/opt/Modules/default</code>
+  bash init scripts when no <code>module</code> command exists;
+  <code>OXO_FLOW_MODULE_INIT_PATHS</code> overrides the list (relative entries resolve
+  against the engine cwd), and an empty value disables init sourcing. Prefers
+  <code>command -v module</code> first (a sourced init-script function <strong>or</strong> a <code>module</code>
+  executable on PATH), then <code>$LMOD_CMD</code> (must be absolute), then <code>modulecmd</code>
+  (shell-first or direct invocation; the shell-first probe's exit status and
+  version shape select the mode). Requires a version-shaped probe response
+  (<code>Modules Release</code>, <code>VERSION=</code>, Lmod/Lua, or a version keyword paired with
+  digits such as <code>Modules 5.0</code>; bare numbers are rejected) and rejects bare
+  error words such as <code>error</code>, <code>failed</code>, <code>cannot</code>, <code>invalid</code>, or <code>broken</code>; a
+  non-version error body from <code>modulecmd bash --version</code> switches to direct
+  invocation instead of becoming version output. Legacy Environment Modules
+  3.x, whose <code>module --version</code> exits 1 while printing a valid <code>VERSION=...</code>
+  body, is accepted. A found-but-broken wrapper is reported as such, distinct
+  from the not-installed diagnosis.</li>
+<li><strong>Resolution</strong>: Parses the module list from <code>environment.modules</code>
+  (comma- and/or whitespace-separated; names are limited to <code>[A-Za-z0-9._/-]</code>
+  and may not start with <code>-</code>)</li>
+<li><strong>Verification</strong>: <code>env check</code> and the run preflight/bootstrap run under the
+  rule shell's environment policy — <code>env_clear</code> plus <code>PATH</code>/<code>HOME</code>/<code>LANG</code>/
+  <code>LC_*</code>, <code>OXO_FLOW_ENV_PASSTHROUGH</code>, and the rule's declared <code>envvars</code> — so
+  an ambient <code>MODULEPATH</code> is not read unless passed through or declared.
+  Engine-injected variables (<code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code>, GPU pinning, sensitive
+  references) are not part of the probe environment. Modules load sequentially
+  in declared order in one shell (evaluating emitted load code and letting
+  later modules see earlier loads). Both exit status and known failure
+  diagnostics in captured stdout/stderr are checked — legacy Environment
+  Modules / quiet Lmod wrappers can exit 0 while printing <code>Unable to locate a
+  modulefile ...</code>, <code>ERROR:150</code> conflict, <code>ERROR:102</code> Tcl failure, prerequisite,
+  broken-module-system, or canonical wrapper diagnostics (<code>command not found</code>,
+  <code>not found</code>, <code>no such</code>, <code>bad shell</code>, <code>bad option</code>, <code>not loaded</code>, <code>missing</code>,
+  <code>unavailable</code>). On exit 0 only explicit/error-shaped signatures fail, so
+  benign banners such as <code>Loaded gcc/11.2 (requires glibc/2.28)</code>, a
+  success-marked <code>depends on glibc/2.28</code> with no failure context, <code>no error</code>,
+  <code>conflict resolved</code>/<code>conflicts have been resolved</code>, <code>fail-safe</code>, or zero
+  counts on either side (<code>0 errors</code>/<code>errors: 0</code>, <code>0 failures</code>/<code>failures: 0</code>)
+  pass, while bare <code>conflicts with</code>/<code>depends on</code> diagnostics fail. An
+  unresolvable module fails closed and is named with its reason before the
+  environment is marked ready; probes are cached per rule environment + init
+  selection + module list and bounded by a 30 s default timeout
+  (<code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code>, capped at 86400 s; async callers run
+  them on the blocking pool). Dry-run and global <code>env list</code>/<code>env check</code>
+  availability probes also run on the blocking pool. Reference-build
+  environments verify modules on every build, including warm environment-cache
+  hits. <code>validate</code> and static spec-file checks stay offline and host-independent.</li>
+<li><strong>Activation</strong>: Source the same init chain, then <code>module load &lt;modules&gt;</code>
+  before the command; a <code>module</code> command found on PATH (or defined by the
+  init script) is used first. Without an init script the wrapper synthesizes
+  <code>module</code> from an absolute <code>$LMOD_CMD</code> or from <code>modulecmd</code>; the command is
+  <code>module load &lt;modules&gt; &amp;&amp; &lt;command&gt;</code>. Fails with a clear error when no
+  module command is available.</li>
+<li><strong>Usage</strong>: Set <code>environment.modules = ["gcc/11.2", "cuda/11.7"]</code> in the rule. Modules are used only when <code>environment.modules</code> is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads. Declare site variables such as <code>MODULEPATH</code> in <code>rules.envvars</code> (or re-admit an ambient variable through <code>OXO_FLOW_ENV_PASSTHROUGH</code>) so both the verifier and the rule shell see them. Relative <code>OXO_FLOW_MODULE_INIT_PATHS</code> entries resolve against the engine cwd; <code>$LMOD_CMD</code> must be absolute since rule shells use it from the rule workdir. Under the web Landlock sandbox, grant a custom init script's directory via <code>OXO_FLOW_SANDBOX_READ_PATHS</code>.</li>
 <li><strong>Site quirks (live-verified)</strong>: the wrap mutates <code>$PATH</code> inside the rule's
   shell, so a same-named binary from a user-level tool manager (e.g.
   <code>~/.pixi/bin</code>, <code>~/.local/bin</code>, a conda base) <strong>shadows</strong> the
   module-provided one — probe with <code>command -v &lt;tool&gt;</code> when diagnosing. The
   init fallback chain covers Environment Modules under both
-  <code>/usr/share/modules</code> and <code>/usr/share/Modules</code>.</li>
+  <code>/usr/share/modules</code> and <code>/usr/share/Modules</code> and Lmod init scripts.</li>
 </ul>
 <h3 id="system">System<a class="headerlink" href="#system" title="Permanent link">#</a></h3>
 <ul>
@@ -5101,9 +5154,12 @@ workflow lock uses — attributed to the backend the resolver actually selects
 on this host under the workflow's <code>prefer</code> order, the operator preference
 (<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code>), and host
 capability, so switching the selected backend (including a capability
-fallback) changes the environment identity too. <code>run --locked</code> compares the
-current host's selection against the pinned identity and fails closed when
-the host would execute a different backend than the lock pinned:</p>
+fallback) changes the environment identity too. Rule <code>envvars</code> participate in
+that selection (for example a rule <code>PATH</code> or <code>MODULEPATH</code> can decide a
+<code>modules</code>/<code>system</code> fallback), so changing them can change the identity.
+<code>run --locked</code> compares the current host's selection against the pinned
+identity and fails closed when the host would execute a different backend
+than the lock pinned:</p>
 <ul>
 <li><strong>container</strong> (<code>docker</code>/<code>singularity</code>): the resolved image digest
   (<code>repo@sha256:…</code>) when the local runtime can report one; otherwise the
