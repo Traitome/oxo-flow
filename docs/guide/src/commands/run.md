@@ -362,12 +362,14 @@ files so they stay valid from the execution cwd:
   against this same source view — the workdir plus repo files the linking
   pass will actually materialize. Inputs the linker skips (ancient,
   `expand_inputs_baked`, remote, `.oxo-flow/chunks`, `cleanup_chunks`, and
-  `[[references]]` outputs), directory targets, escaping `..` targets,
-  unusable workdir parent paths (a non-directory or dangling symlink in the
-  target parent chain), and workdirs that are single-directory or inside the
-  workflow repo are not counted as linked, so readiness matches what the run
-  will link. Repo-child symlinks (including links resolving outside the
-  repository) stay supported and are linked by their resolved target.
+  `[[references]]` outputs), directory targets, repo-relative targets
+  containing `..` (not linked — use the normalized path; for example
+  `sub/../data/S1.fq` stays unlinked), unusable workdir parent paths (a
+  non-directory or dangling symlink in the target parent chain), and workdirs
+  that are single-directory or inside the workflow repo are not counted as
+  linked, so readiness matches what the run will link. Repo-child symlinks
+  (including links resolving outside the repository) stay supported and are
+  linked by their resolved target.
 - **Tool index sidecars** (zero duplication): companion index files that
   tools auto-derive from a linked file's path by convention —
   `samtools faidx`/picard/GATK (`ref.fa.fai`, `ref.fa.dict`), bwa
@@ -1237,11 +1239,11 @@ differs from the workflow directory, an input the run's
 materialize from the workflow repository counts as present, so source-view
 availability agrees with what a plain `run` in that workdir links (issue
 #1644). Skipped input classes (ancient, `expand_inputs_baked`, remote,
-chunks, cleanup, `[[references]]` outputs), directory and escaping targets,
-unusable workdir parent paths, and workdirs inside the workflow repo are
-never counted as materialized. Inputs that belong to no specific sample are
-reported separately as `missing_global` and do not mark individual samples
-waiting.
+chunks, cleanup, `[[references]]` outputs), directory targets, repo-relative
+targets containing `..` (not linked — use the normalized path), unusable
+workdir parent paths, and workdirs inside the workflow repo are never counted
+as materialized. Inputs that belong to no specific sample are reported
+separately as `missing_global` and do not mark individual samples waiting.
 
 Semantics:
 

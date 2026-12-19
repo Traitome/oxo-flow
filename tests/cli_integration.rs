@@ -9813,6 +9813,129 @@ fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
     assert!(!workdir.join("results/S1.qc.txt").exists());
 }
 
+/// Issue #1644 re-review: repo-relative inputs containing `..` are not
+/// normalized/linked. Readiness reports them waiting and both `--samples
+/// ready` and a plain run abort consistently — never false-ready, never a
+/// link the literal shell/missing-source path cannot read, and no bogus
+/// undeclared-reference note.
+#[test]
+fn cli_parent_dir_input_waits_and_aborts_consistently() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(repo.join("data")).unwrap();
+    fs::create_dir_all(repo.join("sub")).unwrap();
+    fs::write(repo.join("data/S1.fq"), b"reads").unwrap();
+    let wf = repo.join("parentdir.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"parentdir-ready\"\nversion = \"1.0.0\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\n\
+         [[rules]]\nname = \"qc\"\ninput = [\"sub/../data/{sample}.fq\"]\n\
+         output = [\"results/{sample}.qc.txt\"]\n\
+         shell = \"cat sub/../data/{sample}.fq > results/{sample}.qc.txt\"\n",
+    )
+    .unwrap();
+    let workdir = dir.path().join("fresh-work");
+    fs::create_dir(&workdir).unwrap();
+
+    let dry = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        dry.status.success(),
+        "dry-run --samples ready:\n{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&dry.stdout).expect("dry-run stdout must be pure JSON");
+    assert_eq!(parsed["samples"]["ready"], 0, "{parsed}");
+    assert_eq!(parsed["samples"]["waiting"][0]["name"], "S1");
+    assert_eq!(
+        parsed["samples"]["waiting"][0]["missing"],
+        serde_json::json!(["sub/../data/S1.fq"])
+    );
+
+    let plain_dry = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        plain_dry.status.success(),
+        "plain dry-run:\n{}",
+        String::from_utf8_lossy(&plain_dry.stderr)
+    );
+    let plain_parsed: serde_json::Value =
+        serde_json::from_slice(&plain_dry.stdout).expect("dry-run stdout must be pure JSON");
+    assert_eq!(plain_parsed["samples"]["ready"], 0, "{plain_parsed}");
+    assert!(
+        String::from_utf8_lossy(&plain_dry.stderr).contains("input ✗: sub/../data/S1.fq"),
+        "per-rule status must agree with waiting readiness:\n{}",
+        String::from_utf8_lossy(&plain_dry.stderr)
+    );
+
+    let ready_run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!ready_run.status.success(), "--samples ready must abort");
+    let ready_stderr = String::from_utf8_lossy(&ready_run.stderr);
+    assert!(
+        ready_stderr.contains("0 of 1 samples have complete inputs"),
+        "expected waiting error, got:\n{ready_stderr}"
+    );
+    assert!(!workdir.join("data/S1.fq").exists());
+    assert!(!workdir.join("results/S1.qc.txt").exists());
+
+    let plain_run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !plain_run.status.success(),
+        "plain run must abort at the missing-source gate"
+    );
+    let plain_stderr = String::from_utf8_lossy(&plain_run.stderr);
+    assert!(
+        plain_stderr.contains("sub/../data/S1.fq"),
+        "missing-source gate must name the literal path, got:\n{plain_stderr}"
+    );
+    assert!(
+        !plain_stderr.contains("shell commands reference workflow-repo files"),
+        "no bogus undeclared-reference note for a rejected `..` target, got:\n{plain_stderr}"
+    );
+    assert!(
+        !workdir.join("data/S1.fq").exists(),
+        "`..` inputs must not be linked under a normalized path"
+    );
+}
+
 /// Issue #1644 re-review: dry-run's per-rule input status skips DAG-produced
 /// intermediates (the readiness report/missing_inputs never gate them) while
 /// still showing external repo-linked inputs.

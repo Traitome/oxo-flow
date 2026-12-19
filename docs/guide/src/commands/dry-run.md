@@ -164,11 +164,13 @@ Rules are judged per sample:
   actually materialize there count as present, and the per-rule input status
   uses that same view (DAG-produced intermediates are not listed). Skipped
   input classes (ancient, `expand_inputs_baked`, remote, chunks, cleanup,
-  `[[references]]` outputs), directory and escaping targets, unusable
-  workdir ancestor paths (a non-directory or dangling symlink in the target
-  parent chain), and workdirs inside the workflow repo are not counted as
-  materialized, so the readiness report and per-rule status agree on which
-  external inputs are present (issue #1644).
+  `[[references]]` outputs), directory targets, repo-relative targets
+  containing `..` (not linked — use the normalized path; for example
+  `sub/../data/S1.fq` stays unlinked), unusable workdir ancestor paths (a
+  non-directory or dangling symlink in the target parent chain), and workdirs
+  inside the workflow repo are not counted as materialized, so the readiness
+  report and per-rule status agree on which external inputs are present
+  (issue #1644).
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command
