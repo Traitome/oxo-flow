@@ -2684,6 +2684,60 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cloud_commands_map_a_symlinked_workdir_through_the_volume_root() {
+        // Issue #1637 review: the rendered command's workdir and the
+        // configured volume_root may use different symlink spellings.
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        let proj = real.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let canonical_proj = std::fs::canonicalize(&proj).unwrap();
+        let canonical_root = std::fs::canonicalize(&link).unwrap();
+
+        let mut config = cloud_config(ClusterBackend::TencentBatch);
+        config.volume = Some(crate::config::ClusterVolume {
+            kind: "nfs".into(),
+            server: Some("nfs.example".into()),
+            path: Some("/exports/unused".into()),
+            mount_root: Some("/mnt/oxo".into()),
+            volume_root: Some(link.display().to_string()),
+            ..Default::default()
+        });
+        let canonical_cmd = format!(
+            "cd '{}' && echo hi > {}/out.txt",
+            canonical_proj.display(),
+            canonical_proj.display()
+        );
+        assert_eq!(
+            cloud_job_command(&canonical_cmd, &config).unwrap(),
+            "cd '/mnt/oxo/proj' && echo hi > /mnt/oxo/proj/out.txt"
+        );
+
+        config.volume.as_mut().unwrap().volume_root = Some(canonical_root.display().to_string());
+        let lexical_proj = link.join("proj");
+        let lexical_cmd = format!("cd '{}' && echo hi", lexical_proj.display());
+        assert_eq!(
+            cloud_job_command(&lexical_cmd, &config).unwrap(),
+            "cd '/mnt/oxo/proj' && echo hi"
+        );
+
+        // A lexical guard with canonical body paths must rewrite both.
+        config.volume.as_mut().unwrap().volume_root = Some(link.display().to_string());
+        let mixed_cmd = format!(
+            "cd '{}' && echo hi > {}/out.txt",
+            lexical_proj.display(),
+            canonical_proj.display()
+        );
+        assert_eq!(
+            cloud_job_command(&mixed_cmd, &config).unwrap(),
+            "cd '/mnt/oxo/proj' && echo hi > /mnt/oxo/proj/out.txt"
+        );
+    }
+
     #[test]
     fn cloud_commands_reject_a_workdir_outside_the_volume_root() {
         let mut config = cloud_config(ClusterBackend::TencentBatch);

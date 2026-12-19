@@ -258,6 +258,168 @@ fn run_profile_slurm_submits_tracks_and_records() {
     }
 }
 
+/// Issue #1631: a relative `--workdir` (`-d rrel1`) used to fold the raw
+/// relative path into the job's `cd` guard while `#SBATCH --chdir` pinned the
+/// absolute workdir. SLURM enters the absolute directory first, so the
+/// relative `cd rrel1` then failed with "No such file or directory" and exited
+/// non-zero. The run must work and produce the same script for relative and
+/// absolute workdirs (modulo the workdir path itself).
+#[test]
+fn run_profile_slurm_relative_workdir_uses_absolute_chdir_and_cd_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        r#"[workflow]
+name = "cluster-relative-workdir"
+
+[[rules]]
+name = "write"
+output = ["out.txt"]
+shell = "echo hello > out.txt"
+"#,
+    )
+    .unwrap();
+    let profiles = root.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "1s"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let rel_out = run(root, &["--profile", "slurm", "-d", "rrel1"]);
+    assert!(
+        rel_out.status.success(),
+        "relative --workdir cluster run failed:\n{}",
+        String::from_utf8_lossy(&rel_out.stderr)
+    );
+    let rel_dir = root.join("rrel1");
+    assert_eq!(
+        std::fs::read_to_string(rel_dir.join("out.txt"))
+            .expect("relative workdir output")
+            .trim(),
+        "hello"
+    );
+    assert!(
+        rel_dir.join(".oxo-flow/reports/index.json").exists(),
+        "report snapshot must land under the resolved workdir"
+    );
+
+    let rel_script =
+        std::fs::read_to_string(rel_dir.join(".oxo-flow/runs/latest/jobs/write/job.sh"))
+            .expect("relative workdir job.sh");
+    // Checkpoint records the resolved cluster run directory absolutely, so
+    // status/report/resume consumers do not re-interpret it from another cwd.
+    let ck: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(rel_dir.join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    let recorded_run_dir = ck["cluster_run"]["run_dir"]
+        .as_str()
+        .expect("cluster_run.run_dir recorded");
+    assert!(
+        Path::new(recorded_run_dir).is_absolute(),
+        "cluster_run.run_dir must be absolute: {recorded_run_dir}"
+    );
+    assert!(
+        Path::new(recorded_run_dir).is_dir(),
+        "recorded run dir must exist: {recorded_run_dir}"
+    );
+
+    // Absolute `-d` control run: same workflow, different workdir.
+    let abs_dir = root.join("rabs1");
+    let abs_arg = abs_dir.to_string_lossy().into_owned();
+    let abs_out = run(root, &["--profile", "slurm", "-d", &abs_arg]);
+    assert!(
+        abs_out.status.success(),
+        "absolute --workdir cluster run failed:\n{}",
+        String::from_utf8_lossy(&abs_out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(abs_dir.join("out.txt"))
+            .expect("absolute workdir output")
+            .trim(),
+        "hello"
+    );
+    let abs_script =
+        std::fs::read_to_string(abs_dir.join(".oxo-flow/runs/latest/jobs/write/job.sh"))
+            .expect("absolute workdir job.sh");
+
+    let slurm_chdir = |script: &str| -> String {
+        let Some(rest) = script
+            .lines()
+            .find_map(|line| line.strip_prefix("#SBATCH --chdir='"))
+        else {
+            panic!("no --chdir directive in script:\n{script}");
+        };
+        let Some(path) = rest.strip_suffix('\'') else {
+            panic!("unterminated --chdir directive in script:\n{script}");
+        };
+        path.to_string()
+    };
+    let cd_guard = |script: &str| -> String {
+        let marker = "bash -c 'cd '\\''";
+        let Some(start) = script.find(marker) else {
+            panic!("no cd guard in script:\n{script}");
+        };
+        let rest = &script[start + marker.len()..];
+        let Some(end) = rest.find("'\\'' &&") else {
+            panic!("unterminated cd guard in script:\n{script}");
+        };
+        rest[..end].to_string()
+    };
+
+    let rel_canon = std::fs::canonicalize(&rel_dir).unwrap();
+    let abs_canon = std::fs::canonicalize(&abs_dir).unwrap();
+    for (label, script, canonical) in [
+        ("relative", rel_script.as_str(), &rel_canon),
+        ("absolute", abs_script.as_str(), &abs_canon),
+    ] {
+        let chdir = slurm_chdir(script);
+        let guard = cd_guard(script);
+        assert_eq!(
+            chdir, guard,
+            "{label}: scheduler --chdir and cd guard must use one spelling"
+        );
+        assert!(
+            Path::new(&guard).is_absolute(),
+            "{label}: cd guard must be absolute, not re-interpreted after --chdir: {guard}"
+        );
+        assert_eq!(
+            std::fs::canonicalize(Path::new(&chdir)).unwrap(),
+            *canonical,
+            "{label}: --chdir must point at the workdir"
+        );
+        assert_eq!(
+            std::fs::canonicalize(Path::new(&guard)).unwrap(),
+            *canonical,
+            "{label}: cd guard and --chdir must name the same directory"
+        );
+    }
+
+    // Relative and absolute invocations differ only in the workdir path.
+    let normalize = |script: &str, raw: &Path, canonical: &Path| {
+        let canonical = canonical.display().to_string();
+        let raw = raw.display().to_string();
+        script
+            .replace(canonical.as_str(), "<WORKDIR>")
+            .replace(raw.as_str(), "<WORKDIR>")
+    };
+    assert_eq!(
+        normalize(&rel_script, &rel_dir, &rel_canon),
+        normalize(&abs_script, &abs_dir, &abs_canon),
+        "relative and absolute --workdir must render identical job scripts"
+    );
+}
+
 /// Issue #1470 review: the cluster path must render each instance with its
 /// own fan-out bindings — the same merged scope `execute_rule_with_bindings`
 /// and the dry-run preview use. A transform map/combine shell keeps the

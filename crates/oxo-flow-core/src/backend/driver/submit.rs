@@ -256,15 +256,17 @@ impl RunState<'_, '_> {
                             // onto the in-pod mount instead — the
                             // manifest generator rewrites only its own
                             // rendered dispatch line, never this text.
+                            // Rewrite both the authored lexical workdir
+                            // and its canonical symlink target (issue
+                            // #1637 re-review), with component boundaries.
                             if let Some(pod_dir) = driver.backend.map_workdir_to_pod(&c_sr.workdir)
                             {
                                 let host_dir = c_sr.workdir.to_string_lossy();
-                                contents = contents
-                                    .replace(&format!("{host_dir}/"), &format!("{pod_dir}/"))
-                                    .replace(
-                                        &format!("cd '{host_dir}'"),
-                                        &format!("cd '{pod_dir}'"),
-                                    );
+                                contents = crate::backend::k8s::rewrite_workdir_to_mount_root(
+                                    &contents,
+                                    host_dir.as_ref(),
+                                    &pod_dir,
+                                );
                             }
                             cancel_on_error!(
                                 write_private(&cmd_path, contents.as_bytes()).map_err(|e| {

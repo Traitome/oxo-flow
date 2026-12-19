@@ -1244,6 +1244,17 @@ fn build_rule(
     let rule = config.get_rule(name).ok_or_else(|| OxoFlowError::Config {
         message: format!("rule '{name}' not found in workflow"),
     })?;
+    // Issue #1631: the scheduler pins the job's working directory with an
+    // ABSOLUTE path (`#SBATCH --chdir`, `-wd`, `-cwd`, or a PBS body `cd`).
+    // A relative workdir folded into the `cd` guard would run AFTER that
+    // change and point at a child that does not exist. Resolve once here
+    // lexically so the guard, `ScheduledRule::workdir`, and every derived
+    // path consumer (`[cluster.volume]` roots, Kubernetes hostPath mounts,
+    // container bind checks) keep the authored absolute/symlink spelling;
+    // canonicalizing here broke symlinked volume-root comparisons (issue
+    // #1637 review). Lexical resolution never fails for a workdir the run
+    // has not created yet.
+    let workdir = crate::backend::cluster::lexical_absolute_workdir(workdir);
     // Merge this instance's own fan-out bindings exactly as the local
     // executor's `execute_rule_with_bindings` does (issue #1470 review):
     // a transform-generated map/combine stage keeps the authored text, so
@@ -1296,7 +1307,7 @@ fn build_rule(
         if selected_backend.as_deref() == Some("docker") && !sensitive_bindings.is_empty() {
             Some(crate::environment::external_bind_mounts_for(
                 &cmd,
-                workdir,
+                &workdir,
                 sensitive_bindings,
             ))
         } else {
@@ -1312,7 +1323,7 @@ fn build_rule(
             &cmd,
             &rule.environment,
             Some(&rule.resources),
-            workdir,
+            &workdir,
             external_mounts.as_deref(),
         )
         .map_err(|e| OxoFlowError::Config {
@@ -1345,7 +1356,7 @@ fn build_rule(
         unwrapped_shell_cmd,
         container_image,
         selected_backend,
-        workdir: workdir.to_path_buf(),
+        workdir,
         dependencies,
         wildcard_values: rendering_values,
     }))
@@ -1489,6 +1500,116 @@ mod tests {
             "prelude must sit inside the wrapped command, after the cd guard: {}",
             r.shell_cmd
         );
+    }
+
+    #[test]
+    fn scheduled_plan_resolves_a_relative_workdir_for_the_cd_guard() {
+        // Issue #1631: the scheduler pins `#SBATCH --chdir` with an absolute
+        // path; a relative `cd '<workdir>'` guard would run after it and point
+        // at a child that does not exist. The plan resolves the workdir once
+        // (even before the directory exists) and matches an absolute input.
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = demo_config(dir.path());
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let relative =
+            std::path::PathBuf::from(format!("oxo-relative-workdir-probe-{}", std::process::id()));
+        let expected = std::env::current_dir().unwrap().join(&relative);
+        assert!(!expected.exists(), "probe path must not exist yet");
+        let from_relative = ScheduledPlan::build(
+            &config,
+            &dag,
+            &relative,
+            &EnvironmentResolver::new(),
+            &values(),
+        )
+        .unwrap();
+        let from_absolute = ScheduledPlan::build(
+            &config,
+            &dag,
+            &expected,
+            &EnvironmentResolver::new(),
+            &values(),
+        )
+        .unwrap();
+        let quoted =
+            crate::environment::escape_for_sh_single_quote(&expected.display().to_string());
+        let guard = format!("cd '{quoted}' && ");
+        assert!(!from_relative.rules.is_empty());
+        for (name, rule) in &from_relative.rules {
+            assert_eq!(rule.workdir, expected, "{name}: workdir must be absolute");
+            assert!(
+                rule.shell_cmd.starts_with(&guard),
+                "{name}: wrapped guard must be absolute: {}",
+                rule.shell_cmd
+            );
+            assert!(
+                rule.unwrapped_shell_cmd.starts_with(&guard),
+                "{name}: unwrapped guard must be absolute: {}",
+                rule.unwrapped_shell_cmd
+            );
+            let absolute_peer = &from_absolute.rules[name];
+            assert_eq!(rule.workdir, absolute_peer.workdir, "{name}");
+            assert_eq!(rule.shell_cmd, absolute_peer.shell_cmd, "{name}");
+            assert_eq!(
+                rule.unwrapped_shell_cmd, absolute_peer.unwrapped_shell_cmd,
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scheduled_plan_preserves_authored_symlink_workdir_spelling() {
+        // Issue #1637 review: canonicalizing the plan workdir rewrites a
+        // symlinked workdir to its target and breaks `[cluster.volume]` /
+        // hostPath / bind-path consumers that compare the authored path.
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let proj = real.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let authored = link.join("proj");
+        let canonical = std::fs::canonicalize(&proj).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(&authored).unwrap(),
+            canonical,
+            "authored path must resolve to the real directory"
+        );
+
+        let mut config = demo_config(dir.path());
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let plan = ScheduledPlan::build(
+            &config,
+            &dag,
+            &authored,
+            &EnvironmentResolver::new(),
+            &values(),
+        )
+        .unwrap();
+        let quoted =
+            crate::environment::escape_for_sh_single_quote(&authored.display().to_string());
+        let guard = format!("cd '{quoted}' && ");
+        for (name, rule) in &plan.rules {
+            assert_eq!(
+                rule.workdir, authored,
+                "{name}: plan must keep the authored symlink spelling"
+            );
+            assert!(
+                rule.shell_cmd.starts_with(&guard),
+                "{name}: guard must keep the authored symlink spelling: {}",
+                rule.shell_cmd
+            );
+            assert!(
+                rule.unwrapped_shell_cmd.starts_with(&guard),
+                "{name}: unwrapped guard must keep the authored spelling: {}",
+                rule.unwrapped_shell_cmd
+            );
+        }
     }
 
     #[test]

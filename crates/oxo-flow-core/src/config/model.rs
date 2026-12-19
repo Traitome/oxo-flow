@@ -866,10 +866,52 @@ impl ClusterVolume {
     /// under it) onto the in-pod mount: `mount_root/<relative>`. Paths
     /// outside the volume root return `None` — the caller turns that into
     /// a named error rather than a silent wrong mount.
+    ///
+    /// The authored lexical spelling is tried first; if either side has
+    /// been canonicalized (a symlinked volume root or workdir — issue
+    /// #1637 review), the canonical forms are compared as a fallback so
+    /// the same host directory still maps to the same pod path.
     pub fn in_pod_path(&self, host_path: &str) -> Option<String> {
         let root = self.volume_root()?;
-        let root = root.trim_end_matches('/');
-        let rel = host_path.strip_prefix(root)?.trim_start_matches('/');
+        let rel = strip_relative_under_root(host_path, root)
+            .or_else(|| {
+                // The plan resolves a relative workdir to an absolute path,
+                // while a hand-written relative volume_root still names the
+                // submit-host root against the process cwd; normalize that
+                // pair before canonicalization.
+                let root_path = std::path::Path::new(root);
+                let host = std::path::Path::new(host_path);
+                if root_path.is_absolute() && host.is_absolute() {
+                    return None;
+                }
+                let cwd = std::env::current_dir().ok()?;
+                let absolute_root = if root_path.is_absolute() {
+                    root_path.to_path_buf()
+                } else {
+                    cwd.join(root_path)
+                };
+                let absolute_host = if host.is_absolute() {
+                    host.to_path_buf()
+                } else {
+                    cwd.join(host)
+                };
+                strip_relative_under_root(
+                    &absolute_host.to_string_lossy(),
+                    &absolute_root.to_string_lossy(),
+                )
+            })
+            .or_else(|| {
+                let canonical_root = std::fs::canonicalize(root).ok()?;
+                let canonical_root = canonical_root.to_string_lossy();
+                // A path under the resolved root may not exist yet (for
+                // example a fresh run directory); try its lexical spelling
+                // against the resolved root before requiring both sides to
+                // exist.
+                strip_relative_under_root(host_path, &canonical_root).or_else(|| {
+                    let canonical_host = std::fs::canonicalize(host_path).ok()?;
+                    strip_relative_under_root(&canonical_host.to_string_lossy(), &canonical_root)
+                })
+            })?;
         let mount = self.mount_root().trim_end_matches('/');
         Some(if rel.is_empty() {
             mount.to_string()
@@ -915,6 +957,27 @@ impl ClusterVolume {
             )),
         }
     }
+}
+
+/// The path of `host_path` relative to `root`, requiring a component
+/// boundary (so `/data/vol2/x` is not under `/data/vol`). A `/` root
+/// contains every absolute path. Lexical only; canonicalization is the
+/// caller's fallback.
+fn strip_relative_under_root(host_path: &str, root: &str) -> Option<String> {
+    let trimmed_root = root.trim_end_matches('/');
+    let rest = if trimmed_root.is_empty() {
+        if !host_path.starts_with('/') {
+            return None;
+        }
+        host_path
+    } else {
+        host_path.strip_prefix(trimmed_root)?
+    };
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    let relative = rest.strip_prefix('/')?;
+    Some(relative.trim_start_matches('/').to_string())
 }
 
 #[cfg(test)]
@@ -998,6 +1061,54 @@ mod volume_tests {
         .validate()
         .unwrap_err();
         assert!(err.contains("volume_root"), "{err}");
+        // A root prefix must end at a path component boundary.
+        assert_eq!(pvc.in_pod_path("/srv/work2/x"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn in_pod_path_maps_symlinked_volume_roots_and_workdirs() {
+        // Issue #1637 review: a symlinked workdir and/or volume_root may
+        // reach the renderer in authored lexical or canonical spelling;
+        // both must map to the same in-pod path.
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        let proj = real.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let link_proj = link.join("proj").display().to_string();
+        let canonical_proj = std::fs::canonicalize(&proj).unwrap().display().to_string();
+        let canonical_root = std::fs::canonicalize(&link).unwrap().display().to_string();
+
+        let mut volume = ClusterVolume {
+            kind: "nfs".into(),
+            server: Some("nfs.example".into()),
+            path: Some("/exports/unused".into()),
+            volume_root: Some(link.display().to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            volume.in_pod_path(&link_proj).as_deref(),
+            Some("/oxoflow/proj"),
+            "lexical spelling stays lexical"
+        );
+        assert_eq!(
+            volume.in_pod_path(&canonical_proj).as_deref(),
+            Some("/oxoflow/proj"),
+            "canonical workdir under a symlinked volume root must still map"
+        );
+
+        volume.volume_root = Some(canonical_root);
+        assert_eq!(
+            volume.in_pod_path(&link_proj).as_deref(),
+            Some("/oxoflow/proj"),
+            "lexical workdir under a canonical volume root must still map"
+        );
+        assert_eq!(
+            volume.in_pod_path(&canonical_proj).as_deref(),
+            Some("/oxoflow/proj")
+        );
     }
 }
 

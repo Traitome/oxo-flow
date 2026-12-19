@@ -2694,6 +2694,107 @@ fn kubernetes_indexed_array_settles_elements_independently() {
     assert_eq!(failed.exit_code, None);
 }
 
+/// Issue #1637 re-review: the array command-file rewrite must map BOTH the
+/// authored lexical workdir guard and a canonical symlink body path onto the
+/// shared-volume mount, with component boundaries.
+#[cfg(unix)]
+#[test]
+fn kubernetes_array_command_files_rewrite_mixed_symlink_workdir_spellings() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = setup();
+    let real = fx.workdir.path().join("real");
+    let proj = real.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let link = fx.workdir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let authored = link.join("proj");
+    let canonical = std::fs::canonicalize(&proj).unwrap();
+    let run_dir = authored.join(".oxo-flow/runs/test");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    for sr in plan.rules.values_mut() {
+        sr.workdir = authored.clone();
+        sr.shell_cmd = format!(
+            "cd '{}' && cat {}/data.fa > out.txt",
+            authored.display(),
+            canonical.display()
+        );
+        sr.unwrapped_shell_cmd = sr.shell_cmd.clone();
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let bin = tempfile::tempdir().unwrap();
+    let kubectl = bin.path().join("kubectl");
+    std::fs::write(
+        &kubectl,
+        "#!/bin/bash\n\
+             if [ \"$1\" = get ]; then\n\
+             echo '1|1|2|0|1|'\n\
+             else\n\
+             echo 'job.batch/arr-job created'\n\
+             fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let executor = Arc::new(
+        ClusterExecutor::new(
+            ClusterBackend::Kubernetes,
+            ClusterJobConfig {
+                backend: ClusterBackend::Kubernetes,
+                queue: None,
+                account: None,
+                walltime: None,
+                extra_args: Vec::new(),
+                name_scope: None,
+                volume: Some(crate::config::ClusterVolume {
+                    kind: "pvc".into(),
+                    claim_name: Some("work".into()),
+                    volume_root: Some(link.display().to_string()),
+                    ..Default::default()
+                }),
+            },
+        )
+        .with_scheduler_dir(bin.path().to_path_buf()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: true,
+        },
+    );
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: &run_dir,
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap();
+    for index in [1, 2] {
+        let cmd = std::fs::read_to_string(run_dir.join(format!("jobs/sib/chunk-1/cmd.{index}.sh")))
+            .unwrap();
+        assert_eq!(
+            cmd, "cd '/oxoflow/proj' && cat /oxoflow/proj/data.fa > out.txt",
+            "cmd.{index}.sh must map both symlink spellings"
+        );
+    }
+}
+
 #[test]
 fn blind_unknown_jobs_settle_as_failed_instead_of_polling_forever() {
     // Issue #244: on a cluster without slurmdbd the live queue empties,
