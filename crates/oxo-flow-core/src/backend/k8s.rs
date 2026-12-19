@@ -274,15 +274,10 @@ pub(crate) fn rewrite_workdir_to_mount_root(
             spellings.push(canonical.to_string());
         }
     }
+    spellings.retain(|spelling| !spelling.is_empty() && spelling != mount_root);
     // Longest first so a nested spelling cannot consume a shorter one.
     spellings.sort_by_key(|spelling| std::cmp::Reverse(spelling.len()));
-    let mut rendered = shell_cmd.to_string();
-    for spelling in &spellings {
-        if spelling != mount_root {
-            rendered = replace_path_spelling(&rendered, spelling, mount_root);
-        }
-    }
-    rendered
+    replace_path_spellings(shell_cmd, &spellings, mount_root)
 }
 
 /// Characters that delimit a path token before/after a spelling match.
@@ -315,35 +310,48 @@ fn is_path_boundary_after(ch: char) -> bool {
     ch == '/' || is_path_boundary_before(ch)
 }
 
-/// Replace every component-bounded occurrence of `from` with `to` in
-/// `text`. A match inside a longer path component (`proj2`, `proj.bak`) or
-/// preceded by path characters is left untouched.
-fn replace_path_spelling(text: &str, from: &str, to: &str) -> String {
-    if from.is_empty() || from == to {
+/// Replace every component-bounded occurrence of any spelling in `text`
+/// with `replacement`, preferring the longest matching spelling at each
+/// position. This is a single pass over the ORIGINAL text: inserted
+/// replacement paths are never rescanned, so a mount root nested under a
+/// canonical/lexical spelling cannot be rewritten twice (issue #1637
+/// re-review). A match inside a longer path component (`proj2`,
+/// `proj.bak`) or preceded by path characters is left untouched.
+fn replace_path_spellings(text: &str, spellings: &[String], replacement: &str) -> String {
+    if spellings.is_empty() {
         return text.to_string();
     }
     let mut output = String::with_capacity(text.len());
-    let mut copied = 0;
-    let mut search = 0;
-    while let Some(relative) = text[search..].find(from) {
-        let start = search + relative;
-        let end = start + from.len();
-        let before_ok = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(is_path_boundary_before);
-        let after_ok = text[end..]
-            .chars()
-            .next()
-            .is_none_or(is_path_boundary_after);
-        if before_ok && after_ok {
-            output.push_str(&text[copied..start]);
-            output.push_str(to);
-            copied = end;
+    let mut index = 0;
+    while index < text.len() {
+        let mut matched_len = None;
+        for spelling in spellings {
+            if !text[index..].starts_with(spelling) {
+                continue;
+            }
+            let end = index + spelling.len();
+            let before_ok = text[..index]
+                .chars()
+                .next_back()
+                .is_none_or(is_path_boundary_before);
+            let after_ok = text[end..]
+                .chars()
+                .next()
+                .is_none_or(is_path_boundary_after);
+            if before_ok && after_ok {
+                matched_len = Some(spelling.len());
+                break;
+            }
         }
-        search = end;
+        if let Some(len) = matched_len {
+            output.push_str(replacement);
+            index += len;
+        } else {
+            let ch = text[index..].chars().next().expect("index is within text");
+            output.push(ch);
+            index += ch.len_utf8();
+        }
     }
-    output.push_str(&text[copied..]);
     output
 }
 
@@ -1823,6 +1831,69 @@ mod tests {
                 "cd '/oxoflow/proj' && cat /oxoflow/proj/data.fa > /oxoflow/proj/out.txt \
                  && cat {canonical}2/keep.txt"
             )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewrite_workdir_to_mount_root_does_not_rescan_a_nested_mount_path() {
+        // Issue #1637 final re-review: a workdir symlink resolving to an
+        // ancestor/root with mount_root nested beneath the canonical path
+        // must not rewrite its own inserted mount path a second time.
+        let cwd = std::env::current_dir().unwrap();
+        let base = tempfile::Builder::new()
+            .prefix("oxo-rewrite-nested-")
+            .tempdir_in(&cwd)
+            .unwrap();
+        let vol = base.path().join("vol");
+        std::fs::create_dir_all(&vol).unwrap();
+        std::fs::write(vol.join("data.fa"), b"ACGT").unwrap();
+        let current = vol.join("current");
+        std::os::unix::fs::symlink(".", &current).unwrap();
+        let canonical_current = std::fs::canonicalize(&current).unwrap();
+        assert_eq!(
+            canonical_current,
+            std::fs::canonicalize(&vol).unwrap(),
+            "current must resolve to its ancestor volume directory"
+        );
+        let mount_root = format!("{}/pod", canonical_current.display());
+        let mapped = format!("{mount_root}/current");
+        let workdir = current.display().to_string();
+        let command = format!(
+            "cd '{workdir}' && cat {}/data.fa > out.txt",
+            canonical_current.display()
+        );
+        assert_eq!(
+            rewrite_workdir_to_mount_root(&command, &workdir, &mapped),
+            format!("cd '{mapped}' && cat {mapped}/data.fa > out.txt")
+        );
+
+        let rule = Rule {
+            name: "wrap".into(),
+            ..Default::default()
+        };
+        let mut config = k8s_test_config();
+        config.volume = Some(ClusterVolume {
+            kind: "nfs".into(),
+            server: Some("nfs.example".into()),
+            path: Some("/exports/unused".into()),
+            volume_root: Some(vol.display().to_string()),
+            mount_root: Some(mount_root),
+            ..Default::default()
+        });
+        let val: Value =
+            serde_json::from_str(&generate_k8s_job_manifest(&rule, &command, &config).unwrap())
+                .unwrap();
+        let rendered = val["spec"]["template"]["spec"]["containers"][0]["args"][0]
+            .as_str()
+            .unwrap();
+        assert!(
+            rendered.contains(&format!("cd '{mapped}' && cat {mapped}/data.fa > out.txt")),
+            "nested mount path must not be rewritten twice: {rendered}"
+        );
+        assert!(
+            !rendered.contains(&format!("{mapped}/pod/current")),
+            "inserted mount path must never be rescanned: {rendered}"
         );
     }
 

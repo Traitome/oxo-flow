@@ -799,7 +799,9 @@ const SHELL_WORD_BREAKS: &[char] = &[
 /// deliberately NOT skipped: docker only mounts the workdir under the
 /// lexical path the wrapper passes, so the alternate spelling must still
 /// receive its own read-only bind or the command inside the container cannot
-/// reach it (issue #1637 re-review).
+/// reach it (issue #1637 re-review). Protected prefixes still refuse every
+/// spelling under `/tmp`, `/var`, the toolchain roots, and device/kernel
+/// paths — that policy is intentional.
 fn is_bindable_host_path(path: &std::path::Path, workdir: &str) -> bool {
     let is_only_root = path.is_absolute()
         && path
