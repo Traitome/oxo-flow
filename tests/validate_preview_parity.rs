@@ -395,3 +395,239 @@ variables = { r = "config.genomes" }
         &["refs/hg19.fa", "refs/hg38.fa"],
     );
 }
+
+#[test]
+fn produced_directory_input_is_not_missing_and_run_succeeds() {
+    // Issue #1633: the DAG infers an edge from `qc/` to the producer writing
+    // `qc/a.txt`; every preview surface must agree it is produced, and a
+    // fresh-workdir `run` must execute both rules without a hand-made `qc/`.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "dir-input"
+version = "0.1.0"
+
+[[rules]]
+name = "qc"
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && printf 'ok\n' > qc/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc/", "qc/a.txt"]
+output = ["summary.txt"]
+shell = "cat qc/a.txt > summary.txt"
+"#,
+    )
+    .unwrap();
+
+    let validate = json_stdout(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "wf.oxoflow"]);
+
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        Vec::<String>::new(),
+        "validate --json must not report the produced directory"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        Vec::<String>::new(),
+        "dry-run --json must not report the produced directory"
+    );
+    let w020 = w020_messages(&lint);
+    assert!(
+        w020.is_empty(),
+        "lint must not flag the produced directory input: {w020:?}"
+    );
+
+    let out = oxo_flow()
+        .args(["run", "wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn run");
+    assert!(
+        out.status.success(),
+        "run must execute without a hand-made directory:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("summary.txt")).unwrap(),
+        "ok\n"
+    );
+}
+
+#[test]
+fn unproduced_directory_input_is_still_missing_everywhere() {
+    // The negative control for #1633: with no producer under the directory,
+    // validate, lint, dry-run, and run all still report/refuse it.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "dir-input-missing"
+version = "0.1.0"
+
+[[rules]]
+name = "summary"
+input = ["missing_dir_1633/"]
+output = ["summary.txt"]
+shell = "true"
+"#,
+    )
+    .unwrap();
+
+    assert_missing_parity(dir.path(), "wf.oxoflow", &["missing_dir_1633/"], &[]);
+}
+
+#[test]
+fn declared_dir_input_filter_parity() {
+    // Issue #1633 review: declared `FilePatterns::Dir` inputs must agree
+    // across validate/dry-run/lint (W020)/run for matching, mismatched, and
+    // absent directories.
+    let dir = tempfile::tempdir().unwrap();
+    let matching = r#"
+[workflow]
+name = "declared-dir-matching"
+version = "0.1.0"
+
+[[rules]]
+name = "prep"
+output = ["data_declared_1633/a.txt"]
+shell = "mkdir -p data_declared_1633 && printf 'ok\n' > data_declared_1633/a.txt"
+
+[[rules]]
+name = "analyze"
+input = { path = "data_declared_1633", pattern = "*.txt" }
+output = ["summary.txt"]
+shell = "cat data_declared_1633/a.txt > summary.txt"
+"#;
+    std::fs::write(dir.path().join("match.oxoflow"), matching).unwrap();
+    let validate = json_stdout(dir.path(), &["validate", "--json", "match.oxoflow"]);
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "match.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "match.oxoflow"]);
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        Vec::<String>::new(),
+        "matching declared Dir filter must pass validate"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        Vec::<String>::new(),
+        "matching declared Dir filter must pass dry-run"
+    );
+    assert!(
+        w020_messages(&lint).is_empty(),
+        "matching declared Dir filter must not warn: {:?}",
+        w020_messages(&lint)
+    );
+
+    let mismatched = matching
+        .replace("declared-dir-matching", "declared-dir-mismatch")
+        .replace(r#"pattern = "*.txt""#, r#"pattern = "*.bam""#)
+        + r#"
+[[rules]]
+name = "absent"
+input = { path = "data_absent_1633", pattern = "*.txt" }
+output = ["absent.txt"]
+shell = "true"
+"#;
+    std::fs::write(dir.path().join("mismatch.oxoflow"), mismatched).unwrap();
+    assert_missing_parity(
+        dir.path(),
+        "mismatch.oxoflow",
+        &["data_absent_1633", "data_declared_1633"],
+        &[],
+    );
+}
+
+#[test]
+fn self_write_back_directory_input_is_missing_everywhere() {
+    // Issue #1633 review: a rule writing into its own input directory must
+    // not satisfy itself on any preview surface or in the run preflight.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "self-write-back"
+version = "0.1.0"
+
+[[rules]]
+name = "summary"
+input = ["qc_self_1633/"]
+output = ["qc_self_1633/report.txt"]
+shell = "mkdir -p qc_self_1633 && printf report > qc_self_1633/report.txt"
+"#,
+    )
+    .unwrap();
+    assert_missing_parity(dir.path(), "wf.oxoflow", &["qc_self_1633/"], &[]);
+}
+
+#[test]
+fn shared_output_directory_input_is_satisfied_everywhere() {
+    // Issue #1633 re-review: an upstream producer and the consumer both
+    // declaring the same path under the input directory must satisfy the
+    // directory on validate/dry-run/lint and let run execute.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "shared-output-dir"
+version = "0.1.0"
+
+[[rules]]
+name = "prep"
+output = ["qc_shared_1633/a.txt"]
+shell = "mkdir -p qc_shared_1633 && printf 'ok\n' > qc_shared_1633/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_shared_1633/"]
+output = ["qc_shared_1633/a.txt"]
+shell = "true"
+"#,
+    )
+    .unwrap();
+    let validate = json_stdout(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "wf.oxoflow"]);
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        Vec::<String>::new(),
+        "shared upstream output must satisfy validate"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        Vec::<String>::new(),
+        "shared upstream output must satisfy dry-run"
+    );
+    let w020 = w020_messages(&lint);
+    assert!(
+        w020.is_empty(),
+        "shared upstream output must not warn: {w020:?}"
+    );
+
+    let out = oxo_flow()
+        .args(["run", "wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn run");
+    assert!(
+        out.status.success(),
+        "run must succeed with shared output:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("qc_shared_1633/a.txt")).unwrap(),
+        "ok\n"
+    );
+}

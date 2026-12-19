@@ -30,6 +30,16 @@ pub fn expanded_produced_paths(
     expand_for_plan(config).map(|expanded| crate::readiness::produced_paths(&expanded))
 }
 
+/// [`expanded_produced_paths`] grouped by authored rule template name, for
+/// callers that also need each rule's own outputs excluded from directory
+/// satisfaction (self write-back guard). `None` under the same expansion
+/// failure contract as [`expanded_produced_paths`].
+pub fn expanded_produced_paths_by_template(
+    config: &WorkflowConfig,
+) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
+    expand_for_plan(config).map(|expanded| crate::readiness::produced_paths_by_template(&expanded))
+}
+
 /// Plan-expand a workflow (`apply_defaults` + `expand_wildcards`) exactly as
 /// `dry-run`/`run` do, or `None` when a declared domain cannot be expanded.
 ///
@@ -94,7 +104,15 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     // `None` means the domain cannot be expanded, in which case no concrete
     // input can be *proven* producible (conservative missing).
     let expanded = expand_for_plan(config);
-    let producible = expanded.as_ref().map(crate::readiness::produced_paths);
+    let produced_by_template = expanded
+        .as_ref()
+        .map(crate::readiness::produced_paths_by_template);
+    let excluded_by_template = produced_by_template
+        .as_ref()
+        .map(crate::readiness::exclusive_outputs_by_producer);
+    let producible: Option<std::collections::HashSet<String>> = produced_by_template
+        .as_ref()
+        .map(|by_template| by_template.values().flatten().cloned().collect());
     let materialized = expanded
         .as_ref()
         .map(materialized_expand_inputs)
@@ -133,6 +151,10 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
         // reported twice.
         let mut checked_inputs: std::collections::HashSet<String> =
             std::collections::HashSet::new();
+        let input_kind = crate::dag::InputPathKind::of(rule);
+        let own_outputs = excluded_by_template
+            .as_ref()
+            .and_then(|by_template| by_template.get(&rule.name));
         // Check for path traversal (..) in inputs
         for input in &rule.input {
             // W020: Warn about non-existent concrete input files (non-wildcard, non-generated)
@@ -145,14 +167,15 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             // the input skipped. The E009/W017/W018 traversal checks below
             // deliberately stay on the RAW template: expanding there would
             // flood legitimate absolute reference configs with W017 noise.
-            let is_dir_pattern = matches!(&rule.input, crate::rule::FilePatterns::Dir { .. });
+            // Declared `FilePatterns::Dir` inputs are concrete directories
+            // and take the same existence check as `qc/` list-form inputs
+            // (filter-aware producer matching below).
             let expanded_input = expand_config_vars_in_path(input, &config.config);
             checked_inputs.insert(expanded_input.clone());
             let is_concrete = !expanded_input.contains('{')
                 && !expanded_input.contains('*')
                 && !expanded_input.contains('?')
-                && !expanded_input.contains("..")
-                && !is_dir_pattern;
+                && !expanded_input.contains("..");
             if is_concrete
                 && !rule_gated_off
                 && !rule_scatter_empty
@@ -162,10 +185,20 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 // workflow actually declares that path. Expansion-domain
                 // aware (`out/{sample}.txt` produces `out/A.txt` only when
                 // `A` is a declared sample instance), so a scatter/values
-                // domain can never hide a path it does not bind.
-                let generated_by_upstream = producible
-                    .as_ref()
-                    .is_some_and(|produced| produced.contains(&expanded_input));
+                // domain can never hide a path it does not bind. Directory
+                // inputs (`qc/`, extensionless paths, declared
+                // `FilePatterns::Dir`) are satisfied by any upstream output
+                // under the directory — the same matcher the DAG uses to
+                // infer the dependency edge, excluding the rule's own
+                // write-back outputs.
+                let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
+                    crate::dag::input_is_produced_excluding(
+                        produced,
+                        &expanded_input,
+                        input_kind,
+                        own_outputs,
+                    )
+                });
                 if !generated_by_upstream {
                     push_missing_input(
                         diagnostics,
@@ -241,9 +274,14 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 {
                     continue;
                 }
-                let generated_by_upstream = producible
-                    .as_ref()
-                    .is_some_and(|produced| produced.contains(path));
+                let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
+                    crate::dag::input_is_produced_excluding(
+                        produced,
+                        path,
+                        crate::dag::InputPathKind::Plain,
+                        own_outputs,
+                    )
+                });
                 if !generated_by_upstream {
                     push_missing_input(diagnostics, &rule.name, path, rule.optional.is_optional());
                 }

@@ -1273,11 +1273,19 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         || !cfg.pairs.is_empty()
         || cfg.workflow.sample_pattern.is_some();
     let expand = |path: &str| oxo_flow_core::config::expand_config_vars_in_path(path, &cfg.config);
-    // Expansion-domain-aware producer set: the SAME machinery dry-run/run use
-    // (`expand_wildcards` + `readiness::produced_paths`). Computed once; a
-    // domain that cannot be expanded yields `None`, so a path that cannot be
-    // proven producible is reported missing (never suppressed).
-    let producible = oxo_flow_core::format::expanded_produced_paths(cfg);
+    // Expansion-domain-aware producer sets: the SAME machinery dry-run/run
+    // use (`expand_wildcards` + `readiness::produced_paths_by_template`).
+    // Computed once; a domain that cannot be expanded yields `None`, so a
+    // path that cannot be proven producible is reported missing (never
+    // suppressed). Per-template sets let the rule's own write-back outputs
+    // be excluded from directory satisfaction.
+    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(cfg);
+    let excluded_by_template = produced_by_template
+        .as_ref()
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
+    let producible: Option<std::collections::HashSet<String>> = produced_by_template
+        .as_ref()
+        .map(|by_template| by_template.values().flatten().cloned().collect());
     let mut missing = Vec::new();
     for rule in &cfg.rules {
         // A `when`-gated-off rule can never run in this configuration —
@@ -1299,6 +1307,10 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         if cfg.scatter_fan_out_is_empty(rule) {
             continue;
         }
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let own_outputs = excluded_by_template
+            .as_ref()
+            .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = expand(input);
             if expanded.contains('{') {
@@ -1314,12 +1326,20 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             }
             if !workflow_dir.join(&expanded).exists() {
                 // Produced only when the EXPANDED workflow declares this
-                // exact path (the same set dry-run treats as produced), so
-                // a scatter/values/sample domain cannot hide an unbound
-                // path behind a literal template.
-                let is_generated = producible
-                    .as_ref()
-                    .is_some_and(|produced| produced.contains(&expanded));
+                // path (the same set dry-run treats as produced), so a
+                // scatter/values/sample domain cannot hide an unbound path
+                // behind a literal template. Directory inputs are satisfied
+                // by any upstream produced output under the directory —
+                // shared with DAG edge inference, readiness, and lint W020,
+                // excluding the rule's own write-back outputs.
+                let is_generated = producible.as_ref().is_some_and(|produced| {
+                    oxo_flow_core::dag::input_is_produced_excluding(
+                        produced,
+                        &expanded,
+                        input_kind,
+                        own_outputs,
+                    )
+                });
                 if !is_generated {
                     missing.push(expanded);
                 }
@@ -1553,6 +1573,111 @@ shell = "true"
             missing,
             vec!["absent.txt".to_string()],
             "shared missing inputs must be deduped: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn missing_inputs_accept_produced_directory_inputs() {
+        use super::collect_missing_inputs;
+        // Issue #1633: a directory input produced by an upstream rule is not
+        // a missing external source on a fresh workdir.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "qc"
+input = []
+output = ["qc_validate_1633/a.txt", "qc_validate_1633/sub/b.txt"]
+shell = "mkdir -p qc_validate_1633/sub && touch qc_validate_1633/a.txt qc_validate_1633/sub/b.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_validate_1633/", "qc_validate_1633/sub/"]
+output = ["summary.txt"]
+shell = "cat qc_validate_1633/a.txt > summary.txt"
+"#;
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(toml).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert!(
+            missing.is_empty(),
+            "produced directory inputs must not be reported missing: {missing:?}"
+        );
+
+        let missing_dir = toml.replace(
+            r#"input = ["qc_validate_1633/", "qc_validate_1633/sub/"]"#,
+            r#"input = ["qc_absent_1633/"]"#,
+        );
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(&missing_dir).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert!(
+            missing.iter().any(|path| path == "qc_absent_1633/"),
+            "a truly unproduced directory must still be reported: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn missing_inputs_handle_declared_dir_and_self_write_back() {
+        use super::collect_missing_inputs;
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["data_q_1633/a.txt"]
+shell = "mkdir -p data_q_1633 && touch data_q_1633/a.txt"
+
+[[rules]]
+name = "mismatch"
+input = { path = "data_q_1633", pattern = "*.bam" }
+output = ["mismatch.txt"]
+shell = "true"
+
+[[rules]]
+name = "matching"
+input = { path = "data_q_1633", pattern = "*.txt" }
+output = ["matching.txt"]
+shell = "true"
+
+[[rules]]
+name = "self_write"
+input = ["qc_self_q_1633/"]
+output = ["qc_self_q_1633/report.txt"]
+shell = "true"
+"#;
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(toml).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert_eq!(
+            missing,
+            vec!["data_q_1633".to_string(), "qc_self_q_1633/".to_string()],
+            "declared Dir mismatch/absent and self write-back must be reported: {missing:?}"
+        );
+
+        let shared = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["qc_shared_q_1633/a.txt"]
+shell = "true"
+
+[[rules]]
+name = "summary"
+input = ["qc_shared_q_1633/"]
+output = ["qc_shared_q_1633/a.txt"]
+shell = "true"
+"#;
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(shared).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert!(
+            missing.is_empty(),
+            "a path shared with an upstream producer must satisfy the directory: {missing:?}"
         );
     }
 

@@ -798,23 +798,12 @@ pub fn detect_input_manifest_invalidations(
                     workdir,
                     wildcard_values,
                 );
+                let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
                 let explained_by_absent_design = !missing.is_empty()
-                    && missing
-                        .iter()
-                        .all(|pattern| match dag.producer_of(pattern) {
-                            // Tombstone of a completed producer: a temporary
-                            // rule deleted its outputs by design after all
-                            // dependents finished.
-                            Some(producer) => {
-                                (ck.tombstones.contains_key(producer)
-                                    && ck.completed_rules.contains(producer))
-                                    // A producer whose recorded when-verdict
-                                    // is false was skipped this configuration:
-                                    // its output is absent by design (issue
-                                    // #757 part 2) — the same reconciliation
-                                    // #690/#747 apply to the rule itself.
-                                    || ck.when_verdicts.get(producer) == Some(&false)
-                            }
+                    && missing.iter().all(|pattern| {
+                        let producers =
+                            dag.producers_for_input(pattern, input_kind, Some(name.as_str()));
+                        if producers.is_empty() {
                             // No producer in the DAG at all: the pattern's
                             // producer rule was never instantiated (input_groups
                             // matched no files, or the endedness filter dropped
@@ -825,8 +814,23 @@ pub fn detect_input_manifest_invalidations(
                             // a required rule it is a genuinely missing
                             // external input (e.g. a deleted raw file) and must
                             // invalidate: silence would serve stale results.
-                            None => rule.optional.is_optional(),
-                        });
+                            rule.optional.is_optional()
+                        } else {
+                            // Every producer for the input (all writers under a
+                            // directory) must be absent by design: either a
+                            // completed tombstone whose outputs were deleted after
+                            // dependents finished, or a producer whose recorded
+                            // when-verdict is false (skipped in this configuration,
+                            // issue #757 part 2 — the same reconciliation
+                            // #690/#747 apply to the rule itself). A live producer
+                            // means the missing input is genuinely unexpected.
+                            producers.iter().all(|producer| {
+                                (ck.tombstones.contains_key(*producer)
+                                    && ck.completed_rules.contains(*producer))
+                                    || ck.when_verdicts.get(*producer) == Some(&false)
+                            })
+                        }
+                    });
                 if !explained_by_absent_design {
                     mismatched.insert(name.clone());
                     missing_inputs.insert(name.clone());
@@ -1572,6 +1576,85 @@ shell = "cp in.txt out.txt"
             "nothing downstream needs the output — stay skipped"
         );
         assert_eq!(status_of(&preview, "align_cohort_S1"), &RuleStatus::Skipped);
+    }
+
+    #[test]
+    fn directory_input_absent_by_design_settles_for_tombstone_and_when_skipped_producer() {
+        // Issue #1633 review: checkpoint reconciliation must use the shared
+        // directory-aware producer lookup. A missing directory input whose
+        // upstream producer was tombstoned or when-skipped is absent by
+        // design and the completed consumer stays settled; a live producer
+        // means genuine invalidation.
+        let toml = r#"
+[workflow]
+name = "dirrec"
+version = "1.0"
+
+[[rules]]
+name = "prep"
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && echo x > qc/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc/"]
+output = ["summary.txt"]
+shell = "cat qc/a.txt > summary.txt"
+"#;
+        for mode in ["tombstone", "when_skipped", "live"] {
+            let dir = tempfile::tempdir().unwrap();
+            for f in ["qc/a.txt", "summary.txt"] {
+                let p = dir.path().join(f);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(&p, "data").unwrap();
+            }
+            let mut config = WorkflowConfig::parse(toml).unwrap();
+            config.apply_defaults();
+            config.expand_wildcards().unwrap();
+            let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+            let order = dag.execution_order().unwrap();
+            let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
+            let mut ck = completed_checkpoint(&config, &order, dir.path(), &wildcard_values);
+            assert!(
+                ck.input_manifests.contains_key("summary"),
+                "fixture precondition: summary recorded its directory manifest"
+            );
+            match mode {
+                "tombstone" => {
+                    ck.tombstones
+                        .insert("prep".to_string(), vec!["qc/a.txt".to_string()]);
+                }
+                "when_skipped" => {
+                    ck.when_verdicts.insert("prep".to_string(), false);
+                }
+                _ => {}
+            }
+            std::fs::remove_dir_all(dir.path().join("qc")).unwrap();
+
+            let (mismatched, missing_inputs, _, _, _, _) = detect_input_manifest_invalidations(
+                &mut ck,
+                &config,
+                &dag,
+                &order,
+                dir.path(),
+                &wildcard_values,
+            );
+            if mode == "live" {
+                assert!(
+                    mismatched.contains("summary") && missing_inputs.contains("summary"),
+                    "a live producer leaves the missing directory a genuine invalidation"
+                );
+            } else {
+                assert!(
+                    !mismatched.contains("summary"),
+                    "mode {mode}: absent-by-design directory must not invalidate its consumer"
+                );
+                assert!(
+                    !missing_inputs.contains("summary"),
+                    "mode {mode}: absent-by-design directory must not cascade-up"
+                );
+            }
+        }
     }
 
     #[test]

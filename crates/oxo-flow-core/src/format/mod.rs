@@ -33,6 +33,7 @@ pub use shell::shell_blocking_pattern;
 pub use stats::{WorkflowStats, workflow_stats, workflow_stats_with_prefer};
 pub use validate::environment_backend_findings;
 pub use validate::expanded_produced_paths;
+pub use validate::expanded_produced_paths_by_template;
 pub use validate::gpu_selection_diagnostics;
 pub use validate::gpu_selection_findings;
 pub use validate::operator_environment_findings;

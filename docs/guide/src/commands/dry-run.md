@@ -473,7 +473,12 @@ rule with and therefore the same expansion the human listing shows.
 `missing_inputs` is the flattened, deduplicated
 list behind the `input ✗` lines and `Sample readiness:` section — the same
 field and semantics `validate --json` reports, so a CI gate sees the static
-unproducible inputs without parsing the human text.
+unproducible inputs without parsing the human text. Directory inputs
+produced by upstream rules are satisfied by any upstream declared output
+under the directory (the same directory matching the DAG uses; the consuming
+rule's own write-back outputs are excluded unless an upstream rule also
+declares that shared path), so they do not appear in `missing_inputs` on a
+fresh workdir.
 
 ### `--json` error contract
 
