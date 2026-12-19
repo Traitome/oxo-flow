@@ -6,13 +6,14 @@
 //! accepted jobs and ends the run: a job the driver already submitted must
 //! never be left running after the driver returns.
 
+use super::settle::{RoundCancelContext, handle_required_rule_failure};
 use super::{
-    BackendDriver, InFlight, RunState, SettleHook, array_key, deps_ok, emit, same_dependencies,
-    sanitize, write_status,
+    BackendDriver, DriverOptions, InFlight, RunState, SettleHook, WhenGateDecision, array_key,
+    deps_ok, emit, record_t, same_dependencies, sanitize, write_status,
 };
 use crate::backend::{
-    SENSITIVE_ENV_FILE_NAME, ScheduledPlan, ScheduledRule, source_sensitive_env_file,
-    write_private, write_sensitive_env_file,
+    SENSITIVE_ENV_FILE_NAME, ScheduledRule, source_sensitive_env_file, write_private,
+    write_sensitive_env_file,
 };
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
@@ -25,8 +26,9 @@ impl RunState<'_, '_> {
     /// passed over this round ages +1.
     ///
     /// Returns the number of rules that made progress this round — accepted
-    /// submissions plus runtime `when`-gate skips (issue #1627) — so the
-    /// round-end stall guard does not mistake a gate-only round for a stall.
+    /// submissions plus runtime `when`-gate terminal decisions (skips,
+    /// failures, cancellations; issue #1627) — so the round-end stall guard
+    /// does not mistake a gate-only round for a stall.
     pub(super) async fn submit_ready_wave(&mut self) -> Result<usize> {
         // Required-failure fail-fast halt (issue #1634): once a required
         // rule has failed without `-k`, no new wave may dispatch — ready
@@ -50,6 +52,8 @@ impl RunState<'_, '_> {
             index_path,
             sensitive_bindings,
             cost_stop,
+            when_gate_passed,
+            deadline,
             ..
         } = self;
 
@@ -63,7 +67,7 @@ impl RunState<'_, '_> {
         }
 
         let mut submitted_this_round = 0usize;
-        let mut when_skipped_this_round = 0usize;
+        let mut gate_terminated_this_round = 0usize;
         // Cost-budget gate (issue #1400): consulted once per round. A
         // stop latches for the run so a later, partially-costed total
         // can never un-stop a run the operator already budget-capped.
@@ -86,94 +90,117 @@ impl RunState<'_, '_> {
                 .cloned()
                 .collect();
             let ordered = BackendDriver::aged_ready_order(ready_now, plan, waited_rounds);
-            let available = driver.config.max_submitted.saturating_sub(inflight.len());
+            let mut round_cancel = RoundCancelContext::default();
+            let mut cursor = 0usize;
+            // Cancellation/deadline checks guard only the dispatch-time gate
+            // (the I/O-bearing phase): with no gate hook the pre-existing
+            // round contract stands — submit the ready wave, then service an
+            // interrupt at the round-end cancel check.
+            let gate_active = opts.when_gate.is_some();
             // Dispatch-time `when` gate (issue #1627): evaluate each ready
             // rule only when it is about to claim a submission slot, after
             // its dependencies settled. A runtime-false gate becomes a
             // Skipped record and frees the slot for the next ready rule, so
             // mutually exclusive variants whose gates deferred at plan time
             // cannot both be submitted and race on shared outputs.
-            let mut to_submit: Vec<String> = Vec::with_capacity(available.min(ordered.len()));
-            let mut gate_passed: HashSet<String> = HashSet::new();
-            let mut idx = 0usize;
-            while idx < ordered.len() && to_submit.len() < available {
-                let name = ordered[idx].clone();
-                idx += 1;
-                if !to_run_set.contains(&name)
-                    || done.contains_key(&name)
-                    || inflight.values().any(|f| f.rule == name)
-                    || !deps_ok(&name, done, to_run_set, plan, blocked)
-                {
-                    continue;
-                }
-                let gate_decision = match (opts.when_gate.as_mut(), plan.rules.get(&name)) {
-                    (Some(gate), Some(sr)) => gate(sr).await,
-                    _ => None,
-                };
-                if let Some(reason) = gate_decision {
-                    mark_when_gated_off(
-                        &name,
-                        plan,
-                        &mut *records,
-                        &mut *done,
-                        &mut *events,
-                        &mut opts.on_settle,
-                        reason,
-                    )
-                    .await;
-                    when_skipped_this_round += 1;
-                    continue;
-                }
-                gate_passed.insert(name.clone());
-                to_submit.push(name);
-            }
-            for name in ordered.iter().skip(idx) {
-                *waited_rounds.entry(name.clone()).or_insert(0) += 1;
-            }
-            for name in to_submit {
-                if inflight.len() >= driver.config.max_submitted {
+            //
+            // Gate-true verdicts are cached in `when_gate_passed` for the
+            // rest of the run (dependencies are settled, so the verdict is
+            // stable). Sibling evaluation is bounded by the remaining
+            // `max_submitted` quota so a large scatter never evaluates an
+            // unconsidered tail or records a skip for a sibling that was not
+            // about to claim a slot.
+            'dispatch: while inflight.len() < driver.config.max_submitted && cursor < ordered.len()
+            {
+                if gate_active && dispatch_interrupted(driver, *deadline) {
                     break;
                 }
-                if !to_run_set.contains(&name)
-                    || done.contains_key(&name)
-                    || inflight.values().any(|f| f.rule == name)
-                    || !deps_ok(&name, done, to_run_set, plan, blocked)
-                {
-                    continue;
-                }
-                if !plan.rules.contains_key(&name) {
-                    // Not schedulable (no shell/script) — mirror the local
-                    // executor's skip. The rule has no plan entry to read
-                    // a declared caption from, so the record's caption is
-                    // always None here.
-                    records.push(JobRecord {
-                        selected_backend: None,
-                        resources: None,
-                        signal: None,
-                        rule: name.clone(),
-                        status: JobStatus::Skipped,
-                        enqueued_at: None,
-                        started_at: None,
-                        finished_at: Some(Utc::now()),
-                        exit_code: None,
-                        stdout: None,
-                        stderr: None,
-                        command: None,
-                        retries: 0,
-                        skip_reason: Some("no shell or script defined".into()),
-                        max_rss_mb: None,
-                        cpu_seconds: None,
-                        caption: None,
-                    });
-                    done.insert(name.clone(), JobStatus::Skipped);
-                    emit(
+                // Pick the next ready rule that passes its dispatch-time
+                // `when` gate. A terminal gate decision frees the slot.
+                let name = loop {
+                    if cursor >= ordered.len() {
+                        break 'dispatch;
+                    }
+                    let candidate = ordered[cursor].clone();
+                    cursor += 1;
+                    if !to_run_set.contains(&candidate)
+                        || done.contains_key(&candidate)
+                        || inflight.values().any(|f| f.rule == candidate)
+                        || !deps_ok(&candidate, done, to_run_set, plan, blocked)
+                    {
+                        continue;
+                    }
+                    if !plan.rules.contains_key(&candidate) {
+                        // Not schedulable (no shell/script) — mirror the local
+                        // executor's skip. The rule has no plan entry to read
+                        // a declared caption from, so the record's caption is
+                        // always None here.
+                        records.push(JobRecord {
+                            selected_backend: None,
+                            resources: None,
+                            signal: None,
+                            rule: candidate.clone(),
+                            status: JobStatus::Skipped,
+                            enqueued_at: None,
+                            started_at: None,
+                            finished_at: Some(Utc::now()),
+                            exit_code: None,
+                            stdout: None,
+                            stderr: None,
+                            command: None,
+                            retries: 0,
+                            skip_reason: Some("no shell or script defined".into()),
+                            max_rss_mb: None,
+                            cpu_seconds: None,
+                            caption: None,
+                        });
+                        done.insert(candidate.clone(), JobStatus::Skipped);
+                        emit(
+                            &mut *events,
+                            "SKIPPED",
+                            &candidate,
+                            None,
+                            Some("no shell or script"),
+                        );
+                        continue;
+                    }
+                    if gate_active && dispatch_interrupted(driver, *deadline) {
+                        break 'dispatch;
+                    }
+                    let candidate_sr = plan.rules[&candidate].clone();
+                    match consult_when_gate(
+                        &candidate,
+                        &candidate_sr,
+                        opts,
+                        when_gate_passed,
+                        &mut *records,
+                        &mut *done,
+                        &mut *blocked,
                         &mut *events,
-                        "SKIPPED",
-                        &name,
-                        None,
-                        Some("no shell or script"),
-                    );
-                    continue;
+                    )
+                    .await
+                    {
+                        GateOutcome::Pass => break candidate,
+                        GateOutcome::Terminal(status) => {
+                            gate_terminated_this_round += 1;
+                            if status == JobStatus::Failed {
+                                handle_required_rule_failure(
+                                    driver,
+                                    plan,
+                                    inflight,
+                                    &candidate,
+                                    "-",
+                                    None,
+                                    &mut round_cancel,
+                                )
+                                .await;
+                            }
+                            continue;
+                        }
+                    }
+                };
+                if gate_active && dispatch_interrupted(driver, *deadline) {
+                    break;
                 }
                 let sr = plan.rules[&name].clone();
                 // Array grouping (issue #74 phase 3): batch every READY
@@ -182,10 +209,13 @@ impl RunState<'_, '_> {
                 // at max_array_size. Instance-level records, dependency
                 // gates, and resume semantics are unchanged — arrays are
                 // transport-level (one submission, element-wise records).
-                let sibling_candidates: Vec<(String, ScheduledRule)> = if driver.config.no_arrays {
-                    vec![]
-                } else {
-                    plan.order
+                // The batch never exceeds the remaining submission quota;
+                // gated-off siblings free their slot for the next candidate.
+                let remaining_quota = driver.config.max_submitted.saturating_sub(inflight.len());
+                let mut batch: Vec<(String, ScheduledRule)> = vec![(name.clone(), sr.clone())];
+                if !driver.config.no_arrays && remaining_quota > 1 {
+                    let sibling_candidates: Vec<(String, ScheduledRule)> = plan
+                        .order
                         .iter()
                         .filter(|o| {
                             **o != name
@@ -200,39 +230,53 @@ impl RunState<'_, '_> {
                                 })
                         })
                         .map(|o| (o.clone(), plan.rules[o].clone()))
-                        .collect()
-                };
-                // Every array element carries its own `when` gate: filter
-                // gated-off siblings out before grouping, or a runtime-false
-                // variant rides into the same scheduler array (issue #1627).
-                let mut siblings: Vec<(String, ScheduledRule)> = Vec::new();
-                for (sib_name, sib_sr) in sibling_candidates {
-                    let sib_gate = if gate_passed.contains(&sib_name) {
-                        None
-                    } else if let Some(gate) = opts.when_gate.as_mut() {
-                        gate(&sib_sr).await
-                    } else {
-                        None
-                    };
-                    if let Some(reason) = sib_gate {
-                        mark_when_gated_off(
+                        .collect();
+                    // Every array element carries its own `when` gate: filter
+                    // gated-off siblings out before grouping, or a runtime-false
+                    // variant rides into the same scheduler array (issue #1627).
+                    for (sib_name, sib_sr) in sibling_candidates {
+                        if batch.len() >= remaining_quota {
+                            break;
+                        }
+                        if gate_active && dispatch_interrupted(driver, *deadline) {
+                            break;
+                        }
+                        match consult_when_gate(
                             &sib_name,
-                            plan,
+                            &sib_sr,
+                            opts,
+                            when_gate_passed,
                             &mut *records,
                             &mut *done,
+                            &mut *blocked,
                             &mut *events,
-                            &mut opts.on_settle,
-                            reason,
                         )
-                        .await;
-                        when_skipped_this_round += 1;
-                        continue;
+                        .await
+                        {
+                            GateOutcome::Pass => batch.push((sib_name, sib_sr)),
+                            GateOutcome::Terminal(status) => {
+                                gate_terminated_this_round += 1;
+                                if status == JobStatus::Failed {
+                                    handle_required_rule_failure(
+                                        driver,
+                                        plan,
+                                        inflight,
+                                        &sib_name,
+                                        "-",
+                                        None,
+                                        &mut round_cancel,
+                                    )
+                                    .await;
+                                }
+                            }
+                        }
                     }
-                    gate_passed.insert(sib_name.clone());
-                    siblings.push((sib_name, sib_sr));
                 }
-                let mut batch: Vec<(String, ScheduledRule)> = vec![(name.clone(), sr.clone())];
-                batch.extend(siblings);
+                // A cancel/deadline that arrived while a gate read files
+                // must stop this batch before it starts new scheduler jobs.
+                if gate_active && dispatch_interrupted(driver, *deadline) {
+                    break;
+                }
                 // Chunking walks the batch by hand rather than via
                 // `slice::chunks`: every array's elements count against
                 // the in-flight cap, so the LAST chunk of a batch is cut
@@ -600,53 +644,173 @@ impl RunState<'_, '_> {
                     }
                 }
             }
+            // Ready rules the cap kept out of this wave age for priority
+            // fairness (issue #134). Submitted and gate-terminal rules are
+            // no longer pending, so only the passed-over tail is aged.
+            for name in &ordered {
+                if !done.contains_key(name) && !inflight.values().any(|f| f.rule == *name) {
+                    *waited_rounds.entry(name.clone()).or_insert(0) += 1;
+                }
+            }
         }
 
-        Ok(submitted_this_round + when_skipped_this_round)
+        Ok(submitted_this_round + gate_terminated_this_round)
     }
 }
 
-/// Record a rule whose runtime `when` gate evaluated false at dispatch
-/// (issue #1627): a `Skipped` record with the shared when-false reason, an
-/// `events.jsonl` SKIPPED line, and — through the settle hook — checkpoint
-/// persistence. Like the local executor's when-false skip, this is not a
-/// failure and does not block dependents.
-async fn mark_when_gated_off(
+/// Outcome of consulting the dispatch-time `when` gate for one rule.
+enum GateOutcome {
+    /// The gate passed (cached for the rest of this run): submit.
+    Pass,
+    /// The gate recorded a terminal `Skip` / `Failed` / `Cancelled` rule.
+    Terminal(JobStatus),
+}
+
+/// Evaluate (once per run) the dispatch-time `when` gate for one rule and
+/// record a terminal decision when the gate is not `Run`. Passing verdicts
+/// are cached in `gate_passed`; a terminal decision is recorded with the same
+/// `JobRecord`/settle-hook/events path as a settled job so checkpoint folding
+/// and dependents behave identically to the local executor.
+#[allow(clippy::too_many_arguments)]
+async fn consult_when_gate(
     name: &str,
-    plan: &ScheduledPlan,
+    sr: &ScheduledRule,
+    opts: &mut DriverOptions<'_>,
+    gate_passed: &mut HashSet<String>,
+    records: &mut Vec<JobRecord>,
+    done: &mut HashMap<String, JobStatus>,
+    blocked: &mut HashSet<String>,
+    events: &mut std::fs::File,
+) -> GateOutcome {
+    if gate_passed.contains(name) {
+        return GateOutcome::Pass;
+    }
+    let decision = match opts.when_gate.as_mut() {
+        Some(gate) => gate(sr).await,
+        None => WhenGateDecision::Run,
+    };
+    match decision {
+        WhenGateDecision::Run => {
+            gate_passed.insert(name.to_string());
+            GateOutcome::Pass
+        }
+        WhenGateDecision::Skip(reason) => {
+            record_terminal_gate_record(
+                name,
+                sr,
+                JobStatus::Skipped,
+                Some(reason),
+                None,
+                None,
+                records,
+                done,
+                events,
+                &mut opts.on_settle,
+            )
+            .await;
+            GateOutcome::Terminal(JobStatus::Skipped)
+        }
+        WhenGateDecision::Failed { exit_code, stderr } => {
+            record_terminal_gate_record(
+                name,
+                sr,
+                JobStatus::Failed,
+                None,
+                exit_code,
+                Some(stderr),
+                records,
+                done,
+                events,
+                &mut opts.on_settle,
+            )
+            .await;
+            GateOutcome::Terminal(JobStatus::Failed)
+        }
+        WhenGateDecision::Cancelled(reason) => {
+            // A cancelled evaluation is not a failure verdict, but its
+            // dependents must not be released either (local abort semantics;
+            // deps_ok only admits Success/Skipped). Marking it blocked makes
+            // the next propagation round skip its dependents instead of
+            // reporting a generic stall.
+            blocked.insert(name.to_string());
+            record_terminal_gate_record(
+                name,
+                sr,
+                JobStatus::Cancelled,
+                Some(reason),
+                None,
+                None,
+                records,
+                done,
+                events,
+                &mut opts.on_settle,
+            )
+            .await;
+            GateOutcome::Terminal(JobStatus::Cancelled)
+        }
+    }
+}
+
+/// Record a non-submitted terminal `when`-gate outcome (issue #1627): write
+/// the `JobRecord`, emit the matching event line, persist it through the
+/// settle hook, and update `done` so dependents see the verdict.
+#[allow(clippy::too_many_arguments)]
+async fn record_terminal_gate_record(
+    name: &str,
+    sr: &ScheduledRule,
+    status: JobStatus,
+    skip_reason: Option<String>,
+    exit_code: Option<i32>,
+    stderr: Option<String>,
     records: &mut Vec<JobRecord>,
     done: &mut HashMap<String, JobStatus>,
     events: &mut std::fs::File,
     on_settle: &mut Option<SettleHook<'_>>,
-    reason: String,
 ) {
-    let sr = plan.rules.get(name);
     let record = JobRecord {
-        selected_backend: sr.and_then(|s| s.selected_backend.clone()),
+        selected_backend: sr.selected_backend.clone(),
         resources: None,
         signal: None,
         rule: name.to_string(),
-        status: JobStatus::Skipped,
+        status,
         enqueued_at: None,
         started_at: None,
         finished_at: Some(Utc::now()),
-        exit_code: None,
+        exit_code,
         stdout: None,
-        stderr: None,
+        stderr,
         command: None,
         retries: 0,
-        skip_reason: Some(reason.clone()),
+        skip_reason,
         max_rss_mb: None,
         cpu_seconds: None,
-        caption: sr
-            .and_then(|s| crate::executor::process::rule_report_caption(&s.rule, &s.workdir)),
+        caption: crate::executor::process::rule_report_caption(&sr.rule, &sr.workdir),
     };
-    emit(events, "SKIPPED", name, None, Some(&reason));
-    done.insert(name.to_string(), JobStatus::Skipped);
-    if let Some(hook) = on_settle
+    emit(
+        events,
+        record_t(&status),
+        name,
+        None,
+        record.skip_reason.as_deref().or(record.stderr.as_deref()),
+    );
+    done.insert(name.to_string(), status);
+    if let Some(hook) = on_settle.as_mut()
         && let Err(e) = hook(record.clone()).await
     {
-        tracing::warn!(rule = %name, error = %e, "when-skip settle hook failed");
+        tracing::warn!(rule = %name, error = %e, "when-gate settle hook failed");
     }
     records.push(record);
+}
+
+/// Whether dispatch must stop evaluating more gates: an interrupt was
+/// requested or the poll deadline passed. Checked around gate batches so a
+/// slow runtime-file evaluation cannot keep the round from servicing
+/// cancellation or the deadline (issue #1627 review).
+fn dispatch_interrupted(driver: &BackendDriver, deadline: Option<std::time::Instant>) -> bool {
+    let cancelled = driver
+        .config
+        .cancel
+        .as_ref()
+        .is_some_and(|rx| rx.borrow().is_some());
+    cancelled || deadline.is_some_and(|d| std::time::Instant::now() > d)
 }

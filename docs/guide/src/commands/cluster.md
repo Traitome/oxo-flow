@@ -561,9 +561,12 @@ pruned from the submission set (and dominate config-drift invalidation), while
 runtime data-dependent gates are re-evaluated at dispatch once a rule's
 declared dependencies have settled (issues #1576, #1627). A gate that is false
 at dispatch is recorded `Skipped` without submitting a scheduler job, and its
-dependents still run. The re-check reads the run workdir on the submit host, so
-produced files consulted by a gate must be visible there (the shared filesystem
-the compute nodes write to).
+dependents still run. An evaluator fault (a panicked condition task) is recorded
+`Failed` with exit code `-1` and no `when` verdict, and its dependents stay
+blocked; an interrupted evaluation is recorded `Cancelled` — neither is ever
+treated as a false-condition skip. The re-check reads the run workdir on the
+submit host, so produced files consulted by a gate must be visible there (the
+shared filesystem the compute nodes write to).
 
 The run's scratch directory (`[engine] tmp_dir` / `OXO_FLOW_TMPDIR`) travels onto the cluster too: every submitted job script exports
 `TMPDIR`/`TMP`/`TEMP` to the resolved directory before the rule's command

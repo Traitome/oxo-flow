@@ -3480,6 +3480,7 @@ fn kubernetes_array_command_files_rewrite_mixed_symlink_workdir_spellings() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -5253,9 +5254,13 @@ fn when_gate_skips_without_submitting_and_releases_dependents() {
                 cost_gate: None,
                 when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
                     let skip = sr.rule.name == "off";
-                    Box::pin(
-                        async move { skip.then(|| "condition evaluated to false".to_string()) },
-                    )
+                    Box::pin(async move {
+                        if skip {
+                            WhenGateDecision::Skip("condition evaluated to false".to_string())
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
                 })),
             },
         ))
@@ -5297,9 +5302,8 @@ fn when_gate_filters_a_skipped_sibling_out_of_an_array() {
     let fx = setup();
     let plan = sibling_plan(fx.workdir.path(), 2);
     let to_run: HashSet<String> = plan.order.iter().cloned().collect();
-    // max_submitted = 1 selects only the first sibling in the wave, so the
-    // second reaches the sibling-scan gate path rather than being gated in
-    // the selection loop.
+    // max_submitted = 1 submits one sibling per wave, so the gated-off
+    // sibling is decided only when it becomes the next rule to claim a slot.
     let executor = Arc::new(
         ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
             .with_scheduler_dir(fixtures_dir())
@@ -5334,9 +5338,13 @@ fn when_gate_filters_a_skipped_sibling_out_of_an_array() {
                 cost_gate: None,
                 when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
                     let skip = sr.rule.name == "sib_02";
-                    Box::pin(
-                        async move { skip.then(|| "condition evaluated to false".to_string()) },
-                    )
+                    Box::pin(async move {
+                        if skip {
+                            WhenGateDecision::Skip("condition evaluated to false".to_string())
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
                 })),
             },
         ))
@@ -5355,5 +5363,435 @@ fn when_gate_filters_a_skipped_sibling_out_of_an_array() {
         submitted,
         vec!["sib_01"],
         "only the gate-true sibling may be submitted: {ev:?}"
+    );
+}
+
+/// Regression (issue #1627 review MUST-FIX 1): sibling gate evaluation is
+/// bounded by the slots the wave can actually fill — a large scatter under a
+/// small `max_submitted` must not evaluate every sibling or record a skip
+/// for a sibling that was never about to claim a slot.
+#[test]
+fn when_gate_evaluations_are_bounded_by_the_dispatch_quota() {
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 20);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // The tail of the plan's own order is far beyond the two-slot wave; a
+    // sibling there must never be evaluated or skipped in this round.
+    let tail = plan
+        .order
+        .iter()
+        .rev()
+        .find(|name| name.as_str() != "sib_01")
+        .cloned()
+        .expect("a 20-sibling plan has a non-first tail");
+    let calls: Arc<std::sync::Mutex<HashMap<String, usize>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let calls_hook = calls.clone();
+    let backend = Arc::new(MockBackend::new(false, BackendJobStatus::Running));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_millis(150)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new({
+                    let tail = tail.clone();
+                    move |sr: &crate::backend::ScheduledRule| {
+                        let name = sr.rule.name.clone();
+                        let calls = calls_hook.clone();
+                        let skip = name == tail;
+                        Box::pin(async move {
+                            *calls.lock().unwrap().entry(name).or_insert(0) += 1;
+                            if skip {
+                                WhenGateDecision::Skip("condition evaluated to false".to_string())
+                            } else {
+                                WhenGateDecision::Run
+                            }
+                        })
+                    }
+                })),
+            },
+        ))
+        .unwrap_err();
+    assert!(err.to_string().contains("poll timeout"), "{err}");
+    let calls = calls.lock().unwrap();
+    let total: usize = calls.values().sum();
+    assert!(
+        total <= 2,
+        "sibling gates must be bounded by the 2 available slots, got {total}: {calls:?}"
+    );
+    assert!(
+        calls.contains_key("sib_01"),
+        "the first dispatched slot was gated: {calls:?}"
+    );
+    assert!(
+        !calls.contains_key(&tail),
+        "an unconsidered tail sibling must not be gated: {calls:?}"
+    );
+    let ev = events(&fx);
+    assert!(
+        !ev.iter()
+            .any(|e| e["t"] == "SKIPPED" && e["rule"].as_str() == Some(tail.as_str())),
+        "the unconsidered tail must not be recorded Skipped: {ev:?}"
+    );
+    assert_eq!(
+        ev.iter().filter(|e| e["t"] == "SUBMITTED").count(),
+        2,
+        "only the available slots submit: {ev:?}"
+    );
+}
+
+/// Regression (issue #1627 review MUST-FIX 1): a gate-true verdict is
+/// cached for the run, so a passed sibling is not re-evaluated on every wave
+/// while the submission cap holds it back.
+#[test]
+fn when_gate_passed_verdict_is_cached_across_rounds() {
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 10);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let calls: Arc<std::sync::Mutex<HashMap<String, usize>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let calls_hook = calls.clone();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(move |sr: &crate::backend::ScheduledRule| {
+                    let name = sr.rule.name.clone();
+                    let calls = calls_hook.clone();
+                    Box::pin(async move {
+                        *calls.lock().unwrap().entry(name).or_insert(0) += 1;
+                        WhenGateDecision::Run
+                    })
+                })),
+            },
+        ))
+        .unwrap();
+    assert_eq!(records.len(), 10);
+    assert!(records.iter().all(|r| r.status == JobStatus::Success));
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls.len(),
+        10,
+        "every sibling is gated exactly once: {calls:?}"
+    );
+    assert!(
+        calls.values().all(|&count| count == 1),
+        "a passed gate must not be re-evaluated on later waves: {calls:?}"
+    );
+}
+
+/// Regression (issue #1627 review tests): a gated-off sibling inside a
+/// multi-element array wave is skipped and the next sibling tops up the
+/// array — `max_submitted > 1`, so the sibling scan, not the single-slot
+/// selection path, decides the gate.
+#[test]
+fn when_gate_skips_a_sibling_inside_a_multi_slot_array_wave() {
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 4);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let skip = sr.rule.name == "sib_03";
+                    Box::pin(async move {
+                        if skip {
+                            WhenGateDecision::Skip("condition evaluated to false".to_string())
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap();
+    let statuses: HashMap<String, JobStatus> =
+        records.iter().map(|r| (r.rule.clone(), r.status)).collect();
+    assert_eq!(statuses.get("sib_01"), Some(&JobStatus::Success));
+    assert_eq!(statuses.get("sib_02"), Some(&JobStatus::Success));
+    assert_eq!(statuses.get("sib_03"), Some(&JobStatus::Skipped));
+    assert_eq!(statuses.get("sib_04"), Some(&JobStatus::Success));
+    let st = backend.state();
+    assert_eq!(
+        st.lock().unwrap().array_sizes,
+        vec![3],
+        "the three gate-true siblings form one array (top-up after the skip)"
+    );
+    let ev = events(&fx);
+    let mut submitted: Vec<&str> = ev
+        .iter()
+        .filter(|e| e["t"] == "SUBMITTED")
+        .filter_map(|e| e["rule"].as_str())
+        .collect();
+    submitted.sort();
+    assert_eq!(submitted, vec!["sib_01", "sib_02", "sib_04"], "{ev:?}");
+    assert!(
+        ev.iter()
+            .any(|e| e["t"] == "SKIPPED" && e["rule"] == "sib_03"),
+        "the skipped sibling must be recorded: {ev:?}"
+    );
+}
+
+/// Regression (issue #1627 review SHOULD-FIX 2): a panicked `when`
+/// evaluator is a rule Failure with exit code -1 and no when-false reason —
+/// dependents stay blocked instead of being released by a plain Skipped.
+#[test]
+fn when_gate_evaluator_failure_is_failed_and_blocks_dependents() {
+    let fx = setup();
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "echo b > b.txt", "b.txt"),
+            ("c", "echo c > c.txt", "c.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let settled: Arc<std::sync::Mutex<Vec<(String, JobStatus)>>> =
+        Arc::new(std::sync::Mutex::new(vec![]));
+    let settled_hook = settled.clone();
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(move |record: JobRecord| {
+                    let settled = settled_hook.clone();
+                    Box::pin(async move {
+                        settled
+                            .lock()
+                            .unwrap()
+                            .push((record.rule.clone(), record.status));
+                        Ok(())
+                    })
+                })),
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let fail = sr.rule.name == "b";
+                    Box::pin(async move {
+                        if fail {
+                            WhenGateDecision::Failed {
+                                exit_code: Some(-1),
+                                stderr: "when-condition evaluation task panicked: injected"
+                                    .to_string(),
+                            }
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap();
+    let by_rule: HashMap<&str, &JobRecord> = records.iter().map(|r| (r.rule.as_str(), r)).collect();
+    assert_eq!(by_rule["a"].status, JobStatus::Success);
+    let b = by_rule["b"];
+    assert_eq!(b.status, JobStatus::Failed, "a panic is a failure: {b:?}");
+    assert_eq!(b.exit_code, Some(-1));
+    assert_eq!(b.skip_reason, None);
+    assert!(
+        b.stderr
+            .as_deref()
+            .is_some_and(|s| s.contains("when-condition evaluation task panicked")),
+        "{:?}",
+        b.stderr
+    );
+    assert_eq!(by_rule["c"].status, JobStatus::Skipped);
+    assert!(
+        by_rule["c"]
+            .skip_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("blocked by failed upstream")),
+        "dependents must stay blocked: {:?}",
+        by_rule["c"].skip_reason
+    );
+    let ev = events(&fx);
+    assert!(
+        ev.iter().any(|e| e["t"] == "FAILED" && e["rule"] == "b"),
+        "the evaluator failure must reach events.jsonl: {ev:?}"
+    );
+    assert!(
+        !ev.iter().any(|e| e["t"] == "SUBMITTED" && e["rule"] == "b"),
+        "a failed gate must never submit: {ev:?}"
+    );
+    assert!(
+        settled
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(rule, status)| rule == "b" && *status == JobStatus::Failed),
+        "the settle hook must observe the gate failure"
+    );
+}
+
+/// Regression (issue #1627 review SHOULD-FIX 2): a cancelled `when`
+/// evaluator records `Cancelled` with its reason and does not release its
+/// dependents.
+#[test]
+fn when_gate_cancelled_decision_records_cancelled_and_blocks_dependents() {
+    let fx = setup();
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("a", "echo a > a.txt", "a.txt"),
+            ("b", "echo b > b.txt", "b.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let cancel = sr.rule.name == "a";
+                    Box::pin(async move {
+                        if cancel {
+                            WhenGateDecision::Cancelled(
+                                "when-condition evaluation interrupted by run abort".to_string(),
+                            )
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap();
+    let by_rule: HashMap<&str, &JobRecord> = records.iter().map(|r| (r.rule.as_str(), r)).collect();
+    let a = by_rule["a"];
+    assert_eq!(a.status, JobStatus::Cancelled);
+    assert_eq!(
+        a.skip_reason.as_deref(),
+        Some("when-condition evaluation interrupted by run abort")
+    );
+    assert_eq!(by_rule["b"].status, JobStatus::Skipped);
+    assert!(
+        by_rule["b"]
+            .skip_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("blocked by failed upstream")),
+        "cancelled gate must not release dependents: {:?}",
+        by_rule["b"].skip_reason
+    );
+    let ev = events(&fx);
+    assert!(
+        !ev.iter().any(|e| e["t"] == "SUBMITTED"),
+        "no rule may be submitted: {ev:?}"
     );
 }

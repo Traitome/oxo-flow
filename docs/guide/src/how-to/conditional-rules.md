@@ -98,7 +98,9 @@ not written yet, the two phases behave differently:
   on the submit host when a rule's declared dependencies have settled and the
   rule is about to be submitted (issue #1627). A runtime-false gate is recorded
   as `Skipped` (`condition evaluated to false`) without creating a scheduler
-  job, and its dependents are released exactly as in a local run. Plan-time
+  job, and its dependents are released exactly as in a local run. A panicked
+  evaluator is recorded `Failed` (exit `-1`, no `when` verdict) and keeps its
+  dependents blocked; an interrupted evaluation is recorded `Cancelled`. Plan-time
   pruning still applies first, so a rule whose gate is already false at
   planning is never dispatched. Declare the producer as an upstream dependency
   (an input/output edge or `depends_on`) so the re-check runs after it

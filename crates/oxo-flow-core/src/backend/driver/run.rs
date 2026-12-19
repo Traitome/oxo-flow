@@ -63,6 +63,7 @@ impl BackendDriver {
             pending_rounds: HashMap::new(),
             unknown_rounds: HashMap::new(),
             sensitive_bindings,
+            when_gate_passed: HashSet::new(),
             cost_stop: None,
             required_failure: None,
             deadline,

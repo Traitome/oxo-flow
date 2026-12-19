@@ -178,13 +178,44 @@ pub type CostGateHook<'a> = Box<
         + 'a,
 >;
 
+/// Outcome of a dispatch-time [`WhenGateHook`] consult (issue #1627).
+///
+/// Mirrors the local executor's execution-time gate decisions, including the
+/// two `JoinError` cases (see `executor/process.rs` issue #374): a panicked
+/// evaluator is a rule failure, never a false-condition skip, and an
+/// interrupted evaluator is a cancellation with no persisted verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhenGateDecision {
+    /// Condition true (or no condition): submit the rule.
+    Run,
+    /// Condition evaluated false: record `Skipped` with this reason, release
+    /// dependents, and free the submission slot.
+    Skip(String),
+    /// Evaluator failed (panicked task): record `Failed` with no when
+    /// verdict; dependents stay blocked. Matches the local executor's
+    /// panicked-evaluator record (`exit_code = -1`, stderr text).
+    Failed {
+        /// Process exit code recorded for the failure (`Some(-1)` for a
+        /// panicked evaluator).
+        exit_code: Option<i32>,
+        /// Failure detail stored in the record's stderr.
+        stderr: String,
+    },
+    /// Evaluation was interrupted/cancelled: record `Cancelled` with this
+    /// reason and no when verdict; dependents are not released.
+    Cancelled(String),
+}
+
 /// Dispatch-time `when` gate hook (issue #1627): consulted for each rule
 /// immediately before the driver submits it, once its declared dependencies
-/// have settled and their outputs exist. `None` submits the rule; `Some(reason)`
-/// records it as `Skipped` (no scheduler job) and lets dependents proceed —
-/// the same semantics as the local executor's execution-time gate. The gate
-/// owns the evaluation policy (config, workflow root, workdir, wildcard
-/// scope), so this crate only carries the callback shape.
+/// have settled and their outputs exist. [`WhenGateDecision::Run`] submits
+/// the rule; [`WhenGateDecision::Skip`] records it as `Skipped` (no scheduler
+/// job) and lets dependents proceed — the same semantics as the local
+/// executor's execution-time gate. A failure or cancellation decision is
+/// recorded like the equivalent local terminal record and never persisted as
+/// a when-false verdict. The gate owns the evaluation policy (config, workflow
+/// root, workdir, wildcard scope), so this crate only carries the callback
+/// shape.
 ///
 /// Async because the evaluation reads files for runtime functions
 /// (`reads_count` / `wc_lines` / `file_size` / `regex_extract`) and the
@@ -193,7 +224,7 @@ pub type WhenGateHook<'a> = Box<
     dyn FnMut(
             &ScheduledRule,
         )
-            -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = WhenGateDecision> + Send + 'a>>
         + Send
         + 'a,
 >;
@@ -547,6 +578,12 @@ struct RunState<'d, 'o> {
     /// private env file (issue #1120 / RB-12). Same helper, same ordering
     /// the plan routing used, so the names cannot disagree.
     sensitive_bindings: Vec<(String, String)>,
+    /// Rules whose dispatch-time `when` gate already evaluated true this run
+    /// (issue #1627): dependencies settled before that evaluation, so the
+    /// verdict is stable for the rest of this driver run. Caching it avoids
+    /// re-reading runtime files for a passed sibling on every wave while the
+    /// submission cap keeps it waiting.
+    when_gate_passed: HashSet<String>,
     /// Cost-budget stop message (issue #1400): latched once the caller's
     /// gate fires so a later, partially-costed total can never un-stop a
     /// run the operator already budget-capped.
