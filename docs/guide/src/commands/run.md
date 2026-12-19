@@ -321,7 +321,11 @@ files so they stay valid from the execution cwd:
   `venv_requirements` file specs resolve against the workflow directory.
 - **Rule scripts**: workflow-relative script files render absolute
   (workflow-rooted) so rule shells — which run with cwd = the workdir —
-  can execute them.
+  can execute them. This covers both a bare path and the script argument of
+  an interpreter-led declaration (`python scripts/x.py`, `bash scripts/x.sh`,
+  `/usr/bin/env python scripts/x.py`): only the script-path token is
+  anchored; the interpreter prefix and arguments stay untouched. A
+  shell-expanded token (`$PWD/…`, `~/…`, `$VAR`) is left to the shell.
 - **Workflow source files** (zero duplication): declared rule inputs that
   no rule produces, plus interpreter script paths (`python scripts/x.py`),
   are materialized in the workdir as **symlinks** into the workflow
@@ -1690,12 +1694,22 @@ compares them against the current workflow:
   `bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`), including
   path-qualified or version-suffixed interpreter names (`/usr/bin/python3`,
   `python3.11`): the fingerprint and lock follow the script argument, not
-  the interpreter token. A
-  shell-expanded token (`$PWD/…`, `~/…`, quotes) or a form with no
-  identifiable script file (`python -m module`) is left to the shell — no
-  content tag and no lock pin (never a permanently `unresolved` lock).
-  Wildcard/`{config.*}` expansion happens before the fingerprint in a run
-  (`expand_wildcards` → change detection), so each expanded per-instance
+  the interpreter token; separate-value flags (including Julia and Ruby
+  options) are consumed, plain `R`'s `--file=FILE`/`-f FILE` names the
+  script (not `Rscript`, whose `--file FILE` form leaves `FILE` as the
+  positional script), and inline-code and module forms have no script file,
+  and a path-qualified first token sharing an interpreter basename
+  (`scripts/R`, `scripts/env`) is
+  a bare script path unless its path looks like an interpreter location (a
+  `bin`/`shims` component or an `/opt` path). A shell-expanded token (`$PWD/…`, `~/…`,
+  `$VAR`, backticks) or a form with no identifiable script file
+  (`python -m module`) is left to the shell — no content tag and no lock pin
+  (never a permanently `unresolved` lock); a shell-quoted or escaped literal
+  path is resolved as one word and content-checked like any static path
+  (`$`, backticks, and `{...}` placeholders stay dynamic even inside
+  quotes). Wildcard/`{config.*}` expansion happens before the fingerprint in
+  a run (`expand_wildcards` → change detection), so each expanded
+  per-instance
   script path **is** content-checked; only the as-authored declaration seen
   by `validate`/`lint` and the workflow lock cannot resolve a wildcard
   statically.

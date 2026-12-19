@@ -79,14 +79,25 @@ The document is canonical, key-sorted JSON with the format tag
   version-suffixed interpreter names such as `/usr/bin/python3` and
   `python3.11`). Scripts are pinned as a `script`
   entry on the rule: `{declared, content_sha256}` (a statically declared
-  but unreadable file records `unresolved`). A dynamic token (`$PWD/…`,
-  `~/…`, quotes, or a wildcard/`{config.*}` still carrying a placeholder
-  after expansion), an interpreter-led form with no script argument
-  (`python -m module`), and a `scratch = true` rule's relative script
-  (anchored to the run workdir, which the lock cannot know) are **not
-  pinned at all** — the shell/run resolves them and the workflow content
-  hash still covers the declaration; pinning `unresolved` would fail
-  `--check` forever for a workflow that runs fine. The `script` entry is
+  but unreadable file records `unresolved`). Separate-value interpreter
+  flags (including Julia and Ruby options) are consumed so the pinned file
+  is the script argument, and plain `R`'s `--file=FILE`/`-f FILE` names
+  that script (`Rscript` supports neither; `Rscript --file FILE` still
+  names the positional script); inline code and module forms have no script
+  entry, and a path-qualified first token
+  sharing an interpreter basename (`scripts/R`, `scripts/env`) is treated as
+  a bare script path unless its path looks like an interpreter location (a
+  `bin`/`shims` component or an `/opt` path). A shell-quoted or escaped
+  literal path is resolved as one shell word and pinned like any static
+  path (`$`, backticks, and `{...}` placeholders stay dynamic even inside
+  quotes). A dynamic token (`$PWD/…`, `~/…`, an unquoted
+  wildcard, or a `{config.*}` still carrying a placeholder after expansion),
+  an interpreter-led form with no script argument (`python -m module`), and a
+  `scratch = true` rule's relative script (anchored to the run workdir, which
+  the lock cannot know) are **not pinned at all** — the shell/run resolves
+  them and the workflow content hash still covers the declaration; pinning
+  `unresolved` would fail `--check` forever for a workflow that runs fine.
+  The `script` entry is
   additive within `oxo-flow.lock/v1` (no format-tag bump): a lock written
   before the entry existed fails closed with `LOCK-008` for a script rule
   until regenerated, and an older engine that does not know the field

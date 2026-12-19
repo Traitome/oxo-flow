@@ -4198,6 +4198,190 @@ pub fn pre_exec_marker_paths(token: &str, rule_name: &str) -> PreExecMarkers {
     }
 }
 
+/// Build the shell line for an expanded `script =` declaration (issue #1623).
+///
+/// The shared [`crate::deep_check::script_invocation`] parser decides which
+/// token is the script file using the same interpreter vocabulary as the
+/// static checks (E025/W045, D001, lock, fingerprint):
+///
+/// - an interpreter-led declaration (`python scripts/gen.py`, `bash x.sh`,
+///   `/usr/bin/env python scripts/gen.py`, `python3.11 scripts/gen.py`) is
+///   executed as written — only its script-path token is anchored to
+///   `script_root` when the run workdir differs, never the interpreter
+///   prefix or arguments;
+/// - an explicit `interpreter =` override replaces the declared interpreter
+///   token (keeping flags and an `/usr/bin/env` wrapper);
+/// - a bare script path keeps the historical auto-detection and interpreter
+///   prefixing;
+/// - a form with no identifiable script file (`python -m module`, inline
+///   `bash -c '…'`) is left verbatim for the shell, so it is not mangled
+///   into `<root>/python`.
+fn build_script_execution(
+    expanded: &str,
+    script_root: Option<&Path>,
+    interpreter_override: Option<&str>,
+    interpreter_map: &HashMap<String, String>,
+) -> Result<String> {
+    let Some(invocation) = crate::deep_check::script_invocation(expanded) else {
+        // Still reject an unsafe explicit override even when no script file
+        // is pinned (issue #1013).
+        if let Some(interpreter) = interpreter_override {
+            super::security::validate_interpreter_path(interpreter)?;
+        }
+        return Ok(expanded.to_string());
+    };
+
+    let anchored_path = match (
+        script_root,
+        invocation
+            .path_span
+            .as_ref()
+            .and_then(|span| expanded.get(span.clone())),
+    ) {
+        (Some(root), Some(raw_token)) => anchor_script_path_token(
+            raw_token,
+            invocation.path.as_deref().unwrap_or(""),
+            invocation.quoted,
+            invocation.outer_quote,
+            root,
+        ),
+        _ => None,
+    };
+
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    if let Some(span) = invocation.path_span.clone()
+        && let Some(token) = anchored_path
+    {
+        edits.push((span, token));
+    }
+    let interpreter_is_pure = invocation
+        .interpreter
+        .as_deref()
+        .is_some_and(crate::deep_check::is_interpreter_token);
+    if invocation.interpreter.is_some()
+        && let Some(interpreter) = interpreter_override
+    {
+        super::security::validate_interpreter_path(interpreter)?;
+        // An `env -S` split-string token that bundles flags (`python3 -u`)
+        // spans the whole string; replacing it would drop those flags, so
+        // override only a token that is a pure interpreter name.
+        if interpreter_is_pure && let Some(span) = invocation.interpreter_span.clone() {
+            edits.push((span, interpreter.to_string()));
+        }
+    }
+    // Apply right-to-left so earlier byte spans in `expanded` stay valid.
+    edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut command = expanded.to_string();
+    for (span, replacement) in edits {
+        command.replace_range(span, &replacement);
+    }
+
+    if invocation.interpreter.is_some() {
+        // Interpreter-led: the declaration already names its command prefix;
+        // this also covers no-script forms (`python -m`, inline `bash -c`,
+        // dynamic paths) where an explicit override still applies.
+        return Ok(command);
+    }
+    let Some(path) = invocation.path.as_deref() else {
+        return Ok(command);
+    };
+    match detect_interpreter(path, interpreter_override, interpreter_map)? {
+        Some(interpreter) => Ok(build_script_command(&interpreter, &command)),
+        None => Ok(command),
+    }
+}
+
+/// Anchor one relative script-path token to `root` (issues #427, #1623).
+///
+/// `raw_token` is the exact slice from the rendered declaration (quotes
+/// included); `value` is its unquoted shell word. Returns `None` when the
+/// token is already absolute or shell-expanded relative to the execution
+/// environment (`$VAR`, backtick, braces, or an unquoted leading `~`) — those
+/// stay for the shell to resolve. Quoted literal punctuation (including
+/// spaces and parentheses) is kept as one single-quoted word. A relative glob
+/// (`scripts/gen*.sh`) is still prefixed so the shell expands it under the
+/// root, matching the previous behavior.
+fn anchor_script_path_token(
+    raw_token: &str,
+    value: &str,
+    quoted: bool,
+    outer_quote: Option<char>,
+    root: &Path,
+) -> Option<String> {
+    if value.is_empty() || Path::new(value).is_absolute() {
+        return None;
+    }
+    if value.contains('$')
+        || value.contains('`')
+        || value.contains('{')
+        || value.contains('}')
+        || (!quoted && value.starts_with('~'))
+    {
+        return None;
+    }
+    let anchored = root.join(value).display().to_string();
+    if let Some(quote) = outer_quote {
+        // The replacement stays inside the author's outer quotes: escape only
+        // what that quote style interprets rather than adding nested quotes.
+        return Some(match quote {
+            '"' => escape_for_sh_double_quoted(&anchored),
+            _ => anchored.replace('\'', "'\\''"),
+        });
+    }
+    if quoted || raw_token != value {
+        // The author quoted (or escaped) the token: keep it one literal word.
+        return Some(format!(
+            "'{}'",
+            crate::environment::escape_for_sh_single_quote(&anchored)
+        ));
+    }
+    let root_text = root.display().to_string();
+    if anchored_needs_quoting(&anchored) && anchored_needs_quoting(&root_text) {
+        if value.chars().all(shell_safe_path_char) {
+            return Some(format!(
+                "'{}'",
+                crate::environment::escape_for_sh_single_quote(&anchored)
+            ));
+        }
+        // The root directory needs quoting but the relative value carries
+        // shell syntax (e.g. a glob): quote only the root prefix so the
+        // shell still expands the value under it.
+        let root_prefix = if root_text.ends_with('/') {
+            root_text
+        } else {
+            format!("{root_text}/")
+        };
+        return Some(format!(
+            "'{}'{}",
+            crate::environment::escape_for_sh_single_quote(&root_prefix),
+            value
+        ));
+    }
+    Some(anchored)
+}
+
+/// Escape a value to sit inside an author's double-quoted shell word.
+fn escape_for_sh_double_quoted(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(c, '"' | '\\' | '$' | '`') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// Characters safe in a bare shell word (no quoting/escaping needed).
+fn shell_safe_path_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | ':' | '@' | '%' | ',')
+}
+
+/// True when `path` cannot appear as a bare shell word without quoting.
+fn anchored_needs_quoting(path: &str) -> bool {
+    path.is_empty() || path.chars().any(|c| !shell_safe_path_char(c))
+}
+
 pub fn build_execution_command(
     rule: &Rule,
     wildcard_values: &HashMap<String, String>,
@@ -4331,28 +4515,12 @@ fn build_execution_command_inner(
         .map(|script_path| -> Result<String> {
             let expanded_script =
                 render_shell_command_inner(script_path, rule, wildcard_values, input_root, limits);
-            // Issue #427: a bare script path carries no placeholders, so the
-            // renderer above cannot anchor it — do it here. In scratch mode
-            // script_root is the MAIN workdir (scripts live there, not in the
-            // scratch dir), and with workflow_root set it is the workflow
-            // directory; without a root the raw path already resolves from the
-            // execution cwd.
-            let anchored_script = match script_root {
-                Some(root) if !Path::new(&expanded_script).is_absolute() => {
-                    root.join(&expanded_script).display().to_string()
-                }
-                _ => expanded_script.clone(),
-            };
-            let base_script = anchored_script
-                .split_whitespace()
-                .next()
-                .unwrap_or(&anchored_script);
-
-            match detect_interpreter(base_script, rule.interpreter.as_deref(), interpreter_map) {
-                Ok(Some(interp)) => Ok(build_script_command(&interp, &anchored_script)),
-                Ok(None) => Ok(anchored_script),
-                Err(e) => Err(e),
-            }
+            build_script_execution(
+                &expanded_script,
+                script_root,
+                rule.interpreter.as_deref(),
+                interpreter_map,
+            )
         })
         .transpose()?;
 
@@ -9546,6 +9714,574 @@ mod tests {
             .unwrap_or_else(|e| panic!("script rule renders: {e}"))
             .expect("script rule renders a command");
         assert!(raw_script.contains("scripts/calc.py") && !raw_script.contains("/wf/"));
+    }
+
+    fn script_rule_for_test(script: &str) -> Rule {
+        Rule {
+            name: "scripted".to_string(),
+            script: Some(script.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn render_script_with_root(script: &str, root: &str) -> String {
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 2,
+            memory_mb: 4096,
+        };
+        build_execution_command_with_root(
+            &script_rule_for_test(script),
+            &HashMap::new(),
+            &HashMap::new(),
+            Path::new(root),
+            limits,
+        )
+        .unwrap_or_else(|e| panic!("script declaration renders: {e}"))
+        .expect("a script declaration renders a command")
+    }
+
+    #[test]
+    fn interpreter_led_script_anchors_only_the_script_path() {
+        // Issue #1623: with `--workdir` differing from the workflow directory
+        // the executor rooted the whole declaration, turning
+        // `python scripts/foo.py` into `<root>/python scripts/foo.py` (exit
+        // 127). The shared interpreter-aware resolver must anchor ONLY the
+        // script-file token; the interpreter prefix, flags, and args stay as
+        // authored.
+        let cases = [
+            (
+                "python scripts/gen.py --out out.txt",
+                "python /wf/scripts/gen.py --out out.txt",
+            ),
+            ("bash scripts/x.sh", "bash /wf/scripts/x.sh"),
+            (
+                "/usr/bin/env python scripts/x.py",
+                "/usr/bin/env python /wf/scripts/x.py",
+            ),
+            (
+                "/usr/bin/python3 scripts/gen.py",
+                "/usr/bin/python3 /wf/scripts/gen.py",
+            ),
+            (
+                "python3.11 scripts/x.py --threads 4",
+                "python3.11 /wf/scripts/x.py --threads 4",
+            ),
+            ("Rscript scripts/run.R", "Rscript /wf/scripts/run.R"),
+            (
+                "python scripts/gen.py --label \"a b\"",
+                "python /wf/scripts/gen.py --label \"a b\"",
+            ),
+            // Unsupported interpreter forms have no script file to anchor:
+            // the declaration must stay intact for the shell instead of
+            // becoming `<root>/python -m ...`.
+            ("python -m missing_module", "python -m missing_module"),
+            ("bash -c 'echo hi'", "bash -c 'echo hi'"),
+        ];
+        for (declared, expected) in cases {
+            let rendered = render_script_with_root(declared, "/wf");
+            assert_eq!(
+                rendered, expected,
+                "{declared:?} must anchor only the script path"
+            );
+            assert!(
+                !rendered.starts_with("/wf/python")
+                    && !rendered.starts_with("/wf/bash")
+                    && !rendered.starts_with("/wf/Rscript")
+                    && !rendered.starts_with("/wf/usr"),
+                "the interpreter prefix must never receive the workflow root: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn interpreter_led_script_explicit_interpreter_replaces_declared_token() {
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 2,
+            memory_mb: 4096,
+        };
+        let render = |script: &str, interpreter: &str| {
+            let mut rule = script_rule_for_test(script);
+            rule.interpreter = Some(interpreter.to_string());
+            build_execution_command_with_root(
+                &rule,
+                &HashMap::new(),
+                &HashMap::new(),
+                Path::new("/wf"),
+                limits,
+            )
+        };
+        let rendered = render("python scripts/gen.py --x", "python3.11")
+            .expect("valid override")
+            .expect("script renders");
+        assert_eq!(rendered, "python3.11 /wf/scripts/gen.py --x");
+
+        // The env wrapper and interpreter flags survive an override.
+        let rendered = render("/usr/bin/env python -u scripts/x.py", "/usr/bin/python3")
+            .expect("valid override")
+            .expect("script renders");
+        assert_eq!(
+            rendered,
+            "/usr/bin/env /usr/bin/python3 -u /wf/scripts/x.py"
+        );
+
+        // Secondary review #1623: an override still replaces the declared
+        // interpreter token for interpreter-led forms without an identifiable
+        // script argument (`python -m`, dynamic path, inline code).
+        for (script, interpreter, expected) in [
+            ("python -m pkg", "python3.11", "python3.11 -m pkg"),
+            ("python $DIR/gen.py", "python3.11", "python3.11 $DIR/gen.py"),
+            ("/usr/bin/python3 -m pkg", "python3.11", "python3.11 -m pkg"),
+            (
+                "/usr/bin/python3 $DIR/gen.py",
+                "python3.11",
+                "python3.11 $DIR/gen.py",
+            ),
+            ("bash -lc 'echo hi'", "/bin/sh", "/bin/sh -lc 'echo hi'"),
+            (
+                "/usr/bin/env python -m pkg",
+                "/usr/bin/python3",
+                "/usr/bin/env /usr/bin/python3 -m pkg",
+            ),
+            // Secondary review #1623: an `env -S` split-string token that
+            // bundles flags is left intact (never rewritten without them);
+            // the script path still anchors.
+            (
+                "env -S 'python3 -u' scripts/x.py",
+                "python3.11",
+                "env -S 'python3 -u' /wf/scripts/x.py",
+            ),
+            (
+                "/usr/bin/env -S 'python3' scripts/x.py",
+                "python3.11",
+                "/usr/bin/env -S python3.11 /wf/scripts/x.py",
+            ),
+        ] {
+            let rendered = render(script, interpreter)
+                .unwrap_or_else(|e| panic!("{script}: {e}"))
+                .expect("script renders");
+            assert_eq!(rendered, expected, "{script}");
+        }
+
+        // A rejected override stays a hard error (issue #1013), even when the
+        // declaration already names its own interpreter.
+        let rejected = render("python scripts/gen.py", "/tmp/evil/python")
+            .expect_err("unsafe override must be rejected");
+        assert!(
+            rejected.to_string().contains("not in safe directories"),
+            "error must carry the security reason: {rejected}"
+        );
+    }
+
+    #[test]
+    fn script_anchoring_handles_quotes_scratch_and_dynamic_tokens() {
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 2,
+            memory_mb: 4096,
+        };
+        // Quoted bare path with quoted arguments: the path is anchored as one
+        // shell word, extension detection still runs, and args are untouched.
+        assert_eq!(
+            render_script_with_root("'scripts/calc.py' --label 'a b'", "/wf"),
+            "python '/wf/scripts/calc.py' --label 'a b'"
+        );
+        // Quoted interpreter-led path containing a space.
+        assert_eq!(
+            render_script_with_root("python \"scripts/my script.py\" --x", "/wf"),
+            "python '/wf/scripts/my script.py' --x"
+        );
+        // Shell-expanded tokens are left for the shell — never prefixed with
+        // the workflow root (dynamic-token contract).
+        assert_eq!(
+            render_script_with_root("$PWD/scripts/gen.sh", "/wf"),
+            "bash $PWD/scripts/gen.sh"
+        );
+        assert_eq!(
+            render_script_with_root("~/scripts/gen.sh", "/wf"),
+            "bash ~/scripts/gen.sh"
+        );
+        assert_eq!(
+            render_script_with_root("scripts/gen*.sh", "/wf"),
+            "bash /wf/scripts/gen*.sh"
+        );
+        // A bare script path anchors and detects its interpreter as before.
+        assert_eq!(
+            render_script_with_root("scripts/calc.py --out out.txt", "/wf"),
+            "python /wf/scripts/calc.py --out out.txt"
+        );
+        // A workflow root containing whitespace is quoted; a glob stays
+        // unquoted after the quoted root so the shell still expands it.
+        assert_eq!(
+            render_script_with_root("python scripts/gen.py --x", "/wf dir"),
+            "python '/wf dir/scripts/gen.py' --x"
+        );
+        assert_eq!(
+            render_script_with_root("scripts/gen*.sh", "/wf dir"),
+            "bash '/wf dir/'scripts/gen*.sh"
+        );
+
+        // Scratch mode anchors both the script and {input} to the main workdir
+        // (the scratch shell runs elsewhere), never `<workdir>/python`.
+        let rule = Rule {
+            name: "scratch_script".to_string(),
+            input: vec!["data/{sample}.txt".to_string()].into(),
+            script: Some("python scripts/gen.py {input[0]}".to_string()),
+            scratch: true,
+            ..Default::default()
+        };
+        let mut values = HashMap::new();
+        values.insert("sample".to_string(), "S1".to_string());
+        let rendered = build_execution_command_in_scratch(
+            &rule,
+            &values,
+            &HashMap::new(),
+            Path::new("/main"),
+            limits,
+        )
+        .unwrap_or_else(|e| panic!("scratch script renders: {e}"))
+        .expect("script rule renders a command");
+        assert_eq!(rendered, "python /main/scripts/gen.py /main/data/S1.txt");
+
+        // `shell` rules are not script-anchored: commands keep the workflow
+        // directory contract untouched.
+        let shell_rule = Rule {
+            name: "shell_rule".to_string(),
+            input: vec!["data/{sample}.txt".to_string()].into(),
+            shell: Some("python scripts/gen.py {input[0]}".to_string()),
+            ..Default::default()
+        };
+        let rendered = build_execution_command_with_root(
+            &shell_rule,
+            &values,
+            &HashMap::new(),
+            Path::new("/wf"),
+            limits,
+        )
+        .unwrap_or_else(|e| panic!("shell rule renders: {e}"))
+        .expect("shell rule renders a command");
+        assert!(
+            rendered.contains("python scripts/gen.py data/S1.txt") && !rendered.contains("/wf/"),
+            "shell commands must stay workdir-relative: {rendered}"
+        );
+    }
+
+    #[test]
+    fn interpreter_flag_values_and_inline_code_are_preserved() {
+        // Must-fix review #1623: separate-value flags keep their values; the
+        // value is never anchored as a script path, and inline code is never
+        // mistaken for a script file (quoted or path-like).
+        let anchored = [
+            (
+                "python3 -X utf8 scripts/gen.py --out out.txt",
+                "python3 -X utf8 /wf/scripts/gen.py --out out.txt",
+            ),
+            (
+                "python -W ignore scripts/x.py",
+                "python -W ignore /wf/scripts/x.py",
+            ),
+            (
+                "python -X /opt/utf8 scripts/gen.py",
+                "python -X /opt/utf8 /wf/scripts/gen.py",
+            ),
+            (
+                "bash -o pipefail scripts/x.sh",
+                "bash -o pipefail /wf/scripts/x.sh",
+            ),
+            (
+                "bash -euo pipefail scripts/x.sh",
+                "bash -euo pipefail /wf/scripts/x.sh",
+            ),
+            (
+                "bash --rcfile rc.sh scripts/x.sh",
+                "bash --rcfile rc.sh /wf/scripts/x.sh",
+            ),
+            ("perl -I lib scripts/x.pl", "perl -I lib /wf/scripts/x.pl"),
+            (
+                "Rscript --encoding UTF-8 scripts/x.R",
+                "Rscript --encoding UTF-8 /wf/scripts/x.R",
+            ),
+            ("R --file=scripts/real.R", "R --file=/wf/scripts/real.R"),
+            (
+                "R --file=scripts/real.R --vanilla",
+                "R --file=/wf/scripts/real.R --vanilla",
+            ),
+            ("R -f scripts/real.R", "R -f /wf/scripts/real.R"),
+            (
+                "R --file=\"scripts/my real.R\"",
+                "R --file='/wf/scripts/my real.R'",
+            ),
+            ("R \"--file=scripts/rw.R\"", "R \"--file=/wf/scripts/rw.R\""),
+            (
+                "R \"--file=scripts/a b.R\"",
+                "R \"--file=/wf/scripts/a b.R\"",
+            ),
+            (
+                "R \"-f\" \"scripts/my rw.R\"",
+                "R \"-f\" '/wf/scripts/my rw.R'",
+            ),
+            (
+                "R4.4 --file=scripts/real.R",
+                "R4.4 --file=/wf/scripts/real.R",
+            ),
+            ("R4.4 -f scripts/real.R", "R4.4 -f /wf/scripts/real.R"),
+            (
+                "R4.4 \"--file=scripts/rw.R\"",
+                "R4.4 \"--file=/wf/scripts/rw.R\"",
+            ),
+            (
+                "Rscript --file scripts/real.R",
+                "Rscript --file /wf/scripts/real.R",
+            ),
+            (
+                "ruby --dump insns scripts/x.rb",
+                "ruby --dump insns /wf/scripts/x.rb",
+            ),
+            (
+                "ruby --dump insns -c scripts/x.rb",
+                "ruby --dump insns -c /wf/scripts/x.rb",
+            ),
+            (
+                "ruby --dump=insns scripts/x.rb",
+                "ruby --dump=insns /wf/scripts/x.rb",
+            ),
+            (
+                "julia --threads auto scripts/gen.jl",
+                "julia --threads auto /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -L scripts/setup.jl scripts/gen.jl",
+                "julia -L scripts/setup.jl /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -J image.so scripts/gen.jl",
+                "julia -J image.so /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -t auto -p 2 scripts/gen.jl",
+                "julia -t auto -p 2 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --sysimage image.so scripts/gen.jl",
+                "julia --sysimage image.so /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --project scripts/gen.jl",
+                "julia --project /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --project=. scripts/gen.jl",
+                "julia --project=. /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --startup-file no scripts/gen.jl",
+                "julia --startup-file no /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --compiled-modules no scripts/gen.jl",
+                "julia --compiled-modules no /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --optimize scripts/gen.jl",
+                "julia --optimize /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --debug-info scripts/gen.jl",
+                "julia --debug-info /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --min-optlevel scripts/gen.jl",
+                "julia --min-optlevel /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --optimize=2 scripts/gen.jl",
+                "julia --optimize=2 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -O 2 -g 1 scripts/gen.jl",
+                "julia -O 2 -g 1 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -O2 -g1 scripts/gen.jl",
+                "julia -O2 -g1 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -C generic scripts/gen.jl",
+                "julia -C generic /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --cpu-target native scripts/gen.jl",
+                "julia --cpu-target native /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -H /opt/julia scripts/gen.jl",
+                "julia -H /opt/julia /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --compile min scripts/gen.jl",
+                "julia --compile min /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --inline yes scripts/gen.jl",
+                "julia --inline yes /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --trace-dispatch trace.log scripts/gen.jl",
+                "julia --trace-dispatch trace.log /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --code-coverage-mode all scripts/gen.jl",
+                "julia --code-coverage-mode all /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --permalloc-pkgimg yes scripts/gen.jl",
+                "julia --permalloc-pkgimg yes /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --bug-report always scripts/gen.jl",
+                "julia --bug-report always /wf/scripts/gen.jl",
+            ),
+            (
+                "/usr/bin/env -u FOO python scripts/x.py",
+                "/usr/bin/env -u FOO python /wf/scripts/x.py",
+            ),
+            (
+                "/usr/bin/env -S python3 -u scripts/x.py",
+                "/usr/bin/env -S python3 -u /wf/scripts/x.py",
+            ),
+        ];
+        for (declared, expected) in anchored {
+            assert_eq!(render_script_with_root(declared, "/wf"), expected);
+        }
+
+        let unchanged = [
+            "bash -lc 'echo scripts/x.sh && echo OK > a.txt'",
+            "bash -c scripts/x.py",
+            "python -c scripts/x.py",
+            "python -Bc scripts/x.py",
+            "perl -ne 'print \"scripts/x.pl\"'",
+            "python -m scripts/x.py",
+            "julia -m MyModule",
+            "julia --module MyModule",
+            "julia --module=MyModule",
+            "julia -O scripts/missing.jl",
+            "julia -g scripts/missing.jl",
+            "env -S 'python3 -m pkg' scripts/missing.py",
+            "env -S 'bash -c \"echo hi\"' scripts/x.py",
+            "R --file=$DIR/real.R",
+            "R -f $DIR/real.R",
+            "R --file scripts/missing.R",
+            "R -fscripts/missing.R",
+            "R \"-fscripts/rw.R\"",
+            "Rscript -f scripts/missing.R",
+            "Rscript --file=scripts/missing.R",
+            "Rscript -fscripts/missing.R",
+        ];
+        for declared in unchanged {
+            let rendered = render_script_with_root(declared, "/wf");
+            assert_eq!(rendered, declared, "{declared:?} must stay verbatim");
+            assert!(
+                !rendered.contains("/wf/"),
+                "inline code must not receive the workflow root: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn script_names_matching_interpreters_anchor_as_bare_paths() {
+        // Must-fix review #1623: workflow-shipped scripts named R/env/bash/
+        // Rscript are bare script paths, not interpreter prefixes.
+        for (declared, expected) in [
+            ("scripts/R --out out.txt", "/wf/scripts/R --out out.txt"),
+            ("scripts/R results/out.txt", "/wf/scripts/R results/out.txt"),
+            ("scripts/env --flag", "/wf/scripts/env --flag"),
+            ("scripts/bash", "/wf/scripts/bash"),
+            ("scripts/Rscript", "/wf/scripts/Rscript"),
+            (
+                "/Users/me/wf/scripts/R --in /Users/me/data/input.txt",
+                "/Users/me/wf/scripts/R --in /Users/me/data/input.txt",
+            ),
+        ] {
+            assert_eq!(
+                render_script_with_root(declared, "/wf"),
+                expected,
+                "{declared}"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_literal_script_paths_with_guard_characters_anchor_as_one_word() {
+        // Secondary review #1623: quoted literal punctuation is not a dynamic
+        // shell expression; it is anchored as one shell word.
+        for (declared, expected) in [
+            (
+                "python3 \"scripts/a(1).py\"",
+                "python3 '/wf/scripts/a(1).py'",
+            ),
+            (
+                "\"scripts/a(1).py\" --x",
+                "python '/wf/scripts/a(1).py' --x",
+            ),
+            ("python3 \"scripts/a=b.py\"", "python3 '/wf/scripts/a=b.py'"),
+            (
+                "python3 \"$PWD/scripts/x.py\"",
+                "python3 \"$PWD/scripts/x.py\"",
+            ),
+        ] {
+            assert_eq!(render_script_with_root(declared, "/wf"), expected);
+        }
+    }
+
+    #[test]
+    fn interpreter_led_script_renders_on_the_cluster_command_path() {
+        // Cluster job scripts go through the same builder with no workflow
+        // root (the job cwd is the staged workdir); the declaration must stay
+        // intact, and an explicit override must replace the declared token
+        // instead of prepending a second interpreter.
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 2,
+            memory_mb: 4096,
+        };
+        let rule = Rule {
+            name: "cluster_script".to_string(),
+            script: Some("python scripts/gen.py --x".to_string()),
+            pre_exec: Some("echo pre".to_string()),
+            ..Default::default()
+        };
+        let token = new_pre_exec_token("test");
+        let rendered = build_execution_command_with_pre_exec(
+            &rule,
+            &HashMap::new(),
+            &HashMap::new(),
+            limits,
+            "cluster_script",
+            &token,
+        )
+        .unwrap_or_else(|e| panic!("cluster script renders: {e}"))
+        .expect("script rule renders a command");
+        assert!(
+            rendered.contains("python scripts/gen.py --x")
+                && !rendered.contains("/python scripts/gen.py")
+                && !rendered.contains("python3 scripts/gen.py"),
+            "cluster command must keep the interpreter-led declaration: {rendered}"
+        );
+        assert!(rendered.contains("( echo pre )"), "{rendered}");
+
+        let mut overridden = rule;
+        overridden.interpreter = Some("python3.11".to_string());
+        let rendered = build_execution_command_with_pre_exec(
+            &overridden,
+            &HashMap::new(),
+            &HashMap::new(),
+            limits,
+            "cluster_script",
+            &token,
+        )
+        .unwrap_or_else(|e| panic!("cluster script override renders: {e}"))
+        .expect("script rule renders a command");
+        assert!(
+            rendered.contains("python3.11 scripts/gen.py --x"),
+            "override must replace the declared interpreter token: {rendered}"
+        );
     }
 
     // --- env_setup_hint classification (real stderr shapes from live runs) ---

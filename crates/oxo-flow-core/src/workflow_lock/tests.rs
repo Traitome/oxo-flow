@@ -873,6 +873,39 @@ fn interpreter_prefixed_script_is_pinned_by_content() {
 }
 
 #[test]
+fn quoted_script_path_is_pinned_by_content() {
+    // Secondary review #1623: static resolution is shell-aware, so a quoted
+    // literal script path (spaces, punctuation) is pinned and drift-checked.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(dir.path().join("scripts/my gen.py"), "print('V1')\n").unwrap();
+    let workflow = write_workflow(
+        dir.path(),
+        r#"
+[workflow]
+name = "quoted-lock"
+version = "1.0"
+
+[[rules]]
+name = "gen"
+output = ["out.txt"]
+script = "\"scripts/my gen.py\" --out out.txt"
+"#,
+    );
+    let (lock, state) = generate(&workflow);
+    let pinned = lock.rules["gen"]
+        .script
+        .as_ref()
+        .expect("the quoted path is pinned");
+    assert_eq!(pinned.declared, "scripts/my gen.py");
+    assert!(verify_lock(&lock, &state).ok(), "fresh lock verifies");
+
+    std::fs::write(dir.path().join("scripts/my gen.py"), "print('V2')\n").unwrap();
+    let findings = findings_for(&lock, &workflow);
+    assert!(codes(&findings).contains(&LOCK_008), "{findings:?}");
+}
+
+#[test]
 fn dynamic_script_path_is_not_pinned_as_unresolved() {
     // `$PWD/...` is shell-expanded at execution: the lock omits the entry
     // (the workflow content hash covers the declaration) instead of pinning

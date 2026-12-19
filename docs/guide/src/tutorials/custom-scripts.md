@@ -172,14 +172,42 @@ the same condition as warning `W045`. The declaration may be interpreter-led
 `/usr/bin/env python scripts/x.py`) — including path-qualified and
 version-suffixed interpreter names (`/usr/bin/python3`, `python3.11`): the
 fingerprint, the lock, and the existence check all follow the script
-argument, not the interpreter token.
-A shell-expanded token (`$PWD/…`, `~/…`, quotes) and a form with no
+argument, not the interpreter token. At execution the interpreter-led form
+runs the declared interpreter (or the explicit `interpreter` override, which
+replaces the declared interpreter token even when no script file is
+identifiable — `python -m module`, a dynamic path, inline code; an `env -S`
+split-string token that bundles flags is left intact so no flags are dropped)
+with the script path anchored to the workflow directory; the interpreter token
+and arguments are never treated as the script path. A form with no
+identifiable script file (`python -m module`, inline `bash -c 'inline'`) runs
+as a shell command as written.
+For these static checks, separate-value interpreter flags (`python -X utf8`,
+`bash -o pipefail`, `perl -I lib`, `julia --threads auto`,
+`ruby --dump insns`, `Rscript --encoding UTF-8`, `bash --rcfile file`,
+`env -u NAME`) are consumed, plain `R`'s `--file=FILE`/`-f FILE` names the
+script itself (`Rscript` supports neither form, but its space-separated
+`--file FILE` leaves `FILE` as the positional script). Julia's `--project`,
+`--optimize`, `--debug-info`, and `--min-optlevel` take only attached values;
+standalone flags keep the next token as the script
+(`julia --project scripts/x.jl`), while short `-O`/`-g` require a level
+argument (`-O2`/`-O 2`, `-g1`/`-g 1`; `julia -O scripts/x.jl` consumes the
+path as the level). Inline-code and module forms (`bash -c`/`-lc`,
+`python -c`/`-Bc`/`-m`, `julia -m`/`--module`, `perl -e`/`-ne`) have no
+script file, and an `env -S` split string selecting inline code or a module
+(`'python3 -m pkg'`, `'bash -c ...'`) is a no-script form (a script embedded
+inside the split string itself is not checked). A path-qualified first token
+sharing an interpreter basename (`scripts/R`, `scripts/env`) is treated as a
+bare script path unless its path looks like an interpreter location (a
+`bin`/`shims` component or an `/opt` path). A shell-expanded token (`$PWD/…`,
+`~/…`, `$VAR`, backticks, an unquoted wildcard) and a form with no
 identifiable script file (`python -m module`) are left to the shell — no
-existence error, no content tag, no lock pin. Wildcards and `{config.*}`
-are expanded per instance before a run fingerprints the rule, so each
-expanded script file is content-checked; only the as-authored declaration
-seen by `validate`/`lint` and the workflow lock cannot resolve a wildcard
-statically.
+existence error, no content tag, no lock pin; a shell-quoted or escaped
+literal path (including spaces and parentheses) is resolved as one word and
+checked/pinned like any static path (`$`, backticks, and `{...}` placeholders
+stay dynamic even inside quotes). Wildcards and `{config.*}` are expanded per
+instance before a run fingerprints the rule, so each expanded script file is
+content-checked; only the as-authored declaration seen by `validate`/`lint`
+and the workflow lock cannot resolve a wildcard statically.
 
 ## Passing Files to Scripts
 
@@ -199,7 +227,10 @@ shell = "samtools view -h {input[0]} | python scripts/filter.py > {output[0]}"
 
 ## Interpreter Detection
 
-The interpreter is detected automatically, in this order:
+For a bare script path the interpreter is detected automatically, in this
+order (an interpreter-led declaration uses its own interpreter token; an
+explicit `interpreter` field replaces that token, except an `env -S`
+split-string token that bundles flags, which is left intact):
 
 1. **Explicit `interpreter` field** on the rule
 2. **Custom `[workflow.interpreter_map]`** in the workflow metadata
@@ -242,7 +273,7 @@ Outputs are verified **after both** complete.
 |---|---|---|
 | Best for | Short commands, one-liners, pipes | Multi-step logic, complex programs |
 | Language | Any shell (bash, sh) | Any language with an interpreter |
-| Interpreter | Shell itself | Auto-detected from extension, `interpreter` field, or `[workflow.interpreter_map]` |
+| Interpreter | Shell itself | Auto-detected from extension, `interpreter` field, or `[workflow.interpreter_map]`; an interpreter-led `script` declaration uses its own interpreter token unless overridden |
 | Dependency tracking | Same | Same |
 | Output verification | Same — declared outputs must exist after completion | Same |
 

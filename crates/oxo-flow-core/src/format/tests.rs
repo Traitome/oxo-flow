@@ -4054,14 +4054,14 @@ fn lint_w045_requires_a_base_dir_and_skips_placeholders() {
 
 #[test]
 fn lint_w045_skips_dynamic_and_scratch_declarations() {
-    // Review findings: a shell-expanded token ($PWD/…, ~/…, quotes) is
-    // resolved by the shell, and a scratch rule's script anchors to the
-    // run workdir — neither may be hard-checked from the workflow dir.
+    // Review findings: a shell-expanded token ($PWD/…, ~/…) is resolved
+    // by the shell, and a scratch rule's script anchors to the run workdir
+    // — neither may be hard-checked from the workflow dir. (A quoted literal
+    // path is static and is checked like any other path.)
     let dir = tempfile::tempdir().unwrap();
     for script in [
         "$PWD/scripts/gen.sh",
         "~/scripts/gen.sh",
-        "\"scripts/gen.sh\"",
         "python $PWD/scripts/gen.py",
         "python -m missing_module",
     ] {
@@ -4076,6 +4076,23 @@ fn lint_w045_skips_dynamic_and_scratch_declarations() {
             "dynamic/unsupported script '{script}' must not raise W045"
         );
     }
+
+    let quoted = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "gen"
+        output = ["out.txt"]
+        script = '"scripts/missing gen.sh"'
+    "#;
+    let config = WorkflowConfig::parse(quoted).unwrap();
+    let quoted_diagnostics = lint_format(&config, Some(dir.path()));
+    let w045 = quoted_diagnostics
+        .iter()
+        .find(|d| d.code == "W045")
+        .expect("quoted literal script path must be checked");
+    assert!(w045.message.contains("scripts/missing gen.sh"), "{w045:?}");
 
     let scratch = r#"
         [workflow]
@@ -5150,6 +5167,43 @@ fn lint_w021_script_content_referencing_output_without_edge() {
             .iter()
             .any(|d| d.code == "W021" && d.rule.as_deref() == Some("merge")),
         "script content referencing dump's output dir must warn: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lint_w021_interpreter_led_script_content_referencing_output_without_edge() {
+    // Issue #1486/#1623: an interpreter-led declaration executes the script
+    // argument; W021 must read that file's content, not try to open a file
+    // literally named `python scripts/merge.py`.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(
+        dir.path().join("scripts/merge.py"),
+        "for f in 00_fastq/*.fastq.gz:\n    merge(f)\n",
+    )
+    .unwrap();
+    let toml = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+
+        [[rules]]
+        name = "dump"
+        output = ["00_fastq/{sample}.fastq.gz"]
+        shell = "echo hi > 00_fastq/x.fastq.gz"
+
+        [[rules]]
+        name = "merge"
+        script = "python scripts/merge.py --out merged.fastq.gz"
+        output = ["merged.fastq.gz"]
+    "#;
+    let config: WorkflowConfig = toml::from_str(toml).unwrap();
+    let diagnostics = lint_format(&config, Some(dir.path()));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "W021" && d.rule.as_deref() == Some("merge")),
+        "interpreter-led script content must be scanned: {diagnostics:?}"
     );
 }
 

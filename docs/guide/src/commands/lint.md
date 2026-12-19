@@ -112,7 +112,8 @@ the shell as written, never as `${4}`; `${q:-{sample}}` stays literal even
 when `{sample}` fans out). Path
 surfaces — `input`, `output`, `log`, `benchmark`, and `script` — are
 rendered by the engine rather than parsed by a shell, so they keep the
-plain wildcard scan; `script` is a path, not a command.
+plain wildcard scan; even an interpreter-led `script` declaration is scanned
+as one path-surface field rather than shell-parsed.
 
 [W007](../reference/glossary.md#diagnostic-codes)
 suggests `target = true`: a rule marked as a target is built by default
@@ -300,12 +301,25 @@ script argument of an interpreter-led declaration (`python scripts/gen.py`,
 `bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`, including
 path-qualified and version-suffixed interpreter names such as
 `/usr/bin/python3` and `python3.11`) — resolved
-relative to the workflow directory after `{config.*}` expansion. A
-dynamic token (`$PWD/…`, `~/…`, quotes, a wildcard), a form with no
-identifiable script file (`python -m module`), and a `scratch = true`
-rule's relative script (anchored to the run workdir) are skipped rather
-than guessed at. `lint` needs the workflow's directory for this check; a
-bare-config caller without one stays silent.
+relative to the workflow directory after `{config.*}` expansion. Separate-value
+interpreter flags (`python -X utf8`, `julia --threads auto`,
+`ruby --dump insns`, `env -u NAME`) are consumed with their values, plain `R`'s
+`--file=FILE`/`-f FILE` names the script itself (`Rscript` supports neither,
+though `Rscript --file FILE` leaves `FILE` as the positional script),
+inline-code/module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`,
+`perl -e`/`-ne`) have no script
+file, and a path-qualified first token sharing an interpreter basename
+(`scripts/R`, `scripts/env`) is a bare script path unless its path looks like
+an interpreter location (a `bin`/`shims` component or an `/opt` path). A
+shell-expanded token (`$PWD/…`, `~/…`, `$VAR`, backticks, an unquoted
+wildcard), a form with no identifiable script file
+(`python -m module`), and a `scratch = true` rule's relative script
+(anchored to the run workdir) are skipped rather than guessed at; a
+shell-quoted or escaped literal path (including spaces and parentheses) is
+resolved as one word and checked like any static path (`$`, backticks, and
+`{...}` placeholders stay dynamic even inside quotes). `lint` needs the
+workflow's directory for this check; a bare-config caller without one stays
+silent.
 
 [W046](../reference/glossary.md#diagnostic-codes) flags a concrete
 (non-wildcard) declared output that already exists under the workflow
