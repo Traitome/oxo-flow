@@ -1672,11 +1672,12 @@ compares them against the current workflow:
   `bash scripts/x.sh`, `/usr/bin/env python scripts/x.py`), including
   path-qualified or version-suffixed interpreter names (`/usr/bin/python3`,
   `python3.11`): the fingerprint and lock follow the script argument, not
-  the interpreter token; separate-value flags are consumed, inline-code and
-  module forms have no script file, and a path-qualified first token sharing
-  an interpreter basename (`scripts/R`, `scripts/env`) is a bare script path
-  unless its path looks like an interpreter location (a `bin`/`shims`
-  component or an `/opt` path). A shell-expanded token (`$PWD/…`, `~/…`,
+  the interpreter token; separate-value flags (including Julia and Ruby
+  options) are consumed, R's `--file=FILE`/`-f FILE` names the script, and
+  inline-code and module forms have no script file, and a path-qualified
+  first token sharing an interpreter basename (`scripts/R`, `scripts/env`) is
+  a bare script path unless its path looks like an interpreter location (a
+  `bin`/`shims` component or an `/opt` path). A shell-expanded token (`$PWD/…`, `~/…`,
   `$VAR`, backticks) or a form with no identifiable script file
   (`python -m module`) is left to the shell — no content tag and no lock pin
   (never a permanently `unresolved` lock); a shell-quoted or escaped literal

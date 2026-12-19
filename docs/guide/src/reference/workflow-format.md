@@ -1227,34 +1227,38 @@ E025, lint W045).
 At execution an interpreter-led declaration runs as written: the declared
 interpreter prefix — or the explicit `interpreter` override, which replaces
 the declared interpreter token even when no script file is identifiable
-(`python -m module`, a dynamic path, inline code) — invokes the script file,
-only the script-path token is anchored to the workflow directory when
-`--workdir` differs (a shell-quoted script path is anchored as one shell
-word), and every remaining token is passed through as arguments. The
-interpreter token and arguments are never treated as the script path or
-prefixed with the workflow root. Flags that take a separate value
-(`python -X utf8`, `python -W ignore`, `bash -o pipefail`, `perl -I lib`,
-`Rscript --encoding UTF-8`, `bash --rcfile file`, `env -u NAME`) are consumed
-with their values and never mistaken for the script path; inline code or
+(`python -m module`, a dynamic path, inline code); an `env -S` split-string
+token that bundles flags (`'python3 -u'`) is left intact rather than dropping
+those flags — invokes the script file, only the script-path token is anchored
+to the workflow directory when `--workdir` differs (a shell-quoted script path
+is anchored as one shell word), and every remaining token is passed through
+as arguments. The interpreter token and arguments are never treated as the
+script path or prefixed with the workflow root. Flags that take a separate
+value (`python -X utf8`, `python -W ignore`, `bash -o pipefail`, `perl -I lib`,
+`julia --threads auto`, `ruby --dump insns`, `Rscript --encoding UTF-8`,
+`bash --rcfile file`, `env -u NAME`) are consumed with their values and never
+mistaken for the script path; R's `--file=FILE`/`-f FILE` form names the
+script file itself and is checked and anchored at its value. Inline code or
 module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) are
 never treated as script files. A path-qualified first token that shares an
 interpreter basename (`scripts/R`, `scripts/env`, `scripts/bash`) is a bare
 script path unless its path looks like an interpreter location (a `bin`/`shims`
-component or an `/opt` path), so its path-like arguments are not
-mistaken for script files. A bare script path keeps the detection
-order below and prepends the resolved interpreter. A form with no identifiable
-script file runs as the declared shell command without script anchoring; no
-existence error, content tag, or lock pin applies to it. A relative glob in a
-bare script path is prefixed so the shell expands it under the workflow root;
-shell-expanded tokens (`$PWD/…`, `~/…`, `$VAR`) stay for the shell to resolve
-and are not anchored.
+component or an `/opt` path), so its path-like arguments are not mistaken for
+script files. A bare script path keeps the detection order below and prepends
+the resolved interpreter. A form with no identifiable script file runs as the
+declared shell command without script anchoring; no existence error, content
+tag, or lock pin applies to it. A relative glob in a bare script path is
+prefixed so the shell expands it under the workflow root; shell-expanded
+tokens (`$PWD/…`, `~/…`, `$VAR`) stay for the shell to resolve and are not
+anchored.
 
 **Interpreter Detection Order:**
 
 1.  **Explicit `interpreter` field** on the rule. For an interpreter-led
     `script` declaration this replaces the declared interpreter token
-    (preserving flags and an `/usr/bin/env` wrapper); for a bare script path
-    it chooses the interpreter prefix.
+    (preserving flags and an `/usr/bin/env` wrapper; an `env -S` split string
+    that bundles flags in one token is left intact); for a bare script path it
+    chooses the interpreter prefix.
 2.  **Custom `[workflow.interpreter_map]`** in the metadata (bare script
     paths only).
 3.  **Built-in defaults** based on file extension (bare script paths only).

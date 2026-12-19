@@ -287,22 +287,42 @@ fn bare_target(token: &ScriptToken) -> ScriptTarget {
 /// a path-qualified one (`/usr/bin/python3`, `/opt/tools/bash`), or a
 /// version-suffixed known name (`python3.11`, `julia1.10`, `bash5.2`).
 ///
-/// The suffix rule is conservative on purpose: only names the executor
-/// already models are accepted, so `node20` is not guessed at (`node` is not
-/// in `INTERPRETERS`) and is treated as a bare script path.
-fn is_interpreter_token(token: &str) -> bool {
+/// The suffix rule is conservative on purpose: only a trailing run of digits
+/// and dots is accepted, so a token that bundles flags (`python3 -u`) is not
+/// a pure interpreter name, and `node20` is not guessed at (`node` is not in
+/// `INTERPRETERS`) and is treated as a bare script path.
+pub(crate) fn is_interpreter_token(token: &str) -> bool {
     let basename = token.rsplit('/').next().unwrap_or(token);
     if INTERPRETERS.contains(&basename) {
         return true;
     }
     // Strip a trailing version run (`python3.11` → `python`, `julia1.10` →
-    // `julia`) and accept only a prefix the model already knows. `python3`
-    // itself is matched exactly above.
+    // `julia`) and accept only a prefix the model already knows with a
+    // digits/dots suffix. `python3` itself is matched exactly above.
     let Some(digit) = basename.find(|c: char| c.is_ascii_digit()) else {
         return false;
     };
     let prefix = &basename[..digit];
-    !prefix.is_empty() && INTERPRETERS.contains(&prefix)
+    let suffix = &basename[digit..];
+    !prefix.is_empty()
+        && INTERPRETERS.contains(&prefix)
+        && suffix.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// Whether a token names an interpreter command at the start of a command or
+/// env wrapper: a known interpreter (including a version suffix), and for a
+/// path-qualified token it must look like an interpreter location rather than
+/// a workflow script (`scripts/R` stays a script path).
+fn is_interpreter_command_token(token: &str) -> bool {
+    is_interpreter_token(token) && (!token.contains('/') || looks_like_interpreter_path(token))
+}
+
+/// Whether an `env` wrapper's command word is an interpreter (including an
+/// `env -S` split-string token whose first word is one, e.g. `python3 -u`).
+fn is_env_command_interpreter(value: &str) -> bool {
+    shell_word_tokens(value)
+        .first()
+        .is_some_and(|word| is_interpreter_command_token(&word.value))
 }
 
 /// `env` as a command word (bare or path-qualified, e.g. `/usr/bin/env`): an
@@ -329,6 +349,8 @@ fn looks_like_interpreter_path(token: &str) -> bool {
 /// One word of a `script =` declaration with its byte span.
 struct ScriptToken {
     span: Range<usize>,
+    /// Exact source slice for this word (quotes/escapes included).
+    raw: String,
     /// Unquoted word value (quotes removed, backslash escapes resolved).
     value: String,
     quoted: bool,
@@ -431,6 +453,7 @@ fn shell_word_tokens(text: &str) -> Vec<ScriptToken> {
         }
         tokens.push(ScriptToken {
             span: start..i,
+            raw: text[start..i].to_string(),
             value,
             quoted,
         });
@@ -476,7 +499,8 @@ impl InterpreterKind {
         match self {
             Self::Python | Self::Shell => &['c'],
             Self::Perl => &['e', 'E'],
-            Self::R | Self::Ruby | Self::Julia => &['e'],
+            Self::Julia => &['e', 'E'],
+            Self::R | Self::Ruby => &['e'],
             Self::Other => &[],
         }
     }
@@ -487,8 +511,11 @@ impl InterpreterKind {
             Self::Python => &['W', 'X'],
             Self::Perl => &['I', 'M', 'm'],
             Self::Shell => &['o', 'O'],
-            Self::Ruby => &['I', 'r', 'C', 'E'],
-            Self::R | Self::Julia | Self::Other => &[],
+            Self::Ruby => &['I', 'r', 'C', 'E', 'F'],
+            // Julia: -L load, -J sysimage, -t threads, -p procs,
+            // -O optimize level, -g debug-info level.
+            Self::Julia => &['L', 'J', 't', 'p', 'O', 'g'],
+            Self::R | Self::Other => &[],
         }
     }
 
@@ -503,7 +530,8 @@ impl InterpreterKind {
     /// Long options that consume an argument as inline code.
     fn long_code_flags(self) -> &'static [&'static str] {
         match self {
-            Self::R | Self::Ruby | Self::Julia | Self::Other => &["--eval", "--expression"],
+            Self::Julia => &["--eval", "--expression", "--print"],
+            Self::R | Self::Ruby | Self::Other => &["--eval", "--expression"],
             Self::Python | Self::Perl | Self::Shell => &[],
         }
     }
@@ -515,8 +543,47 @@ impl InterpreterKind {
             Self::Python => &["--check-hash-based-pycs"],
             Self::Shell => &["--rcfile", "--init-file"],
             Self::R => &["--encoding", "--default-packages", "--debugger", "--gui"],
-            Self::Ruby => &["--encoding"],
-            Self::Perl | Self::Julia | Self::Other => &[],
+            Self::Ruby => &[
+                "--encoding",
+                "--external-encoding",
+                "--internal-encoding",
+                "--dump",
+                "--enable",
+                "--disable",
+                "--backtrace-limit",
+                "--require",
+            ],
+            Self::Julia => &[
+                "--threads",
+                "--sysimage",
+                "--project",
+                "--startup-file",
+                "--compiled-modules",
+                "--pkgimages",
+                "--depwarn",
+                "--warn-overwrite",
+                "--warn-scope",
+                "--color",
+                "--history-file",
+                "--banner",
+                "--home",
+                "--load",
+                "--procs",
+                "--gcthreads",
+                "--optimize",
+                "--debug-info",
+                "--output-o",
+                "--output-bc",
+                "--output-ji",
+                "--output-asm",
+                "--output-ll",
+                "--heap-size-hint",
+                "--check-bounds",
+                "--min-optlevel",
+                "--machine-file",
+                "--trace-compile",
+            ],
+            Self::Perl | Self::Other => &[],
         }
     }
 }
@@ -555,17 +622,20 @@ fn scan_interpreter_invocations(tokens: &[ScriptToken]) -> Vec<InterpreterScan> 
     while i < tokens.len() {
         if is_env_wrapper(&tokens[i].value) {
             if let Some(command_idx) = env_command_index(tokens, i) {
-                if is_interpreter_token(&tokens[command_idx].value) {
-                    i = command_idx;
-                    continue;
+                if is_env_command_interpreter(&tokens[command_idx].value) {
+                    let scan = scan_interpreter_invocation(tokens, command_idx);
+                    let next = scan.next_index.max(command_idx + 1);
+                    scans.push(scan);
+                    i = next;
+                } else {
+                    i = command_idx + 1;
                 }
-                i = command_idx.max(i + 1);
             } else {
                 i += 1;
             }
             continue;
         }
-        if !is_interpreter_token(&tokens[i].value) {
+        if !is_interpreter_command_token(&tokens[i].value) {
             i += 1;
             continue;
         }
@@ -594,7 +664,7 @@ fn env_command_index(tokens: &[ScriptToken], env_idx: usize) -> Option<usize> {
                 "--split-string" => {
                     if !attached
                         && j + 1 < tokens.len()
-                        && is_interpreter_token(&tokens[j + 1].value)
+                        && is_env_command_interpreter(&tokens[j + 1].value)
                     {
                         return Some(j + 1);
                     }
@@ -616,7 +686,8 @@ fn env_command_index(tokens: &[ScriptToken], env_idx: usize) -> Option<usize> {
                 }
                 if ch == 'S' {
                     if idx + 1 == chars.len() {
-                        if j + 1 < tokens.len() && is_interpreter_token(&tokens[j + 1].value) {
+                        if j + 1 < tokens.len() && is_env_command_interpreter(&tokens[j + 1].value)
+                        {
                             return Some(j + 1);
                         }
                         skip_next = true;
@@ -635,6 +706,80 @@ fn env_command_index(tokens: &[ScriptToken], env_idx: usize) -> Option<usize> {
         return Some(j);
     }
     None
+}
+
+/// A script path supplied explicitly by an option (`R --file FILE`,
+/// `R -f FILE`): it is a script file regardless of extension or directory.
+fn explicit_script_candidate(token: &ScriptToken) -> Option<ScriptPathCandidate> {
+    if token.value.is_empty()
+        || token.value.starts_with('-')
+        || script_path_is_dynamic(&token.value, token.quoted)
+    {
+        return None;
+    }
+    Some(ScriptPathCandidate {
+        path: token.value.clone(),
+        span: token.span.clone(),
+        quoted: token.quoted,
+    })
+}
+
+/// The script value attached to an option (`--file=scripts/real.R`,
+/// `-fscripts/real.R`) with its byte span inside the raw token so runtime
+/// anchoring preserves the option prefix.
+fn attached_script_candidate(
+    token: &ScriptToken,
+    path: String,
+    option_prefix: &str,
+) -> Option<ScriptPathCandidate> {
+    if path.is_empty() || script_path_is_dynamic(&path, token.quoted) {
+        return None;
+    }
+    let start_in_raw = token.raw.find(option_prefix)? + option_prefix.len();
+    let mut end_in_raw = token.raw.len();
+    let bytes = token.raw.as_bytes();
+    let outer_quote = match bytes.first() {
+        Some(&b'"') => Some(b'"'),
+        Some(&b'\'') => Some(b'\''),
+        _ => None,
+    };
+    if outer_quote.is_some() && bytes.last().copied() == outer_quote && start_in_raw < end_in_raw {
+        end_in_raw -= 1;
+    }
+    if start_in_raw >= end_in_raw {
+        return None;
+    }
+    Some(ScriptPathCandidate {
+        path,
+        span: (token.span.start + start_in_raw)..(token.span.start + end_in_raw),
+        quoted: token.quoted,
+    })
+}
+
+/// Interpreter scan for R's `--file`/`-f` script option.
+fn r_file_scan(
+    tokens: &[ScriptToken],
+    flag_idx: usize,
+    attached: Option<(String, String)>,
+    interpreter: String,
+    interpreter_span: Range<usize>,
+) -> InterpreterScan {
+    let (script, next_index) = if let Some((path, prefix)) = attached {
+        (
+            attached_script_candidate(&tokens[flag_idx], path, &prefix),
+            flag_idx + 1,
+        )
+    } else if let Some(token) = tokens.get(flag_idx + 1) {
+        (explicit_script_candidate(token), flag_idx + 2)
+    } else {
+        (None, flag_idx + 1)
+    };
+    InterpreterScan {
+        interpreter,
+        interpreter_span,
+        script,
+        next_index,
+    }
 }
 
 /// Parse one interpreter invocation starting at `interp_idx`, consuming
@@ -658,6 +803,15 @@ fn scan_interpreter_invocation(tokens: &[ScriptToken], interp_idx: usize) -> Int
             }
             if word.starts_with("--") && word.len() > 2 {
                 let (name, attached) = split_long_flag(word);
+                if kind == InterpreterKind::R && name == "--file" {
+                    let attached_value = if attached {
+                        word.split_once('=')
+                            .map(|(prefix, value)| (value.to_string(), format!("{prefix}=")))
+                    } else {
+                        None
+                    };
+                    return r_file_scan(tokens, j, attached_value, interpreter, interpreter_span);
+                }
                 if kind.long_code_flags().contains(&name) {
                     let consumed = if attached { 1 } else { 2 };
                     return InterpreterScan {
@@ -681,6 +835,23 @@ fn scan_interpreter_invocation(tokens: &[ScriptToken], interp_idx: usize) -> Int
                 let mut idx = 0;
                 while idx < chars.len() {
                     let ch = chars[idx];
+                    if kind == InterpreterKind::R && ch == 'f' {
+                        let opt_end_in_word =
+                            1 + chars[..=idx].iter().map(|c| c.len_utf8()).sum::<usize>();
+                        let attached = word[opt_end_in_word..].to_string();
+                        let attached_value = if attached.is_empty() {
+                            None
+                        } else {
+                            Some((attached, word[..opt_end_in_word].to_string()))
+                        };
+                        return r_file_scan(
+                            tokens,
+                            j,
+                            attached_value,
+                            interpreter,
+                            interpreter_span,
+                        );
+                    }
                     if kind.short_code_chars().contains(&ch) {
                         if kind == InterpreterKind::Shell {
                             // `bash -c` is a mode flag: keep consuming options;
@@ -1720,7 +1891,70 @@ mod tests {
                 "Rscript",
                 "scripts/x.R",
             ),
+            ("R --file=scripts/real.R", "R", "scripts/real.R"),
+            ("R --file scripts/real.R", "R", "scripts/real.R"),
+            ("R -f scripts/real.R", "R", "scripts/real.R"),
+            ("R -fscripts/real.R", "R", "scripts/real.R"),
+            ("R --vanilla --file=scripts/real.R", "R", "scripts/real.R"),
+            ("Rscript -f scripts/real.R", "Rscript", "scripts/real.R"),
             ("ruby -I lib scripts/x.rb", "ruby", "scripts/x.rb"),
+            ("ruby -F: scripts/x.rb", "ruby", "scripts/x.rb"),
+            ("ruby --dump insns scripts/x.rb", "ruby", "scripts/x.rb"),
+            ("ruby --dump insns -c scripts/x.rb", "ruby", "scripts/x.rb"),
+            ("ruby --dump=insns scripts/x.rb", "ruby", "scripts/x.rb"),
+            (
+                "ruby --external-encoding UTF-8 scripts/x.rb",
+                "ruby",
+                "scripts/x.rb",
+            ),
+            (
+                "julia --threads auto scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --threads=auto scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            ("julia -t auto scripts/gen.jl", "julia", "scripts/gen.jl"),
+            (
+                "julia -L scripts/setup.jl scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia -J image.so scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            ("julia -p 2 scripts/gen.jl", "julia", "scripts/gen.jl"),
+            (
+                "julia --sysimage image.so scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --project . scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --project=. scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --startup-file no scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --compiled-modules no scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            ("julia -O2 -g1 scripts/gen.jl", "julia", "scripts/gen.jl"),
             (
                 "/usr/bin/env -u FOO python scripts/x.py",
                 "python",
@@ -1742,6 +1976,24 @@ mod tests {
             assert_eq!(target.path, path, "{declared}");
             assert!(target.is_static(), "{declared}");
         }
+
+        // R --file= accepts a quoted literal path, and attached dynamic tokens
+        // are not guessed at.
+        let r_quoted = script_target("R --file=\"scripts/my real.R\" --vanilla")
+            .expect("quoted R --file path");
+        assert_eq!(r_quoted.interpreter.as_deref(), Some("R"));
+        assert_eq!(r_quoted.path, "scripts/my real.R");
+        assert!(r_quoted.quoted);
+        assert!(r_quoted.is_static());
+        assert!(script_target("R --file=$DIR/real.R").is_none());
+        assert!(script_target("R -f $DIR/real.R").is_none());
+
+        // An `env -S` split-string token with flags still identifies its
+        // script argument; only the override span is constrained.
+        let split = script_target("/usr/bin/env -S 'python3 -u' scripts/x.py")
+            .expect("env -S split-string interpreter");
+        assert_eq!(split.path, "scripts/x.py");
+        assert!(split.is_static());
     }
 
     #[test]
@@ -1759,6 +2011,10 @@ mod tests {
             "perl -e 'print 1'",
             "perl -ne 'print 1'",
             "perl -ne scripts/x.pl",
+            "julia -e 'println(1)'",
+            "julia -E 'println(1)'",
+            "julia --eval 'println(1)'",
+            "julia --print 'println(1)'",
             "python -m missing_module",
             "python -m scripts/x.py",
         ] {
@@ -1842,6 +2098,26 @@ mod tests {
         assert!(
             interpreter_script_candidates("/usr/bin/tool input.txt").is_empty(),
             "a non-interpreter path is not a script argument"
+        );
+        assert!(
+            interpreter_script_candidates("scripts/R --in scripts/input.txt").is_empty(),
+            "a path-qualified script sharing an interpreter basename is not an invocation"
+        );
+        assert_eq!(
+            interpreter_script_candidates("R --file=scripts/real.R"),
+            vec!["scripts/real.R".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("ruby --dump insns scripts/x.rb"),
+            vec!["scripts/x.rb".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("julia --threads auto scripts/gen.jl"),
+            vec!["scripts/gen.jl".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("/usr/bin/env -S 'python3 -u' scripts/x.py"),
+            vec!["scripts/x.py".to_string()]
         );
     }
 

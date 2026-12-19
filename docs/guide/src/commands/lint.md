@@ -302,7 +302,9 @@ script argument of an interpreter-led declaration (`python scripts/gen.py`,
 path-qualified and version-suffixed interpreter names such as
 `/usr/bin/python3` and `python3.11`) — resolved
 relative to the workflow directory after `{config.*}` expansion. Separate-value
-interpreter flags are consumed with their values, inline-code/module forms
+interpreter flags (`python -X utf8`, `julia --threads auto`,
+`ruby --dump insns`, `env -u NAME`) are consumed with their values, R's
+`--file=FILE`/`-f FILE` names the script itself, inline-code/module forms
 (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) have no script
 file, and a path-qualified first token sharing an interpreter basename
 (`scripts/R`, `scripts/env`) is a bare script path unless its path looks like

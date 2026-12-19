@@ -4232,11 +4232,18 @@ fn build_script_execution(
     {
         edits.push((span, token));
     }
+    let interpreter_is_pure = invocation
+        .interpreter
+        .as_deref()
+        .is_some_and(crate::deep_check::is_interpreter_token);
     if invocation.interpreter.is_some()
         && let Some(interpreter) = interpreter_override
     {
         super::security::validate_interpreter_path(interpreter)?;
-        if let Some(span) = invocation.interpreter_span.clone() {
+        // An `env -S` split-string token that bundles flags (`python3 -u`)
+        // spans the whole string; replacing it would drop those flags, so
+        // override only a token that is a pure interpreter name.
+        if interpreter_is_pure && let Some(span) = invocation.interpreter_span.clone() {
             edits.push((span, interpreter.to_string()));
         }
     }
@@ -9668,6 +9675,19 @@ mod tests {
                 "/usr/bin/python3",
                 "/usr/bin/env /usr/bin/python3 -m pkg",
             ),
+            // Secondary review #1623: an `env -S` split-string token that
+            // bundles flags is left intact (never rewritten without them);
+            // the script path still anchors.
+            (
+                "env -S 'python3 -u' scripts/x.py",
+                "python3.11",
+                "env -S 'python3 -u' /wf/scripts/x.py",
+            ),
+            (
+                "/usr/bin/env -S 'python3' scripts/x.py",
+                "python3.11",
+                "/usr/bin/env -S python3.11 /wf/scripts/x.py",
+            ),
         ] {
             let rendered = render(script, interpreter)
                 .unwrap_or_else(|e| panic!("{script}: {e}"))
@@ -9812,6 +9832,62 @@ mod tests {
                 "Rscript --encoding UTF-8 scripts/x.R",
                 "Rscript --encoding UTF-8 /wf/scripts/x.R",
             ),
+            ("R --file=scripts/real.R", "R --file=/wf/scripts/real.R"),
+            (
+                "R --file=scripts/real.R --vanilla",
+                "R --file=/wf/scripts/real.R --vanilla",
+            ),
+            ("R --file scripts/real.R", "R --file /wf/scripts/real.R"),
+            ("R -f scripts/real.R", "R -f /wf/scripts/real.R"),
+            ("R -fscripts/real.R", "R -f/wf/scripts/real.R"),
+            (
+                "R --file=\"scripts/my real.R\"",
+                "R --file='/wf/scripts/my real.R'",
+            ),
+            (
+                "ruby --dump insns scripts/x.rb",
+                "ruby --dump insns /wf/scripts/x.rb",
+            ),
+            (
+                "ruby --dump insns -c scripts/x.rb",
+                "ruby --dump insns -c /wf/scripts/x.rb",
+            ),
+            (
+                "ruby --dump=insns scripts/x.rb",
+                "ruby --dump=insns /wf/scripts/x.rb",
+            ),
+            (
+                "julia --threads auto scripts/gen.jl",
+                "julia --threads auto /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -L scripts/setup.jl scripts/gen.jl",
+                "julia -L scripts/setup.jl /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -J image.so scripts/gen.jl",
+                "julia -J image.so /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -t auto -p 2 scripts/gen.jl",
+                "julia -t auto -p 2 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --sysimage image.so scripts/gen.jl",
+                "julia --sysimage image.so /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --project . scripts/gen.jl",
+                "julia --project . /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --startup-file no scripts/gen.jl",
+                "julia --startup-file no /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --compiled-modules no scripts/gen.jl",
+                "julia --compiled-modules no /wf/scripts/gen.jl",
+            ),
             (
                 "/usr/bin/env -u FOO python scripts/x.py",
                 "/usr/bin/env -u FOO python /wf/scripts/x.py",
@@ -9832,6 +9908,8 @@ mod tests {
             "python -Bc scripts/x.py",
             "perl -ne 'print \"scripts/x.pl\"'",
             "python -m scripts/x.py",
+            "R --file=$DIR/real.R",
+            "R -f $DIR/real.R",
         ];
         for declared in unchanged {
             let rendered = render_script_with_root(declared, "/wf");

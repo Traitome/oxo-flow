@@ -175,28 +175,30 @@ fingerprint, the lock, and the existence check all follow the script
 argument, not the interpreter token. At execution the interpreter-led form
 runs the declared interpreter (or the explicit `interpreter` override, which
 replaces the declared interpreter token even when no script file is
-identifiable — `python -m module`, a dynamic path, inline code) with the
-script path anchored to the workflow directory; the interpreter token and
-arguments are never treated as the script path. A form with no identifiable
-script file (`python -m module`, inline `bash -c 'inline'`) runs as a shell
-command as written.
+identifiable — `python -m module`, a dynamic path, inline code; an `env -S`
+split-string token that bundles flags is left intact so no flags are dropped)
+with the script path anchored to the workflow directory; the interpreter token
+and arguments are never treated as the script path. A form with no
+identifiable script file (`python -m module`, inline `bash -c 'inline'`) runs
+as a shell command as written.
 For these static checks, separate-value interpreter flags (`python -X utf8`,
-`bash -o pipefail`, `perl -I lib`, `Rscript --encoding UTF-8`,
-`bash --rcfile file`, `env -u NAME`) are consumed, inline-code and module
-forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) have no
-script file, and a path-qualified first token sharing an interpreter basename
-(`scripts/R`, `scripts/env`) is treated as a bare script path unless its path
-looks like an interpreter location (a `bin`/`shims` component or an `/opt`
-path). A shell-expanded token (`$PWD/…`, `~/…`, `$VAR`, backticks, an
-unquoted wildcard) and a form with no identifiable script file
-(`python -m module`) are left to the shell — no existence error, no content
-tag, no lock pin; a shell-quoted or escaped literal path (including spaces and
-parentheses) is resolved as one word and checked/pinned like any static path
-(`$`, backticks, and `{...}` placeholders stay dynamic even inside quotes).
-Wildcards and `{config.*}` are expanded per instance before a run fingerprints
-the rule, so each expanded script file is content-checked; only the
-as-authored declaration seen by `validate`/`lint` and the workflow lock cannot
-resolve a wildcard statically.
+`bash -o pipefail`, `perl -I lib`, `julia --threads auto`,
+`ruby --dump insns`, `Rscript --encoding UTF-8`, `bash --rcfile file`,
+`env -u NAME`) are consumed, R's `--file=FILE`/`-f FILE` names the script
+itself, inline-code and module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`,
+`perl -e`/`-ne`) have no script file, and a path-qualified first token sharing
+an interpreter basename (`scripts/R`, `scripts/env`) is treated as a bare
+script path unless its path looks like an interpreter location (a
+`bin`/`shims` component or an `/opt` path). A shell-expanded token (`$PWD/…`,
+`~/…`, `$VAR`, backticks, an unquoted wildcard) and a form with no
+identifiable script file (`python -m module`) are left to the shell — no
+existence error, no content tag, no lock pin; a shell-quoted or escaped
+literal path (including spaces and parentheses) is resolved as one word and
+checked/pinned like any static path (`$`, backticks, and `{...}` placeholders
+stay dynamic even inside quotes). Wildcards and `{config.*}` are expanded per
+instance before a run fingerprints the rule, so each expanded script file is
+content-checked; only the as-authored declaration seen by `validate`/`lint`
+and the workflow lock cannot resolve a wildcard statically.
 
 ## Passing Files to Scripts
 
@@ -218,7 +220,8 @@ shell = "samtools view -h {input[0]} | python scripts/filter.py > {output[0]}"
 
 For a bare script path the interpreter is detected automatically, in this
 order (an interpreter-led declaration uses its own interpreter token; an
-explicit `interpreter` field replaces that token):
+explicit `interpreter` field replaces that token, except an `env -S`
+split-string token that bundles flags, which is left intact):
 
 1. **Explicit `interpreter` field** on the rule
 2. **Custom `[workflow.interpreter_map]`** in the workflow metadata
