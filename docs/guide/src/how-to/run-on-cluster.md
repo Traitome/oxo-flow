@@ -27,6 +27,18 @@ generate `submit.sh` without writing it, or points at `run --profile` on
 cloud backends, and labels the flat glob as a manual fallback. Flat/single-rule
 plans keep the plain `Submit with:` hint.
 
+All cluster-routed surfaces share the same plan gates (issue #1659):
+`run --profile`, `cluster submit` (a real submit and `--dry-run` — refused
+before the output directory/script/wrapper is written), and `dry-run
+--profile` when the profile routes to a cluster (non-runnable, non-zero,
+`kind: "cluster_plan_gate"` entries in JSON `blocked`, no `To execute:`
+hint). A plan whose runnable rules declare `checkpoint = true`,
+`localrule = true`, or `scratch = true` is refused with the same actionable message
+naming every offender (sorted; defaulted/`sample_pattern` and discovered
+instances included), and the same gates apply to cloud backends. A runnable
+`dry-run --profile` suggestion carries the actual `--profile <name>` plus
+its `-d`/selection flags instead of the local `-j` hint.
+
 **Environment wrapping is applied automatically** — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies **one** backend: a single declared backend is used directly, while several declared backends require an explicit `prefer = [...]` priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without `prefer` fails with `E026`). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use `OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer` to pin the order for a site. Declaring e.g. both `singularity` and `modules` fails loudly instead of silently dropping the module loads.
 
 ---

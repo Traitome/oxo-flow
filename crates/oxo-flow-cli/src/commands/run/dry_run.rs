@@ -89,7 +89,7 @@ async fn dry_run_command_inner(
     workdir: Option<PathBuf>,
     profile: Option<String>,
     skip_ref_build: bool,
-    _cache_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
     cli_args: Vec<String>,
     rerun: bool,
     resume_failed: bool,
@@ -100,6 +100,9 @@ async fn dry_run_command_inner(
     print_banner();
     let workflow = resolve_workflow(workflow)?;
     let workflow_dir = oxo_flow_core::parent_dir(&workflow).to_path_buf();
+    // Explicit selection as the user invoked it — kept for the suggested run
+    // command so the hint mirrors the active invocation (issue #1659).
+    let requested_target = target.clone();
     // A#2 (persona campaign): auto-discovery silently picked a file when no
     // path was given — name the pick so `oxo-flow dry-run` in a multi-file
     // directory never operates on a surprise file.
@@ -668,6 +671,29 @@ async fn dry_run_command_inner(
         }
     }
 
+    // ── Cluster-only plan gates (issue #1659) ─────────────────────────────
+    // A cluster-routed `--profile` plan must refuse the same local-only
+    // directives `run --profile` and `cluster submit` reject, with the SAME
+    // actionable message: judge every rule that would execute from this
+    // preview (expanded/defaulted and re-entry-replayed instances included,
+    // skips excluded — mirroring the cluster submission set) through the
+    // shared predicates. Local plans keep honoring scratch/localrule/checkpoint.
+    let cluster_plan_blockers = if cluster_routed {
+        let planned: Vec<(&str, &oxo_flow_core::rule::Rule)> = preview
+            .plan
+            .iter()
+            .filter(|entry| !entry.status.is_skip())
+            .filter_map(|entry| {
+                config
+                    .get_rule(&entry.name)
+                    .map(|rule| (entry.name.as_str(), rule))
+            })
+            .collect();
+        crate::commands::cluster_plan_gates::findings(planned)
+    } else {
+        Vec::new()
+    };
+
     // ── Protected-tree drift (issue #935 P1) — read-only ──────────────────
     // Same detection `run` applies, on the in-memory checkpoint copy: the
     // preview never persists baselines (dry-run stays read-only), so first
@@ -1188,7 +1214,9 @@ async fn dry_run_command_inner(
     // Plan-time refusal blockers (issue #1646): E011 shell-safety and command
     // preparation findings render here; missing-source findings are printed
     // once by the bail error below (same wording as `run`, no duplicate text).
-    if !shell_safety_findings.is_empty() {
+    // Cluster-only plan gates (issue #1659) join the same non-runnable block
+    // with their shared actionable messages.
+    if !shell_safety_findings.is_empty() || !cluster_plan_blockers.is_empty() {
         eprintln!("\n  {} plan is not runnable:", "✗".red().bold());
         for finding in &shell_safety_findings {
             eprintln!(
@@ -1199,8 +1227,19 @@ async fn dry_run_command_inner(
                 eprintln!("      {} {}", "hint:".yellow().bold(), hint);
             }
         }
+        for blocker in &cluster_plan_blockers {
+            let message = blocker.message();
+            let mut lines = message.lines();
+            if let Some(first) = lines.next() {
+                eprintln!("    [{}] {}", blocker.code(), first);
+            }
+            for line in lines {
+                eprintln!("      {}", line.trim_start());
+            }
+        }
     }
     let runnable = shell_safety_findings.is_empty()
+        && cluster_plan_blockers.is_empty()
         && missing_sources.is_empty()
         && !metadata_report.has_errors()
         && env_manifest_issues.is_empty();
@@ -1291,13 +1330,26 @@ async fn dry_run_command_inner(
     let groups = dag.parallel_groups().unwrap_or_default();
     let suggested_jobs = suggest_jobs_for_preview(&config, &groups, system_threads).to_string();
     // Only an executable plan gets the suggested run command (issue #1646).
+    // Derived from the active invocation (issue #1659): carry the actual
+    // profile/workdir/selection flags, and for a cluster-routed profile emit
+    // `run --profile <name>` without the local-only `-j` counter.
     if runnable {
-        eprintln!(
-            "\n{}  oxo-flow run {} -j {}",
-            "To execute:".bold().cyan(),
-            workflow.display(),
-            suggested_jobs
-        );
+        let command = suggested_run_command(&RunCommandContext {
+            workflow: &workflow,
+            profile: profile.as_deref(),
+            workdir: workdir.as_deref(),
+            target: &requested_target,
+            module: &module,
+            samples_filter: &samples_filter,
+            skip_ref_build,
+            cache_dir: cache_dir.as_deref(),
+            rerun,
+            resume_failed,
+            verify_outputs,
+            suggested_jobs: &suggested_jobs,
+            cluster_routed,
+        });
+        eprintln!("\n{}  {}", "To execute:".bold().cyan(), command);
     } else {
         eprintln!(
             "\n{} plan is not runnable — resolve the reported blockers before running",
@@ -1490,6 +1542,11 @@ async fn dry_run_command_inner(
                     "message": finding.describe(),
                 })
             }))
+            .chain(
+                cluster_plan_blockers
+                    .iter()
+                    .map(crate::commands::cluster_plan_gates::ClusterPlanGateFinding::to_json),
+            )
             .collect();
         let optional_skipped_json = optional_skipped_json(&optional_skipped);
 
@@ -1673,8 +1730,13 @@ async fn dry_run_command_inner(
         );
     }
     // Issue #1646: refuse the same plans `run` rejects before scheduling,
-    // with the same diagnostics and remediation wording.
-    if !shell_safety_findings.is_empty() || !missing_sources.is_empty() {
+    // with the same diagnostics and remediation wording. Issue #1659: a
+    // cluster-routed profile's local-only directives are a plan-time refusal
+    // too, using the exact message `run --profile` / `cluster submit` raise.
+    if !shell_safety_findings.is_empty()
+        || !missing_sources.is_empty()
+        || !cluster_plan_blockers.is_empty()
+    {
         let mut parts: Vec<String> = Vec::new();
         if !shell_safety_findings.is_empty() {
             let mut lines = Vec::new();
@@ -1693,6 +1755,9 @@ async fn dry_run_command_inner(
                 lines.join("\n  ")
             ));
         }
+        for blocker in &cluster_plan_blockers {
+            parts.push(blocker.message());
+        }
         if !missing_sources.is_empty() {
             parts.push(missing_source_error(&missing_sources).to_string());
         }
@@ -1700,6 +1765,95 @@ async fn dry_run_command_inner(
     }
 
     Ok(())
+}
+
+/// Active-invocation context for the suggested `run` command printed under
+/// `To execute:` (issue #1659). Kept as a struct so the builder stays a pure
+/// function and every preview flag can be mirrored without retyping the
+/// cluster hint.
+struct RunCommandContext<'a> {
+    workflow: &'a std::path::Path,
+    profile: Option<&'a str>,
+    workdir: Option<&'a std::path::Path>,
+    target: &'a [String],
+    module: &'a [String],
+    samples_filter: &'a [String],
+    skip_ref_build: bool,
+    cache_dir: Option<&'a std::path::Path>,
+    rerun: bool,
+    resume_failed: bool,
+    verify_outputs: bool,
+    suggested_jobs: &'a str,
+    cluster_routed: bool,
+}
+
+/// Shell-quote one token only when needed, so ordinary paths keep the
+/// historical unquoted `To execute:` spelling while spaces/metacharacters
+/// remain copy-pasteable.
+fn shell_token(value: &str) -> String {
+    let safe = !value.is_empty()
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '-' | '.' | '/' | ':' | '@' | ',' | '=' | '+' | '%')
+        });
+    if safe {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+/// Build the `oxo-flow run …` suggestion from what the user actually asked
+/// this preview to evaluate (issue #1659): the workflow, the active
+/// `--profile`, an explicit `-d/--workdir`, selection filters, and run-flag
+/// context. A cluster-routed profile drops the local-only `-j` counter and
+/// leads with `--profile <name>` so the suggested command follows the
+/// cluster path instead of the hardcoded local hint.
+fn suggested_run_command(ctx: &RunCommandContext<'_>) -> String {
+    let mut cmd = format!(
+        "oxo-flow run {}",
+        shell_token(&ctx.workflow.display().to_string())
+    );
+    if let Some(profile) = ctx.profile {
+        cmd.push_str(&format!(" --profile {}", shell_token(profile)));
+    }
+    if let Some(workdir) = ctx.workdir {
+        cmd.push_str(&format!(
+            " -d {}",
+            shell_token(&workdir.display().to_string())
+        ));
+    }
+    for target in ctx.target {
+        cmd.push_str(&format!(" -t {}", shell_token(target)));
+    }
+    for module in ctx.module {
+        cmd.push_str(&format!(" --module {}", shell_token(module)));
+    }
+    for samples in ctx.samples_filter {
+        cmd.push_str(&format!(" --samples {}", shell_token(samples)));
+    }
+    if ctx.skip_ref_build {
+        cmd.push_str(" --skip-ref-build");
+    }
+    if let Some(cache_dir) = ctx.cache_dir {
+        cmd.push_str(&format!(
+            " --cache-dir {}",
+            shell_token(&cache_dir.display().to_string())
+        ));
+    }
+    if ctx.rerun {
+        cmd.push_str(" --rerun");
+    }
+    if ctx.resume_failed {
+        cmd.push_str(" --resume-failed");
+    }
+    if ctx.verify_outputs {
+        cmd.push_str(" --verify-outputs");
+    }
+    if !ctx.cluster_routed {
+        cmd.push_str(&format!(" -j {}", ctx.suggested_jobs));
+    }
+    cmd
 }
 
 /// The machine-readable sample-readiness block (`samples` in the dry-run
@@ -1908,6 +2062,76 @@ shell = "touch out.txt"
         assert!(
             !stderr.contains("rules would execute"),
             "the old misleading headline must be gone, got: {stderr}"
+        );
+    }
+
+    #[test]
+    fn suggested_command_reflects_profile_workdir_and_cluster_route() {
+        use super::{RunCommandContext, suggested_run_command};
+        use std::path::Path;
+        let target = vec!["step".to_string()];
+        let module = vec!["mod_a".to_string()];
+        let samples = vec!["first:2".to_string()];
+        let ctx = RunCommandContext {
+            workflow: Path::new("wf.oxoflow"),
+            profile: Some("slurm"),
+            workdir: Some(Path::new("work")),
+            target: &target,
+            module: &module,
+            samples_filter: &samples,
+            skip_ref_build: true,
+            cache_dir: Some(Path::new("cache")),
+            rerun: true,
+            resume_failed: false,
+            verify_outputs: true,
+            suggested_jobs: "4",
+            cluster_routed: true,
+        };
+        let cmd = suggested_run_command(&ctx);
+        assert_eq!(
+            cmd,
+            "oxo-flow run wf.oxoflow --profile slurm -d work -t step --module mod_a \
+             --samples first:2 --skip-ref-build --cache-dir cache --rerun --verify-outputs"
+        );
+        assert!(!cmd.contains(" -j "), "cluster hint omits -j: {cmd}");
+
+        let local = RunCommandContext {
+            cluster_routed: false,
+            profile: Some("batch"),
+            ..ctx
+        };
+        let local_cmd = suggested_run_command(&local);
+        assert!(
+            local_cmd.ends_with(
+                " --profile batch -d work -t step --module mod_a \
+             --samples first:2 --skip-ref-build --cache-dir cache --rerun --verify-outputs -j 4"
+            ),
+            "{local_cmd}"
+        );
+    }
+
+    #[test]
+    fn suggested_command_quotes_paths_with_spaces() {
+        use super::{RunCommandContext, suggested_run_command};
+        use std::path::Path;
+        let ctx = RunCommandContext {
+            workflow: Path::new("my workflow.oxoflow"),
+            profile: None,
+            workdir: None,
+            target: &[],
+            module: &[],
+            samples_filter: &[],
+            skip_ref_build: false,
+            cache_dir: None,
+            rerun: false,
+            resume_failed: false,
+            verify_outputs: false,
+            suggested_jobs: "1",
+            cluster_routed: false,
+        };
+        assert_eq!(
+            suggested_run_command(&ctx),
+            "oxo-flow run 'my workflow.oxoflow' -j 1"
         );
     }
 }

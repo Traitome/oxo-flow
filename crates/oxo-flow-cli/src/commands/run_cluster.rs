@@ -389,93 +389,60 @@ fn check_budget(
     ))
 }
 
+/// Shared cluster plan-gate predicates (issue #1659): `checkpoint = true`,
+/// `localrule = true`, and `scratch = true` are local-executor-only. `run
+/// --profile`, `cluster submit` (including `--dry-run`), and cluster-routed
+/// `dry-run --profile` all refuse them through
+/// [`crate::commands::cluster_plan_gates`] with the same actionable message.
+///
+/// Only rules in this run's execution set are judged — a rule outside
+/// `to_run` is not submitted (or is already preserved work), so it is never
+/// an offender. Names are sorted by the shared helper, keeping messages
+/// deterministic across `HashSet` iteration order and covering every
+/// expanded/defaulted/discovered instance name.
+fn plan_gate_candidates<'a>(
+    plan: &'a ScheduledPlan,
+    to_run: &'a HashSet<String>,
+) -> Vec<(&'a str, &'a Rule)> {
+    let mut names: Vec<&'a str> = to_run.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names
+        .into_iter()
+        .filter_map(|name| plan.rules.get(name).map(|sr| (name, &sr.rule)))
+        .collect()
+}
+
+/// Refuse every unsupported cluster-only directive in `to_run`, in the
+/// stable checkpoint → localrule → scratch order.
+fn reject_cluster_plan_directives(plan: &ScheduledPlan, to_run: &HashSet<String>) -> Result<()> {
+    crate::commands::cluster_plan_gates::reject_all(plan_gate_candidates(plan, to_run))
+}
+
 /// Checkpoint re-entry (`checkpoint = true` rules that expand into new
-/// instances mid-run) is wired on the local executor only. The driver
-/// accepts the hooks, but the cluster path still passes `on_checkpoint:
-/// None` (runtime `output_pattern` discovery is wired separately, issue
-/// #1581) — the manifest would be silently ignored and the dynamically
-/// discovered instances would never execute. Reject at plan time, naming
-/// every offender, instead of under-executing.
+/// instances mid-run) is wired on the local executor only. Retained as a
+/// named gate for its focused unit tests; delegates to the shared predicate.
+#[cfg(test)]
 fn reject_checkpoint_reentry(plan: &ScheduledPlan, to_run: &HashSet<String>) -> Result<()> {
-    let mut offenders: Vec<String> = Vec::new();
-    for name in to_run {
-        let Some(sr) = plan.rules.get(name) else {
-            continue; // not schedulable — skipped later, nothing to submit
-        };
-        if sr.rule.checkpoint {
-            offenders.push(name.clone());
-        }
-    }
-    if offenders.is_empty() {
-        return Ok(());
-    }
-    Err(anyhow::anyhow!(
-        "checkpoint re-entry is not supported on the cluster path yet — {} would \
-         silently skip the dynamically discovered instances; remove `checkpoint = true` \
-         or run these on the local path (`oxo-flow run`) instead:\n  {}",
-        oxo_flow_core::plural(offenders.len(), "rule", "rules"),
-        offenders.join("\n  ")
-    ))
+    crate::commands::cluster_plan_gates::ClusterPlanDirective::CheckpointReentry
+        .reject(plan_gate_candidates(plan, to_run))
 }
 
 /// `localrule = true` is a promise that a rule never leaves this machine.
-/// The cluster path has no local executor to honor it with, and skipping
-/// the rule instead would unblock its dependents while its outputs never
-/// materialize (the driver treats anything outside the run set as
-/// satisfied) — under-execution. Reject at plan time, naming every
-/// offender, and point at the path that does honor the directive (issue
-/// #1013 E2).
+/// Retained as a named gate for its focused unit tests; delegates to the
+/// shared predicate (issue #1013 E2).
+#[cfg(test)]
 fn reject_localrules(plan: &ScheduledPlan, to_run: &HashSet<String>) -> Result<()> {
-    let mut offenders: Vec<String> = Vec::new();
-    for name in to_run {
-        let Some(sr) = plan.rules.get(name) else {
-            continue; // not schedulable — skipped later, nothing to submit
-        };
-        if sr.rule.localrule {
-            offenders.push(name.clone());
-        }
-    }
-    if offenders.is_empty() {
-        return Ok(());
-    }
-    Err(anyhow::anyhow!(
-        "`localrule = true` cannot be honored on the cluster path — {} would \
-         be submitted to the scheduler anyway; remove `localrule = true` or run \
-         the workflow on the local path (`oxo-flow run`) instead:\n  {}",
-        oxo_flow_core::plural(offenders.len(), "rule", "rules"),
-        offenders.join("\n  ")
-    ))
+    crate::commands::cluster_plan_gates::ClusterPlanDirective::LocalRule
+        .reject(plan_gate_candidates(plan, to_run))
 }
 
 /// `scratch = true` promises each instance a private scratch directory with
-/// its outputs moved back on success. The scratch machinery (per-instance
-/// dir selection via the storage-tier ladder, cwd swap, absolute input
-/// rendering, output move-back) lives in the local executor only — the
-/// cluster path would submit the job into the shared workdir, where tools
-/// writing fixed filenames collide across concurrent instances
-/// (issue #1013 C3). Reject at plan time, naming every offender, and point
-/// at the path that does honor the directive.
+/// its outputs moved back on success. Retained as a named gate for its
+/// focused unit tests; delegates to the shared predicate (issue #1013 C3).
+#[cfg(test)]
 fn reject_scratch_rules(plan: &ScheduledPlan, to_run: &HashSet<String>) -> Result<()> {
-    let mut offenders: Vec<String> = Vec::new();
-    for name in to_run {
-        let Some(sr) = plan.rules.get(name) else {
-            continue; // not schedulable — skipped later, nothing to submit
-        };
-        if sr.rule.scratch {
-            offenders.push(name.clone());
-        }
-    }
-    if offenders.is_empty() {
-        return Ok(());
-    }
-    Err(anyhow::anyhow!(
-        "`scratch = true` cannot be honored on the cluster path — {} would \
-         run directly in the shared workdir, where fixed-filename outputs \
-         collide across concurrent instances; remove `scratch = true` or run \
-         the workflow on the local path (`oxo-flow run`) instead:\n  {}",
-        oxo_flow_core::plural(offenders.len(), "rule", "rules"),
-        offenders.join("\n  ")
-    ))
+    crate::commands::cluster_plan_gates::ClusterPlanDirective::Scratch
+        .reject(plan_gate_candidates(plan, to_run))
 }
 
 /// Issue #1078 F2: the local executor gates a rule's rendered command before
@@ -1987,9 +1954,7 @@ pub(crate) async fn run_on_cluster(
     if let Some(budget) = args.config.resource_budget.as_ref() {
         check_budget(&plan, &to_run, budget)?;
     }
-    reject_checkpoint_reentry(&plan, &to_run)?;
-    reject_localrules(&plan, &to_run)?;
-    reject_scratch_rules(&plan, &to_run)?;
+    reject_cluster_plan_directives(&plan, &to_run)?;
     reject_unbound_placeholders(&plan, args.config, &to_run)?;
     reject_unsafe_rendered_commands(&plan, &to_run, args.workdir)?;
 
@@ -2554,9 +2519,7 @@ pub(crate) async fn run_on_cluster(
             if let Some(budget) = merge_budget.as_ref() {
                 check_budget(plan, &discovered, budget).map_err(gate_error)?;
             }
-            reject_checkpoint_reentry(plan, &discovered).map_err(gate_error)?;
-            reject_localrules(plan, &discovered).map_err(gate_error)?;
-            reject_scratch_rules(plan, &discovered).map_err(gate_error)?;
+            reject_cluster_plan_directives(plan, &discovered).map_err(gate_error)?;
             reject_unbound_placeholders(plan, &config, &discovered).map_err(gate_error)?;
             reject_unsafe_rendered_commands(plan, &discovered, merge_workdir)
                 .map_err(gate_error)?;
