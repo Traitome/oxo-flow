@@ -541,6 +541,223 @@ shell = "mkdir -p results/merged && cat {input} > {output}"
     );
 }
 
+/// Config-invalidated producer (issue #1659 re-review): the persisted
+/// output_pattern domain belongs to the old config and must NOT replay when
+/// `--arg mode=b` invalidates the producer before planning. Dry-run must not
+/// revisit the stale `collect_S1_p1` instance; it refuses the deferred
+/// template conservatively while `run --profile` rediscovers the consumer at
+/// runtime and refuses that instance.
+#[test]
+fn config_invalidated_producer_does_not_replay_stale_output_pattern_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+    write_workflow(
+        root,
+        r#"[workflow]
+name = "repro-config"
+
+[config]
+mode = "a"
+
+[[sample_groups]]
+name = "samples"
+samples = ["S1"]
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{sample}_{part}.txt"
+shell = "mkdir -p results/chunks && if [ \"{config.mode}\" = \"a\" ]; then echo part > results/chunks/{sample}_p1.txt; fi"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{sample}_{part}.txt"]
+output = ["results/merged/{sample}_{part}.txt"]
+scratch = true
+shell = "mkdir -p results/merged && cat {input} > {output}"
+"#,
+    );
+    write_profile(
+        root,
+        "slurm",
+        r#"[cluster]
+backend = "slurm"
+partition = "compute"
+poll_interval = "200ms"
+"#,
+    );
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "-j", "1"]);
+    let local = output_for(root, &mut cmd);
+    assert!(
+        local.status.success(),
+        "local run failed:\n{}",
+        String::from_utf8_lossy(&local.stderr)
+    );
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args([
+        "dry-run",
+        "wf.oxoflow",
+        "--profile",
+        "slurm",
+        "--arg",
+        "mode=b",
+        "--json",
+    ]);
+    let out = output_for(root, &mut cmd);
+    assert!(
+        !out.status.success(),
+        "dry-run must not report runnable for a config-invalidated producer"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["runnable"], serde_json::json!(false), "{doc}");
+    let blocked = doc["blocked"].as_array().expect("blocked array");
+    let scratch = blocked
+        .iter()
+        .find(|entry| entry["code"] == "CLUSTER_SCRATCH")
+        .expect("deferred template scratch blocker");
+    assert_eq!(
+        scratch["rules"],
+        serde_json::json!(["collect"]),
+        "stale per-instance replay must not be credited; the deferred template is named:\n{doc}"
+    );
+    assert!(
+        !doc.to_string().contains("collect_S1_p1"),
+        "stale replayed instance must not appear in the plan:\n{doc}"
+    );
+    assert_eq!(doc["missing_inputs"], serde_json::json!([]), "{doc}");
+    let plan = doc["plan"].as_array().unwrap();
+    let split = plan
+        .iter()
+        .find(|entry| entry["name"] == "split_samples_S1")
+        .expect("producer in preview plan");
+    assert_ne!(split["status"], serde_json::json!("skip"), "{doc}");
+
+    // run --profile invalidates the producer, replays 0 domains, then
+    // rediscovers the existing chunk at runtime and rejects the instance.
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "--profile", "slurm", "--arg", "mode=b"])
+        .env("MOCK_SCHEDULER_DIR", root.join("sched"));
+    let out = output_for(root, &mut cmd);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success(),
+        "run --profile must reject the runtime-discovered scratch consumer:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("replayed runtime-discovered output_pattern domains count=0")
+            && stderr.contains("collect_S1_p1")
+            && stderr.contains("`scratch = true` cannot be honored on the cluster path"),
+        "run --profile must replay 0 domains then name the discovered consumer:\n{stderr}"
+    );
+}
+
+/// Input-invalidated producer (issue #1659 re-review): a changed producer
+/// input invalidates it before replay, so its stale persisted domain is not
+/// reused by dry-run and the consumer is refused as a deferred template
+/// rather than a stale instance.
+#[test]
+fn input_invalidated_producer_does_not_replay_stale_output_pattern_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+    std::fs::write(root.join("raw.txt"), "v1\n").unwrap();
+    write_workflow(
+        root,
+        r#"[workflow]
+name = "repro-input"
+
+[[sample_groups]]
+name = "samples"
+samples = ["S1"]
+
+[[rules]]
+name = "split"
+input = ["raw.txt"]
+output_pattern = "results/chunks/{sample}_{part}.txt"
+shell = "mkdir -p results/chunks && cat raw.txt > /dev/null && echo part > results/chunks/{sample}_p1.txt"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{sample}_{part}.txt"]
+output = ["results/merged/{sample}_{part}.txt"]
+scratch = true
+shell = "mkdir -p results/merged && cat {input} > {output}"
+"#,
+    );
+    write_profile(
+        root,
+        "slurm",
+        r#"[cluster]
+backend = "slurm"
+partition = "compute"
+poll_interval = "200ms"
+"#,
+    );
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "-j", "1"]);
+    let local = output_for(root, &mut cmd);
+    assert!(
+        local.status.success(),
+        "local run failed:\n{}",
+        String::from_utf8_lossy(&local.stderr)
+    );
+
+    // Change the producer's recorded input manifest.
+    std::fs::write(root.join("raw.txt"), "v2\n").unwrap();
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"]);
+    let out = output_for(root, &mut cmd);
+    assert!(
+        !out.status.success(),
+        "dry-run must not report runnable for an input-invalidated producer"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["runnable"], serde_json::json!(false), "{doc}");
+    let scratch = doc["blocked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["code"] == "CLUSTER_SCRATCH")
+        .expect("deferred template scratch blocker");
+    assert_eq!(
+        scratch["rules"],
+        serde_json::json!(["collect"]),
+        "stale replayed instance must not be used:\n{doc}"
+    );
+    assert!(
+        !doc.to_string().contains("collect_S1_p1"),
+        "stale replayed instance must not appear in the plan:\n{doc}"
+    );
+    let split = doc["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "split_samples_S1")
+        .expect("producer in preview plan");
+    assert_ne!(split["status"], serde_json::json!("skip"), "{doc}");
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "--profile", "slurm"])
+        .env("MOCK_SCHEDULER_DIR", root.join("sched"));
+    let out = output_for(root, &mut cmd);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success(),
+        "run --profile must reject the rediscovered scratch consumer:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("replayed runtime-discovered output_pattern domains count=0")
+            && stderr.contains("collect_S1_p1")
+            && stderr.contains("`scratch = true` cannot be honored on the cluster path"),
+        "run --profile must replay 0 domains then reject the discovered consumer:\n{stderr}"
+    );
+}
+
 /// The shared gates apply to cloud backends too (standalone submit and
 /// cluster-routed `run --profile`), with the same wording.
 #[test]

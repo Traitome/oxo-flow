@@ -588,14 +588,18 @@ async fn dry_run_command_inner(
     }
 
     // ── Persisted output_pattern domain replay (issue #1659 review) ──────
-    // `run` / `run --profile` replay `checkpoint.output_pattern_domains`
-    // before planning, instantiating deferred consumers even when their
-    // producer is already completed (skipped). Dry-run must replay the same
-    // domains so its plan lists those consumer instances and the cluster
-    // plan gates judge them with the execution set `run --profile` will see
-    // — otherwise a completed producer hides a `scratch`/`localrule`/
-    // `checkpoint` consumer and dry-run falsely reports runnable.
-    if !checkpoint_state.output_pattern_domains.is_empty() && !rerun {
+    // `run` / `run --profile` apply config/input invalidation before
+    // replaying `checkpoint.output_pattern_domains` (run/mod.rs
+    // detect_config_changes/prepare_plan_inputs → preflight replay), so an
+    // invalidated producer is no longer "all instances complete" and its
+    // stale domain must NOT replay. Feed the post-invalidation snapshot
+    // (`pre_strict_checkpoint`, captured from the initial preview after the
+    // same invalidation phases) to both the replay and the post-replay
+    // preview recomputation — otherwise a stale domain credits consumers the
+    // producer is about to regenerate. When the replay succeeds it lists the
+    // same consumer instances `run --profile` will see and the cluster gates
+    // judge their non-skip status identically.
+    if !pre_strict_checkpoint.output_pattern_domains.is_empty() && !rerun {
         let replayed = replay_output_pattern_domains(
             &mut ReplayPlan {
                 config: &mut config,
@@ -606,7 +610,7 @@ async fn dry_run_command_inner(
                 workdir: base_dir,
                 run_log: None,
             },
-            &checkpoint_state,
+            &pre_strict_checkpoint,
             rerun,
             ReplayPlanOrdering::ParallelDisplay,
         )?;
@@ -615,7 +619,7 @@ async fn dry_run_command_inner(
 
     if plan_replayed {
         preview = crate::commands::run_preview::preview_run_plan_with(
-            &checkpoint_state,
+            &pre_strict_checkpoint,
             &config,
             &dag,
             &order,

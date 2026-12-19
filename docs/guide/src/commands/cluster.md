@@ -643,10 +643,12 @@ Offenders are listed in sorted order and include expanded/defaulted
 template name, since their instances are instantiated only after the
 producer runs), while `run --profile` re-checks each runtime-discovered
 instance before submission. Cluster-routed dry-run also replays persisted
-`checkpoint.output_pattern_domains` read-only (the same replay `run --profile`
-performs), so replayed consumer instances appear in its plan and
-non-skip ones are gated identically even when their producer is a completed
-skip. Static `when`-false rules are treated as
+`checkpoint.output_pattern_domains` read-only from the post-invalidation
+checkpoint (config/input invalidation applied — the same snapshot
+`run --profile` replays), so replayed consumer instances appear in its plan
+and non-skip ones are gated identically even when their producer is a
+completed skip, while a stale domain of an invalidated producer is not
+replayed. Static `when`-false rules are treated as
 non-runnable everywhere (`cluster submit` prunes them and their unreachable
 dependents from the rendered set before the gates judge it, matching
 `run --profile`/`dry-run --profile`). Cloud backends (`kubernetes`,
