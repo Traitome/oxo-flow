@@ -608,7 +608,8 @@ pub fn container_image_render_with_resolver(
     command: &str,
     env_resolver: &EnvironmentResolver,
 ) -> Option<ContainerImageRender> {
-    let selected = env_resolver.selected_backend_or_offline(&rule.environment);
+    let selected =
+        env_resolver.selected_backend_or_offline_with_env(&rule.environment, &rule.envvars);
     let image = crate::environment::renderable_container_image_for(&rule.environment, selected)?;
     Some(ContainerImageRender {
         kind: image.kind,
@@ -655,7 +656,8 @@ pub fn resolve_rule_singularity_sif(
     options: SingularitySifOptions<'_>,
     memo: &mut SingularitySifMemo,
 ) -> Result<Option<SingularitySifResolution>> {
-    let selected = env_resolver.selected_backend_or_offline(&scheduled.rule.environment);
+    let selected = env_resolver
+        .selected_backend_or_offline_with_env(&scheduled.rule.environment, &scheduled.rule.envvars);
     resolve_rule_singularity_sif_with_binary(
         scheduled,
         env_resolver.singularity_binary(),
@@ -1299,7 +1301,7 @@ fn build_rule(
     } else {
         Some(
             env_resolver
-                .selected_backend_or_offline(&rule.environment)
+                .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars)
                 .to_string(),
         )
     };
@@ -1319,9 +1321,10 @@ fn build_rule(
         crate::executor::process::route_sensitive_values_with_bindings(&cmd, sensitive_bindings).0
     };
     let wrapped = env_resolver
-        .wrap_command_with_external_mounts(
+        .wrap_command_with_external_mounts_env(
             &cmd,
             &rule.environment,
+            &rule.envvars,
             Some(&rule.resources),
             &workdir,
             external_mounts.as_deref(),

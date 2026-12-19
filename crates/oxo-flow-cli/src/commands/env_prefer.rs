@@ -92,7 +92,11 @@ pub(crate) fn selected_backend_for_rule(
     let operator_prefer = resolve_operator_prefer_lenient(config);
     let resolver = oxo_flow_core::environment::EnvironmentResolver::new()
         .with_operator_prefer(operator_prefer);
-    Some(resolver.selected_backend_or_offline(&env).to_string())
+    Some(
+        resolver
+            .selected_backend_or_offline_with_env(&env, &rule.envvars)
+            .to_string(),
+    )
 }
 
 /// The pure decision behind [`resolve_operator_prefer`], with the

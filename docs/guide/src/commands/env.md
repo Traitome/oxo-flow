@@ -122,6 +122,40 @@ use the same envelope (`PARSE` / `ERROR`) under `--json`.
 
 Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (`env_group` → rule `environment` → `[defaults] environment`) and selected using the same `prefer` / operator preference rules as `run`, so a rule that inherits the defaults is validated against the backend that will actually execute.
 
+For the `modules` backend the check is host-aware and runs under the same rule
+shell environment policy as execution (`env_clear` + `PATH`/`HOME`/`LANG`/
+`LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, and the rule's declared `envvars`). Every
+declared module is loaded sequentially in declared order through the host
+module system (sourcing the same init chain as the rule wrapper; preferring
+the sourced `module` function, then `$LMOD_CMD`, then `modulecmd`), checking
+both exit status and captured failure diagnostics (legacy wrappers can exit 0
+while printing `Unable to locate a modulefile ...`, `ERROR:150` conflicts,
+`ERROR:102` Tcl failures, prerequisite errors, a broken-module-system
+message, or canonical wrapper diagnostics such as `command not found`,
+`not found`, `no such`, `bad shell`, `bad option`, `not loaded`, `missing`,
+or `unavailable`). A module the host cannot resolve fails closed, naming the module
+and reason in the rule's `error`. Probes are cached per rule environment +
+init selection + module list and bounded by
+`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s). A
+found-but-broken module wrapper (nonzero exit with an invalid version body,
+empty output, or error words in place of a version banner) is reported as
+such — the version probe requires a version-shaped response
+(`Modules Release`, `VERSION=`, Lmod/Lua, or a version keyword paired with
+digits such as `Modules 5.0`; bare numbers are rejected), rejects bare error
+words, and detects a direct-only `modulecmd` from the shell-first probe's exit
+status. Legacy Environment Modules 3.x, whose `module --version` exits 1 while
+still printing a valid `VERSION=...` body, is accepted. Benign load banners
+(such as `requires glibc/2.28`, `depends on glibc/2.28` with a success
+marker and no failure context, `no error`, `conflict resolved`,
+`conflicts have been resolved`, `fail-safe`, or zero counts on either side
+such as `0 errors`/`errors: 0` and `0 failures`/`failures: 0`) are not
+treated as failures, while `ERROR:` codes, bare conflict/prerequisite wording
+(for example `conflicts with` or `depends on`), and broken-module-system
+messages fail even on exit 0. Hosts without a module
+system keep the existing unavailable-backend diagnosis. Without a workflow,
+global backend availability requires a meaningful version probe and ambient
+`MODULEPATH` is not read unless passed through the rule-shell policy.
+
 ```bash
 oxo-flow env check [WORKFLOW] [--json]
 ```
@@ -180,6 +214,26 @@ oxo-flow env check pipeline.oxoflow --json
 Without a workflow, `--json` reports backend availability instead
 (`backends[]` filled, `rules` empty) and `all_ok` stays `true` — availability
 is informational, matching the text path's exit `0`.
+
+A failing `modules` rule reports the unresolvable module name in `error`, and
+its `ok`/`all_ok`/exit-code verdict matches the text path:
+
+```json
+{
+  "command": "env check",
+  "workflow": "pipeline.oxoflow",
+  "all_ok": false,
+  "backends": [],
+  "rules": [
+    {
+      "name": "align",
+      "backend": "modules",
+      "ok": false,
+      "error": "environment error (modules): unresolvable module(s) for the host module system: 'samtools/9.9' (module load exited with status 1) — check the declared module name(s), MODULEPATH, and rule envvars"
+    }
+  ]
+}
+```
 
 ```bash
 oxo-flow env check --json

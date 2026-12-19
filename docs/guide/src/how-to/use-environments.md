@@ -299,6 +299,21 @@ rule's shell command. Both have dedicated walkthroughs in the
 — see its [HPC Modules](../tutorials/environment-management.md#hpc-modules)
 section for `modules = ["gcc/11.2.0", …]` recipes.
 
+The `modules` backend is host-verified under the rule shell's environment
+policy (`PATH`, `HOME`, `LANG`, `LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, and the
+rule's declared `envvars`): `env check` and the `run` preflight/bootstrap
+load every declared module sequentially through the host module system (using
+the same init chain as the rule wrapper) before reporting the environment
+ready. A typo or missing module fails closed with the module name and reason
+in the error; failure diagnostics printed even on exit 0 are caught, and a
+broken `modulecmd`/`module` wrapper is reported as found-but-broken rather
+than not installed. Ambient `MODULEPATH` is hidden from rule shells, so declare
+it in `rules.envvars` or pass it through `OXO_FLOW_ENV_PASSTHROUGH`. Probes are
+cached per rule environment + module list and bounded by
+`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s). Static
+`validate` checks remain offline and host-independent, and hosts without a
+module system keep the existing unavailable-backend diagnosis.
+
 ---
 
 ## Checking Availability
@@ -310,6 +325,10 @@ oxo-flow env list
 # Check all environments in a specific workflow
 oxo-flow env check pipeline.oxoflow
 ```
+
+`env check` also resolves declared HPC module names through the host module
+system, so a missing module on the target host is reported before a run rather
+than inside the first rule shell.
 
 ---
 

@@ -511,11 +511,19 @@ pub(crate) async fn local_preflight(
         pending_rule_environments(&preview.plan, config, workflow_dir)
     };
     let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(config)?;
-    if let Err(e) = validate_pending_backends(
-        &pending_envs,
-        &oxo_flow_core::environment::EnvironmentResolver::new()
-            .with_operator_prefer(operator_prefer),
-    ) {
+    let resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+        .with_operator_prefer(operator_prefer);
+    let outcome = match tokio::task::spawn_blocking(move || {
+        validate_pending_backends(&pending_envs, &resolver)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(error) => Err(anyhow::anyhow!(
+            "environment backend preflight task failed: {error}"
+        )),
+    };
+    if let Err(e) = outcome {
         progress.finish_and_clear();
         json_summary.emit("failed", &RunCounts::default(), vec![]);
         return Err(e);

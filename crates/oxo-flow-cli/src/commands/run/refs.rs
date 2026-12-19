@@ -701,6 +701,14 @@ pub(crate) async fn auto_build_references(
                 // not resolve from there. One resolved spec feeds cache_key,
                 // setup, and wrap so all three agree on the same environment.
                 let resolved_env = env.resolve_relative_paths(Some(workflow_dir));
+                // Issue #1656 review: module verification must run on every
+                // reference build, including when the environment cache is
+                // already warm — a cached ready key does not prove the
+                // declared modules still resolve on this host. Run it on the
+                // blocking pool before the synchronous setup path.
+                resolver
+                    .prepare_module_probe_async(&resolved_env, &std::collections::HashMap::new())
+                    .await?;
                 let key = resolver.cache_key(&resolved_env);
                 if !resolver.cache_is_ready(&key).await {
                     let setup = resolver.setup_command(&resolved_env)?;

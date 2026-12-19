@@ -53,6 +53,19 @@ non-sensitive config overrides (sensitive ones omitted) instead of the local
 
 **Environment wrapping is applied automatically** — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies **one** backend: a single declared backend is used directly, while several declared backends require an explicit `prefer = [...]` priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without `prefer` fails with `E026`). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use `OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer` to pin the order for a site. Declaring e.g. both `singularity` and `modules` fails loudly instead of silently dropping the module loads.
 
+For the `modules` backend, local `env check` and `run` preflight/bootstrap
+load the declared modules sequentially through the execution host's module
+system under the rule shell's environment policy (rule `envvars`,
+`OXO_FLOW_ENV_PASSTHROUGH`; ambient `MODULEPATH` is hidden), catching both
+nonzero exits and failure diagnostics printed even on exit 0, before reporting
+the environment ready; each probe is bounded by
+`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s). See
+[Environment Wrapping](#environment-wrapping) and
+[`env check`](../commands/env.md#env-check). `cluster submit` renders
+`module load` into the job script without probing compute-node modules; run
+`oxo-flow env check` on a node with the cluster module path (or rely on the job
+script's `module load` failure) to validate site module names beforehand.
+
 ---
 
 ## Supported Schedulers
@@ -452,7 +465,7 @@ wrapping forms — other pages link here instead of restating them:
 | Singularity / Apptainer | `<apptainer\|singularity> exec --bind <workdir>:<workdir> <image> sh -c '<shim>' sh '<command>'` |
 | Pixi | `pixi run --manifest-path <pixi.toml> bash -c '<command>'` |
 | Venv | `source <venv>/bin/activate && <command>` |
-| Modules | module-init block, then `module load <mod1> <mod2> && <command>` |
+| Modules | module-init block, then `module load <mod1> <mod2> && <command>` (declared names are verified on the local host by `env check`/run preflight/bootstrap; job scripts load them on compute nodes) |
 
 Three details worth knowing:
 
@@ -582,7 +595,7 @@ memory = "64G"
 ```
 
 !!! tip "Pre-build environments on cluster nodes"
-    Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use `--skip-env-setup` when environments are pre-built. On the cluster path, rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless `--skip-env-setup` is set. `--skip-env-setup` disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via `[cluster.singularity_sifs]`, or submission fails before any job is submitted. Reference-build environments declared on `[[references]]` are still prepared on the submit host under both paths.
+    Ensure your conda environments, docker images, or singularity containers are available on all cluster nodes before submitting jobs. Use `--skip-env-setup` when environments are pre-built. On the cluster path, rule environments are prepared inside each job script on compute nodes; the exception is singularity pull URIs, which are resolved on the submit host into the env cache unless `--skip-env-setup` is set. `--skip-env-setup` disables those submit-host pulls — a singularity pull URI missing from the env cache must be pre-staged or mapped via `[cluster.singularity_sifs]`, or submission fails before any job is submitted. Reference-build environments declared on `[[references]]` are still prepared on the submit host under both paths. Declared HPC module names are resolved by `env check` and local `run` preflight/bootstrap on the host running them; `cluster submit` does not query compute-node module paths, so verify site module names with `oxo-flow env check` on a representative node.
 
 ---
 

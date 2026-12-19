@@ -673,8 +673,9 @@ After DAG construction and before any rule executes, `run` validates every
 unique environment spec among the pending rules — once per spec (rule
 templates fan out one spec across N samples, so the spec set is tiny even
 for large cohorts). When a required backend binary is missing
-(`conda`/`mamba`/`pixi`/`docker`/`singularity`/`modules`), the run aborts
-before anything executes:
+(`conda`/`mamba`/`pixi`/`docker`/`singularity`/`modules`) or a declared HPC
+module cannot be resolved on this host, the run aborts before anything
+executes:
 
 ```
 2 environment backends required by pending rules are unavailable; no rules were run:
@@ -705,6 +706,35 @@ The remediation depends on **why** the spec failed:
 - **Backend binary missing** (the manifest exists, or the backend cannot be
   located for another reason): the hint is the per-backend install advice
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).
+- **HPC module unresolved** (issue #1656): for a `modules` environment the
+  preflight loads every declared module sequentially in declared order through
+  the host module system under the rule shell's environment policy
+  (`PATH`/`HOME`/`LANG`/`LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, declared
+  `envvars`) and names every unresolvable module with its reason in the failure
+  entry; the hint says to correct the declared module name(s), `MODULEPATH`,
+  or rule `envvars`. Both exit status and captured failure diagnostics are
+  checked (catching legacy zero-exit errors such as `ERROR:150` conflicts,
+  prerequisite failures, and canonical wrapper diagnostics like
+  `command not found`, `not found`, `no such`, `bad shell`, `bad option`,
+  `not loaded`, `missing`, or `unavailable`); on exit 0 only explicit/error-
+  shaped diagnostics fail, so benign banners such as `requires glibc/2.28`, a
+  success-marked `depends on glibc/2.28` with no failure context, `no error`,
+  `conflict resolved`/`conflicts have been resolved`, `fail-safe`, or zero
+  counts on either side pass, while bare `conflicts with`/`depends on`
+  diagnostics fail. Probes are cached per rule
+  environment + module list and bound by
+  `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s); the
+  version probe requires a version-shaped response (`Modules Release`,
+  `VERSION=`, Lmod/Lua, or a version keyword paired with digits such as
+  `Modules 5.0`; bare numbers are rejected), rejects bare error words, and
+  detects direct-only `modulecmd` wrappers from the shell-first probe's exit
+  status. Bootstrap re-verifies on the blocking pool before it can log the
+  environment ready. A found-but-broken module wrapper is reported distinctly
+  from a missing module system (with a fix-the-wrapper hint naming the module
+  command and `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` for timeouts); hosts
+  without a module system keep the existing diagnosis, and legacy Environment
+  Modules 3.x version responses (exit 1 with a valid `VERSION=...` body) are
+  accepted.
 
 With `environment.prefer = [...]` (issue #1605) the preflight walks the
 rule's candidates in priority order and fails when the selected candidate
@@ -2667,7 +2697,7 @@ and [`test`](test.md#exit-codes).
 - Resource constraints (`threads`, `memory`) in rules are checked against available resources before execution
 - **Pre-flight budget check:** When `--max-threads`/`--max-memory` is explicitly set — or the workflow declares `[resource_budget] max_threads`/`max_memory` — the engine checks all rules *before* execution starts. Any rule whose requirements exceed the effective cap is reported immediately (fast-fail), preventing mid-pipeline failures. The workflow budget is a hard, versioned cap: it clamps a larger CLI request, a tighter CLI request still wins, and a silent CLI inherits it.
 - **Cost budget (`[resource_budget] max_cost`):** a workflow may declare a spend cap as `max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001 }`. Unlike the pre-flight caps above, this is a **run-time** gate: cost accrues from the resource ledger as rules complete, and once accrued cost reaches `amount` — or accrual is unknown under the default `on_unknown = "refuse"` — the scheduler dispatches no new ready rules. In-flight rules settle honestly: they run to completion and are not killed or rolled back. When nothing remains in flight and rules are still pending, the run aborts with the structured status `cost_budget_exceeded` (checkpoint saved, message naming the method, the accrued amount or "unknown", the cap, and any unknown residual, non-zero exit); a latched stop outranks the DAG deadlock diagnosis, so a capped run whose remaining rules are blocked on a failed upstream is never mis-reported as "Deadlock detected". If the breach lands on the run's last settle (nothing left undispatched), the run ends by its own counts and the summary still carries the `cost_budget` detail — the breach is visible on both the local and the cluster path, and the cluster path never re-labels a later deadline/stall failure as a budget stop. Accrual depends on per-rule CPU-seconds and GB-seconds; a metric no rule reported makes the accrual `null`, never `0`. `on_unknown = "report"` keeps the run going and records the unbounded residual instead. A currency mismatch is always fail-closed. A workflow with no `max_cost` is unchanged. See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
-- **Backend preflight:** before any rule executes, every unique environment spec of the pending rules is validated once — a missing backend (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `modules`) aborts the run with one collapsed entry per root cause and "no rules were run" (see [Backend preflight](#backend-preflight-fail-fast-on-a-missing-environment-backend)).
+- **Backend preflight:** before any rule executes, every unique environment spec of the pending rules is validated once — a missing backend (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `modules`) or an unresolvable HPC module (named in the failure) aborts the run with one collapsed entry per root cause and "no rules were run" (see [Backend preflight](#backend-preflight-fail-fast-on-a-missing-environment-backend)).
 - **Auto-detected capacity is soft:** Rules whose declared requests exceed the machine's detected threads/memory are not rejected — the declared request is the tool's upper bound (often an upstream HPC label), not a scheduling requirement. The engine warns and clamps the pool reservation, so an over-capacity rule runs alone (serialized) instead of blocking the workflow.
 - **CPU-oversubscription warning:** the engine compares each scheduled parallel wave's worst-case demand (`min(-j, wave width) × heaviest rule threads`, both clamped to the effective pool ceiling) with the detected CPUs and warns at ≥ 80 % — the analogue of the memory clamp warning. The estimate covers only the rules the run will execute (`-t`/`--module` filtering included). A ceiling that leaves headroom silences it; a cap at or above the host still warns. See [CPU Oversubscription Warning](../how-to/resource-tuning.md#cpu-oversubscription-warning).
 - **Deadlock detection:** If pending rules remain while nothing is running and none can become ready (typically an upstream failure), the engine reports `Deadlock detected: N rules stuck` with the stuck rule names. Resource waits cannot deadlock: over-capacity requests are clamped, and explicit budget violations fail fast before any rule runs.

@@ -409,6 +409,30 @@ async fn dry_run_command_inner(
     }
 
     config.apply_defaults();
+
+    // Issue #1656 review: module availability probes spawn host processes.
+    // Prewarm each distinct effective environment's availability on the
+    // blocking pool so the synchronous preview selections below hit the
+    // resolver cache; cached probe errors keep the preview non-fail-closed
+    // (it still renders and reports "unavailable on this host"). Availability
+    // only — dry-run does not load modules. Runs after `apply_defaults` so
+    // rules inheriting `[defaults] environment` are covered.
+    let mut seen_probe_envs = std::collections::HashSet::new();
+    for rule in &config.rules {
+        if rule.environment.is_empty() {
+            continue;
+        }
+        // HashMap iteration order is process-random; sort envvars so the
+        // dedup key is deterministic (and mirrors preflight's spec key).
+        let mut env_pairs: Vec<(&String, &String)> = rule.envvars.iter().collect();
+        env_pairs.sort();
+        let key = format!("{:?}|{:?}", rule.environment, env_pairs);
+        if seen_probe_envs.insert(key) {
+            let _ = env_resolver
+                .prepare_module_availability_async(&rule.environment, &rule.envvars)
+                .await;
+        }
+    }
     // Local-execution advice only: a profile that routes to a scheduler runs
     // on cluster nodes, so the submit host's capacity is irrelevant — the
     // same rule the `run` local path applies (journey-power P7). Emitted
@@ -978,11 +1002,14 @@ async fn dry_run_command_inner(
             // Issue #1605: show the backend the resolver would select, and
             // flag when no candidate is usable on this host (the preview
             // still renders; `run` is the fail-closed gate).
-            let selected = env_resolver.selected_backend_or_offline(&rule.environment);
+            let selected =
+                env_resolver.selected_backend_or_offline_with_env(&rule.environment, &rule.envvars);
             let candidates = rule
                 .environment
                 .candidate_backends(operator_prefer.as_deref());
-            let unavailable = env_resolver.select_backend(&rule.environment).is_err();
+            let unavailable = env_resolver
+                .select_backend_with_env(&rule.environment, &rule.envvars)
+                .is_err();
             if candidates.len() > 1 {
                 if unavailable {
                     eprintln!(
@@ -1435,7 +1462,8 @@ async fn dry_run_command_inner(
             .iter()
             .filter_map(|name| config.get_rule(name))
             .map(|r| {
-                let selected = env_resolver.selected_backend_or_offline(&r.environment);
+                let selected =
+                    env_resolver.selected_backend_or_offline_with_env(&r.environment, &r.envvars);
                 let candidates = r.environment.candidate_backends(operator_prefer.as_deref());
                 let mut entry = serde_json::json!({
                     "name": r.name,
@@ -1450,7 +1478,10 @@ async fn dry_run_command_inner(
                 if candidates.len() > 1 {
                     entry["environment_candidates"] = serde_json::json!(candidates);
                 }
-                if !r.environment.is_empty() && env_resolver.select_backend(&r.environment).is_err()
+                if !r.environment.is_empty()
+                    && env_resolver
+                        .select_backend_with_env(&r.environment, &r.envvars)
+                        .is_err()
                 {
                     entry["environment_unavailable"] = serde_json::json!(true);
                 }
@@ -1557,8 +1588,8 @@ async fn dry_run_command_inner(
                         oxo_flow_core::executor::checkpoint::expand_config_in_path(p, &rule_scope)
                     })
                     .collect();
-                let selected_backend =
-                    env_resolver.selected_backend_or_offline(&rule.environment);
+                let selected_backend = env_resolver
+                    .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars);
                 let env_candidates = rule
                     .environment
                     .candidate_backends(operator_prefer.as_deref());
@@ -1583,7 +1614,9 @@ async fn dry_run_command_inner(
                     entry["environment_candidates"] = serde_json::json!(env_candidates);
                 }
                 if !rule.environment.is_empty()
-                    && env_resolver.select_backend(&rule.environment).is_err()
+                    && env_resolver
+                        .select_backend_with_env(&rule.environment, &rule.envvars)
+                        .is_err()
                 {
                     entry["environment_unavailable"] = serde_json::json!(true);
                 }

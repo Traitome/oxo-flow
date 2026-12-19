@@ -844,6 +844,19 @@ impl LocalExecutor {
         self.env_resolver.selected_backend_or_offline(env)
     }
 
+    /// [`Self::selected_backend_for`] under the rule shell's declared
+    /// `envvars` (issue #1656 review): synthetic failure records must
+    /// attribute the same backend the executor selected/verified/wrapped.
+    #[must_use]
+    pub fn selected_backend_for_with_env(
+        &self,
+        env: &crate::rule::EnvironmentSpec,
+        envvars: &HashMap<String, String>,
+    ) -> &'static str {
+        self.env_resolver
+            .selected_backend_or_offline_with_env(env, envvars)
+    }
+
     pub fn new(config: ExecutorConfig) -> Self {
         let semaphore = Arc::new(Semaphore::new(config.max_jobs));
         let env_resolver = {
@@ -927,7 +940,7 @@ impl LocalExecutor {
     fn add_sensitive_env_aliases(&self, rule: &Rule, envs: &mut HashMap<String, String>) {
         if self
             .env_resolver
-            .selected_backend_or_offline(&rule.environment)
+            .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars)
             != "singularity"
         {
             return;
@@ -1208,11 +1221,25 @@ impl LocalExecutor {
         if env_spec.is_empty() {
             return Ok(());
         }
+        // Issue #1656: verify HPC modules in the rule shell's declared
+        // environment policy (allowlist + passthrough + declared envvars),
+        // off the async worker and before any cache/ready fast path. Engine
+        // runtime injections (TMPDIR/GPU/sensitive refs) are deliberately not
+        // part of the probe env — env check/preflight/refs use the same
+        // declared-envvars policy.
+        let probe_envvars = rule.envvars.clone();
+        self.env_resolver
+            .prepare_module_probe_async(env_spec, &probe_envvars)
+            .await?;
         // Issue #1605: every label/error/hint/dispatch decision in this
         // function follows the backend the resolver actually selects, never
         // the legacy first-declared `kind()`.
-        let selected_backend = self.env_resolver.selected_backend_or_offline(env_spec);
-        let key = self.env_resolver.cache_key(env_spec);
+        let selected_backend = self
+            .env_resolver
+            .selected_backend_or_offline_with_env(env_spec, &probe_envvars);
+        let key = self
+            .env_resolver
+            .cache_key_with_env(env_spec, &probe_envvars);
         // Issue #1011: a persisted degraded marker means a previous run
         // re-solved this environment after a stale-lock fetch failure.
         // Every warm-cache fast path below skips setup entirely, so the
@@ -1256,7 +1283,10 @@ impl LocalExecutor {
             // at rule time). Re-verify in place; a failed check
             // invalidates the entry and falls through to the setup path
             // below instead of failing the rule later.
-            match self.env_resolver.verify_command(env_spec) {
+            match self
+                .env_resolver
+                .verify_command_with_env(env_spec, &probe_envvars)
+            {
                 Ok(Some(verify)) => {
                     if self.env_verify(&verify).await {
                         return Ok(());
@@ -1309,7 +1339,16 @@ impl LocalExecutor {
                         return Ok(());
                     }
                 }
-                Err(_) => {
+                Err(error) => {
+                    // Issue #1656: a module-resolution failure is actionable
+                    // (names the unresolvable modules) and must not fall
+                    // through to a persisted ready cache hit below.
+                    if matches!(
+                        &error,
+                        OxoFlowError::Environment { kind, .. } if kind == "modules"
+                    ) {
+                        return Err(error);
+                    }
                     // Unparseable spec: let the setup path produce the
                     // proper error instead of failing here.
                 }
@@ -1321,7 +1360,9 @@ impl LocalExecutor {
         // `conda env update --prune` re-resolves every dependency — live:
         // tcasia's majiq==2.5 pip resolution failed on a flaky mirror even
         // though the env was fully installed.
-        if let Ok(Some(verify)) = self.env_resolver.verify_command(env_spec)
+        if let Ok(Some(verify)) = self
+            .env_resolver
+            .verify_command_with_env(env_spec, &probe_envvars)
             && self.env_verify(&verify).await
         {
             self.env_resolver.cache_mark_ready(&key).await;
@@ -1437,7 +1478,9 @@ impl LocalExecutor {
         if self.env_resolver.cache_is_ready(&key).await {
             return Ok(());
         }
-        let setup_cmd = self.env_resolver.setup_command(env_spec)?;
+        let setup_cmd = self
+            .env_resolver
+            .setup_command_with_env(env_spec, &probe_envvars)?;
         // Some packages' post-link scripts download data during
         // `conda env create` (bioconductor-genomeinfodbdata fetches its
         // annotation tarballs) — before the new env's own ca-certificates
@@ -1527,7 +1570,10 @@ impl LocalExecutor {
                 // `conda env update --prune` left an env with no bin/ and
                 // exit code 0). Verify usability; on failure, tear the env
                 // down and retry setup once before reporting an error.
-                match self.env_resolver.verify_command(env_spec)? {
+                match self
+                    .env_resolver
+                    .verify_command_with_env(env_spec, &probe_envvars)?
+                {
                     None => {
                         // Store-managed envs (verify = None): re-home the
                         // freshly materialized dir into the store, then link
@@ -1540,7 +1586,9 @@ impl LocalExecutor {
                     Some(verify) => {
                         let mut verified = Self::env_verify(self, &verify).await;
                         if !verified
-                            && let Ok(Some(teardown)) = self.env_resolver.teardown_command(env_spec)
+                            && let Ok(Some(teardown)) = self
+                                .env_resolver
+                                .teardown_command_with_env(env_spec, &probe_envvars)
                         {
                             tracing::warn!(
                                 rule = %rule.name,
@@ -1573,7 +1621,9 @@ impl LocalExecutor {
                             // used to stay on disk while the error only spoke
                             // of "tearing down" (journey-power P4/P10).
                             // Remove it so the next run starts clean.
-                            if let Ok(Some(teardown)) = self.env_resolver.teardown_command(env_spec)
+                            if let Ok(Some(teardown)) = self
+                                .env_resolver
+                                .teardown_command_with_env(env_spec, &probe_envvars)
                             {
                                 tracing::warn!(
                                     rule = %rule.name,
@@ -1685,7 +1735,10 @@ impl LocalExecutor {
         store_base: Option<&std::path::Path>,
     ) -> bool {
         if self.config.strict_envs
-            || self.env_resolver.selected_backend_or_offline(env_spec) != "pixi"
+            || self
+                .env_resolver
+                .selected_backend_or_offline_with_env(env_spec, &rule.envvars)
+                != "pixi"
         {
             return false;
         }
@@ -1959,7 +2012,9 @@ impl LocalExecutor {
         // path IS a sensitive value is rendered through its variable, so the
         // literal never re-enters the wrapper string / child argv. Other
         // backends ignore the list.
-        let selected_backend = self.env_resolver.selected_backend_or_offline(&resolved_env);
+        let selected_backend = self
+            .env_resolver
+            .selected_backend_or_offline_with_env(&resolved_env, &rule.envvars);
         let external_mounts = if selected_backend == "docker" {
             Some(external_bind_mounts_for(
                 mount_source,
@@ -1969,9 +2024,10 @@ impl LocalExecutor {
         } else {
             None
         };
-        let wrapped = match self.env_resolver.wrap_command_with_external_mounts(
+        let wrapped = match self.env_resolver.wrap_command_with_external_mounts_env(
             command,
             &resolved_env,
+            &rule.envvars,
             Some(&resources),
             &self.config.workdir,
             external_mounts.as_deref(),
@@ -2052,9 +2108,11 @@ impl LocalExecutor {
             .environment
             .resolve_relative_paths(self.config.workflow_root.as_deref());
         if resolved_env.is_empty()
-            || !self
-                .env_resolver
-                .pixi_degraded_contains(&self.env_resolver.cache_key(&resolved_env))
+            || !self.env_resolver.pixi_degraded_contains(
+                &self
+                    .env_resolver
+                    .cache_key_with_env(&resolved_env, &rule.envvars),
+            )
         {
             return Ok(None);
         }
@@ -2479,7 +2537,7 @@ impl LocalExecutor {
         let mut record = JobRecord {
             selected_backend: (!rule.environment.is_empty()).then(|| {
                 self.env_resolver
-                    .selected_backend_or_offline(&rule.environment)
+                    .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars)
                     .to_string()
             }),
             resources: None,
@@ -2753,7 +2811,7 @@ impl LocalExecutor {
         // never the legacy author-order predicate.
         let container_runtime = matches!(
             self.env_resolver
-                .selected_backend_or_offline(&rule.environment),
+                .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars),
             "docker" | "singularity"
         );
 
@@ -4901,24 +4959,43 @@ fn apply_rule_env_allowlist_from<C: RuleEnvCommand>(
     ambient: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) {
     cmd.clear_env();
+    for (key, value) in rule_shell_env_vars(envs, passthrough, container_daemon, ambient) {
+        cmd.put_env(&key, &value);
+    }
+}
+
+/// The exact environment a rule shell receives (issue #1108, RB-15), as an
+/// ordered `(name, value)` list: ambient allowlist, `LC_*`, operator
+/// passthrough, optional container-daemon variables, then declared `envvars`
+/// last. Shared by [`apply_rule_env_allowlist_from`] and the HPC module
+/// verification probe (issue #1656) so verification and execution see the
+/// same `PATH`/`HOME`/`LANG`/passthrough/declared environment.
+pub(crate) fn rule_shell_env_vars(
+    envs: &HashMap<String, String>,
+    passthrough: &[String],
+    container_daemon: bool,
+    ambient: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    use std::ffi::OsString;
+    let mut vars: Vec<(OsString, OsString)> = Vec::new();
     // Ambient allowlist: the bare minimum a POSIX shell needs. `var_os`
     // (not `var`) so a non-UTF-8 value is passed through verbatim.
     for key in RULE_ENV_ALLOWLIST {
         if let Some(value) = ambient(key) {
-            cmd.put_env(std::ffi::OsStr::new(key), &value);
+            vars.push((OsString::from(key), value));
         }
     }
     // Locale family (`LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, …): matched by
     // prefix so a new `LC_*` variable needs no edit here.
     for (key, value) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("LC_") {
-            cmd.put_env(&key, &value);
+            vars.push((key, value));
         }
     }
     // Operator escape hatch: re-admit named ambient variables.
     for name in passthrough {
         if let Some(value) = ambient(name) {
-            cmd.put_env(std::ffi::OsStr::new(name), &value);
+            vars.push((OsString::from(name), value));
         }
     }
     // Container-daemon plumbing (issue #1173): only a rule the engine runs
@@ -4927,12 +5004,15 @@ fn apply_rule_env_allowlist_from<C: RuleEnvCommand>(
     if container_daemon {
         for name in CONTAINER_DAEMON_ENV_VARS {
             if let Some(value) = ambient(name) {
-                cmd.put_env(std::ffi::OsStr::new(name), &value);
+                vars.push((OsString::from(name), value));
             }
         }
     }
     // Declared environment last — it overrides every ambient source above.
-    cmd.put_envs(envs);
+    for (key, value) in envs {
+        vars.push((OsString::from(key), OsString::from(value)));
+    }
+    vars
 }
 
 /// Spawn a rule command under `bash -c`, falling back to `sh -c` on
@@ -11606,5 +11686,101 @@ Error:   × failed to fetch python-3.12.16-hDEADBEEF_0_cpython.conda
             !dir.path().join(&markers.ok).exists(),
             "a failing hook must not write the ok marker"
         );
+    }
+
+    /// Issue #1656: bootstrap verifies declared HPC modules through the host
+    /// module system. An unresolvable module must fail before a ready report
+    /// (no setup timer is started / consumed), and a persisted ready cache
+    /// entry must not shortcut the check.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bootstrap_verifies_declared_modules_before_ready() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let log = work.path().join("module-calls.log");
+        let shim = bin.path().join("module");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$*\" >> '{}'\n\
+                 if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+                 if [ \"$1\" = \"show\" ] || [ \"$1\" = \"load\" ]; then\n\
+                   shift\n\
+                   for m in \"$@\"; do\n\
+                     case \"$m\" in *missing/*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n\
+                   done\n\
+                   exit 0\n\
+                 fi\n\
+                 exit 1\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&shim).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&shim, perms).unwrap();
+        let path =
+            std::env::join_paths([bin.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+        let mut ex = LocalExecutor::new(ExecutorConfig {
+            workdir: work.path().to_path_buf(),
+            ..Default::default()
+        });
+        ex.env_resolver = ex.env_resolver.with_module_probe_path(path);
+
+        let bad_rule = Rule {
+            name: "align".to_string(),
+            environment: EnvironmentSpec {
+                modules: vec!["gcc/11.2".into(), "missing/1".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let key = ex.env_resolver.cache_key(&bad_rule.environment);
+        let err = ex
+            .ensure_environment_ready(&bad_rule)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing/1"), "{err}");
+        assert!(
+            !ex.env_resolver.cache_is_ready(&key).await,
+            "a refused environment must not be marked ready"
+        );
+        assert!(
+            ex.env_resolver.pending_bootstrap_count() == 0,
+            "a refused bootstrap must not start/consume the ready timer"
+        );
+
+        // A persisted ready entry must not hide a module that no longer
+        // resolves (cache-hit verify failure is propagated, not swallowed).
+        ex.env_resolver.cache_mark_ready(&key).await;
+        assert!(ex.env_resolver.cache_is_ready(&key).await);
+        let err = ex
+            .ensure_environment_ready(&bad_rule)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing/1"), "{err}");
+        assert!(
+            ex.env_resolver.pending_bootstrap_count() == 0,
+            "cache-hit refusal must not emit a ready report"
+        );
+
+        // A resolvable list completes bootstrap and marks the environment
+        // ready (the timer is consumed by the ready report).
+        let good_rule = Rule {
+            name: "align-ok".to_string(),
+            environment: EnvironmentSpec {
+                modules: vec!["gcc/11.2".into(), "cuda/11.7".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        ex.ensure_environment_ready(&good_rule).await.unwrap();
+        let good_key = ex.env_resolver.cache_key(&good_rule.environment);
+        assert!(ex.env_resolver.cache_is_ready(&good_key).await);
+        assert!(ex.env_resolver.pending_bootstrap_count() == 0);
     }
 }
