@@ -636,3 +636,130 @@ fn failing_running_mark_save_aborts_dispatch_fail_closed() {
         "the dependent must run once the checkpoint is writable again"
     );
 }
+
+/// Issue #1655: a SIGTERM interrupt with one completed rule, one non-required
+/// failure, and one in-flight rule must emit the real counts in `--json` and
+/// the human summary (never `RunCounts::default()` zeros), fire `on_error`
+/// with the same counts, and keep exit code 143.
+#[test]
+fn sigterm_reports_actual_counts_in_json_and_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hook = root.join("hook.txt");
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "sigterm-counts"
+on_error = "echo '{{succeeded}}/{{failed}}/{{skipped}}' > {hook}"
+
+[[rules]]
+name = "quick"
+output = ["quick.done"]
+shell = "echo q > quick.done"
+
+[[rules]]
+name = "bad"
+required = false
+output = ["bad.done"]
+shell = "exit 9"
+
+[[rules]]
+name = "slow"
+output = ["slow.done"]
+shell = "exec sleep 30"
+"#,
+            hook = hook.display()
+        ),
+    )
+    .unwrap();
+    let stdout_log = root.join("stdout.json");
+    let stderr_log = root.join("stderr.txt");
+    let mut child = Command::new(workspace_bin("oxo-flow"))
+        .args(["run", "wf.oxoflow", "-j", "3", "--json"])
+        .current_dir(root)
+        .stdout(Stdio::from(std::fs::File::create(&stdout_log).unwrap()))
+        .stderr(Stdio::from(std::fs::File::create(&stderr_log).unwrap()))
+        .spawn()
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        // Terminal records are buffered under the OPT-03 debounce with no
+        // open dispatch round to flush them, so observe the live event log
+        // rather than the checkpoint file for the pre-signal state.
+        let stderr_now = std::fs::read_to_string(&stderr_log).unwrap_or_default();
+        let saw_event = |event: &str, rule: &str| {
+            stderr_now.lines().any(|line| {
+                let Some(start) = line.find("{\"") else {
+                    return false;
+                };
+                serde_json::from_str::<serde_json::Value>(&line[start..])
+                    .is_ok_and(|v| v["event"] == event && v["rule"] == rule)
+            })
+        };
+        if saw_event("rule_completed", "quick")
+            && saw_event("rule_failed", "bad")
+            && saw_event("rule_started", "slow")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "quick/bad/slow never reached completed/failed/started: {stderr_now}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    signal(&child, "-TERM");
+    let status = child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(143),
+        "SIGTERM must exit 143: {status:?}"
+    );
+
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&stdout_log).unwrap()).unwrap();
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(
+        doc["results"],
+        serde_json::json!({
+            "succeeded": 1,
+            "skipped": 0,
+            "failed": 1,
+            "non_required_failed": 1,
+            "blocked": 0,
+        }),
+        "interrupt counts must include settled work plus the interrupted rule: {doc}"
+    );
+    let stderr = std::fs::read_to_string(&stderr_log).unwrap();
+    assert!(
+        stderr.contains("Failed rules:") && stderr.contains("bad") && stderr.contains("slow"),
+        "the summary must list the failed and interrupted rules:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Done: 1 succeeded, 0 skipped, 1 failed, 1 non-required failed"),
+        "the human counters must match the JSON:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hook).unwrap().trim(),
+        "1/1/0",
+        "on_error counters: quick succeeded, slow failed (interrupted), bad non-required"
+    );
+    let ck = checkpoint(root);
+    assert!(
+        has(&ck, "completed_rules", "quick"),
+        "the completed rule must be checkpointed completed, never double-counted: {ck}"
+    );
+    assert!(
+        has(&ck, "failed_rules", "slow") && !has(&ck, "failed_rules", "quick"),
+        "only the interrupted rule belongs in failed_rules: {ck}"
+    );
+    assert!(
+        ck["rule_runs"]["slow"]["skip_reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("interrupted by SIGTERM")),
+        "the interrupted record must carry the signal reason: {ck}"
+    );
+}

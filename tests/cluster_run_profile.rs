@@ -950,6 +950,15 @@ fn oxo_flow(dir: &Path, args: &[&str]) -> std::process::Output {
 /// the driver mid-run or steer it with extra flags. `stdout_log` captures
 /// the child's stdout (the `--json` summary) when given.
 fn spawn_run(dir: &Path, extra_args: &[&str], stdout_log: Option<&Path>) -> std::process::Child {
+    spawn_run_capturing(dir, extra_args, stdout_log, None)
+}
+
+fn spawn_run_capturing(
+    dir: &Path,
+    extra_args: &[&str],
+    stdout_log: Option<&Path>,
+    stderr_log: Option<&Path>,
+) -> std::process::Child {
     let path = format!(
         "{}:{}",
         fixtures_dir().display(),
@@ -966,7 +975,10 @@ fn spawn_run(dir: &Path, extra_args: &[&str], stdout_log: Option<&Path>) -> std:
             Some(path) => Stdio::from(std::fs::File::create(path).unwrap()),
             None => Stdio::null(),
         })
-        .stderr(Stdio::null());
+        .stderr(match stderr_log {
+            Some(path) => Stdio::from(std::fs::File::create(path).unwrap()),
+            None => Stdio::null(),
+        });
     cmd.spawn().unwrap()
 }
 
@@ -977,6 +989,16 @@ fn send_sigint(child: &std::process::Child) {
         .status()
         .expect("run kill(1)");
     assert!(status.success(), "failed to deliver SIGINT");
+}
+
+/// Deliver SIGTERM to the spawned CLI — what `docker stop`/`systemctl stop`
+/// delivers.
+fn send_sigterm(child: &std::process::Child) {
+    let status = StdCommand::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("run kill(1)");
+    assert!(status.success(), "failed to deliver SIGTERM");
 }
 
 fn wait_for(timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {
@@ -1839,6 +1861,17 @@ shell = "echo y > y.txt"
     assert_eq!(
         doc["status"], "failed",
         "the fallback must not be reported as completed: {doc}"
+    );
+    assert_eq!(
+        doc["results"],
+        serde_json::json!({
+            "succeeded": 0,
+            "skipped": 0,
+            "failed": 1,
+            "non_required_failed": 1,
+            "blocked": 0,
+        }),
+        "driver-error summaries must carry the real settled counts, not Drop zeros: {doc}"
     );
     assert!(
         stderr.contains("rule failed (required = false)"),
@@ -3131,4 +3164,584 @@ poll_interval = "200ms"
     assert_eq!(status.code(), Some(130));
     assert!(error.exists(), "on_error must fire for an interrupted run");
     assert!(!complete.exists());
+}
+
+// ── Shared result-counting contract (issue #1655) ──────────────────────
+
+/// Required failure `a` -> dependent `b`: local and cluster paths must emit
+/// the same JSON counters and human summaries (failed `1`, skipped `1`,
+/// blocked `1`; `a` under `Failed rules:` and `b` under `Blocked rules`).
+#[test]
+fn required_failure_blocked_dependent_counts_match_local_and_cluster() {
+    const WORKFLOW: &str = r#"
+[workflow]
+name = "blocked-dependent"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "exit 7"
+
+[[rules]]
+name = "b"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "echo b > b.txt"
+"#;
+    let local_dir = tempfile::tempdir().unwrap();
+    setup(local_dir.path(), None);
+    std::fs::write(local_dir.path().join("wf.oxoflow"), WORKFLOW).unwrap();
+    let local = run(local_dir.path(), &["--json"]);
+
+    let cluster_dir = tempfile::tempdir().unwrap();
+    setup(cluster_dir.path(), Some(CLUSTER_PROFILE));
+    std::fs::write(cluster_dir.path().join("wf.oxoflow"), WORKFLOW).unwrap();
+    let cluster = run(cluster_dir.path(), &["--profile", "slurm", "--json"]);
+
+    let local_doc: serde_json::Value =
+        serde_json::from_slice(&local.stdout).expect("local --json summary must parse");
+    let cluster_doc: serde_json::Value =
+        serde_json::from_slice(&cluster.stdout).expect("cluster --json summary must parse");
+    assert!(!local.status.success() && !cluster.status.success());
+    assert_eq!(local_doc["status"], "failed", "{local_doc}");
+    assert_eq!(cluster_doc["status"], "failed", "{cluster_doc}");
+    assert_eq!(
+        local_doc["results"], cluster_doc["results"],
+        "counters must match"
+    );
+    assert_eq!(
+        local_doc["results"],
+        serde_json::json!({
+            "succeeded": 0,
+            "skipped": 1,
+            "failed": 1,
+            "non_required_failed": 0,
+            "blocked": 1,
+        }),
+        "{local_doc}"
+    );
+
+    for (label, out) in [("local", &local), ("cluster", &cluster)] {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("Failed rules:") && stderr.contains("✗ a — exit code 7"),
+            "{label} must list the failed rule:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("Blocked rules (did not run):")
+                && stderr.contains("⊘ b — depends on 'a'"),
+            "{label} must list the blocked dependent:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("0 succeeded, 1 skipped, 1 failed"),
+            "{label} summary counters must match the JSON:\n{stderr}"
+        );
+    }
+}
+
+/// A runtime `when`-false rule on the cluster path is a legitimate skip: its
+/// dependent still runs and the emitted counters count it in `skipped` only —
+/// never `blocked` or `failed` (issues #1627 / #1655).
+#[test]
+fn cluster_when_skipped_rule_counts_skipped_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let workflow = r#"
+[workflow]
+name = "cluster-when-skip"
+
+[[rules]]
+name = "resolve"
+output = ["flag.txt"]
+shell = "echo 1 > flag.txt"
+
+[[rules]]
+name = "off"
+input = ["flag.txt"]
+output = ["off.txt"]
+when = "wc_lines('flag.txt') > 100"
+shell = "echo off > off.txt"
+
+[[rules]]
+name = "after_off"
+depends_on = ["off"]
+output = ["after.txt"]
+shell = "echo after > after.txt"
+"#;
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+    let profiles = dir.path().join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("sched")).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "when-skip run must succeed:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json summary must parse");
+    assert_eq!(doc["status"], "completed", "{doc}");
+    assert_eq!(
+        doc["results"],
+        serde_json::json!({
+            "succeeded": 2,
+            "skipped": 1,
+            "failed": 0,
+            "non_required_failed": 0,
+            "blocked": 0,
+        }),
+        "a when-skipped rule is skipped, never blocked: {doc}"
+    );
+    assert!(
+        stderr.contains("Cluster: 2 succeeded, 1 skipped, 0 failed"),
+        "human counters must match the JSON:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("Blocked rules") && !stderr.contains("Failed rules:"),
+        "a when-skipped rule must not produce failure/blocked listings:\n{stderr}"
+    );
+    let events =
+        std::fs::read_to_string(dir.path().join(".oxo-flow/runs/latest/events.jsonl")).unwrap();
+    assert!(has_event(&events, "SKIPPED", "off"), "{events}");
+    assert!(
+        has_event(&events, "COMPLETED", "after_off"),
+        "the dependent of a when-skipped rule must still run:\n{events}"
+    );
+}
+
+/// SIGTERM on the cluster path with one completed rule, one non-required
+/// failure, and one in-flight rule: the terminal summary, webhook/hook
+/// counters, and `on_error` hook must carry the real settled counts plus the
+/// interrupted rule, never zeros (issue #1655).
+#[test]
+fn cluster_sigterm_reports_actual_counts_and_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hook = root.join("hook.txt");
+    let workflow = format!(
+        r#"
+[workflow]
+name = "cluster-sigterm-counts"
+on_error = "echo '{{succeeded}}/{{failed}}/{{skipped}}' > {hook}"
+
+[[rules]]
+name = "fast"
+output = ["fast.txt"]
+shell = "echo fast > fast.txt"
+
+[[rules]]
+name = "bad"
+required = false
+output = ["bad.txt"]
+shell = "exit 9"
+
+[[rules]]
+name = "hang"
+output = ["hang.txt"]
+shell = "sleep 30 && echo done > hang.txt"
+"#,
+        hook = hook.display()
+    );
+    std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 4
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+    let stdout_log = root.join("stdout.json");
+    let stderr_log = root.join("stderr.txt");
+    let checkpoint = root.join(".oxo-flow/checkpoint.json");
+    let events_path = root.join(".oxo-flow/runs/latest/events.jsonl");
+
+    let mut child = spawn_run_capturing(root, &["--json"], Some(&stdout_log), Some(&stderr_log));
+    let ready = wait_for(Duration::from_secs(30), || {
+        std::fs::read_to_string(&events_path).is_ok_and(|raw| {
+            has_event(&raw, "COMPLETED", "fast") && has_event(&raw, "FAILED", "bad")
+        }) && rule_run_status(&checkpoint, "hang").as_deref() == Some("running")
+    });
+    assert!(
+        ready,
+        "expected fast completed, bad failed, hang running before SIGTERM"
+    );
+
+    send_sigterm(&child);
+    let status = child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(143),
+        "SIGTERM must exit 143: {status:?}"
+    );
+
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&stdout_log).unwrap()).unwrap();
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(
+        doc["results"],
+        serde_json::json!({
+            "succeeded": 1,
+            "skipped": 0,
+            "failed": 1,
+            "non_required_failed": 1,
+            "blocked": 0,
+        }),
+        "interrupt counts must include settled work plus the interrupted rule: {doc}"
+    );
+    let stderr = std::fs::read_to_string(&stderr_log).unwrap();
+    assert!(
+        stderr.contains("Failed rules:") && stderr.contains("bad") && stderr.contains("hang"),
+        "interrupted summary must list the failed and interrupted rules:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Cluster: 1 succeeded, 0 skipped, 1 failed, 1 non-required failed"),
+        "human counters must match the JSON:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hook).unwrap().trim(),
+        "1/1/0",
+        "on_error counters: fast succeeded, hang failed (interrupted), bad non-required"
+    );
+    let events = std::fs::read_to_string(&events_path).unwrap();
+    assert!(
+        events.lines().any(|line| {
+            let v: serde_json::Value =
+                serde_json::from_str(line).unwrap_or(serde_json::Value::Null);
+            v["t"] == "FAILED"
+                && v["rule"] == "hang"
+                && v["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains("interrupted by SIGTERM"))
+        }),
+        "the interrupted record must name the signal:\n{events}"
+    );
+}
+
+/// Issue #1655 review MUST-FIX 2: records settled before an interrupt —
+/// including driver-propagation blocked dependents and no-shell skips — must
+/// be in the live summary even though only interrupted records are returned
+/// by the `Cancelled` error.
+#[test]
+fn cluster_sigterm_counts_blocked_and_noshell_skips_before_interrupt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let workflow = r#"
+[workflow]
+name = "cluster-interrupt-blocked"
+
+[[rules]]
+name = "fast"
+output = ["fast.txt"]
+shell = "echo fast > fast.txt"
+
+[[rules]]
+name = "bad"
+required = false
+output = ["bad.txt"]
+shell = "exit 9"
+
+[[rules]]
+name = "dep"
+input = ["bad.txt"]
+output = ["dep.txt"]
+shell = "cat bad.txt > dep.txt"
+
+[[rules]]
+name = "noshell"
+input = ["fast.txt"]
+
+[[rules]]
+name = "hang"
+output = ["hang.txt"]
+shell = "sleep 30 && echo done > hang.txt"
+"#;
+    std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 5
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+    let stdout_log = root.join("stdout.json");
+    let stderr_log = root.join("stderr.txt");
+    let checkpoint = root.join(".oxo-flow/checkpoint.json");
+    let events_path = root.join(".oxo-flow/runs/latest/events.jsonl");
+
+    let mut child = spawn_run_capturing(root, &["--json"], Some(&stdout_log), Some(&stderr_log));
+    let ready = wait_for(Duration::from_secs(30), || {
+        std::fs::read_to_string(&events_path).is_ok_and(|raw| {
+            has_event(&raw, "SKIPPED", "dep")
+                && has_event(&raw, "SKIPPED", "noshell")
+                && has_event(&raw, "FAILED", "bad")
+                && has_event(&raw, "COMPLETED", "fast")
+        }) && rule_run_status(&checkpoint, "hang").as_deref() == Some("running")
+    });
+    assert!(
+        ready,
+        "expected dep/noshell skipped, bad failed, fast completed, hang running:\n{}",
+        std::fs::read_to_string(&events_path).unwrap_or_default()
+    );
+
+    send_sigterm(&child);
+    let status = child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(143),
+        "SIGTERM must exit 143: {status:?}"
+    );
+
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&stdout_log).unwrap()).unwrap();
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(
+        doc["results"],
+        serde_json::json!({
+            "succeeded": 1,
+            "skipped": 2,
+            "failed": 1,
+            "non_required_failed": 1,
+            "blocked": 1,
+        }),
+        "settled blocked/no-shell skips must survive the interrupt summary: {doc}"
+    );
+    let stderr = std::fs::read_to_string(&stderr_log).unwrap();
+    assert!(
+        stderr.contains("Failed rules:")
+            && stderr.contains("✗ bad — exit code 9 (non-required)")
+            && stderr.contains("✗ hang — interrupted by SIGTERM"),
+        "failure listing missing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Blocked rules (did not run):")
+            && stderr.contains("⊘ dep — depends on 'bad'"),
+        "blocked listing missing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "Cluster: 1 succeeded, 2 skipped, 1 failed, 1 non-required failed, 1 blocked"
+        ),
+        "human counters must match JSON:\n{stderr}"
+    );
+    let ck: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&checkpoint).unwrap()).unwrap();
+    let failed: Vec<&str> = ck["failed_rules"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        failed.contains(&"bad") && failed.contains(&"hang") && !failed.contains(&"dep"),
+        "blocked dependent is not a checkpoint failure: {ck}"
+    );
+}
+
+/// Issue #1655 review MUST-FIX 2 / SHOULD-FIX 4: a cost-budget halt with a
+/// blocked dependent settled before the halt prints the human summary and
+/// emits real counts/lists (no-shell skips route through the same live
+/// observer).
+#[test]
+fn cluster_cost_halt_counts_blocked_dependent_and_prints_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hook = root.join("hook.txt");
+    let workflow = format!(
+        r#"
+[workflow]
+name = "cluster-cost-blocked"
+on_error = "echo '{{succeeded}}/{{failed}}/{{skipped}}' > {hook}"
+
+[resource_budget]
+max_cost = {{ amount = 0.000001, currency = "USD", cpu_second_rate = 0.001 }}
+
+[[rules]]
+name = "fast"
+priority = 30
+output = ["fast.txt"]
+shell = "echo fast > fast.txt"
+
+[[rules]]
+name = "bad"
+priority = 20
+required = false
+output = ["bad.txt"]
+shell = "exit 9"
+
+[[rules]]
+name = "dep"
+priority = 10
+input = ["bad.txt"]
+output = ["dep.txt"]
+shell = "cat bad.txt > dep.txt"
+
+[[rules]]
+name = "later"
+priority = 1
+output = ["later.txt"]
+shell = "echo later > later.txt"
+"#,
+        hook = hook.display()
+    );
+    std::fs::write(root.join("wf.oxoflow"), workflow).unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles/slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+
+    let out = run(root, &["--profile", "slurm", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "cost-budget halt exits non-zero:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json summary must parse");
+    assert_eq!(doc["status"], "cost_budget_exceeded", "{doc}");
+    assert_eq!(
+        doc["results"],
+        serde_json::json!({
+            "succeeded": 1,
+            "skipped": 1,
+            "failed": 0,
+            "non_required_failed": 1,
+            "blocked": 1,
+        }),
+        "cost-halt summary must include settled blocked dependents: {doc}"
+    );
+    assert!(
+        stderr.contains("Failed rules:") && stderr.contains("✗ bad — exit code 9 (non-required)"),
+        "cost-halt must print the failed listing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Blocked rules (did not run):")
+            && stderr.contains("⊘ dep — depends on 'bad'"),
+        "cost-halt must print the blocked listing:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "Cluster: 1 succeeded, 1 skipped, 0 failed, 1 non-required failed, 1 blocked"
+        ),
+        "cost-halt must print the human counters:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hook).unwrap().trim(),
+        "1/1/1",
+        "on_error counters: fast succeeded, forced failed>=1, dep+blocked skipped"
+    );
+}
+
+/// Issue #1655 review SHOULD-FIX 3: a fail-fast abort's collateral sibling
+/// cancellation is incomplete, not failed, on both local and cluster paths —
+/// same JSON counts, same failure listing, same checkpoint `failed_rules`.
+#[test]
+fn fail_fast_collateral_sibling_counts_match_local_and_cluster() {
+    const WORKFLOW: &str = r#"
+[workflow]
+name = "fail-fast-sibling"
+
+[[rules]]
+name = "bad"
+output = ["bad.txt"]
+shell = "exit 7"
+
+[[rules]]
+name = "sib"
+output = ["sib.txt"]
+shell = "sleep 5 && echo sib > sib.txt"
+"#;
+    let local_dir = tempfile::tempdir().unwrap();
+    setup(local_dir.path(), None);
+    std::fs::write(local_dir.path().join("wf.oxoflow"), WORKFLOW).unwrap();
+    let local = run(local_dir.path(), &["-j", "2", "--json"]);
+
+    let cluster_dir = tempfile::tempdir().unwrap();
+    setup(cluster_dir.path(), Some(CLUSTER_PROFILE));
+    std::fs::write(cluster_dir.path().join("wf.oxoflow"), WORKFLOW).unwrap();
+    let cluster = run(cluster_dir.path(), &["--profile", "slurm", "--json"]);
+
+    let local_doc: serde_json::Value =
+        serde_json::from_slice(&local.stdout).expect("local --json summary must parse");
+    let cluster_doc: serde_json::Value =
+        serde_json::from_slice(&cluster.stdout).expect("cluster --json summary must parse");
+    assert!(!local.status.success() && !cluster.status.success());
+    assert_eq!(local_doc["status"], "failed", "{local_doc}");
+    assert_eq!(cluster_doc["status"], "failed", "{cluster_doc}");
+    assert_eq!(local_doc["results"], cluster_doc["results"]);
+    assert_eq!(
+        local_doc["results"],
+        serde_json::json!({
+            "succeeded": 0,
+            "skipped": 0,
+            "failed": 1,
+            "non_required_failed": 0,
+            "blocked": 0,
+        }),
+        "a collateral fail-fast cancellation is incomplete, not failed: {local_doc}"
+    );
+    for (label, out, dir) in [
+        ("local", &local, local_dir.path()),
+        ("cluster", &cluster, cluster_dir.path()),
+    ] {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("Failed rules:") && stderr.contains("✗ bad — exit code 7"),
+            "{label} must list only the triggering failure:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("✗ sib"),
+            "{label} must not list the collateral sibling as failed:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("0 succeeded, 0 skipped, 1 failed"),
+            "{label} counters mismatch:\n{stderr}"
+        );
+        let ck: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".oxo-flow/checkpoint.json")).unwrap(),
+        )
+        .unwrap();
+        let failed: Vec<&str> = ck["failed_rules"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            failed,
+            vec!["bad"],
+            "{label} checkpoint failed_rules must exclude the cancelled sibling: {ck}"
+        );
+        assert_eq!(
+            ck["rule_runs"]["sib"]["status"], "cancelled",
+            "{label} must record the sibling's cancelled run: {ck}"
+        );
+    }
 }

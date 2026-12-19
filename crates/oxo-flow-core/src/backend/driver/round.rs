@@ -286,7 +286,7 @@ impl RunState<'_, '_> {
             let cancel_outcome = driver.cancel_inflight(&jobs).await;
             let mut interrupted: Vec<JobRecord> = Vec::new();
             for (job_id, f) in inflight.iter() {
-                let reason = format!("interrupted by {signal_name}");
+                let reason = crate::executor::process::interrupted_skip_reason(signal_name);
                 let job_dir = opts.run_dir.join("jobs").join(sanitize(&f.rule));
                 let status_id = f.array_base.as_deref().unwrap_or(job_id);
                 cancel_on_error!(write_status_full(
@@ -338,9 +338,10 @@ impl RunState<'_, '_> {
                 cancelled = interrupted.len(),
                 "interrupt received — cancelling in-flight jobs"
             );
+            let base_reason = crate::executor::process::interrupted_skip_reason(signal_name);
             let message = match cancel_outcome {
-                Ok(()) => format!("interrupted by {signal_name}; in-flight jobs cancelled"),
-                Err(cancel_error) => format!("interrupted by {signal_name}; {cancel_error}"),
+                Ok(()) => format!("{base_reason}; in-flight jobs cancelled"),
+                Err(cancel_error) => format!("{base_reason}; {cancel_error}"),
             };
             return Err(OxoFlowError::Cancelled {
                 message,

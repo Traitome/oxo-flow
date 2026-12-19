@@ -455,7 +455,10 @@ A job the driver stopped (`scancel`/`qdel`/`bkill`) because a `required`
 rule failed with fail-fast (no `-k`). An in-flight sibling cancelled that
 way records a terminal `CANCELLED` state in its
 `jobs/<rule>/status.json` and a matching `CANCELLED` event — never the
-submit-time `PENDING`. A job stopped by a signal that interrupts the run
+submit-time `PENDING`. Such a fail-fast collateral cancellation is
+**incomplete, not failed**: it is excluded from `failed_rules`, JSON failure
+counts, and the `Failed rules:` listing on both local and cluster paths
+(issues #498/#1655). A job stopped by a signal that interrupts the run
 (see the exit-code table in `commands/run.md`) is recorded differently:
 `FAILED` in `status.json`, a `FAILED` event, and `JobStatus::Failed`
 with `skip_reason` `"interrupted by <signal>"` — an interrupt is never

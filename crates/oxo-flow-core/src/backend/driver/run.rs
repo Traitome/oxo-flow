@@ -77,7 +77,7 @@ impl RunState<'_, '_> {
     /// or an error cancels the in-flight wave.
     async fn run_rounds(mut self) -> Result<Vec<JobRecord>> {
         loop {
-            self.propagate_blocked();
+            self.propagate_blocked().await;
             let submitted_this_round = self.submit_ready_wave().await?;
             let settled_this_round = self.poll_and_settle().await?;
             if self
@@ -94,7 +94,11 @@ impl RunState<'_, '_> {
     /// Phase 1 of a round: failure propagation — pending rules blocked by a
     /// failed dep are recorded Skipped before any dispatch, so the
     /// dependency gate below can never release them.
-    fn propagate_blocked(&mut self) {
+    ///
+    /// Issue #1655 review: each blocked record also passes the settle hook so
+    /// callers observing settlements (the cluster summary live tally,
+    /// interrupt/cost-halt terminal contracts) see every terminal record.
+    async fn propagate_blocked(&mut self) {
         let Self {
             plan,
             to_run_set,
@@ -102,6 +106,7 @@ impl RunState<'_, '_> {
             blocked,
             records,
             events,
+            opts,
             ..
         } = self;
         let failed: HashSet<String> = done
@@ -123,7 +128,7 @@ impl RunState<'_, '_> {
             });
             if is_blocked {
                 blocked.insert(name.clone());
-                records.push(JobRecord {
+                let record = JobRecord {
                     selected_backend: plan
                         .rules
                         .get(&name)
@@ -140,20 +145,32 @@ impl RunState<'_, '_> {
                     stderr: None,
                     command: None,
                     retries: 0,
-                    skip_reason: Some("blocked by failed upstream dependency".into()),
+                    skip_reason: Some(
+                        crate::executor::process::SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM.into(),
+                    ),
                     max_rss_mb: None,
                     cpu_seconds: None,
                     caption: plan.rules.get(&name).and_then(|sr| {
                         crate::executor::process::rule_report_caption(&sr.rule, &sr.workdir)
                     }),
-                });
+                };
+                records.push(record.clone());
                 done.insert(name.clone(), JobStatus::Skipped);
+                if let Some(ref mut hook) = opts.on_settle
+                    && let Err(e) = hook(record).await
+                {
+                    tracing::warn!(
+                        rule = %name,
+                        error = %e,
+                        "checkpoint settle hook failed for blocked rule"
+                    );
+                }
                 emit(
                     &mut *events,
                     "SKIPPED",
                     &name,
                     None,
-                    Some("blocked by failed upstream"),
+                    Some(crate::executor::process::SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM),
                 );
             }
         }

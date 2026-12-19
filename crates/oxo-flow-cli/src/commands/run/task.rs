@@ -174,39 +174,12 @@ pub(crate) async fn execute_rule_task(
                 .unwrap_or(0.0);
 
             if record.status == oxo_flow_core::executor::JobStatus::Success {
-                ctx.success_count
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                emit_execution_event(oxo_flow_core::executor::ExecutionEvent::RuleCompleted {
-                    rule: rule_name.clone(),
-                    status: oxo_flow_core::executor::JobStatus::Success,
-                    duration_ms: (duration * 1000.0) as u64,
-                });
-                notify_webhook_rule(
-                    ctx.webhook.as_ref(),
-                    &ctx.workflow_name,
-                    oxo_flow_core::webhook::WebhookEvent::RuleCompleted,
-                    &rule_name,
-                    record.exit_code,
-                    None,
-                )
-                .await;
-                if !ctx.is_tty {
-                    if record.skip_reason.as_deref() == Some("restored from content cache") {
-                        progress_narrate(
-                            format_args!(
-                                "  {} {} (restored from content cache)",
-                                "↺".cyan(),
-                                rule_name,
-                            ),
-                            &ctx.task_run_log,
-                        );
-                    } else {
-                        progress_narrate(
-                            format_args!("  {} {} ({:.1}s)", "✓".green(), rule_name, duration),
-                            &ctx.task_run_log,
-                        );
-                    }
-                }
+                // Issue #1655 review: the success counter and completion
+                // event are emitted only AFTER the terminal checkpoint record
+                // is written under the checkpoint lock, so interrupt teardown
+                // observing the lock can never see a counted success whose
+                // checkpoint still says in-flight (or double-count it).
+
                 // Issue #832: a succeeded rule whose declared
                 // `log` path stayed empty (0-byte file or empty
                 // dir) while BOTH captured tails are empty too
@@ -470,14 +443,46 @@ pub(crate) async fn execute_rule_task(
                 // task returns, and a resumed producer re-run invalidates
                 // them through the freshness gate — never silently trusted.
                 ck.mark_dirty();
+                ctx.success_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                drop(ck);
+                emit_execution_event(oxo_flow_core::executor::ExecutionEvent::RuleCompleted {
+                    rule: rule_name.clone(),
+                    status: oxo_flow_core::executor::JobStatus::Success,
+                    duration_ms: (duration * 1000.0) as u64,
+                });
+                if !ctx.is_tty {
+                    if record.skip_reason.as_deref() == Some("restored from content cache") {
+                        progress_narrate(
+                            format_args!(
+                                "  {} {} (restored from content cache)",
+                                "↺".cyan(),
+                                rule_name,
+                            ),
+                            &ctx.task_run_log,
+                        );
+                    } else {
+                        progress_narrate(
+                            format_args!("  {} {} ({:.1}s)", "✓".green(), rule_name, duration),
+                            &ctx.task_run_log,
+                        );
+                    }
+                }
+                notify_webhook_rule(
+                    ctx.webhook.as_ref(),
+                    &ctx.workflow_name,
+                    oxo_flow_core::webhook::WebhookEvent::RuleCompleted,
+                    &rule_name,
+                    record.exit_code,
+                    None,
+                )
+                .await;
                 (
                     rule_name,
                     oxo_flow_core::executor::JobStatus::Success,
                     record,
                 )
             } else if record.status == oxo_flow_core::executor::JobStatus::Skipped {
-                ctx.skipped_count
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 // Issue #747: a Skipped record is terminal. Drop
                 // the spawn-time running mark regardless of which
                 // skip path produced it (when-gate false skips it
@@ -499,6 +504,8 @@ pub(crate) async fn execute_rule_task(
                     // nonterminal rule_runs record, not only `running`.
                     ck.resolve_unsettled_skip(&rule_name, skip_reason);
                     ck.mark_dirty();
+                    ctx.skipped_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 if record.skip_reason.as_deref() == Some("optional inputs missing") {
                     // No outputs will exist — block non-optional
@@ -549,6 +556,8 @@ pub(crate) async fn execute_rule_task(
                         ck.mark_completed_quiet(&rule_name);
                     }
                     ck.mark_dirty();
+                    ctx.skipped_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 // Surface the executor's skip reason (condition
                 // false, optional inputs missing, outputs
@@ -572,13 +581,6 @@ pub(crate) async fn execute_rule_task(
                 // A failed `required = false` rule is recorded and
                 // blocks its dependents, but does not fail the
                 // run (issue #99 B2).
-                if rule.required {
-                    ctx.fail_count
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                } else {
-                    ctx.non_required_fail_count
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
                 {
                     let mut frs = ctx.failed_rules_set.lock().await;
                     frs.insert(rule_name.clone());
@@ -587,6 +589,14 @@ pub(crate) async fn execute_rule_task(
                 ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
                 ck.mark_failed(&rule_name);
                 ck.mark_dirty();
+                if rule.required {
+                    ctx.fail_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    ctx.non_required_fail_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                drop(ck);
                 let mut err_msg = format!("rule '{}' failed", rule_name);
                 if let Some(ref stderr) = record.stderr {
                     let trimmed = stderr.trim();
@@ -612,6 +622,16 @@ pub(crate) async fn execute_rule_task(
                     retries: record.retries,
                     duration_ms: (duration * 1000.0) as u64,
                 });
+                // Always record the failure listing BEFORE any webhook
+                // await: a signal interrupting the await must not leave a
+                // failed count without its `Failed rules:` entry (issue
+                // #1655 review). The reason shape is shared with the
+                // cluster summary.
+                {
+                    let reason = failure_reason(&record, rule.required);
+                    let mut f = ctx.failures.lock().await;
+                    f.push((rule_name.clone(), reason));
+                }
                 // Same masked-error contract as the checkpoint record
                 // (issue #99 B1): captured stderr is masked before it
                 // leaves the process boundary.
@@ -627,45 +647,6 @@ pub(crate) async fn execute_rule_task(
                     }),
                 )
                 .await;
-                // Always record: keep_going needs the final
-                // listing, non-required failures are listed in
-                // either mode, and the AI recovery path must be
-                // able to find the ABORTING rule by name.
-                {
-                    let mut reason = String::new();
-                    if let Some(code) = record.exit_code {
-                        reason.push_str(&format!("exit code {}", code));
-                    }
-                    if let Some(ref stderr) = record.stderr
-                        && let Some(last) =
-                            stderr.trim().lines().next_back().filter(|l| !l.is_empty())
-                    {
-                        if !reason.is_empty() {
-                            reason.push_str(" — ");
-                        }
-                        reason.push_str(last);
-                    }
-                    if reason.is_empty() {
-                        reason.push_str("failed");
-                    }
-                    // Retry visibility (audit #276 P4-3): the
-                    // executor retries silently by design, but the
-                    // failure summary must say the rule was
-                    // retried N times so automation and humans can
-                    // distinguish flaky from immediate failures.
-                    if record.retries > 0 {
-                        reason.push_str(&format!(
-                            " (after {} retr{})",
-                            record.retries,
-                            if record.retries == 1 { "y" } else { "ies" }
-                        ));
-                    }
-                    if !rule.required {
-                        reason.push_str(" (non-required)");
-                    }
-                    let mut f = ctx.failures.lock().await;
-                    f.push((rule_name.clone(), reason));
-                }
                 (
                     rule_name,
                     record.status, // Failed or TimedOut
@@ -674,13 +655,6 @@ pub(crate) async fn execute_rule_task(
             }
         }
         Err(e) => {
-            if rule.required {
-                ctx.fail_count
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            } else {
-                ctx.non_required_fail_count
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
             {
                 let mut frs = ctx.failed_rules_set.lock().await;
                 frs.insert(rule_name.clone());
@@ -717,6 +691,18 @@ pub(crate) async fn execute_rule_task(
                 cpu_seconds: None,
                 caption: rule_caption,
             };
+            let mut ck = ctx.checkpoint.lock().await;
+            ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
+            ck.mark_failed(&rule_name);
+            ck.mark_dirty();
+            if rule.required {
+                ctx.fail_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                ctx.non_required_fail_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            drop(ck);
             // Same #856 greppability contract as the executed-failure
             // branch above: a rule that dies at spawn/staging is a
             // FAILED rule, not a completion — emitting RuleCompleted
@@ -728,6 +714,28 @@ pub(crate) async fn execute_rule_task(
                 retries: record.retries,
                 duration_ms: 0,
             });
+            // Narrate unconditionally, matching the executed-failure branch
+            // above: the failure is real in either mode, and the abort path
+            // (without --keep-going) narrates it again — duplicated there is
+            // preferable to a silent spawn/staging death under --keep-going.
+            progress_narrate(
+                format_args!("  {} rule '{}' failed: {}", "✗".red(), rule_name, e),
+                &ctx.task_run_log,
+            );
+            // Always record the listing BEFORE the webhook await: a signal
+            // interrupting the await must not leave a counted failure with
+            // no `Failed rules:` entry. The AI recovery path must also be
+            // able to find the ABORTING rule by name (a non-required failure
+            // recorded earlier must not shadow it).
+            let reason = if rule.required {
+                e.to_string()
+            } else {
+                format!("{} (non-required)", e)
+            };
+            {
+                let mut f = ctx.failures.lock().await;
+                f.push((rule_name.clone(), reason));
+            }
             notify_webhook_rule(
                 ctx.webhook.as_ref(),
                 &ctx.workflow_name,
@@ -737,30 +745,6 @@ pub(crate) async fn execute_rule_task(
                 record.stderr.clone(),
             )
             .await;
-            let mut ck = ctx.checkpoint.lock().await;
-            ck.record_run(&record, &TailCapture::from_env(ctx.workdir_actual.as_ref()));
-            ck.mark_failed(&rule_name);
-            ck.mark_dirty();
-            // Narrate unconditionally, matching the executed-failure branch
-            // above: the failure is real in either mode, and the abort path
-            // (without --keep-going) narrates it again — duplicated there is
-            // preferable to a silent spawn/staging death under --keep-going.
-            progress_narrate(
-                format_args!("  {} rule '{}' failed: {}", "✗".red(), rule_name, e),
-                &ctx.task_run_log,
-            );
-            // Always record: keep_going needs the final
-            // listing, non-required failures are listed in
-            // either mode, and the AI recovery path must be able
-            // to find the ABORTING rule by name (a non-required
-            // failure recorded earlier must not shadow it).
-            let mut f = ctx.failures.lock().await;
-            let reason = if rule.required {
-                e.to_string()
-            } else {
-                format!("{} (non-required)", e)
-            };
-            f.push((rule_name.clone(), reason));
             (
                 rule_name,
                 oxo_flow_core::executor::JobStatus::Failed,

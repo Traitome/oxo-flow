@@ -869,9 +869,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             // Skip rules blocked by a failed — or no-output-skipped — upstream
             // dependency. Optional rules are exempt: they evaluate their own
             // inputs and skip gracefully when they're absent (issue #200).
-            let rule_is_optional = config
-                .get_rule(rule_name)
-                .is_some_and(|r| r.optional.is_optional());
+            let rule_is_optional = rule_optional(config, rule_name);
             let blocked_by: Option<BlockedDependency> = if rule_is_optional {
                 None
             } else {
@@ -883,7 +881,17 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             };
             if let Some(blocked_dep) = blocked_by {
                 let dep_skipped = blocked_dep.skipped_root().is_some();
-                let rule_required = config.get_rule(rule_name).is_none_or(|r| r.required);
+                // Shared counting contract (issue #1655): failed-upstream
+                // blocking always mirrors into `skipped`; a required rule
+                // blocked by a skipped-optional chain mirrors into `failed`.
+                let outcome = blocked_outcome(
+                    blocked_rule_counts_as_required(config, rule_name),
+                    if dep_skipped {
+                        BlockedCause::SkippedOptional
+                    } else {
+                        BlockedCause::FailedUpstream
+                    },
+                );
                 let record =
                     blocked_job_record(config, workdir_actual.as_ref(), rule_name, &blocked_dep);
                 // Propagate transitively: this rule produced nothing, so its
@@ -905,7 +913,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     .lock()
                     .await
                     .push((rule_name.clone(), blocked_dep.dep().to_string()));
-                if dep_skipped && rule_required {
+                if outcome.bucket == OutcomeBucket::Failed {
                     // #1624: a planned required rule blocked because an
                     // optional producer skipped for missing inputs must not
                     // let the run report `completed`/rc=0 with a declared
@@ -1177,6 +1185,17 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                         checkpoint_path,
                         json_summary,
                         config,
+                        workdir_actual.as_ref(),
+                        tmp_dir_resolved,
+                        run_log,
+                        InterruptCounts {
+                            success_count: &success_count,
+                            fail_count: &fail_count,
+                            non_required_fail_count: &non_required_fail_count,
+                            skipped_count: &skipped_count,
+                            failures: &failures,
+                            blocked: &blocked,
+                        },
                     )
                     .await
                 }
@@ -1712,8 +1731,43 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             }
         }
 
-        // Abort on first failure when not in keep_going mode.
         let fc = fail_count.load(std::sync::atomic::Ordering::Relaxed);
+        let nrf = non_required_fail_count.load(std::sync::atomic::Ordering::Relaxed);
+        // Propagate failure transitively BEFORE the fail-fast abort decision
+        // (issue #1655): the cluster driver marks blocked dependents in its
+        // next round even without `--keep-going`, so the local abort summary
+        // must report the same blocked rules and counters. Deferring rules
+        // whose dependencies are still running keeps classification
+        // deterministic (a running sibling may settle first).
+        let required_blocked = if fc > 0 || nrf > 0 {
+            propagate_transitive_failures(TransitiveFailureContext {
+                dag,
+                // The LIVE order, not the loop-start snapshot: re-entry and
+                // output_pattern discovery append mid-run instances, and a
+                // stale snapshot hid every dynamic rule from propagation.
+                // The dispatch-time `failed_rules_set` guard below stays the
+                // backstop for anything still racing.
+                rule_names: &*order,
+                submitted: &mut submitted,
+                failed_rules_set: &failed_rules_set,
+                skipped_no_output: &skipped_no_output,
+                skipped_count: &skipped_count,
+                fail_count: &fail_count,
+                failures: &failures,
+                checkpoint,
+                blocked: &blocked,
+                sched: &mut sched,
+                config,
+                workdir_actual: workdir_actual.as_ref(),
+                is_tty,
+                progress,
+            })
+            .await
+        } else {
+            None
+        };
+
+        // Abort on first failure when not in keep_going mode.
         if fc > 0
             && !keep_going
             && (status == oxo_flow_core::executor::JobStatus::Failed
@@ -1754,74 +1808,46 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             .await;
         }
 
-        // Propagate failure transitively: every rule that (transitively)
-        // depends on a failed rule is marked as skipped/blocked.
-        let nrf = non_required_fail_count.load(std::sync::atomic::Ordering::Relaxed);
-        if (fc > 0 && keep_going) || nrf > 0 {
-            let required_blocked = propagate_transitive_failures(TransitiveFailureContext {
-                dag,
-                // The LIVE order, not the loop-start snapshot: re-entry and
-                // output_pattern discovery append mid-run instances, and a
-                // stale snapshot hid every dynamic rule from propagation.
-                // The dispatch-time `failed_rules_set` guard below stays the
-                // backstop for anything still racing.
-                rule_names: &*order,
-                submitted: &mut submitted,
-                failed_rules_set: &failed_rules_set,
-                skipped_no_output: &skipped_no_output,
-                skipped_count: &skipped_count,
-                fail_count: &fail_count,
-                failures: &failures,
-                checkpoint,
-                blocked: &blocked,
-                sched: &mut sched,
-                config,
-                workdir_actual: workdir_actual.as_ref(),
-                is_tty,
-                progress,
-            })
+        if let Some(abort_rule) = required_blocked
+            && !keep_going
+        {
+            // A required rule blocked by a skipped-optional chain was
+            // found during propagation (e.g. mixed failed-non-required +
+            // skipped-optional upstreams). Honor the fail-fast default
+            // exactly like a dispatch-time or reaped failure (#1624
+            // review).
+            progress.finish_and_clear();
+            return handle_run_failure_abort(
+                &abort_rule,
+                oxo_flow_core::executor::JobStatus::Failed,
+                AbortContext {
+                    executor,
+                    join_set: &mut join_set,
+                    task_rule: &task_rule,
+                    failed_rules_set: &failed_rules_set,
+                    checkpoint,
+                    checkpoint_path,
+                    failures: &failures,
+                    fail_count: &fail_count,
+                    non_required_fail_count: &non_required_fail_count,
+                    success_count: &success_count,
+                    skipped_count: &skipped_count,
+                    blocked: &blocked,
+                    config,
+                    workflow,
+                    workdir_actual: workdir_actual.as_ref(),
+                    tmp_dir_resolved,
+                    run_log,
+                    json_summary,
+                    is_tty,
+                    ai_recover,
+                    no_ai_recover,
+                    ai_max_retries,
+                    rerun_ctx,
+                    apply_patch,
+                },
+            )
             .await;
-            if let Some(abort_rule) = required_blocked
-                && !keep_going
-            {
-                // A required rule blocked by a skipped-optional chain was
-                // found during propagation (e.g. mixed failed-non-required +
-                // skipped-optional upstreams). Honor the fail-fast default
-                // exactly like a dispatch-time or reaped failure (#1624
-                // review).
-                progress.finish_and_clear();
-                return handle_run_failure_abort(
-                    &abort_rule,
-                    oxo_flow_core::executor::JobStatus::Failed,
-                    AbortContext {
-                        executor,
-                        join_set: &mut join_set,
-                        task_rule: &task_rule,
-                        failed_rules_set: &failed_rules_set,
-                        checkpoint,
-                        checkpoint_path,
-                        failures: &failures,
-                        fail_count: &fail_count,
-                        non_required_fail_count: &non_required_fail_count,
-                        success_count: &success_count,
-                        skipped_count: &skipped_count,
-                        blocked: &blocked,
-                        config,
-                        workflow,
-                        workdir_actual: workdir_actual.as_ref(),
-                        tmp_dir_resolved,
-                        run_log,
-                        json_summary,
-                        is_tty,
-                        ai_recover,
-                        no_ai_recover,
-                        ai_max_retries,
-                        rerun_ctx,
-                        apply_patch,
-                    },
-                )
-                .await;
-            }
         }
     }
 

@@ -44,10 +44,23 @@ pub(crate) async fn wait_for_termination_signal() -> Option<InterruptSignal> {
     }
 }
 
+/// Live scheduler counters threaded into the interrupt teardown so the
+/// terminal summary and hooks report the run's actual records instead of
+/// zeros (issue #1655).
+pub(crate) struct InterruptCounts<'a> {
+    pub(crate) success_count: &'a Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) fail_count: &'a Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) non_required_fail_count: &'a Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) skipped_count: &'a Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) failures: &'a Arc<Mutex<Vec<(String, String)>>>,
+    pub(crate) blocked: &'a Arc<Mutex<Vec<(String, String)>>>,
+}
+
 /// Tear the run down on a termination signal (audit C14): signal every
 /// in-flight rule's process tree (the default disposition would orphan them
 /// with PPID 1), record the interrupted rules in the checkpoint, persist it,
-/// and exit `128 + signum`. Never returns.
+/// emit the terminal summary/hook/webhook with the real counts, and exit
+/// `128 + signum`. Never returns.
 #[allow(clippy::too_many_arguments)] // the teardown needs the full teardown context
 pub(crate) async fn terminate_on_signal(
     signal: InterruptSignal,
@@ -65,6 +78,10 @@ pub(crate) async fn terminate_on_signal(
     // and webhook subscribers never saw the run end. Emit both here.
     json_summary: &mut RunJsonSummary,
     config: &WorkflowConfig,
+    workdir: &Path,
+    tmp_dir: Option<&Path>,
+    run_log: &SharedRunLog,
+    counts: InterruptCounts<'_>,
 ) -> ! {
     eprintln!(
         "\n{} {} received — stopping in-flight rules and saving the checkpoint",
@@ -102,8 +119,49 @@ pub(crate) async fn terminate_on_signal(
         .ok();
     }
 
+    // Deterministic order for the persisted interrupted records and the
+    // failure listing (HashMap iteration order is process-random).
+    let mut in_flight: Vec<String> = in_flight.cloned().collect();
+    in_flight.sort();
+    in_flight.dedup();
+    let mut interrupted_rules: Vec<String> = Vec::new();
     let mut ck = checkpoint.lock().await;
-    for rule in in_flight {
+    for rule in &in_flight {
+        // A task whose result landed while the signal teardown was killing
+        // its child already recorded its terminal verdict and counted it in
+        // the live atomics (the completion race the `biased` select above
+        // narrows but cannot close once a kill wakes the waiter). Never
+        // overwrite or double-count that settled rule: a rule whose only
+        // `skipped_attempts` entry is the preserved-work marker from an
+        // earlier invocation was not settled this pass; any terminal record
+        // or current-pass skip marker proves it was.
+        let preserved = ck.skipped_attempts.get(rule).map(String::as_str)
+            == Some(oxo_flow_core::executor::checkpoint::PRESERVED_ATTEMPT_REASON);
+        let settled_this_pass = !preserved
+            && (ck.is_completed(rule)
+                || ck.failed_rules.contains(rule)
+                || ck.skipped_attempts.contains_key(rule));
+        if settled_this_pass {
+            // The task recorded its failure while the signal teardown was
+            // killing its child; keep the documented interrupt evidence on
+            // that record without rewriting its counts. Narrow the patch to
+            // current-pass failure evidence: a current-pass skip marker on a
+            // historically failed rule_runs record must not relabel history.
+            let failed_this_pass =
+                ck.failed_rules.contains(rule) && !ck.skipped_attempts.contains_key(rule);
+            if failed_this_pass
+                && let Some(entry) = ck.rule_runs.get_mut(rule)
+                && entry.status.as_deref() == Some("failed")
+                && entry.exit_code.is_none()
+                && entry.signal.is_some()
+            {
+                entry.skip_reason = Some(
+                    oxo_flow_core::executor::process::interrupted_skip_reason(signal.name),
+                );
+                ck.mark_dirty();
+            }
+            continue;
+        }
         // #525: the engine killed this rule — record the signal evidence,
         // never a fabricated exit code. `exit_code: Some(130)` read as a
         // real process exit in rule_runs/reports (the exact inverse of the
@@ -122,7 +180,9 @@ pub(crate) async fn terminate_on_signal(
             stderr: None,
             command: None,
             retries: 0,
-            skip_reason: Some(format!("interrupted by {}", signal.name)),
+            skip_reason: Some(oxo_flow_core::executor::process::interrupted_skip_reason(
+                signal.name,
+            )),
             max_rss_mb: None,
             cpu_seconds: None,
             caption: None,
@@ -136,6 +196,7 @@ pub(crate) async fn terminate_on_signal(
             &oxo_flow_core::executor::TailCapture::inline_only(),
         );
         ck.mark_failed(rule);
+        interrupted_rules.push(rule.clone());
     }
     // A task in flight is not necessarily a child process: a content-cache
     // restore succeeds without spawning one, and a pre-spawn failure never
@@ -148,11 +209,62 @@ pub(crate) async fn terminate_on_signal(
         tracing::warn!(error = %e, "failed to save checkpoint after interruption");
     }
     drop(ck);
-    json_summary.emit("failed", &RunCounts::default(), vec![]);
+
+    // Issue #1655: the interrupt emits real counts, not RunCounts::default().
+    // The live counters already cover every rule that settled before the
+    // signal; each in-flight rule this pass had to interrupt was just
+    // persisted as a Failed record, so count it in its required/non-required
+    // failure bucket and list the interruption in the failure summary.
+    for rule in &interrupted_rules {
+        if rule_required(config, rule) {
+            counts
+                .fail_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            counts
+                .non_required_fail_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        counts.failures.lock().await.push((
+            rule.clone(),
+            oxo_flow_core::executor::process::interrupted_skip_reason(signal.name),
+        ));
+    }
+    let run_counts = RunCounts {
+        succeeded: counts
+            .success_count
+            .load(std::sync::atomic::Ordering::Relaxed),
+        skipped: counts
+            .skipped_count
+            .load(std::sync::atomic::Ordering::Relaxed),
+        failed: counts.fail_count.load(std::sync::atomic::Ordering::Relaxed),
+        non_required_failed: counts
+            .non_required_fail_count
+            .load(std::sync::atomic::Ordering::Relaxed),
+        blocked: counts.blocked.lock().await.len(),
+    };
+    let failures = counts.failures.lock().await.clone();
+    let blocked = counts.blocked.lock().await.clone();
+    if !failures.is_empty() || !blocked.is_empty() {
+        narrate_failure_summary(&failures, &blocked, &config.module_rules, run_log);
+    }
+    eprintln!("\n{} {}", "Done:".bold(), human_counts_body(&run_counts));
+    json_summary.emit("failed", &run_counts, vec![]);
+    // An interrupted run fires `on_error` even when every interrupted rule
+    // was `required = false` (matching the cluster path, issue #1599).
+    crate::commands::run::hooks::run_terminal_hook(
+        config,
+        workdir,
+        tmp_dir,
+        run_counts.succeeded,
+        run_counts.failed.max(1),
+        run_counts.skipped,
+    )
+    .await;
     notify_webhook(
         config,
         oxo_flow_core::webhook::WebhookEvent::WorkflowFailed,
-        None,
+        Some((run_counts.succeeded, run_counts.failed, run_counts.skipped)),
     )
     .await;
     // `std::process::exit` skips Drop, so the background pid file would

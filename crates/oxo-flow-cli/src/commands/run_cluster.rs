@@ -7,6 +7,11 @@
 //! acceptance test already pins submissions to — and job execution belongs to
 //! `BackendDriver`. This module is the glue between them.
 
+use crate::commands::run::counts::{
+    OutcomeBucket, RunCounts, blocked_cause, blocked_detail_display, classify_record_outcome,
+    classify_status_outcome, failure_reason, human_counts_body, is_fail_fast_cancellation,
+    is_fail_fast_collateral_cancel, rule_required, status_from_rule_run,
+};
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::backend::ScheduledPlan;
@@ -173,13 +178,13 @@ pub(crate) struct ClusterRunArgs<'a> {
 }
 
 /// Outcome of a cluster run, mirroring what the local loop reports.
+///
+/// The counters are the shared [`RunCounts`] contract (issue #1655): a blocked
+/// dependent contributes to `blocked` and to its primary bucket (`skipped` for
+/// failed-upstream / best-effort blocking, `failed` for a required rule
+/// blocked by a skipped-optional chain per #1624).
 pub(crate) struct ClusterRunSummary {
-    pub succeeded: usize,
-    pub failed: usize,
-    /// Failures of `required = false` rules: recorded and reported, but
-    /// exempt from failing the run (issue #99 B2, cluster path).
-    pub non_required_failed: usize,
-    pub skipped: usize,
+    pub counts: RunCounts,
     /// `128 + signum` of the signal that interrupted the run (SIGINT→130,
     /// SIGTERM→143, SIGHUP→129), or `None` for an ordinary terminal
     /// outcome. Carried out of [`run_on_cluster`] so the caller ends the
@@ -206,11 +211,36 @@ pub(crate) struct ClusterRunSummary {
     /// `"not instantiated — output_pattern producer '<name>' failed"` (issue
     /// #1581 review, parity with `commands/run/scheduler_loop.rs`).
     pub failures: Vec<(String, String)>,
+    /// Rules blocked by an upstream dependency, as `(rule, dependency)` pairs
+    /// matching the local `Blocked rules (did not run):` listing (issue
+    /// #1655). A fallback detail may carry the raw skip reason when the
+    /// blocking dependency cannot be resolved.
+    pub blocked_rules: Vec<(String, String)>,
+    /// Driver-internal failure (non-cost) that ended the run after some
+    /// records settled. Carried out so the caller still emits a real `--json`
+    /// summary and failure webhook before returning the CLI error (issue
+    /// #1655 review SHOULD-FIX 5).
+    pub driver_error: Option<String>,
 }
 
 impl ClusterRunSummary {
+    pub(crate) fn new() -> Self {
+        Self {
+            counts: RunCounts::default(),
+            interrupt_exit_code: None,
+            cost_budget: None,
+            cost_halt: false,
+            failures: Vec::new(),
+            blocked_rules: Vec::new(),
+            driver_error: None,
+        }
+    }
+
     pub fn is_success(&self) -> bool {
-        self.failed == 0 && self.interrupt_exit_code.is_none() && !self.cost_halt
+        self.counts.failed == 0
+            && self.interrupt_exit_code.is_none()
+            && !self.cost_halt
+            && self.driver_error.is_none()
     }
 }
 
@@ -964,7 +994,7 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     // and each one would otherwise pay a full checkpoint serialization.
     if !matches!(
         record.status,
-        JobStatus::Success | JobStatus::Failed | JobStatus::Cancelled
+        JobStatus::Success | JobStatus::Failed | JobStatus::Cancelled | JobStatus::TimedOut
     ) {
         return;
     }
@@ -1058,22 +1088,28 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
                 schedule_output_records(args, rule, &record.rule).await;
             }
         }
-        JobStatus::Failed => {
+        // A timed-out job is a failure classification, matching the shared
+        // counting contract and the local task accounting (#1655 review).
+        JobStatus::Failed | JobStatus::TimedOut => {
             ck.record_run(record, &output_tails);
             ck.mark_failed(&record.rule);
         }
         // A signal-interrupted job arrives as Failed (handled above). A
-        // Cancelled record (scheduler-reported cancel or gate-evaluation
-        // abort) is persisted as failed to match the local task accounting
-        // and the summary's failure classification (issue #1627 review).
+        // Cancelled record is persisted as failed for gate cancellations and
+        // scheduler-side cancellations (matching local task accounting and
+        // issue #1627 review), but a collateral sibling cancelled by our own
+        // fail-fast abort is incomplete, not failed (#498/#1655): record its
+        // cancelled run without adding it to `failed_rules`.
         JobStatus::Cancelled => {
             ck.record_run(record, &output_tails);
-            ck.mark_failed(&record.rule);
+            if !is_fail_fast_cancellation(&record.status, record.skip_reason.as_deref()) {
+                ck.mark_failed(&record.rule);
+            }
         }
         // Skipped records carry no completion credit — nothing to persist
         // beyond resolving any in-flight/interrupted markers (issue #1630
         // review): a terminal skip must not leave the rule running forever.
-        JobStatus::Skipped | JobStatus::TimedOut => {
+        JobStatus::Skipped => {
             let reason = record
                 .skip_reason
                 .clone()
@@ -1215,34 +1251,182 @@ async fn run_settle_rule_hook(
     .await;
 }
 
-/// Count one driver-returned record into the run summary.
+/// Count one driver-returned record into a summary under the shared counting
+/// contract (issue #1655).
 ///
-/// Kept separate from [`fold_record`]: the settle hook persists state during
-/// the run but must not increment counters that the post-run loop owns (the
-/// same record arrives twice).
+/// Used by the post-run loop (which owns the emitted summary because the same
+/// record also arrives through the settle hook) and, into a separate live
+/// tally, by the settle hook so interrupt/cost-halt paths that do not receive
+/// the full record vector can still report settled work.
 fn count_outcome(config: &WorkflowConfig, record: &JobRecord, summary: &mut ClusterRunSummary) {
-    match record.status {
-        JobStatus::Success => summary.succeeded += 1,
-        // Cancelled is a failure classification, matching the local task
-        // accounting (task.rs treats every non-Success/non-Skipped executor
-        // record — Failed, TimedOut, Cancelled — as a failure of its rule) and
-        // matching fold_record's `mark_failed` for checkpoint consistency
-        // (issue #1627 review SHOULD-FIX 3). Without this a required cancelled
-        // gate exited 0 / fired on_complete while the checkpoint said failed.
-        // A signal-interrupted job arrives as Failed, handled here too.
-        JobStatus::Failed | JobStatus::Cancelled => {
-            // A failed `required = false` rule is recorded and reported but
-            // does not fail the run (issue #99 B2, cluster path) — the same
-            // contract as the local loop.
-            let is_required = config.get_rule(&record.rule).is_none_or(|r| r.required);
-            if is_required {
-                summary.failed += 1;
-            } else {
-                summary.non_required_failed += 1;
-            }
-        }
-        _ => summary.skipped += 1,
+    let required = rule_required(config, &record.rule);
+    let Some(outcome) = classify_record_outcome(record, required) else {
+        return;
+    };
+    summary.counts.record_outcome(outcome);
+    if outcome.blocked {
+        let detail = record.skip_reason.clone().unwrap_or_default();
+        push_rule_listing(&mut summary.blocked_rules, &record.rule, detail);
     }
+    if matches!(
+        outcome.bucket,
+        OutcomeBucket::Failed | OutcomeBucket::NonRequiredFailed
+    ) {
+        // A blocked required rule carries its skip-chain reason; an executed
+        // failure uses the shared exit-code/stderr formatter. A failed
+        // `required = false` rule is listed too (`(non-required)`), matching
+        // the local failure summary.
+        let reason = if outcome.blocked {
+            record
+                .skip_reason
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    oxo_flow_core::executor::process::SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM
+                        .to_string()
+                })
+        } else {
+            failure_reason(record, required)
+        };
+        push_rule_listing(&mut summary.failures, &record.rule, reason);
+    }
+}
+
+/// Push `(rule, detail)` once, preserving the first reason recorded for the
+/// rule (a fail-fast halt's richer diagnosis wins over the post-run fold).
+fn push_rule_listing(entries: &mut Vec<(String, String)>, rule: &str, detail: String) {
+    if !entries.iter().any(|(name, _)| name == rule) {
+        entries.push((rule.to_string(), detail));
+    }
+}
+
+/// Resolve each blocked rule's direct blocking dependency from the returned
+/// record set, matching the local `Blocked rules (did not run):` listing
+/// (`depends on '<dep>'`). The cluster driver's blocked record carries only
+/// the generic skip reason; a fallback detail is preserved when no dependency
+/// matches (for example when the blocker settled in an earlier invocation).
+fn resolve_blocked_dependencies(
+    dag: &WorkflowDag,
+    records: &[JobRecord],
+    summary: &mut ClusterRunSummary,
+) {
+    if summary.blocked_rules.is_empty() {
+        return;
+    }
+    let failed: HashSet<&str> = records
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.status,
+                JobStatus::Failed | JobStatus::Cancelled | JobStatus::TimedOut
+            ) && !is_fail_fast_collateral_cancel(r)
+        })
+        .map(|r| r.rule.as_str())
+        .collect();
+    let blocked: HashSet<&str> = records
+        .iter()
+        .filter(|r| {
+            r.status == JobStatus::Skipped && blocked_cause(r.skip_reason.as_deref()).is_some()
+        })
+        .map(|r| r.rule.as_str())
+        .collect();
+    for (rule, detail) in &mut summary.blocked_rules {
+        if let Ok(deps) = dag.dependencies(rule)
+            && let Some(dep) = deps
+                .iter()
+                .filter(|d| failed.contains(d.as_str()) || blocked.contains(d.as_str()))
+                .min()
+        {
+            *detail = dep.clone();
+        }
+    }
+}
+
+/// Resolve blocked-rule dependencies from the summary itself (failed and
+/// blocked rule names), for terminal paths seeded from the live settle tally
+/// where the full driver record vector is not available (issue #1655 review).
+fn resolve_blocked_dependencies_from_summary(dag: &WorkflowDag, summary: &mut ClusterRunSummary) {
+    if summary.blocked_rules.is_empty() {
+        return;
+    }
+    let failed: HashSet<String> = summary
+        .failures
+        .iter()
+        .map(|(rule, _)| rule.clone())
+        .collect();
+    let blocked: HashSet<String> = summary
+        .blocked_rules
+        .iter()
+        .map(|(rule, _)| rule.clone())
+        .collect();
+    for (rule, detail) in &mut summary.blocked_rules {
+        // Only fill unresolved raw skip reasons; a dependency name already
+        // resolved from the returned records is authoritative.
+        if !detail.starts_with("blocked by ") {
+            continue;
+        }
+        if let Ok(deps) = dag.dependencies(rule)
+            && let Some(dep) = deps
+                .iter()
+                .filter(|d| failed.contains(d.as_str()) || blocked.contains(d.as_str()))
+                .min()
+        {
+            *detail = dep.clone();
+        }
+    }
+}
+
+/// Deterministic listing order for the cluster `Failed rules:` / `Blocked
+/// rules (did not run):` blocks (persisted/report order must not depend on
+/// settlement order).
+fn sort_summary_lists(summary: &mut ClusterRunSummary) {
+    summary.failures.sort_by(|a, b| a.0.cmp(&b.0));
+    summary.blocked_rules.sort_by(|a, b| a.0.cmp(&b.0));
+}
+
+/// Print the cluster terminal summary (failed/blocked listings plus the
+/// counter line) shared by the normal path, cost-budget halt, and
+/// driver-error path (issue #1655).
+fn print_cluster_terminal_summary(summary: &ClusterRunSummary) {
+    if !summary.failures.is_empty() {
+        eprintln!("\n{}", "Failed rules:".bold().red());
+        for (rule, reason) in &summary.failures {
+            eprintln!("  {} {} — {}", "✗".red(), rule.bold(), reason);
+        }
+    }
+    if !summary.blocked_rules.is_empty() {
+        eprintln!("\n{}", "Blocked rules (did not run):".bold().yellow());
+        for (rule, detail) in &summary.blocked_rules {
+            eprintln!(
+                "  {} {} — {}",
+                "⊘".yellow(),
+                rule.bold(),
+                blocked_detail_display(detail)
+            );
+        }
+    }
+    eprintln!(
+        "\n{} {}",
+        "Cluster:".bold(),
+        human_counts_body(&summary.counts)
+    );
+}
+
+/// Seed a post-run summary with the records that already settled through the
+/// driver's `on_settle` hook. Used by terminal paths that do not receive the
+/// full record vector (interrupt, cost-budget halt), so their counters and
+/// listings reflect the run's real work (issue #1655).
+fn seed_summary_from_settled(
+    live_settled: &std::sync::Mutex<ClusterRunSummary>,
+    summary: &mut ClusterRunSummary,
+) {
+    let live = match live_settled.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    summary.counts = live.counts.clone();
+    summary.failures = live.failures.clone();
+    summary.blocked_rules = live.blocked_rules.clone();
 }
 
 /// Fold one driver-returned record into the checkpoint and the summary.
@@ -1273,38 +1457,36 @@ fn record_uninstantiated_output_pattern_consumers(
     if consumers.is_empty() {
         return;
     }
-    match record.status {
-        JobStatus::Failed | JobStatus::TimedOut | JobStatus::Cancelled => {
-            eprintln!(
-                "{} {} not instantiated — output_pattern producer '{}' failed",
-                "Warning:".bold().yellow(),
-                consumers.join(", "),
-                producer_template
-            );
-            for c in consumers {
-                failures.push((
-                    c,
-                    format!(
-                        "not instantiated — output_pattern producer '{}' failed",
-                        producer_template
-                    ),
-                ));
-            }
+    let producer_failed = matches!(record.status, JobStatus::Failed | JobStatus::TimedOut)
+        || (record.status == JobStatus::Cancelled && !is_fail_fast_collateral_cancel(record));
+    if producer_failed {
+        eprintln!(
+            "{} {} not instantiated — output_pattern producer '{}' failed",
+            "Warning:".bold().yellow(),
+            consumers.join(", "),
+            producer_template
+        );
+        for c in consumers {
+            failures.push((
+                c,
+                format!(
+                    "not instantiated — output_pattern producer '{}' failed",
+                    producer_template
+                ),
+            ));
         }
-        JobStatus::Skipped => {
-            eprintln!(
-                "{} {} not instantiated — output_pattern producer '{}' was skipped",
-                "Warning:".bold().yellow(),
-                consumers.join(", "),
-                producer_template
-            );
-            tracing::warn!(
-                producer = %producer_template,
-                consumers = ?consumers,
-                "skipped output_pattern producer leaves deferred consumers uninstantiated"
-            );
-        }
-        _ => {}
+    } else if record.status == JobStatus::Skipped {
+        eprintln!(
+            "{} {} not instantiated — output_pattern producer '{}' was skipped",
+            "Warning:".bold().yellow(),
+            consumers.join(", "),
+            producer_template
+        );
+        tracing::warn!(
+            producer = %producer_template,
+            consumers = ?consumers,
+            "skipped output_pattern producer leaves deferred consumers uninstantiated"
+        );
     }
 }
 
@@ -1689,16 +1871,7 @@ pub(crate) async fn run_on_cluster(
         );
     }
 
-    let mut summary = ClusterRunSummary {
-        succeeded: 0,
-        failed: 0,
-        non_required_failed: 0,
-        skipped: 0,
-        interrupt_exit_code: None,
-        cost_budget: None,
-        cost_halt: false,
-        failures: Vec::new(),
-    };
+    let mut summary = ClusterRunSummary::new();
 
     if to_run.is_empty() {
         eprintln!(
@@ -2107,17 +2280,37 @@ pub(crate) async fn run_on_cluster(
     // bounds the crash window. Other terminal records keep immediate saves.
     let when_skip_save_batch = std::sync::Arc::new(std::sync::Mutex::new(WhenSkipSaveBatch::new()));
     let settle_when_skip_batch = when_skip_save_batch.clone();
+    // Live tally of records settled through the driver hook (issue #1655).
+    // Normal/RequiredFailureHalt paths count the driver's returned record
+    // vector fresh below; interrupt and cost-halt paths do not receive the
+    // full vector, so they seed their summary from this settled truth
+    // instead of reporting zeros.
+    let live_settled: std::sync::Arc<std::sync::Mutex<ClusterRunSummary>> =
+        std::sync::Arc::new(std::sync::Mutex::new(ClusterRunSummary::new()));
+    let settle_live_settled = live_settled.clone();
     let on_settle: oxo_flow_core::backend::driver::SettleHook<'_> =
         Box::new(move |record: JobRecord| {
             let pending_images = settle_pending_images.clone();
             let hook_rules = settle_hook_rules.clone();
             let pre_exec_token = settle_pre_exec_token.clone();
             let when_skip_batch = settle_when_skip_batch.clone();
+            let live_settled = settle_live_settled.clone();
             Box::pin(async move {
                 if is_when_gate_skip(&record) {
                     fold_when_gate_skip_throttled(settle_args, &record, &when_skip_batch).await;
                 } else {
                     fold_record(settle_args, &record).await;
+                }
+                // Count the settled record once for the interrupt/cost-halt
+                // seed. This is a separate tally from the post-run summary so
+                // the normal path never double-counts.
+                {
+                    let config = expanded_config(settle_args);
+                    let mut live = match live_settled.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    count_outcome(&config, &record, &mut live);
                 }
                 let drained = {
                     let mut pending = match pending_images.lock() {
@@ -2554,6 +2747,12 @@ pub(crate) async fn run_on_cluster(
             if !message.trim().is_empty() {
                 eprintln!("{} {}", "Cancelled:".red().bold(), message);
             }
+            // The Cancelled error carries only the interrupted in-flight
+            // records; rules that settled before the signal are already in
+            // the live settle tally and the checkpoint. Seed the summary from
+            // that settled truth so the interrupt reports actual counts
+            // instead of zeros (issue #1655).
+            seed_summary_from_settled(&live_settled, &mut summary);
             summary.interrupt_exit_code = Some(exit_code);
             from_interrupt = true;
             interrupted
@@ -2571,7 +2770,7 @@ pub(crate) async fn run_on_cluster(
             // summary and `workflow_failed` webhook still fire with real
             // counts instead of the zeroed Drop fallback. The failed rule
             // enters the "Failed rules:" block with the driver's diagnosis.
-            summary.failures.push((rule, message));
+            push_rule_listing(&mut summary.failures, &rule, message);
             records
         }
         Err(e) => {
@@ -2599,31 +2798,44 @@ pub(crate) async fn run_on_cluster(
             if cost_stopped {
                 let (_, detail) = stop.expect("matched the latched cost slot");
                 eprintln!("{} {}", "Cost budget:".red().bold(), e);
+                seed_summary_from_settled(&live_settled, &mut summary);
+                resolve_blocked_dependencies_from_summary(args.dag, &mut summary);
+                sort_summary_lists(&mut summary);
                 summary.cost_budget = Some(detail);
                 summary.cost_halt = true;
+                print_cluster_terminal_summary(&summary);
                 flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
                 warn_if_nothing_recorded(&args).await;
-                terminal_hook_from_checkpoint(&args, &execution_scope).await;
+                terminal_hook_from_checkpoint(&args, &execution_scope, Some(&summary.counts)).await;
                 return Ok(summary);
             }
             // A real failure after a latched cap: the failure keeps its
-            // identity (the summary is dropped on Err), but the breach is
-            // never silent — the latched detail names what was known when
-            // the cap tripped.
+            // identity, but the breach is never silent — the latched detail
+            // names what was known when the cap tripped.
             if let Some((_, detail)) = &stop {
                 eprintln!(
                     "{} the cost budget had latched before this failure: {detail}",
                     "Cost budget:".red().bold()
                 );
             }
+            // Issue #1655 review SHOULD-FIX 5: a driver-internal error is a
+            // terminal run outcome. Seed the summary from every settled
+            // record (including blocked/no-shell skips now routed through
+            // on_settle), print the human summary, and hand the summary to
+            // the caller so `--json`/webhook emit real counts instead of the
+            // zeroed Drop fallback before the CLI error is returned.
+            seed_summary_from_settled(&live_settled, &mut summary);
+            resolve_blocked_dependencies_from_summary(args.dag, &mut summary);
+            sort_summary_lists(&mut summary);
+            summary.driver_error = Some(e.to_string());
+            print_cluster_terminal_summary(&summary);
             // Workflow-level terminal hooks (issue #1599): the run failed,
-            // so `on_error` must fire before the error propagates. Counts
-            // come from the checkpoint (the records were dropped with the
-            // error), and at least one failure is forced so `on_error` is
-            // selected even when the driver failed before any rule settled.
+            // so `on_error` must fire before the error propagates. At least
+            // one failure is forced so `on_error` is selected even when the
+            // driver failed before any rule settled.
             flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
-            terminal_hook_from_checkpoint(&args, &execution_scope).await;
-            return Err(anyhow::anyhow!("cluster execution failed: {e}"));
+            terminal_hook_from_checkpoint(&args, &execution_scope, Some(&summary.counts)).await;
+            return Ok(summary);
         }
     };
     // Review F2/F3 (#1400): the driver also breaks out with `Ok` when every
@@ -2710,31 +2922,10 @@ pub(crate) async fn run_on_cluster(
     }
     flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
 
-    if !summary.failures.is_empty() {
-        eprintln!("\n{}", "Failed rules:".bold().red());
-        for (rule, reason) in &summary.failures {
-            eprintln!("  {} {} — {}", "✗".red(), rule.bold(), reason);
-        }
-    }
-
-    if summary.non_required_failed > 0 {
-        eprintln!(
-            "\n{} {} succeeded, {} failed, {} non-required failed, {} skipped",
-            "Cluster:".bold(),
-            summary.succeeded,
-            summary.failed,
-            summary.non_required_failed,
-            summary.skipped
-        );
-    } else {
-        eprintln!(
-            "\n{} {} succeeded, {} failed, {} skipped",
-            "Cluster:".bold(),
-            summary.succeeded,
-            summary.failed,
-            summary.skipped
-        );
-    }
+    resolve_blocked_dependencies(args.dag, &records, &mut summary);
+    resolve_blocked_dependencies_from_summary(args.dag, &mut summary);
+    sort_summary_lists(&mut summary);
+    print_cluster_terminal_summary(&summary);
     // Settle every scheduled hashing task before reporting, then speak up
     // if nothing was recorded.
     warn_if_nothing_recorded(&args).await;
@@ -2747,79 +2938,81 @@ pub(crate) async fn run_on_cluster(
     // failed (`interrupt_exit_code`). Force at least one failure so an
     // interrupted run fires `on_error`.
     let hook_failed = if summary.interrupt_exit_code.is_some() {
-        summary.failed.max(1)
+        summary.counts.failed.max(1)
     } else {
-        summary.failed
+        summary.counts.failed
     };
     crate::commands::run::hooks::run_terminal_hook(
         args.config,
         args.workdir,
         args.tmp_dir,
-        summary.succeeded,
+        summary.counts.succeeded,
         hook_failed,
-        summary.skipped,
+        summary.counts.skipped,
     )
     .await;
     Ok(summary)
 }
 
-/// Fire the workflow terminal hook (`on_complete` / `on_error`) from the
-/// checkpoint's settled counts (issue #1599).
+/// Fire the workflow terminal hook (`on_complete` / `on_error`) for a
+/// terminal error path.
 ///
-/// Used on the terminal paths that do not return a record vector (a
-/// cost-budget halt and a driver error): the checkpoint is the settled
-/// truth because every record was folded by `on_settle`. A non-success
-/// terminal outcome forces `failed >= 1` so `on_error` — not `on_complete`
-/// — is selected.
+/// `settled` is the live summary seeded from every terminal record observed
+/// via `on_settle` (including blocked/no-shell skips, issue #1655). When it
+/// is absent (direct unit tests / legacy fallback), the checkpoint is
+/// classified through the same shared counting contract so cancelled,
+/// timed-out, and fail-fast collateral records cannot disagree with
+/// [`classify_record_outcome`]. A non-success terminal outcome forces
+/// `failed >= 1` so `on_error` — not `on_complete` — is selected.
 async fn terminal_hook_from_checkpoint(
     args: &ClusterRunArgs<'_>,
     execution_scope: &HashSet<String>,
+    settled: Option<&RunCounts>,
 ) {
-    let (succeeded, failed, skipped) = {
+    let (succeeded, failed, skipped) = if let Some(counts) = settled {
+        (counts.succeeded, counts.failed.max(1), counts.skipped)
+    } else {
         let ck = args.checkpoint.lock().await;
-        let succeeded = ck.completed_rules.len();
-        // Rules in neither the completed nor the failed set were never
-        // settled (still queued, skipped, or in flight) — report them as
-        // skipped so the counters have no silent hole.
-        let known: HashSet<&str> = ck
+        let succeeded = ck
             .completed_rules
             .iter()
-            .chain(ck.failed_rules.iter())
+            .filter(|rule| execution_scope.contains(rule.as_str()))
+            .count();
+        let mut failed_rules: HashSet<&str> = ck
+            .failed_rules
+            .iter()
+            .filter(|rule| {
+                execution_scope.contains(rule.as_str()) && rule_required(args.config, rule)
+            })
             .map(String::as_str)
             .collect();
-        // Skipped rules are terminal too — count scheduler-skipped
-        // `rule_runs` plus runtime `when`-false rules (which live in
-        // `when_verdicts` / `skipped_attempts`, not `completed_rules` or
-        // `failed_rules`; issue #1627 review SHOULD-FIX 4). Restricted to the
-        // current execution set so historical skipped entries outside this
-        // run/target never inflate the hook's {skipped} counter (re-review NIT 2).
-        let mut skipped_rules: HashSet<&str> = ck
-            .rule_runs
-            .iter()
-            .filter(|(rule, rec)| {
-                execution_scope.contains(rule.as_str())
-                    && !known.contains(rule.as_str())
-                    && matches!(
-                        rec.status.as_deref(),
-                        Some("cancelled") | Some("skipped") | Some("timed_out")
-                    )
-            })
-            .map(|(rule, _)| rule.as_str())
-            .collect();
-        for rule in ck
-            .when_verdicts
-            .keys()
-            .chain(ck.skipped_attempts.keys())
-            .filter(|rule| {
-                execution_scope.contains(rule.as_str())
-                    && !known.contains(rule.as_str())
-                    && when_gate_skipped_rule(&ck, rule)
-            })
-        {
-            skipped_rules.insert(rule.as_str());
+        let mut skipped_rules: HashSet<&str> = HashSet::new();
+        for rule in execution_scope {
+            if ck.completed_rules.contains(rule) || ck.failed_rules.contains(rule) {
+                continue;
+            }
+            let required = rule_required(args.config, rule);
+            if let Some(rec) = ck.rule_runs.get(rule)
+                && let Some(status) = rec.status.as_deref().and_then(status_from_rule_run)
+                && let Some(outcome) =
+                    classify_status_outcome(&status, rec.skip_reason.as_deref(), required)
+            {
+                match outcome.bucket {
+                    OutcomeBucket::Skipped => {
+                        skipped_rules.insert(rule.as_str());
+                    }
+                    OutcomeBucket::Failed => {
+                        failed_rules.insert(rule.as_str());
+                    }
+                    OutcomeBucket::Succeeded | OutcomeBucket::NonRequiredFailed => {}
+                }
+                continue;
+            }
+            if when_gate_skipped_rule(&ck, rule) {
+                skipped_rules.insert(rule.as_str());
+            }
         }
-        let skipped = skipped_rules.len();
-        (succeeded, ck.failed_rules.len().max(1), skipped)
+        (succeeded, failed_rules.len().max(1), skipped_rules.len())
     };
     crate::commands::run::hooks::run_terminal_hook(
         args.config,
@@ -2863,12 +3056,13 @@ mod tests {
     use super::reject_unbound_placeholders;
     use super::reject_unsafe_rendered_commands;
     use super::validate_singularity_sifs;
+    use crate::commands::run::counts::RunCounts;
     use oxo_flow_core::backend::ScheduledPlan;
     use oxo_flow_core::config::{ClusterProfile, ResourceBudget, WorkflowConfig};
     use oxo_flow_core::dag::WorkflowDag;
     use oxo_flow_core::environment::EnvironmentResolver;
     use oxo_flow_core::executor::checkpoint::{CheckpointState, RuleRunRecord};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn env_cache_defaults_to_workdir_env_cache() {
@@ -4937,25 +5131,274 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             caption: None,
             signal: None,
         };
-        let mut summary = super::ClusterRunSummary {
-            succeeded: 0,
-            failed: 0,
-            non_required_failed: 0,
-            skipped: 0,
-            interrupt_exit_code: None,
-            cost_budget: None,
-            cost_halt: false,
-            failures: Vec::new(),
-        };
+        let mut summary = super::ClusterRunSummary::new();
         super::count_outcome(&config, &make("req"), &mut summary);
         super::count_outcome(&config, &make("opt"), &mut summary);
-        assert_eq!(summary.failed, 1, "required cancel is a run failure");
+        assert_eq!(summary.counts.failed, 1, "required cancel is a run failure");
         assert_eq!(
-            summary.non_required_failed, 1,
+            summary.counts.non_required_failed, 1,
             "non-required cancel is a non-required failure"
         );
-        assert_eq!(summary.skipped, 0, "cancelled is not skipped");
+        assert_eq!(summary.counts.skipped, 0, "cancelled is not skipped");
         assert!(!summary.is_success());
+    }
+
+    /// Issue #1655: cluster counting shares the local contract — blocked
+    /// rules enter `blocked` plus their primary bucket, while a when-gated
+    /// skip is only `skipped` (never blocked).
+    #[test]
+    fn count_outcome_mirrors_local_blocked_and_when_skip_semantics() {
+        use oxo_flow_core::executor::process::{
+            SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM, SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM,
+            SKIP_REASON_CONDITION_FALSE,
+        };
+        let config: WorkflowConfig = toml::from_str(
+            "[workflow]\nname = \"counts\"\n\
+             [[rules]]\nname = \"req\"\nrequired = true\nshell = \"true\"\n\
+             [[rules]]\nname = \"opt\"\nrequired = false\nshell = \"true\"\n",
+        )
+        .unwrap();
+        let make = |rule: &str, status: JobStatus, reason: Option<&str>| JobRecord {
+            selected_backend: None,
+            resources: None,
+            rule: rule.to_string(),
+            status,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: None,
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: reason.map(str::to_string),
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+            signal: None,
+        };
+
+        let mut summary = super::ClusterRunSummary::new();
+        super::count_outcome(
+            &config,
+            &make(
+                "req",
+                JobStatus::Skipped,
+                Some(SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM),
+            ),
+            &mut summary,
+        );
+        super::count_outcome(
+            &config,
+            &make(
+                "opt",
+                JobStatus::Skipped,
+                Some(SKIP_REASON_BLOCKED_BY_FAILED_UPSTREAM),
+            ),
+            &mut summary,
+        );
+        assert_eq!(summary.counts.skipped, 2);
+        assert_eq!(summary.counts.blocked, 2);
+        assert_eq!(summary.blocked_rules.len(), 2);
+        assert!(summary.failures.is_empty(), "blocked rules are not failed");
+        assert!(
+            summary.is_success(),
+            "best-effort blocked dependents stay rc 0"
+        );
+
+        let mut skipped_optional = super::ClusterRunSummary::new();
+        super::count_outcome(
+            &config,
+            &make(
+                "req",
+                JobStatus::Skipped,
+                Some(SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM),
+            ),
+            &mut skipped_optional,
+        );
+        super::count_outcome(
+            &config,
+            &make(
+                "opt",
+                JobStatus::Skipped,
+                Some(SKIP_REASON_BLOCKED_BY_SKIPPED_UPSTREAM),
+            ),
+            &mut skipped_optional,
+        );
+        assert_eq!(
+            skipped_optional.counts.failed, 1,
+            "required skipped-optional blocked mirrors into failed"
+        );
+        assert_eq!(skipped_optional.counts.skipped, 1);
+        assert_eq!(skipped_optional.counts.blocked, 2);
+        assert_eq!(skipped_optional.failures.len(), 1);
+        assert_eq!(skipped_optional.failures[0].0, "req");
+        assert!(!skipped_optional.is_success());
+
+        let mut when_skip = super::ClusterRunSummary::new();
+        super::count_outcome(
+            &config,
+            &make("req", JobStatus::Skipped, Some(SKIP_REASON_CONDITION_FALSE)),
+            &mut when_skip,
+        );
+        assert_eq!(when_skip.counts.skipped, 1);
+        assert_eq!(when_skip.counts.blocked, 0, "a when-skip never blocks");
+        assert!(when_skip.failures.is_empty());
+        assert!(when_skip.blocked_rules.is_empty());
+
+        let mut failed = super::ClusterRunSummary::new();
+        let mut rec = make("req", JobStatus::Failed, None);
+        rec.exit_code = Some(7);
+        super::count_outcome(&config, &rec, &mut failed);
+        assert_eq!(failed.counts.failed, 1);
+        assert_eq!(
+            failed.failures,
+            vec![("req".to_string(), "exit code 7".to_string())]
+        );
+    }
+
+    /// Issue #1655 review: fail-fast collateral cancellations are incomplete
+    /// (never counted/listed as failures), while timed-out records are
+    /// failures and fold into `failed_rules` (issue #1655 SHOULD-FIX 3/6).
+    #[tokio::test]
+    async fn fail_fast_collateral_cancel_is_incomplete_and_timedout_is_failure() {
+        use oxo_flow_core::executor::process::SKIP_REASON_CANCELLED_BY_FAIL_FAST;
+        let config: WorkflowConfig = toml::from_str(
+            "[workflow]\nname = \"ff\"\n\
+             [[rules]]\nname = \"sib\"\nshell = \"true\"\n\
+             [[rules]]\nname = \"timeout\"\nshell = \"true\"\n",
+        )
+        .unwrap();
+        let record = |rule: &str, status: JobStatus, reason: Option<&str>| JobRecord {
+            selected_backend: None,
+            resources: None,
+            signal: None,
+            rule: rule.to_string(),
+            status,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: None,
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: reason.map(str::to_string),
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+        };
+
+        let mut summary = super::ClusterRunSummary::new();
+        super::count_outcome(
+            &config,
+            &record(
+                "sib",
+                JobStatus::Cancelled,
+                Some(SKIP_REASON_CANCELLED_BY_FAIL_FAST),
+            ),
+            &mut summary,
+        );
+        assert_eq!(summary.counts, RunCounts::default());
+        assert!(summary.failures.is_empty());
+        assert!(summary.blocked_rules.is_empty());
+
+        let mut timed_out = super::ClusterRunSummary::new();
+        super::count_outcome(
+            &config,
+            &record("timeout", JobStatus::TimedOut, None),
+            &mut timed_out,
+        );
+        assert_eq!(timed_out.counts.failed, 1);
+        assert_eq!(timed_out.failures.len(), 1);
+
+        let f = FoldFixture::new(ONE_RULE_WORKFLOW);
+        let prov = ClusterProvenance::new(false);
+        f.fold(
+            &prov,
+            &record("emit", JobStatus::TimedOut, Some("timed out")),
+        )
+        .await;
+        {
+            let ck = f.checkpoint.lock().await;
+            assert!(
+                ck.failed_rules.contains("emit"),
+                "TimedOut must be marked failed like the shared contract"
+            );
+        }
+        let f2 = FoldFixture::new(ONE_RULE_WORKFLOW);
+        f2.fold(
+            &prov,
+            &record(
+                "emit",
+                JobStatus::Cancelled,
+                Some(SKIP_REASON_CANCELLED_BY_FAIL_FAST),
+            ),
+        )
+        .await;
+        {
+            let ck = f2.checkpoint.lock().await;
+            assert!(
+                !ck.failed_rules.contains("emit"),
+                "fail-fast collateral cancellation must stay out of failed_rules"
+            );
+            assert_eq!(
+                ck.rule_runs.get("emit").and_then(|r| r.status.as_deref()),
+                Some("cancelled")
+            );
+        }
+    }
+
+    /// Issue #1655 review SHOULD-FIX 6: checkpoint-derived hook counters use
+    /// the shared classification — timed_out is a failure, collateral
+    /// cancellation is ignored, skipped stays skipped.
+    #[tokio::test]
+    async fn checkpoint_terminal_hook_uses_shared_classification() {
+        use oxo_flow_core::executor::process::SKIP_REASON_CANCELLED_BY_FAIL_FAST;
+        let f = FoldFixture::new(
+            "[workflow]\nname = \"hook-classify\"\n\
+             on_error = \"echo '{succeeded}/{failed}/{skipped}' > {workdir}/hook.txt\"\n\
+             [[rules]]\nname = \"t\"\nwhen = \"true\"\noutput = [\"t.txt\"]\nshell = \"true\"\n\
+             [[rules]]\nname = \"c\"\noutput = [\"c.txt\"]\nshell = \"true\"\n\
+             [[rules]]\nname = \"s\"\noutput = [\"s.txt\"]\nshell = \"true\"\n",
+        );
+        {
+            let mut ck = f.checkpoint.lock().await;
+            ck.rule_runs.insert(
+                "t".to_string(),
+                RuleRunRecord {
+                    status: Some("timed_out".to_string()),
+                    ..Default::default()
+                },
+            );
+            ck.rule_runs.insert(
+                "c".to_string(),
+                RuleRunRecord {
+                    status: Some("cancelled".to_string()),
+                    skip_reason: Some(SKIP_REASON_CANCELLED_BY_FAIL_FAST.to_string()),
+                    ..Default::default()
+                },
+            );
+            ck.rule_runs.insert(
+                "s".to_string(),
+                RuleRunRecord {
+                    status: Some("skipped".to_string()),
+                    ..Default::default()
+                },
+            );
+        }
+        let prov = ClusterProvenance::new(false);
+        let sensitive_keys = std::collections::HashSet::new();
+        let force_rules = std::collections::HashSet::new();
+        let args = f.args(&prov, &sensitive_keys, &force_rules);
+        let scope: HashSet<String> = ["t", "c", "s"].into_iter().map(String::from).collect();
+        super::terminal_hook_from_checkpoint(&args, &scope, None).await;
+        let content = std::fs::read_to_string(f.workdir.join("hook.txt")).unwrap();
+        assert_eq!(
+            content.trim(),
+            "0/1/1",
+            "timed_out must count as failed, collateral cancel ignored, skipped counted"
+        );
     }
 
     /// Regression (issue #1627 re-review SHOULD-FIX): a gate-originated
@@ -5070,7 +5513,7 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         let sensitive_keys = std::collections::HashSet::new();
         let force_rules = std::collections::HashSet::new();
         let args = f.args(&prov, &sensitive_keys, &force_rules);
-        super::terminal_hook_from_checkpoint(&args, &scope).await;
+        super::terminal_hook_from_checkpoint(&args, &scope, None).await;
         let content = std::fs::read_to_string(f.workdir.join("hook.txt")).unwrap();
         assert_eq!(
             content.trim(),

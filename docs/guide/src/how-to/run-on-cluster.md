@@ -609,10 +609,30 @@ On clusters, the scheduler enforces resources based on the generated directives.
     recorded blocked and every rule is terminal), the driver ends from
     its settled records and the CLI exits with the generic `workflow
     execution failed` error. Either way the `--json` summary reports the
-    settled counts and the `workflow_failed` webhook fires. Each
-    cancelled job records a terminal `CANCELLED` state in its
-    `jobs/<rule>/status.json` (and a matching `CANCELLED` event), never
-    the submit-time `PENDING`. With `-k`
+    settled counts and the `workflow_failed` webhook fires. The cluster path
+    uses the same counting contract as the local executor: blocked dependents
+    are counted in `results.blocked` and mirrored into their primary bucket
+    (`skipped` for failed-upstream blocking; the skipped-optional-chain
+    `failed` mirror is a local-executor contract, since `run --profile` does
+    not evaluate `optional_inputs_missing`), and the human summary lists
+    `Failed rules:` and `Blocked rules (did not run):`. A runtime `when`-false
+    skip counts only in `skipped` and releases its dependents; an interrupt
+    (Ctrl-C / SIGTERM / SIGHUP) reports the real counts of rules that settled
+    before the signal plus the interrupted in-flight rules (never zeros) and
+    exits `128 + signum`, firing `on_error` with the same counters. Settled
+    records in that tally include blocked dependents and no-shell skips, so
+    they cannot vanish from an interrupt, cost-budget halt, or driver-error
+    summary; cost-budget halts and driver-internal errors also print the
+    `Failed rules:` / `Blocked rules (did not run):` listings and counter line
+    and emit a terminal `--json` document (and webhook) with those counts
+    (`status: "failed"`, or `cost_budget_exceeded` for a cost-budget halt). A
+    sibling cancelled by the driver's fail-fast abort is **incomplete, not
+    failed** (issues #498/#1655): it records a terminal `CANCELLED` state in
+    `jobs/<rule>/status.json` and the running record stays out of
+    `failed_rules`, `results.failed`, and the `Failed rules:` listing — only
+    the triggering failed rule is counted, matching the local abort. A
+    scheduler-side cancellation or a `when`-gate cancellation remains a
+    failure. With `-k`
     the failure is still recorded and still fails the run, but jobs
     already in flight run to completion and the driver keeps dispatching
     ready independent instances until the queue drains; dependents of the
@@ -650,10 +670,13 @@ On clusters, the scheduler enforces resources based on the generated directives.
     When a run aborts, rules still in flight are killed and recorded as
     **incomplete** (neither completed nor failed) — `resume` re-runs them
     from their checkpoint, so no output is silently trusted from a killed
-    job. A run stopped by SIGINT/SIGTERM/SIGHUP exits `128 + signum`
-    (130/143/129) and `--json` reports status `"failed"`, even when every
-    interrupted rule is `required = false` — an interrupt is never
-    reported as a completed run.
+    job. Fail-fast collateral cancellations are excluded from
+    `failed_rules`, JSON failure counts, and the `Failed rules:` listing on
+    both local and cluster paths. A run stopped by SIGINT/SIGTERM/SIGHUP
+    exits `128 + signum` (130/143/129) and `--json` reports status
+    `"failed"`, even when every interrupted rule is `required = false` — an
+    interrupt is never reported as a completed run, and its summary carries
+    the real settled-plus-interrupted counters instead of zeros.
 
     A driver that died WITHOUT a signal (crash, OOM) leaves accepted jobs
     running under the scheduler. The checkpoint records their job ids, so
@@ -1011,7 +1034,9 @@ nor dropped. The same ledger-based accrual that stops local dispatch stops
 already submitted run to completion, and a run halted with work stranded
 ends with the structured status `cost_budget_exceeded` (the stop is
 identified by the driver's own cost-stop error, so a later deadline/stall
-failure is never re-labelled as a budget stop). A run whose last submitted
+failure is never re-labelled as a budget stop), prints the terminal
+failed/blocked summary and counter line with the records settled before the
+halt, and emits those counts in `--json`. A run whose last submitted
 jobs breach the cap with nothing left to submit keeps its own
 `completed`/`failed` verdict and carries the `cost_budget` detail in the
 `--json` summary (see

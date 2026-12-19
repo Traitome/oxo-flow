@@ -92,13 +92,7 @@ pub(crate) async fn dispatch_cluster_run(
     }
     json_summary.emit(
         status,
-        &RunCounts {
-            succeeded: summary.succeeded,
-            skipped: summary.skipped,
-            failed: summary.failed,
-            non_required_failed: summary.non_required_failed,
-            blocked: 0,
-        },
+        &summary.counts,
         // Cluster per-rule resources come from sacct accounting at
         // report time, not the live checkpoint — empty here.
         vec![],
@@ -110,7 +104,11 @@ pub(crate) async fn dispatch_cluster_run(
         } else {
             oxo_flow_core::webhook::WebhookEvent::WorkflowFailed
         },
-        Some((summary.succeeded, summary.failed, summary.skipped)),
+        Some((
+            summary.counts.succeeded,
+            summary.counts.failed,
+            summary.counts.skipped,
+        )),
     )
     .await;
     // An interrupt ends the process with the signal's exit code (128 +
@@ -122,6 +120,13 @@ pub(crate) async fn dispatch_cluster_run(
     if let Some(code) = summary.interrupt_exit_code {
         crate::background::remove_pid_file_from_env();
         std::process::exit(code);
+    }
+    // Issue #1655 review SHOULD-FIX 5: a driver-internal error now returns a
+    // summary carrying the settled counts (already emitted above with the
+    // failure webhook), so the CLI error propagates after the real terminal
+    // document instead of the zeroed Drop fallback.
+    if let Some(error) = &summary.driver_error {
+        return Err(anyhow::anyhow!("cluster execution failed: {error}"));
     }
     if !summary.is_success() {
         return Err(anyhow::anyhow!("workflow execution failed"));

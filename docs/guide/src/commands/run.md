@@ -128,6 +128,36 @@ undispatched keeps its own `completed`/`failed` status and instead carries
 the `cost_budget` detail object with the final accrual (see
 [Limit resource usage](#limit-resource-usage)).
 
+`results` follows one counting contract on the local and `run --profile`
+cluster paths, including interrupts and terminal-hook counters:
+
+- Every settled terminal rule outcome contributes to exactly one primary
+  bucket: `succeeded`, `skipped`, `failed`, or `non_required_failed`.
+  `blocked` additionally counts every rule blocked by an upstream
+  dependency.
+- A rule blocked by a failed upstream dependency — required or best-effort —
+  counts in `skipped` and `blocked`.
+- A required non-optional rule blocked by a skipped-optional chain counts in
+  `failed` and `blocked`; a `required = false` dependent of that chain stays
+  best-effort and counts in `skipped` and `blocked` (see
+  [Optional rules with blocked dependents](#notes)).
+- A `when`-gated false skip, an up-to-date skip, or any other legitimate skip
+  counts in `skipped` only and does not block dependents.
+- A rule merely cancelled by a fail-fast abort after a required failure is
+  **incomplete**, not failed (issues #498/#1655): it is recorded as cancelled
+  in the checkpoint, excluded from every primary bucket and from the
+  `Failed rules:` / blocked listings, and never added to `failed_rules`. A
+  rule cancelled by a scheduler-side preemption or a `when`-gate cancellation
+  is a failure under the shared contract.
+- A run stopped by SIGINT/SIGTERM/SIGHUP exits `128 + signum` and its `--json`
+  summary (and `workflow_failed` webhook) carries the actual counters of the
+  rules that settled before the signal plus the interrupted in-flight rules,
+  never all zeros. Settled records include blocked dependents and no-shell
+  skips; both the local and cluster human summaries list failed and blocked
+  rules consistently (`Failed rules:` and `Blocked rules (did not run):`).
+  Cost-budget halts and driver-internal cluster errors likewise print the
+  terminal summary and emit a `--json` document with the settled counts.
+
 Human progress and result output on stderr is **not** suppressed — this flag
 appends the summary, it does not switch the run to machine-only mode.
 
@@ -2622,7 +2652,7 @@ and [`test`](test.md#exit-codes).
 - **Deadlock detection:** If pending rules remain while nothing is running and none can become ready (typically an upstream failure), the engine reports `Deadlock detected: N rules stuck` with the stuck rule names. Resource waits cannot deadlock: over-capacity requests are clamped, and explicit budget violations fail fast before any rule runs.
 - **Target-aware execution:** The `-t` flag supports prefix matching — `-t al` matches all rules whose names start with "al". Use this to run a subset of the workflow, similar to `make <target>`. Only the named targets and their transitive upstream dependencies are executed; downstream rules are excluded.
 - **Default targets:** rules marked `target = true` are what `run`/`dry-run` build when neither `-t` nor `--module` selects anything — the marked rules and their transitive producers. With no marked rule the full DAG runs (backward compatible); an explicit `-t`/`--module` always wins.
-- **Abort cancellation semantics:** with fail-fast aborts, rules that were merely *killed* by the abort (signal death, no exit code) are recorded as **cancelled**, not failed — they are excluded from `failed_rules` and the failure counts, and narrated like skips. A sibling that failed on its own merit (exit code present) keeps its failure record. The checkpoint's per-rule `rule_runs` entries distinguish the two via their `status`/`skip_reason`/`signal` fields.
+- **Abort cancellation semantics:** with fail-fast aborts, rules that were merely *killed* by the abort (signal death, no exit code) are recorded as **cancelled**, not failed — they are excluded from `failed_rules` and the failure counts, and narrated like skips. A sibling that failed on its own merit (exit code present) keeps its failure record. The same contract applies on `run --profile`: a sibling cancelled by the driver's fail-fast abort is recorded `CANCELLED`, excluded from `failed_rules`, failure counts, and the `Failed rules:` listing. The checkpoint's per-rule `rule_runs` entries distinguish the two via their `status`/`skip_reason`/`signal` fields.
 - Setting `--max-threads 0` or `--max-memory 0` auto-detects system resources
 - **Cgroup-aware auto-detection:** on Linux the auto-detected memory ceiling
   is clamped to the tightest cgroup v2 `memory.max` applying to the engine
