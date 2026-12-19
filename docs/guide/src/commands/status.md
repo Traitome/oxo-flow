@@ -127,7 +127,7 @@ together under `Running`:
   Running:   1
 
 Running rules:
-  recorded as running or interrupted — in flight now, or the previous run died mid-rule; they will re-run
+  recorded as running or interrupted — live, or stale from a run that died; resolved on the next run
   ▶ align
 ```
 
@@ -139,10 +139,26 @@ checkpoint keeps its exact prior bytes):
 "running": ["align"]
 ```
 
-The next `run` or `resume` re-executes these rules — their partial outputs
-never pass the freshness gate — and invalidates their completed downstream.
-A completed rule whose latest attempt was interrupted also appears under
-[Staleness reasons](#staleness-reasons) with reason `interrupted`.
+On the next `run` or `resume`, rules still in the expanded workflow are
+re-executed — their partial outputs never pass the freshness gate — and their
+completed downstream is invalidated with them. Rules **removed from the
+workflow**, and rules **skipped by a `when` gate** (including their pruned
+dependents), instead have their stale running/interrupted markers cleared so
+the state does not linger as a phantom re-run. Every terminal verdict —
+success, failure, cancellation, or any skip (when-false, optional inputs
+missing, no shell/script) — clears the markers. The checkpoint cannot tell
+whether a live process owns a `running` entry; a live run keeps the mark until
+the rule settles. A completed rule whose latest attempt was interrupted also
+appears under [Staleness reasons](#staleness-reasons) with reason `interrupted`.
+
+!!! note "Web run-monitor surface"
+    The CLI `status` view reads the checkpoint directly (including the durable
+    `interrupted_rules` marker). The web run-monitor's node projection
+    (`/api/runs/{id}/status`) derives live nodes from its run row plus the
+    checkpoint `running` set / execution log and does not currently consume
+    the CLI-only `interrupted_rules` marker — a residual if a checkpoint is
+    inspected there after a reconciliation cleared `running` but before the
+    next run executes.
 
 ### Snapshot freshness
 

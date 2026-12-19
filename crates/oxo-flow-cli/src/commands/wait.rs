@@ -73,7 +73,7 @@ pub fn summarize(state: &CheckpointState) -> WaitSummary {
         // Shared unsettled-execution predicate (issue #1630): the persisted
         // `running` set, durable interrupted markers, and non-terminal
         // `rule_runs` records all mean the run did not finish these rules.
-        running: state.interrupted_rule_names().into_iter().collect(),
+        running: state.stale_interrupted_rule_names().into_iter().collect(),
         skipped_when_false: skipped_when_false.into_iter().map(str::to_string).collect(),
     }
 }

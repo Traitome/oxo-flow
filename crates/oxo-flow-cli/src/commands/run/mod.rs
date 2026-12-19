@@ -468,6 +468,7 @@ async fn run_command_inner(
         &checkpoint_path,
         &workflow_abs,
         &dag,
+        &order,
         sample_discovery.as_ref(),
         workdir.as_ref().unwrap_or(&workdir_default),
         &run_log,

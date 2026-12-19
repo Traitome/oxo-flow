@@ -329,3 +329,146 @@ fn running_marker_on_completed_rules_invalidates_completed_downstream() {
         "v1\n"
     );
 }
+
+/// Issue #1630 review must-fix 2: a stale running/interrupted marker for a
+/// rule skipped by a `when` gate is a terminal skip and must be cleared, not
+/// persisted forever (status/wait/resume must not see a phantom running rule).
+#[test]
+fn stale_running_marker_cleared_when_rule_is_when_gated_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"when-off\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"a\"\nwhen = \"false\"\noutput = [\"a.txt\"]\n\
+         shell = \"echo a > {output}\"\n",
+    )
+    .unwrap();
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    fs::create_dir_all(cp_path.parent().unwrap()).unwrap();
+    let checkpoint = serde_json::json!({
+        "completed_rules": [],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["a"],
+    });
+    write_json(&cp_path, &checkpoint);
+
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "when-false run must succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let after = read_json(&cp_path);
+    assert!(
+        after
+            .get("running")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "run must not leave the when-skipped rule running: {after}"
+    );
+    assert!(
+        after
+            .get("interrupted_rules")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "terminal when-false skip must clear the durable interrupted marker: {after}"
+    );
+
+    let status = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "status must not report the skipped rule as running: {doc}"
+    );
+}
+
+/// Issue #1630 review must-fix 3: a stale running/interrupted marker for a
+/// rule that no longer exists in the expanded workflow is pruned instead of
+/// lingering as phantom running state, and the load narration no longer
+/// promises a re-run that cannot happen.
+#[test]
+fn stale_marker_for_removed_rule_is_pruned() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"removed-rule\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"a\"\noutput = [\"a.txt\"]\n\
+         shell = \"echo a > {output}\"\n",
+    )
+    .unwrap();
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    fs::create_dir_all(cp_path.parent().unwrap()).unwrap();
+    let checkpoint = serde_json::json!({
+        "completed_rules": [],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["gone"],
+    });
+    write_json(&cp_path, &checkpoint);
+
+    let out = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run must succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("dropped 1 stale interrupted marker")
+            && stderr.contains("gone")
+            && !stderr.contains("died with it and will re-run"),
+        "removed-rule marker must be pruned without a phantom re-run promise:\n{stderr}"
+    );
+    let after = read_json(&cp_path);
+    assert!(
+        after
+            .get("running")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "removed rule must not remain in running: {after}"
+    );
+    assert!(
+        after
+            .get("interrupted_rules")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "removed rule's interrupted marker must be pruned: {after}"
+    );
+    assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), "a\n");
+
+    let status = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "status must not report the removed rule: {doc}"
+    );
+}

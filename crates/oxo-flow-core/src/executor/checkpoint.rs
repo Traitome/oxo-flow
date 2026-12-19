@@ -1904,12 +1904,22 @@ impl CheckpointState {
     }
 
     /// Remove a rule from the running set without a terminal verdict
-    /// (issue #685). Used on resume to clear stale entries left by an
-    /// interrupted run — those processes died with the run, so carrying
-    /// them forward would be a lie. This deliberately leaves the durable
-    /// `interrupted_rules` evidence untouched (issue #1630).
+    /// (issue #685). Used by non-terminal transitions (for example the
+    /// spawn-watchdog requeue); this deliberately leaves the durable
+    /// `interrupted_rules` evidence untouched (issue #1630). Terminal
+    /// verdicts use [`Self::clear_unsettled_markers`] or a terminal
+    /// `record_run`/`mark_*` transition, which clear both.
     pub fn clear_running(&mut self, rule: &str) {
         self.running.remove(rule);
+    }
+
+    /// Clear both transient in-flight and durable interrupted markers for a
+    /// rule that reached a terminal verdict without recording an executed
+    /// attempt (terminal `Skipped` paths such as when-false or optional
+    /// inputs missing), or for an explicitly cancelled record (issue #1630).
+    pub fn clear_unsettled_markers(&mut self, rule: &str) {
+        self.running.remove(rule);
+        self.interrupted_rules.remove(rule);
     }
 
     /// Record that a rule was interrupted by a previous invocation that
@@ -1926,18 +1936,35 @@ impl CheckpointState {
         self.interrupted_rules.remove(rule);
     }
 
-    /// Every rule with evidence of an unsettled execution (issue #1630):
-    /// the persisted in-flight `running` set, durable `interrupted_rules`
-    /// markers, and `rule_runs` records still reading `running`/`pending`.
-    /// Sorted (`BTreeSet`) for deterministic JSON and narration.
+    /// Every rule with durable evidence of an interrupted/unsettled
+    /// execution (issue #1630): `interrupted_rules` markers and `rule_runs`
+    /// records still reading `running`/`pending`.
+    ///
+    /// Deliberately excludes the live spawn-time `running` set: the local
+    /// scheduler adds a rule to `running` immediately before dispatching it,
+    /// and the executor's freshness gate must still see normal up-to-date
+    /// skipping for that live rule. Stale `running` entries are converted to
+    /// `interrupted_rules` at load (`take_stale_running_markers`); raw
+    /// read-only/restart surfaces that cannot know whether a process is live
+    /// use [`Self::stale_interrupted_rule_names`].
     pub fn interrupted_rule_names(&self) -> BTreeSet<String> {
-        let mut names = self.running.clone();
-        names.extend(self.interrupted_rules.iter().cloned());
+        let mut names = self.interrupted_rules.clone();
         for (rule, record) in &self.rule_runs {
             if matches!(record.status.as_deref(), Some("running") | Some("pending")) {
                 names.insert(rule.clone());
             }
         }
+        names
+    }
+
+    /// Unsettled-execution names for read-only/restart surfaces that do not
+    /// own a live executor (`status`, `wait`, `resume` before delegation,
+    /// dry-run previews): durable interrupted markers, non-terminal
+    /// `rule_runs` records, and persisted `running` entries (which such
+    /// surfaces must treat as stale from a dead run).
+    pub fn stale_interrupted_rule_names(&self) -> BTreeSet<String> {
+        let mut names = self.interrupted_rule_names();
+        names.extend(self.running.iter().cloned());
         names
     }
 
@@ -1959,8 +1986,7 @@ impl CheckpointState {
     pub fn mark_completed(&mut self, rule: &str, benchmark: BenchmarkRecord) {
         self.completed_rules.insert(rule.to_string());
         self.failed_rules.remove(rule);
-        self.running.remove(rule);
-        self.interrupted_rules.remove(rule);
+        self.clear_unsettled_markers(rule);
         self.benchmarks.insert(rule.to_string(), benchmark);
     }
 
@@ -2011,16 +2037,14 @@ impl CheckpointState {
     pub fn mark_completed_quiet(&mut self, rule: &str) {
         self.completed_rules.insert(rule.to_string());
         self.failed_rules.remove(rule);
-        self.running.remove(rule);
-        self.interrupted_rules.remove(rule);
+        self.clear_unsettled_markers(rule);
     }
 
     /// Mark a rule as failed.
     pub fn mark_failed(&mut self, rule: &str) {
         self.failed_rules.insert(rule.to_string());
         self.completed_rules.remove(rule);
-        self.running.remove(rule);
-        self.interrupted_rules.remove(rule);
+        self.clear_unsettled_markers(rule);
     }
 
     /// Persist execution detail for reporting (issue #83 WS2): the exit
@@ -2073,6 +2097,10 @@ impl CheckpointState {
                     self.resource_usage
                         .insert(record.rule.clone(), usage.clone());
                 }
+                // A skip is a terminal verdict (issue #1630): clear the
+                // in-flight mark and any durable interrupted marker so a
+                // skipped rule never resurfaces as running/interrupted.
+                self.clear_unsettled_markers(&record.rule);
             }
             // Only a TERMINAL attempt proves this invocation executed the
             // rule. The cluster path persists a `Running` placeholder at
@@ -2082,6 +2110,11 @@ impl CheckpointState {
             | crate::executor::JobStatus::Failed
             | crate::executor::JobStatus::Cancelled
             | crate::executor::JobStatus::TimedOut => {
+                // A terminal attempt clears the in-flight and interrupted
+                // markers (issue #1630) — every terminal verdict resolves the
+                // crash evidence, including abort-collateral cancellations
+                // recorded here without a mark_failed().
+                self.clear_unsettled_markers(&record.rule);
                 // Was this rule's recorded state preserved from an earlier
                 // invocation? `begin_execution_pass` marks every previously
                 // recorded rule; a terminal attempt of THIS invocation
@@ -2171,6 +2204,7 @@ impl CheckpointState {
             return false;
         }
         self.failed_rules.remove(rule);
+        self.clear_unsettled_markers(rule);
         if let Some(existing) = self.rule_runs.get(rule) {
             let command = existing.command.clone();
             let stderr_tail = existing.stderr_tail.clone();
@@ -2214,11 +2248,17 @@ impl CheckpointState {
     }
 
     /// Whether the rule's last recorded execution attempt ended without a
-    /// terminal verdict: either the scheduler-backed paths persisted a
-    /// `running`/`pending` record at submit time (issue #1083), or the rule
-    /// is still in the persisted spawn-time `running` set (issue #685), or
-    /// its `running` mark was cleared on load into the durable
+    /// terminal verdict: the scheduler-backed paths persist a
+    /// `running`/`pending` record at submit time (issue #1083), or a restart
+    /// converted a stale spawn-time `running` mark into the durable
     /// `interrupted_rules` marker (issue #1630).
+    ///
+    /// Deliberately excludes the live spawn-time `running` set: the local
+    /// scheduler marks a rule running immediately before dispatching it, and
+    /// the executor's freshness gate must still allow normal up-to-date
+    /// skipping for that live rule. Only the load-time conversion
+    /// (`take_stale_running_markers`) turns a *stale* running mark into
+    /// interruption evidence.
     ///
     /// A rule in this state may have written part of its declared outputs
     /// before the process died. Completion must therefore never be inferred
@@ -2226,8 +2266,7 @@ impl CheckpointState {
     /// its completed downstream). Terminal failures stay out — `failed` is an
     /// answer, just not a successful one, and `--resume-failed` governs those.
     pub fn was_interrupted(&self, rule: &str) -> bool {
-        self.running.contains(rule)
-            || self.interrupted_rules.contains(rule)
+        self.interrupted_rules.contains(rule)
             || matches!(
                 self.rule_runs.get(rule).and_then(|r| r.status.as_deref()),
                 Some("running") | Some("pending")
@@ -5788,12 +5827,19 @@ mod tests {
         assert!(!ck.was_interrupted("never_recorded"));
 
         // Issue #1630: the local scheduler persists only the spawn-time
-        // `running` set (no `rule_runs` record). A rule still in that set
-        // is interrupted evidence and must never be treated as completed.
+        // `running` set (no `rule_runs` record). That mark is *live* while
+        // the rule is being dispatched — it must not make the executor
+        // bypass normal up-to-date skipping. Raw stale reads still see it
+        // through the dedicated stale helper; loading converts it into
+        // durable interruption evidence.
         let mut local = CheckpointState::new();
         local.mark_running("local_crash");
-        assert!(local.was_interrupted("local_crash"));
-        assert!(local.interrupted_rule_names().contains("local_crash"));
+        assert!(
+            !local.was_interrupted("local_crash"),
+            "a live running mark must not be treated as interrupted"
+        );
+        assert!(!local.interrupted_rule_names().contains("local_crash"));
+        assert!(local.stale_interrupted_rule_names().contains("local_crash"));
 
         // Loading moves stale `running` marks into the durable interrupted
         // marker set: `running` stays honest (no live process), and the
@@ -5806,6 +5852,10 @@ mod tests {
         assert!(local.was_interrupted("local_crash"));
         assert_eq!(
             local.interrupted_rule_names(),
+            BTreeSet::from(["local_crash".to_string()])
+        );
+        assert_eq!(
+            local.stale_interrupted_rule_names(),
             BTreeSet::from(["local_crash".to_string()])
         );
 
@@ -5856,6 +5906,63 @@ mod tests {
         state.invalidate_reuse_records();
         assert!(!state.was_interrupted("b"));
         assert!(state.interrupted_rules.is_empty());
+    }
+
+    #[test]
+    fn terminal_record_run_clears_running_and_interrupted_markers() {
+        // Issue #1630 review: every terminal verdict — including Skipped and
+        // abort-collateral Cancelled records that bypass mark_completed/
+        // mark_failed — must clear both the live running mark and the durable
+        // interrupted marker. Non-terminal submit placeholders keep them.
+        let record = |rule: &str, status: crate::executor::JobStatus| JobRecord {
+            selected_backend: None,
+            resources: None,
+            rule: rule.to_string(),
+            status,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: None,
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: None,
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+            signal: None,
+        };
+        let mut ck = CheckpointState::new();
+        for status in [
+            crate::executor::JobStatus::Skipped,
+            crate::executor::JobStatus::Success,
+            crate::executor::JobStatus::Failed,
+            crate::executor::JobStatus::Cancelled,
+            crate::executor::JobStatus::TimedOut,
+        ] {
+            ck.mark_running("r");
+            ck.mark_interrupted("r");
+            ck.record_run(&record("r", status), &TailCapture::inline_only());
+            assert!(!ck.is_running("r"), "{status} must clear running");
+            assert!(
+                !ck.was_interrupted("r"),
+                "{status} must clear the interrupted marker"
+            );
+            assert!(ck.interrupted_rules.is_empty());
+        }
+
+        for status in [
+            crate::executor::JobStatus::Running,
+            crate::executor::JobStatus::Pending,
+        ] {
+            ck.mark_running("r");
+            ck.mark_interrupted("r");
+            ck.record_run(&record("r", status), &TailCapture::inline_only());
+            assert!(ck.is_running("r"), "{status} placeholder keeps running");
+            assert!(ck.was_interrupted("r"));
+            ck.clear_unsettled_markers("r");
+        }
     }
 
     #[test]

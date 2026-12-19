@@ -340,10 +340,12 @@ family ([`run`](run.md#json-output)).
 | `adopted` | Present when a cluster reconciliation ran: how many recorded scheduler jobs were adopted as completed (their declared outputs were verified first) |
 | `cancelled_jobs` | Present when a cluster reconciliation ran: how many recorded scheduler jobs `--abandon-jobs` cancelled before re-running |
 
-For a **local** checkpoint the non-`--json` path is unchanged: exit codes and
-output are byte-identical to prior releases, except that a checkpoint whose
-only state is a stale `running`/interrupted entry now resumes its rules
-instead of reporting `nothing_to_resume`. A cluster checkpoint that records
+For a **local** checkpoint the non-`--json` path keeps the historical exit
+codes and output format; the intentional behavior changes for a checkpoint
+whose only state is a stale `running`/interrupted entry are that it now
+resumes its rules instead of reporting `nothing_to_resume`, and stale marks
+for rules removed from the workflow or skipped by `when` are cleared rather
+than left as phantom running state. A cluster checkpoint that records
 scheduler jobs additionally narrates the re-attach (one line per reconciled
 job) and may wait for live jobs before the run loop starts — that narration is
 new, and a fail-closed reconciliation exits non-zero. A

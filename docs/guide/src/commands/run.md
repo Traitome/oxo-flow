@@ -1314,7 +1314,9 @@ trusting the partially-written outputs, so a killed job's half-finished
 outputs are not mistaken for finished work. Loading clears the stale
 `running` mark into a durable interrupted marker; the interrupted rule and
 its completed downstream closure are invalidated and forced to re-execute,
-and the marker is cleared when the rule reaches a terminal verdict. Rules
+and the marker is cleared when the rule reaches a terminal verdict. A stale
+marker for a rule removed from the workflow, or for a rule skipped by a
+`when` gate (and its pruned dependents), is cleared instead of re-run. Rules
 with no checkpoint entry at all keep their historical freshness semantics —
 output existence alone decides, as before. `status` reports the running or
 interrupted rules (see [status](status.md#running-and-interrupted-rules)).

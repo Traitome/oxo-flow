@@ -3293,10 +3293,13 @@ async fn force_rules_bypasses_freshness_skip() {
 }
 
 #[tokio::test]
-async fn running_only_checkpoint_bypasses_freshness_skip() {
-    // Issue #1630: the local scheduler persists only the spawn-time `running`
-    // set — a SIGKILL checkpoint has NO `rule_runs` entry. The partial output
-    // it left behind must never pass the freshness gate as completion.
+async fn stale_running_checkpoint_bypasses_freshness_skip_but_live_running_does_not() {
+    // Issue #1630 + review: the scheduler marks every dispatched rule in the
+    // live `running` set before the executor runs its freshness gate, so a
+    // live running mark must NOT bypass normal up-to-date skipping. A stale
+    // SIGKILL `running` mark is converted at load into `interrupted_rules`,
+    // and that durable marker (or a crash-leftover with no marker at all for
+    // the skip control) drives the real re-execution behavior.
     let dir = tempfile::tempdir().unwrap();
     tokio::fs::write(dir.path().join("in.txt"), b"input")
         .await
@@ -3319,11 +3322,41 @@ async fn running_only_checkpoint_bypasses_freshness_skip() {
     assert_eq!(record.status, JobStatus::Skipped);
     assert_eq!(record.skip_reason.as_deref(), Some("outputs up-to-date"));
 
-    // Running-only checkpoint (no rule_runs): the rule re-executes.
-    let mut crashed = CheckpointState::new();
-    crashed.mark_running("crashed");
-    assert!(crashed.rule_runs.is_empty());
-    let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(crashed));
+    // Live dispatch shape: scheduler_loop marks `running` right before the
+    // task executes. The up-to-date output must still skip normally and keep
+    // its old content (must-fix 1: the earlier bug re-ran every live rule).
+    let mut live = CheckpointState::new();
+    live.mark_running("crashed");
+    let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(live));
+    let executor = LocalExecutor::new(ExecutorConfig {
+        workdir: dir.path().to_path_buf(),
+        checkpoint: Some(checkpoint.clone()),
+        ..Default::default()
+    });
+    let record = executor.execute_rule(&rule, &HashMap::new()).await.unwrap();
+    assert_eq!(
+        record.status,
+        JobStatus::Skipped,
+        "a live running mark must not bypass the freshness gate"
+    );
+    assert_eq!(record.skip_reason.as_deref(), Some("outputs up-to-date"));
+    assert_eq!(
+        tokio::fs::read_to_string(dir.path().join("out.txt"))
+            .await
+            .unwrap()
+            .trim(),
+        "partial"
+    );
+
+    // Stale running mark converted at checkpoint load: the partial output
+    // from the dead run must never pass freshness, so the rule re-executes.
+    let mut flushed = CheckpointState::new();
+    flushed.mark_running("crashed");
+    assert_eq!(
+        flushed.take_stale_running_markers(),
+        vec!["crashed".to_string()]
+    );
+    let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(flushed));
     let executor = LocalExecutor::new(ExecutorConfig {
         workdir: dir.path().to_path_buf(),
         checkpoint: Some(checkpoint.clone()),
@@ -4270,9 +4303,11 @@ async fn when_false_verdict_clears_spawn_time_running_mark() {
     config.expand_wildcards().unwrap();
 
     // Mirror the spawn-time state: run.rs already persisted the running
-    // mark before the executor ever sees the rule.
+    // mark before the executor ever sees the rule; also seed the durable
+    // interrupted marker left by a previous crash/reconciliation.
     let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(CheckpointState {
         running: ["filter_cohort_S1".to_string()].into_iter().collect(),
+        interrupted_rules: ["filter_cohort_S1".to_string()].into_iter().collect(),
         ..CheckpointState::new()
     }));
     let executor = LocalExecutor::new(ExecutorConfig {
@@ -4301,8 +4336,61 @@ async fn when_false_verdict_clears_spawn_time_running_mark() {
         !ck.running.contains("filter_cohort_S1"),
         "terminal when-false skip must clear the spawn-time running mark"
     );
+    assert!(
+        ck.interrupted_rules.is_empty() && !ck.was_interrupted("filter_cohort_S1"),
+        "terminal when-false skip must clear the durable interrupted marker (issue #1630 review)"
+    );
     assert_eq!(ck.when_verdicts.get("filter_cohort_S1"), Some(&false));
 }
+#[tokio::test]
+async fn optional_inputs_missing_skip_clears_unsettled_markers() {
+    // Issue #1630 review: an optional rule skipped because its inputs are
+    // absent is a terminal verdict — both the live running mark and the
+    // durable interrupted marker must be cleared.
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::config::WorkflowConfig::parse(
+        r#"
+[workflow]
+name = "optional-skip"
+
+[[rules]]
+name = "opt"
+input = ["missing.txt"]
+output = ["out.txt"]
+optional = true
+shell = "cp {input[0]} {output[0]}"
+"#,
+    )
+    .unwrap();
+    let rule = config.get_rule("opt").unwrap();
+    let checkpoint = std::sync::Arc::new(tokio::sync::Mutex::new(CheckpointState {
+        running: ["opt".to_string()].into_iter().collect(),
+        interrupted_rules: ["opt".to_string()].into_iter().collect(),
+        ..CheckpointState::new()
+    }));
+    let executor = LocalExecutor::new(ExecutorConfig {
+        workdir: dir.path().to_path_buf(),
+        checkpoint: Some(checkpoint.clone()),
+        dry_run: false,
+        ..Default::default()
+    });
+    let record = executor.execute_rule(rule, &HashMap::new()).await.unwrap();
+    assert_eq!(record.status, JobStatus::Skipped);
+    assert_eq!(
+        record.skip_reason.as_deref(),
+        Some("optional inputs missing")
+    );
+    let ck = checkpoint.lock().await;
+    assert!(
+        !ck.is_running("opt"),
+        "optional-missing skip clears running"
+    );
+    assert!(
+        !ck.was_interrupted("opt") && ck.interrupted_rules.is_empty(),
+        "optional-missing skip clears the durable interrupted marker"
+    );
+}
+
 #[tokio::test]
 async fn meta_when_gate_runs_se_and_skips_pe_instances() {
     // methylseq-style endedness gate driven by the sample metadata table

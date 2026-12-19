@@ -15,6 +15,7 @@ pub(crate) async fn load_run_checkpoint(
     checkpoint_path: &Path,
     workflow_abs: &Path,
     dag: &WorkflowDag,
+    order: &[String],
     sample_discovery: Option<&SamplePatternDiscovery>,
     workdir: &Path,
     run_log: &SharedRunLog,
@@ -66,14 +67,23 @@ pub(crate) async fn load_run_checkpoint(
         CheckpointLoadMode::Execute,
         Some(run_log),
     )?;
-    if !stale_running.is_empty() {
+    // Only narrate stale marks for rules in this invocation's execution
+    // order: markers for rules removed from the workflow, pruned by `when`,
+    // or outside a `--target` subset will not re-run right now (removed /
+    // when-pruned markers are cleared during reconciliation).
+    let known_stale: Vec<String> = stale_running
+        .iter()
+        .filter(|rule| order.iter().any(|name| name == *rule))
+        .cloned()
+        .collect();
+    if !known_stale.is_empty() {
         diagnostic_narrate(
             format_args!(
                 "  {} checkpoint lists {} as running from a previous run \
                  ({}): they died with it and will re-run.",
                 "!".yellow(),
-                oxo_flow_core::plural(stale_running.len(), "rule", "rules"),
-                stale_running.join(", ")
+                oxo_flow_core::plural(known_stale.len(), "rule", "rules"),
+                known_stale.join(", ")
             ),
             Some(run_log),
         );
@@ -160,31 +170,107 @@ pub(crate) async fn reconcile_checkpoint(
         );
     }
 
-    // ── Issue #1630: interrupted rules invalidate their downstream ───────
+    // ── Issue #1630: prune removed rules, invalidate interrupted downstream ─
     // A rule whose previous invocation died while it was in flight (the
-    // persisted spawn-time `running` set / durable interrupted marker, or a
-    // non-terminal `rule_runs` record) may have left partial outputs. It
-    // must re-execute — never be skipped as up-to-date — and every completed
-    // downstream built from that stale output must re-execute with it.
+    // persisted spawn-time `running` set converted to a durable interrupted
+    // marker at load, or a non-terminal `rule_runs` record) may have left
+    // partial outputs. It must re-execute — never be skipped as up-to-date —
+    // and every completed downstream built from that stale output must
+    // re-execute with it. Markers for rules no longer present in the current
+    // expanded workflow are pruned first so they cannot linger forever as
+    // phantom running/interrupted state (issue #1630 review).
     // `force_rules` carries this closure past the executor freshness gate;
     // removing the completion records keeps the scheduler pre-skip and the
     // downstream cascade honest. The execution-pass save below persists it.
+    // Rules whose `when` gate is false (and their DAG dependents, which are
+    // pruned the same way) are terminal skips in this configuration: their
+    // stale interrupted markers must not outlive the skip (issue #1630
+    // review — static when-false rules never reach the executor's skip path).
+    let when_blocked: HashSet<String> = {
+        let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
+        let mut blocked: HashSet<String> =
+            crate::commands::run_preview::when_false_rules(config, &wildcard_values);
+        let mut frontier: Vec<String> = blocked.iter().cloned().collect();
+        while let Some(name) = frontier.pop() {
+            if let Ok(dependents) = dag.dependents(&name) {
+                for dependent in dependents {
+                    if blocked.insert(dependent.clone()) {
+                        frontier.push(dependent);
+                    }
+                }
+            }
+        }
+        blocked
+    };
     let interrupted_invalidated = {
         let mut ck = checkpoint.lock().await;
-        let interrupted: std::collections::BTreeSet<String> = ck.interrupted_rule_names();
-        if interrupted.is_empty() {
+        let known_rules: HashSet<String> = config.rules.iter().map(|r| r.name.clone()).collect();
+        let stale_names = ck.stale_interrupted_rule_names();
+        let removed: Vec<String> = stale_names
+            .iter()
+            .filter(|name| !known_rules.contains(*name))
+            .cloned()
+            .collect();
+        let skipped_by_gate: Vec<String> = stale_names
+            .iter()
+            .filter(|name| known_rules.contains(*name) && when_blocked.contains(*name))
+            .cloned()
+            .collect();
+        for name in removed.iter().chain(skipped_by_gate.iter()) {
+            ck.clear_unsettled_markers(name);
+        }
+        let interrupted: std::collections::BTreeSet<String> = ck
+            .interrupted_rule_names()
+            .into_iter()
+            .filter(|name| known_rules.contains(name) && !when_blocked.contains(name))
+            .collect();
+        if removed.is_empty() && skipped_by_gate.is_empty() && interrupted.is_empty() {
+            drop(ck);
             Vec::new()
         } else {
             let completed_before = ck.completed_rules.clone();
             let seeds: HashSet<String> = interrupted.iter().cloned().collect();
-            let invalidated =
-                crate::commands::run_preview::invalidate_with_downstream(&mut ck, dag, &seeds);
+            let invalidated = if seeds.is_empty() {
+                Vec::new()
+            } else {
+                crate::commands::run_preview::invalidate_with_downstream(&mut ck, dag, &seeds)
+            };
             let completed_removed: Vec<String> = invalidated
                 .iter()
                 .filter(|name| completed_before.contains(*name))
                 .cloned()
                 .collect();
             drop(ck);
+            if !removed.is_empty() {
+                diagnostic_narrate(
+                    format_args!(
+                        "  {} dropped {} for rule(s) no longer in the workflow: {}",
+                        "Note:".yellow(),
+                        oxo_flow_core::plural(
+                            removed.len(),
+                            "stale interrupted marker",
+                            "stale interrupted markers"
+                        ),
+                        removed.join(", ")
+                    ),
+                    Some(run_log),
+                );
+            }
+            if !skipped_by_gate.is_empty() {
+                diagnostic_narrate(
+                    format_args!(
+                        "  {} cleared {} for skipped rule(s): {}",
+                        "Note:".yellow(),
+                        oxo_flow_core::plural(
+                            skipped_by_gate.len(),
+                            "stale interrupted marker",
+                            "stale interrupted markers"
+                        ),
+                        skipped_by_gate.join(", ")
+                    ),
+                    Some(run_log),
+                );
+            }
             if !completed_removed.is_empty() {
                 diagnostic_narrate(
                     format_args!(

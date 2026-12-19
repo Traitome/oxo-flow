@@ -239,7 +239,7 @@ async fn resume_command_inner(
     // re-running the rules). Cluster jobs the re-attach just reconciled are
     // already out of this set, so what remains describes a local (or
     // unreconcilable) process.
-    let running_count = state.interrupted_rule_names().len();
+    let running_count = state.stale_interrupted_rule_names().len();
 
     // Remaining = the rules this resume will actually execute: everything
     // the checkpoint has not completed (failed rules are retried). The

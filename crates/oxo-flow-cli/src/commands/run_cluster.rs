@@ -840,7 +840,12 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
             ck.record_run(record, &output_tails);
             ck.mark_failed(&record.rule);
         }
-        // Skipped records carry no completion credit — nothing to persist.
+        // Skipped records carry no completion credit — nothing to persist
+        // beyond resolving any in-flight/interrupted markers (issue #1630
+        // review): a terminal skip must not leave the rule running forever.
+        JobStatus::Skipped | JobStatus::TimedOut => {
+            ck.clear_unsettled_markers(&record.rule);
+        }
         _ => {}
     }
     // The job's fate is now recorded, so its scheduler id is no longer

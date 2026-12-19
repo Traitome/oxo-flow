@@ -489,7 +489,11 @@ pub(crate) async fn execute_rule_task(
                         &rule_name,
                         record.skip_reason.as_deref().unwrap_or("skipped"),
                     );
-                    ck.clear_running(&rule_name);
+                    // Issue #1630 review: a terminal skip (when-false,
+                    // optional inputs missing, no shell/script) must clear
+                    // both the in-flight mark and the durable interrupted
+                    // marker, not only `running`.
+                    ck.clear_unsettled_markers(&rule_name);
                     ck.mark_dirty();
                 }
                 if record.skip_reason.as_deref() == Some("optional inputs missing") {

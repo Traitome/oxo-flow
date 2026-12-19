@@ -302,7 +302,8 @@ pub fn preview_run_plan(
     //    `run` applies when reconciling the checkpoint. Runs before config /
     //    manifest detection so those analyses observe the same
     //    post-invalidation completion set `run` does.
-    let interrupted_seeds: HashSet<String> = ck.interrupted_rule_names().into_iter().collect();
+    let interrupted_seeds: HashSet<String> =
+        ck.stale_interrupted_rule_names().into_iter().collect();
     let mut interrupted_invalidated: HashSet<String> = HashSet::new();
     if !interrupted_seeds.is_empty() {
         interrupted_invalidated = invalidate_with_downstream(&mut clone, dag, &interrupted_seeds)
@@ -433,7 +434,7 @@ pub fn preview_run_plan(
             // string wildcard values); a false condition dominates every
             // other consideration — even forced re-runs.
             RuleStatus::SkippedByWhen
-        } else if ck.was_interrupted(name) {
+        } else if ck.was_interrupted(name) || interrupted_seeds.contains(name) {
             // Issue #1083/#1630: a `running`/`pending` execution record, a
             // persisted spawn-time `running` marker, or its durable
             // `interrupted_rules` form means the rule's fate is unknown. A

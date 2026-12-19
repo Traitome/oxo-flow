@@ -51,7 +51,9 @@ pub(crate) fn prune_stale_completed_jobs(
     let stale: Vec<(String, ClusterJobRecord)> = checkpoint
         .unsettled_cluster_jobs()
         .filter(|(rule, _)| {
-            checkpoint.completed_rules.contains(*rule) && !checkpoint.was_interrupted(rule)
+            checkpoint.completed_rules.contains(*rule)
+                && !checkpoint.is_running(rule)
+                && !checkpoint.was_interrupted(rule)
         })
         .map(|(rule, job)| (rule.to_string(), job.clone()))
         .collect();
