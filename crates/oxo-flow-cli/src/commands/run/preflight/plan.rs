@@ -307,6 +307,87 @@ struct ManifestCandidate {
     manifest: Option<oxo_flow_core::executor::checkpoint::OutputManifest>,
 }
 
+/// A completed rule whose recorded output manifest failed strict verification
+/// (issue #1426/#1646), with the concrete failure evidence.
+pub(crate) struct ManifestVerificationFailure {
+    pub rule: String,
+    pub failure: oxo_flow_core::executor::checkpoint::ManifestFailure,
+}
+
+/// Candidate completed rules for strict output verification. Exemptions:
+/// tombstoned rules (outputs deleted by design), when-false rules (the gate
+/// is re-judged and dominates), and rules not in this run's execution set.
+fn manifest_candidates(
+    ck: &CheckpointState,
+    config: &WorkflowConfig,
+    order: &[String],
+    wildcard_values: &HashMap<String, String>,
+    tombstone_keep: &HashSet<String>,
+) -> Vec<ManifestCandidate> {
+    order
+        .iter()
+        .filter_map(|name| {
+            if !ck.completed_rules.contains(name) || tombstone_keep.contains(name) {
+                return None;
+            }
+            let rule = config.get_rule(name)?.clone();
+            if crate::commands::run_preview::when_condition_false(&rule, config, wildcard_values) {
+                return None;
+            }
+            let mut scope = wildcard_values.clone();
+            for (key, value) in config.instance_bindings(name) {
+                scope.insert(key, value);
+            }
+            Some(ManifestCandidate {
+                name: name.clone(),
+                rule,
+                scope,
+                manifest: ck.output_manifests.get(name).cloned(),
+            })
+        })
+        .collect()
+}
+
+/// Verify each candidate's recorded output manifest on the blocking pool and
+/// return every failure with its evidence (no logging, no mutation — shared
+/// by `run`'s invalidation gate and dry-run's read-only preview).
+async fn verify_manifest_candidates(
+    candidates: Vec<ManifestCandidate>,
+    workdir: &Path,
+) -> Vec<ManifestVerificationFailure> {
+    let mut failed = Vec::new();
+    for candidate in candidates {
+        if let Err(failure) = oxo_flow_core::executor::checkpoint::verify_output_manifest_async(
+            candidate.rule,
+            workdir.to_path_buf(),
+            candidate.scope,
+            candidate.manifest,
+        )
+        .await
+        {
+            failed.push(ManifestVerificationFailure {
+                rule: candidate.name,
+                failure,
+            });
+        }
+    }
+    failed
+}
+
+/// Read-only strict output verification over a checkpoint state (shared by
+/// `run` and `dry-run --verify-outputs`; never mutates checkpoint or disk).
+pub(crate) async fn verify_completed_output_manifests(
+    ck: &CheckpointState,
+    config: &WorkflowConfig,
+    order: &[String],
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    tombstone_keep: &HashSet<String>,
+) -> Vec<ManifestVerificationFailure> {
+    let candidates = manifest_candidates(ck, config, order, wildcard_values, tombstone_keep);
+    verify_manifest_candidates(candidates, workdir).await
+}
+
 /// Checkpoint-completed rules whose recorded output manifest does not verify
 /// (issue #1426).
 ///
@@ -325,53 +406,18 @@ async fn manifest_failure_seeds(
 ) -> Vec<String> {
     let candidates: Vec<ManifestCandidate> = {
         let ck = checkpoint.lock().await;
-        order
-            .iter()
-            .filter_map(|name| {
-                if !ck.completed_rules.contains(name) || tombstone_keep.contains(name) {
-                    return None;
-                }
-                let rule = config.get_rule(name)?.clone();
-                if crate::commands::run_preview::when_condition_false(
-                    &rule,
-                    config,
-                    wildcard_values,
-                ) {
-                    return None;
-                }
-                let mut scope = wildcard_values.clone();
-                for (key, value) in config.instance_bindings(name) {
-                    scope.insert(key, value);
-                }
-                Some(ManifestCandidate {
-                    name: name.clone(),
-                    rule,
-                    scope,
-                    manifest: ck.output_manifests.get(name).cloned(),
-                })
-            })
-            .collect()
+        manifest_candidates(&ck, config, order, wildcard_values, tombstone_keep)
     };
-    let mut failed = Vec::new();
-    for candidate in candidates {
-        if let Err(failure) = oxo_flow_core::executor::checkpoint::verify_output_manifest_async(
-            candidate.rule,
-            workdir.to_path_buf(),
-            candidate.scope,
-            candidate.manifest,
-        )
-        .await
-        {
-            tracing::warn!(
-                rule = %candidate.name,
-                path = failure.path().unwrap_or("<rule>"),
-                reason = %failure.describe(),
-                "strict output verification failed — re-executing the rule and its completed downstream"
-            );
-            failed.push(candidate.name);
-        }
+    let failures = verify_manifest_candidates(candidates, workdir).await;
+    for failure in &failures {
+        tracing::warn!(
+            rule = %failure.rule,
+            path = failure.failure.path().unwrap_or("<rule>"),
+            reason = %failure.failure.describe(),
+            "strict output verification failed — re-executing the rule and its completed downstream"
+        );
     }
-    failed
+    failures.into_iter().map(|failure| failure.rule).collect()
 }
 
 /// The progress bar plus the resolved timeout the execution paths consume.

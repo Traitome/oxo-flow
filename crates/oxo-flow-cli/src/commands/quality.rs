@@ -379,6 +379,11 @@ pub async fn validate_command(
             } else {
                 Vec::new()
             };
+            let optional_skipped = if !as_include {
+                collect_optional_skipped(&cfg, workflow_dir)
+            } else {
+                Vec::new()
+            };
             // Declared environment spec files for the candidate(s) in
             // contention are env inputs the executor needs before the first
             // rule runs (issues #848, #1649) — fail here with the same
@@ -468,6 +473,7 @@ pub async fn validate_command(
                                 "errors": [{"code": "DAG", "message": e.to_string()}],
                                 "warnings": warnings_json,
                                 "missing_inputs": [],
+                                "optional_skipped": optional_skipped_json(&optional_skipped),
                                 "metadata": metadata_findings_json(&metadata_report.findings),
                                 "metadata_digest": &cfg.metadata_digest,
                                 "environments": environments_json,
@@ -515,6 +521,7 @@ pub async fn validate_command(
                     "errors": errors_json,
                     "warnings": warnings_json,
                     "missing_inputs": missing_inputs,
+                    "optional_skipped": optional_skipped_json(&optional_skipped),
                     "metadata": metadata_findings_json(&metadata_report.findings),
                     "metadata_digest": &cfg.metadata_digest,
                     "environments": environments_json,
@@ -611,6 +618,19 @@ pub async fn validate_command(
                         eprintln!("    - {}", input);
                     }
                 }
+                if !optional_skipped.is_empty() {
+                    eprintln!(
+                        "\n  {} Optional rule(s) with missing inputs (skipped at execution):",
+                        "ℹ Note:".cyan()
+                    );
+                    for status in &optional_skipped {
+                        eprintln!(
+                            "    - {} (missing: {})",
+                            status.rule,
+                            status.missing.join(", ")
+                        );
+                    }
+                }
             }
 
             // Exit with error if validation failed. Returning Err (not
@@ -637,6 +657,7 @@ pub async fn validate_command(
                     "errors": [{"code": "PARSE", "message": e.to_string()}],
                     "warnings": [],
                     "missing_inputs": [],
+                    "optional_skipped": [],
                     "metadata": [],
                     "metadata_digest": serde_json::Value::Null,
                 });
@@ -1312,6 +1333,13 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         if cfg.scatter_fan_out_is_empty(rule) {
             continue;
         }
+        // Optional rules with absent inputs are skipped by the executor, not
+        // required missing sources (issue #1646): readiness already excludes
+        // them, and both validate --json and dry-run --json classify them
+        // under `optional_skipped` instead of `missing_inputs`.
+        if rule.optional.is_optional() {
+            continue;
+        }
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         let own_outputs = excluded_by_template
             .as_ref()
@@ -1376,6 +1404,41 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
     missing
 }
 
+/// Optional rules whose absent inputs make the executor skip them
+/// (`optional = true` / `optional = "any"`), classified with the shared
+/// core predicate on the same expanded config dry-run evaluates. Reported
+/// under `optional_skipped` in `validate --json` so the missing-input
+/// classification agrees with `dry-run --json`.
+fn collect_optional_skipped(
+    cfg: &WorkflowConfig,
+    workflow_dir: &std::path::Path,
+) -> Vec<oxo_flow_core::readiness::OptionalSkipStatus> {
+    let mut expanded = cfg.clone();
+    expanded.apply_defaults();
+    // Same conservative expansion as `collect_bound_wildcard_missing_inputs`:
+    // an unexpandable domain leaves the authored rules in place.
+    let scan = if expanded.expand_wildcards().is_ok() {
+        expanded
+    } else {
+        cfg.clone()
+    };
+    oxo_flow_core::readiness::optional_skip_statuses(&scan, workflow_dir)
+}
+
+fn optional_skipped_json(
+    statuses: &[oxo_flow_core::readiness::OptionalSkipStatus],
+) -> Vec<serde_json::Value> {
+    statuses
+        .iter()
+        .map(|status| {
+            serde_json::json!({
+                "rule": status.rule,
+                "missing": status.missing,
+            })
+        })
+        .collect()
+}
+
 /// Concrete input paths that stay missing after binding every wildcard
 /// against the declared sample domain and materializing every `expand_inputs`
 /// pattern.
@@ -1427,6 +1490,12 @@ fn collect_bound_wildcard_missing_inputs(
         |path: &str| oxo_flow_core::config::expand_config_vars_in_path(path, &scan_config.config);
     let mut unbound: Vec<String> = Vec::new();
     for rule in &scan_config.rules {
+        // Optional rules with absent/unbound inputs are classified under
+        // `optional_skipped` (or skipped at execution), never required
+        // missing_inputs — matching dry-run's readiness pass.
+        if rule.optional.is_optional() {
+            continue;
+        }
         let unbound_tokens = cfg.unbound_sample_domain_tokens_at_plan(rule);
         if unbound_tokens.is_empty() {
             continue;

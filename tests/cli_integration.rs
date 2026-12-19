@@ -1130,13 +1130,18 @@ fn cli_info_text_format_and_errors() {
 
 #[test]
 fn cli_dry_run_simple() {
+    // The gallery workflow declares raw FASTQ inputs that are not shipped in
+    // the repo; since issue #1646 dry-run refuses a missing required source
+    // exactly like `run`, while still rendering the plan.
     oxo_flow_cmd()
         .args([
             "dry-run",
             "examples/gallery/13_simple_variant_calling.oxoflow",
         ])
         .assert()
-        .success();
+        .failure()
+        .stderr(predicate::str::contains("plan is not runnable"))
+        .stderr(predicate::str::contains("required source input"));
 }
 
 #[test]
@@ -1147,7 +1152,9 @@ fn cli_dry_run_paired() {
             "examples/gallery/14_paired_experiment_control.oxoflow",
         ])
         .assert()
-        .success();
+        .failure()
+        .stderr(predicate::str::contains("plan is not runnable"))
+        .stderr(predicate::str::contains("required source input"));
 }
 
 #[test]
@@ -5067,11 +5074,14 @@ shell = "touch {{output[0]}}"
 
 #[test]
 fn cli_dry_run_shows_thread_and_env_info() {
+    // Missing gallery raw inputs make the plan non-runnable (issue #1646),
+    // but the rule listing still renders its thread/env metadata.
     oxo_flow_cmd()
         .args(["dry-run", "examples/gallery/07_wgs_germline.oxoflow"])
         .assert()
-        .success()
-        .stderr(predicate::str::contains("threads="));
+        .failure()
+        .stderr(predicate::str::contains("threads="))
+        .stderr(predicate::str::contains("plan is not runnable"));
 }
 
 // ─── Graph subcommand: additional formats ────────────────────────────────────
@@ -9377,12 +9387,17 @@ fn cli_dry_run_reports_sample_readiness() {
     fs::write(dir.path().join("data/S3_R1.fastq.gz"), b"x").unwrap();
 
     // Human output: aggregate counts + grouped waiting list with missing files.
+    // S3_R2 is a required source input with no producer, so the plan is not
+    // runnable (issue #1646) — the readiness report still renders.
     let out = oxo_flow_cmd()
         .args(["dry-run", wf.to_str().unwrap()])
         .current_dir(dir.path())
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(
+        !out.status.success(),
+        "missing required sample data must make dry-run non-zero"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("Sample readiness: 2/3 complete, 1 waiting"),
@@ -9392,6 +9407,10 @@ fn cli_dry_run_reports_sample_readiness() {
         stderr.contains("S3 (missing: data/S3_R2.fastq.gz)"),
         "waiting sample must list its missing files, got:\n{stderr}"
     );
+    assert!(
+        stderr.contains("plan is not runnable") && !stderr.contains("To execute:"),
+        "blocked plan must not suggest execution, got:\n{stderr}"
+    );
 
     // Machine output: samples block with ready names and per-sample missing.
     let out = oxo_flow_cmd()
@@ -9399,7 +9418,7 @@ fn cli_dry_run_reports_sample_readiness() {
         .current_dir(dir.path())
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(!out.status.success(), "JSON mode must exit non-zero too");
     let parsed: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("stdout must be pure JSON");
     let samples = &parsed["samples"];
@@ -9410,6 +9429,17 @@ fn cli_dry_run_reports_sample_readiness() {
     assert_eq!(
         samples["waiting"][0]["missing"],
         serde_json::json!(["data/S3_R2.fastq.gz"])
+    );
+    assert_eq!(parsed["runnable"], serde_json::json!(false));
+    assert_eq!(
+        parsed["missing_inputs"],
+        serde_json::json!(["data/S3_R2.fastq.gz"])
+    );
+    assert!(
+        parsed["blocked"].as_array().is_some_and(|blocked| blocked
+            .iter()
+            .any(|entry| entry["code"] == "MISSING_SOURCE")),
+        "expected MISSING_SOURCE blocker: {parsed}"
     );
 }
 

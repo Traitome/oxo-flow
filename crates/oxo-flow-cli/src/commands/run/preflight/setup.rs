@@ -624,7 +624,7 @@ pub(crate) async fn link_sources_and_gate(
     // is absent NOW the run can never succeed, so fail before scheduling
     // instead of exiting 0 with stale outputs. Generated intermediates are
     // excluded (they have producers and are owned by the manifest cascade).
-    let missing_sources = missing_source_findings(
+    let missing_sources = missing_source_records(
         config,
         dag,
         order,
@@ -634,17 +634,7 @@ pub(crate) async fn link_sources_and_gate(
     );
     if !missing_sources.is_empty() {
         json_summary.emit("failed", &RunCounts::default(), vec![]);
-        return Err(anyhow::anyhow!(
-            "workflow is missing {} required source input{} — no rule produces {}:\n  {}",
-            missing_sources.len(),
-            if missing_sources.len() == 1 { "" } else { "s" },
-            if missing_sources.len() == 1 {
-                "it"
-            } else {
-                "them"
-            },
-            missing_sources.join("\n  ")
-        ));
+        return Err(missing_source_error(&missing_sources));
     }
     emit_execution_event(oxo_flow_core::executor::ExecutionEvent::WorkflowStarted {
         workflow_name: config.workflow.name.clone(),

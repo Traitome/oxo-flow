@@ -66,6 +66,7 @@ oxo-flow validate pipeline.oxoflow
   "errors": [],
   "warnings": [],
   "missing_inputs": ["refs/genome.fa"],
+  "optional_skipped": [],
   "metadata": [],
   "metadata_digest": "sha256:4f2c…",
   "environments": [
@@ -119,6 +120,18 @@ plain paths (file simply absent on disk) with paths annotated with a
 trailing `(...)` reason, so consumers must not exact-match the strings
 or split on whitespace — match on the path prefix instead.
 
+Optional rules (`optional = true` / `optional = "any"`) whose inputs are
+absent are **not** required missing inputs — the executor skips them — and
+are classified separately under the additive `optional_skipped` array (the
+same classification `dry-run --json` reports, issue #1646):
+
+```json
+"optional_skipped": [{"rule": "optional_qc", "missing": ["inputs/extra.txt"]}]
+```
+
+`missing_inputs` therefore contains required-rule paths only, and
+`validate --json` and `dry-run --json` agree on both lists.
+
 ### Wildcard inputs with a declared sample domain
 
 When a sample domain **is** declared (`[[sample_groups]]`, `[[pairs]]`, or
@@ -137,8 +150,10 @@ concrete path that does not exist (and is not produced by another rule) in
 
 Exit stays 0 because missing inputs are warnings on the validate surface —
 the same contract as the literal-path case above. `dry-run --json` reports
-the identical list in its own `missing_inputs` field, so a CI gate can catch
-the unproducible input before `run` hard-fails on it.
+the identical required list in its own `missing_inputs` field (and the same
+`optional_skipped` classification), so a CI gate can catch the unproducible
+input before `run` — and now `dry-run` — hard-fail on it (exit non-zero for
+a missing required source input, with the same wording as `run`).
 
 "Produced by another rule" is decided by **fully expanding the workflow**
 through the same plan-time machinery `dry-run`/`run` use — sample groups,

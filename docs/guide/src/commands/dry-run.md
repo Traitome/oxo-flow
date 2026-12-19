@@ -47,6 +47,7 @@ are up to date is predicted as skipped, exactly as `run` would skip it.
 | `KEY=VALUE`… | — | Direct config overrides as trailing positionals (`KEY=VALUE`, `--KEY=VALUE`, `--KEY VALUE`) — the same forms `run` accepts; command flags must come before them |
 | `--rerun` | — | Preview `run --rerun`: every rule in the execution set is forced (`when`-false rules still skip) |
 | `--resume-failed` | — | Preview `run --resume-failed`: failed rules re-run, completed rules stay skipped |
+| `--verify-outputs` | — | Preview strict output verification (`run --verify-outputs` / `resume` default): verify recorded output manifests read-only for checkpoint-completed rules and report which rules (and their completed downstream) would re-execute. Never mutates the checkpoint or outputs. `--rerun` bypasses verification exactly as on `run` |
 | `--skip-ref-build` | — | Skip automatic reference/index building (assume pre-built) — the preview otherwise lists the builds the run would perform (missing output, newer source, or changed definition/source/config fingerprint) |
 | `--cache-dir <PATH>` | — | Directory for caching environment setup state — accepted for 1:1 run→dry-run transcription (the preview reads no env cache, so it is ignored). A misordered `--cache-dir` after overrides gets the same ordering hint as under `run` |
 | `--ai` | — | Enable AI-powered analysis of the workflow |
@@ -146,11 +147,19 @@ Rules are judged per sample:
   absent from `output`), and downstream `expand_inputs` consumers read
   them during the run, so they are not "missing".
 - Optional rules (`optional = true` / `optional = "any"`) do not block
-  readiness — the executor skips them when their inputs are absent. (In local
-  `run`, a required non-optional downstream blocked directly or transitively
-  by such a skip fails the run at execution time; the `run --profile` cluster
-  driver does not evaluate `optional_inputs_missing`. See
+  readiness — the executor skips them when their inputs are absent, and both
+  `validate --json` and `dry-run --json` classify such rules under
+  `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead of
+  `missing_inputs`. The preview plan marks the rule `[skip: optional inputs
+  missing]` so it matches execution. (In local `run`, a required
+  non-optional downstream blocked directly or transitively by such a skip
+  fails the run at execution time; the `run --profile` cluster driver does
+  not evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
+- Required rules are different: a required source input that no rule produces
+  and that is absent makes the plan **not runnable** (exit non-zero, issue
+  #1646) — the same refusal `run` reports before scheduling. See
+  [Runnability and refusal parity](#runnability-and-refusal-parity).
 - Missing files that belong to no specific sample (such as shared references
   whose path names no sample) are reported under `missing_global`. They do
   **not** change individual samples' ready/waiting counts — a sample can
@@ -174,9 +183,10 @@ Rules are judged per sample:
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command
-  exits 0 with the cohort report and an empty plan (`nothing_runnable: true`
-  in JSON), rather than failing wildcard expansion on the emptied sample
-  domain. `run --samples ready` then aborts with the waiting list.
+  exits 0 with the cohort report, an empty plan (`nothing_runnable: true`
+  and `runnable: false` in JSON), and no execution command suggestion,
+  rather than failing wildcard expansion on the emptied sample domain.
+  `run --samples ready` then aborts with the waiting list.
 
 With `--json` the same report is machine-readable:
 
@@ -215,6 +225,85 @@ may run on a different host or a later `--workdir`, and the run-time Hold
 reclaims intermediates before aborting. See
 [`[engine]` in the workflow format reference](../reference/workflow-format.md#engine-runtime-disk-pressure-guard)
 for the response ladder.
+
+## Runnability and Refusal Parity
+
+`dry-run` refuses the plans `run` rejects before scheduling instead of
+exiting 0 and recommending execution (issue #1646):
+
+- **E011 shell-safety blocks** — a rule that would execute whose rendered
+  shell (or `pre_exec`) is rejected by the same workdir-aware
+  `validate_shell_safety_in_workdir` gate `run` applies before spawning. The
+  diagnostic and remediation hint are the executor's own wording; a command
+  whose recursive deletion targets a path inside the workdir remains allowed
+  (and is not labelled blocked).
+- **Missing required source inputs** — a required input with no producer in
+  the DAG that is absent on disk, reported with `run`'s exact
+  `workflow is missing N required source input(s) — no rule produces …`
+  message and per-rule lines.
+
+When blocked, the plan still renders (so the broken rule and its command are
+visible), but `dry-run` exits non-zero **after** printing its (human or
+`--json`) plan document, and it does not print the `To execute: oxo-flow run
+…` suggestion (an explicit `plan is not runnable` line replaces it). Optional
+rules with absent inputs are not blockers; they are classified as
+`SkippedOptional` / `skip-optional-inputs` (`optional_skipped` in JSON) and
+the rest of the plan stays runnable.
+
+`--json` adds these top-level fields:
+
+```json
+"runnable": false,
+"blocked": [
+  {
+    "code": "E011",
+    "kind": "shell_safety",
+    "rule": "evil",
+    "source": "shell",
+    "message": "validation error: Shell command blocked: dangerous recursive deletion pattern detected in 'rm -rf /'",
+    "suggestion": "Recursive deletions must target paths inside the run workdir; remove dangerous shell constructs or use a script file instead"
+  },
+  {
+    "code": "MISSING_SOURCE",
+    "kind": "missing_source",
+    "rule": "consume",
+    "input": "data/raw.txt",
+    "message": "rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"
+  }
+],
+"optional_skipped": [{"rule": "optional_step", "missing": ["data/absent.txt"]}]
+```
+
+`runnable` is `true` only when `blocked` is empty and the existing
+`metadata` contract has no error findings and `env_manifest_issues` is empty
+(those pre-existing gates also exit non-zero after the document). `blocked`
+is empty on an executable plan; `optional_skipped` is shared verbatim with
+`validate --json`.
+
+## Strict Output Verification Preview
+
+`dry-run --verify-outputs` previews `run --verify-outputs` and `resume`'s
+default manifest verification (issue #1426/#1646). It verifies recorded
+output manifests for checkpoint-completed rules **read-only** with the same
+shared verifier `run` uses (no checkpoint write, no file mutation) and
+computes the same invalidation closure: a failed rule and its completed
+downstream are shown as `run` / `rerun` with their concrete failure reasons,
+mirroring `run`'s cascade. `--rerun` bypasses verification exactly as on
+`run`. The JSON document gains an additive `output_verification` object only
+when the flag is present:
+
+```json
+"output_verification": {
+  "enabled": true,
+  "failures": [
+    {"rule": "producer", "path": "a.txt",
+     "reason": "output 'a.txt' content hash does not match the manifest"}
+  ],
+  "invalidated": ["consumer", "producer"]
+}
+```
+
+An executable preview exits 0; `--json` stays one document per invocation.
 
 ## Checkpoint-Aware Rerun Preview
 
@@ -466,11 +555,20 @@ for CI scripts and tooling that today grep the colored text:
 "suggested_jobs": 2,
 "sample_groups": [{"name": "cohort", "samples": […]}],
 "pairs": [{"pair_id": "…", "experiment": "…", "control": "…"}],
-"missing_inputs": ["inputs/A.txt", "inputs/B.txt"]
+"missing_inputs": ["inputs/A.txt", "inputs/B.txt"],
+"runnable": false,
+"blocked": [{"code": "MISSING_SOURCE", "kind": "missing_source",
+  "rule": "trim", "input": "inputs/A.txt",
+  "message": "rule 'trim': input 'inputs/A.txt' does not exist and no rule produces it"}],
+"optional_skipped": [{"rule": "optional_qc", "missing": ["inputs/extra.txt"]}]
 ```
 
 `status` ∈ `run | skip | rerun` matches the stderr bracket prefix;
-`reason` carries the status text. `environment` names the backend the
+`reason` carries the status text. Optional rules whose inputs are absent use
+`skip` with reason `optional inputs missing` (machine tag
+`skip-optional-inputs`), and strict-verification failures use `run` with
+reason `strict output verification failed: …` (machine tag
+`run-output-verification-failed`). `environment` names the backend the
 resolver selects on this host for the rule's effective environment —
 following the author's `prefer` order, the operator preference
 (`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`), and host
@@ -494,7 +592,12 @@ rule with and therefore the same expansion the human listing shows.
 `missing_inputs` is the flattened, deduplicated
 list behind the `input ✗` lines and `Sample readiness:` section — the same
 field and semantics `validate --json` reports, so a CI gate sees the static
-unproducible inputs without parsing the human text. Directory inputs
+unproducible inputs without parsing the human text. Optional rules'
+missing inputs are classified separately under `optional_skipped` (same shape
+and contents as `validate --json`) and never appear in `missing_inputs`;
+`runnable` and `blocked` mirror the refusal gates described in
+[Runnability and refusal parity](#runnability-and-refusal-parity). Directory
+inputs
 produced by upstream rules are satisfied by any upstream declared output
 under the directory (the same directory matching the DAG uses; the consuming
 rule's own write-back outputs are excluded unless an upstream rule also
@@ -528,10 +631,12 @@ failures, including an unknown trailing `--flag` (the override parser's
 error is wrapped in the envelope). A `--json` placed after trailing
 override tokens is still recognized as the global flag for the envelope;
 the misplaced flag itself is reported with guidance. A failure detected
-**after** the plan document is printed (declared
-pixi manifests that do not exist) keeps the single-document contract: the
-plan is printed once and the command exits non-zero — no second document is
-emitted.
+**after** the plan document is printed (E011 shell-safety blocks, missing
+required source inputs, metadata contract errors, or declared pixi manifests
+that do not exist) keeps the single-document contract: the plan is printed
+once with `runnable: false` (and `blocked` findings for the first two) and
+the command exits non-zero — no second document is emitted. The suggested
+`To execute:` run command is printed only for executable plans.
 
 Pre-plan failures include the two shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined

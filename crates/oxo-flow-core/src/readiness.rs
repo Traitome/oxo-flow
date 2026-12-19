@@ -45,6 +45,52 @@ pub struct ReadinessReport {
     pub missing_global: Vec<String>,
 }
 
+/// An optional rule whose absent inputs make the executor skip it
+/// (`optional = true` / `optional = "any"`). Shared classification for
+/// `validate --json` and `dry-run --json` (`optional_skipped`), so optional
+/// missing inputs are never reported as required `missing_inputs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionalSkipStatus {
+    pub rule: String,
+    /// Missing concrete input paths (config-expanded, sorted, deduplicated).
+    pub missing: Vec<String>,
+}
+
+/// Classify every optional rule that will be skipped for missing inputs on
+/// an expanded config — the same predicate the executor evaluates before
+/// spawning (`optional_inputs_missing`). Rules whose `when` gate is false or
+/// whose scatter fans out to zero instances are not classified as optional
+/// skips (their own gates dominate).
+pub fn optional_skip_statuses(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+) -> Vec<OptionalSkipStatus> {
+    let wildcard_values = config_vars(config);
+    let mut statuses = Vec::new();
+    for rule in &config.rules {
+        if !rule.optional.is_optional() {
+            continue;
+        }
+        if config.when_condition_false(rule, &wildcard_values) {
+            continue;
+        }
+        if config.scatter_fan_out_is_empty(rule) {
+            continue;
+        }
+        let Some(missing) =
+            crate::executor::checkpoint::optional_missing_inputs(rule, base_dir, &wildcard_values)
+        else {
+            continue;
+        };
+        let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
+        statuses.push(OptionalSkipStatus {
+            rule: rule.name.clone(),
+            missing: unique.into_iter().collect(),
+        });
+    }
+    statuses
+}
+
 /// Concrete paths the workflow's rules declare as produced.
 ///
 /// The set is the expanded `output` list of every rule plus each rule's

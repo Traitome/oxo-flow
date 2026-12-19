@@ -377,7 +377,10 @@ pub(crate) fn compute_staleness_reasons(
             continue;
         }
         let (reason, detail) = match entry.status {
-            RuleStatus::Skipped | RuleStatus::SkippedByWhen | RuleStatus::SkippedFresh => {
+            RuleStatus::Skipped
+            | RuleStatus::SkippedByWhen
+            | RuleStatus::SkippedFresh
+            | RuleStatus::SkippedOptional => {
                 continue;
             }
             // After adoption a completed rule that survived classification
@@ -422,6 +425,9 @@ pub(crate) fn compute_staleness_reasons(
                 "interrupted".to_string(),
                 "interrupted mid-run — outputs may be partial and the rule will re-run".to_string(),
             ),
+            RuleStatus::OutputVerificationFailed { reason: ref why } => {
+                ("output verification failed".to_string(), why.clone())
+            }
         };
         reasons.insert(entry.name.clone(), (reason, detail));
     }

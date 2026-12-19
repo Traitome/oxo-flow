@@ -1970,6 +1970,9 @@ once per run; it is not gated on the file changing.
   directory), `[[references]]` outputs (built later in the same run),
   inputs discoverable through the workflow's `sample_pattern` directory,
   when-gated-off rules, zero-fan-out scatter rules, or `optional` rules.
+  `dry-run` applies the same gate read-only and refuses the same plan with
+  the same wording (exit non-zero, `runnable: false`, a `MISSING_SOURCE`
+  entry in `blocked`, and no suggested run command; issue #1646).
 
 ```console
 # a new file appears in data/ after the last run
@@ -2107,8 +2110,11 @@ default: a completed rule is reused only when its manifest verifies (every
 declared output present, size match, content-hash match). A failure
 re-executes the rule **and its completed downstream** with a warning naming
 the rule, path, and reason — a dependent whose own output is intact but was
-built from the damaged artifact must not stay skipped. Consequences worth
-knowing before a resume:
+built from the damaged artifact must not stay skipped. `dry-run
+--verify-outputs` previews this read-only, reporting the same failure
+evidence and rerun closure under `output_verification` (see
+[`dry-run`](dry-run.md#strict-output-verification-preview)). Consequences
+worth knowing before a resume:
 
 - **Legacy checkpoints** (no output manifest) re-run their completed rules
   once on the next `resume`; the fresh completions record manifests.
