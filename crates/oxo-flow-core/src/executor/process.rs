@@ -9874,6 +9874,19 @@ mod tests {
                 "R \"-f\" '/wf/scripts/my rw.R'",
             ),
             (
+                "R4.4 --file=scripts/real.R",
+                "R4.4 --file=/wf/scripts/real.R",
+            ),
+            ("R4.4 -f scripts/real.R", "R4.4 -f /wf/scripts/real.R"),
+            (
+                "R4.4 \"--file=scripts/rw.R\"",
+                "R4.4 \"--file=/wf/scripts/rw.R\"",
+            ),
+            (
+                "Rscript --file scripts/real.R",
+                "Rscript --file /wf/scripts/real.R",
+            ),
+            (
                 "ruby --dump insns scripts/x.rb",
                 "ruby --dump insns /wf/scripts/x.rb",
             ),
@@ -9921,8 +9934,22 @@ mod tests {
                 "julia --compiled-modules no scripts/gen.jl",
                 "julia --compiled-modules no /wf/scripts/gen.jl",
             ),
-            ("julia -O scripts/gen.jl", "julia -O /wf/scripts/gen.jl"),
-            ("julia -g scripts/gen.jl", "julia -g /wf/scripts/gen.jl"),
+            (
+                "julia --optimize scripts/gen.jl",
+                "julia --optimize /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --debug-info scripts/gen.jl",
+                "julia --debug-info /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --min-optlevel scripts/gen.jl",
+                "julia --min-optlevel /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --optimize=2 scripts/gen.jl",
+                "julia --optimize=2 /wf/scripts/gen.jl",
+            ),
             (
                 "julia -O 2 -g 1 scripts/gen.jl",
                 "julia -O 2 -g 1 /wf/scripts/gen.jl",
@@ -9956,6 +9983,18 @@ mod tests {
                 "julia --trace-dispatch trace.log /wf/scripts/gen.jl",
             ),
             (
+                "julia --code-coverage-mode all scripts/gen.jl",
+                "julia --code-coverage-mode all /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --permalloc-pkgimg yes scripts/gen.jl",
+                "julia --permalloc-pkgimg yes /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --bug-report always scripts/gen.jl",
+                "julia --bug-report always /wf/scripts/gen.jl",
+            ),
+            (
                 "/usr/bin/env -u FOO python scripts/x.py",
                 "/usr/bin/env -u FOO python /wf/scripts/x.py",
             ),
@@ -9978,6 +10017,8 @@ mod tests {
             "julia -m MyModule",
             "julia --module MyModule",
             "julia --module=MyModule",
+            "julia -O scripts/missing.jl",
+            "julia -g scripts/missing.jl",
             "env -S 'python3 -m pkg' scripts/missing.py",
             "env -S 'bash -c \"echo hi\"' scripts/x.py",
             "R --file=$DIR/real.R",
@@ -9987,7 +10028,6 @@ mod tests {
             "R \"-fscripts/rw.R\"",
             "Rscript -f scripts/missing.R",
             "Rscript --file=scripts/missing.R",
-            "Rscript --file scripts/missing.R",
             "Rscript -fscripts/missing.R",
         ];
         for declared in unchanged {

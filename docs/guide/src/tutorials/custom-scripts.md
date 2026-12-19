@@ -185,17 +185,20 @@ For these static checks, separate-value interpreter flags (`python -X utf8`,
 `bash -o pipefail`, `perl -I lib`, `julia --threads auto`,
 `ruby --dump insns`, `Rscript --encoding UTF-8`, `bash --rcfile file`,
 `env -u NAME`) are consumed, plain `R`'s `--file=FILE`/`-f FILE` names the
-script itself (`Rscript` supports neither form), Julia's `-O`/`-g` and
-`--project` are valid standalone (only `--project=DIR` or a numeric level
-`-O 0..3`/`-g 0..2` consumes a value), inline-code and module forms
-(`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `julia -m`/`--module`,
-`perl -e`/`-ne`) have no script file, and an `env -S` split string selecting
-inline code or a module (`'python3 -m pkg'`, `'bash -c ...'`) is a no-script
-form (a script embedded inside the split string itself is not checked). A
-path-qualified first token sharing an interpreter basename (`scripts/R`,
-`scripts/env`) is treated as a bare script path unless its path looks like an
-interpreter location (a `bin`/`shims` component or an `/opt` path). A
-shell-expanded token (`$PWD/…`,
+script itself (`Rscript` supports neither form, but its space-separated
+`--file FILE` leaves `FILE` as the positional script). Julia's `--project`,
+`--optimize`, `--debug-info`, and `--min-optlevel` take only attached values;
+standalone flags keep the next token as the script
+(`julia --project scripts/x.jl`), while short `-O`/`-g` require a level
+argument (`-O2`/`-O 2`, `-g1`/`-g 1`; `julia -O scripts/x.jl` consumes the
+path as the level). Inline-code and module forms (`bash -c`/`-lc`,
+`python -c`/`-Bc`/`-m`, `julia -m`/`--module`, `perl -e`/`-ne`) have no
+script file, and an `env -S` split string selecting inline code or a module
+(`'python3 -m pkg'`, `'bash -c ...'`) is a no-script form (a script embedded
+inside the split string itself is not checked). A path-qualified first token
+sharing an interpreter basename (`scripts/R`, `scripts/env`) is treated as a
+bare script path unless its path looks like an interpreter location (a
+`bin`/`shims` component or an `/opt` path). A shell-expanded token (`$PWD/…`,
 `~/…`, `$VAR`, backticks, an unquoted wildcard) and a form with no
 identifiable script file (`python -m module`) are left to the shell — no
 existence error, no content tag, no lock pin; a shell-quoted or escaped

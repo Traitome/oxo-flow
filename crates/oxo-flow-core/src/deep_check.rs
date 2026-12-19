@@ -513,18 +513,9 @@ impl InterpreterKind {
             Self::Shell => &['o', 'O'],
             Self::Ruby => &['I', 'r', 'C', 'E', 'F'],
             // Julia: -L load, -J sysimage, -t threads, -p procs,
-            // -C cpu target, -H home.
-            Self::Julia => &['L', 'J', 't', 'p', 'C', 'H'],
+            // -C cpu target, -H home, -O optimize level, -g debug-info level.
+            Self::Julia => &['L', 'J', 't', 'p', 'C', 'H', 'O', 'g'],
             Self::R | Self::Other => &[],
-        }
-    }
-
-    /// Short options whose value is optional and may be attached or a
-    /// following level token (`julia -O`, `julia -O2`, `julia -O 2`).
-    fn short_optional_value_chars(self) -> &'static [char] {
-        match self {
-            Self::Julia => &['O', 'g'],
-            _ => &[],
         }
     }
 
@@ -550,7 +541,14 @@ impl InterpreterKind {
     /// (`--project=DIR`; standalone `--project` keeps the next token).
     fn long_optional_value_flags(self) -> &'static [&'static str] {
         match self {
-            Self::Julia => &["--project", "--code-coverage", "--track-allocation"],
+            Self::Julia => &[
+                "--project",
+                "--optimize",
+                "--debug-info",
+                "--min-optlevel",
+                "--code-coverage",
+                "--track-allocation",
+            ],
             _ => &[],
         }
     }
@@ -589,8 +587,6 @@ impl InterpreterKind {
                 "--load",
                 "--procs",
                 "--gcthreads",
-                "--optimize",
-                "--debug-info",
                 "--compile",
                 "--inline",
                 "--polly",
@@ -598,6 +594,7 @@ impl InterpreterKind {
                 "--sysimage-native-code",
                 "--handle-signals",
                 "--task-metrics",
+                "--code-coverage-mode",
                 "--output-incremental",
                 "--trace-dispatch",
                 "--output-unopt-bc",
@@ -608,7 +605,8 @@ impl InterpreterKind {
                 "--output-ll",
                 "--heap-size-hint",
                 "--check-bounds",
-                "--min-optlevel",
+                "--permalloc-pkgimg",
+                "--bug-report",
                 "--machine-file",
                 "--trace-compile",
             ],
@@ -650,20 +648,15 @@ fn split_long_flag(word: &str) -> (&str, bool) {
     }
 }
 
-/// Whether an unattached optional-value short option may consume the next
-/// token as its level value (`julia -O 2`, `julia -g 1`).
-fn optional_short_accepts_value(ch: char, value: &str) -> bool {
-    match ch {
-        'O' => matches!(value, "0" | "1" | "2" | "3"),
-        'g' => matches!(value, "0" | "1" | "2"),
-        _ => false,
-    }
-}
-
-/// Plain `R` (not `Rscript`): only `R` accepts `--file=FILE` and `-f FILE`
-/// as the script argument; `Rscript` rejects those forms.
+/// Plain `R` (not `Rscript`), including a version-suffixed `R4.4`: only plain
+/// `R` accepts `--file=FILE` and `-f FILE` as the script argument; `Rscript`
+/// rejects those forms.
 fn is_plain_r(interpreter: &str) -> bool {
-    interpreter.rsplit('/').next().unwrap_or(interpreter) == "R"
+    let basename = interpreter.rsplit('/').next().unwrap_or(interpreter);
+    basename == "R"
+        || basename.strip_prefix('R').is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
 }
 
 /// Locate every interpreter invocation in `tokens` (the shared scanning model
@@ -878,34 +871,42 @@ fn scan_interpreter_invocation(tokens: &[ScriptToken], interp_idx: usize) -> Int
             if word.starts_with("--") && word.len() > 2 {
                 let (name, attached) = split_long_flag(word);
                 if kind == InterpreterKind::R && name == "--file" {
-                    if is_plain_r(&interpreter) && attached {
-                        let attached_value = word
-                            .split_once('=')
-                            .map(|(prefix, value)| (value.to_string(), format!("{prefix}=")));
-                        return r_file_scan(
-                            tokens,
-                            j,
-                            attached_value,
+                    if is_plain_r(&interpreter) {
+                        if attached {
+                            let attached_value = word
+                                .split_once('=')
+                                .map(|(prefix, value)| (value.to_string(), format!("{prefix}=")));
+                            return r_file_scan(
+                                tokens,
+                                j,
+                                attached_value,
+                                interpreter,
+                                interpreter_span,
+                            );
+                        }
+                        // `R --file FILE` is invalid: consume the value but
+                        // never treat it as the script file.
+                        let consumed = if j + 1 < tokens.len() { 2 } else { 1 };
+                        return InterpreterScan {
                             interpreter,
                             interpreter_span,
-                        );
+                            script: None,
+                            inline_or_module: false,
+                            next_index: j + consumed,
+                        };
                     }
-                    // `R --file FILE` and `Rscript --file...` are invalid
-                    // forms: consume the option value but never treat it as
-                    // the script file.
-                    let consumed = if attached {
-                        1
-                    } else if j + 1 < tokens.len() {
-                        2
-                    } else {
-                        1
-                    };
+                    if !attached {
+                        // Rscript warns about unknown --file and runs the next
+                        // token as the positional script, so check/anchor it.
+                        return r_file_scan(tokens, j, None, interpreter, interpreter_span);
+                    }
+                    // `Rscript --file=FILE` is unsupported; never a script.
                     return InterpreterScan {
                         interpreter,
                         interpreter_span,
                         script: None,
                         inline_or_module: false,
-                        next_index: j + consumed,
+                        next_index: j + 1,
                     };
                 }
                 if kind.long_code_flags().contains(&name) {
@@ -984,16 +985,6 @@ fn scan_interpreter_invocation(tokens: &[ScriptToken], interp_idx: usize) -> Int
                     }
                     if kind.short_value_chars().contains(&ch) {
                         if idx + 1 == chars.len() {
-                            skip_next = true;
-                        }
-                        break;
-                    }
-                    if kind.short_optional_value_chars().contains(&ch) {
-                        if idx + 1 == chars.len()
-                            && tokens
-                                .get(j + 1)
-                                .is_some_and(|next| optional_short_accepts_value(ch, &next.value))
-                        {
                             skip_next = true;
                         }
                         break;
@@ -2077,8 +2068,32 @@ mod tests {
                 "julia",
                 "scripts/gen.jl",
             ),
-            ("julia -O scripts/gen.jl", "julia", "scripts/gen.jl"),
-            ("julia -g scripts/gen.jl", "julia", "scripts/gen.jl"),
+            ("julia --optimize scripts/gen.jl", "julia", "scripts/gen.jl"),
+            (
+                "julia --debug-info scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --min-optlevel scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --optimize=2 scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --debug-info=1 scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --min-optlevel=0 scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
             ("julia -O2 -g1 scripts/gen.jl", "julia", "scripts/gen.jl"),
             ("julia -O 2 scripts/gen.jl", "julia", "scripts/gen.jl"),
             ("julia -g 1 scripts/gen.jl", "julia", "scripts/gen.jl"),
@@ -2140,6 +2155,21 @@ mod tests {
                 "scripts/gen.jl",
             ),
             (
+                "julia --code-coverage-mode all scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --permalloc-pkgimg yes scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
+                "julia --bug-report always scripts/gen.jl",
+                "julia",
+                "scripts/gen.jl",
+            ),
+            (
                 "/usr/bin/env -u FOO python scripts/x.py",
                 "python",
                 "scripts/x.py",
@@ -2180,15 +2210,21 @@ mod tests {
         assert!(script_target("R --file=$DIR/real.R").is_none());
         assert!(script_target("R -f $DIR/real.R").is_none());
 
-        // Invalid R/Rscript forms never name a script file: R --file FILE
-        // and attached -fFILE are invalid, and Rscript supports neither
-        // --file nor -f at all.
+        // Version-suffixed plain R (`R4.4`) behaves like R, not Rscript.
+        let r44 = script_target("R4.4 --file=scripts/real.R").expect("R4.4 --file= path");
+        assert_eq!(r44.interpreter.as_deref(), Some("R4.4"));
+        assert_eq!(r44.path, "scripts/real.R");
+        let r44_f = script_target("R4.4 -f scripts/real.R").expect("R4.4 -f path");
+        assert_eq!(r44_f.interpreter.as_deref(), Some("R4.4"));
+        assert_eq!(r44_f.path, "scripts/real.R");
+
+        // Invalid R/Rscript forms: R --file FILE and attached -fFILE, and
+        // Rscript -f/-fFILE/--file=FILE, never name a script file.
         for invalid in [
             "R --file scripts/missing.R",
             "R -fscripts/missing.R",
             "Rscript -f scripts/missing.R",
             "Rscript --file=scripts/missing.R",
-            "Rscript --file scripts/missing.R",
             "Rscript -fscripts/missing.R",
         ] {
             assert!(
@@ -2196,10 +2232,19 @@ mod tests {
                 "{invalid:?} must not resolve a script file"
             );
         }
+        // Rscript --file FILE warns and runs FILE as the positional script.
+        let rscript_sep =
+            script_target("Rscript --file scripts/missing.R").expect("Rscript --file FILE");
+        assert_eq!(rscript_sep.interpreter.as_deref(), Some("Rscript"));
+        assert_eq!(rscript_sep.path, "scripts/missing.R");
         let rscript_pos =
             script_target("Rscript --vanilla scripts/x.R").expect("Rscript positional script");
         assert_eq!(rscript_pos.interpreter.as_deref(), Some("Rscript"));
         assert_eq!(rscript_pos.path, "scripts/x.R");
+        // Julia -O/-g require a level argument: a script placed where the
+        // level belongs is the invalid option value, not a script file.
+        assert!(script_target("julia -O scripts/missing.jl").is_none());
+        assert!(script_target("julia -g scripts/missing.jl").is_none());
 
         // An `env -S` split-string token with flags still identifies its
         // script argument; only the override span is constrained.
@@ -2335,7 +2380,19 @@ mod tests {
             vec!["scripts/gen.jl".to_string()]
         );
         assert_eq!(
-            interpreter_script_candidates("julia -O scripts/gen.jl"),
+            interpreter_script_candidates("julia -O2 scripts/gen.jl"),
+            vec!["scripts/gen.jl".to_string()]
+        );
+        assert_eq!(
+            interpreter_script_candidates("julia -O 2 scripts/gen.jl"),
+            vec!["scripts/gen.jl".to_string()]
+        );
+        assert!(
+            interpreter_script_candidates("julia -O scripts/missing.jl").is_empty(),
+            "short -O requires a level argument"
+        );
+        assert_eq!(
+            interpreter_script_candidates("julia --optimize scripts/gen.jl"),
             vec!["scripts/gen.jl".to_string()]
         );
         assert_eq!(
@@ -2350,13 +2407,21 @@ mod tests {
             interpreter_script_candidates("R --file scripts/missing.R").is_empty(),
             "invalid R --file FILE form is not a script"
         );
+        assert_eq!(
+            interpreter_script_candidates("R4.4 --file=scripts/real.R"),
+            vec!["scripts/real.R".to_string()]
+        );
         assert!(
             interpreter_script_candidates("Rscript -f scripts/missing.R").is_empty(),
             "Rscript does not support -f FILE"
         );
         assert!(
             interpreter_script_candidates("Rscript --file=scripts/missing.R").is_empty(),
-            "Rscript does not support --file"
+            "Rscript does not support --file=FILE"
+        );
+        assert_eq!(
+            interpreter_script_candidates("Rscript --file scripts/x.R"),
+            vec!["scripts/x.R".to_string()]
         );
         assert_eq!(
             interpreter_script_candidates("/usr/bin/env -S 'python3 -u' scripts/x.py"),

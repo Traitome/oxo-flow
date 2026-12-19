@@ -304,8 +304,10 @@ path-qualified and version-suffixed interpreter names such as
 relative to the workflow directory after `{config.*}` expansion. Separate-value
 interpreter flags (`python -X utf8`, `julia --threads auto`,
 `ruby --dump insns`, `env -u NAME`) are consumed with their values, plain `R`'s
-`--file=FILE`/`-f FILE` names the script itself (`Rscript` supports neither), inline-code/module forms
-(`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) have no script
+`--file=FILE`/`-f FILE` names the script itself (`Rscript` supports neither,
+though `Rscript --file FILE` leaves `FILE` as the positional script),
+inline-code/module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`,
+`perl -e`/`-ne`) have no script
 file, and a path-qualified first token sharing an interpreter basename
 (`scripts/R`, `scripts/env`) is a bare script path unless its path looks like
 an interpreter location (a `bin`/`shims` component or an `/opt` path). A
