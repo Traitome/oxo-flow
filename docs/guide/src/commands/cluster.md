@@ -564,9 +564,12 @@ at dispatch is recorded `Skipped` without submitting a scheduler job, and its
 dependents still run. An evaluator fault (a panicked condition task) is recorded
 `Failed` with exit code `-1` and no `when` verdict, and its dependents stay
 blocked; an interrupted evaluation is recorded `Cancelled` — neither is ever
-treated as a false-condition skip. The re-check reads the run workdir on the
-submit host, so produced files consulted by a gate must be visible there (the
-shared filesystem the compute nodes write to).
+treated as a false-condition skip. A required gate failure or cancellation
+follows the normal required-failure fail-fast contract (`--keep-going` opts
+out): dispatch halts, in-flight jobs are cancelled, and the run reports a
+failure; a cancelled rule counts as failed rather than skipped. The re-check
+reads the run workdir on the submit host, so produced files consulted by a gate
+must be visible there (the shared filesystem the compute nodes write to).
 
 The run's scratch directory (`[engine] tmp_dir` / `OXO_FLOW_TMPDIR`) travels onto the cluster too: every submitted job script exports
 `TMPDIR`/`TMP`/`TEMP` to the resolved directory before the rule's command

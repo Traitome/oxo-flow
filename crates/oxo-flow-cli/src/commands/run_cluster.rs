@@ -781,18 +781,23 @@ fn is_when_gate_skip(record: &JobRecord) -> bool {
             == Some(oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE)
 }
 
-/// Whether the checkpoint records `rule` as skipped by a false `when` gate
-/// (a recorded false verdict or its runtime-false skip attempt marker).
+/// Whether the checkpoint records `rule` as skipped by a false `when` gate.
 ///
-/// Shared by the `SkippedFresh` warning filter (a rerun of a workflow with
-/// mutually exclusive runtime-gated twins must not warn forever about the
-/// unselected twin, whose shared output exists from the selected twin's run —
-/// issue #1627 review SHOULD-FIX 5) and the cost-budget pending list (a
-/// when-skipped rule is terminal, not stranded work — SHOULD-FIX 4).
+/// A recorded true verdict wins over a stale runtime-false skip-attempt marker
+/// (issue #1627 review SHOULD-FIX 4): when a gate flips true, config-impact
+/// replay writes `when_verdicts = true` while `skipped_attempts` can still
+/// carry the earlier marker until the rule executes — honoring the marker
+/// would misclassify the pending rule in cost-budget accounting, the
+/// `SkippedFresh` warning filter, and terminal-hook counters.
 fn when_gate_skipped_rule(ck: &CheckpointState, rule: &str) -> bool {
-    ck.when_verdicts.get(rule) == Some(&false)
-        || ck.skipped_attempts.get(rule).map(String::as_str)
-            == Some(oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE)
+    match ck.when_verdicts.get(rule) {
+        Some(true) => false,
+        Some(false) => true,
+        None => {
+            ck.skipped_attempts.get(rule).map(String::as_str)
+                == Some(oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE)
+        }
+    }
 }
 
 /// Batched durable flushes for runtime when-false skip records (issue #1627
@@ -833,6 +838,11 @@ impl WhenSkipSaveBatch {
 /// Apply the when-false skip bookkeeping in memory. Returns whether any
 /// checkpoint field actually changed, so an idempotent re-fold (the post-run
 /// loop after the settle hook) does not pay a second save.
+///
+/// Mirrors the local executor's terminal skip reconciliation (issue #1630):
+/// `resolve_unsettled_skip` clears the transient `running`/`interrupted_rules`
+/// markers, rewrites a nonterminal `rule_runs` record to `skipped`, and keeps
+/// the durable `rerun_required` veto when the rule had unsettled evidence.
 async fn fold_when_gate_skip_in_memory(args: &ClusterRunArgs<'_>, record: &JobRecord) -> bool {
     let mut ck = args.checkpoint.lock().await;
     let rule = record.rule.clone();
@@ -844,9 +854,6 @@ async fn fold_when_gate_skip_in_memory(args: &ClusterRunArgs<'_>, record: &JobRe
     if ck.failed_rules.remove(&rule) {
         changed = true;
     }
-    if ck.running.remove(&rule) {
-        changed = true;
-    }
     if ck.skipped_attempts.get(&rule).map(String::as_str) != Some(reason) {
         ck.record_skipped_attempt(&rule, reason);
         changed = true;
@@ -854,6 +861,19 @@ async fn fold_when_gate_skip_in_memory(args: &ClusterRunArgs<'_>, record: &JobRe
     if ck.cluster_jobs.remove(&rule).is_some() {
         changed = true;
     }
+    // `resolve_unsettled_skip` mutates `running`, `interrupted_rules`, a
+    // nonterminal `rule_runs.status`/`skip_reason`, and may insert
+    // `rerun_required`. Any of the first three pre-states means a change;
+    // `rerun_required` alone is reinserted unchanged.
+    let had_running = ck.running.contains(&rule);
+    let had_interrupted = ck.interrupted_rules.contains(&rule);
+    let had_nonterminal_run = ck
+        .rule_runs
+        .get(&rule)
+        .and_then(|rec| rec.status.as_deref())
+        .is_some_and(|status| matches!(status, "running" | "pending"));
+    ck.resolve_unsettled_skip(&rule, reason);
+    changed |= had_running || had_interrupted || had_nonterminal_run;
     changed
 }
 
@@ -1024,10 +1044,10 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
             ck.record_run(record, &output_tails);
             ck.mark_failed(&record.rule);
         }
-        // A signal-interrupted job arrives as Failed (handled above) — the
-        // driver only ever produces Cancelled records from the scheduler
-        // itself reporting a cancelled job, which counts as neither success
-        // nor failure but must still persist to the checkpoint.
+        // A signal-interrupted job arrives as Failed (handled above). A
+        // Cancelled record (scheduler-reported cancel or gate-evaluation
+        // abort) is persisted as failed to match the local task accounting
+        // and the summary's failure classification (issue #1627 review).
         JobStatus::Cancelled => {
             ck.record_run(record, &output_tails);
             ck.mark_failed(&record.rule);
@@ -1175,7 +1195,14 @@ async fn run_settle_rule_hook(
 fn count_outcome(config: &WorkflowConfig, record: &JobRecord, summary: &mut ClusterRunSummary) {
     match record.status {
         JobStatus::Success => summary.succeeded += 1,
-        JobStatus::Failed => {
+        // Cancelled is a failure classification, matching the local task
+        // accounting (task.rs treats every non-Success/non-Skipped executor
+        // record — Failed, TimedOut, Cancelled — as a failure of its rule) and
+        // matching fold_record's `mark_failed` for checkpoint consistency
+        // (issue #1627 review SHOULD-FIX 3). Without this a required cancelled
+        // gate exited 0 / fired on_complete while the checkpoint said failed.
+        // A signal-interrupted job arrives as Failed, handled here too.
+        JobStatus::Failed | JobStatus::Cancelled => {
             // A failed `required = false` rule is recorded and reported but
             // does not fail the run (issue #99 B2, cluster path) — the same
             // contract as the local loop.
@@ -1186,11 +1213,6 @@ fn count_outcome(config: &WorkflowConfig, record: &JobRecord, summary: &mut Clus
                 summary.non_required_failed += 1;
             }
         }
-        // A signal-interrupted job arrives as Failed (handled above) — the
-        // driver only ever produces Cancelled records from the scheduler
-        // itself reporting a cancelled job, which counts as neither success
-        // nor failure but must still persist to the checkpoint.
-        JobStatus::Cancelled => summary.skipped += 1,
         _ => summary.skipped += 1,
     }
 }
@@ -2539,6 +2561,7 @@ pub(crate) async fn run_on_cluster(
                 eprintln!("{} {}", "Cost budget:".red().bold(), e);
                 summary.cost_budget = Some(detail);
                 summary.cost_halt = true;
+                flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
                 warn_if_nothing_recorded(&args).await;
                 terminal_hook_from_checkpoint(&args).await;
                 return Ok(summary);
@@ -2558,6 +2581,7 @@ pub(crate) async fn run_on_cluster(
             // come from the checkpoint (the records were dropped with the
             // error), and at least one failure is forced so `on_error` is
             // selected even when the driver failed before any rule settled.
+            flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
             terminal_hook_from_checkpoint(&args).await;
             return Err(anyhow::anyhow!("cluster execution failed: {e}"));
         }
@@ -2628,6 +2652,13 @@ pub(crate) async fn run_on_cluster(
 
     for record in &records {
         record_outcome(&args, record, &mut summary).await;
+        if is_when_gate_skip(record) {
+            // Retry any runtime when-skip flush that failed just after the
+            // driver returned (issue #1627 review NIT): the owed count is
+            // kept until a save succeeds, and the post-run fold of these
+            // records is a changed-state no-op.
+            flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
+        }
         if from_interrupt {
             // Interrupted records never passed the driver's `on_settle`, so
             // their rule-level terminal hook still has to fire (review
@@ -2637,6 +2668,7 @@ pub(crate) async fn run_on_cluster(
             run_settle_rule_hook(&args, &hook_rules, &pre_exec_token, record).await;
         }
     }
+    flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
 
     if !summary.failures.is_empty() {
         eprintln!("\n{}", "Failed rules:".bold().red());
@@ -2670,9 +2702,8 @@ pub(crate) async fn run_on_cluster(
     // Workflow-level terminal hooks (issue #1599): fire `on_complete` /
     // `on_error` once the run reached its terminal outcome. The local path
     // selects between the two from its failure count; mirror that here,
-    // with one deliberate difference for an interrupted run: the scheduler's
-    // Cancelled records count as skipped, so a pure interrupt would leave
-    // `failed == 0` and fire `on_complete` for a run the caller treats as
+    // with one deliberate difference for an interrupted run: a required =
+    // false interrupt leaves `failed == 0` yet the caller treats the run as
     // failed (`interrupt_exit_code`). Force at least one failure so an
     // interrupted run fires `on_error`.
     let hook_failed = if summary.interrupt_exit_code.is_some() {
@@ -4199,11 +4230,13 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             }
         }
 
-        /// Fold one record through the real [`fold_record`] path.
-        async fn fold(&self, provenance: &ClusterProvenance, record: &JobRecord) {
-            let sensitive_keys = std::collections::HashSet::new();
-            let force_rules = std::collections::HashSet::new();
-            let args = ClusterRunArgs {
+        fn args<'a>(
+            &'a self,
+            provenance: &'a ClusterProvenance,
+            sensitive_keys: &'a std::collections::HashSet<String>,
+            force_rules: &'a std::collections::HashSet<String>,
+        ) -> ClusterRunArgs<'a> {
+            ClusterRunArgs {
                 config: &self.config,
                 dag: &self.dag,
                 order: &self.order,
@@ -4214,9 +4247,9 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 skip_ref_build: true,
                 wildcard_values: &self.wildcard_values,
                 profile_name: "test-profile",
-                sensitive_keys: &sensitive_keys,
+                sensitive_keys,
                 sensitive_values: &[],
-                force_rules: &force_rules,
+                force_rules,
                 max_submitted: None,
                 rerun: false,
                 resume_failed: false,
@@ -4231,7 +4264,14 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
                 discovered: std::sync::Arc::new(std::sync::Mutex::new(
                     std::collections::HashSet::new(),
                 )),
-            };
+            }
+        }
+
+        /// Fold one record through the real [`fold_record`] path.
+        async fn fold(&self, provenance: &ClusterProvenance, record: &JobRecord) {
+            let sensitive_keys = std::collections::HashSet::new();
+            let force_rules = std::collections::HashSet::new();
+            let args = self.args(provenance, &sensitive_keys, &force_rules);
             fold_record(&args, record).await;
         }
 
@@ -4534,6 +4574,83 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         );
     }
 
+    /// Regression (issue #1627 review MUST-FIX 1): the runtime-false skip
+    /// path must run the #1630 `resolve_unsettled_skip` reconciliation —
+    /// clearing `running`/`interrupted_rules`, rewriting a nonterminal
+    /// `rule_runs` record, and retaining the `rerun_required` veto — and the
+    /// changed-state check must count those fields so the fold persists them.
+    #[tokio::test]
+    async fn when_gate_skip_resolves_unsettled_skip_state() {
+        let f = FoldFixture::new(
+            "[workflow]\nname = \"gate\"\n[config]\nrun_x = false\n\
+             [[rules]]\nname = \"off\"\nwhen = \"config.run_x\"\n\
+             output = [\"off.txt\"]\nshell = \"true\"\n",
+        );
+        let prov = ClusterProvenance::new(false);
+        let now = chrono::Utc::now();
+        let record = JobRecord {
+            selected_backend: None,
+            resources: None,
+            rule: "off".to_string(),
+            status: JobStatus::Skipped,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: Some(now),
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: Some(
+                oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE.to_string(),
+            ),
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+            signal: None,
+        };
+        {
+            let mut ck = f.checkpoint.lock().await;
+            // Pre-seed the verdict/attempt so the ONLY changes this fold can
+            // make are the unsettled-skip fields; a changed-state check that
+            // ignored them would skip the save.
+            ck.when_verdicts.insert("off".to_string(), false);
+            ck.record_skipped_attempt(
+                "off",
+                oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE,
+            );
+            ck.running.insert("off".to_string());
+            ck.interrupted_rules.insert("off".to_string());
+            ck.rule_runs.insert(
+                "off".to_string(),
+                RuleRunRecord {
+                    status: Some("running".to_string()),
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(!f.checkpoint_path.exists());
+        f.fold(&prov, &record).await;
+        assert!(
+            f.checkpoint_path.exists(),
+            "resolve_unsettled_skip mutations must count as a change and persist"
+        );
+        let ck = f.checkpoint.lock().await;
+        assert!(!ck.running.contains("off"));
+        assert!(!ck.interrupted_rules.contains("off"));
+        let run = ck.rule_runs.get("off").expect("rule_runs entry kept");
+        assert_eq!(run.status.as_deref(), Some("skipped"));
+        assert_eq!(
+            run.skip_reason.as_deref(),
+            Some(oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE)
+        );
+        assert!(
+            ck.rerun_required.contains("off"),
+            "unsettled evidence must retain the rerun veto"
+        );
+        assert_eq!(ck.when_verdicts.get("off"), Some(&false));
+    }
+
     /// Regression (issue #1627 review SHOULD-FIX 3): the runtime when-skip
     /// save debounce flushes on the K-record or T-window threshold.
     #[test]
@@ -4547,6 +4664,70 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         assert!(!batch.note_skip(), "the counter resets after a flush");
         batch.last_flush = std::time::Instant::now() - super::WHEN_SKIP_FLUSH_T;
         assert!(batch.note_skip(), "the time window also triggers a flush");
+    }
+
+    /// Regression (issue #1627 review NIT): a failed post-driver skip flush
+    /// keeps its owed count and persists on retry once the checkpoint path is
+    /// writable again.
+    #[tokio::test]
+    async fn when_skip_flush_retries_owed_count_until_save_succeeds() {
+        let mut f = FoldFixture::new(
+            "[workflow]\nname = \"gate\"\n[config]\nrun_x = false\n\
+             [[rules]]\nname = \"off\"\nwhen = \"config.run_x\"\n\
+             output = [\"off.txt\"]\nshell = \"true\"\n",
+        );
+        let prov = ClusterProvenance::new(false);
+        let obstacle = tempfile::tempdir().unwrap();
+        let block = obstacle.path().join("not-a-dir");
+        std::fs::write(&block, "not a directory").unwrap();
+        f.checkpoint_path = block.join("checkpoint.json");
+        let record = JobRecord {
+            selected_backend: None,
+            resources: None,
+            rule: "off".to_string(),
+            status: JobStatus::Skipped,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: Some(chrono::Utc::now()),
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: Some(
+                oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE.to_string(),
+            ),
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+            signal: None,
+        };
+        let batch = std::sync::Mutex::new(super::WhenSkipSaveBatch::new());
+        {
+            let sensitive_keys = std::collections::HashSet::new();
+            let force_rules = std::collections::HashSet::new();
+            let args = f.args(&prov, &sensitive_keys, &force_rules);
+            assert!(super::fold_when_gate_skip_in_memory(&args, &record).await);
+            batch.lock().unwrap().unflushed = 1;
+            super::flush_when_gate_skip_saves(&args, &batch).await;
+        }
+        assert_eq!(
+            batch.lock().unwrap().unflushed,
+            1,
+            "a failed save must keep the owed count for retry"
+        );
+        f.checkpoint_path = obstacle.path().join("checkpoint.json");
+        {
+            let sensitive_keys = std::collections::HashSet::new();
+            let force_rules = std::collections::HashSet::new();
+            let args = f.args(&prov, &sensitive_keys, &force_rules);
+            super::flush_when_gate_skip_saves(&args, &batch).await;
+        }
+        assert_eq!(batch.lock().unwrap().unflushed, 0);
+        assert!(
+            f.checkpoint_path.exists(),
+            "the retry must persist once the checkpoint path is writable"
+        );
     }
 
     /// Regression (issue #1627 review SHOULD-FIX 5): rerunning a workflow
@@ -4622,5 +4803,89 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
             plan.skipped_fresh
         );
         assert!(plan.to_run.is_empty());
+
+        // SHOULD-FIX 4: once the gate flips true, config-impact writes
+        // when_verdicts = true while the old runtime-false skip-attempt marker
+        // can linger until execution. The current true verdict must win, so
+        // the twin is NOT classified as skipped by the old marker.
+        let mut flipped = CheckpointState::new();
+        flipped.when_verdicts.insert("twin".to_string(), true);
+        flipped.record_skipped_attempt(
+            "twin",
+            oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE,
+        );
+        assert!(!super::when_gate_skipped_rule(&flipped, "twin"));
+        let flipped_plan = plan_submissions(
+            &flipped,
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            &values,
+            &std::collections::HashSet::new(),
+            &config.workflow.interpreter_map,
+            &checkpoint_path,
+            false,
+            false,
+            &std::collections::HashSet::new(),
+            false,
+        )
+        .await;
+        assert_eq!(
+            flipped_plan.skipped_fresh,
+            vec!["twin".to_string()],
+            "a now-true verdict must ignore the stale runtime-false marker"
+        );
+    }
+
+    /// Regression (issue #1627 review SHOULD-FIX 3): cancelled records follow
+    /// the same required/non-required failure classification as failed ones,
+    /// matching the checkpoint's `mark_failed` and the local task accounting.
+    #[test]
+    fn count_outcome_classifies_cancelled_as_failure_by_required() {
+        let config: WorkflowConfig = toml::from_str(
+            "[workflow]\nname = \"cancel\"\n\
+             [[rules]]\nname = \"req\"\nrequired = true\nshell = \"true\"\n\
+             [[rules]]\nname = \"opt\"\nrequired = false\nshell = \"true\"\n",
+        )
+        .unwrap();
+        let make = |rule: &str| JobRecord {
+            selected_backend: None,
+            resources: None,
+            rule: rule.to_string(),
+            status: JobStatus::Cancelled,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: None,
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            command: None,
+            retries: 0,
+            skip_reason: Some("cancelled".to_string()),
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+            signal: None,
+        };
+        let mut summary = super::ClusterRunSummary {
+            succeeded: 0,
+            failed: 0,
+            non_required_failed: 0,
+            skipped: 0,
+            interrupt_exit_code: None,
+            cost_budget: None,
+            cost_halt: false,
+            failures: Vec::new(),
+        };
+        super::count_outcome(&config, &make("req"), &mut summary);
+        super::count_outcome(&config, &make("opt"), &mut summary);
+        assert_eq!(summary.failed, 1, "required cancel is a run failure");
+        assert_eq!(
+            summary.non_required_failed, 1,
+            "non-required cancel is a non-required failure"
+        );
+        assert_eq!(summary.skipped, 0, "cancelled is not skipped");
+        assert!(!summary.is_success());
     }
 }

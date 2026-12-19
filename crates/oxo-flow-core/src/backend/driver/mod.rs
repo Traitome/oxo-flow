@@ -578,12 +578,13 @@ struct RunState<'d, 'o> {
     /// private env file (issue #1120 / RB-12). Same helper, same ordering
     /// the plan routing used, so the names cannot disagree.
     sensitive_bindings: Vec<(String, String)>,
-    /// Rules whose dispatch-time `when` gate already evaluated true this run
-    /// (issue #1627): dependencies settled before that evaluation, so the
-    /// verdict is stable for the rest of this driver run. Caching it avoids
-    /// re-reading runtime files for a passed sibling on every wave while the
-    /// submission cap keeps it waiting.
-    when_gate_passed: HashSet<String>,
+    /// Required fail-fast latch (issue #1627 review): a required rule's
+    /// `Failed`/`Cancelled` terminal outcome with `keep_going = false` halts
+    /// further dispatch for the rest of the run. In-flight jobs are cancelled
+    /// and allowed to settle; the run then surfaces the same required-failure
+    /// error a settled required failure produces instead of dispatching
+    /// independent ready rules or siblings behind the failure.
+    fail_fast_abort: bool,
     /// Cost-budget stop message (issue #1400): latched once the caller's
     /// gate fires so a later, partially-costed total can never un-stop a
     /// run the operator already budget-capped.

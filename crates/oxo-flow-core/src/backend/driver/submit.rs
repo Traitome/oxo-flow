@@ -12,8 +12,8 @@ use super::{
     deps_ok, emit, record_t, same_dependencies, sanitize, write_status,
 };
 use crate::backend::{
-    SENSITIVE_ENV_FILE_NAME, ScheduledRule, source_sensitive_env_file, write_private,
-    write_sensitive_env_file,
+    SENSITIVE_ENV_FILE_NAME, ScheduledPlan, ScheduledRule, source_sensitive_env_file,
+    write_private, write_sensitive_env_file,
 };
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
@@ -52,7 +52,7 @@ impl RunState<'_, '_> {
             index_path,
             sensitive_bindings,
             cost_stop,
-            when_gate_passed,
+            fail_fast_abort,
             deadline,
             ..
         } = self;
@@ -77,7 +77,8 @@ impl RunState<'_, '_> {
         {
             *cost_stop = Some(message);
         }
-        if cost_stop.is_none() && inflight.len() < driver.config.max_submitted {
+        if cost_stop.is_none() && !*fail_fast_abort && inflight.len() < driver.config.max_submitted
+        {
             let ready_now: Vec<String> = plan
                 .order
                 .iter()
@@ -104,9 +105,8 @@ impl RunState<'_, '_> {
             // mutually exclusive variants whose gates deferred at plan time
             // cannot both be submitted and race on shared outputs.
             //
-            // Gate-true verdicts are cached in `when_gate_passed` for the
-            // rest of the run (dependencies are settled, so the verdict is
-            // stable). Sibling evaluation is bounded by the remaining
+            // A passed gate is decided once, when the rule is admitted to a
+            // batch; sibling evaluation is bounded by the remaining
             // `max_submitted` quota so a large scatter never evaluates an
             // unconsidered tail or records a skip for a sibling that was not
             // about to claim a slot.
@@ -171,30 +171,23 @@ impl RunState<'_, '_> {
                     match consult_when_gate(
                         &candidate,
                         &candidate_sr,
+                        driver,
+                        plan,
+                        &*inflight,
+                        &mut round_cancel,
                         opts,
-                        when_gate_passed,
                         &mut *records,
                         &mut *done,
                         &mut *blocked,
                         &mut *events,
+                        &mut *fail_fast_abort,
                     )
                     .await
                     {
                         GateOutcome::Pass => break candidate,
-                        GateOutcome::Terminal(status) => {
+                        GateOutcome::Halt => break 'dispatch,
+                        GateOutcome::Terminal => {
                             gate_terminated_this_round += 1;
-                            if status == JobStatus::Failed {
-                                handle_required_rule_failure(
-                                    driver,
-                                    plan,
-                                    inflight,
-                                    &candidate,
-                                    "-",
-                                    None,
-                                    &mut round_cancel,
-                                )
-                                .await;
-                            }
                             continue;
                         }
                     }
@@ -244,30 +237,23 @@ impl RunState<'_, '_> {
                         match consult_when_gate(
                             &sib_name,
                             &sib_sr,
+                            driver,
+                            plan,
+                            &*inflight,
+                            &mut round_cancel,
                             opts,
-                            when_gate_passed,
                             &mut *records,
                             &mut *done,
                             &mut *blocked,
                             &mut *events,
+                            &mut *fail_fast_abort,
                         )
                         .await
                         {
                             GateOutcome::Pass => batch.push((sib_name, sib_sr)),
-                            GateOutcome::Terminal(status) => {
+                            GateOutcome::Halt => break 'dispatch,
+                            GateOutcome::Terminal => {
                                 gate_terminated_this_round += 1;
-                                if status == JobStatus::Failed {
-                                    handle_required_rule_failure(
-                                        driver,
-                                        plan,
-                                        inflight,
-                                        &sib_name,
-                                        "-",
-                                        None,
-                                        &mut round_cancel,
-                                    )
-                                    .await;
-                                }
                             }
                         }
                     }
@@ -660,40 +646,47 @@ impl RunState<'_, '_> {
 
 /// Outcome of consulting the dispatch-time `when` gate for one rule.
 enum GateOutcome {
-    /// The gate passed (cached for the rest of this run): submit.
+    /// The gate passed: submit the rule.
     Pass,
-    /// The gate recorded a terminal `Skip` / `Failed` / `Cancelled` rule.
-    Terminal(JobStatus),
+    /// A terminal decision was recorded; dispatch may continue.
+    Terminal,
+    /// A required failure/cancellation was recorded and latched fail-fast
+    /// dispatch halt: the caller halts the current wave/batch immediately.
+    Halt,
 }
 
-/// Evaluate (once per run) the dispatch-time `when` gate for one rule and
-/// record a terminal decision when the gate is not `Run`. Passing verdicts
-/// are cached in `gate_passed`; a terminal decision is recorded with the same
-/// `JobRecord`/settle-hook/events path as a settled job so checkpoint folding
-/// and dependents behave identically to the local executor.
+/// Evaluate the dispatch-time `when` gate for one rule and record a terminal
+/// decision when the gate is not `Run`. A terminal decision is recorded with
+/// the same `JobRecord`/settle-hook/events path as a settled job so checkpoint
+/// folding and dependents behave identically to the local executor.
+///
+/// A required `Failed`/`Cancelled` decision with `keep_going = false` mirrors
+/// the settled required-failure path: in-flight jobs are cancelled BEFORE the
+/// settle hook runs (so checkpoint/user-hook latency cannot delay
+/// cancellation), the fail-fast latch stops all further dispatch, and the
+/// caller halts the current wave/batch (an array sibling failure never
+/// submits the array).
 #[allow(clippy::too_many_arguments)]
 async fn consult_when_gate(
     name: &str,
     sr: &ScheduledRule,
+    driver: &BackendDriver,
+    plan: &ScheduledPlan,
+    inflight: &HashMap<String, InFlight>,
+    round_cancel: &mut RoundCancelContext,
     opts: &mut DriverOptions<'_>,
-    gate_passed: &mut HashSet<String>,
     records: &mut Vec<JobRecord>,
     done: &mut HashMap<String, JobStatus>,
     blocked: &mut HashSet<String>,
     events: &mut std::fs::File,
+    fail_fast_abort: &mut bool,
 ) -> GateOutcome {
-    if gate_passed.contains(name) {
-        return GateOutcome::Pass;
-    }
     let decision = match opts.when_gate.as_mut() {
         Some(gate) => gate(sr).await,
         None => WhenGateDecision::Run,
     };
     match decision {
-        WhenGateDecision::Run => {
-            gate_passed.insert(name.to_string());
-            GateOutcome::Pass
-        }
+        WhenGateDecision::Run => GateOutcome::Pass,
         WhenGateDecision::Skip(reason) => {
             record_terminal_gate_record(
                 name,
@@ -708,9 +701,17 @@ async fn consult_when_gate(
                 &mut opts.on_settle,
             )
             .await;
-            GateOutcome::Terminal(JobStatus::Skipped)
+            GateOutcome::Terminal
         }
         WhenGateDecision::Failed { exit_code, stderr } => {
+            let halt = sr.rule.required && !driver.config.keep_going;
+            if halt {
+                *fail_fast_abort = true;
+                // Cancel the in-flight wave before the settle hook (mirrors
+                // the backend Failed settle arm).
+                handle_required_rule_failure(driver, plan, inflight, name, "-", None, round_cancel)
+                    .await;
+            }
             record_terminal_gate_record(
                 name,
                 sr,
@@ -724,14 +725,24 @@ async fn consult_when_gate(
                 &mut opts.on_settle,
             )
             .await;
-            GateOutcome::Terminal(JobStatus::Failed)
+            if halt {
+                GateOutcome::Halt
+            } else {
+                GateOutcome::Terminal
+            }
         }
         WhenGateDecision::Cancelled(reason) => {
-            // A cancelled evaluation is not a failure verdict, but its
-            // dependents must not be released either (local abort semantics;
-            // deps_ok only admits Success/Skipped). Marking it blocked makes
-            // the next propagation round skip its dependents instead of
-            // reporting a generic stall.
+            let halt = sr.rule.required && !driver.config.keep_going;
+            if halt {
+                *fail_fast_abort = true;
+                // Required cancellation is fail-fast (local semantics): cancel
+                // the in-flight wave before the settle hook.
+                handle_required_rule_failure(driver, plan, inflight, name, "-", None, round_cancel)
+                    .await;
+            }
+            // A cancelled rule never releases its dependents (`deps_ok` admits
+            // only Success/Skipped); marking it blocked makes the propagation
+            // round skip them explicitly instead of stranding them silently.
             blocked.insert(name.to_string());
             record_terminal_gate_record(
                 name,
@@ -746,7 +757,11 @@ async fn consult_when_gate(
                 &mut opts.on_settle,
             )
             .await;
-            GateOutcome::Terminal(JobStatus::Cancelled)
+            if halt {
+                GateOutcome::Halt
+            } else {
+                GateOutcome::Terminal
+            }
         }
     }
 }

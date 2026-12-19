@@ -146,6 +146,16 @@ impl RunState<'_, '_> {
                 .filter(|(_, s)| **s == JobStatus::Failed)
                 .map(|(r, _)| r.clone())
                 .collect();
+            if failed.is_empty() {
+                // A required gate cancellation is fail-fast too (issue #1627
+                // review); name the cancelled rule when no Failed rule exists
+                // so the terminal error is attributable like a failed one.
+                failed = done
+                    .iter()
+                    .filter(|(_, s)| **s == JobStatus::Cancelled)
+                    .map(|(r, _)| r.clone())
+                    .collect();
+            }
             failed.sort();
             if !failed.is_empty() {
                 let mut pending: Vec<String> = plan

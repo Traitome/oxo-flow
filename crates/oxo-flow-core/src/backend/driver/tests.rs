@@ -5462,11 +5462,11 @@ fn when_gate_evaluations_are_bounded_by_the_dispatch_quota() {
     );
 }
 
-/// Regression (issue #1627 review MUST-FIX 1): a gate-true verdict is
-/// cached for the run, so a passed sibling is not re-evaluated on every wave
-/// while the submission cap holds it back.
+/// Regression (issue #1627 review MUST-FIX 1): a passed gate is decided
+/// once when the rule is admitted to a batch, so across multiple capped waves
+/// every sibling is gated exactly once (never re-evaluated per round).
 #[test]
-fn when_gate_passed_verdict_is_cached_across_rounds() {
+fn when_gate_decides_each_rule_once_across_waves() {
     let fx = setup();
     let plan = sibling_plan(fx.workdir.path(), 10);
     let to_run: HashSet<String> = plan.order.iter().cloned().collect();
@@ -5606,6 +5606,9 @@ fn when_gate_skips_a_sibling_inside_a_multi_slot_array_wave() {
 /// Regression (issue #1627 review SHOULD-FIX 2): a panicked `when`
 /// evaluator is a rule Failure with exit code -1 and no when-false reason —
 /// dependents stay blocked instead of being released by a plain Skipped.
+/// `keep_going = true` lets the driver's dependent-propagation round complete
+/// so the blocked dependent record is observable; the fail-fast default is
+/// covered by `when_gate_required_failure_halts_wave_before_independent_rules`.
 #[test]
 fn when_gate_evaluator_failure_is_failed_and_blocks_dependents() {
     let fx = setup();
@@ -5632,7 +5635,7 @@ fn when_gate_evaluator_failure_is_failed_and_blocks_dependents() {
             poll_timeout: Some(std::time::Duration::from_secs(10)),
             unknown_settle_grace: std::time::Duration::from_secs(90),
             cancel: None,
-            keep_going: false,
+            keep_going: true,
         },
     );
     let records = tokio::runtime::Runtime::new()
@@ -5716,9 +5719,9 @@ fn when_gate_evaluator_failure_is_failed_and_blocks_dependents() {
     );
 }
 
-/// Regression (issue #1627 review SHOULD-FIX 2): a cancelled `when`
-/// evaluator records `Cancelled` with its reason and does not release its
-/// dependents.
+/// Regression (issue #1627 review SHOULD-FIX 2): a non-required cancelled
+/// `when` evaluator records `Cancelled` with its reason and does not release
+/// its dependents (required fail-fast cancellation is covered separately).
 #[test]
 fn when_gate_cancelled_decision_records_cancelled_and_blocks_dependents() {
     let fx = setup();
@@ -5729,6 +5732,7 @@ fn when_gate_cancelled_decision_records_cancelled_and_blocks_dependents() {
             ("b", "echo b > b.txt", "b.txt"),
         ],
     );
+    plan.rules.get_mut("a").unwrap().rule.required = false;
     let to_run: HashSet<String> = plan.order.iter().cloned().collect();
     let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
     let d = BackendDriver::new(
@@ -5790,6 +5794,336 @@ fn when_gate_cancelled_decision_records_cancelled_and_blocks_dependents() {
         by_rule["b"].skip_reason
     );
     let ev = events(&fx);
+    assert!(
+        !ev.iter().any(|e| e["t"] == "SUBMITTED"),
+        "no rule may be submitted: {ev:?}"
+    );
+}
+
+/// Regression (issue #1627 review MUST-FIX 2): a required gate failure
+/// cancels the in-flight wave BEFORE the settle hook runs, so checkpoint or
+/// user-hook latency can never delay scheduler cancellation.
+#[test]
+fn when_gate_required_failure_cancels_inflight_before_settle_hook() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("slow", 10), ("bad", 0)]);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = format!("echo {name}");
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Cancelled));
+    let observed: Arc<std::sync::Mutex<Option<Vec<String>>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let observed_hook = observed.clone();
+    let backend_hook = backend.clone();
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(move |record: JobRecord| {
+                    let observed = observed_hook.clone();
+                    let backend = backend_hook.clone();
+                    Box::pin(async move {
+                        if record.rule == "bad" {
+                            let cancelled = backend.state().lock().unwrap().cancelled.clone();
+                            *observed.lock().unwrap() = Some(cancelled);
+                        }
+                        Ok(())
+                    })
+                })),
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let fail = sr.rule.name == "bad";
+                    Box::pin(async move {
+                        if fail {
+                            WhenGateDecision::Failed {
+                                exit_code: Some(-1),
+                                stderr: "when-condition evaluation task panicked: injected"
+                                    .to_string(),
+                            }
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap();
+    let statuses: HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(statuses.get("slow"), Some(&JobStatus::Cancelled));
+    assert_eq!(statuses.get("bad"), Some(&JobStatus::Failed));
+    assert_eq!(
+        observed.lock().unwrap().as_deref(),
+        Some(["job-1".to_string()].as_slice()),
+        "the in-flight job must already be cancelled when the settle hook runs"
+    );
+    assert_eq!(backend.state().lock().unwrap().cancelled, vec!["job-1"]);
+}
+
+/// Regression (issue #1627 review MUST-FIX 2): a required gate failure with
+/// `keep_going = false` halts the wave before independent ready rules are
+/// gated or submitted, and ends with the same fail-fast error a settled
+/// required failure produces.
+#[test]
+fn when_gate_required_failure_halts_wave_before_independent_rules() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("a", 10), ("b", 0), ("c", 0)]);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = format!("echo {name}");
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let calls: Arc<std::sync::Mutex<HashMap<String, usize>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let calls_hook = calls.clone();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(move |sr: &crate::backend::ScheduledRule| {
+                    let name = sr.rule.name.clone();
+                    let calls = calls_hook.clone();
+                    Box::pin(async move {
+                        *calls.lock().unwrap().entry(name.clone()).or_insert(0) += 1;
+                        if name == "a" {
+                            WhenGateDecision::Failed {
+                                exit_code: Some(-1),
+                                stderr: "when-condition evaluation task panicked: injected"
+                                    .to_string(),
+                            }
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::Execution { rule, message } = &err else {
+        panic!("expected the required-failure error, got: {err}");
+    };
+    assert_eq!(rule, "a");
+    assert!(
+        message.contains('b') && message.contains('c'),
+        "independent stranded rules must be named: {message}"
+    );
+    assert_eq!(
+        backend.state().lock().unwrap().submit_count,
+        0,
+        "no independent rule may be submitted after the gate failure"
+    );
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "only a was gated: {calls:?}");
+        assert_eq!(calls.get("a"), Some(&1));
+    }
+    let ev = events(&fx);
+    assert!(
+        ev.iter().any(|e| e["t"] == "FAILED" && e["rule"] == "a"),
+        "the gate failure must be recorded: {ev:?}"
+    );
+    assert!(
+        !ev.iter().any(|e| e["t"] == "SUBMITTED"),
+        "no rule may be submitted: {ev:?}"
+    );
+}
+
+/// Regression (issue #1627 review MUST-FIX 2): a required gate failure on an
+/// array sibling halts the batch, so the already-gated passing siblings never
+/// become a submitted array.
+#[test]
+fn when_gate_required_sibling_failure_stops_array_submission() {
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 4);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let candidates: Vec<String> = plan
+        .order
+        .iter()
+        .filter(|name| name.as_str() != "sib_01")
+        .cloned()
+        .collect();
+    assert!(candidates.len() >= 2);
+    let fail_name = candidates[1].clone();
+    let fail_name_hook = fail_name.clone();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(move |sr: &crate::backend::ScheduledRule| {
+                    let fail = sr.rule.name == fail_name_hook;
+                    Box::pin(async move {
+                        if fail {
+                            WhenGateDecision::Failed {
+                                exit_code: Some(-1),
+                                stderr: "when-condition evaluation task panicked: injected"
+                                    .to_string(),
+                            }
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::Execution { rule, .. } = &err else {
+        panic!("expected the required-failure error, got: {err}");
+    };
+    assert_eq!(rule, &fail_name);
+    let st = backend.state();
+    let st = st.lock().unwrap();
+    assert_eq!(st.submit_count, 0, "the array must not be submitted");
+    assert!(
+        st.array_sizes.is_empty(),
+        "no array script may be rendered: {:?}",
+        st.array_sizes
+    );
+    let ev = events(&fx);
+    assert!(
+        !ev.iter().any(|e| e["t"] == "SUBMITTED"),
+        "no array element may be submitted: {ev:?}"
+    );
+}
+
+/// Regression (issue #1627 review MUST-FIX 2 / SHOULD-FIX 3): a required
+/// cancelled gate is fail-fast too — it cancels/halts dispatch and ends with
+/// an attributable required-failure error instead of a silent success.
+#[test]
+fn when_gate_required_cancellation_halts_and_names_the_rule() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("a", 10), ("b", 0), ("c", 0)]);
+    for (name, sr) in plan.rules.iter_mut() {
+        sr.shell_cmd = format!("echo {name}");
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Completed));
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let cancel = sr.rule.name == "a";
+                    Box::pin(async move {
+                        if cancel {
+                            WhenGateDecision::Cancelled(
+                                "when-condition evaluation interrupted by run abort".to_string(),
+                            )
+                        } else {
+                            WhenGateDecision::Run
+                        }
+                    })
+                })),
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::Execution { rule, message } = &err else {
+        panic!("expected the required-failure error, got: {err}");
+    };
+    assert_eq!(rule, "a");
+    assert!(
+        message.contains('b') && message.contains('c'),
+        "independent stranded rules must be named: {message}"
+    );
+    assert_eq!(backend.state().lock().unwrap().submit_count, 0);
+    let ev = events(&fx);
+    assert!(
+        ev.iter().any(|e| e["t"] == "CANCELLED" && e["rule"] == "a"),
+        "the cancellation must be recorded: {ev:?}"
+    );
     assert!(
         !ev.iter().any(|e| e["t"] == "SUBMITTED"),
         "no rule may be submitted: {ev:?}"
