@@ -251,10 +251,13 @@ impl WorkflowDag {
             let consumer_node = name_to_node[&rule.name];
 
             // Declared directory inputs (`FilePatterns::Dir`) — the input
-            // iterator yields the directory path; prefix-match it against
-            // every producer output, optionally restricted by the filter glob.
-            let declared_dir: Option<(String, Option<String>)> = match &rule.input {
-                FilePatterns::Dir { path, pattern } => Some((expand(path), pattern.clone())),
+            // iterator yields the directory path; match it against every
+            // producer output with the shared directory matcher below.
+            let declared_dir: Option<DirectoryInputMatcher> = match &rule.input {
+                FilePatterns::Dir { path, pattern } => Some(DirectoryInputMatcher::new(
+                    &expand(path),
+                    pattern.as_deref(),
+                )),
                 _ => None,
             };
 
@@ -268,7 +271,7 @@ impl WorkflowDag {
             let mut infer =
                 |input: &str,
                  graph: &mut DiGraph<DagNode, ()>,
-                 declared_dir: Option<&(String, Option<String>)>| {
+                 declared_dir: Option<&DirectoryInputMatcher>| {
                     // Config placeholders are expanded before matching so the
                     // same logical path expressed through different config keys
                     // still connects (see from_rules_with_config).
@@ -289,17 +292,12 @@ impl WorkflowDag {
                         }
                     }
 
-                    if let Some((dir_path, filter)) = declared_dir {
+                    if let Some(matcher) = declared_dir {
                         // 2. Declared directory: any output under the directory is
                         //    a dependency. Multiple producers → all edges
                         //    (conservative correctness).
-                        let base = dir_path.trim_end_matches('/');
-                        let prefix = format!("{base}/");
-                        let filter_re = filter.as_deref().and_then(glob_pattern_to_regex);
                         for (output, producer_node) in &producer_outputs {
-                            if let Some(suffix) = output.strip_prefix(&prefix)
-                                && filter_re.as_ref().is_none_or(|re| re.is_match(suffix))
-                            {
+                            if matcher.matches(output) {
                                 add_edge_dedup(graph, *producer_node, consumer_node);
                                 record_producer(
                                     &rule.name,
@@ -347,10 +345,9 @@ impl WorkflowDag {
                             }
                         }
                         if looks_like_directory(&input) {
-                            let base = input.trim_end_matches('/');
-                            let prefix = format!("{base}/");
+                            let matcher = DirectoryInputMatcher::new(&input, None);
                             for (output, producer_node) in &producer_outputs {
-                                if output.starts_with(&prefix) {
+                                if matcher.matches(output) {
                                     add_edge_dedup(graph, *producer_node, consumer_node);
                                     record_producer(
                                         &rule.name,
@@ -1937,6 +1934,50 @@ impl WorkflowDag {
             .next()
     }
 
+    /// Returns every rule name declaring an output that satisfies `input`,
+    /// sorted and deduplicated.
+    ///
+    /// Matching is the shared producer lookup used by the missing-source,
+    /// readiness, and validate checks: exact output matches count, and a
+    /// directory input (a declared [`FilePatterns::Dir`] input, or a plain
+    /// path `looks_like_directory` recognizes) is also satisfied by every
+    /// producer writing under the directory — the same semantics DAG edge
+    /// inference applies.
+    #[must_use]
+    pub fn producers_for_input(&self, input: &str, kind: InputPathKind<'_>) -> Vec<&str> {
+        let mut producers: BTreeSet<&str> = BTreeSet::new();
+        if let Some(nodes) = self.output_to_node.get(input) {
+            for &node in nodes {
+                producers.insert(self.graph[node].name.as_str());
+            }
+        }
+        if let Some(matcher) = directory_matcher_for(input, kind) {
+            for (output, nodes) in &self.output_to_node {
+                if matcher.matches(output) {
+                    for &node in nodes {
+                        producers.insert(self.graph[node].name.as_str());
+                    }
+                }
+            }
+        }
+        producers.into_iter().collect()
+    }
+
+    /// Whether any rule declares an output satisfying `input` under the
+    /// shared directory-aware producer semantics (see
+    /// [`Self::producers_for_input`]).
+    #[must_use]
+    pub fn input_has_producer(&self, input: &str, kind: InputPathKind<'_>) -> bool {
+        if self.output_to_node.contains_key(input) {
+            return true;
+        }
+        directory_matcher_for(input, kind).is_some_and(|matcher| {
+            self.output_to_node
+                .keys()
+                .any(|output| matcher.matches(output))
+        })
+    }
+
     /// Returns groups of rule names that can execute in parallel.
     ///
     /// Each group contains rules whose dependencies have all been satisfied
@@ -2084,6 +2125,97 @@ pub(crate) fn looks_like_directory(path: &str) -> bool {
             !KNOWN_FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
         }
     }
+}
+
+/// How an input expression names a path, for producer matching.
+///
+/// One definition shared by DAG edge inference and the missing-source /
+/// readiness / validate / lint checks, so every surface agrees that a
+/// directory input is satisfied by any producer writing under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputPathKind<'a> {
+    /// A plain `input = [...]` / map entry: a directory only when
+    /// `looks_like_directory` recognizes the path.
+    Plain,
+    /// A declared `input = { path = ..., pattern = ... }` input: always a
+    /// directory, optionally restricted by a glob relative to it.
+    Dir {
+        /// Optional glob filter (`FilePatterns::Dir::pattern`).
+        filter: Option<&'a str>,
+    },
+}
+
+impl<'a> InputPathKind<'a> {
+    /// Classify a rule by its `input` declaration.
+    #[must_use]
+    pub fn of(rule: &'a Rule) -> Self {
+        match &rule.input {
+            FilePatterns::Dir { pattern, .. } => Self::Dir {
+                filter: pattern.as_deref(),
+            },
+            _ => Self::Plain,
+        }
+    }
+}
+
+/// Matches producer outputs strictly under a directory input path,
+/// optionally filtered by a glob on the path relative to the directory.
+///
+/// The single matcher behind DAG directory-edge inference and the
+/// directory-aware producer lookups below. Outputs equal to the directory
+/// path without its trailing slash (`qc` for an input `qc/`) are deliberately
+/// excluded: a producer declaring the same string satisfies the input through
+/// the exact-match path instead, and a file output `qc` must not satisfy a
+/// directory input `qc/`.
+struct DirectoryInputMatcher {
+    prefix: String,
+    filter: Option<Regex>,
+}
+
+impl DirectoryInputMatcher {
+    fn new(dir_path: &str, filter: Option<&str>) -> Self {
+        let base = dir_path.trim_end_matches('/');
+        Self {
+            prefix: format!("{base}/"),
+            filter: filter.and_then(glob_pattern_to_regex),
+        }
+    }
+
+    fn matches(&self, output: &str) -> bool {
+        output
+            .strip_prefix(&self.prefix)
+            .is_some_and(|suffix| self.filter.as_ref().is_none_or(|re| re.is_match(suffix)))
+    }
+}
+
+/// Matcher for a directory input: declared `FilePatterns::Dir` inputs are
+/// always directories; plain inputs use [`looks_like_directory`].
+fn directory_matcher_for(input: &str, kind: InputPathKind<'_>) -> Option<DirectoryInputMatcher> {
+    match kind {
+        InputPathKind::Dir { filter } => Some(DirectoryInputMatcher::new(input, filter)),
+        InputPathKind::Plain if looks_like_directory(input) => {
+            Some(DirectoryInputMatcher::new(input, None))
+        }
+        InputPathKind::Plain => None,
+    }
+}
+
+/// Whether any path in `produced` satisfies the concrete `input`.
+///
+/// Exact path matches always count. A directory input — a declared
+/// [`FilePatterns::Dir`] input, or a plain path `looks_like_directory`
+/// recognizes (trailing `/`, extensionless, …) — is also satisfied by any
+/// produced path strictly under the directory, matching the declared filter
+/// when present. This is the same directory matcher the DAG uses to infer
+/// edges, so a produced directory is never reported as a missing source and
+/// a truly unproduced one still is.
+#[must_use]
+pub fn input_is_produced(produced: &HashSet<String>, input: &str, kind: InputPathKind<'_>) -> bool {
+    if produced.contains(input) {
+        return true;
+    }
+    directory_matcher_for(input, kind)
+        .is_some_and(|matcher| produced.iter().any(|output| matcher.matches(output)))
 }
 
 /// Sanitize a stage name into a safe nf-metro/Mermaid identifier (line ID or
@@ -4034,6 +4166,129 @@ mod tests {
         let c = make_rule("consume", vec!["out/"], vec!["final.txt"]);
         let dag = WorkflowDag::from_rules(&[p, c]).unwrap();
         assert_eq!(dag.dependencies("consume").unwrap(), vec!["produce"]);
+    }
+
+    #[test]
+    fn producer_lookup_for_directory_input_matches_dag_inference() {
+        // Shared lookup used by missing-source / readiness / validate:
+        // directory inputs (`qc/`, bare `qc`) are satisfied by every producer
+        // writing under them, including nested outputs; exact files and
+        // truly absent directories are unaffected.
+        let p1 = make_rule("qc_a", vec![], vec!["qc/a.txt"]);
+        let p2 = make_rule("qc_b", vec![], vec!["qc/sub/b.txt"]);
+        let dag = WorkflowDag::from_rules(&[p1, p2]).unwrap();
+
+        assert_eq!(
+            dag.producers_for_input("qc/", InputPathKind::Plain),
+            vec!["qc_a", "qc_b"]
+        );
+        assert_eq!(
+            dag.producers_for_input("qc", InputPathKind::Plain),
+            vec!["qc_a", "qc_b"]
+        );
+        assert!(dag.input_has_producer("qc/", InputPathKind::Plain));
+        assert!(dag.input_has_producer("qc/sub/", InputPathKind::Plain));
+        assert!(dag.input_has_producer("qc/a.txt", InputPathKind::Plain));
+        assert!(!dag.input_has_producer("missing/", InputPathKind::Plain));
+        // A known-extension input is a file, never a directory: an output
+        // merely starting with the same string does not satisfy it, while
+        // the explicit trailing-slash directory form does.
+        let p3 = make_rule("odd", vec![], vec!["qc/a.txt/child.txt"]);
+        let dag = WorkflowDag::from_rules(&[p3]).unwrap();
+        assert!(!dag.input_has_producer("qc/a.txt", InputPathKind::Plain));
+        assert!(dag.input_has_producer("qc/a.txt/", InputPathKind::Plain));
+    }
+
+    #[test]
+    fn declared_directory_filter_restricts_producer_lookup() {
+        use crate::rule::FilePatterns;
+        let p1 = make_rule("prep_txt", vec![], vec!["data/a.txt"]);
+        let p2 = make_rule("prep_bam", vec![], vec!["data/a.bam"]);
+        let dag = WorkflowDag::from_rules(&[p1, p2]).unwrap();
+
+        assert_eq!(
+            dag.producers_for_input(
+                "data",
+                InputPathKind::Dir {
+                    filter: Some("*.txt")
+                }
+            ),
+            vec!["prep_txt"]
+        );
+        assert!(dag.input_has_producer(
+            "data",
+            InputPathKind::Dir {
+                filter: Some("*.txt")
+            }
+        ));
+        assert!(!dag.input_has_producer(
+            "data",
+            InputPathKind::Dir {
+                filter: Some("*.csv")
+            }
+        ));
+        // `InputPathKind::of` reads the declared filter from the rule.
+        let mut consumer = make_rule("consume", vec![], vec!["out.txt"]);
+        consumer.input = FilePatterns::Dir {
+            path: "data".to_string(),
+            pattern: Some("*.bam".to_string()),
+        };
+        assert_eq!(
+            dag.producers_for_input("data", InputPathKind::of(&consumer)),
+            vec!["prep_bam"]
+        );
+    }
+
+    #[test]
+    fn input_is_produced_shares_directory_matching_for_concrete_sets() {
+        use std::collections::HashSet;
+        let produced: HashSet<String> = ["qc/a.txt", "qc/sub/b.txt", "single.txt"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+
+        assert!(input_is_produced(&produced, "qc/", InputPathKind::Plain));
+        assert!(input_is_produced(&produced, "qc", InputPathKind::Plain));
+        assert!(input_is_produced(
+            &produced,
+            "qc/",
+            InputPathKind::Dir {
+                filter: Some("*.txt")
+            }
+        ));
+        assert!(!input_is_produced(
+            &produced,
+            "qc/",
+            InputPathKind::Dir {
+                filter: Some("*.bam")
+            }
+        ));
+        assert!(input_is_produced(
+            &produced,
+            "single.txt",
+            InputPathKind::Plain
+        ));
+        // Known-extension file input: a produced path under a directory with
+        // the same name must not satisfy the file.
+        let nested: HashSet<String> = ["qc/a.txt/child.txt"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(!input_is_produced(
+            &nested,
+            "qc/a.txt",
+            InputPathKind::Plain
+        ));
+        assert!(!input_is_produced(
+            &produced,
+            "missing/",
+            InputPathKind::Plain
+        ));
+        assert!(!input_is_produced(
+            &produced,
+            "qc/other.txt",
+            InputPathKind::Plain
+        ));
     }
 
     #[test]

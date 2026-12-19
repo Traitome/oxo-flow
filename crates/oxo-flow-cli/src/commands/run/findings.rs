@@ -812,6 +812,10 @@ pub(crate) fn missing_source_findings(
             workdir,
             wildcard_values,
         );
+        // Directory inputs (`qc/`, extensionless paths, or declared
+        // `FilePatterns::Dir`) are satisfied by any producer writing under
+        // the directory — the same shared matcher DAG edge inference uses.
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         for pattern in missing {
             if reference_outputs.contains(&pattern) {
                 // Built by the [[references]] machinery later in this run.
@@ -819,7 +823,7 @@ pub(crate) fn missing_source_findings(
             }
             // Only external sources gate here — a missing pattern WITH a
             // producer belongs to the manifest/cascade path below.
-            if dag.producer_of(&pattern).is_some() {
+            if dag.input_has_producer(&pattern, input_kind) {
                 continue;
             }
             // Issue #915: a fan-out instance vetoed by its `when` never
@@ -827,7 +831,9 @@ pub(crate) fn missing_source_findings(
             // but they were recorded at expansion (#882). A missing input
             // matching one of those recorded patterns belongs to a rule
             // that will never run in this cohort, not to a dead source.
-            if when_skipped.contains(&pattern) {
+            // The same directory matching applies to a directory input whose
+            // vetoed producer would have written under it.
+            if oxo_flow_core::dag::input_is_produced(&when_skipped, &pattern, input_kind) {
                 continue;
             }
             // A bare relative input may resolve inside the sample_pattern
@@ -1404,6 +1410,169 @@ shell = "cat {input} > {output[0]}"
         assert!(
             findings.is_empty(),
             "a raw {{config.*}} recorded entry must match after compare-time expansion: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn missing_source_gate_skips_directory_matching_when_skipped_output() {
+        // Issue #1633/#915: a vetoed producer's recorded output under a
+        // directory input explains the missing directory by design, like
+        // the exact-pattern exemption.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "skipped-dir"
+
+[[rules]]
+name = "consumer"
+input = ["qc/"]
+output = ["final.txt"]
+shell = "true"
+"#;
+        let mut config = config_with_rules(toml);
+        config.apply_defaults();
+        config.when_skipped_outputs.insert("qc/a.txt".to_string());
+        let wildcard_values = config_placeholder_values(&config.config);
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        assert!(
+            dag.producer_of("qc/a.txt").is_none(),
+            "fixture precondition: the vetoed producer leaves no DAG producer"
+        );
+        let order = dag.execution_order().unwrap();
+        let findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        assert!(
+            findings.is_empty(),
+            "a vetoed output under the directory must not gate its consumer: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn missing_source_gate_accepts_produced_directory_inputs() {
+        // Issue #1633: a directory input produced by an upstream rule must
+        // not gate the run; nested outputs and multiple producers satisfy
+        // it, while a truly unproduced directory still fails.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "dir-gate"
+
+[[rules]]
+name = "qc"
+input = []
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && echo a > qc/a.txt"
+
+[[rules]]
+name = "qc_extra"
+input = []
+output = ["qc/sub/b.txt"]
+shell = "mkdir -p qc/sub && echo b > qc/sub/b.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc/", "qc"]
+output = ["summary.txt"]
+shell = "cat qc/a.txt > summary.txt"
+
+[[rules]]
+name = "need_missing"
+input = ["absent_dir/"]
+output = ["need.txt"]
+shell = "true"
+
+[[rules]]
+name = "need_file"
+input = ["qc/other.txt"]
+output = ["need_file.txt"]
+shell = "true"
+"#;
+        let config = config_with_rules(toml);
+        let wildcard_values = config_placeholder_values(&config.config);
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        let order = dag.execution_order().unwrap();
+        let mut findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        findings.sort();
+        assert_eq!(
+            findings,
+            vec![
+                "rule 'need_file': input 'qc/other.txt' does not exist and no rule produces it"
+                    .to_string(),
+                "rule 'need_missing': input 'absent_dir/' does not exist and no rule produces it"
+                    .to_string(),
+            ],
+            "produced directories pass; absent directories and unproduced files still gate"
+        );
+    }
+
+    #[test]
+    fn missing_source_gate_accepts_declared_dir_input_with_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |filter: &str| {
+            format!(
+                r#"
+[workflow]
+name = "declared-dir"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["data/a.txt"]
+shell = "mkdir -p data && echo a > data/a.txt"
+
+[[rules]]
+name = "consume"
+input = {{ path = "data", pattern = "{filter}" }}
+output = ["out.txt"]
+shell = "cat data/a.txt > out.txt"
+"#
+            )
+        };
+        let config = config_with_rules(&make("*.txt"));
+        let wildcard_values = config_placeholder_values(&config.config);
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        let order = dag.execution_order().unwrap();
+        let findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        assert!(
+            findings.is_empty(),
+            "declared Dir input filter must match the producer output: {findings:?}"
+        );
+
+        let config = config_with_rules(&make("*.bam"));
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        let order = dag.execution_order().unwrap();
+        let findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        assert_eq!(
+            findings,
+            vec!["rule 'consume': input 'data' does not exist and no rule produces it".to_string()],
+            "a filter matching no producer output must still gate"
         );
     }
 

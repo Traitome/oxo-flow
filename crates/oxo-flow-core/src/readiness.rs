@@ -60,6 +60,9 @@ pub struct ReadinessReport {
 /// One definition shared by readiness (intermediates are not entry inputs)
 /// and `validate`/`lint`'s producer check, so the surfaces cannot disagree
 /// about whether a concrete input has a producer (audit C2 / round-2 B1).
+/// Callers must test input satisfaction with
+/// [`crate::dag::input_is_produced`], not raw `contains`: a directory input
+/// is satisfied by any produced path under it.
 pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<String> {
     let wildcard_values = config_vars(config);
     let mut produced: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -193,6 +196,10 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             .get(&rule.name)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        // Directory inputs (declared `FilePatterns::Dir` or a path the DAG
+        // treats as a directory) are satisfied by any producer writing under
+        // them — the same shared matcher DAG edge inference uses.
+        let input_kind = crate::dag::InputPathKind::of(rule);
         for input in rule.input.iter() {
             let input = crate::executor::checkpoint::expand_config_in_path(input, &wildcard_values);
             // Skip what cannot be resolved yet (unknown config vars or globs)
@@ -200,7 +207,7 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             if input.is_empty()
                 || input.contains('{')
                 || input.contains('*')
-                || produced.contains(&input)
+                || crate::dag::input_is_produced(&produced, &input, input_kind)
             {
                 continue;
             }
@@ -862,5 +869,91 @@ mod tests {
         assert_eq!(report.waiting, Vec::<SampleStatus>::new());
         assert_eq!(report.total, 2);
         assert_eq!(report.ready.len(), 2);
+    }
+
+    #[test]
+    fn produced_directory_input_not_reported_missing() {
+        // Issue #1633: a directory input produced by an upstream rule is not
+        // an external source — the directory itself does not exist yet on a
+        // fresh workdir, but every producer under it does.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [workflow]
+            name = "dir-input"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "qc"
+            input = []
+            output = ["qc/a.txt", "qc/sub/b.txt"]
+            shell = "mkdir -p qc/sub && touch qc/a.txt qc/sub/b.txt"
+
+            [[rules]]
+            name = "summary"
+            input = ["qc/", "qc", "qc/sub/"]
+            output = ["summary.txt"]
+            shell = "cat qc/a.txt > summary.txt"
+        "#;
+
+        let report = readiness_for(toml, dir.path());
+        assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
+        assert!(report.waiting.is_empty(), "{report:#?}");
+    }
+
+    #[test]
+    fn unproduced_directory_and_other_files_still_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+            [workflow]
+            name = "dir-missing"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "qc"
+            input = []
+            output = ["qc/a.txt"]
+            shell = "mkdir -p qc && touch qc/a.txt"
+
+            [[rules]]
+            name = "summary"
+            input = ["qc/", "missing/", "qc/other.txt"]
+            output = ["summary.txt"]
+            shell = "cat qc/a.txt > summary.txt"
+        "#;
+
+        let report = readiness_for(toml, dir.path());
+        assert_eq!(
+            report.missing_global,
+            vec!["missing/", "qc/other.txt"],
+            "{report:#?}"
+        );
+    }
+
+    #[test]
+    fn declared_dir_input_matches_producer_through_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let matching = r#"
+            [workflow]
+            name = "dir-filter"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "prep"
+            input = []
+            output = ["data/a.txt"]
+            shell = "mkdir -p data && touch data/a.txt"
+
+            [[rules]]
+            name = "analyze"
+            input = { path = "data", pattern = "*.txt" }
+            output = ["out.txt"]
+            shell = "cat data/a.txt > out.txt"
+        "#;
+        let report = readiness_for(matching, dir.path());
+        assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
+
+        let non_matching = matching.replace("data/a.txt", "data/a.bam");
+        let report = readiness_for(&non_matching, dir.path());
+        assert_eq!(report.missing_global, vec!["data"], "{report:#?}");
     }
 }

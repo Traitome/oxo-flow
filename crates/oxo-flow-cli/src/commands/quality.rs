@@ -1299,6 +1299,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         if cfg.scatter_fan_out_is_empty(rule) {
             continue;
         }
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         for input in &rule.input {
             let expanded = expand(input);
             if expanded.contains('{') {
@@ -1314,12 +1315,14 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             }
             if !workflow_dir.join(&expanded).exists() {
                 // Produced only when the EXPANDED workflow declares this
-                // exact path (the same set dry-run treats as produced), so
-                // a scatter/values/sample domain cannot hide an unbound
-                // path behind a literal template.
-                let is_generated = producible
-                    .as_ref()
-                    .is_some_and(|produced| produced.contains(&expanded));
+                // path (the same set dry-run treats as produced), so a
+                // scatter/values/sample domain cannot hide an unbound path
+                // behind a literal template. Directory inputs are satisfied
+                // by any produced output under the directory — shared with
+                // DAG edge inference, readiness, and lint W020.
+                let is_generated = producible.as_ref().is_some_and(|produced| {
+                    oxo_flow_core::dag::input_is_produced(produced, &expanded, input_kind)
+                });
                 if !is_generated {
                     missing.push(expanded);
                 }
@@ -1553,6 +1556,47 @@ shell = "true"
             missing,
             vec!["absent.txt".to_string()],
             "shared missing inputs must be deduped: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn missing_inputs_accept_produced_directory_inputs() {
+        use super::collect_missing_inputs;
+        // Issue #1633: a directory input produced by an upstream rule is not
+        // a missing external source on a fresh workdir.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "qc"
+input = []
+output = ["qc_validate_1633/a.txt", "qc_validate_1633/sub/b.txt"]
+shell = "mkdir -p qc_validate_1633/sub && touch qc_validate_1633/a.txt qc_validate_1633/sub/b.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_validate_1633/", "qc_validate_1633/sub/"]
+output = ["summary.txt"]
+shell = "cat qc_validate_1633/a.txt > summary.txt"
+"#;
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(toml).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert!(
+            missing.is_empty(),
+            "produced directory inputs must not be reported missing: {missing:?}"
+        );
+
+        let missing_dir = toml.replace(
+            r#"input = ["qc_validate_1633/", "qc_validate_1633/sub/"]"#,
+            r#"input = ["qc_absent_1633/"]"#,
+        );
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(&missing_dir).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert!(
+            missing.iter().any(|path| path == "qc_absent_1633/"),
+            "a truly unproduced directory must still be reported: {missing:?}"
         );
     }
 

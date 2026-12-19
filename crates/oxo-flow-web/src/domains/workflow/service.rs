@@ -204,9 +204,12 @@ pub fn validate_pipeline(
         }) {
             continue;
         }
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         for input in &rule.input {
             let expanded = oxo_flow_core::config::expand_config_vars_in_path(input, &config.config);
-            if expanded.contains('{') || produced.contains(&expanded) {
+            if expanded.contains('{')
+                || oxo_flow_core::dag::input_is_produced(&produced, &expanded, input_kind)
+            {
                 continue;
             }
             // base_dir comes from the caller; default to the server cwd.
@@ -900,6 +903,45 @@ shell = "true"
             "config-routed generated and existing inputs must pass; the when-gated-off \
              rule's missing sidecar must stay silent (issue #493): {:?}",
             resp.missing_inputs
+        );
+    }
+
+    /// Issue #1633: a directory input produced by an upstream rule is not
+    /// missing on a fresh workdir, matching the CLI validate/readiness pass.
+    #[test]
+    fn validate_pipeline_accepts_produced_directory_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "qc"
+output = ["qc_dir_web_1633/a.txt", "qc_dir_web_1633/sub/b.txt"]
+shell = "mkdir -p qc_dir_web_1633/sub && touch qc_dir_web_1633/a.txt qc_dir_web_1633/sub/b.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_dir_web_1633/", "qc_dir_web_1633/sub/"]
+output = ["summary.txt"]
+shell = "cat qc_dir_web_1633/a.txt > summary.txt"
+"#;
+        let resp = validate_pipeline(toml, Some(dir.path())).unwrap();
+        assert!(
+            resp.missing_inputs.is_empty(),
+            "produced directory inputs must not be reported missing: {:?}",
+            resp.missing_inputs
+        );
+
+        let missing_dir = toml.replace(
+            r#"input = ["qc_dir_web_1633/", "qc_dir_web_1633/sub/"]"#,
+            r#"input = ["qc_absent_web_1633/"]"#,
+        );
+        let resp = validate_pipeline(&missing_dir, Some(dir.path())).unwrap();
+        assert_eq!(
+            resp.missing_inputs,
+            vec!["qc_absent_web_1633/".to_string()],
+            "a truly unproduced directory must still be reported"
         );
     }
 

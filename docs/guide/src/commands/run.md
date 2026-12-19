@@ -1839,7 +1839,10 @@ once per run; it is not gated on the file changing.
   from stale checkpoint credit ("re-running 0 producer rules"); that
   silent-success hole is closed. The gate never fires for generated
   intermediates (they have producers and are governed by the manifest
-  cascade below), `[[references]]` outputs (built later in the same run),
+  cascade below), directory inputs produced by an upstream rule (any
+  producer writing under the directory satisfies it, matching the DAG's
+  directory-edge inference, so a fresh workdir needs no hand-made
+  directory), `[[references]]` outputs (built later in the same run),
   inputs discoverable through the workflow's `sample_pattern` directory,
   when-gated-off rules, zero-fan-out scatter rules, or `optional` rules.
 

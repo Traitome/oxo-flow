@@ -146,7 +146,12 @@ comparing the input against the concrete outputs those instances actually
 declare. A producer declaring `output = ["analysis/{sample}.stats.txt"]`
 satisfies `analysis/sampleA.stats.txt` **only when `sampleA` is an instance
 of the declared domain**; an out-of-domain name (`analysis/sampleZ.stats.txt`)
-or a domain that cannot be expanded is reported missing. The same expansion
+or a domain that cannot be expanded is reported missing. A directory input
+(`qc/`, an extensionless path, or a declared `{ path = ..., pattern = ... }`
+input) is satisfied when any produced output lies under that directory
+(matching the declared `pattern` when present) — the same directory matching
+the DAG uses to infer its dependency edge, so a produced directory is not
+reported on a fresh workdir. The same expansion
 materializes `expand_inputs` entries, so an absent concrete reference such as
 `refs/{r}.fa` over `genomes = ["hg19", "hg38"]` is reported by `validate`,
 flagged by `lint` (W020), and listed by `dry-run` alike. That conservative

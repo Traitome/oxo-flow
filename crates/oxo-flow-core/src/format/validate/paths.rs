@@ -162,10 +162,14 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 // workflow actually declares that path. Expansion-domain
                 // aware (`out/{sample}.txt` produces `out/A.txt` only when
                 // `A` is a declared sample instance), so a scatter/values
-                // domain can never hide a path it does not bind.
-                let generated_by_upstream = producible
-                    .as_ref()
-                    .is_some_and(|produced| produced.contains(&expanded_input));
+                // domain can never hide a path it does not bind. Directory
+                // inputs (`qc/`, extensionless paths) are satisfied by any
+                // produced output under the directory — the same matcher
+                // the DAG uses to infer the dependency edge.
+                let input_kind = crate::dag::InputPathKind::of(rule);
+                let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
+                    crate::dag::input_is_produced(produced, &expanded_input, input_kind)
+                });
                 if !generated_by_upstream {
                     push_missing_input(
                         diagnostics,
@@ -241,9 +245,9 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 {
                     continue;
                 }
-                let generated_by_upstream = producible
-                    .as_ref()
-                    .is_some_and(|produced| produced.contains(path));
+                let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
+                    crate::dag::input_is_produced(produced, path, crate::dag::InputPathKind::Plain)
+                });
                 if !generated_by_upstream {
                     push_missing_input(diagnostics, &rule.name, path, rule.optional.is_optional());
                 }

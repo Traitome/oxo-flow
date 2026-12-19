@@ -395,3 +395,92 @@ variables = { r = "config.genomes" }
         &["refs/hg19.fa", "refs/hg38.fa"],
     );
 }
+
+#[test]
+fn produced_directory_input_is_not_missing_and_run_succeeds() {
+    // Issue #1633: the DAG infers an edge from `qc/` to the producer writing
+    // `qc/a.txt`; every preview surface must agree it is produced, and a
+    // fresh-workdir `run` must execute both rules without a hand-made `qc/`.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "dir-input"
+version = "0.1.0"
+
+[[rules]]
+name = "qc"
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && printf 'ok\n' > qc/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc/", "qc/a.txt"]
+output = ["summary.txt"]
+shell = "cat qc/a.txt > summary.txt"
+"#,
+    )
+    .unwrap();
+
+    let validate = json_stdout(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "wf.oxoflow"]);
+
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        Vec::<String>::new(),
+        "validate --json must not report the produced directory"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        Vec::<String>::new(),
+        "dry-run --json must not report the produced directory"
+    );
+    let w020 = w020_messages(&lint);
+    assert!(
+        w020.is_empty(),
+        "lint must not flag the produced directory input: {w020:?}"
+    );
+
+    let out = oxo_flow()
+        .args(["run", "wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn run");
+    assert!(
+        out.status.success(),
+        "run must execute without a hand-made directory:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("summary.txt")).unwrap(),
+        "ok\n"
+    );
+}
+
+#[test]
+fn unproduced_directory_input_is_still_missing_everywhere() {
+    // The negative control for #1633: with no producer under the directory,
+    // validate, lint, dry-run, and run all still report/refuse it.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "dir-input-missing"
+version = "0.1.0"
+
+[[rules]]
+name = "summary"
+input = ["missing_dir_1633/"]
+output = ["summary.txt"]
+shell = "true"
+"#,
+    )
+    .unwrap();
+
+    assert_missing_parity(dir.path(), "wf.oxoflow", &["missing_dir_1633/"], &[]);
+}

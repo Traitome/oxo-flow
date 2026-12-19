@@ -5591,6 +5591,79 @@ shell = "cat {input} > {output}"
 }
 
 #[test]
+fn validate_produced_directory_input_is_not_flagged_missing() {
+    // Issue #1633: the DAG infers an edge from `qc/` to a producer writing
+    // `qc/a.txt`; validate/lint must agree instead of reporting W020.
+    let toml = r#"
+[workflow]
+name = "test"
+
+[[rules]]
+name = "qc"
+input = []
+output = ["qc_dir_1633/a.txt", "qc_dir_1633/sub/b.txt"]
+shell = "mkdir -p qc_dir_1633/sub && touch qc_dir_1633/a.txt qc_dir_1633/sub/b.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_dir_1633/", "qc_dir_1633/sub/"]
+output = ["summary.txt"]
+shell = "cat qc_dir_1633/a.txt > summary.txt"
+"#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let result = validate_format(&config);
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "W020" || d.code == "E010"),
+        "a produced directory input must not be flagged missing: {result:?}"
+    );
+}
+
+#[test]
+fn validate_unproduced_directory_and_file_inputs_still_flagged() {
+    // Without a producer under the directory, or when the input is a file
+    // (not directory syntax), the missing check is unchanged.
+    let toml = r#"
+[workflow]
+name = "test"
+
+[[rules]]
+name = "qc"
+input = []
+output = ["qc_file_1633/a.txt"]
+shell = "mkdir -p qc_file_1633 && touch qc_file_1633/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_missing_1633/", "qc_file_1633/other.txt"]
+output = ["summary.txt"]
+shell = "cat qc_file_1633/a.txt > summary.txt"
+"#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let result = validate_format(&config);
+    let w020: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "W020")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        w020.iter().any(|m| m.contains("qc_missing_1633/")),
+        "a truly unproduced directory must still warn: {result:?}"
+    );
+    assert!(
+        w020.iter().any(|m| m.contains("qc_file_1633/other.txt")),
+        "an unproduced file under a produced directory must still warn: {result:?}"
+    );
+    assert!(
+        !w020.iter().any(|m| m.contains("qc_file_1633/a.txt")),
+        "the exact produced file must not warn: {result:?}"
+    );
+}
+
+#[test]
 fn validate_checks_existence_of_config_routed_input() {
     // Issue #467: a pure `{config.reference}` input was never
     // existence-checked (`is_concrete` keyed on the RAW template).
