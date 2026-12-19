@@ -3322,6 +3322,8 @@ shell = "fastqc {input[0]} -o qc/"
 
 Any other token — a bare identifier like `params_mode`, or an unknown function call — is a validation **error** (E018): the evaluator treats unrecognizable atoms as true, so a typo'd condition would silently let the rule run. Reference config keys as `config.<key>`, or use a quoted literal, a `{...}` placeholder, or one of the built-in functions.
 
+Parentheses and operator text inside single- or double-quoted string arguments are data, not expression syntax. For example, `(config.platform == 'nanopore') || (config.platform == 'illumina' && regex_extract('f.txt', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped)` groups exactly as written: the capture group and escaped literal `\(` inside the quoted regex pattern do not affect grouping — write regex parens as `\(`/`\)` in the expression (in a TOML basic-string `when`, write `\\(`/`\\)` as for any regex backslash); a `\x28` workaround is not required. Escaped quotes (`\"`) and escaped backslashes (`\\`) inside quoted arguments are also respected when finding the end of the argument.
+
 ### Data-Dependent `when` Gates
 
 The runtime functions `reads_count(path)`, `wc_lines(path)`,
@@ -3371,7 +3373,9 @@ shell = "caller --input {input[0]} --output {output[0]}"
   explicit capture group) must parse as an integer. Matching is
   line-oriented (`(?m)` is applied automatically), so `^` and `$` anchor
   per line. Commas inside the pattern's `{}` quantifiers, `[]` character
-  classes, or quoted arguments do not split arguments. The extracted
+  classes, or quoted arguments do not split arguments. Parentheses inside a
+  quoted pattern — capture groups and escaped literals such as `\(` / `\)`
+  — never affect `when` grouping or operator splitting. The extracted
   value compares against literals and `config.*` thresholds exactly like
   the counting functions.
 - **Change tracking** — recorded verdicts participate in config-change

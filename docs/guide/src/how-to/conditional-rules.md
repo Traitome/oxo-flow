@@ -186,6 +186,8 @@ when = 'config.mode == "WGS" || config.mode == "WES"'
 when = '(config.run_annotation && config.min_coverage >= 20) || config.force_annotate'
 ```
 
+Parentheses, `&&`, and `||` inside single- or double-quoted string arguments are data, not expression syntax. A regex pattern in `regex_extract(...)` can use capture groups and escaped literal parentheses (`\(`, `\)`) inside grouping without confusing the parser — for example `(config.platform == 'illumina' && regex_extract('x.flagstat', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped) || ...` groups as written (in a TOML basic-string `when`, double the backslashes as usual), so the `\x28` workaround is unnecessary.
+
 ## Practical Example
 
 ```toml

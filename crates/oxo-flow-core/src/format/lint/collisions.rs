@@ -1,5 +1,6 @@
 use crate::config::WorkflowConfig;
 use crate::config::expand_config_vars_in_path;
+use crate::executor::process::find_top_level_op;
 use crate::format::{Diagnostic, Severity};
 
 // Shared helpers for the cross-rule passes (W031/W033).
@@ -19,41 +20,6 @@ fn canonical_template(pattern: &str) -> String {
 fn meaningful_gate(when: Option<&str>) -> bool {
     when.map(str::trim)
         .is_some_and(|w| !w.is_empty() && !w.eq_ignore_ascii_case("true"))
-}
-
-/// Byte position of the single top-level (paren-depth- and
-/// quote-aware) occurrence of `op` in `s`, or `None`. Mirrors the
-/// executor's `find_top_level_op` split semantics so a gate the lint
-/// calls complementary is one the evaluator also reads as a single
-/// comparison.
-fn find_top_level_cmp(s: &str, op: &str) -> Option<usize> {
-    let op_bytes = op.as_bytes();
-    let op_len = op_bytes.len();
-    let bytes = s.as_bytes();
-    let mut depth: i32 = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    let n = bytes.len();
-    let mut i = 0usize;
-    while i < n {
-        match bytes[i] {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b'(' if !in_single && !in_double => depth += 1,
-            b')' if !in_single && !in_double => depth -= 1,
-            _ => {}
-        }
-        if !in_single
-            && !in_double
-            && depth == 0
-            && i + op_len <= n
-            && &bytes[i..i + op_len] == op_bytes
-        {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
 }
 
 /// Complementary empty-string gates (issue #860): writer A gated
@@ -78,8 +44,8 @@ fn find_top_level_cmp(s: &str, op: &str) -> Option<usize> {
 fn complementary_empty_gates(when_a: &str, when_b: &str) -> Option<String> {
     let parse = |when: &str| -> Option<(bool, String)> {
         let trimmed = when.trim();
-        let ne = find_top_level_cmp(trimmed, "!=");
-        let eq = find_top_level_cmp(trimmed, "==");
+        let ne = find_top_level_op(trimmed, "!=");
+        let eq = find_top_level_op(trimmed, "==");
         // Exactly one of the two operators: zero means this is not a
         // simple comparison (compound truthiness), two would be an
         // operator inside a string or repeated comparisons — both

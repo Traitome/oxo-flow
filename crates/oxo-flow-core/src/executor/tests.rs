@@ -4441,6 +4441,89 @@ fn strip_matching_quotes_keeps_cross_style_edge_quotes() {
         "unquoted"
     );
 }
+
+#[test]
+fn when_grouped_regex_escaped_parens_are_quote_aware_issue_1622() {
+    // Issue #1622: a quote-unaware balanced-paren scan counted a literal
+    // `(` inside a quoted regex argument as grouping, mis-stripped the
+    // outer parentheses of a grouped expression, and silently evaluated the
+    // gate false (the workaround was rewriting `\(` as `\x28`). Parentheses
+    // in single- or double-quoted string arguments are data, not grouping.
+    use super::process::evaluate_condition_with_workdir_and_base_dir;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("flagstat.txt"),
+        "100 + 0 in total (QC-passed reads + QC-failed reads)\n\
+         100 + 0 mapped (100% : N/A)\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("mapped.txt"), "mapped: 42 )\n").unwrap();
+    std::fs::write(dir.path().join("qc.txt"), "{\"mapped\": 80 (100%)\n").unwrap();
+    std::fs::write(dir.path().join("trail.txt"), "value 7 \\\n").unwrap();
+
+    let mut config = HashMap::new();
+    config.insert("platform".into(), toml::Value::String("illumina".into()));
+    config.insert("fallback".into(), toml::Value::Boolean(false));
+    config.insert("min_mapped".into(), toml::Value::Integer(50));
+    let empty = HashMap::new();
+    let ev = |expr: &str| {
+        evaluate_condition_with_workdir_and_base_dir(expr, &config, &empty, Some(dir.path()), None)
+    };
+
+    // Grouped OR whose FIRST group carries the regex: the escaped `\(` (and
+    // the capture group) inside the quoted pattern must not balance the
+    // leading grouping paren; before the fix the leading `(` was paired with
+    // the final `)` of the second group and the whole gate fell to false.
+    let grouped = r"(config.platform == 'illumina' && regex_extract('flagstat.txt', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped) || (config.platform == 'nanopore' && config.fallback)";
+    assert!(
+        ev(grouped),
+        "single-quoted escaped literal `(` in first group"
+    );
+    // Same shape with double-quoted string arguments.
+    let grouped_double = r#"(config.platform == "illumina" && regex_extract("flagstat.txt", "^(\d+) \+ \d+ mapped \(", 1) > config.min_mapped) || (config.platform == "nanopore" && config.fallback)"#;
+    assert!(
+        ev(grouped_double),
+        "double-quoted escaped literal `(` in first group"
+    );
+    // Escaped quotes inside a double-quoted pattern + escaped literal `(`.
+    let quoted = r#"(config.platform == 'illumina' && regex_extract('qc.txt', "\"mapped\": ([0-9]+) \(", 1) == 80) || (config.platform == 'nanopore' && config.fallback)"#;
+    assert!(
+        ev(quoted),
+        "escaped quotes and literal paren inside pattern"
+    );
+
+    // The issue's grouped shape (outer parentheses around platform branches).
+    let issue_shape = r"((config.platform == 'nanopore' && regex_extract('flagstat.txt', '^(\d+) \+ \d+ mapped \(', 1) > 0) || (config.platform == 'illumina' && regex_extract('flagstat.txt', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped))";
+    assert!(ev(issue_shape), "platform-grouped gate");
+
+    // A literal `\)` inside a quoted pattern must not close the grouping
+    // early (which used to leave the group unstripped and fall through the
+    // evaluator's default-Yes fallback).
+    assert!(!ev(
+        r"(config.platform == 'nanopore' && regex_extract('mapped.txt', 'mapped: ([0-9]+) \)', 1) > 0)"
+    ));
+    assert!(!ev(
+        r#"(config.platform == "nanopore" && regex_extract("mapped.txt", "mapped: ([0-9]+) \)", 1) > 0)"#
+    ));
+
+    // Escaped backslash before the closing quote (`\\` = literal regex
+    // backslash) must still close the quoted argument: a quote after an even
+    // run of backslashes is a delimiter, not an escaped quote.
+    assert!(!ev(r"regex_extract('trail.txt', '([0-9]+) \\', 1) > 7"));
+
+    // Wildcard-scoped grouped gate (the reported form).
+    let mut wildcards = HashMap::new();
+    wildcards.insert("platform".to_string(), "illumina".to_string());
+    let wildcard_expr = r"((wildcard.platform == 'nanopore' && config.fallback) || (wildcard.platform == 'illumina' && regex_extract('flagstat.txt', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped))";
+    assert!(evaluate_condition_with_workdir_and_base_dir(
+        wildcard_expr,
+        &config,
+        &wildcards,
+        Some(dir.path()),
+        None
+    ));
+}
 #[tokio::test]
 async fn scratch_creation_failure_releases_pool_reservation() {
     // A rule whose scratch dir cannot be created must release the resource
